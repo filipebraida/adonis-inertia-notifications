@@ -217,6 +217,36 @@ test.group('createInertiaBindings', () => {
     ])
   })
 
+  test('onHttpResponse parses the body only when a listener reads it', async ({
+    assert,
+    cleanup,
+  }) => {
+    // Every Inertia response goes through here; the toast listener only
+    // reads headers, so a large page body must not be parsed for it.
+    const { bindings } = setup(() => ({ status: 200, data: '{"big":1}', headers: {} }))
+    const parse = JSON.parse
+    let parses = 0
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      parses++
+      return parse(...args)
+    }) as typeof JSON.parse
+    cleanup(() => {
+      JSON.parse = parse
+    })
+
+    let lazy: { data: unknown } | null = null
+    bindings.onHttpResponse((res) => {
+      lazy = res
+      void res.headers
+    })
+    await bindings.request('get', '/n')
+    assert.equal(parses, 0)
+    // Parsed on first read, then cached.
+    assert.deepEqual(lazy!.data, { big: 1 })
+    assert.deepEqual(lazy!.data, { big: 1 })
+    assert.equal(parses, 1)
+  })
+
   test('a throwing onHttpResponse listener is reported without breaking the response', async ({
     assert,
     cleanup,

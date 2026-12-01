@@ -2,7 +2,7 @@ import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/co
 
 /**
  * A response as the rest of the client sees it: header names lowercased
- * and the body already parsed, whatever HTTP client Inertia is using.
+ * and the body parsed (on first read), whatever HTTP client Inertia is using.
  */
 export interface HttpResponseLike {
   status: number
@@ -77,13 +77,29 @@ interface HttpLike {
 /**
  * Inertia's XHR client already lowercases header names, but a custom
  * client (the axios adapter, an app's own) may not, so we do it again.
+ *
+ * The body is parsed on first read and cached: every Inertia response
+ * (whole pages included) reaches the response listeners, and the toast
+ * listener only needs the headers.
  */
 function normalize(res: RawResponse): HttpResponseLike {
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(res.headers ?? {})) {
     headers[name.toLowerCase()] = value
   }
-  return { status: res.status, headers, data: parseBody(res.data) }
+  let parsed = false
+  let body: unknown
+  return {
+    status: res.status,
+    headers,
+    get data() {
+      if (!parsed) {
+        body = parseBody(res.data)
+        parsed = true
+      }
+      return body
+    },
+  }
 }
 
 /** Inertia 3 hands the body over as text; non-JSON text is kept as is. */
