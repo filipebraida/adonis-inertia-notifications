@@ -91,6 +91,24 @@ test.group('connectRealtime | subscriptions', () => {
   })
 })
 
+test.group('connectRealtime | onLive', () => {
+  test('fires once each subscription is live, not when it is requested', ({ assert }) => {
+    const { api } = inboxWith()
+    const adapter = fakeAdapter({ manualReady: true })
+    const live: number[] = []
+    const dispose = connectRealtime(api, adapter, { onLive: () => live.push(1) })
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    assert.deepEqual(live, [])
+    adapter.ready('notifications/users/1')
+    assert.lengthOf(live, 1)
+
+    api.hydrate(prop({ channel: 'notifications/users/2' }))
+    adapter.ready('notifications/users/2')
+    assert.lengthOf(live, 2)
+    dispose()
+  })
+})
+
 test.group('connectRealtime | messages', () => {
   test('an arrived message reaches the store', async ({ assert }) => {
     const { api, state, urls } = inboxWith({
@@ -226,7 +244,7 @@ test.group('connectRealtime | reconnect', () => {
 })
 
 /** Shaped like `Transmit` from @adonisjs/transmit-client 1.1. */
-function fakeTransmit(opts: { failCreate?: boolean } = {}) {
+function fakeTransmit(opts: { failCreate?: boolean; refuse?: boolean } = {}) {
   const events = new Map<string, Set<() => void>>()
   const calls: string[] = []
   const subs = new Map<string, { handlers: Set<(m: unknown) => void>; created: boolean }>()
@@ -246,7 +264,12 @@ function fakeTransmit(opts: { failCreate?: boolean } = {}) {
           calls.push(`create ${channel}`)
           await tick()
           if (opts.failCreate) throw new Error('subscribe failed')
+          // Like Transmit 1.1, a refused or failed request resolves anyway.
+          if (opts.refuse) return
           s.created = true
+        },
+        get isCreated() {
+          return s.created
         },
         async delete() {
           calls.push(`delete ${channel}`)
@@ -358,6 +381,88 @@ test.group('transmitAdapter', () => {
       off()
       await tick(5)
       assert.deepEqual(transmit.calls, ['create ch/1'])
+    } finally {
+      console.error = original
+    }
+  })
+
+  test('onReady fires once the subscription is created, for every subscriber', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    const ready: string[] = []
+    adapter.subscribe(
+      'ch/1',
+      () => {},
+      () => ready.push('first')
+    )
+    await Promise.resolve()
+    assert.deepEqual(ready, [])
+    await tick(5)
+    assert.deepEqual(ready, ['first'])
+
+    // A second subscriber on a live channel is ready without a new create.
+    adapter.subscribe(
+      'ch/1',
+      () => {},
+      () => ready.push('second')
+    )
+    await tick(5)
+    assert.deepEqual(ready, ['first', 'second'])
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+  })
+
+  test('onReady does not fire after unsubscribing', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    let ready = 0
+    const off = adapter.subscribe(
+      'ch/1',
+      () => {},
+      () => ready++
+    )
+    off()
+    await tick(5)
+    assert.equal(ready, 0)
+  })
+
+  test('a refused subscription is logged once and retried on the next connection', async ({
+    assert,
+  }) => {
+    // Read at each create, so the server can change its mind.
+    const options = { refuse: true }
+    const transmit = fakeTransmit(options)
+    const adapter = transmitAdapter(transmit)
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      let ready = 0
+      const got: unknown[] = []
+      adapter.subscribe(
+        'ch/1',
+        (m) => got.push(m),
+        () => ready++
+      )
+      await tick(5)
+      assert.equal(ready, 0)
+      assert.lengthOf(errors, 1)
+
+      // Still refused on the next connection: retried, not logged again.
+      transmit.fire('connected')
+      await tick(5)
+      assert.deepEqual(transmit.calls, ['create ch/1', 'create ch/1'])
+      assert.lengthOf(errors, 1)
+      assert.equal(ready, 0)
+
+      // The server accepts it this time.
+      options.refuse = false
+      transmit.fire('connected')
+      await tick(5)
+      assert.equal(ready, 1)
+      transmit.send('ch/1', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+      assert.lengthOf(got, 1)
     } finally {
       console.error = original
     }

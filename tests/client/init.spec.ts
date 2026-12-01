@@ -183,14 +183,18 @@ test.group('initNotifications | singleton', (group) => {
 test.group('initNotifications | realtime and fallbacks', (group) => {
   group.each.teardown(() => getNotificationsClient()?.destroy())
 
-  test('subscribes to the channel and refreshes the counts once after the first subscription', async ({
-    assert,
-  }) => {
+  test('refreshes the counts once each subscription is live', async ({ assert }) => {
     const bindings = routedBindings()
-    const adapter = fakeAdapter()
+    const adapter = fakeAdapter({ manualReady: true })
     const client = init(bindings, { realtime: adapter })
     bindings.emitPage({ inbox: prop({ channel: CHANNEL, revision: 'r1' }) })
     assert.deepEqual(adapter.log, [`+${CHANNEL}`])
+
+    // A refresh before the subscription is live could miss a message
+    // published in between: it waits for the transport to confirm.
+    await tick()
+    assert.lengthOf(bindings.requests, 0)
+    adapter.ready(CHANNEL)
     await tick()
     assert.deepEqual(
       bindings.requests.map((r) => `${r.method} ${r.url}`),
@@ -198,10 +202,17 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
     )
     assert.deepEqual(client.inbox.store.getSnapshot().counts, counts(7, 7))
 
-    // A later channel switch does not refresh again.
-    bindings.emitPage({ inbox: prop({ channel: 'notifications/users/2', revision: 'r2' }) })
+    // Another user's channel was rendered before its subscription too.
+    const OTHER = 'notifications/users/2'
+    bindings.emitPage({ inbox: prop({ channel: OTHER, revision: 'r2' }) })
+    adapter.ready(OTHER)
     await tick()
-    assert.lengthOf(bindings.requests, 1)
+    assert.lengthOf(bindings.requests, 2)
+
+    // A page visit on the same channel does not.
+    bindings.emitPage({ inbox: prop({ channel: OTHER, revision: 'r3' }) })
+    await tick()
+    assert.lengthOf(bindings.requests, 2)
   })
 
   test('realtime messages reach the inbox', async ({ assert }) => {

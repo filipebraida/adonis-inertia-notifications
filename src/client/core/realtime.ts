@@ -6,8 +6,17 @@ import type { InboxApi } from './inbox_store.js'
  * package ships an adapter for, but any pub/sub client fits.
  */
 export interface RealtimeAdapter {
-  /** Starts listening on a channel; the returned function stops it. */
-  subscribe(channel: string, onMessage: (msg: RealtimeMessage) => void): () => void
+  /**
+   * Starts listening on a channel; the returned function stops it.
+   * `onReady` is called once the server confirmed the subscription, when
+   * nothing published from then on can be missed. Adapters should call it:
+   * the catch-up refresh waits for it, and without it there is none.
+   */
+  subscribe(
+    channel: string,
+    onMessage: (msg: RealtimeMessage) => void,
+    onReady?: () => void
+  ): () => void
   /** This client's id, sent along with actions so the server skips the echo. */
   uid(): string | null
   /** Called after the connection came back, when messages may have been lost. */
@@ -15,6 +24,11 @@ export interface RealtimeAdapter {
 }
 
 export interface TransmitSubscriptionLike {
+  /**
+   * Transmit's `create()` resolves even when the server refused or the
+   * request failed; only this flag tells. Optional for older clients.
+   */
+  readonly isCreated?: boolean
   create(): Promise<void>
   delete(): Promise<void>
   onMessage<T>(cb: (m: T) => void): () => void
@@ -81,11 +95,17 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
 
 interface ChannelEntry {
   handlers: Set<(msg: RealtimeMessage) => void>
+  /** Ready callbacks of the handlers still waiting for a live subscription. */
+  waiting: Map<(msg: RealtimeMessage) => void, () => void>
   /** Create/delete calls run one after the other per channel. */
   tail: Promise<void>
-  /** The created subscription, `null` when none is live. */
+  /** The subscription with our message listener, `null` when none. */
   sub: TransmitSubscriptionLike | null
   detach: (() => void) | null
+  /** The server confirmed the subscription. */
+  live: boolean
+  /** A refusal was logged already; retries stay quiet. */
+  warned: boolean
 }
 
 /**
@@ -96,6 +116,11 @@ interface ChannelEntry {
  * adapter serializes create/delete per channel and only deletes when no
  * handler is left by the time the delete would run: a quick A → B → A
  * switch keeps A subscribed instead of deleting it under the new handler.
+ *
+ * Transmit only re-creates subscriptions that once succeeded when its
+ * connection comes back. One the server refused (or that failed on the
+ * network) would stay dead, so the adapter retries it on every
+ * `connected` until it goes through.
  */
 export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
   const entries = new Map<string, ChannelEntry>()
@@ -111,21 +136,56 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
     })
   }
 
+  function flush(entry: ChannelEntry) {
+    const callbacks = [...entry.waiting.values()]
+    entry.waiting.clear()
+    for (const fn of callbacks) {
+      try {
+        fn()
+      } catch (error) {
+        console.error(error)
+      }
+    }
+  }
+
   async function ensure(channel: string, entry: ChannelEntry) {
-    if (entry.handlers.size === 0 || entry.sub !== null) return
-    const sub = transmit.subscription(channel)
-    const detach = sub.onMessage<unknown>((payload) => {
-      for (const fn of [...entry.handlers]) fn(payload as RealtimeMessage)
-    })
+    if (entry.handlers.size === 0) return
+    if (entry.live) return flush(entry)
+
+    let sub = entry.sub
+    let detach: (() => void) | null = null
+    if (sub === null) {
+      sub = transmit.subscription(channel)
+      detach = sub.onMessage<unknown>((payload) => {
+        for (const fn of [...entry.handlers]) fn(payload as RealtimeMessage)
+      })
+    }
     try {
       await sub.create()
-      entry.sub = sub
-      entry.detach = detach
     } catch (error) {
+      // A retry that throws keeps the subscription for the next connection.
+      if (!detach) return
       // Logged once per failed attempt; the next subscribe tries again.
       detach()
       console.error(`${LOG_PREFIX} could not subscribe to "${channel}"`, error)
+      return
     }
+    if (detach) {
+      entry.sub = sub
+      entry.detach = detach
+    }
+    if (sub.isCreated === false) {
+      // Kept (with its listener) for the retry on the next connection.
+      if (!entry.warned) {
+        entry.warned = true
+        console.error(
+          `${LOG_PREFIX} the server refused or failed the subscription to "${channel}"; retrying on the next connection`
+        )
+      }
+      return
+    }
+    entry.live = true
+    flush(entry)
   }
 
   async function release(entry: ChannelEntry) {
@@ -134,6 +194,7 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
     entry.detach?.()
     entry.sub = null
     entry.detach = null
+    entry.live = false
     try {
       await sub.delete()
     } catch {
@@ -141,26 +202,46 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
     }
   }
 
+  // Registered once for the adapter's lifetime, like the Transmit client.
+  transmit.on('connected', () => {
+    for (const [channel, entry] of entries) {
+      if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
+        schedule(channel, entry, () => ensure(channel, entry))
+      }
+    }
+  })
+
   return {
     uid: () => transmit.uid,
 
-    subscribe(channel, onMessage) {
+    subscribe(channel, onMessage, onReady) {
       let entry = entries.get(channel)
       if (!entry) {
-        entry = { handlers: new Set(), tail: Promise.resolve(), sub: null, detach: null }
+        entry = {
+          handlers: new Set(),
+          waiting: new Map(),
+          tail: Promise.resolve(),
+          sub: null,
+          detach: null,
+          live: false,
+          warned: false,
+        }
         entries.set(channel, entry)
       }
       const current = entry
       // A wrapper, so the same callback can be subscribed twice.
       const handler = (msg: RealtimeMessage) => onMessage(msg)
       current.handlers.add(handler)
-      if (current.handlers.size === 1) schedule(channel, current, () => ensure(channel, current))
+      if (onReady) current.waiting.set(handler, onReady)
+      // On a live channel this only reports ready, in order with the queue.
+      schedule(channel, current, () => ensure(channel, current))
 
       let active = true
       return () => {
         if (!active) return
         active = false
         current.handlers.delete(handler)
+        current.waiting.delete(handler)
         if (current.handlers.size === 0) schedule(channel, current, () => release(current))
       }
     },
@@ -190,11 +271,23 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
   }
 }
 
+export interface ConnectRealtimeOptions {
+  /**
+   * Called each time a channel subscription is confirmed live: the first
+   * one, after a channel switch, after a refused one finally went through.
+   */
+  onLive?: () => void
+}
+
 /**
  * Keeps the inbox subscribed to its channel, which comes from the shared
  * prop and changes with the user (login, logout, tenant switch).
  */
-export function connectRealtime(inbox: InboxApi, adapter: RealtimeAdapter): () => void {
+export function connectRealtime(
+  inbox: InboxApi,
+  adapter: RealtimeAdapter,
+  opts: ConnectRealtimeOptions = {}
+): () => void {
   let channel: string | null = null
   let unsubscribe: (() => void) | null = null
   let disposed = false
@@ -217,9 +310,15 @@ export function connectRealtime(inbox: InboxApi, adapter: RealtimeAdapter): () =
     // the store once it is gone.
     let live = true
     try {
-      const off = adapter.subscribe(next, (msg) => {
-        if (live && isRealtimeMessage(msg)) void inbox.receive(msg, 'realtime')
-      })
+      const off = adapter.subscribe(
+        next,
+        (msg) => {
+          if (live && isRealtimeMessage(msg)) void inbox.receive(msg, 'realtime')
+        },
+        () => {
+          if (live) opts.onLive?.()
+        }
+      )
       unsubscribe = () => {
         live = false
         off()

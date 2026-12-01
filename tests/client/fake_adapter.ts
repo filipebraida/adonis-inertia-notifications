@@ -1,9 +1,14 @@
 import type { RealtimeAdapter } from '../../src/client/core/realtime.ts'
 import type { RealtimeMessage } from '../../src/wire.ts'
 
-/** Records subscriptions; `emit` plays a message on a live channel. */
-export function fakeAdapter() {
+/**
+ * Records subscriptions; `emit` plays a message on a live channel. Like a
+ * real transport, a subscription reports ready asynchronously (a microtask
+ * later), unless `manualReady` leaves it to `ready(channel)`.
+ */
+export function fakeAdapter(opts: { manualReady?: boolean } = {}) {
   const live = new Map<string, (msg: RealtimeMessage) => void>()
+  const pendingReady = new Map<string, () => void>()
   const reconnects = new Set<() => void>()
   const log: string[] = []
   const adapter: RealtimeAdapter & {
@@ -11,16 +16,27 @@ export function fakeAdapter() {
     live: typeof live
     emit(channel: string, msg: unknown): void
     reconnect(): void
+    ready(channel: string): void
   } = {
     log,
     live,
-    subscribe(channel, onMessage) {
+    subscribe(channel, onMessage, onReady) {
       log.push(`+${channel}`)
       live.set(channel, onMessage)
+      if (onReady) {
+        if (opts.manualReady) pendingReady.set(channel, onReady)
+        else queueMicrotask(onReady)
+      }
       return () => {
         log.push(`-${channel}`)
         live.delete(channel)
+        pendingReady.delete(channel)
       }
+    },
+    ready(channel) {
+      const fn = pendingReady.get(channel)
+      pendingReady.delete(channel)
+      fn?.()
     },
     uid: () => 'uid-1',
     onReconnect(listener) {

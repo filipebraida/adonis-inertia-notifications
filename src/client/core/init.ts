@@ -126,20 +126,14 @@ export function initNotifications(
     )
 
     if (adapter) {
-      disposers.push(connectRealtime(inbox, adapter))
       // The shared prop was rendered before the subscription existed: a
-      // message published in between is lost, so the counts are fetched once
-      // the first channel is live. Registered after connectRealtime so the
-      // subscription is already in place when the refresh goes out.
-      let caughtUp = false
-      const catchUp = () => {
-        if (caughtUp || inbox.store.getSnapshot().channel === null) return
-        caughtUp = true
-        offCatchUp()
-        void inbox.refresh({ list: false })
-      }
-      const offCatchUp = inbox.store.subscribe(catchUp)
-      disposers.push(offCatchUp)
+      // message published in between is lost. So the counts are fetched
+      // again once the server confirms each subscription (the first one,
+      // another user's or tenant's, a refused one that went through), when
+      // nothing published from then on can be missed.
+      disposers.push(
+        connectRealtime(inbox, adapter, { onLive: () => void inbox.refresh({ list: false }) })
+      )
     }
 
     // Any falsy value means off, so `poll: condition && 5000` reads naturally.
