@@ -817,7 +817,8 @@ character, between 5 and 12 s (warnings at least 8 s). Errors, loading toasts
 and toasts with an action stay open (an action may need time to reach), unless
 every action has an `altText` telling where else to do the same.
 **Duplicates.** The same toast (type, title and description; no id, actions or
-data) shown while open is counted ("×2", `count`) instead of stacked. Server
+data, where an empty `data` object counts as none) shown while open is counted
+("×2", `count`) instead of stacked. Server
 toasts count too, also with actions (as long as they are the same), unless
 the app gave them an id with `.id()`: that id replaces the open toast instead
 (a progress message, say). The id the server generates otherwise is only a
@@ -860,20 +861,30 @@ A styled Toaster, adapted from
 [inertiaui/notifications](https://github.com/inertiaui/notifications). It
 shows the toasts of the store above (flashed by `ctx.toast`, or made with
 `toast()` in the browser) and takes care of stacking, timers, swiping, the
-keyboard and screen readers. Render one in a persistent layout:
+keyboard and screen readers. Render exactly one where it is never
+unmounted by a visit: next to `<App>` in `createInertiaApp`'s `setup`, so
+guest and signed-in pages share it whatever layout they use:
 
 ```tsx
+// inertia/app.tsx
 import { Toaster } from 'adonis-inertia-notifications/react'
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <>
-      {children}
-      <Toaster />
-    </>
-  )
-}
+createInertiaApp({
+  // ...
+  setup({ el, App, props }) {
+    createRoot(el).render(
+      <>
+        <App {...props} />
+        <Toaster />
+      </>
+    )
+  },
+})
 ```
+
+A persistent layout works too. A layout that each page renders itself is
+mounted again on every visit; the toasts survive it (they live in the
+client), but two such layouts on one page would render two Toasters.
 
 It needs Tailwind CSS v4.1 or newer. `react-dom` is an optional peer
 dependency of the package (the server side does not need it), but the
@@ -906,6 +917,28 @@ root one:
 /* or, hoisted to the repository root's node_modules */
 @source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
 ```
+
+The `@import`s resolve from the CSS file that contains them, like any
+import, so they belong in the stylesheet of the app that depends on the
+package. A shared UI package of the monorepo (a `packages/ui` with the
+shadcn `globals.css`) usually does not depend on it: import that file from
+the app's stylesheet first, then the theme. The starter kit does this, with
+its stylesheet deeper in the app:
+
+```css
+/* apps/web/app/core/ui/css/app.css */
+@import 'tailwindcss';
+@import '@workspace/ui/globals.css';
+@import 'adonis-inertia-notifications/theme.css';
+@import 'adonis-inertia-notifications/shadcn.css';
+
+@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+A Storybook (or any other app) that imports this stylesheet gets the theme
+and the `@source` with it, since both resolve from the stylesheet's own
+folder. A pnpm `injected` dependency is a symlink in `node_modules`, which
+Tailwind follows.
 
 If the toasts render unstyled, the `@source` path does not reach the package.
 
