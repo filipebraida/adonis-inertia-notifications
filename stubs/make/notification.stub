@@ -1,0 +1,16 @@
+{{{
+  exports({ to: app.makePath('app/notifications', string.snakeCase(name) + '_notification.ts') })
+}}}
+import { Notification } from '@facteurjs/core'
+import { InboxMessage } from 'adonis-inertia-notifications'
+
+export default class {{ string.pascalCase(name) }}Notification extends Notification {
+  static options = {
+    name: '{{ string.sentenceCase(name) }}',
+    deliverBy: { inbox: true },
+  }
+
+  asInboxMessage() {
+    return InboxMessage.make('{{ string.sentenceCase(name) }}').from(this)
+  }
+}

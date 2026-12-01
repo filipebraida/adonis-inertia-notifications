@@ -1,0 +1,97 @@
+import { mkdir, readFile, rm } from 'node:fs/promises'
+
+import { test } from '@japa/runner'
+import { Kernel } from '@adonisjs/core/ace'
+import { IgnitorFactory } from '@adonisjs/core/factories'
+import { DateTime } from 'luxon'
+
+import InboxPrune from '../commands/inbox_prune.ts'
+import MakeInboxNotification from '../commands/make_inbox_notification.ts'
+import { getCommand, getMetaData } from '../commands/main.ts'
+import { InboxMessage } from '../src/inbox/inbox_message.ts'
+import { BASE_URL, setupApp, teardownApp } from './helpers.ts'
+
+test.group('commands | index', () => {
+  test('exposes both commands', async ({ assert }) => {
+    const meta = await getMetaData()
+    assert.sameMembers(
+      meta.map((item) => item.commandName),
+      ['inbox:prune', 'make:inbox-notification']
+    )
+    const prune = meta.find((item) => item.commandName === 'inbox:prune')!
+    assert.strictEqual(await getCommand(prune), InboxPrune)
+    assert.isNull(await getCommand({ commandName: 'nope' } as never))
+  })
+})
+
+test.group('commands | inbox:prune', () => {
+  test('--days=30 deletes read rows older than 30 days and keeps new ones', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    const manager = await app.container.make('inbox.manager')
+    const target = { type: 'users', id: '1', tenantId: null }
+
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const row = await manager.store(target, InboxMessage.make(`Item ${i}`).type('test'))
+      ids.push(row!.id)
+    }
+    const old = DateTime.now().minus({ days: 60 }).toFormat('yyyy-MM-dd HH:mm:ss')
+    const recent = DateTime.now().minus({ days: 1 }).toFormat('yyyy-MM-dd HH:mm:ss')
+    await db
+      .connection()
+      .from('inbox_notifications')
+      .whereIn('id', [ids[0], ids[1]])
+      .update({ read_at: old })
+    await db
+      .connection()
+      .from('inbox_notifications')
+      .where('id', ids[2])
+      .update({ read_at: recent })
+
+    // A bare kernel: the app's "ace" binding would also load this repo's
+    // own commands/ folder through the file-system loader.
+    const ace = new Kernel(app)
+    ace.ui.switchMode('raw')
+    const command = await ace.create(InboxPrune, ['--days=30'])
+    await command.exec()
+
+    assert.equal(command.exitCode ?? 0, 0)
+    assert.include(
+      ace.ui.logger
+        .getLogs()
+        .map((log) => log.message)
+        .join('\n'),
+      'Deleted 2'
+    )
+    const left = await db.connection().from('inbox_notifications').count('* as total')
+    assert.equal(Number(left[0].total), 1)
+    await teardownApp(app)
+  })
+})
+
+test.group('commands | make:inbox-notification', () => {
+  test('generates a normalized notification class', async ({ assert }) => {
+    const root = new URL('./tests/tmp/make-app/', BASE_URL)
+    await rm(root, { recursive: true, force: true })
+    await mkdir(root, { recursive: true })
+
+    const ignitor = new IgnitorFactory().withCoreConfig().withCoreProviders().create(root)
+    const app = ignitor.createApp('console')
+    await app.init()
+    await app.boot()
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+
+    const command = await ace.create(MakeInboxNotification, ['invoice_paid_notification'])
+    await command.exec()
+
+    const file = await readFile(
+      new URL('app/notifications/invoice_paid_notification.ts', root),
+      'utf8'
+    )
+    assert.include(file, 'export default class InvoicePaidNotification extends Notification')
+    assert.include(file, "name: 'Invoice paid'")
+    assert.include(file, '.from(this)')
+    await rm(root, { recursive: true, force: true })
+  })
+})

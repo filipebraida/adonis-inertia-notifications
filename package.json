@@ -30,6 +30,7 @@
       "types": "./build/services/main.d.ts",
       "default": "./build/services/main.js"
     },
+    "./commands": "./build/commands/main.js",
     "./toast_middleware": {
       "types": "./build/src/toast/toast_middleware.d.ts",
       "default": "./build/src/toast/toast_middleware.js"
@@ -98,7 +99,10 @@
       "./src/types.ts",
       "./providers/notifications_provider.ts",
       "./services/main.ts",
-      "./src/toast/toast_middleware.ts"
+      "./src/toast/toast_middleware.ts",
+      "./commands/main.ts",
+      "./commands/inbox_prune.ts",
+      "./commands/make_inbox_notification.ts"
     ],
     "outDir": "./build",
     "clean": true,

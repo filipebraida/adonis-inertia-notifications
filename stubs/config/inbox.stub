@@ -1,0 +1,35 @@
+{{{
+  exports({ to: app.configPath('inbox.ts') })
+}}}
+import { defineConfig } from 'adonis-inertia-notifications'
+
+/**
+ * Every option is optional; the commented lines show the default, so
+ * uncomment one only when you want a different value.
+ */
+export default defineConfig({
+  // Table that stores the inbox items.
+  // table: 'inbox_notifications',
+
+  // Value stored as the notifiable type. Change it if your recipients are not users.
+  // notifiableType: 'users',
+
+  // Prefix of the routes registered by router.notifications().
+  // routePrefix: '/_notifications',
+
+  // Name of the Inertia shared prop that carries the inbox.
+  // sharedProp: 'inbox',
+
+  // Session flash key used to carry toasts across redirects.
+  // flashKey: 'notifications',
+
+  // Items per page, and the most a client may ask for.
+  // perPage: 20,
+  // maxPerPage: 100,
+
+  // Read or archived items older than this many days are removed by the inbox:prune command.
+  // pruneAfterDays: 90,
+
+  // Turn individual inbox actions off.
+  // actions: { unread: true, archive: true, delete: true, complete: true },
+})

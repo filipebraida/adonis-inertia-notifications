@@ -4,12 +4,20 @@ import { join } from 'node:path'
 import { test } from '@japa/runner'
 import { compile } from 'tempura'
 
+import string from '@adonisjs/core/helpers/string'
+
 import { stubsRoot } from '../stubs/main.js'
 
 /** Mirrors how AdonisJS renders a stub: data keys become template props. */
 function render(source: string): string {
   const data = {
-    app: { migrationsPath: (name: string) => `database/migrations/${name}` },
+    app: {
+      migrationsPath: (name: string) => `database/migrations/${name}`,
+      configPath: (name: string) => `config/${name}`,
+      makePath: (...parts: string[]) => parts.join('/'),
+    },
+    string,
+    name: 'InvoicePaid',
     time: 1700000000000,
     exports: (value: unknown) => `<!--EXPORT_START-->${JSON.stringify(value)}<!--EXPORT_END-->`,
   }
@@ -29,5 +37,27 @@ test.group('stubs', () => {
     )
     assert.include(output, 'inbox_notifications')
     assert.include(output, 'BaseSchema')
+  })
+
+  test('notification stub renders an inbox-aware notification class', async ({ assert }) => {
+    const source = await readFile(join(stubsRoot, 'make/notification.stub'), 'utf8')
+    const output = render(source)
+    assert.include(output, 'app/notifications/invoice_paid_notification.ts')
+    assert.include(output, 'export default class InvoicePaidNotification extends Notification')
+    assert.include(output, "from '@facteurjs/core'")
+    assert.include(output, "from 'adonis-inertia-notifications'")
+    assert.include(output, "name: 'Invoice paid'")
+    assert.include(output, 'deliverBy: { inbox: true }')
+    assert.include(output, 'asInboxMessage()')
+    assert.include(output, '.from(this)')
+  })
+
+  test('config stub lists every option with its default', async ({ assert }) => {
+    const source = await readFile(join(stubsRoot, 'config/inbox.stub'), 'utf8')
+    const output = render(source)
+    assert.include(output, '"to":"config/inbox.ts"')
+    assert.include(output, 'defineConfig({')
+    assert.include(output, "// routePrefix: '/_notifications'")
+    assert.include(output, '// pruneAfterDays: 90')
   })
 })

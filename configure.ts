@@ -1,0 +1,51 @@
+import type Configure from '@adonisjs/core/commands/configure'
+
+import { stubsRoot } from './stubs/main.js'
+
+export async function configure(command: Configure) {
+  const codemods = await command.createCodemods()
+
+  await codemods.makeUsingStub(stubsRoot, 'config/inbox.stub', {})
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
+    time: Date.now(),
+  })
+
+  await codemods.updateRcFile((rcFile) => {
+    rcFile.addProvider('adonis-inertia-notifications/notifications_provider')
+    rcFile.addCommand('adonis-inertia-notifications/commands')
+  })
+
+  /**
+   * Router middleware runs after the session middleware in the default
+   * kernel, which the toast middleware needs: its flash is only committed
+   * when it runs inside the session.
+   */
+  await codemods.registerMiddleware('router', [
+    { path: 'adonis-inertia-notifications/toast_middleware' },
+  ])
+
+  const log = (line = '') => command.logger.log(line)
+  command.logger.info('adonis-inertia-notifications is configured. Finish the wiring:')
+  log()
+  log('  1. Add the channel to config/notifications.ts (Facteur):')
+  log("       import { inboxChannel } from 'adonis-inertia-notifications'")
+  log('       // channels: { inbox: inboxChannel() }')
+  log()
+  log('  2. Make your User model a recipient:')
+  log("       import { withInbox } from 'adonis-inertia-notifications'")
+  log('       export default class User extends compose(BaseModel, withInbox()) {')
+  log('         notificationTargets() {')
+  log('           return { inbox: { notifiableId: String(this.id) } }')
+  log('         }')
+  log('       }')
+  log()
+  log('  3. Register the routes in start/routes.ts:')
+  log('       router.notifications({ middleware: [middleware.auth()] })')
+  log()
+  log('  4. Share the inbox and the toasts in your Inertia middleware:')
+  log('       share(ctx) { return { ...shareInbox(ctx) } }')
+  log('       flash(ctx) { return { ...flashToasts(ctx) } }')
+  log()
+  log('  The toast middleware was added to the router stack in start/kernel.ts. It must')
+  log('  stay after the session middleware, or the flash is not committed.')
+}
