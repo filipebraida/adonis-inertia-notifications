@@ -396,7 +396,9 @@ Inertia visits:
 ### Shared prop
 
 `shareInbox(ctx)` adds `inbox` (configurable) to every page, always included in
-partial reloads:
+partial reloads. The key is typed, so the page props know it; if you change
+`sharedProp` (or `flashKey`), name the key for the types too:
+`shareInbox<'myInbox'>(ctx)`, `flashToasts<'alerts'>(ctx)`.
 
 ```json
 {

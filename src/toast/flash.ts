@@ -41,13 +41,20 @@ export function previousToasts(ctx: HttpContext): ToastData[] {
  * redirect) and the ones queued in this one. Draining the queue here is
  * what keeps the middleware from flashing them again after the render, so
  * a toast shows exactly once.
+ *
+ * Typed like `shareInbox`: an app that sets `flashKey` names it,
+ * `flashToasts<'alerts'>(ctx)`.
  */
-export function flashToasts(ctx: HttpContext): Record<string, { toasts: ToastData[] }> | {} {
+export function flashToasts<Key extends string = 'notifications'>(
+  ctx: HttpContext
+): { [K in Key]?: { toasts: ToastData[] } } {
   const key = toastFlashKey()
   const toasts: ToastData[] = [
     ...previousToasts(ctx),
     ...((ctx as Partial<HttpContext>).toast?.drain() ?? []),
   ]
   consumed.add(ctx)
-  return toasts.length > 0 ? { [key]: { toasts } } : {}
+  return (toasts.length > 0 ? { [key]: { toasts } } : {}) as {
+    [K in Key]?: { toasts: ToastData[] }
+  }
 }

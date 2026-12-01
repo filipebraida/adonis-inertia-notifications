@@ -9,6 +9,7 @@ import { flashToasts } from '../../src/toast/flash.js'
 import ToastMiddleware from '../../src/toast/toast_middleware.js'
 import { ToastQueue } from '../../src/toast/toast_queue.js'
 import type { InboxConfig } from '../../src/types.js'
+import type { ToastData } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -224,6 +225,23 @@ test.group('Toast flow', (group) => {
     const next = await agent.get('/render')
     assert.deepEqual(Object.keys(next.body), ['alerts'])
     assert.deepEqual(titles(next.body, 'alerts'), ['A'])
+  })
+
+  test('is typed under the default key, or under the key the app names', async ({ assert }) => {
+    await setup({ flashKey: 'alerts' })
+    const ctx = new HttpContextFactory().create()
+    Object.defineProperty(ctx, 'toast', { value: new ToastQueue() })
+    ctx.toast.success('Saved')
+
+    const flash: { alerts?: { toasts: ToastData[] } } = flashToasts<'alerts'>(ctx)
+    assert.deepEqual(
+      flash.alerts?.toasts.map(({ title }) => title),
+      ['Saved']
+    )
+
+    const byDefault = flashToasts(ctx)
+    // @ts-expect-error the default key is `notifications`, so another key is a type error
+    assert.isUndefined(byDefault.alerts)
   })
 
   test('class instances are JSON bodies too', async ({ assert }) => {

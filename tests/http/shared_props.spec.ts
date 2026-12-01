@@ -4,12 +4,13 @@ import { HttpContextFactory, RequestFactory } from '@adonisjs/core/factories/htt
 import type { HttpContext } from '@adonisjs/core/http'
 import { symbols } from '@adonisjs/inertia'
 import { InertiaFactory } from '@adonisjs/inertia/factories'
-import type { PageProps } from '@adonisjs/inertia/types'
+import type { AlwaysProp, PageProps } from '@adonisjs/inertia/types'
 
 import { shareInbox } from '../../src/http/shared_props.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import type { InboxSharedProp } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 const fixture = (name: string) =>
@@ -192,10 +193,24 @@ test.group('shareInbox', (group) => {
 
   test('sharedProp changes the key', async ({ assert }) => {
     await setup({ sharedProp: 'notificationsInbox' })
-    const shared = shareInbox(makeCtx({ auth: withUser() }))
+    const shared = shareInbox<'notificationsInbox'>(makeCtx({ auth: withUser() }))
     assert.deepEqual(Object.keys(shared), ['notificationsInbox'])
     const value = await resolve(shared.notificationsInbox)
     assert.equal(value.url, '/_notifications')
+  })
+
+  test('is typed under the default key, or under the key the app names', async ({ assert }) => {
+    await setup({ sharedProp: 'notificationsInbox' })
+    const ctx = makeCtx({ auth: withUser() })
+
+    const shared = shareInbox<'notificationsInbox'>(ctx)
+    const prop: AlwaysProp<InboxSharedProp | null> = shared.notificationsInbox
+    const value = await resolve(prop)
+    assert.isNull(value.channel)
+
+    const byDefault = shareInbox(ctx)
+    // @ts-expect-error the default key is `inbox`, so another key is a type error
+    assert.isUndefined(byDefault.other)
   })
 
   test('url and allowedActions follow the config', async ({ assert }) => {

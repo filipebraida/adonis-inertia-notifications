@@ -69,8 +69,14 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
  * runs, unless `resolveNotifiableUsing()` was set: then that resolver
  * decides, and a `null` from it gives a `null` prop. The value is lazy, so it is only computed when the page is
  * rendered, and an "always" prop, so partial reloads still refresh the bell.
+ *
+ * The key is typed, so the page props know `inbox`; an app that sets
+ * `sharedProp` names it too: `shareInbox<'myInbox'>(ctx)`. A config value
+ * is only known at runtime, so the type cannot follow it on its own.
  */
-export function shareInbox(ctx: HttpContext): Record<string, AlwaysProp<InboxSharedProp | null>> {
+export function shareInbox<Key extends string = 'inbox'>(
+  ctx: HttpContext
+): { [K in Key]: AlwaysProp<InboxSharedProp | null> } {
   // Looked up synchronously: the prop key is spread into `share()`.
   const manager = activeManager()
   const key = manager?.config.sharedProp ?? 'inbox'
@@ -109,5 +115,5 @@ export function shareInbox(ctx: HttpContext): Record<string, AlwaysProp<InboxSha
     ? inertia.always(value as any)
     : ({ value, [symbols.ALWAYS_PROP]: true } as AlwaysProp<InboxSharedProp | null>)
 
-  return { [key]: prop }
+  return { [key]: prop } as { [K in Key]: AlwaysProp<InboxSharedProp | null> }
 }
