@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 
 import * as client from '../../src/client/core/index.ts'
 import type {
+  BindingsOptions,
   InboxApi,
   InboxFilter,
   InboxState,
@@ -9,6 +10,7 @@ import type {
   InitOptions,
   NotificationsClient,
   RealtimeAdapter,
+  RequestFailure,
   ToastApi,
   ToastState,
 } from '../../src/client/core/index.ts'
@@ -23,6 +25,7 @@ import type {
 
 // Compile-time only: the public types must stay importable.
 export type PublicTypes = [
+  BindingsOptions,
   InboxApi,
   InboxFilter,
   InboxState,
@@ -30,6 +33,7 @@ export type PublicTypes = [
   InitOptions,
   NotificationsClient,
   RealtimeAdapter,
+  RequestFailure,
   ToastApi,
   ToastState,
   ActionData,

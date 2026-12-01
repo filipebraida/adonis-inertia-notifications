@@ -698,11 +698,15 @@ initNotifications({
 - The inbox's own requests never toast; the inbox exposes its failures in
   `error`. They are told apart by the error object Inertia's client throws
   back to the caller, so an app request to the same url at the same moment
-  still toasts. While an inbox request is in flight, a failure waits for it
-  to settle before toasting, however long your own `http.onError` handlers
-  take, and at most 10 s. A custom http client must rethrow the same error
-  object it passed to `http.processError()` (Inertia's XHR and axios clients
-  do), or failures of the inbox may toast too.
+  still toasts. While an inbox request is in flight, any failure waits up to
+  10 s for it to settle before it is reported. Two cases can still let a
+  failure of the inbox show a toast: an app `http.onError` handler that
+  throws (the inbox's request then rejects with that handler's error, not
+  the original one, so it cannot claim it), and app `http.onError` handlers
+  that take longer than 10 s in total (the wait ends and the failure is
+  reported). A custom http client must rethrow the same error object it
+  passed to `http.processError()` (Inertia's XHR and axios clients do), or
+  failures of the inbox may toast too.
 
 ### `useNotifications()`
 
