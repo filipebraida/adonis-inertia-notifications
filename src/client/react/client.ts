@@ -15,6 +15,8 @@ const detachedBindings: InertiaBindings = {
   onFlash: () => () => {},
   onPage: () => () => {},
   onHttpResponse: () => () => {},
+  onHttpException: () => () => {},
+  onNetworkError: () => () => {},
   visit: () => {},
   request: () => Promise.reject(new Error(MISSING_INIT)),
 }

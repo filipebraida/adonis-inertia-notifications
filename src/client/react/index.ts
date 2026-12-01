@@ -21,6 +21,8 @@ import {
 
 export { transmitAdapter, getNotificationsClient } from '../core/index.js'
 export type {
+  ErrorToastKey,
+  ErrorToastsOption,
   InboxFilter,
   InboxState,
   InitOptions,

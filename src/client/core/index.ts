@@ -5,6 +5,7 @@
  */
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient } from './init.js'
+export type { ErrorToastKey, ErrorToastsOption } from './error_toasts.js'
 export { createInertiaBindings } from './inertia.js'
 export type { InertiaBindings, PageSource } from './inertia.js'
 export { transmitAdapter } from './realtime.js'

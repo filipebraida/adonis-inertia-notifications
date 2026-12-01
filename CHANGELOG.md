@@ -56,6 +56,15 @@
   empty state on the server.
 - `client.destroy()` detaches the client; mounted hooks keep the last state
   instead of throwing.
+- Error toasts (adapted from inertiaui/notifications): a failed Inertia
+  visit (403, 419, 429, 5xx, or no network) shows an error toast in place of
+  Inertia's error dialog, with the `error_toast_` translations.
+  `InitOptions.errorToasts` (on by default) takes a string per status to
+  replace its text, `false` per status to leave it to Inertia, or `false` to
+  turn them off. 422, other 4xx, Inertia error pages and the inbox's own
+  requests never toast; toasts the server sent with the failure replace the
+  error toast; one stable id per kind, so repeats do not stack.
+  `InertiaBindings` gains `onHttpException` and `onNetworkError`.
 - **Breaking — full client toast API** (adapted from inertiaui/notifications):
   - `toast(title, opts?)` is callable (type `info`), with `default`, `info`,
     `success`, `warning`, `error`, `loading`, `update`, `dismiss(id?, reason?)`,

@@ -49,6 +49,18 @@ export interface InertiaBindings {
   onPage(listener: (props: Record<string, unknown>, source: PageSource) => void): () => void
   /** Every response that goes through Inertia's http client, errors included. */
   onHttpResponse(listener: (res: HttpResponseLike) => void): () => void
+  /**
+   * A visit got an answer Inertia would show in its error dialog: an error
+   * status, or a response that is not an Inertia page. Return `false` to
+   * cancel the default (the dialog, or rendering an Inertia error page).
+   * Router event: requests made with `request()` never fire it.
+   */
+  onHttpException(listener: (res: HttpResponseLike) => boolean | void): () => void
+  /**
+   * A visit got no answer at all. Return `false` to cancel the default
+   * (Inertia rejects the visit's promise). Router event, visits only.
+   */
+  onNetworkError(listener: (error: unknown) => boolean | void): () => void
   visit(url: string, opts: VisitOptions): void
   request(
     method: 'get' | 'post',
@@ -70,6 +82,12 @@ interface PageLike {
   props: Record<string, unknown>
 }
 
+/** Inertia's cancelable events: `defaultPrevented` once a listener returned `false`. */
+interface CancelableEvent<D> {
+  detail: D
+  defaultPrevented: boolean
+}
+
 /**
  * The slices of Inertia 3's `router` and `http` we use, as declared in
  * `@inertiajs/core/types/{router,http,types}.d.ts`. Inertia's own `.d.ts`
@@ -80,6 +98,16 @@ interface PageLike {
  */
 interface RouterLike {
   on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
+  // A callback returning `false` makes Inertia call preventDefault()
+  // (`onGlobalEvent` in @inertiajs/core 3.11).
+  on(
+    type: 'httpException',
+    cb: (event: CancelableEvent<{ response: RawResponse }>) => boolean | void
+  ): () => void
+  on(
+    type: 'networkError',
+    cb: (event: CancelableEvent<{ error: unknown }>) => boolean | void
+  ): () => void
   on(
     type: 'navigate' | 'success' | 'clientVisit',
     cb: (event: { detail: { page: PageLike; type?: string; cached?: boolean } }) => void
@@ -240,6 +268,21 @@ export function createInertiaBindings(
         offResponse()
         offError()
       }
+    },
+
+    onHttpException(listener) {
+      return router.on('httpException', (event) => {
+        // An earlier listener (or the app's own) already handled it.
+        if (event.defaultPrevented) return
+        return listener(normalize(event.detail.response))
+      })
+    },
+
+    onNetworkError(listener) {
+      return router.on('networkError', (event) => {
+        if (event.defaultPrevented) return
+        return listener(event.detail.error)
+      })
     },
 
     visit(url, opts) {

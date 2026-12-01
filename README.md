@@ -629,12 +629,55 @@ initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 | `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
 | `toasts`       | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
 | `maxToasts`    | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
+| `errorToasts`  | on                | A toast when an Inertia visit fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                   |
 | `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
 | `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
 tests or HMR). Components still mounted keep showing the last state.
+
+#### Error toasts
+
+When an Inertia visit fails, an error toast takes the place of Inertia's
+error dialog. The texts come from the `error_toast_` translations
+(`setTranslations()`):
+
+| Key       | Default title                | Covers                                      |
+| --------- | ---------------------------- | ------------------------------------------- |
+| `403`     | This action is unauthorized. | 403                                         |
+| `419`     | This page has expired.       | 419 (CSRF token or session expired)         |
+| `429`     | Too many requests.           | 429                                         |
+| `500`     | Something went wrong.        | 500                                         |
+| `503`     | Something went wrong.        | 503                                         |
+| `default` | Something went wrong.        | any other 5xx (500 and 503 fall back to it) |
+| `network` | You appear to be offline.    | a visit that got no answer                  |
+
+```ts
+initNotifications({
+  errorToasts: {
+    419: 'Your session expired. Refresh the page.', // replaces the text
+    503: false, // leaves 503 to Inertia's dialog
+  },
+})
+initNotifications({ errorToasts: false }) // Inertia's dialog for everything
+```
+
+- Other statuses (404, a bare 409) keep Inertia's behaviour, and validation
+  errors (422) never toast: show them next to the form fields. A 409 asset
+  version mismatch is a full reload Inertia does on its own.
+- An Inertia page answered with an error status (your own error page)
+  renders as usual, without a toast.
+- When the server sent toasts with the failure, they take the place of the
+  error toast; the dialog still stays away.
+- Each kind has a fixed id, so a failure repeated while its toast is open
+  updates that toast instead of stacking another. Error toasts stay open
+  until dismissed (`toasts.persistentErrors`).
+- Requests made with `useHttp`/`http` directly, and the inbox's own
+  requests, are not covered: the inbox exposes its failures in `error`.
+- In development this also hides the error page Inertia would show in its
+  dialog for a 500; pass `errorToasts: { 500: false, default: false }` (or
+  `false`) to keep it while debugging.
 
 ### `useNotifications()`
 

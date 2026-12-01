@@ -26,6 +26,30 @@ function fakeRouter() {
     fire(name: string, detail: unknown) {
       listeners.get(name)?.forEach((cb) => cb({ detail }))
     },
+    /**
+     * A cancelable event the way Inertia 3.11 dispatches it: its
+     * `onGlobalEvent` wrapper calls `preventDefault()` when a callback
+     * returns `false`, and the dispatch returns `false` once the default
+     * was prevented (no error dialog). `prevented` starts it cancelled, as
+     * if an earlier listener of the app had handled it.
+     */
+    dispatch(name: string, detail: unknown, prevented = false) {
+      const event = {
+        detail,
+        cancelable: true,
+        defaultPrevented: prevented,
+        preventDefault() {
+          event.defaultPrevented = true
+        },
+      }
+      listeners.get(name)?.forEach((cb) => {
+        const result = cb(event)
+        if (event.cancelable && !event.defaultPrevented && result === false) {
+          event.preventDefault()
+        }
+      })
+      return !event.defaultPrevented
+    },
     count(name: string) {
       return listeners.get(name)?.size ?? 0
     },
@@ -304,5 +328,73 @@ test.group('createInertiaBindings', () => {
     const res = await bindings.request('get', '/n')
     assert.equal(res.status, 200)
     assert.lengthOf(reported, 1)
+  })
+
+  test('onHttpException hears the router, normalized, and returning false cancels the dialog', ({
+    assert,
+  }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    let answer: boolean | void
+    const off = bindings.onHttpException((res) => {
+      seen.push({ status: res.status, headers: res.headers, data: res.data })
+      return answer
+    })
+
+    const response = { status: 500, data: '<h1>Server Error</h1>', headers: { 'X-A': 'b' } }
+    assert.isTrue(router.dispatch('httpException', { response }))
+    answer = false
+    assert.isFalse(router.dispatch('httpException', { response }))
+    assert.deepEqual(seen[0], {
+      status: 500,
+      headers: { 'x-a': 'b' },
+      data: '<h1>Server Error</h1>',
+    })
+
+    off()
+    assert.equal(router.count('httpException'), 0)
+  })
+
+  test('onHttpException leaves an event an earlier listener already cancelled', ({ assert }) => {
+    const { router, bindings } = setup()
+    let calls = 0
+    bindings.onHttpException(() => {
+      calls++
+      return false
+    })
+    router.dispatch('httpException', { response: { status: 500, data: '', headers: {} } }, true)
+    assert.equal(calls, 0)
+  })
+
+  test('onNetworkError hears the router and returning false cancels the default', ({ assert }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    const off = bindings.onNetworkError((error) => {
+      seen.push(error)
+      return false
+    })
+    const error = new Error('Network error')
+    assert.isFalse(router.dispatch('networkError', { error }))
+    assert.deepEqual(seen, [error])
+    off()
+    assert.equal(router.count('networkError'), 0)
+  })
+
+  test('requests of the inbox never reach the visit error listeners', async ({ assert }) => {
+    // `request` uses Inertia's http client directly. Its failures run the
+    // http error handlers only; `httpException` and `networkError` are
+    // router events, fired for visits alone.
+    let status = 500
+    const { router, bindings } = setup(() => ({ status, data: '', headers: {} }))
+    const failures: unknown[] = []
+    bindings.onHttpException((res) => void failures.push(res))
+    bindings.onNetworkError((error) => void failures.push(error))
+    // A listener on the router would see anything the adapter forwarded.
+    router.on('httpException', () => failures.push('router'))
+
+    await bindings.request('get', '/n')
+    status = 419
+    await bindings.request('post', '/n/read')
+    assert.deepEqual(failures, [])
   })
 })

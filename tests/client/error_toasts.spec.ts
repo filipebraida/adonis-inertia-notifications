@@ -1,0 +1,205 @@
+// Ported in part from inertiaui/notifications (js/toast.test.ts, "error toasts"), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import {
+  getNotificationsClient,
+  initNotifications,
+  type InitOptions,
+} from '../../src/client/core/init.ts'
+import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
+import { TOASTS_HEADER } from '../../src/wire.ts'
+import { fakeBindings } from './helpers.ts'
+import { BASE, prop, tick } from './inbox_setup.ts'
+
+function init(opts: InitOptions = {}) {
+  const bindings = fakeBindings()
+  const client = initNotifications(bindings, { crossTab: false, ...opts })
+  const shown = () =>
+    client.toast.store
+      .getSnapshot()
+      .toasts.filter((t) => t.state !== 'closing')
+      .map((t) => ({ type: t.type, title: t.title, description: t.description }))
+  return { bindings, client, shown }
+}
+
+/** A failed visit whose answer is not an Inertia page (an HTML error page, say). */
+const failure = (status: number, headers: Record<string, string> = {}): HttpResponseLike => ({
+  status,
+  headers,
+  data: '<h1>Server Error</h1>',
+})
+
+const networkError = () => Object.assign(new Error('Network error'), { code: 'ERR_NETWORK' })
+
+test.group('error toasts', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    setTranslations(DEFAULT_TRANSLATIONS)
+  })
+
+  test('a 500 from a visit shows an error toast with the default text, instead of the dialog', ({
+    assert,
+  }) => {
+    const { bindings, shown } = init()
+    // `false`: the default was prevented, Inertia shows no error dialog.
+    assert.isFalse(bindings.emitHttpException(failure(500)))
+    assert.deepEqual(shown(), [
+      { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
+    ])
+  })
+
+  test('each covered status has its own text', ({ assert }) => {
+    const { bindings, shown } = init()
+    bindings.emitHttpException(failure(419))
+    bindings.emitHttpException(failure(403))
+    bindings.emitHttpException(failure(429))
+    bindings.emitHttpException(failure(503))
+    bindings.emitHttpException(failure(502))
+    assert.deepEqual(shown(), [
+      {
+        type: 'error',
+        title: 'This page has expired.',
+        description: 'Refresh the page and try again.',
+      },
+      { type: 'error', title: 'This action is unauthorized.', description: null },
+      { type: 'error', title: 'Too many requests.', description: 'Wait a moment and try again.' },
+      { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
+      { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
+    ])
+  })
+
+  test('errorToasts: false shows nothing and leaves the dialog to Inertia', ({ assert }) => {
+    const { bindings, shown } = init({ errorToasts: false })
+    assert.isTrue(bindings.emitHttpException(failure(500)))
+    assert.isTrue(bindings.emitNetworkError(networkError()))
+    assert.deepEqual(shown(), [])
+  })
+
+  test('a network error shows a toast and leaves the rest to Inertia', ({ assert }) => {
+    const { bindings, shown } = init()
+    // Not cancelled: there is no dialog to replace, and cancelling would
+    // also skip what Inertia does for a failed prefetch.
+    assert.isTrue(bindings.emitNetworkError(networkError()))
+    assert.deepEqual(shown(), [
+      {
+        type: 'error',
+        title: 'You appear to be offline.',
+        description: 'Check your connection and try again.',
+      },
+    ])
+  })
+
+  test('failures of the inbox routes show no toast: the store exposes them', async ({ assert }) => {
+    const { bindings, client, shown } = init()
+    let status = 500
+    bindings.respond(() => ({ status, headers: {}, data: {} }))
+    bindings.emitPage({ inbox: prop() })
+
+    await client.inbox.load()
+    status = 419
+    await client.inbox.read('x')
+    await tick()
+    assert.deepEqual(shown(), [])
+    assert.isNotNull(client.inbox.store.getSnapshot().error)
+    assert.isTrue(bindings.requests.every((r) => r.url.startsWith(BASE)))
+  })
+
+  test('a string replaces the text of a status; false leaves that status to Inertia', ({
+    assert,
+  }) => {
+    const { bindings, shown } = init({ errorToasts: { 419: 'Session expired', 403: false } })
+    assert.isFalse(bindings.emitHttpException(failure(419)))
+    assert.isTrue(bindings.emitHttpException(failure(403)))
+    assert.deepEqual(shown(), [{ type: 'error', title: 'Session expired', description: null }])
+  })
+
+  test('default covers the other server errors; 500 and 503 fall back to it', ({ assert }) => {
+    const { bindings, shown } = init({
+      errorToasts: { default: false, 503: 'Down for maintenance' },
+    })
+    assert.isTrue(bindings.emitHttpException(failure(500)))
+    assert.isTrue(bindings.emitHttpException(failure(502)))
+    assert.isFalse(bindings.emitHttpException(failure(503)))
+    assert.deepEqual(shown(), [{ type: 'error', title: 'Down for maintenance', description: null }])
+
+    getNotificationsClient()!.destroy()
+    const other = init({ errorToasts: { default: 'Server error', network: 'Offline' } })
+    other.bindings.emitHttpException(failure(500))
+    other.bindings.emitNetworkError(networkError())
+    assert.deepEqual(
+      other.shown().map((t) => t.title),
+      ['Server error', 'Offline']
+    )
+  })
+
+  test('validation errors, uncovered statuses and 409 never toast', ({ assert }) => {
+    const { bindings, shown } = init()
+    // A 422 with a JSON body, as a non-Inertia validation answer would carry.
+    assert.isTrue(bindings.emitHttpException({ status: 422, headers: {}, data: { errors: {} } }))
+    assert.isTrue(bindings.emitHttpException(failure(404)))
+    // A 409 asset-version mismatch carries x-inertia-location and Inertia
+    // follows it without firing httpException; a bare 409 is not covered.
+    assert.isTrue(bindings.emitHttpException(failure(409)))
+    // httpException also fires for a non-Inertia 200 (an HTML page).
+    assert.isTrue(bindings.emitHttpException(failure(200)))
+    assert.deepEqual(shown(), [])
+  })
+
+  test('an Inertia page with an error status renders the app error page instead', ({ assert }) => {
+    const { bindings, shown } = init()
+    // Cancelling would stop Inertia from rendering the page.
+    assert.isTrue(bindings.emitHttpException(failure(500, { 'x-inertia': 'true' })))
+    assert.deepEqual(shown(), [])
+  })
+
+  test('toasts the server sent with the failure take the place of the error toast', ({
+    assert,
+  }) => {
+    const { bindings, shown } = init()
+    const toasts = Buffer.from(
+      JSON.stringify([{ id: 'd1', explicitId: false, type: 'error', title: 'Report not saved' }])
+    ).toString('base64')
+    const response = failure(500, { [TOASTS_HEADER.toLowerCase()]: toasts })
+    // Inertia's http client hands the response to the response listeners
+    // before the router decides on its dialog.
+    bindings.emitHttpResponse(response)
+    assert.isFalse(bindings.emitHttpException(response))
+    assert.deepEqual(
+      shown().map((t) => t.title),
+      ['Report not saved']
+    )
+  })
+
+  test('repeated failures update one toast per kind instead of stacking', ({ assert }) => {
+    const { bindings, client, shown } = init()
+    bindings.emitHttpException(failure(500))
+    bindings.emitHttpException(failure(500))
+    bindings.emitHttpException(failure(419))
+    bindings.emitNetworkError(networkError())
+    bindings.emitNetworkError(networkError())
+    assert.deepEqual(
+      shown().map((t) => t.title),
+      ['Something went wrong.', 'This page has expired.', 'You appear to be offline.']
+    )
+    // Explicit ids: a plain toast with the same text is never counted into them.
+    assert.isTrue(client.toast.store.getSnapshot().toasts.every((t) => t.explicitId))
+  })
+
+  test('the texts come from the translations at the time of the failure', ({ assert }) => {
+    const { bindings, shown } = init()
+    setTranslations({
+      error_toast_network: 'Je bent offline.',
+      error_toast_network_description: '',
+    })
+    bindings.emitNetworkError(networkError())
+    assert.deepEqual(shown(), [{ type: 'error', title: 'Je bent offline.', description: null }])
+  })
+
+  test('destroy() removes the error listeners', ({ assert }) => {
+    const { bindings, client } = init()
+    client.destroy()
+    assert.equal(bindings.listenerCount(), 0)
+    assert.isTrue(bindings.emitHttpException(failure(500)))
+  })
+})
