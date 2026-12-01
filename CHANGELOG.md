@@ -14,7 +14,12 @@
   (`initNotifications`, `getNotificationsClient`, `createInertiaBindings`,
   `transmitAdapter`, `runAction`, `InboxHttpError` and their types).
   `transmitAdapter` also takes a promise or a factory for a lazily loaded
-  Transmit client.
+  Transmit client; a factory runs on the first subscription only, so a page
+  without a channel (logged out) opens no connection.
+- The shared prop is also read from client-side visits (`router.replace`,
+  `router.push`, `replaceProp`), and a `load()` called before the first page
+  is reported (a page's mount effect) waits for the shared prop instead of
+  requesting an empty url.
 - Realtime through `@adonisjs/transmit`: new items and changes reach every tab
   of the recipient; the tab that made a change is left out via `x-transmit-uid`.
   `realtime: false` (or no adapter) turns it off.

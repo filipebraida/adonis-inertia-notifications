@@ -214,6 +214,52 @@ test.group('Inbox store | hydrate', () => {
 })
 
 test.group('Inbox store | load', () => {
+  test('a load before the shared prop waits for it, then loads its filter', async ({ assert }) => {
+    // A page's mount effect may run before Inertia reports the first page.
+    const { api, state, urls } = setup({
+      [`get ${BASE}?filter=unread`]: list([item(ID1)], counts(1, 1)),
+    })
+    let done = false
+    const loading = api.load('unread').then(() => (done = true))
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(urls(), [])
+    assert.isFalse(done)
+    assert.isTrue(state().loading)
+    assert.equal(state().filter, 'unread')
+    assert.isFalse(state().loaded)
+
+    api.hydrate(prop())
+    await loading
+    assert.deepEqual(urls(), [`get ${BASE}?filter=unread`])
+    assert.isTrue(state().loaded)
+    assert.isFalse(state().loading)
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1]
+    )
+  })
+
+  test('two loads before the shared prop fetch once, the last filter', async ({ assert }) => {
+    const { api, state, urls } = setup({ [`get ${BASE}`]: list([item(ID2)]) })
+    const first = api.load('unread')
+    const second = api.load('all')
+    api.hydrate(prop())
+    await Promise.all([first, second])
+    assert.deepEqual(urls(), [`get ${BASE}`])
+    assert.equal(state().filter, 'all')
+    assert.isTrue(state().loaded)
+  })
+
+  test('a logged-out prop ends a load that was waiting, without a request', async ({ assert }) => {
+    const { api, state, urls } = setup()
+    const loading = api.load()
+    api.hydrate(null)
+    await loading
+    assert.deepEqual(urls(), [])
+    assert.isFalse(state().loading)
+    assert.isFalse(state().loaded)
+  })
+
   test('load replaces items, cursor and counts', async ({ assert }) => {
     const { api, state, urls } = setup({ [`get ${BASE}`]: ok(listFixture) })
     api.hydrate(prop())

@@ -564,16 +564,16 @@ const { counts, items, loaded, loading, error, read, load } = useNotifications()
 | `error`                                        | `Error \| null`                      | The last failed request; optimistic changes are rolled back when one fails. |
 | `channel`, `url`, `allowedActions`, `revision` |                                      | From the shared prop.                                                       |
 
-| Action                            | Description                                                     |
-| --------------------------------- | --------------------------------------------------------------- |
-| `load(filter?)` / `loadMore()`    | Fetch the first / next page of the list.                        |
-| `read(id)` / `unread(id)`         | Optimistic; the counts update at once.                          |
-| `archive(id)` / `unarchive(id)`   | Optimistic.                                                     |
-| `remove(id)`                      | Deletes the item.                                               |
-| `complete(id, action?)`           | Completes an actionable item.                                   |
-| `markAllRead()` / `markAllSeen()` | Bulk actions; call `markAllSeen()` when the panel opens.        |
-| `refresh({ list? })`              | Refetch the counts (and the loaded list, unless `list: false`). |
-| `runAction(action)`               | Run an item action: Inertia visit, external link or DOM event.  |
+| Action                            | Description                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `load(filter?)` / `loadMore()`    | Fetch the first / next page of the list; a `load()` before the shared prop is seen waits for it. |
+| `read(id)` / `unread(id)`         | Optimistic; the counts update at once.                                                           |
+| `archive(id)` / `unarchive(id)`   | Optimistic.                                                                                      |
+| `remove(id)`                      | Deletes the item.                                                                                |
+| `complete(id, action?)`           | Completes an actionable item.                                                                    |
+| `markAllRead()` / `markAllSeen()` | Bulk actions; call `markAllSeen()` when the panel opens.                                         |
+| `refresh({ list? })`              | Refetch the counts (and the loaded list, unless `list: false`).                                  |
+| `runAction(action)`               | Run an item action: Inertia visit, external link or DOM event.                                   |
 
 Every action is bound once per client, so the functions keep their identity
 across renders.

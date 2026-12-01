@@ -207,6 +207,34 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     await closeBuffer(owner)
   }
 
+  // A load asked for before the shared prop names the url: a page's mount
+  // effect can run before Inertia reports the first page. It runs once the
+  // prop arrives (the last filter asked wins), or ends with a logout prop.
+  let waiting: { filter: InboxFilter; done: Array<() => void> } | null = null
+
+  function load(filter: InboxFilter = get().filter): Promise<void> {
+    if (get().ready) return fetchPage(filter, false)
+    const switching = filter !== get().filter
+    patch({
+      loading: true,
+      error: null,
+      filter,
+      ...(switching ? { items: [], loaded: false, nextCursor: null } : {}),
+    })
+    return new Promise((resolve) => {
+      waiting = { filter, done: [...(waiting?.done ?? []), resolve] }
+    })
+  }
+
+  function releaseWaiting(run: boolean) {
+    if (!waiting) return
+    const { filter, done } = waiting
+    waiting = null
+    const settle = () => done.forEach((resolve) => resolve())
+    if (run) void fetchPage(filter, false).then(settle)
+    else settle()
+  }
+
   async function loadMore() {
     const s = get()
     if (!s.loaded || s.nextCursor === null || s.loading) return
@@ -425,6 +453,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         reset()
         latestIds = []
         core.set(initialState())
+        releaseWaiting(false)
         return
       }
       latestIds = prop.latestIds
@@ -462,9 +491,10 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
       // The list is stale: refresh it without clearing what is on screen.
       if (stale && s.loaded) void fetchPage(s.filter, true)
+      releaseWaiting(true)
     },
 
-    load: (filter) => fetchPage(filter ?? get().filter, false),
+    load,
     loadMore,
 
     read: (id) => optimistic('read', byId(id), () => http.act(id, 'read')),
