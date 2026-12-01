@@ -110,6 +110,23 @@ function setup(settings: Partial<ToasterSettings> = {}) {
     if (selector === ':hover') return !!hovering?.isConnected && this.contains(hovering)
     return matches.call(this, selector)
   }
+  // If anything below throws, the fakes go back before the error leaves:
+  // the test's cleanup never runs then, and later tests would inherit them.
+  try {
+    return build(settings, timers, matches)
+  } catch (error) {
+    timers.restore()
+    elementProto.matches = matches
+    hovering = null
+    throw error
+  }
+}
+
+function build(
+  settings: Partial<ToasterSettings>,
+  timers: ReturnType<typeof fakeTimers>,
+  matches: (this: Element, selector: string) => boolean
+) {
   const clock = fakeClock()
   const api = createToastApi(clock)
   let current: ToasterSettings = { ...defaults, ...settings }
@@ -317,6 +334,24 @@ function spyListeners(targets: EventTarget[]) {
 }
 
 test.group('toaster: helpers', () => {
+  test('setup restores the fakes when it fails midway', ({ assert }) => {
+    const realTimeout = globalThis.setTimeout
+    const realNow = Date.now
+    const realMatches = elementProto.matches
+    const createElement = document.createElement
+    document.createElement = (() => {
+      throw new Error('boom')
+    }) as never
+    try {
+      assert.throws(() => setup(), 'boom')
+    } finally {
+      document.createElement = createElement
+    }
+    assert.strictEqual(globalThis.setTimeout, realTimeout)
+    assert.strictEqual(Date.now, realNow)
+    assert.strictEqual(elementProto.matches, realMatches)
+  })
+
   test('announces the type, the title as a sentence, the description and alt texts', ({
     assert,
   }) => {
