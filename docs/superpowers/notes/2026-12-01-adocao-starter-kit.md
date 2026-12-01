@@ -52,10 +52,10 @@ Status em 2026-12-01 (pré-0.1.0). Os commits sem prefixo são do pacote; os com
 | Saída do `configure` falha no Prettier | a | Resolvido em parte (`4edc53f`): o `configure` avisa para rodar o formatador. A saída continua no estilo dos codemods |
 | Nomes de rota padrão `notifications.*` colidem com a página do app | a | Resolvido (`7450a86`): o padrão é `inbox.*`, e o kit mantém `as: 'inbox'` |
 | `load()` espera para sempre se a página não tiver a chave da prop | a | Resolvido (`2aa6d2d`) |
-| Uma lista por client (sino × página) | b | Aberto. O contorno do kit está marcado como temporário (kit `5012761`) |
-| Contagens da prop sobrescrevem uma mudança já confirmada (geral) | b | Aberto. O `await read()` continua no README e na skill (kit `5012761`) |
+| Uma lista por client (sino × página) | b | Aberto: Plano 2b. Exige reestruturar o store, com desenho próprio. O contorno do kit está marcado como temporário (kit `5012761`) |
+| Contagens da prop sobrescrevem uma mudança já confirmada (geral) | b | Resolvido (`1d6eae4`): as contagens levam `at` e o cliente só avança. O kit tirou o `await read()` (kit `3968250`, `3775ca4`). Validado no navegador: cenário 11 |
 | Fakes do Inertia não modelam `clientVisit` nem o timing da página inicial | b | Aberto |
-| Sem estado "realtime conectado" | b | Aberto. Ver também o achado 1 abaixo |
+| Sem estado "realtime conectado" | b | Resolvido (`ac476cb`): `RealtimeAdapter.onStatus` e polling das contagens enquanto cai (`fallbackPoll`, 30 s). Validado no navegador: cenário 12 |
 | Reconexão após restart não testada | b | Testado no Playwright (cenário 10). Achou o bug do achado 1, corrigido no kit |
 | `send()` de processo curto: publish fire-and-forget | c (+b) | Documentado (`9ef94d9`). PR upstream continua em aberto |
 | Multi-node: Redis obrigatório atrás de load balancer | c | Documentado (`9ef94d9`) |
@@ -70,7 +70,7 @@ Status em 2026-12-01 (pré-0.1.0). Os commits sem prefixo são do pacote; os com
    - A opção é do cliente Transmit que o app cria, então a correção fica no kit (`2ee1b92`, `maxReconnectAttempts: Number.POSITIVE_INFINITY` em `use_transmit.ts`).
    - O README do pacote passou a recomendar a mesma opção (`224cec0`).
    - Depois da correção, as abas voltam a assinar uns 300 ms depois de o servidor subir.
-   - Fica para o 2b: o pacote poderia perceber a desistência (`onReconnectFailed`) e cair para polling das contagens, junto com o estado de realtime.
+   - Resolvido depois (`ac476cb`): enquanto o tempo real está fora, o pacote faz polling das contagens. Cobre também o stream fechado por erro HTTP (cenário 12).
 2. **Reinício curto funciona.** Com 1,5 s de queda, as 4 abas voltam a assinar entre 30 e 40 ms depois de o servidor subir. Uma notificação enviada durante a queda aparece pelo refresh da reconexão em cerca de 120 ms, e a seguinte chega em tempo real.
 3. **Configuração do `release-it`:**
    - O repo não tem remote, e o `release-it` exige upstream e faz push.
@@ -85,16 +85,16 @@ Status em 2026-12-01 (pré-0.1.0). Os commits sem prefixo são do pacote; os com
 - Erro de `loadMore` ou de recarga invisível numa aba já carregada: resolvido (kit `6a38262`). O erro aparece embaixo da lista, com "Tentar de novo", tem i18n en/pt e a story `LoadMoreFailed`.
 - O pacote foi reinjetado e o lockfile tem o novo piso do Inertia (kit `26242f4`). Nada quebrou com as Tasks 1–3.
 - Realtime não voltava depois de uma queda longa: resolvido (kit `2ee1b92`, achado 1).
-- O toast do pacote só leva a primeira ação para o sonner: aberto (PR separado do kit).
+- O toast do pacote só leva a primeira ação para o sonner: resolvido (kit `bfcf52e`). A segunda vira o botão `cancel`. O sonner mostra no máximo dois botões.
 - Um fluxo real com `ctx.toast`: aberto (PR separado).
-- "0 segundos atrás" vira "agora há pouco": aberto (PR separado).
+- "0 segundos atrás" vira "agora há pouco": resolvido (kit `f6561e8`). Abaixo de 10 s, en e pt, com teste unitário do formatador.
 - `UserWelcomeNotification` continua com `link: urlFor(...)` vindo do workflow. Trocar para `toRoute` mexeria no tipo dos params e no workflow, então ficou de fora. A skill já cita `toRoute`.
 
-## Suítes (pré-0.1.0)
+## Suítes (pré-0.1.0, depois do adendo)
 
-- Pacote: 402 testes, typecheck e build verdes.
-- Kit: 306/307 (a falha é o health check de disco), typecheck, lint e 54 histórias.
-- Navegador: os 10 cenários passam, mais os 2 extras da adoção e o 10c (queda de 25 s).
+- Pacote: 411 testes em SQLite e os mesmos 411 em Postgres (`pnpm test:pg`). Typecheck e build verdes. `npm pack --dry-run`: 74 arquivos, 75,7 kB.
+- Kit: 309/310 (a falha é o health check de disco), typecheck, lint e 55 histórias.
+- Navegador: os 12 cenários passam, mais os 2 extras da adoção e o 10c (queda de 25 s).
 
 ## Como lançar a 0.1.0
 
@@ -104,7 +104,7 @@ No pacote:
 2. Criar o repo público `github.com/filipebraida/adonis-inertia-notifications`, o mesmo de `repository`/`homepage`/`bugs` no `package.json`. Depois, `git remote add origin ...` e push de `main`.
 3. Conferir que o nome está livre (`npm view adonis-inertia-notifications` dá 404), fazer `npm login` (com 2FA, se ativo) e confirmar com `npm whoami`.
 4. No `CHANGELOG.md`, trocar `## Unreleased` por `## 0.1.0` e commitar. O plugin não escreve o arquivo.
-5. Com a árvore limpa, rodar `pnpm test && pnpm typecheck && pnpm build` e `npm pack --dry-run`. O esperado são 74 arquivos e uns 75 kB: `build/` e os stubs, sem `tests/`, `bin/` ou `playground/`.
+5. Com a árvore limpa, rodar `pnpm test && pnpm test:pg && pnpm typecheck && pnpm build` e `npm pack --dry-run`. O `test:pg` precisa de um Postgres (variáveis `PG_*`). O esperado são 74 arquivos e uns 75 kB: `build/` e os stubs, sem `tests/`, `bin/` ou `playground/`.
 6. Exportar `GITHUB_TOKEN` para a release no GitHub (sem ele, o `release-it` abre o formulário no navegador).
 7. Rodar `pnpm release 0.1.0`, com a versão explícita. Ele faz o bump, o commit `chore(release): 0.1.0`, a tag `v0.1.0`, o push, o `npm publish` (público) e a release no GitHub.
 8. Conferir com `npm view adonis-inertia-notifications version`, que deve dar `0.1.0`.
@@ -125,12 +125,43 @@ Corrigido depois da revisão independente:
 - **Loader do Transmit no kit** (`d9b406e`). Uma falha de download ficava guardada como promise rejeitada, e as novas tentativas do pacote recebiam a mesma rejeição. Agora a falha é esquecida. Não tem teste automatizado, porque o kit não tem harness de teste unitário para hooks do cliente.
 - **Texto sobre reconexão** (README do pacote, comentário e skill do kit). Reconectar para sempre cobre servidor inacessível. Um erro HTTP de proxy (502/503 num deploy) fecha o stream de vez, e o navegador não tenta de novo. A recomendação é usar `poll` como reserva.
 
-Ficam em aberto (menores, candidatos ao Plano 2b):
+O que ficou em aberto nessa revisão foi resolvido no adendo (abaixo), menos o histórico entre tenants.
 
-- Página de prefetch usada numa visita `replace` chega como "do servidor" e pode aplicar contagens antigas.
-- `pageProps` como função em visitas instantâneas recebe uma cópia das props compartilhadas e pode piscar contagens antigas.
-- Respostas de `refresh` das contagens fora de ordem em voltar/avançar rápido; se corrige no evento seguinte.
-- Voltar no histórico para uma página de outro tenant mistura caixas. A causa é a higiene do histórico no app (`clearHistory`/`encryptHistory`).
-- No kit, o "Tentar de novo" depois de uma mutação que falhou chama `loadMore`, e não repete a mutação.
-- Reserva automática para polling quando o tempo real fica muito tempo em `reconnecting`.
+## Adendo: problemas conhecidos corrigidos (2026-12-01)
+
+Pacote:
+
+- **Contagens com hora do servidor** (`1d6eae4`, breaking no fio). `InboxCounts` passa a ser `{ unread, unseen, at }`. O cliente guarda a mais nova e descarta as mais velhas, venham de onde vierem. Isso resolve:
+  - a corrida entre visita e mutação: não é mais preciso esperar o `read()` antes de navegar;
+  - a página de prefetch usada num `replace`;
+  - `pageProps` como função em visitas instantâneas;
+  - respostas de `refresh` fora de ordem.
+  - Também corrigido ali: uma ação que falha não devolve um item apagado em outro lugar nesse meio-tempo.
+- **Polling enquanto o tempo real cai** (`ac476cb`). `RealtimeAdapter.onStatus` e a opção `fallbackPoll` (30 s por padrão; `false` desliga).
+- **Suíte em Postgres** (`08b0767`). `pnpm test:pg` e um job no CI.
+- `toRoute()` em comandos e workers (`357d34a`, da revisão final).
+
+Kit (branch `feat/adonis-inertia-notifications`):
+
+- `4b54c9e`: fixtures das histórias e specs com `at`.
+- `3968250`: o sino e a página abrem a notificação sem esperar o `read()`. O popover fecha no clique.
+- `c87401e`: "Tentar de novo" recarrega a aba atual (`load(slice)`). Um "carregar mais" que falhou continua oferecendo "carregar mais". Nova história `ChangeFailed`.
+- `bfcf52e`: a segunda ação do toast vira o `cancel` do sonner.
+- `f6561e8`: "agora há pouco" abaixo de 10 s (en e pt), também no "último uso" dos tokens.
+- `3775ca4`: a skill troca a gotcha do `await read()` por uma linha sobre `at` e cita o `fallbackPoll`.
+
+Validação no navegador (build de produção, Postgres, Redis, Chromium headless), os 12 cenários passam:
+
+- **11a, corrida sem atraso.** O clique no sino dispara o POST de leitura e a visita no mesmo milissegundo. A prop da página chegou antes da resposta do POST, com a contagem antiga, e foi descartada porque o `at` dela era mais velho. O DOM só mostrou o valor novo.
+- **11b, POST atrasado 400 ms.** A prop da página chega primeiro, e o servidor leu as contagens antes da gravação. O valor antigo aparece por uns 370 ms. Quando o POST responde, o valor novo entra e não volta mais. Isso é esperado: a prop é a leitura mais recente que o servidor tinha.
+- **12a, stream respondido com 503 desde o início.** O Transmit emite `disconnected` e `reconnecting` também para erro HTTP, então o pacote vê a queda. O navegador não tenta de novo. O polling buscou as contagens 30,0 s depois da queda, e o sino andou 26 s depois do envio, sem tempo real.
+- **12b, deploy com abas abertas.** O servidor reinicia e o proxy responde 503. As abas do usuário perdem o tempo real de vez, e o sino andou 24 s depois do envio, pelo polling. As abas de controle, sem o 503, voltaram e receberam em tempo real em 7 ms.
+
+Ficam em aberto, com motivo:
+
+- **Uma lista por tela** (sino × página): Plano 2b. Exige reestruturar o store, com desenho próprio.
+- **Componentes prontos** (sino e página no pacote): é funcionalidade nova, fora do escopo da 0.1.0.
+- **Histórico entre tenants**: voltar no histórico para uma página de outro tenant mistura caixas. É higiene de histórico do app (`clearHistory`/`encryptHistory`), não do pacote.
+- Fakes do Inertia sem `clientVisit` nem o timing da página inicial: continua no 2b.
+- Um fluxo real com `ctx.toast` no kit: continua para um PR separado.
 
