@@ -74,7 +74,7 @@ What you get:
   (`node ace add @facteurjs/adonisjs`)
 - `@vinejs/vine` ^4
 - Optional: `@adonisjs/i18n` ^3 for translated titles
-- Optional, for the React client: `react` ^19 and `@inertiajs/react` ^3
+- Optional, for the React client: `react` ^19 and `@inertiajs/react` ^3.11
 - Optional, for realtime: `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1
 
 ## Install
@@ -704,6 +704,23 @@ export function SonnerBridge() {
 ```
 
 Render `<SonnerBridge />` next to sonner's `<Toaster />`.
+
+### Which pages update the counts
+
+Only a page that came from the server carries fresh counts. A client-side
+visit (`router.push`, `router.replace`, `replaceProp`), a back/forward and a
+prefetched page all reuse props rendered earlier, so the store keeps what it
+knows; after a back/forward or a prefetched page it asks the server for the
+counts. A first page and a change of inbox (another user or tenant) are
+always taken.
+
+One race is left to the app: a server visit started while a change is still
+in flight can render the old counts. Await the action before navigating:
+
+```ts
+await read(item.id)
+router.visit(item.url)
+```
 
 ### SSR
 

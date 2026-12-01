@@ -15,6 +15,14 @@ export interface HttpResponseLike {
  * interface keeps the core testable without a browser router and keeps
  * every Inertia-specific detail in one file.
  */
+/**
+ * Where a page's props came from. Only a `server` page is a fresh answer:
+ * a `client` visit (`router.push`/`replace`, `replaceProp`) reuses the props
+ * already in memory, and a `history` entry or a prefetch `cached` page was
+ * rendered some time ago.
+ */
+export type PageSource = 'server' | 'client' | 'history' | 'cached'
+
 export interface InertiaBindings {
   onFlash(listener: (flash: Record<string, unknown>) => void): () => void
   /**
@@ -22,7 +30,7 @@ export interface InertiaBindings {
    * initial one, when subscribed before Inertia fires it) and after every
    * successful visit, partial reloads included.
    */
-  onPage(listener: (props: Record<string, unknown>) => void): () => void
+  onPage(listener: (props: Record<string, unknown>, source: PageSource) => void): () => void
   /** Every response that goes through Inertia's http client, errors included. */
   onHttpResponse(listener: (res: HttpResponseLike) => void): () => void
   visit(url: string, opts: { method?: string; data?: Record<string, unknown> | null }): void
@@ -58,7 +66,7 @@ interface RouterLike {
   on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
   on(
     type: 'navigate' | 'success' | 'clientVisit',
-    cb: (event: { detail: { page: PageLike } }) => void
+    cb: (event: { detail: { page: PageLike; type?: string; cached?: boolean } }) => void
   ): () => void
   visit(url: string, options: { method: VisitMethod; data?: Record<string, unknown> }): void
 }
@@ -169,14 +177,20 @@ export function createInertiaBindings(
       // client-side visit (`router.push`/`replace`, `replaceProp`) fires
       // `clientVisit`, and no `navigate` at all when it replaces.
       let last: PageLike | null = null
-      const emit = (page: PageLike) => {
+      const emit = (page: PageLike, source: PageSource) => {
         if (page === last) return
         last = page
-        listener(page.props)
+        listener(page.props, source)
       }
-      const offNavigate = router.on('navigate', (event) => emit(event.detail.page))
-      const offSuccess = router.on('success', (event) => emit(event.detail.page))
-      const offClient = router.on('clientVisit', (event) => emit(event.detail.page))
+      const offNavigate = router.on('navigate', (event) => {
+        // `type` exists since Inertia 3.11 (the package's floor). A back or
+        // forward restores props saved in the history entry, and a
+        // prefetched page comes from a cache: both may be old.
+        const { page, type, cached } = event.detail
+        emit(page, type === 'history' ? 'history' : cached ? 'cached' : 'server')
+      })
+      const offSuccess = router.on('success', (event) => emit(event.detail.page, 'server'))
+      const offClient = router.on('clientVisit', (event) => emit(event.detail.page, 'client'))
       return () => {
         offNavigate()
         offSuccess()

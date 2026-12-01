@@ -123,6 +123,40 @@ test.group('initNotifications | sources', (group) => {
   })
 })
 
+test.group('initNotifications | page sources', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  test('the same prop object seen again changes nothing', async ({ assert }) => {
+    // router.push() builds the next page from the current props and fires a
+    // plain navigate: only the object's identity says it is not fresh.
+    const bindings = routedBindings()
+    const client = init(bindings)
+    const state = () => client.inbox.store.getSnapshot()
+    const shared = prop({ counts: counts(3, 3) })
+    bindings.emitPage({ inbox: shared })
+    await client.inbox.read(ID1)
+    assert.deepEqual(state().counts, counts(0, 0))
+
+    bindings.emitPage({ inbox: shared })
+    assert.deepEqual(state().counts, counts(0, 0))
+  })
+
+  test('the source of a page reaches the store', async ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    const state = () => client.inbox.store.getSnapshot()
+    bindings.emitPage({ inbox: prop({ counts: counts(3, 3) }) })
+
+    bindings.emitPage({ inbox: prop({ counts: counts(9, 9) }) }, 'client')
+    assert.deepEqual(state().counts, counts(3, 3))
+
+    bindings.emitPage({ inbox: prop({ counts: counts(9, 9) }) }, 'history')
+    await tick()
+    // The counts route of these bindings answers 7/7.
+    assert.deepEqual(state().counts, counts(7, 7))
+  })
+})
+
 test.group('initNotifications | singleton', (group) => {
   group.each.teardown(() => getNotificationsClient()?.destroy())
 

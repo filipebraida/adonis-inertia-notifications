@@ -113,15 +113,23 @@ export function initNotifications(
   })
   const inbox = createInboxApi(http)
 
+  let lastProp: InboxSharedProp | null = null
   const disposers: Array<() => void> = []
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.
   try {
     disposers.push(connectToastSources(toast, bindings, flashKey))
     disposers.push(
-      bindings.onPage((props) => {
+      bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)
-        if (prop !== undefined) inbox.hydrate(prop)
+        if (prop === undefined) return
+        // `router.push()` builds the next page from the props in memory and
+        // announces it like a server visit. The same prop object seen again
+        // is the tell: a server answer is always a new one. Hydrating it
+        // would put back counts a confirmed change already moved.
+        if (prop !== null && prop === lastProp) return
+        lastProp = prop
+        inbox.hydrate(prop, { source })
       })
     )
 

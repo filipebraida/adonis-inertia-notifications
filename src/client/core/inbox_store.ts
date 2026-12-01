@@ -7,6 +7,7 @@ import type {
   RealtimeMessage,
 } from '../../wire.js'
 import type { InboxHttp, InboxHttpError } from './http.js'
+import type { PageSource } from './inertia.js'
 import {
   applyChange,
   belongsTo,
@@ -34,8 +35,14 @@ export interface InboxState {
 
 export interface InboxApi {
   store: ExternalStore<InboxState>
-  /** Feeds the store from the shared prop; `null` clears it (logout). */
-  hydrate(prop: InboxSharedProp | null): void
+  /**
+   * Feeds the store from the shared prop; `null` clears it (logout). Only a
+   * page that came from the server (the default) carries fresh counts: from
+   * any other source the prop may be older than what the store already
+   * knows, so it only counts for a first page or another inbox, and a
+   * `history` or `cached` page asks the server for the counts instead.
+   */
+  hydrate(prop: InboxSharedProp | null, opts?: { source?: PageSource }): void
   /** Loads the first page of a filter, replacing the items. */
   load(filter?: InboxFilter): Promise<void>
   loadMore(): Promise<void>
@@ -445,10 +452,27 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     return changed(msg.change, msg.counts)
   }
 
+  async function refresh(opts: { list?: boolean } = {}) {
+    const s = get()
+    if (!s.ready) return
+    const reload = opts.list !== false && s.loaded ? fetchPage(s.filter, true) : undefined
+    // Taken after the reload starts, so only a later load or a logout
+    // makes this answer stale.
+    const mine = seq
+    try {
+      const res = await http.counts()
+      // A logout or a newer load since then already decided the counts.
+      if (mine === seq) patch({ counts: res.counts })
+    } catch {
+      // The next poll, reconnect or server answer tries again.
+    }
+    await reload
+  }
+
   return {
     store: core.store,
 
-    hydrate(prop) {
+    hydrate(prop, opts = {}) {
       if (prop === null) {
         reset()
         latestIds = []
@@ -456,8 +480,21 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         releaseWaiting(false)
         return
       }
-      latestIds = prop.latestIds
       const s = get()
+      const source = opts.source ?? 'server'
+      const old = source === 'history' || source === 'cached'
+      // Props that did not just come from the server (a client-side visit,
+      // a history entry, a prefetched page) may predate a change this store
+      // already confirmed: taking their counts would undo it on screen.
+      // They still count when they are all there is (the first page) or
+      // when they name another inbox.
+      const same = s.ready && prop.channel === s.channel && prop.url === s.url
+      if (source !== 'server' && same) {
+        releaseWaiting(true)
+        if (old) void refresh({ list: false })
+        return
+      }
+      latestIds = prop.latestIds
       // The channel names the notifiable (user, tenant) and the url the
       // endpoint: when either changes, this is someone else's inbox, even if
       // both revisions happen to match (two users without notifications
@@ -492,6 +529,8 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       // The list is stale: refresh it without clearing what is on screen.
       if (stale && s.loaded) void fetchPage(s.filter, true)
       releaseWaiting(true)
+      // Adopted for lack of anything better, but old: ask for the counts.
+      if (old) void refresh({ list: false })
     },
 
     load,
@@ -526,22 +565,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       return apply(msg)
     },
 
-    async refresh(opts = {}) {
-      const s = get()
-      if (!s.ready) return
-      const reload = opts.list !== false && s.loaded ? fetchPage(s.filter, true) : undefined
-      // Taken after the reload starts, so only a later load or a logout
-      // makes this answer stale.
-      const mine = seq
-      try {
-        const res = await http.counts()
-        // A logout or a newer load since then already decided the counts.
-        if (mine === seq) patch({ counts: res.counts })
-      } catch {
-        // The next poll, reconnect or server answer tries again.
-      }
-      await reload
-    },
+    refresh,
 
     onChange(listener) {
       listeners.add(listener)

@@ -1,4 +1,8 @@
-import type { HttpResponseLike, InertiaBindings } from '../../src/client/core/inertia.ts'
+import type {
+  HttpResponseLike,
+  InertiaBindings,
+  PageSource,
+} from '../../src/client/core/inertia.ts'
 
 export interface RecordedRequest {
   method: 'get' | 'post'
@@ -9,7 +13,7 @@ export interface RecordedRequest {
 
 export type FakeBindings = InertiaBindings & {
   emitFlash(flash: Record<string, unknown>): void
-  emitPage(props: Record<string, unknown>): void
+  emitPage(props: Record<string, unknown>, source?: PageSource): void
   emitHttpResponse(res: HttpResponseLike): void
   requests: RecordedRequest[]
   visits: Array<{ url: string; method?: string; data?: Record<string, unknown> | null }>
@@ -25,7 +29,7 @@ export type FakeBindings = InertiaBindings & {
  */
 export function fakeBindings(): FakeBindings {
   const flash = new Set<(flash: Record<string, unknown>) => void>()
-  const page = new Set<(props: Record<string, unknown>) => void>()
+  const page = new Set<(props: Record<string, unknown>, source: PageSource) => void>()
   const responses = new Set<(res: HttpResponseLike) => void>()
   let responder: (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike> = () => ({
     status: 200,
@@ -55,7 +59,7 @@ export function fakeBindings(): FakeBindings {
       return responder(req)
     },
     emitFlash: (value) => flash.forEach((listener) => listener(value)),
-    emitPage: (props) => page.forEach((listener) => listener(props)),
+    emitPage: (props, source = 'server') => page.forEach((listener) => listener(props, source)),
     emitHttpResponse: (res) => responses.forEach((listener) => listener(res)),
     respond(fn) {
       responder = fn

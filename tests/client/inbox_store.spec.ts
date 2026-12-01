@@ -40,6 +40,8 @@ const ok = (data: unknown): HttpResponseLike => ({ status: 200, headers: {}, dat
 const fail = (status = 500): HttpResponseLike => ({ status, headers: {}, data: { error: 'x' } })
 const counts = (unread: number, unseen: number): InboxCounts => ({ unread, unseen })
 
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+
 function deferred<T>() {
   let resolve!: (v: T) => void
   const promise = new Promise<T>((r) => (resolve = r))
@@ -987,5 +989,71 @@ test.group('Inbox store | refresh', () => {
     await api.refresh()
     assert.deepEqual(state().counts, counts(3, 3))
     assert.isNull(state().error)
+  })
+})
+
+test.group('Inbox store | hydrate from pages that did not come from the server', () => {
+  const markAll = { [`post ${BASE}/read`]: change('read', [], counts(0, 0)) }
+
+  for (const source of ['client', 'history', 'cached'] as const) {
+    test(`a ${source} page does not bring back counts a mutation already changed`, async ({
+      assert,
+    }) => {
+      const { api, state } = setup({
+        ...markAll,
+        [`get ${BASE}/counts`]: ok({ counts: counts(0, 0) }),
+      })
+      const shared = prop({ counts: counts(3, 3), revision: 'r1' })
+      api.hydrate(shared)
+      await api.markAllRead()
+      assert.deepEqual(state().counts, counts(0, 0))
+
+      api.hydrate(shared, { source })
+      assert.deepEqual(state().counts, counts(0, 0))
+      assert.equal(state().revision, 'r1')
+    })
+  }
+
+  test('a client page fetches nothing', async ({ assert }) => {
+    const { api, urls } = setup()
+    api.hydrate(prop())
+    api.hydrate(prop({ counts: counts(9, 9) }), { source: 'client' })
+    await tick()
+    assert.deepEqual(urls(), [])
+  })
+
+  for (const source of ['history', 'cached'] as const) {
+    test(`a ${source} page asks the server for the counts`, async ({ assert }) => {
+      const { api, state, urls } = setup({ [`get ${BASE}/counts`]: ok({ counts: counts(5, 4) }) })
+      api.hydrate(prop({ counts: counts(1, 1) }))
+      api.hydrate(prop({ counts: counts(9, 9) }), { source })
+      await tick()
+      assert.deepEqual(urls(), [`get ${BASE}/counts`])
+      assert.deepEqual(state().counts, counts(5, 4))
+    })
+  }
+
+  test('a client page of another inbox still switches identity', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop({ channel: 'notifications/users/1', counts: counts(3, 3) }))
+    api.hydrate(prop({ channel: 'notifications/users/2', counts: counts(7, 7) }), {
+      source: 'client',
+    })
+    assert.equal(state().channel, 'notifications/users/2')
+    assert.deepEqual(state().counts, counts(7, 7))
+  })
+
+  test('the first page hydrates whatever its source', ({ assert }) => {
+    const { api, state } = setup({ [`get ${BASE}/counts`]: ok({ counts: counts(2, 2) }) })
+    api.hydrate(prop({ counts: counts(2, 2) }), { source: 'history' })
+    assert.isTrue(state().ready)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('a logout is honoured from any source', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop())
+    api.hydrate(null, { source: 'client' })
+    assert.isFalse(state().ready)
   })
 })

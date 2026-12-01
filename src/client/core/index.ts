@@ -6,7 +6,7 @@
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient } from './init.js'
 export { createInertiaBindings } from './inertia.js'
-export type { InertiaBindings } from './inertia.js'
+export type { InertiaBindings, PageSource } from './inertia.js'
 export { transmitAdapter } from './realtime.js'
 export type { RealtimeAdapter } from './realtime.js'
 export { runAction } from './actions.js'

@@ -94,8 +94,8 @@
     "@adonisjs/transmit-client": "^1.1.0",
     "@facteurjs/adonisjs": "^2.1.0",
     "@facteurjs/core": "^2.3.0",
-    "@inertiajs/core": "^3.0.0",
-    "@inertiajs/react": "^3.0.0",
+    "@inertiajs/core": "^3.11.0",
+    "@inertiajs/react": "^3.11.0",
     "@vinejs/vine": "^4.0.0",
     "react": "^19.0.0"
   },

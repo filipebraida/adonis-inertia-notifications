@@ -16,8 +16,15 @@
   `transmitAdapter` also takes a promise or a factory for a lazily loaded
   Transmit client; a factory runs on the first subscription only, so a page
   without a channel (logged out) opens no connection.
-- The shared prop is also read from client-side visits (`router.replace`,
-  `router.push`, `replaceProp`), and a `load()` called before the first page
+- Only a page that came from the server carries fresh counts. Client-side
+  visits (`router.replace`, `router.push`, `replaceProp`), history entries
+  (back/forward) and prefetched pages reuse props rendered earlier, so they
+  no longer bring back counts a confirmed change already moved; a history
+  or prefetched page asks the server for the counts instead. They still
+  hydrate a first page and a change of inbox (another user or tenant).
+- Inertia `^3.11.0` is now required (`navigate` tells history visits apart
+  from that version on).
+- A `load()` called before the first page
   is reported (a page's mount effect) waits for the shared prop instead of
   requesting an empty url.
 - Realtime through `@adonisjs/transmit`: new items and changes reach every tab

@@ -128,6 +128,22 @@ test.group('createInertiaBindings', () => {
     assert.deepEqual(seen, [{ a: 1 }, { a: 2 }])
   })
 
+  test('onPage tells where each page came from', ({ assert }) => {
+    const { router, bindings } = setup()
+    const seen: string[] = []
+    bindings.onPage((_props, source) => seen.push(source))
+
+    router.fire('navigate', { page: { props: {} }, type: 'initial' })
+    router.fire('navigate', { page: { props: {} }, type: 'visit', cached: false })
+    router.fire('success', { page: { props: {} } })
+    router.fire('navigate', { page: { props: {} }, type: 'history' })
+    // A prefetched page served from the cache: its props may be old.
+    router.fire('navigate', { page: { props: {} }, type: 'visit', cached: true })
+    router.fire('clientVisit', { page: { props: {} }, replace: true })
+
+    assert.deepEqual(seen, ['server', 'server', 'server', 'history', 'cached', 'client'])
+  })
+
   test('onPage and onFlash unsubscribe from the router', ({ assert }) => {
     const { router, bindings } = setup()
     const offPage = bindings.onPage(() => {})
