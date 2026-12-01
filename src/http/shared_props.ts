@@ -38,14 +38,28 @@ function revision(newest: DateTime | null, total: number): string | null {
 }
 
 async function build(manager: InboxManager, target: NotifiableRef): Promise<InboxSharedProp> {
-  const [counts, latest, newest, total] = await Promise.all([
-    manager.counts(target),
-    manager.query(target).whereNull('archived_at').select('id').orderBy('id', 'desc').limit(LATEST),
-    // Archived rows count too: archiving changes the list the client holds.
-    manager.query(target).select('updated_at').orderBy('updated_at', 'desc').first(),
-    // A delete leaves no updated_at behind, so the row count goes in too.
-    manager.query(target).count('* as total').pojo<{ total: number | string }>().first(),
-  ])
+  // One after another, never Promise.all: inside a transaction (an app's
+  // test suite, for one) every query shares one client, and pg warns about,
+  // and from pg@9 rejects, a query sent while another is still running.
+  const counts = await manager.counts(target)
+  const latest = await manager
+    .query(target)
+    .whereNull('archived_at')
+    .select('id')
+    .orderBy('id', 'desc')
+    .limit(LATEST)
+  // Archived rows count too: archiving changes the list the client holds.
+  const newest = await manager
+    .query(target)
+    .select('updated_at')
+    .orderBy('updated_at', 'desc')
+    .first()
+  // A delete leaves no updated_at behind, so the row count goes in too.
+  const total = await manager
+    .query(target)
+    .count('* as total')
+    .pojo<{ total: number | string }>()
+    .first()
   return {
     // Set by the routes registration, which knows the real url.
     url: resolvedInboxUrl(),

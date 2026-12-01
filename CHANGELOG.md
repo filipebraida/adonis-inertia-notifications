@@ -38,3 +38,6 @@
 - `shareInbox()` and `flashToasts()` type their key (`inbox`, `notifications`),
   so the page props know it; with a custom `sharedProp` or `flashKey`, pass the
   key as a type argument (`shareInbox<'myInbox'>(ctx)`).
+- `shareInbox()` runs its queries one after another, so a page rendered
+  inside a transaction (an app's test suite) never sends a query while
+  another runs on the same client (a pg warning today, an error in pg@9).

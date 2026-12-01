@@ -130,6 +130,38 @@ test.group('shareInbox', (group) => {
     assert.deepEqual(value.counts, { unread: 0, unseen: 0 })
   })
 
+  test('runs its queries one after another', async ({ assert }) => {
+    const { db, seed } = await setup()
+    await seed(me, 2)
+
+    // Inside a transaction every query shares one pg client, and pg rejects
+    // (pg@9) or warns about a query sent while another runs. SQLite queues
+    // them silently, so overlap is observed where it starts: a connection
+    // asked for while another is still held.
+    const knexClient = (db.connection().getWriteClient() as any).client
+    const acquire = knexClient.acquireConnection
+    const release = knexClient.releaseConnection
+    let held = 0
+    let maxHeld = 0
+    knexClient.acquireConnection = function (...args: unknown[]) {
+      held++
+      maxHeld = Math.max(maxHeld, held)
+      return acquire.apply(this, args)
+    }
+    knexClient.releaseConnection = function (...args: unknown[]) {
+      held--
+      return release.apply(this, args)
+    }
+    try {
+      const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+      assert.equal(value.counts.unread, 2)
+    } finally {
+      knexClient.acquireConnection = acquire
+      knexClient.releaseConnection = release
+    }
+    assert.equal(maxHeld, 1)
+  })
+
   test('is null without auth or without a user, and runs no query', async ({ assert }) => {
     const { manager } = await setup()
     // Any query would blow up here.
