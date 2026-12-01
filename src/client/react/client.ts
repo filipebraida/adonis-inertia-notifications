@@ -3,13 +3,15 @@ import {
   createToastApi,
   getNotificationsClient,
   InboxHttp,
-  type InboxApi,
   type InertiaBindings,
-  type ToastApi,
+  type NotificationsClient,
 } from '../core/index.js'
 
 const MISSING_INIT =
   '[adonis-inertia-notifications] call initNotifications() before createInertiaApp'
+
+/** What a hook needs from a client: its stores and the bindings `runAction` visits through. */
+export type ClientStores = Pick<NotificationsClient, 'inbox' | 'toast' | 'bindings'>
 
 /** Stands in during a server render without a client; nothing is ever sent through it. */
 const detachedBindings: InertiaBindings = {
@@ -20,21 +22,29 @@ const detachedBindings: InertiaBindings = {
   request: () => Promise.reject(new Error(MISSING_INIT)),
 }
 
-let detached: { inbox: InboxApi; toast: ToastApi } | null = null
+let detached: ClientStores | null = null
 
 /**
- * The client the hooks read. In the browser a missing client is a setup
- * mistake worth failing loudly on. On the server, where the app may render
- * without ever calling `initNotifications`, the hooks fall back to inert
- * stores whose server snapshots are the same frozen empty states.
+ * The stores a hook reads. Not a hook itself: the caller keeps the result
+ * in a ref and passes it back as `held`.
+ *
+ * The active client wins. Once a hook has resolved a client it keeps it
+ * when that client is destroyed, so a component still mounted at
+ * `destroy()` (HMR, tests, teardown) renders the last state instead of
+ * throwing. A hook that never had a client fails loudly in the browser,
+ * since that is a setup mistake. On the server, where the app may render
+ * without ever calling `initNotifications`, it falls back to inert stores
+ * whose server snapshots are the same frozen empty states.
  */
-export function useClientStores(): { inbox: InboxApi; toast: ToastApi } {
+export function resolveClientStores(held: ClientStores | null): ClientStores {
   const client = getNotificationsClient()
   if (client) return client
+  if (held) return held
   if (typeof window !== 'undefined') throw new Error(MISSING_INIT)
   detached ??= {
     inbox: createInboxApi(new InboxHttp(detachedBindings, { baseUrl: () => '', uid: () => null })),
     toast: createToastApi(),
+    bindings: detachedBindings,
   }
   return detached
 }

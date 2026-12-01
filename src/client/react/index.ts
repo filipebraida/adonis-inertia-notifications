@@ -1,15 +1,17 @@
 import { http, router } from '@inertiajs/react'
 
+import type { ActionData } from '../../wire.js'
 import {
   createInertiaBindings,
   getNotificationsClient,
   initNotifications as initCore,
+  runAction as runActionWith,
   type InitOptions,
   type NotificationsClient,
   type ToastApi,
 } from '../core/index.js'
 
-export { transmitAdapter, runAction, getNotificationsClient } from '../core/index.js'
+export { transmitAdapter, getNotificationsClient } from '../core/index.js'
 export type {
   InboxState,
   InitOptions,
@@ -32,17 +34,35 @@ export function initNotifications(opts?: InitOptions): NotificationsClient {
   return initCore(createInertiaBindings(router, http), opts)
 }
 
-let warned = false
+let warnedToast = false
+let warnedAction = false
 
 /** Calls `fn` on the active client, or warns once and returns `fallback`. */
 function viaClient<T>(fn: (api: ToastApi) => T, fallback: T): T {
   const client = getNotificationsClient()
   if (client) return fn(client.toast)
-  if (!warned) {
-    warned = true
+  if (!warnedToast) {
+    warnedToast = true
     console.warn('[adonis-inertia-notifications] toast called before initNotifications(); ignored')
   }
   return fallback
+}
+
+/**
+ * Runs a notification or toast action (Inertia visit, external link or DOM
+ * event) through the active client, for code outside components. Before
+ * `initNotifications` there is no router to visit with, so the call is
+ * dropped with one warning.
+ */
+export function runAction(action: ActionData): void {
+  const client = getNotificationsClient()
+  if (client) return runActionWith(action, client.bindings)
+  if (!warnedAction) {
+    warnedAction = true
+    console.warn(
+      '[adonis-inertia-notifications] runAction called before initNotifications(); ignored'
+    )
+  }
 }
 
 /**

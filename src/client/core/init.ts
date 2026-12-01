@@ -13,7 +13,10 @@ export interface InitOptions {
   sharedProp?: string
   /** Realtime transport; without one the inbox follows page visits (and `poll`). */
   realtime?: RealtimeAdapter | null
-  /** Counts refresh interval in ms, also usable as a fallback next to `realtime`. Defaults to false. */
+  /**
+   * Counts refresh interval in ms, also usable as a fallback next to
+   * `realtime`. Off when 0, false or unset (the default).
+   */
   poll?: number | false
   /** Relays this tab's actions to the other tabs. Defaults to true. */
   crossTab?: boolean
@@ -24,7 +27,10 @@ export interface InitOptions {
 export interface NotificationsClient {
   inbox: InboxApi
   toast: ToastApi
-  /** The Inertia bindings the client runs on, for `runAction`. */
+  /**
+   * The Inertia bindings the client runs on, used by the bound `runAction`.
+   * @internal
+   */
   bindings: InertiaBindings
   destroy(): void
 }
@@ -91,7 +97,7 @@ export function initNotifications(
   const flashKey = opts.flashKey ?? 'notifications'
   const sharedProp = opts.sharedProp ?? 'inbox'
   const adapter = opts.realtime ?? null
-  const poll = opts.poll ?? false
+  const poll = opts.poll
   const crossTab = opts.crossTab ?? true
 
   const toast = createToastApi({ max: opts.maxToasts ?? 5 })
@@ -132,7 +138,12 @@ export function initNotifications(
       disposers.push(offCatchUp)
     }
 
-    if (poll !== false) disposers.push(startPolling(inbox, poll))
+    // Any falsy value means off, so `poll: condition && 5000` reads naturally.
+    // NaN is falsy too but is a broken computation, not a choice: it still
+    // reaches startPolling and throws, like a negative interval.
+    if (poll !== undefined && poll !== false && poll !== 0) {
+      disposers.push(startPolling(inbox, poll))
+    }
 
     // A BroadcastChannel also exists in Node; a server render must not open one.
     if (crossTab && typeof window !== 'undefined') disposers.push(connectCrossTab(inbox))
@@ -150,7 +161,9 @@ export function initNotifications(
       if (destroyed) return
       destroyed = true
       for (const dispose of disposers.splice(0)) dispose()
-      // Clears the toasts and their pending timers.
+      // Clears the toasts and their pending timers. Mounted hooks hold on to
+      // this client (see the React client resolver), so the change they get
+      // here re-renders them against these stores rather than a missing one.
       toast.dismiss()
       if (active?.client === client) active = null
     },

@@ -264,8 +264,25 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
 test.group('initNotifications | setup errors', () => {
   test('a failing setup step leaves nothing attached', ({ assert }) => {
     const bindings = routedBindings()
-    assert.throws(() => init(bindings, { poll: 0 }), /polling interval must be positive/)
+    assert.throws(() => init(bindings, { poll: -1 }), /polling interval must be positive/)
     assert.equal(bindings.listenerCount(), 0)
     assert.isNull(getNotificationsClient())
+  })
+
+  test('NaN or a negative poll interval throws', ({ assert }) => {
+    assert.throws(() => init(routedBindings(), { poll: Number.NaN }), RangeError)
+    assert.throws(() => init(routedBindings(), { poll: -10 }), RangeError)
+    assert.isNull(getNotificationsClient())
+  })
+
+  test('any falsy poll value turns polling off', async ({ assert }) => {
+    for (const poll of [0, false, undefined] as Array<number | false | undefined>) {
+      const bindings = routedBindings()
+      const client = init(bindings, { poll })
+      bindings.emitPage({ inbox: prop() })
+      await tick(30)
+      assert.lengthOf(bindings.requests, 0)
+      client.destroy()
+    }
   })
 })

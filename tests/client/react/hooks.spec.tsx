@@ -8,15 +8,28 @@ import {
 } from '../../../src/client/core/init.ts'
 import {
   initNotifications,
+  runAction,
   toast,
   useNotifications,
   useToasts,
 } from '../../../src/client/react/index.ts'
+import type { ActionData } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, counts, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
+
+const action = (url: string): ActionData => ({
+  label: 'Go',
+  url,
+  method: 'get',
+  data: null,
+  external: false,
+  newTab: false,
+  event: null,
+  payload: null,
+})
 
 function Bell() {
   const { counts: c, ready } = useNotifications()
@@ -194,5 +207,85 @@ test.group('React hooks', (group) => {
     assert.strictEqual(initNotifications({ crossTab: false }), client)
     client.destroy()
     assert.isNull(getNotificationsClient())
+  })
+  test('the hooks return a runAction bound to the active client', async ({ assert }) => {
+    const { bindings } = boot()
+    const seen: Array<{
+      inbox: ReturnType<typeof useNotifications>
+      toasts: ReturnType<typeof useToasts>
+    }> = []
+    function Probe() {
+      seen.push({ inbox: useNotifications(), toasts: useToasts() })
+      return null
+    }
+    render(<Probe />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(2, 2) }) })
+    })
+    const [first, last] = [seen[0], seen[seen.length - 1]]
+    assert.strictEqual(first.inbox.runAction, last.inbox.runAction)
+    assert.strictEqual(first.toasts.runAction, last.toasts.runAction)
+
+    last.inbox.runAction(action('/from-inbox'))
+    last.toasts.runAction(action('/from-toast'))
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/from-inbox', '/from-toast']
+    )
+  })
+
+  test('top-level runAction uses the active client, and warns once before init', ({ assert }) => {
+    const { warnings, restore } = captureWarnings()
+    try {
+      runAction(action('/ignored'))
+      runAction(action('/ignored'))
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+    const { bindings } = boot()
+    runAction(action('/go'))
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/go']
+    )
+  })
+
+  test('destroy() with mounted hooks does not throw, now or on a later render', async ({
+    assert,
+  }) => {
+    const { bindings, client } = boot()
+    function Both({ label }: { label: string }) {
+      const { counts: c } = useNotifications()
+      const { toasts } = useToasts()
+      return (
+        <span data-testid="both">
+          {label}:{c.unread}:{toasts.length}
+        </span>
+      )
+    }
+    const view = render(<Both label="a" />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(4, 4) }) })
+      client.toast.info('hello', { duration: null })
+    })
+    assert.equal(screen.getByTestId('both').textContent, 'a:4:1')
+
+    const original = console.error
+    const errors: unknown[] = []
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      await act(async () => client.destroy())
+      assert.isNull(getNotificationsClient())
+      view.rerender(<Both label="b" />)
+      // The stores keep their last state and no longer change.
+      assert.equal(screen.getByTestId('both').textContent, 'b:4:0')
+      bindings.emitPage({ inbox: prop({ counts: counts(9, 9) }) })
+      view.rerender(<Both label="c" />)
+      assert.equal(screen.getByTestId('both').textContent, 'c:4:0')
+    } finally {
+      console.error = original
+    }
+    assert.lengthOf(errors, 0)
   })
 })
