@@ -18,6 +18,37 @@ export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error'
 
+export interface ActionData {
+  label: string
+  url: string | null
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete'
+  data: Record<string, unknown> | null
+  external: boolean
+  newTab: boolean
+  event: string | null
+  payload: Record<string, unknown> | null
+}
+
+export interface InboxData {
+  title: string
+  titleValues: Record<string, unknown>
+  body: string | null
+  bodyValues: Record<string, unknown>
+  icon: string | null
+  image: string | null
+  url: string | null
+  actions: ActionData[]
+  actor: { name: string; avatar: string | null } | null
+  toast: ToastType | null
+  meta: Record<string, unknown>
+}
+
+export interface InboxResult {
+  action: number | null
+  message: string | null
+  completedAt: string
+}
+
 export interface NotifiableRef {
   type: string
   id: string

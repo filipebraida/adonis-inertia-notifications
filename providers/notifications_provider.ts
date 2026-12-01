@@ -1,11 +1,21 @@
 import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig } from '../src/define_config.js'
+import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
 
 export default class NotificationsProvider {
   constructor(protected app: ApplicationService) {}
+
+  /**
+   * Resolved once the config is known so the model follows the table the
+   * app configured, without the model importing the container.
+   */
+  async boot() {
+    const manager = await this.app.container.make('inbox.manager')
+    InboxNotification.table = manager.config.table
+  }
 
   register() {
     this.app.container.singleton('inbox.manager', async () => {
