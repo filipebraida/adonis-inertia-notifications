@@ -356,6 +356,46 @@ test.group('transmitAdapter', () => {
     assert.equal(fired, 1)
   })
 
+  test('onReconnect alone never calls the factory: only a subscription loads Transmit', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    let calls = 0
+    const adapter = transmitAdapter(async () => {
+      calls++
+      return transmit
+    })
+    let fired = 0
+    const off = adapter.onReconnect!(() => fired++)
+    await tick(10)
+    // A logged-out page has no channel: it must not open a connection.
+    assert.equal(calls, 0)
+
+    adapter.subscribe('ch/1', () => {})
+    await tick(10)
+    assert.equal(calls, 1)
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+
+    off()
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+  })
+
+  test('onReconnect disposed before the factory runs attaches nothing', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(async () => transmit)
+    let fired = 0
+    adapter.onReconnect!(() => fired++)()
+    adapter.subscribe('ch/1', () => {})
+    await tick(10)
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 0)
+  })
+
   test('disposing before the instance resolves creates nothing', async ({ assert }) => {
     const transmit = fakeTransmit()
     let resolve!: (t: typeof transmit) => void

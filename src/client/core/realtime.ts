@@ -124,7 +124,8 @@ interface ChannelEntry {
  *
  * The client may come lazily (a promise, or a factory returning one, for
  * apps that load Transmit on demand). A factory is called once, on the
- * first `subscribe` or `onReconnect`, never by `uid()`. Until it resolves
+ * first `subscribe`, never by `onReconnect` or `uid()`: a page without a
+ * channel (logged out) opens no connection. Until it resolves
  * `uid()` is `null`, and listeners attach when it does. A failed load is
  * logged and leaves the adapter inert.
  */
@@ -134,10 +135,14 @@ export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
   const entries = new Map<string, ChannelEntry>()
   let transmit: TransmitLike | null = null
   let loading: Promise<TransmitLike | null> | null = null
+  // Reconnect listeners registered before anything loaded the client.
+  const awaiting = new Set<(t: TransmitLike) => void>()
 
   // Status listeners attach here, once, whichever way the instance came.
   function adopt(instance: TransmitLike) {
     transmit = instance
+    for (const attach of awaiting) attach(instance)
+    awaiting.clear()
     // Registered once for the adapter's lifetime, like the Transmit client.
     instance.on('connected', () => {
       for (const [channel, entry] of entries) {
@@ -298,10 +303,11 @@ export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
         t.on('connected', onConnected)
       }
       if (transmit) attach(transmit)
-      else void load().then(attach)
+      else awaiting.add(attach)
       return () => {
         if (!active) return
         active = false
+        awaiting.delete(attach)
         attached?.off?.('reconnecting', onLost)
         attached?.off?.('connected', onConnected)
       }
