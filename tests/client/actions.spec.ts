@@ -63,4 +63,26 @@ test.group('runAction', (group) => {
     assert.lengthOf(bindings.visits, 0)
     assert.lengthOf(opened, 0)
   })
+
+  test('unsafe schemes are refused', ({ assert }) => {
+    const bindings = fakeBindings()
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      for (const url of ['javascript:alert(1)', 'JaVaScRiPt:x', 'data:text/html,x']) {
+        runAction({ ...base, url, external: true }, bindings)
+        runAction({ ...base, url }, bindings)
+      }
+    } finally {
+      console.warn = warn
+    }
+    assert.lengthOf(opened, 0)
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('mailto and https external urls open', ({ assert }) => {
+    runAction({ ...base, url: 'https://x.y', external: true }, fakeBindings())
+    runAction({ ...base, url: 'mailto:a@b.c', external: true }, fakeBindings())
+    assert.lengthOf(opened, 2)
+  })
 })

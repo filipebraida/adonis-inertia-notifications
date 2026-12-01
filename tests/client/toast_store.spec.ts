@@ -88,6 +88,37 @@ test.group('toast store', () => {
     assert.lengthOf(api.store.getSnapshot().toasts, 0)
   })
 
+  test('flash payloads are normalized', ({ assert }) => {
+    const api = createToastApi(fakeClock())
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    bindings.emitFlash({
+      notifications: {
+        toasts: [
+          {
+            id: 'a',
+            title: 'a',
+            type: 'weird',
+            description: 5,
+            duration: -1,
+            actions: [{ x: 1 }, { label: 'ok' }],
+          },
+          { id: 'b', title: 'b', duration: null, actions: 'no' },
+        ],
+      },
+    })
+    const [a, b] = api.store.getSnapshot().toasts
+    assert.equal(a.type, 'info')
+    assert.isNull(a.description)
+    assert.equal(a.duration, 5000)
+    assert.deepEqual(
+      a.actions.map((x) => x.label),
+      ['ok']
+    )
+    assert.isNull(b.duration)
+    assert.deepEqual(b.actions, [])
+  })
+
   test('show fills defaults', ({ assert }) => {
     const api = createToastApi(fakeClock())
     const id = api.show({ title: 'Oi' })

@@ -1,4 +1,4 @@
-import type { ToastData } from '../../wire.js'
+import type { ActionData, ToastData } from '../../wire.js'
 import { TOASTS_HEADER } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 import { createStore, type ExternalStore } from './store.js'
@@ -141,13 +141,35 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 }
 
-function isToast(value: unknown): value is ToastData {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as ToastData).title === 'string' &&
-    typeof (value as ToastData).id === 'string'
-  )
+const TYPES = ['success', 'info', 'warning', 'error']
+
+/**
+ * Flash and header payloads cross a trust boundary (apps can put anything
+ * in them), so each field is coerced to what the UI expects.
+ * Returns null when there is no usable id and title.
+ */
+function normalizeToast(value: unknown): ToastData | null {
+  if (typeof value !== 'object' || value === null) return null
+  const t = value as Record<string, unknown>
+  if (typeof t.id !== 'string' || typeof t.title !== 'string') return null
+  const duration =
+    t.duration === null
+      ? null
+      : typeof t.duration === 'number' && Number.isFinite(t.duration) && t.duration >= 0
+        ? t.duration
+        : DEFAULT_DURATION
+  return {
+    id: t.id,
+    type: TYPES.includes(t.type as string) ? (t.type as ToastData['type']) : 'info',
+    title: t.title,
+    description: typeof t.description === 'string' ? t.description : null,
+    duration,
+    actions: Array.isArray(t.actions)
+      ? (t.actions.filter(
+          (a) => typeof a === 'object' && a !== null && typeof (a as ActionData).label === 'string'
+        ) as ActionData[])
+      : [],
+  }
 }
 
 /** base64 of UTF-8 JSON; `atob` alone would garble accents. */
@@ -175,7 +197,8 @@ export function connectToastSources(
   const add = (list: unknown, what: string) => {
     if (!Array.isArray(list)) return warn(what)
     for (const item of list) {
-      if (isToast(item)) api.show(item)
+      const toast = normalizeToast(item)
+      if (toast) api.show(toast)
       else warn(what)
     }
   }
