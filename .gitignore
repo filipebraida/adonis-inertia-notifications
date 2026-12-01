@@ -1,0 +1,6 @@
+.superpowers/
+node_modules/
+build/
+coverage/
+playground/
+tests/tmp/
