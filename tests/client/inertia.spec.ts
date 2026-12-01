@@ -406,7 +406,7 @@ test.group('createInertiaBindings', () => {
     assert.equal(calls, 0)
   })
 
-  test('onRequestFailure reports failed http client requests, a macrotask later', async ({
+  test('onRequestFailure reports failed http client requests at once when no request() is in flight', async ({
     assert,
   }) => {
     let reply: Reply | 'network' = { status: 503, data: 'down', headers: { 'X-A': 'b' } }
@@ -416,8 +416,7 @@ test.group('createInertiaBindings', () => {
 
     // As `useHttp` or the `http` helpers would call it.
     await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/a' }))
-    assert.deepEqual(seen, [])
-    await tick()
+    assert.lengthOf(seen, 1)
     reply = 'network'
     await assert.rejects(() => http.getClient().request({ method: 'post', url: '/api/b' }))
     await tick()
@@ -488,6 +487,79 @@ test.group('createInertiaBindings', () => {
       seen.map((f) => [f.type, f.url]),
       [['response', '/n']]
     )
+  })
+
+  test('an app error handler that waits on a macrotask does not let inbox failures through', async ({
+    assert,
+  }) => {
+    // Apps register their own handlers after ours (initNotifications runs
+    // before createInertiaApp). One that awaits a macrotask (reporting to
+    // Sentry, refreshing a token) delays Inertia's rethrow, so the inbox's
+    // catch runs well after our handler did.
+    let reply: Reply | 'network' = { status: 500, data: '', headers: {} }
+    const { http, bindings } = setup(() => reply)
+    const seen: RequestFailure[] = []
+    bindings.onRequestFailure((failure) => seen.push(failure))
+    let reported = 0
+    http.onError(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      reported++
+    })
+
+    const answered = await bindings.request('get', '/n/counts')
+    assert.equal(answered.status, 500)
+    reply = 'network'
+    await assert.rejects(() => bindings.request('get', '/n/counts'))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.deepEqual(seen, [])
+
+    reply = { status: 500, data: '', headers: {} }
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/x' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.deepEqual(
+      seen.map((f) => [f.type, f.url]),
+      [['response', '/api/x']]
+    )
+    assert.equal(reported, 3)
+  })
+
+  test('an app failure while an inbox request hangs is reported once the wait runs out', async ({
+    assert,
+  }) => {
+    const gates: Array<() => void> = []
+    const http = fakeHttp((config) =>
+      config.url === '/n/hung'
+        ? new Promise((resolve) =>
+            gates.push(() => resolve({ status: 200, data: '', headers: {} }))
+          )
+        : { status: 503, data: '', headers: {} }
+    )
+    const bindings = createInertiaBindings(
+      fakeRouter() as unknown as typeof InertiaRouter,
+      http as unknown as typeof InertiaHttp,
+      { claimTimeout: 30 }
+    )
+    const seen: RequestFailure[] = []
+    const off = bindings.onRequestFailure((failure) => seen.push(failure))
+
+    const hung = bindings.request('get', '/n/hung')
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/x' }))
+    await tick()
+    // Waiting for the inbox request to settle, which may claim the error.
+    assert.deepEqual(seen, [])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.deepEqual(
+      seen.map((f) => f.url),
+      ['/api/x']
+    )
+
+    // Unsubscribing drops a decision still waiting.
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/y' }))
+    off()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.lengthOf(seen, 1)
+    gates.forEach((open) => open())
+    await hung
   })
 
   test('requests of the inbox never reach the visit error listeners', async ({ assert }) => {

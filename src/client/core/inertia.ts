@@ -11,17 +11,21 @@ export interface HttpResponseLike {
 }
 
 /**
- * The few things the client core needs from Inertia. Going through this
- * interface keeps the core testable without a browser router and keeps
- * every Inertia-specific detail in one file.
- */
-/**
  * Where a page's props came from. Only a `server` page is a fresh answer:
  * a `client` visit (`router.push`/`replace`, `replaceProp`) reuses the props
  * already in memory, and a `history` entry or a prefetch `cached` page was
  * rendered some time ago.
  */
 export type PageSource = 'server' | 'client' | 'history' | 'cached'
+
+export interface BindingsOptions {
+  /**
+   * How long, in ms, a failure reported by Inertia's http client waits for
+   * the `request()` calls in flight to settle (and claim their own errors)
+   * before it is reported anyway. Defaults to 10000.
+   */
+  claimTimeout?: number
+}
 
 /** A failed request: an error status, or no answer at all. `url` as the client reported it. */
 export type RequestFailure =
@@ -44,6 +48,11 @@ export interface VisitOptions {
   onFinish?: () => void
 }
 
+/**
+ * The few things the client core needs from Inertia. Going through this
+ * interface keeps the core testable without a browser router and keeps
+ * every Inertia-specific detail in one file.
+ */
 export interface InertiaBindings {
   onFlash(listener: (flash: Record<string, unknown>) => void): () => void
   /**
@@ -65,8 +74,8 @@ export interface InertiaBindings {
    * A request through Inertia's http client failed: visits, `useHttp` and
    * the `http` helpers alike, but never the requests made with `request()`
    * (the inbox's own). Cancellations and errors other than an error status
-   * or a real network failure are left out. Reported a macrotask after the
-   * failure, once `request()` has had the chance to claim it.
+   * or a real network failure are left out. Reported at once, or, while a
+   * `request()` call is in flight, once those calls have settled.
    */
   onRequestFailure(listener: (failure: RequestFailure) => void): () => void
   visit(url: string, opts: VisitOptions): void
@@ -236,12 +245,16 @@ function safely(fn: () => void) {
  */
 export function createInertiaBindings(
   inertiaRouter: typeof InertiaRouter,
-  inertiaHttp: typeof InertiaHttp
+  inertiaHttp: typeof InertiaHttp,
+  options: BindingsOptions = {}
 ): InertiaBindings {
   const router = inertiaRouter as unknown as RouterLike
   const http = inertiaHttp as unknown as HttpLike
-  /** Errors of the requests made with `request()`. */
+  const claimTimeout = options.claimTimeout ?? 10_000
+  /** Errors of the requests made with `request()`, claimed in its catch. */
   const own = new WeakSet<object>()
+  /** One promise per `request()` call in flight, resolved (never rejected) once it settled. */
+  const inFlight = new Set<Promise<void>>()
   return {
     onFlash(listener) {
       return router.on('flash', (event) => {
@@ -302,23 +315,40 @@ export function createInertiaBindings(
     },
 
     onRequestFailure(listener) {
+      let active = true
       const timers = new Set<ReturnType<typeof setTimeout>>()
+      const report = (error: unknown, failure: RequestFailure) => {
+        if (active && !own.has(error as object)) safely(() => listener(failure))
+      }
       const off = http.onError((error) => {
         const failure = failureOf(error)
         if (!failure) return
-        // Inertia runs the error handlers inside the client call, before it
-        // rethrows the same error object to the caller. A request made with
-        // `request()` claims that object in its catch, a few microtasks
-        // later; a macrotask later the claim is settled either way. Telling
-        // requests apart by error identity rather than by url keeps an app
-        // request to the same url, at the same time, reported.
-        const timer = setTimeout(() => {
-          timers.delete(timer)
-          if (!own.has(error as object)) safely(() => listener(failure))
-        }, 0)
-        timers.add(timer)
+        // Inertia runs the error handlers inside the client call and only
+        // then rethrows the same error object to the caller, which is where
+        // `request()` claims it. So an error of ours always arrives while
+        // its call is in flight: with none in flight, the failure is the
+        // app's, decided now.
+        if (inFlight.size === 0) return report(error, failure)
+        // Otherwise wait until every call in flight right now has settled
+        // (each claims its error in its catch, before settling), however
+        // long the app's own error handlers take before Inertia rethrows.
+        // Bounded, so a hung request cannot hold a toast forever. Identity,
+        // not the url, so an app request to the same url still counts.
+        // Nothing is returned: Inertia awaits each handler, and the inbox
+        // call cannot settle before the handlers are done.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const bound = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, claimTimeout)
+          timers.add(timer)
+        })
+        void Promise.race([Promise.all([...inFlight]), bound]).then(() => {
+          clearTimeout(timer)
+          timers.delete(timer!)
+          report(error, failure)
+        })
       })
       return () => {
+        active = false
         off()
         for (const timer of timers) clearTimeout(timer)
         timers.clear()
@@ -345,6 +375,9 @@ export function createInertiaBindings(
         headers: { Accept: 'application/json', ...headers },
         ...(method === 'get' ? { params: data } : { data }),
       }
+      let settle!: () => void
+      const settled = new Promise<void>((resolve) => (settle = resolve))
+      inFlight.add(settled)
       try {
         return normalize(await http.getClient().request(config))
       } catch (error) {
@@ -356,6 +389,10 @@ export function createInertiaBindings(
         const response = responseOf(error)
         if (response) return normalize(response)
         throw error
+      } finally {
+        // After the catch above: whoever waits on it sees the claim.
+        inFlight.delete(settled)
+        settle()
       }
     },
   }

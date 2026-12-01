@@ -690,16 +690,19 @@ initNotifications({
   error toast; the dialog still stays away.
 - A visit shows one toast: it comes from the http client's failure, and
   Inertia's `httpException` event only keeps the dialog away. A visit whose
-  own `onHttpException` returns `false` still gets the toast.
+  own `onHttpException` returns `false` still gets the toast. A prefetch that
+  fails shows an error toast too, as in the reference.
 - Each text has a fixed id, so a failure repeated while its toast is open
   updates that toast instead of stacking another. Error toasts stay open
   until dismissed (`toasts.persistentErrors`).
 - The inbox's own requests never toast; the inbox exposes its failures in
   `error`. They are told apart by the error object Inertia's client throws
   back to the caller, so an app request to the same url at the same moment
-  still toasts. A custom http client must rethrow the same error object it
-  passed to `http.processError()` (Inertia's XHR and axios clients do), or
-  failures of the inbox may toast too.
+  still toasts. While an inbox request is in flight, a failure waits for it
+  to settle before toasting, however long your own `http.onError` handlers
+  take, and at most 10 s. A custom http client must rethrow the same error
+  object it passed to `http.processError()` (Inertia's XHR and axios clients
+  do), or failures of the inbox may toast too.
 
 ### `useNotifications()`
 
