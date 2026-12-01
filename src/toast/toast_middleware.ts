@@ -18,17 +18,46 @@ export const TOASTS_HEADER = 'X-Notifications-Toasts'
  *   them in a header, base64 so any UTF-8 title survives as a header value.
  * - Anything else has no way to show them, and they are dropped rather than
  *   resurfacing on some unrelated later page.
+ * - An error that escapes the handler keeps them in the flash, like a
+ *   redirect, and is rethrown as is.
  */
 export default class ToastMiddleware {
   async handle(ctx: HttpContext, next: NextFn) {
-    await next()
-
-    // Never let the toasts break the response they decorate.
     try {
-      this.#deliver(ctx)
+      await next()
+    } catch (error) {
+      // AdonisJS usually turns a handler's error into a response before it
+      // reaches here, but an error that escapes (a failing exception
+      // handler, a middleware outside the router's error handling) would
+      // otherwise lose the toasts flashed by the previous request and those
+      // queued in this one. They are kept in the flash in case the session
+      // is still committed, and the original error goes on untouched.
+      this.#safely(ctx, () => this.#flash(ctx))
+      throw error
+    }
+
+    this.#safely(ctx, () => this.#deliver(ctx))
+  }
+
+  /** Never let the toasts break the response (or hide the error) they decorate. */
+  #safely(ctx: HttpContext, deliver: () => void) {
+    try {
+      deliver()
     } catch (error) {
       ctx.logger.error({ err: error }, 'adonis-inertia-notifications: failed to deliver toasts')
     }
+  }
+
+  /** Carries the undelivered toasts to the next request through the session flash. */
+  #flash(ctx: HttpContext) {
+    const toasts = [...previousToasts(ctx), ...ctx.toast.drain()]
+    if (toasts.length === 0) return
+    const session = (ctx as Partial<HttpContext>).session
+    if (!session) {
+      ctx.logger.debug('adonis-inertia-notifications: no session, toasts not flashed')
+      return
+    }
+    session.flash(toastFlashKey(), toasts)
   }
 
   #deliver(ctx: HttpContext) {
@@ -39,17 +68,7 @@ export default class ToastMiddleware {
       (status >= 300 && status < 400) ||
       (status === 409 && response.getHeader('X-Inertia-Location') !== undefined)
 
-    if (redirect) {
-      const toasts = [...previousToasts(ctx), ...queue.drain()]
-      if (toasts.length === 0) return
-      const session = (ctx as Partial<HttpContext>).session
-      if (!session) {
-        ctx.logger.debug('adonis-inertia-notifications: no session, toasts not flashed')
-        return
-      }
-      session.flash(toastFlashKey(), toasts)
-      return
-    }
+    if (redirect) return this.#flash(ctx)
 
     if (queue.isEmpty()) return
 

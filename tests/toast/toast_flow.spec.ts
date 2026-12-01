@@ -1,9 +1,13 @@
 import { createServer, type Server as HttpServer } from 'node:http'
 import { test } from '@japa/runner'
-import type { HttpContext } from '@adonisjs/core/http'
+import { ExceptionHandler, type HttpContext } from '@adonisjs/core/http'
 import supertest from 'supertest'
+import vine from '@vinejs/vine'
+import { HttpContextFactory } from '@adonisjs/core/factories/http'
 
 import { flashToasts } from '../../src/toast/flash.js'
+import ToastMiddleware from '../../src/toast/toast_middleware.js'
+import { ToastQueue } from '../../src/toast/toast_queue.js'
 import type { InboxConfig } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -63,11 +67,20 @@ async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
     return ctx.response.redirect().toPath('/render')
   })
 
+  router.get('/invalid', async (ctx: HttpContext) => {
+    ctx.toast.error('Fix the form')
+    // The same error a failed `request.validateUsing()` throws.
+    await vine.create({ name: vine.string() }).validate({})
+  })
+
   const server = await app.container.make('server')
   server.use([
     ...(opts.session === false ? [] : [() => import('@adonisjs/session/session_middleware')]),
     () => import('../../src/toast/toast_middleware.js'),
   ])
+  // The stock handler, so a validation error becomes a redirect back with
+  // the session macro, as in an app.
+  server.errorHandler(async () => ({ default: ExceptionHandler }))
   await server.boot()
   const httpServer = createServer(server.handle.bind(server))
   servers.push(httpServer)
@@ -244,5 +257,51 @@ test.group('Toast flow', (group) => {
     const res = await agent.get('/redirect')
     assert.equal(res.status, 302)
     assert.isUndefined(res.headers['x-notifications-toasts'])
+  })
+
+  test('a toast queued before a validation error rides its redirect', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/invalid').set('Accept', 'text/html').set('Referer', '/form')
+    assert.equal(res.status, 302)
+    assert.deepEqual(titles(await rendered(agent)), ['Fix the form'])
+  })
+})
+
+test.group('ToastMiddleware | throwing handler', () => {
+  test('keeps previous and queued toasts in the flash and rethrows', async ({ assert }) => {
+    const ctx = new HttpContextFactory().create()
+    const queue = new ToastQueue()
+    Object.defineProperty(ctx, 'toast', { value: queue })
+    const flashed: Array<[string, unknown]> = []
+    ;(ctx as any).session = {
+      flashMessages: { get: () => [{ id: 'p', title: 'Previous' }] },
+      flash: (key: string, value: unknown) => flashed.push([key, value]),
+    }
+
+    const boom = new Error('handler failed')
+    const next = async () => {
+      queue.success('Queued')
+      throw boom
+    }
+    await assert.rejects(() => new ToastMiddleware().handle(ctx, next), 'handler failed')
+
+    assert.lengthOf(flashed, 1)
+    assert.equal(flashed[0][0], 'notifications')
+    assert.deepEqual(
+      (flashed[0][1] as Array<{ title: string }>).map((t) => t.title),
+      ['Previous', 'Queued']
+    )
+  })
+
+  test('without a session the original error still propagates', async ({ assert }) => {
+    const ctx = new HttpContextFactory().create()
+    Object.defineProperty(ctx, 'toast', { value: new ToastQueue() })
+    await assert.rejects(
+      () =>
+        new ToastMiddleware().handle(ctx, async () => {
+          throw new Error('original')
+        }),
+      'original'
+    )
   })
 })
