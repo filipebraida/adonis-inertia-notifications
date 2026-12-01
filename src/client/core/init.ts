@@ -18,9 +18,9 @@ export interface InitOptions {
   realtime?: RealtimeAdapter | null | false
   /**
    * Counts refresh interval in ms, also usable as a fallback next to
-   * `realtime`. Off when 0, false or unset (the default).
+   * `realtime`. Off when 0, false, null or unset (the default).
    */
-  poll?: number | false
+  poll?: number | false | null
   /** Relays this tab's actions to the other tabs. Defaults to true. */
   crossTab?: boolean
   /** Maximum visible toasts. Defaults to 5. */
@@ -136,10 +136,11 @@ export function initNotifications(
       )
     }
 
-    // Any falsy value means off, so `poll: condition && 5000` reads naturally.
-    // NaN is falsy too but is a broken computation, not a choice: it still
-    // reaches startPolling and throws, like a negative interval.
-    if (poll !== undefined && poll !== false && poll !== 0) {
+    // 0, false, null and unset mean off, so `poll: condition && 5000` reads
+    // naturally. NaN is not among them on purpose: it is a broken
+    // computation, not a choice, so it reaches startPolling and throws, like
+    // a negative interval.
+    if (poll !== undefined && poll !== null && poll !== false && poll !== 0) {
       disposers.push(startPolling(inbox, poll))
     }
 

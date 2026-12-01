@@ -297,8 +297,8 @@ test.group('initNotifications | setup errors', () => {
     assert.isNull(getNotificationsClient())
   })
 
-  test('any falsy poll value turns polling off', async ({ assert }) => {
-    for (const poll of [0, false, undefined] as Array<number | false | undefined>) {
+  test('0, false, null or unset turn polling off', async ({ assert }) => {
+    for (const poll of [0, false, null, undefined] as Array<number | false | null | undefined>) {
       const bindings = routedBindings()
       const client = init(bindings, { poll })
       bindings.emitPage({ inbox: prop() })
