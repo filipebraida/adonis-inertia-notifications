@@ -1221,6 +1221,18 @@ test('a failed save shows an error', async ({ client, assert }) => {
 })
 ```
 
+With `@adonisjs/inertia`'s api-client plugin, `client.get('/settings').withInertia()`
+sends the same `X-Inertia` header; either way the toasts sit in the page
+object's top-level `flash`.
+
+Matching rules: a listed field must be equal; arrays (such as `actions`) must
+match in exact length and order, each element as a subset; a key set to
+`undefined` requires the field to be absent; `duration: null` means a
+persistent toast. A malformed `X-Notifications-Toasts` header, or a body that
+looks like JSON but does not parse, fails with a clear error instead of
+reading as "no toasts", and a toast present in both the header and the flash
+is counted once (by `id`).
+
 A toast queued before a redirect is flashed to the session, so it shows on
 the response of the next page you request with the same cookies. If the app
 changed `flashKey`, pass `{ flashKey }` as the last argument.

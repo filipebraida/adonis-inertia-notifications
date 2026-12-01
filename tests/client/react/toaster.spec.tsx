@@ -417,7 +417,9 @@ test.group('Toaster', (group) => {
     assert.isNull(state.pendingAction)
   })
 
-  test('a newTab link opens exactly once on a plain click', async ({ assert }) => {
+  test('a plain click on a newTab link opens it exactly once, through window.open', async ({
+    assert,
+  }) => {
     boot()
     const { item } = mount()
     await show(() =>
@@ -438,6 +440,47 @@ test.group('Toaster', (group) => {
       window.open = realOpen
     }
     assert.deepEqual(opened, [['https://example.com/x', '_blank', 'noopener']])
+  })
+
+  test('a modified click on a newTab link while an action is pending opens nothing', async ({
+    assert,
+  }) => {
+    const { bindings } = boot()
+    const { item } = mount()
+    await show(() =>
+      toast('Busy tab', {
+        actions: [
+          { label: 'Visit', url: '/visit' },
+          { label: 'New', url: 'https://example.com/x', newTab: true },
+        ],
+        duration: null,
+      })
+    )
+    await act(async () =>
+      fireEvent.click(within(item('Busy tab')).getByRole('link', { name: 'Visit' }))
+    )
+    const tab = within(item('Busy tab')).getByRole('link', { name: 'New' })
+    const realOpen = window.open
+    const opened: unknown[][] = []
+    window.open = ((...args: unknown[]) => {
+      opened.push(args)
+      return null
+    }) as unknown as typeof window.open
+    const prevented: boolean[] = []
+    const record = (event: Event) => {
+      prevented.push(event.defaultPrevented)
+      event.preventDefault()
+    }
+    window.addEventListener('click', record)
+    try {
+      await act(async () => fireEvent.click(tab, { ctrlKey: true }))
+      assert.deepEqual(prevented, [true])
+      assert.deepEqual(opened, [])
+      assert.lengthOf(bindings.visits, 1)
+    } finally {
+      window.removeEventListener('click', record)
+      window.open = realOpen
+    }
   })
 
   test('renderToast runAction with a modified click event runs nothing', async ({ assert }) => {

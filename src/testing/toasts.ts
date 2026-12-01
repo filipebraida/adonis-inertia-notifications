@@ -34,8 +34,18 @@ function lookup(headers: Record<string, unknown>, name: string): string | undefi
   for (const [key, value] of Object.entries(headers)) {
     if (key.toLowerCase() !== wanted) continue
     const first = Array.isArray(value) ? value[0] : value
-    return typeof first === 'string' ? first : undefined
+    // A silent "no toasts" here would hide a broken response from the test.
+    if (typeof first !== 'string') {
+      throw new Error(`${TOASTS_HEADER} header is not a string: ${snippet(first)}`)
+    }
+    return first
   }
+}
+
+/** The start of a value, for an error message. */
+function snippet(value: unknown): string {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  return text.slice(0, 80)
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -43,8 +53,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Inverse of the middleware: base64 of the UTF-8 JSON of a `ToastData[]`. */
 function fromHeader(value: string): ToastData[] {
-  const decoded: unknown = JSON.parse(Buffer.from(value, 'base64').toString('utf8'))
-  return Array.isArray(decoded) ? (decoded as ToastData[]) : []
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(Buffer.from(value, 'base64').toString('utf8'))
+  } catch {
+    decoded = undefined
+  }
+  if (!Array.isArray(decoded)) {
+    throw new Error(`${TOASTS_HEADER} header is not valid base64 JSON: ${snippet(value)}`)
+  }
+  return decoded as ToastData[]
 }
 
 /**
@@ -55,10 +73,13 @@ function fromHeader(value: string): ToastData[] {
 function fromBody(body: unknown, key: string): ToastData[] {
   let value = body
   if (typeof value === 'string') {
+    // Plain text (an HTML page) is not an Inertia page; only text that
+    // looks like JSON but does not parse is a mistake worth failing on.
+    if (!/^\s*[{[]/.test(value)) return []
     try {
       value = JSON.parse(value)
     } catch {
-      return []
+      throw new Error(`Response body is not valid JSON: ${snippet(value)}`)
     }
   }
   if (!isRecord(value)) return []
@@ -82,10 +103,18 @@ export function readToasts(response: ToastResponse, options: ReadToastsOptions =
     (typeof response.headers === 'function' ? response.headers() : response.headers) ?? {}
   const body = typeof response.body === 'function' ? response.body() : response.body
   const header = lookup(headers, TOASTS_HEADER)
-  return [
+  const all = [
     ...(header ? fromHeader(header) : []),
     ...fromBody(body, options.flashKey ?? 'notifications'),
   ]
+  // A hand-built response can carry the same toast in both places.
+  const seen = new Set<string>()
+  return all.filter((toast) => {
+    if (typeof toast?.id !== 'string') return true
+    if (seen.has(toast.id)) return false
+    seen.add(toast.id)
+    return true
+  })
 }
 
 function matches(actual: unknown, expected: unknown): boolean {

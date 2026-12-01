@@ -107,6 +107,10 @@ test.group('build output', (group) => {
     for (const name of ['readToasts', 'assertToast', 'assertNoToasts']) {
       assert.isFunction(built[name], name)
     }
+    // The types are re-exported (declarations come from the sources).
+    const main = await readFile(new URL('src/testing/main.ts', BASE_URL), 'utf8')
+    assert.match(main, /export type \{[^}]*\bToastData\b[^}]*\}\s*from/)
+    assert.match(main, /export type \{[^}]*\bActionData\b[^}]*\}\s*from/)
     const { files, packages } = await reachable(entry)
     for (const [file] of files) assert.notMatch(file, /src\/(client|inbox|http)\//, file)
     assert.deepEqual(

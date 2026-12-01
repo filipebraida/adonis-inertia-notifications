@@ -140,4 +140,69 @@ test.group('testing helpers', (group) => {
     assertToast(assert, { headers: {}, body: page }, { title: 'Z' }, { flashKey: 'alerts' })
     assertNoToasts(assert, { headers: {}, body: page })
   })
+
+  test('a malformed header or body fails with a clear message', async ({ assert }) => {
+    const bad = (headers: Record<string, unknown>, body?: unknown) => () =>
+      readToasts({ headers, body })
+    assert.throws(
+      bad({ 'x-notifications-toasts': '%%% not base64' }),
+      /X-Notifications-Toasts header is not valid base64 JSON: %%% not base64/
+    )
+    const notJson = Buffer.from('nope').toString('base64')
+    assert.throws(bad({ 'x-notifications-toasts': notJson }), /not valid base64 JSON/)
+    const notArray = Buffer.from('{"a":1}').toString('base64')
+    assert.throws(bad({ 'x-notifications-toasts': notArray }), /not valid base64 JSON/)
+    assert.throws(
+      bad({ 'x-notifications-toasts': 42 }),
+      /X-Notifications-Toasts header is not a string/
+    )
+    assert.throws(bad({}, '{"props": '), /body is not valid JSON: \{"props": /)
+    // Plain text (an HTML page) is simply not an Inertia page.
+    assert.deepEqual(readToasts({ headers: {}, body: '<p>hi</p>' }), [])
+    const long = 'x'.repeat(200)
+    const message = (() => {
+      try {
+        readToasts({ headers: { 'x-notifications-toasts': long } })
+      } catch (error) {
+        return (error as Error).message
+      }
+      return ''
+    })()
+    assert.isTrue(message.endsWith('x'.repeat(80)) && !message.includes('x'.repeat(81)))
+  })
+
+  test('a toast found in the header and the flash is read once, by id', async ({ assert }) => {
+    const toast = { id: 'a', title: 'Same' }
+    const header = Buffer.from(JSON.stringify([toast, { id: 'b', title: 'Other' }])).toString(
+      'base64'
+    )
+    const body = {
+      flash: { notifications: { toasts: [toast, { title: 'No id' }, { title: 'No id' }] } },
+    }
+    const toasts = readToasts({ headers: { 'X-Notifications-Toasts': header }, body })
+    assert.deepEqual(
+      toasts.map((t) => t.title),
+      ['Same', 'Other', 'No id', 'No id']
+    )
+  })
+
+  test('matchers: exact array length and order, undefined means absent', async ({ assert }) => {
+    const response = {
+      headers: {},
+      body: {
+        flash: {
+          notifications: {
+            toasts: [{ id: 'a', title: 'T', actions: [{ label: 'A' }, { label: 'B' }] }],
+          },
+        },
+      },
+    }
+    assertToast(assert, response, { actions: [{ label: 'A' }, { label: 'B' }] })
+    assert.throws(() => assertToast(failing().assert, response, { actions: [{ label: 'A' }] }))
+    assert.throws(() =>
+      assertToast(failing().assert, response, { actions: [{ label: 'B' }, { label: 'A' }] })
+    )
+    assertToast(assert, response, { description: undefined })
+    assert.throws(() => assertToast(failing().assert, response, { title: undefined }))
+  })
 })

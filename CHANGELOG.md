@@ -7,7 +7,9 @@
 - `adonis-inertia-notifications/testing`: `readToasts`, `assertToast` and
   `assertNoToasts` read the toasts of a response (the `X-Notifications-Toasts`
   header or an Inertia page's flash), for `@japa/api-client` responses and
-  plain `{ headers, body }` objects.
+  plain `{ headers, body }` objects. Malformed headers fail with a clear
+  message, toasts found twice are deduplicated by `id`, and `ToastData` and
+  `ActionData` are re-exported.
 
 ### Fixed
 
