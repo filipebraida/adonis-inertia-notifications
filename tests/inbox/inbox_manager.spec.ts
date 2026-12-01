@@ -111,6 +111,13 @@ test.group('InboxManager | queries', (group) => {
     assert.lengthOf(await listRows(me, {}), 3)
   })
 
+  test('list falls back to perPage when perPage is not a number', async ({ assert }) => {
+    const { seed, listRows } = await setup({ perPage: 3 })
+    await seed(me, 5)
+    assert.lengthOf(await listRows(me, { perPage: Number.NaN }), 3)
+    assert.lengthOf(await listRows(me, { perPage: 2.7 }), 2)
+  })
+
   test('list caps perPage at 100 by default', async ({ assert }) => {
     const { manager, seed } = await setup()
     await seed(me, 101)
@@ -272,7 +279,7 @@ test.group('InboxManager | operations', (group) => {
     const ids = await seed(me, 5)
     const [foreign] = await seed(other, 1)
 
-    assert.equal(await manager.markAll(me, 'read', { before: ids[2] }), 3)
+    assert.deepEqual(await manager.markAll(me, 'read', { before: ids[2] }), ids.slice(0, 3))
     for (const id of ids.slice(0, 3)) assert.isNotNull(await col(id, 'read_at'))
     for (const id of ids.slice(3)) assert.isNull(await col(id, 'read_at'))
     assert.isNull(await col(foreign, 'read_at'))
@@ -280,8 +287,8 @@ test.group('InboxManager | operations', (group) => {
     assert.deepEqual(changed[0].counts, { unread: 2, unseen: 2 })
 
     // Only what is still unread counts as changed.
-    assert.equal(await manager.markAll(me, 'read', {}), 2)
-    assert.equal(await manager.markAll(me, 'read', {}), 0)
+    assert.deepEqual(await manager.markAll(me, 'read', {}), ids.slice(3))
+    assert.deepEqual(await manager.markAll(me, 'read', {}), [])
     assert.lengthOf(changed, 2)
   })
 
@@ -290,11 +297,11 @@ test.group('InboxManager | operations', (group) => {
     const ids = await seed(me, 3, (m, i) => {
       if (i < 2) m.category('billing')
     })
-    assert.equal(await manager.markAll(me, 'seen', { category: 'billing' }), 2)
+    assert.deepEqual(await manager.markAll(me, 'seen', { category: 'billing' }), ids.slice(0, 2))
     assert.isNotNull(await col(ids[0], 'seen_at'))
     assert.isNull(await col(ids[2], 'seen_at'))
 
-    assert.equal(await manager.markAll(me, 'archive', {}), 3)
+    assert.lengthOf(await manager.markAll(me, 'archive', {}), 3)
     assert.deepEqual(await manager.counts(me), { unread: 0, unseen: 0 })
   })
 

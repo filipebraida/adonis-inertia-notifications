@@ -129,10 +129,11 @@ export class InboxManager {
     target: NotifiableRef,
     opts: ListOptions = {}
   ): Promise<{ rows: InboxNotification[]; nextCursor: string | null }> {
-    const perPage = Math.max(
-      1,
-      Math.min(opts.perPage ?? this.config.perPage, this.config.maxPerPage)
-    )
+    // A NaN (from a sloppy parse) would slip past min/max and break the limit.
+    const requested = Number.isFinite(opts.perPage)
+      ? Math.trunc(opts.perPage as number)
+      : this.config.perPage
+    const perPage = Math.max(1, Math.min(requested, this.config.maxPerPage))
     const query = inboxQuery(target)
 
     if (opts.filter === 'archived') {
@@ -180,13 +181,15 @@ export class InboxManager {
   /**
    * "Mark all" for the visible (not archived) list. `before` is the newest id
    * the client had loaded, so items that arrived after it are left alone.
+   * Returns the ids that changed, like `mark()`, so the HTTP response can
+   * carry the same change the other tabs receive.
    */
   async markAll(
     target: NotifiableRef,
     action: 'read' | 'seen' | 'archive',
     opts: { before?: string; category?: string } = {},
     exceptUid?: string
-  ): Promise<number> {
+  ): Promise<string[]> {
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereNull('archived_at'), action)
       if (opts.before) query.where('id', '<=', opts.before)
@@ -195,7 +198,7 @@ export class InboxManager {
     })
 
     await this.#changed(target, { action, ids: affected }, exceptUid)
-    return affected.length
+    return affected
   }
 
   /**

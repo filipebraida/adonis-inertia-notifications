@@ -1,3 +1,6 @@
+import type { RouteGroup } from '@adonisjs/core/http'
+
+import type { InboxRoutesOptions } from './http/routes.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
 
 export interface InboxConfig {
@@ -58,6 +61,16 @@ export interface NotifiableRef {
 declare module '@adonisjs/core/types' {
   export interface ContainerBindings {
     'inbox.manager': InboxManager
+  }
+}
+
+declare module '@adonisjs/core/http' {
+  export interface Router {
+    /**
+     * Registers the inbox routes (`notifications.*`) under the configured
+     * prefix. Pass the app's auth middleware so the user is loaded.
+     */
+    notifications(opts?: InboxRoutesOptions): RouteGroup
   }
 }
 

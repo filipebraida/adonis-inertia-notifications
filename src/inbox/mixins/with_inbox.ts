@@ -43,6 +43,11 @@ export function withInbox() {
         return { type: notifiableType, id: String((this as any).id), tenantId: null }
       }
 
+      /**
+       * The items of this notifiable, already scoped by type and id. Extra
+       * `where` calls only narrow it; an `orWhere` has to go inside a grouped
+       * `where((q) => ...)`, or it would reach rows of other notifiables.
+       */
       inbox(): InboxQuery {
         return inboxQuery(this.inboxTarget())
       }

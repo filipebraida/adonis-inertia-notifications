@@ -1,0 +1,362 @@
+import { readFileSync } from 'node:fs'
+import { createServer, type Server as HttpServer } from 'node:http'
+import { test } from '@japa/runner'
+import type { HttpContext } from '@adonisjs/core/http'
+import type { NextFn } from '@adonisjs/core/types/http'
+import supertest from 'supertest'
+import { v7 } from 'uuid'
+
+import { safeUrl } from '../../src/http/safe_url.js'
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'))
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+const other: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+const PREFIX = '/_notifications'
+
+/**
+ * Stands in for @adonisjs/auth: the user id comes from a header, and no
+ * header means a guest.
+ */
+async function fakeAuth(ctx: HttpContext, next: NextFn) {
+  const id = ctx.request.header('x-user-id')
+  ;(ctx as any).auth = { user: id ? { id: Number(id) } : null }
+  return next()
+}
+
+type Res = { status: number; body: any; headers: Record<string, string> }
+
+// Small readers, so assertions stay on one line without reaching into an
+// awaited expression.
+async function status(req: PromiseLike<Res>) {
+  const res = await req
+  return res.status
+}
+async function changeOf(req: PromiseLike<Res>) {
+  const res = await req
+  return res.body.change
+}
+async function locationOf(req: PromiseLike<Res>) {
+  const res = await req
+  return res.headers.location
+}
+async function readAtOf(row: PromiseLike<{ readAt: unknown } | null>) {
+  const found = await row
+  return found!.readAt
+}
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+const servers: HttpServer[] = []
+
+/**
+ * Boots an app, registers the routes through the macro (before the router
+ * is committed) and serves it over a real HTTP server.
+ */
+async function setup(inbox?: InboxConfig) {
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+
+  const router = await app.container.make('router')
+  router.notifications({ middleware: [fakeAuth] })
+
+  const server = await app.container.make('server')
+  server.use([() => import('@adonisjs/core/bodyparser_middleware')])
+  await server.boot()
+  const httpServer = createServer(server.handle.bind(server))
+  servers.push(httpServer)
+
+  const manager = await app.container.make('inbox.manager')
+  async function seed(target: NotifiableRef, n: number, build?: (m: InboxMessage) => void) {
+    const ids: string[] = []
+    for (let i = 0; i < n; i++) {
+      const message = InboxMessage.make(`Item ${i}`).type('test')
+      build?.(message)
+      ids.push((await manager.store(target, message))!.id)
+    }
+    return ids
+  }
+
+  const request = supertest(httpServer)
+  const as = (user: string | null) => ({
+    get: (url: string) => {
+      const r = request.get(PREFIX + url)
+      return user ? r.set('x-user-id', user) : r
+    },
+    post: (url: string, body?: object) => {
+      const r = request.post(PREFIX + url)
+      if (user) r.set('x-user-id', user)
+      return body ? r.send(body) : r
+    },
+  })
+
+  return { app, db, manager, seed, router, api: as('1'), guest: as(null) }
+}
+
+test.group('HTTP routes', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('GET / matches the list response shape', async ({ assert }) => {
+    const { api, seed } = await setup()
+    await seed(me, 2, (m) => m.body('Body').url('/x').category('billing'))
+    await seed(other, 1)
+
+    const res = await api.get('/?per_page=1')
+    assert.equal(res.status, 200)
+
+    const expected = fixture('list_response.json')
+    assert.sameMembers(Object.keys(res.body), Object.keys(expected))
+    assert.lengthOf(res.body.items, 1)
+    assert.sameMembers(Object.keys(res.body.items[0]), Object.keys(expected.items[0]))
+    assert.sameMembers(Object.keys(res.body.counts), Object.keys(expected.counts))
+    assert.isString(res.body.nextCursor)
+    assert.deepEqual(res.body.counts, { unread: 2, unseen: 2 })
+
+    const next = await api.get(`/?per_page=1&cursor=${res.body.nextCursor}`)
+    assert.lengthOf(next.body.items, 1)
+    assert.isNull(next.body.nextCursor)
+  })
+
+  test('GET / validates the query string', async ({ assert }) => {
+    const { api } = await setup()
+    assert.equal(await status(api.get('/?per_page=101')), 422)
+    assert.equal(await status(api.get('/?per_page=0')), 422)
+    assert.equal(await status(api.get('/?per_page=1.5')), 422)
+    assert.equal(await status(api.get('/?cursor=nope')), 422)
+    assert.equal(await status(api.get('/?filter=weird')), 422)
+    const res = await api.get('/?per_page=101')
+    assert.isArray(res.body.errors)
+    assert.equal(res.body.errors[0].field, 'per_page')
+  })
+
+  test('GET /counts and GET /:id', async ({ assert }) => {
+    const { api, seed } = await setup()
+    const [id] = await seed(me, 1)
+
+    const counts = await api.get('/counts')
+    assert.deepEqual(counts.body, { counts: { unread: 1, unseen: 1 } })
+
+    const show = await api.get(`/${id}`)
+    assert.equal(show.status, 200)
+    assert.equal(show.body.item.id, id)
+    assert.deepEqual(show.body.counts, { unread: 1, unseen: 1 })
+  })
+
+  test('a guest gets 401', async ({ assert }) => {
+    const { guest, seed } = await setup()
+    const [id] = await seed(me, 1)
+    assert.equal(await status(guest.get('/')), 401)
+    assert.equal(await status(guest.get('/counts')), 401)
+    assert.equal(await status(guest.post(`/${id}/read`)), 401)
+    assert.equal(await status(guest.get(`/${id}/open`)), 401)
+  })
+
+  test('items of another user answer 404', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [foreign] = await seed(other, 1)
+
+    assert.equal(await status(api.get(`/${foreign}`)), 404)
+    assert.equal(await status(api.post(`/${foreign}/read`)), 404)
+    assert.equal(await status(api.post(`/${foreign}/delete`)), 404)
+    assert.equal(await status(api.post(`/${foreign}/complete`, { action: 0 })), 404)
+    assert.equal(await status(api.get(`/${foreign}/open`)), 404)
+
+    const row = await manager.find(other, foreign)
+    assert.isNull(row!.readAt)
+    assert.isNull(row!.result)
+  })
+
+  test('items of another tenant answer 404', async ({ assert }) => {
+    const { api, seed } = await setup()
+    const [inOrg] = await seed({ ...me, tenantId: 'org-9' }, 1)
+    assert.equal(await status(api.get(`/${inOrg}`)), 404)
+    assert.equal(await status(api.post(`/${inOrg}/read`)), 404)
+  })
+
+  test('an id that is not a UUID answers 404', async ({ assert }) => {
+    const { api } = await setup()
+    assert.equal(await status(api.get('/not-a-uuid')), 404)
+    assert.equal(await status(api.post('/not-a-uuid/read')), 404)
+  })
+
+  test('POST /:id/<action> changes the item and reports the change', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [id] = await seed(me, 1)
+
+    const read = await api.post(`/${id}/read`)
+    assert.equal(read.status, 200)
+    assert.deepEqual(read.body, {
+      change: { action: 'read', ids: [id] },
+      counts: { unread: 0, unseen: 0 },
+    })
+
+    // Already read: still the user's item, so 200 with nothing changed.
+    const again = await api.post(`/${id}/read`)
+    assert.equal(again.status, 200)
+    assert.deepEqual(again.body.change, { action: 'read', ids: [] })
+
+    assert.deepEqual(await changeOf(api.post(`/${id}/unread`)), { action: 'unread', ids: [id] })
+    assert.deepEqual(await changeOf(api.post(`/${id}/archive`)), {
+      action: 'archive',
+      ids: [id],
+    })
+    assert.deepEqual(await changeOf(api.post(`/${id}/unarchive`)), {
+      action: 'unarchive',
+      ids: [id],
+    })
+    assert.deepEqual(await changeOf(api.post(`/${id}/delete`)), { action: 'delete', ids: [id] })
+    assert.isNull(await manager.find(me, id))
+  })
+
+  test('POST /:id/complete stores the result', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [id] = await seed(me, 1)
+
+    const res = await api.post(`/${id}/complete`, { action: 1, message: 'Accepted' })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body, {
+      change: { action: 'complete', ids: [id] },
+      counts: { unread: 0, unseen: 0 },
+    })
+    const row = await manager.find(me, id)
+    assert.deepInclude(row!.result!, { action: 1, message: 'Accepted' })
+
+    assert.equal(await status(api.post(`/${id}/complete`, { action: 'x' })), 422)
+  })
+
+  test('the X-Transmit-Uid header is passed on as exceptUid', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const excepts: Array<string | undefined> = []
+    manager.setBroadcaster({ arrived: () => {}, changed: (_t, _p, except) => excepts.push(except) })
+    const [id] = await seed(me, 1)
+
+    await api.post(`/${id}/read`).set('x-transmit-uid', 'tab-1')
+    assert.deepEqual(excepts, ['tab-1'])
+  })
+
+  test('bulk routes report the affected ids', async ({ assert }) => {
+    const { api, seed } = await setup()
+    const ids = await seed(me, 3, (m) => m.category('billing'))
+    const [plain] = await seed(me, 1)
+    const [foreign] = await seed(other, 1)
+
+    const seen = await api.post('/seen', { category: 'billing' })
+    assert.equal(seen.status, 200)
+    assert.deepEqual(seen.body.change, { action: 'seen', ids })
+
+    const read = await api.post('/read', { before: ids[1] })
+    assert.deepEqual(read.body, {
+      change: { action: 'read', ids: ids.slice(0, 2) },
+      counts: { unread: 2, unseen: 1 },
+    })
+
+    const archive = await api.post('/archive')
+    assert.deepEqual(archive.body.change, {
+      action: 'archive',
+      ids: [ids[0], ids[1], ids[2], plain],
+    })
+    assert.notInclude(archive.body.change.ids, foreign)
+
+    assert.equal(await status(api.post('/read', { before: 'nope' })), 422)
+  })
+
+  test('batch ignores ids of other users', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const mine = await seed(me, 2)
+    const [foreign] = await seed(other, 1)
+
+    const res = await api.post('/batch', { action: 'read', ids: [...mine, foreign] })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'read', ids: mine })
+    assert.isNull(await readAtOf(manager.find(other, foreign)))
+  })
+
+  test('batch validates action and ids', async ({ assert }) => {
+    const { api } = await setup()
+    const tooMany = Array.from({ length: 101 }, () => v7())
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: tooMany })), 422)
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: [] })), 422)
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: ['nope'] })), 422)
+    assert.equal(await status(api.post('/batch', { action: 'seen', ids: [v7()] })), 422)
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: [v7()] })), 200)
+  })
+
+  test('disabled actions answer 404', async ({ assert }) => {
+    const { api, seed, manager } = await setup({
+      actions: { delete: false, unread: false, archive: false, complete: false },
+    })
+    const [id] = await seed(me, 1)
+
+    assert.equal(await status(api.post(`/${id}/delete`)), 404)
+    assert.equal(await status(api.post(`/${id}/unread`)), 404)
+    assert.equal(await status(api.post(`/${id}/archive`)), 404)
+    assert.equal(await status(api.post(`/${id}/unarchive`)), 404)
+    assert.equal(await status(api.post(`/${id}/complete`)), 404)
+    assert.equal(await status(api.post('/archive')), 404)
+    assert.equal(await status(api.post('/batch', { action: 'delete', ids: [id] })), 404)
+    assert.equal(await status(api.post('/batch', { action: 'archive', ids: [id] })), 404)
+    assert.isNotNull(await manager.find(me, id))
+
+    // Read is always available.
+    assert.equal(await status(api.post(`/${id}/read`)), 200)
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: [id] })), 200)
+  })
+
+  test('GET /:id/open marks read and redirects to a safe url', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [safe] = await seed(me, 1, (m) => m.url('/invoices/1'))
+    const [script] = await seed(me, 1, (m) => m.url('javascript:alert(1)'))
+    const [evil] = await seed(me, 1, (m) => m.url('//evil.com'))
+    const [none] = await seed(me, 1)
+
+    const res = await api.get(`/${safe}/open`)
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.location, '/invoices/1')
+    assert.isNotNull(await readAtOf(manager.find(me, safe)))
+
+    assert.equal(await locationOf(api.get(`/${script}/open`)), '/')
+    assert.equal(await locationOf(api.get(`/${evil}/open`)), '/')
+    assert.equal(await locationOf(api.get(`/${none}/open`)), '/')
+
+    // Already read: still redirects.
+    assert.equal(await locationOf(api.get(`/${safe}/open`)), '/invoices/1')
+  })
+
+  test('routes are named and the prefix can be changed', async ({ assert }) => {
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.notifications({ prefix: '/inbox' })
+    router.commit()
+    assert.equal(router.makeUrl('notifications.index'), '/inbox')
+    assert.equal(router.makeUrl('notifications.read', { id: 'abc' }), '/inbox/abc/read')
+    assert.equal(router.makeUrl('notifications.read_all'), '/inbox/read')
+  })
+})
+
+test.group('safeUrl', () => {
+  test('keeps relative paths and http(s) urls', ({ assert }) => {
+    assert.equal(safeUrl('/invoices/1'), '/invoices/1')
+    assert.equal(safeUrl('/'), '/')
+    assert.equal(safeUrl('https://example.com/a'), 'https://example.com/a')
+    assert.equal(safeUrl('HTTP://example.com'), 'HTTP://example.com')
+  })
+
+  test('anything else becomes /', ({ assert }) => {
+    assert.equal(safeUrl(null), '/')
+    assert.equal(safeUrl(''), '/')
+    assert.equal(safeUrl('//evil.com'), '/')
+    assert.equal(safeUrl('/\\evil.com'), '/')
+    assert.equal(safeUrl('/\t/evil.com'), '/')
+    assert.equal(safeUrl('javascript:alert(1)'), '/')
+    assert.equal(safeUrl(' javascript:alert(1)'), '/')
+    assert.equal(safeUrl('data:text/html,x'), '/')
+    assert.equal(safeUrl('invoices/1'), '/')
+  })
+})

@@ -1,0 +1,204 @@
+import type { HttpContext } from '@adonisjs/core/http'
+import { errors as vineErrors } from '@vinejs/vine'
+
+import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
+import { serializeItem, type Translator } from '../inbox/serializer.js'
+import type { InboxChange, InboxCounts, NotifiableRef } from '../types.js'
+import { safeUrl } from './safe_url.js'
+import { batchValidator, bulkValidator, completeValidator, listValidator } from './validators.js'
+
+/**
+ * Thrown inside a handler to end the request with a plain status. Kept
+ * internal: the routes answer JSON to `fetch` calls, so they do not go
+ * through the app's exception handler (which may render Inertia pages).
+ */
+class HttpStop extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
+
+/**
+ * HTTP side of the inbox. Every handler works on the notifiable of the
+ * request, so ownership is never taken from the url: an id that belongs to
+ * someone else (or to another tenant) is simply not found.
+ */
+export class InboxController {
+  #listValidator: ReturnType<typeof listValidator>
+
+  constructor(protected manager: InboxManager) {
+    this.#listValidator = listValidator(manager.config.maxPerPage)
+  }
+
+  index = this.#handle(async (ctx, target) => {
+    const query = await this.#listValidator.validate(ctx.request.qs())
+    const { rows, nextCursor } = await this.manager.list(target, {
+      filter: query.filter,
+      category: query.category,
+      cursor: query.cursor,
+      perPage: query.per_page,
+    })
+    const translator = this.#translator(ctx)
+    return {
+      items: rows.map((row) => serializeItem(row, translator)),
+      nextCursor,
+      counts: await this.manager.counts(target),
+    }
+  })
+
+  counts = this.#handle(async (_ctx, target) => {
+    return { counts: await this.manager.counts(target) }
+  })
+
+  show = this.#handle(async (ctx, target) => {
+    const row = await this.#find(ctx, target)
+    return {
+      item: serializeItem(row, this.#translator(ctx)),
+      counts: await this.manager.counts(target),
+    }
+  })
+
+  /**
+   * Single item state changes. The item is looked up first, so an item that
+   * is the user's but already in the requested state answers 200 with no
+   * ids, while a foreign one answers 404.
+   */
+  mark(action: Exclude<MarkAction, 'seen'>) {
+    return this.#handle(async (ctx, target) => {
+      this.#ensureEnabled(action)
+      const row = await this.#find(ctx, target)
+      const ids = await this.manager.mark(target, [row.id], action, this.#exceptUid(ctx))
+      return this.#changed(target, { action, ids })
+    })
+  }
+
+  complete = this.#handle(async (ctx, target) => {
+    if (!this.manager.config.actions.complete) throw new HttpStop(404, 'Not found')
+    const row = await this.#find(ctx, target)
+    const payload = await completeValidator.validate(ctx.request.all())
+    const done = await this.manager.complete(
+      target,
+      { id: row.id },
+      { action: payload.action, message: payload.message },
+      this.#exceptUid(ctx)
+    )
+    return this.#changed(target, { action: 'complete', ids: done ? [row.id] : [] })
+  })
+
+  /**
+   * "Mark all" over the visible list. `before` lets the client limit it to
+   * what it had loaded, so items that arrived meanwhile stay untouched.
+   */
+  markAll(action: 'read' | 'seen' | 'archive') {
+    return this.#handle(async (ctx, target) => {
+      this.#ensureEnabled(action)
+      const payload = await bulkValidator.validate(ctx.request.all())
+      const ids = await this.manager.markAll(
+        target,
+        action,
+        { before: payload.before, category: payload.category },
+        this.#exceptUid(ctx)
+      )
+      return this.#changed(target, { action, ids })
+    })
+  }
+
+  /**
+   * Ids of other notifiables are dropped by the manager's scoped query, so a
+   * mixed batch still succeeds for the user's own items.
+   */
+  batch = this.#handle(async (ctx, target) => {
+    const payload = await batchValidator.validate(ctx.request.all())
+    this.#ensureEnabled(payload.action)
+    const ids = await this.manager.mark(target, payload.ids, payload.action, this.#exceptUid(ctx))
+    return this.#changed(target, { action: payload.action, ids })
+  })
+
+  /**
+   * Lets an item be opened through a plain link (emails, a context menu
+   * "open in new tab"): it is marked read on the way.
+   */
+  open = this.#handle(async (ctx, target) => {
+    const row = await this.#find(ctx, target)
+    await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx))
+    ctx.response.redirect().toPath(safeUrl(row.data.url))
+  })
+
+  /**
+   * Shared plumbing: resolves the notifiable (401 without one) and turns
+   * validation errors and stops into responses.
+   */
+  #handle(handler: Handler) {
+    return async (ctx: HttpContext) => {
+      try {
+        const target = await this.#target(ctx)
+        if (!target) throw new HttpStop(401, 'Unauthenticated')
+        return await handler(ctx, target)
+      } catch (error) {
+        if (error instanceof vineErrors.E_VALIDATION_ERROR) {
+          return ctx.response.unprocessableEntity({ errors: error.messages })
+        }
+        if (error instanceof HttpStop) {
+          return ctx.response.status(error.status).send({ message: error.message })
+        }
+        throw error
+      }
+    }
+  }
+
+  async #target(ctx: HttpContext): Promise<NotifiableRef | null> {
+    // Apps usually only initialize auth globally; when the route itself was
+    // not authenticated, a silent check loads the user without failing.
+    const auth = (ctx as { auth?: { user?: unknown; check?: () => Promise<unknown> } }).auth
+    if (auth && auth.user === undefined && typeof auth.check === 'function') {
+      await auth.check()
+    }
+    return this.manager.targetFor(ctx)
+  }
+
+  async #find(ctx: HttpContext, target: NotifiableRef) {
+    const row = await this.manager.find(target, ctx.params.id)
+    if (!row) throw new HttpStop(404, 'Not found')
+    return row
+  }
+
+  /**
+   * Actions turned off in the config behave as if the route did not exist.
+   * Read and seen are always available: they are the inbox itself.
+   */
+  #ensureEnabled(action: MarkAction) {
+    const { actions } = this.manager.config
+    const enabled =
+      action === 'unread'
+        ? actions.unread
+        : action === 'archive' || action === 'unarchive'
+          ? actions.archive
+          : action === 'delete'
+            ? actions.delete
+            : true
+    if (!enabled) throw new HttpStop(404, 'Not found')
+  }
+
+  #exceptUid(ctx: HttpContext): string | undefined {
+    return ctx.request.header('x-transmit-uid') || undefined
+  }
+
+  /**
+   * i18n is optional, so it is read loosely from the context.
+   */
+  #translator(ctx: HttpContext): Translator {
+    return (ctx as { i18n?: Translator }).i18n ?? null
+  }
+
+  async #changed(
+    target: NotifiableRef,
+    change: InboxChange
+  ): Promise<{ change: InboxChange; counts: InboxCounts }> {
+    return { change, counts: await this.manager.counts(target) }
+  }
+}

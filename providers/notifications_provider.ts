@@ -1,9 +1,13 @@
+import { Router } from '@adonisjs/core/http'
 import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig } from '../src/define_config.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
+import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
+
+const managers = new WeakMap<Router, InboxManager>()
 
 export default class NotificationsProvider {
   constructor(protected app: ApplicationService) {}
@@ -15,6 +19,18 @@ export default class NotificationsProvider {
   async boot() {
     const manager = await this.app.container.make('inbox.manager')
     InboxNotification.table = manager.config.table
+
+    // Each router remembers its own manager: the macro lives on the Router
+    // class, which is shared by every app in the process (tests boot many).
+    const router = await this.app.container.make('router')
+    managers.set(router, manager)
+    Router.macro('notifications', function (this: Router, opts?: InboxRoutesOptions) {
+      const owner = managers.get(this)
+      if (!owner) {
+        throw new Error('router.notifications() needs the notifications provider to be booted')
+      }
+      return registerInboxRoutes(this, owner, opts)
+    })
   }
 
   register() {
