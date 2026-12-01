@@ -212,3 +212,17 @@ A migração dos apps (`adonisjs-starter-kit` primeiro, depois os outros) é um 
 ## 8. Deixado para o construtor
 
 Nomes internos de arquivos e classes, a estratégia de cursor (created_at + id), o formato exato do header do uid do Transmit e os detalhes de estilo dos componentes, desde que respeitem o formato de dados das fixtures. O README credita o inertiaui/notifications como inspiração.
+
+## 9. Revisão de escopo após o Plano 1 (2026-12-01)
+
+Aprovada pelo autor depois que o servidor ficou pronto.
+
+- **Ordem por risco.** O tempo real (Transmit) é a parte que ainda não rodou em produção. Por isso vem primeiro.
+  - **Plano 2a:** broadcaster do Transmit no servidor, núcleo do cliente (caixa de entrada, toasts, tempo real, sincronização entre abas) e hooks React. Não inclui componentes visuais.
+  - **Plano 2b:** componentes prontos (`<NotificationCenter>`, `<NotificationList>`, `<Toaster>`), CSS e acessibilidade.
+- **Hooks são API de primeira classe.** Apps com o próprio shadcn montam o sino com `useNotifications`/`useToasts`. Os componentes prontos são para quem não quer montar nada.
+- **Toaster mínimo.** Fora da 1.0: empilhamento elaborado, swipe, `toast.promise`, som, contagem no título e badge do app. O README mostra a ponte com o sonner.
+- **Vue sob demanda.** A 1.0 sai com React. O núcleo independente de framework mantém o Vue possível, e o Plano 3 só acontece quando houver pedido.
+- **Estilo (2b).** CSS puro com prefixo `in-` e variáveis que leem os tokens do shadcn (`var(--popover)`, `var(--radius)`…), como no `adonis-modal`. Não depende do Tailwind do app.
+- **Dropdown (2b).** Usa a API nativa `popover` mais um posicionamento próprio, sem dependências.
+- **Validação cedo.** Uma versão `0.x` pode ser publicada para testar no starter-kit depois da 2a, se o autor quiser.
