@@ -10,6 +10,7 @@ import {
   type ToastApiOptions,
   type ToastContent,
 } from '../../src/client/core/toast_store.ts'
+import { Toast } from '../../src/toast/toast.ts'
 import { TOASTS_HEADER } from '../../src/wire.ts'
 import { fakeBindings, fakeClock } from './helpers.ts'
 
@@ -841,6 +842,26 @@ test.group('toast store: server sources', () => {
       notifications: {
         toasts: [{ ...saved('d3'), actions: [{ label: 'View', url: '/items/2' }] }],
       },
+    })
+    assert.lengthOf(api.store.getSnapshot().toasts, 2)
+  })
+
+  test('two identical toasts the server queued in one request show once, counted (×2)', ({
+    assert,
+  }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    // As ctx.toast emits them: a generated delivery id each, and an empty `data`.
+    const saved = () => Toast.success('Saved').serialize()
+    bindings.emitFlash({ notifications: { toasts: [saved(), saved()] } })
+    const toasts = api.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.equal(toasts[0].count, 2)
+
+    // Data that is really there still keeps a toast apart.
+    bindings.emitFlash({
+      notifications: { toasts: [Toast.success('Saved').with({ team: 'Acme' }).serialize()] },
     })
     assert.lengthOf(api.store.getSnapshot().toasts, 2)
   })

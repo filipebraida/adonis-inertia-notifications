@@ -59,7 +59,7 @@ export interface ToastOptions {
   dismissible?: boolean
   position?: ToastPosition | null
   toaster?: string | null
-  /** Toasts with data are never counted as duplicates. */
+  /** Toasts with data (any key) are never counted as duplicates. */
   data?: Record<string, unknown> | null
   /** Overrides how urgently screen readers announce it (errors are assertive, others polite). */
   politeness?: 'polite' | 'assertive'
@@ -323,6 +323,13 @@ const positionOf = (value: unknown): ToastPosition | null =>
   POSITIONS.includes(value as string) ? (value as ToastPosition) : null
 const imageOf = (value: unknown): string | null =>
   typeof value === 'string' && isImageUrl(value) ? value : null
+
+/**
+ * Whether a toast carries data a component may render. The server always
+ * sends an object (`{}` when the app set none), so an empty one is no data:
+ * otherwise no server toast would ever be counted as a repeat.
+ */
+const hasDataIn = (value: unknown): boolean => isRecord(value) && Object.keys(value).length > 0
 
 /** A progress between 0 and 1, or `null` for none. */
 const fraction = (value: unknown): number | null =>
@@ -619,7 +626,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       o.id !== undefined ||
       type === 'loading' ||
       (!server && actions.length > 0) ||
-      isRecord(o.data)
+      hasDataIn(o.data)
     ) {
       return undefined
     }
@@ -687,7 +694,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       const replaced = existing.onClose
       if (replaced) callbacks.push(() => replaced('replaced'))
       existing.requested = requested
-      existing.hasData = isRecord(o.data)
+      existing.hasData = hasDataIn(o.data)
       existing.onClose = o.onClose
       existing.onRemove = o.onRemove
       set(existing, next)
@@ -722,7 +729,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       requested,
       holds: new Set(),
       sequence: ++sequence,
-      hasData: isRecord(o.data),
+      hasData: hasDataIn(o.data),
       onClose: o.onClose,
       onRemove: o.onRemove,
     }
@@ -769,7 +776,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     if (changes.politeness !== undefined) next.politeness = changes.politeness
     if (changes.data !== undefined) {
       next.data = isRecord(changes.data) ? changes.data : {}
-      entry.hasData = isRecord(changes.data)
+      entry.hasData = hasDataIn(changes.data)
     }
     if (changes.action !== undefined || changes.actions !== undefined) {
       next.actions = actionsOf(changes)

@@ -13,6 +13,11 @@
 
 ### Fixed
 
+- Server toasts are counted as repeats ("×2") again: the server always sends
+  a `data` object, `{}` when the app set none, and the client took that empty
+  object for data and showed each repeat as a toast of its own (two identical
+  `ctx.toast` calls in one request showed two toasts). Only data with a key
+  keeps a toast apart now.
 - A toast link with an action in progress ignores every click (modified and
   middle clicks included), and the Toaster prunes its ref callbacks in a
   layout effect instead of during render.
