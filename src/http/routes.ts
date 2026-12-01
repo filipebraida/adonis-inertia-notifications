@@ -48,7 +48,7 @@ export function inboxUrl(manager: InboxManager): string {
 }
 
 /**
- * Registers the inbox routes as one group named `notifications.*` (or the
+ * Registers the inbox routes as one group named `inbox.*` (or the
  * `as` option), so the app can still wrap it (another prefix, extra
  * middleware, a domain).
  */
@@ -85,7 +85,7 @@ export function registerInboxRoutes(
   })
 
   routers.set(manager, { router, index })
-  group.prefix(opts.prefix ?? manager.config.routePrefix).as(opts.as ?? 'notifications')
+  group.prefix(opts.prefix ?? manager.config.routePrefix).as(opts.as ?? 'inbox')
   if (opts.middleware?.length) group.use(opts.middleware)
   return group
 }

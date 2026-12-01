@@ -9,6 +9,7 @@ import { v7 } from 'uuid'
 import { TRANSMIT_UID_HEADER } from '../../index.js'
 import { isSafeUrl, safeUrl, sanitizeUrl } from '../../src/http/safe_url.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { ToastAction } from '../../src/toast/toast_action.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -375,30 +376,56 @@ test.group('HTTP routes', (group) => {
     const router = await app.container.make('router')
     router.notifications({ prefix: '/inbox' })
     router.commit()
-    assert.equal(router.makeUrl('notifications.index'), '/inbox')
-    assert.equal(router.makeUrl('notifications.read', { id: 'abc' }), '/inbox/abc/read')
-    assert.equal(router.makeUrl('notifications.read_all'), '/inbox/read')
+    assert.equal(router.makeUrl('inbox.index'), '/inbox')
+    assert.equal(router.makeUrl('inbox.read', { id: 'abc' }), '/inbox/abc/read')
+    assert.equal(router.makeUrl('inbox.read_all'), '/inbox/read')
   })
 
-  test('a default name clash with an app route fails at commit', async ({ assert }) => {
+  test('the default names leave notifications.* to the app', async ({ assert }) => {
     const { app } = await setupApp()
     apps.push(app)
     const router = await app.container.make('router')
     router.get('/notifications', () => 'page').as('notifications.index')
     router.notifications()
+    router.commit()
+    assert.equal(router.makeUrl('notifications.index'), '/notifications')
+    assert.equal(router.makeUrl('inbox.index'), '/_notifications')
+  })
+
+  test('a name clash with an app route fails at commit', async ({ assert }) => {
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.get('/inbox', () => 'page').as('inbox.index')
+    router.notifications()
     assert.throws(() => router.commit(), /already exists/)
+  })
+
+  test('toRoute resolves a route name into the stored url', async ({ assert }) => {
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.get('/invoices/:id', () => 'page').as('invoices.show')
+    router.commit()
+    const data = InboxMessage.make('Paid')
+      .toRoute('invoices.show', { id: 7 })
+      .action(ToastAction.make('Open').toRoute('invoices.show', [7], { qs: { tab: 'pdf' } }))
+      .toData()
+    assert.equal(data.url, '/invoices/7')
+    assert.equal(data.actions[0].url, '/invoices/7?tab=pdf')
+    assert.equal(data.actions[0].method, 'get')
   })
 
   test('the route names can be changed so they do not clash with the app', async ({ assert }) => {
     const { app } = await setupApp()
     apps.push(app)
     const router = await app.container.make('router')
-    router.get('/notifications', () => 'page').as('notifications.index')
-    router.notifications({ as: 'inbox' })
+    router.get('/inbox', () => 'page').as('inbox.index')
+    router.notifications({ as: 'notifications' })
     router.commit()
-    assert.equal(router.makeUrl('notifications.index'), '/notifications')
-    assert.equal(router.makeUrl('inbox.index'), '/_notifications')
-    assert.equal(router.makeUrl('inbox.read', { id: 'abc' }), '/_notifications/abc/read')
+    assert.equal(router.makeUrl('inbox.index'), '/inbox')
+    assert.equal(router.makeUrl('notifications.index'), '/_notifications')
+    assert.equal(router.makeUrl('notifications.read', { id: 'abc' }), '/_notifications/abc/read')
   })
 })
 
