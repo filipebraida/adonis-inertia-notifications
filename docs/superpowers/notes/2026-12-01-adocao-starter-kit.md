@@ -116,3 +116,21 @@ No kit:
 3. Na skill `notifications`, remover a gotcha de Vite/`file:` e a menção ao checkout local do README.
 4. Rodar `pnpm ace codegen`, `pnpm typecheck && pnpm lint`, `pnpm test` e `pnpm test:stories`. Commitar como `chore(deps): adonis-inertia-notifications 0.1.0`.
 5. Fazer push da branch, abrir o PR, esperar a CI verde e fazer o merge.
+
+## Revisão final do pré-0.1.0 (2026-12-01)
+
+Corrigido depois da revisão independente:
+
+- **`toRoute()` em comandos e workers** (pacote `357d34a`). Só o servidor HTTP faz o commit das rotas, e fora dele a chamada falhava com "Cannot lookup route". Agora as rotas são commitadas sob demanda. O teste roda sem `router.commit()`.
+- **Loader do Transmit no kit** (`d9b406e`). Uma falha de download ficava guardada como promise rejeitada, e as novas tentativas do pacote recebiam a mesma rejeição. Agora a falha é esquecida. Não tem teste automatizado, porque o kit não tem harness de teste unitário para hooks do cliente.
+- **Texto sobre reconexão** (README do pacote, comentário e skill do kit). Reconectar para sempre cobre servidor inacessível. Um erro HTTP de proxy (502/503 num deploy) fecha o stream de vez, e o navegador não tenta de novo. A recomendação é usar `poll` como reserva.
+
+Ficam em aberto (menores, candidatos ao Plano 2b):
+
+- Página de prefetch usada numa visita `replace` chega como "do servidor" e pode aplicar contagens antigas.
+- `pageProps` como função em visitas instantâneas recebe uma cópia das props compartilhadas e pode piscar contagens antigas.
+- Respostas de `refresh` das contagens fora de ordem em voltar/avançar rápido; se corrige no evento seguinte.
+- Voltar no histórico para uma página de outro tenant mistura caixas. A causa é a higiene do histórico no app (`clearHistory`/`encryptHistory`).
+- No kit, o "Tentar de novo" depois de uma mutação que falhou chama `loadMore`, e não repete a mutação.
+- Reserva automática para polling quando o tempo real fica muito tempo em `reconnecting`.
+
