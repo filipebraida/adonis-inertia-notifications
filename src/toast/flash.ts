@@ -1,15 +1,16 @@
 import type { HttpContext } from '@adonisjs/core/http'
 
-import { sharedManager } from '../http/shared_props.js'
+import { activeConfig } from '../registry.js'
 import type { ToastData } from './toast.js'
 
 /**
  * Same synchronous lookup as `shareInbox`: Inertia's `flash(ctx)` and the
- * middleware cannot await the container, so the key comes from the manager
- * the provider registered, falling back to the default.
+ * middleware cannot await the container, so the key comes from the config
+ * the provider registered, falling back to the default. Read through the
+ * registry so the toast middleware never loads the inbox routes.
  */
 export function toastFlashKey(): string {
-  return sharedManager()?.config.flashKey ?? 'notifications'
+  return activeConfig().flashKey
 }
 
 /**

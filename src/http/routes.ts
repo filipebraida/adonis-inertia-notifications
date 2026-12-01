@@ -2,6 +2,7 @@ import type { Router } from '@adonisjs/core/http'
 import type { MiddlewareFn, ParsedNamedMiddleware } from '@adonisjs/core/types/http'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
+import { setInboxUrlResolver } from '../registry.js'
 import { InboxController } from './inbox_controller.js'
 
 export interface InboxRoutesOptions {
@@ -56,6 +57,9 @@ export function registerInboxRoutes(
 ) {
   routers.set(manager, router)
   urls.delete(manager)
+  // The shared prop reads the url through the registry, so the code that
+  // only needs the config (the toast middleware) never imports this module.
+  setInboxUrlResolver(() => inboxUrl(manager))
   const controller = new InboxController(manager)
   // An id that is not a UUID never matches, so it falls through to 404
   // without touching the database.

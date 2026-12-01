@@ -185,6 +185,20 @@ test.group('Inbox channel', (group) => {
     assert.isNull(all[0].result)
   })
 
+  test('two concurrent key(k) sends settle on one row', async ({ assert }) => {
+    const { facteur, rows } = await setup()
+    // Both sends can miss each other's row, so the unique index has to
+    // settle it: neither may fail, and one of the two titles wins.
+    await Promise.all(
+      ['First', 'Second'].map((title) =>
+        facteur.notification(InvoicePaidNotification).params({ key: 'k', title }).to(user).send()
+      )
+    )
+    const all = await rows()
+    assert.lengthOf(all, 1)
+    assert.include(['First', 'Second'], JSON.parse(all[0].data).title)
+  })
+
   test('publishes arrived with counts, but not for quiet messages', async ({ assert }) => {
     const { facteur, manager, broadcaster, arrived, rows } = await setup()
     manager.setBroadcaster(broadcaster)

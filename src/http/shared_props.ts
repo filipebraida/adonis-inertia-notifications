@@ -5,28 +5,11 @@ import type { DateTime } from 'luxon'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
-import { inboxUrl } from './routes.js'
+import { activeManager, resolvedInboxUrl } from '../registry.js'
 
 export type { InboxSharedProp }
 
 const LATEST = 5
-
-/**
- * The manager is an async singleton in the container, but the prop key has
- * to be known synchronously (it is spread into `share()`), so the provider
- * hands the booted manager over here. Same lifetime as `services/main.ts`:
- * one app per process, the last booted one in tests.
- */
-let current: InboxManager | null = null
-
-export function registerSharedManager(manager: InboxManager | null): void {
-  current = manager
-}
-
-/** The booted manager, for other synchronous helpers (the toast flash). */
-export function sharedManager(): InboxManager | null {
-  return current
-}
 
 /**
  * Read and seen are the inbox itself; the rest follow the config. The order
@@ -64,7 +47,8 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
     manager.query(target).count('* as total').pojo<{ total: number | string }>().first(),
   ])
   return {
-    url: inboxUrl(manager),
+    // Set by the routes registration, which knows the real url.
+    url: resolvedInboxUrl(),
     // Named by the realtime transport, when one is plugged in.
     channel: manager.channelFor(target),
     allowedActions: allowedActions(manager.config),
@@ -87,7 +71,8 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
  * rendered, and an "always" prop, so partial reloads still refresh the bell.
  */
 export function shareInbox(ctx: HttpContext): Record<string, AlwaysProp<InboxSharedProp | null>> {
-  const manager = current
+  // Looked up synchronously: the prop key is spread into `share()`.
+  const manager = activeManager()
   const key = manager?.config.sharedProp ?? 'inbox'
 
   const compute = async (): Promise<InboxSharedProp | null> => {

@@ -311,10 +311,14 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 >
 > ```ts
 > inbox.resolveNotifiableUsing((ctx) => {
->   const admin = ctx.auth.use('admin').user
+>   const admin = ctx.auth?.use('admin').user ?? null
 >   return admin ? { type: 'admins', id: admin.id } : null // null → 401 / prop null
 > })
 > ```
+>
+> The resolver must also work without auth: the shared prop calls it on pages
+> rendered before the auth middleware runs (a 404 or an error page), where
+> `ctx.auth` is missing.
 
 The model mixin gives the same reads to code that already holds the user:
 

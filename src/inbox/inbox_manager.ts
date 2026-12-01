@@ -104,37 +104,93 @@ export class InboxManager {
     const scope = ownerScope(target)
 
     const unique = message.getUniqueKey()
-    let row: InboxNotification | null = null
-    if (unique) {
-      row = await InboxNotification.query(trx ? { client: trx } : undefined)
+    if (unique?.mode === 'once') {
+      const existing = await InboxNotification.query(trx ? { client: trx } : undefined)
         .where(scope)
         .where('unique_key', unique.key)
         .first()
-      if (row && unique.mode === 'once') return null
-      if (unique.mode === 'once') return this.#insertOnce(target, message, type, unique.key, trx)
+      if (existing) return null
+      return this.#insertOnce(target, message, type, unique.key, trx)
     }
+    if (unique?.mode === 'key') return this.#upsertKey(target, message, type, unique.key, trx)
 
-    // A replaced notification keeps its id (and so its place in the list,
-    // which is ordered by id) but comes back as brand new for the user.
-    if (!row) {
-      row = new InboxNotification()
-      row.id = v7()
-      row.notifiableType = scope.notifiable_type
-      row.notifiableId = scope.notifiable_id
-      row.tenantId = scope.tenant_id
-      row.uniqueKey = unique?.key ?? null
-    }
+    const row = new InboxNotification()
+    row.id = v7()
+    row.notifiableType = scope.notifiable_type
+    row.notifiableId = scope.notifiable_id
+    row.tenantId = scope.tenant_id
+    row.uniqueKey = null
     row.type = type
     row.category = message.getCategory()
     row.groupKey = message.getGroup()
     row.data = message.toData()
     row.quiet = message.isQuiet()
-    row.readAt = null
-    row.seenAt = null
-    row.archivedAt = null
-    row.result = null
     if (trx) row.useTransaction(trx)
     await row.save()
+
+    if (!message.isQuiet()) await this.#announce(target, row.id, trx)
+    return row
+  }
+
+  /**
+   * A `key()` send: replaces the recipient's notification with that key, or
+   * stores the first one. A lookup followed by an insert would let two
+   * concurrent sends both miss the row and the loser fail on the unique
+   * index, so the insert itself is an upsert (`ON CONFLICT ... DO UPDATE`,
+   * or `ON DUPLICATE KEY UPDATE` on MySQL). The id and created_at are left
+   * out of the update: a replaced notification keeps its id (and so its
+   * place in the list, which is ordered by id) but comes back as brand new
+   * for the user, so its state is reset. The row is read back by key, since
+   * the id it ends up with may not be the one generated here.
+   */
+  async #upsertKey(
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    key: string,
+    trx: TransactionClientContract | null
+  ): Promise<InboxNotification> {
+    const client = trx ?? this.db.connection()
+    const scope = ownerScope(target)
+    const stamp = sqlDateTime(client, new Date())
+
+    await client
+      .knexQuery()
+      .table(this.config.table)
+      .insert({
+        id: v7(),
+        ...scope,
+        unique_key: key,
+        type,
+        category: message.getCategory(),
+        group_key: message.getGroup(),
+        data: JSON.stringify(message.toData()),
+        quiet: message.isQuiet(),
+        read_at: null,
+        seen_at: null,
+        archived_at: null,
+        result: null,
+        created_at: stamp,
+        updated_at: stamp,
+      })
+      .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'])
+      .merge([
+        'type',
+        'category',
+        'group_key',
+        'data',
+        'quiet',
+        'read_at',
+        'seen_at',
+        'archived_at',
+        'result',
+        'updated_at',
+      ])
+
+    const row = await InboxNotification.query({ client })
+      .where(scope)
+      .where('unique_key', key)
+      .firstOrFail()
 
     if (!message.isQuiet()) await this.#announce(target, row.id, trx)
     return row
