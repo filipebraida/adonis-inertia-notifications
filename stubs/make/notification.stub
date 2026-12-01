@@ -1,7 +1,7 @@
 {{{
   exports({ to: app.makePath('app/notifications', string.snakeCase(name) + '_notification.ts') })
 }}}
-import { Notification } from '@facteurjs/core'
+import { Notification } from '@facteurjs/adonisjs/types'
 import { InboxMessage } from 'adonis-inertia-notifications'
 
 export default class {{ string.pascalCase(name) }}Notification extends Notification {

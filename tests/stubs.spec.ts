@@ -44,7 +44,7 @@ test.group('stubs', () => {
     const output = render(source)
     assert.include(output, 'app/notifications/invoice_paid_notification.ts')
     assert.include(output, 'export default class InvoicePaidNotification extends Notification')
-    assert.include(output, "from '@facteurjs/core'")
+    assert.include(output, "from '@facteurjs/adonisjs/types'")
     assert.include(output, "from 'adonis-inertia-notifications'")
     assert.include(output, "name: 'Invoice paid'")
     assert.include(output, 'deliverBy: { inbox: true }')

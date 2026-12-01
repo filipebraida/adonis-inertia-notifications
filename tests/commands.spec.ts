@@ -109,4 +109,29 @@ test.group('commands | make:inbox-notification', (group) => {
       assert.include(file, '.from(this)')
     })
   }
+
+  test('the generated file imports names its modules really export', async ({ assert }) => {
+    await make('InvoicePaid')
+    const file = await readFile(
+      new URL('app/notifications/invoice_paid_notification.ts', root),
+      'utf8'
+    )
+
+    /**
+     * Type-checking never sees the stub, and a wrong specifier only fails
+     * when the app loads the notification. Import each one for real; the
+     * package itself is resolved to its source.
+     */
+    const imports = [...file.matchAll(/import \{ ([^}]+) \} from '([^']+)'/g)]
+    assert.isAbove(imports.length, 0)
+    for (const [, names, specifier] of imports) {
+      const mod =
+        specifier === 'adonis-inertia-notifications'
+          ? await import('../index.ts')
+          : await import(specifier)
+      for (const name of names.split(',').map((n) => n.trim())) {
+        assert.isDefined(mod[name], `${specifier} does not export ${name}`)
+      }
+    }
+  })
 })
