@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { symbols, type Inertia } from '@adonisjs/inertia'
 import type { AlwaysProp } from '@adonisjs/inertia/types'
+import type { DateTime } from 'luxon'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
@@ -43,12 +44,24 @@ export function allowedActions(config: ResolvedInboxConfig): string[] {
   ]
 }
 
+/**
+ * Opaque to clients, who only compare it with the one they hold. The newest
+ * `updated_at` moves on inserts and updates, and the row count on deletes;
+ * timestamps have second precision on SQLite and MySQL.
+ */
+function revision(newest: DateTime | null, total: number): string | null {
+  if (!newest || total === 0) return null
+  return `${newest.toUTC().toISO()}#${total}`
+}
+
 async function build(manager: InboxManager, target: NotifiableRef): Promise<InboxSharedProp> {
-  const [counts, latest, newest] = await Promise.all([
+  const [counts, latest, newest, total] = await Promise.all([
     manager.counts(target),
     manager.query(target).whereNull('archived_at').select('id').orderBy('id', 'desc').limit(LATEST),
     // Archived rows count too: archiving changes the list the client holds.
     manager.query(target).select('updated_at').orderBy('updated_at', 'desc').first(),
+    // A delete leaves no updated_at behind, so the row count goes in too.
+    manager.query(target).count('* as total').pojo<{ total: number | string }>().first(),
   ])
   return {
     url: inboxUrl(manager),
@@ -57,7 +70,7 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
     allowedActions: allowedActions(manager.config),
     counts,
     latestIds: latest.map((row) => row.id),
-    revision: newest?.updatedAt ? (newest.updatedAt.toUTC().toISO() as string) : null,
+    revision: revision(newest?.updatedAt ?? null, Number(total?.total ?? 0)),
   }
 }
 

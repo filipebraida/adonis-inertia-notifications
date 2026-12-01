@@ -358,12 +358,14 @@ partial reloads:
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
   "counts": { "unread": 1, "unseen": 1 },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
-  "revision": "2026-12-01T13:22:42.000Z"
+  "revision": "2026-12-01T13:22:42.000Z#1"
 }
 ```
 
-`revision` changes whenever any item changes, so a client can tell whether its
-cached list is stale.
+`revision` is **opaque**: compare it, never parse it. It changes when items are
+added, updated or removed, so a client can tell whether its cached list is
+stale (timestamps have second precision on SQLite and MySQL). It is `null` when
+the inbox is empty.
 
 `url` is the real url of the list route (`notifications.index`), so it follows
 the `prefix` given to `router.notifications()` and any group the routes sit in.

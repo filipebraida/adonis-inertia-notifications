@@ -16,7 +16,8 @@ const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'))
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+// Opaque for clients; today the newest updated_at and the row count.
+const REVISION = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#\d+$/
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 
@@ -79,7 +80,7 @@ test.group('shareInbox', (group) => {
     const expected = fixture('shared_prop.json')
     assert.sameMembers(Object.keys(value), Object.keys(expected))
     for (const id of value.latestIds) assert.match(id, UUID)
-    assert.match(value.revision, ISO)
+    assert.match(value.revision, REVISION)
     assert.deepEqual(value, {
       ...expected,
       latestIds: [...ids].reverse(),
@@ -101,8 +102,23 @@ test.group('shareInbox', (group) => {
 
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.deepEqual(value.latestIds, [ids[5], ids[4], ids[3], ids[2], ids[1]])
-    assert.equal(value.revision, '2030-01-02T03:04:05.000Z')
+    assert.equal(value.revision, '2030-01-02T03:04:05.000Z#7')
     assert.equal(value.counts.unread, 6)
+  })
+
+  test('revision changes when an item is deleted', async ({ assert }) => {
+    const { seed, manager, db } = await setup()
+    const ids = await seed(me, 3)
+    // Same second for every row, as on SQLite/MySQL within one second: the
+    // newest updated_at alone cannot tell that a row went away.
+    await db
+      .from('inbox_notifications')
+      .update({ updated_at: sqlDateTime(db.connection(), new Date('2030-01-02T03:04:05.000Z')) })
+
+    const before = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    await manager.mark(me, [ids[0]], 'delete')
+    const after = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.notEqual(after.revision, before.revision)
   })
 
   test('a user with no items gets zero counts and a null revision', async ({ assert }) => {
