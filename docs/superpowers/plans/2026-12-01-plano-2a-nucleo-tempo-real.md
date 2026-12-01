@@ -345,7 +345,7 @@
   - uma notificação enviada por uma rota de teste aparece em tempo real com a contagem certa;
   - marcar como lida numa aba atualiza a outra;
   - o toast de um redirect aparece uma vez;
-  - um usuário logado não consegue assinar o canal de outro (403 do Transmit).
+  - um usuário logado não consegue assinar o canal de outro (400 do Transmit).
 - [ ] **Step 3:** README: seção Client com o setup do `app.tsx`, a tabela de `useNotifications`/`useToasts`, Transmit vs polling, um exemplo de sino com shadcn em cerca de 30 linhas, a ponte com o sonner em cerca de 10 linhas e a nota de SSR. O CHANGELOG ganha a entrada "Unreleased".
 - [ ] **Step 4:** `pnpm test && pnpm typecheck && pnpm build`. Esperado: tudo verde.
 - [ ] **Step 5:** Commit `docs: client setup, hooks and realtime`.

@@ -138,6 +138,9 @@ export default class User extends compose(BaseModel, withAuthFinder(hash), withI
 
 ```ts
 // start/routes.ts
+import router from '@adonisjs/core/services/router'
+import { middleware } from '#start/kernel'
+
 router.notifications({ middleware: [middleware.auth()] })
 ```
 
@@ -227,12 +230,17 @@ Shared by inbox items and toasts.
 
 > **Urls are sanitized when sent to the client.** The `url` of an item and of
 > every action (inbox or toast) is kept only if it is a same-site path (`/x`,
-> but not `//host` or `/\host`) or an absolute `http(s)` url without whitespace
-> or control characters; anything else (`javascript:`, `data:`, relative paths
-> without `/`) reaches the client as `null`. External `http(s)` urls are
-> **allowed on purpose**, since notifications often link to other sites: this
-> is not an open-redirect guard for external hosts, so check the host yourself
-> if users must stay on your domain.
+> but not `//host` or `/\host`), an absolute `http(s)` url, or a `mailto:` or
+> `tel:` link, without whitespace or control characters; anything else
+> (`javascript:`, `data:`, relative paths without `/`) reaches the client as
+> `null`. The client applies the same rule again before running an action.
+> The `GET /:id/open` redirect is stricter: only paths and `http(s)` urls,
+> anything else goes to `/`. External `http(s)` urls are **allowed on
+> purpose**, since notifications often link to other sites: this is not an
+> open-redirect guard for external hosts, so check the host yourself if users
+> must stay on your domain. An absolute url on another origin is followed with
+> a full browser navigation even without `.external()`, since an Inertia visit
+> cannot cross origins.
 
 ### Toasts: `ctx.toast` and `Toast`
 
@@ -472,8 +480,12 @@ Every option is optional; the values above are the defaults.
 
 The React client lives in `adonis-inertia-notifications/react`. It is
 headless: two hooks over small external stores, plus a `toast` object and a
-`runAction` helper for code outside components. (The framework-agnostic core
-is exported from `adonis-inertia-notifications/client`.)
+`runAction` helper for code outside components. It also re-exports the types
+you render with (`InboxItem`, `InboxCounts`, `ToastData`, `ActionData`,
+`InboxFilter`). (The framework-agnostic core is exported from
+`adonis-inertia-notifications/client`: `initNotifications`,
+`getNotificationsClient`, `createInertiaBindings`, `transmitAdapter`,
+`runAction`, `InboxHttpError` and their types.)
 
 ### Setup (`inertia/app.tsx`)
 
@@ -505,14 +517,14 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option       | Default           | Description                                                                                      |
-| ------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
-| `realtime`   | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.            |
-| `poll`       | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false` is off. |
-| `crossTab`   | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                |
-| `maxToasts`  | `5`               | Maximum visible toasts; the oldest leaves first.                                                 |
-| `flashKey`   | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                      |
-| `sharedProp` | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                    |
+| Option       | Default           | Description                                                                                                   |
+| ------------ | ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `realtime`   | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                         |
+| `poll`       | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off. |
+| `crossTab`   | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                             |
+| `maxToasts`  | `5`               | Maximum visible toasts; the oldest leaves first.                                                              |
+| `flashKey`   | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                   |
+| `sharedProp` | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                 |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -617,7 +629,16 @@ export function NotificationBell() {
             <p className="font-medium">{item.title}</p>
             {item.body && <p className="text-sm text-muted-foreground">{item.body}</p>}
             {item.actions.map((a) => (
-              <Button key={a.label} size="sm" variant="link" onClick={() => runAction(a)}>
+              <Button
+                key={a.label}
+                size="sm"
+                variant="link"
+                onClick={(e) => {
+                  // Keep the row's own click (mark as read) out of it.
+                  e.stopPropagation()
+                  runAction(a)
+                }}
+              >
                 {a.label}
               </Button>
             ))}
@@ -633,6 +654,10 @@ export function NotificationBell() {
   )
 }
 ```
+
+This uses shadcn/ui on Radix. With shadcn/ui on Base UI, the trigger takes a
+`render` prop instead of `asChild`:
+`<PopoverTrigger render={<Button variant="ghost" size="icon" className="relative" />}>`.
 
 ### Example: showing toasts with sonner
 
@@ -691,6 +716,7 @@ AdonisJS starter kits, is covered by it):
 ```ts
 // start/routes.ts
 import transmit from '@adonisjs/transmit/services/main'
+import { middleware } from '#start/kernel'
 
 transmit.registerRoutes((route) => {
   if (route.getPattern() === '__transmit/subscribe') route.middleware(middleware.auth())
@@ -700,18 +726,25 @@ transmit.registerRoutes((route) => {
 Notes:
 
 - The client subscribes to the channel named in the shared prop and
-  resubscribes when it changes (login, logout, tenant switch). After the
-  subscription is live it fetches the counts once, to catch anything sent in
-  between.
+  resubscribes when it changes (login, logout, tenant switch). Each time the
+  server confirms a subscription it fetches the counts once, to catch
+  anything sent between the page render and the subscription. A notifiable
+  whose type, id or tenant is empty gets no channel (and no realtime), since
+  such a channel would match no authorized pattern.
 - The `x-transmit-uid` header is handled for you: each request carries the
   tab's Transmit uid, so the server leaves that tab out of the broadcast it
   already applied.
 - Other tabs are updated twice over (realtime and `BroadcastChannel`); both
   converge on the server's counts, which may **briefly lag** in another tab.
 - A refused subscription does not throw or show in the hooks: Transmit answers
-  it with an error status (400 when the channel check refuses) and only the
-  transmit-client's `onSubscribeFailed` hook sees it, so pass one to
-  `new Transmit({ ..., onSubscribeFailed })` if you want to log it.
+  it with an error status (400 when the channel check refuses). The adapter
+  logs it once to the console and tries again on each reconnection; pass
+  `onSubscribeFailed` to `new Transmit({ ... })` for your own handling.
+- A custom `RealtimeAdapter` should call the third argument of
+  `subscribe(channel, onMessage, onReady)` once the subscription is live;
+  the catch-up refresh waits for it.
+- Tabs only relay changes to tabs showing the same inbox (same channel, or
+  same inbox url without realtime).
 - `realtime: false` (or leaving it out) turns realtime off on the client.
 
 ### Coming next
