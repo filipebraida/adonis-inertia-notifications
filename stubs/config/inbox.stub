@@ -8,7 +8,8 @@ import { defineConfig } from 'adonis-inertia-notifications'
  * uncomment one only when you want a different value.
  */
 export default defineConfig({
-  // Table that stores the inbox items.
+  // Table that stores the inbox items. The published migration hardcodes
+  // 'inbox_notifications': if you change it here, rename it in the migration too.
   // table: 'inbox_notifications',
 
   // Value stored as the notifiable type. Change it if your recipients are not users.

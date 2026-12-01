@@ -192,8 +192,8 @@ Returned from `asInboxMessage()`. Every method is chainable.
 | `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                      |
 | `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                             |
 | `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                |
-| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread.                     |
-| `.once(key)`                            | Idempotent: skips the send when an item with this key exists.                                         |
+| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread (same id).           |
+| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends.            |
 | `.with(meta)`                           | Free-form metadata for the client.                                                                    |
 | `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                      |
 | `.quiet()`                              | Store without announcing it in realtime.                                                              |
@@ -271,6 +271,20 @@ const target = await inbox.targetFor(ctx) // { type, id, tenantId } of the logge
 
 Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 
+> **Tenants on both sides must agree.** On the HTTP side the tenant comes from
+> `resolveContextUsing()`; on the sending side it comes from Facteur's
+> `.tenant()`. Both end up as the same `tenant_id` string, so a notification
+> sent with `.tenant('org-9')` is only visible to requests whose resolver
+> returns `'org-9'` (or `9` for `.tenant(9)`). A send without `.tenant()` is
+> tenantless and only shows where the resolver returns `null`/`undefined`.
+> The model mixin (`user.inbox()`, `user.inboxCounts()`) is always tenantless;
+> use the manager with a full target for tenant-scoped reads.
+>
+> **Public pages.** `shareInbox` only reads a user that auth already loaded, it
+> never runs a check itself. On pages without the `auth` middleware, add your
+> app's silent auth middleware (`silent_auth_middleware` in the starter kits)
+> or the prop stays `null` even for logged-in users.
+
 | Method                                                       | Description                                                                                 |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | `list(target, { filter?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`.                                             |
@@ -346,6 +360,21 @@ group named `notifications.*`. Everything is scoped to the authenticated user
 
 Actions turned off in the config answer 404.
 
+**Calling the routes from the browser.** They are plain JSON routes, not
+Inertia visits:
+
+- Send `Accept: application/json`. The routes answer their own errors as JSON,
+  but anything handled by your app's exception handler (a 500, a CSRF failure)
+  is negotiated, and without that header you get an HTML page back.
+- Send the XSRF header on every POST when Shield's CSRF protection is on:
+  `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (axios does this on
+  its own, `fetch` does not).
+- Error shapes: `401` and `404` answer `{ message }`; `422` answers
+  `{ errors: [{ field, message, rule }] }` (VineJS messages).
+- An `:id` that is not a UUID does not match any inbox route, so it falls
+  through to **your app's** 404 handling (which may render an Inertia or HTML
+  page), not to `{ message }`.
+
 ### Shared prop
 
 `shareInbox(ctx)` adds `inbox` (configurable) to every page, always included in
@@ -384,6 +413,22 @@ import type { InboxItem, InboxSharedProp } from 'adonis-inertia-notifications/wi
 ```
 
 The same types are also exported from the package root and from `./types`.
+The module also exports the two header names the client needs:
+`TRANSMIT_UID_HEADER` (`x-transmit-uid`, the realtime connection id of the tab
+making a change, left out of the broadcast) and `TOASTS_HEADER`
+(`X-Notifications-Toasts`).
+
+### Realtime (`InboxBroadcaster`)
+
+The manager announces new items and changes through an optional
+`InboxBroadcaster` (`inbox.setBroadcaster(...)`), which the realtime transport
+of the next release implements. Its methods may be sync or async; a failure is
+logged and never fails the send. When it implements `channelFor(target)`, the
+shared prop's `channel` carries that channel name (otherwise `null`).
+
+> A `.key()` send that replaces an existing item fires `arrived` again **with
+> the id the client may already hold**: clients update that item in place (and
+> move it to "unread") instead of adding a duplicate.
 
 ### Commands
 
