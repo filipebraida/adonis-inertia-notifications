@@ -1,0 +1,205 @@
+/* Adapted from inertiaui/notifications (react/theme.css), MIT, © Protone Media B.V. */
+/**
+ * Semantic toast tokens and the toast stack layout. Import after Tailwind and override the tokens in
+ * :root, .dark, or a local wrapper. Dark defaults follow the application's Tailwind dark variant: the media query
+ * by default, or a configured selector such as &:where(.dark, .dark *) or &:is(.dark *).
+ */
+@theme {
+  --color-toast-surface: #ffffff;
+  --color-toast-foreground: var(--color-gray-900);
+  --color-toast-muted-foreground: var(--color-gray-600);
+  --color-toast-border: var(--color-gray-200);
+  --color-toast-icon: var(--color-gray-500);
+  --color-toast-icon-hover: var(--color-gray-600);
+  --color-toast-control-hover: var(--color-gray-100);
+  --color-toast-ring: var(--color-blue-500);
+  --color-toast-action: var(--color-blue-600);
+  --color-toast-default: var(--color-gray-500);
+  --color-toast-info: var(--color-blue-500);
+  --color-toast-success: var(--color-emerald-600);
+  --color-toast-warning: var(--color-amber-600);
+  --color-toast-error: var(--color-red-500);
+  --color-toast-loading: var(--color-gray-500);
+
+  --radius-toast: 0.5rem;
+}
+
+/*
+ * Dark defaults. The dark variant applies to the children of the root, a .dark wrapper, or a shadow host, and the
+ * tokens go on that parent, so they also switch under a selector that needs a .dark ancestor, such as &:is(.dark *),
+ * which never matches the root itself. :where() leaves the specificity of an override in :root ahead.
+ */
+@layer base {
+  * {
+    @variant dark {
+      :where(:root:has(> &), .dark:has(> &)),
+      :host:has(> &) {
+        --notifications-color-scheme: dark;
+
+        --color-toast-surface: var(--color-zinc-900);
+        --color-toast-foreground: var(--color-zinc-100);
+        --color-toast-muted-foreground: var(--color-zinc-400);
+        --color-toast-border: var(--color-zinc-700);
+        --color-toast-icon: var(--color-zinc-500);
+        --color-toast-icon-hover: var(--color-zinc-300);
+        --color-toast-control-hover: var(--color-zinc-800);
+        --color-toast-ring: var(--color-blue-400);
+        --color-toast-action: var(--color-blue-400);
+        --color-toast-default: var(--color-zinc-500);
+        --color-toast-info: var(--color-blue-400);
+        --color-toast-success: var(--color-emerald-400);
+        --color-toast-warning: var(--color-amber-400);
+        --color-toast-error: var(--color-red-400);
+        --color-toast-loading: var(--color-zinc-400);
+      }
+    }
+  }
+}
+
+/*
+ * The stack. The Toaster measures each toast and sets these variables:
+ * on each list: --toast-count, --toast-visible, --toast-front-height, --toast-heights (all open toasts);
+ * on each toast: --toast-index (0 is the newest), --toast-height, --toast-before (heights of newer toasts),
+ * and --toast-swipe while it is dragged.
+ */
+@layer components {
+  .notifications-toast-list {
+    --toast-offset: 1rem;
+    --toast-gap: 0.5rem;
+    --toast-peek: 0.875rem;
+    --toast-width: min(24rem, 100vw - max(var(--toast-offset), env(safe-area-inset-left)) - max(var(--toast-offset), env(safe-area-inset-right)));
+    --toast-duration: 400ms;
+    --toast-easing: cubic-bezier(0.21, 1.02, 0.73, 1);
+
+    position: fixed;
+    z-index: 50;
+    width: var(--toast-width);
+    height: calc(var(--toast-front-height, 0px) + (var(--toast-visible, 1) - 1) * var(--toast-peek));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    transition: height var(--toast-duration) var(--toast-easing);
+  }
+
+  .notifications-toast-list[data-expanded='true'] {
+    height: calc(var(--toast-heights, 0px) + (var(--toast-count, 1) - 1) * var(--toast-gap));
+  }
+
+  .notifications-toast-list[data-position^='top'] {
+    --toast-dir: 1;
+    top: max(var(--toast-offset), env(safe-area-inset-top));
+  }
+
+  .notifications-toast-list[data-position^='bottom'] {
+    --toast-dir: -1;
+    bottom: max(var(--toast-offset), env(safe-area-inset-bottom));
+  }
+
+  .notifications-toast-list[data-position$='left'] {
+    left: max(var(--toast-offset), env(safe-area-inset-left));
+  }
+
+  .notifications-toast-list[data-position$='right'] {
+    right: max(var(--toast-offset), env(safe-area-inset-right));
+  }
+
+  .notifications-toast-list[data-position$='center'] {
+    left: calc(50% - var(--toast-width) / 2);
+  }
+
+  .notifications-toast {
+    --toast-y: calc(var(--toast-dir) * var(--toast-index, 0) * var(--toast-peek));
+    --toast-scale: calc(1 - var(--toast-index, 0) * 0.05);
+
+    position: absolute;
+    inset-inline: 0;
+    /* Toasts behind the newest one take its height, so the stack looks even. */
+    height: var(--toast-front-height, auto);
+    overflow: hidden;
+    transform: translateX(var(--toast-swipe, 0px)) translateY(var(--toast-y)) scale(var(--toast-scale));
+    transition:
+      transform var(--toast-duration) var(--toast-easing),
+      opacity var(--toast-duration) var(--toast-easing),
+      height var(--toast-duration) var(--toast-easing);
+    touch-action: pan-y;
+  }
+
+  .notifications-toast-list[data-position^='top'] > .notifications-toast {
+    top: 0;
+    transform-origin: 50% 100%;
+  }
+
+  .notifications-toast-list[data-position^='bottom'] > .notifications-toast {
+    bottom: 0;
+    transform-origin: 50% 0;
+  }
+
+  .notifications-toast > [data-toast-body] {
+    transition: opacity var(--toast-duration) var(--toast-easing);
+  }
+
+  .notifications-toast-list[data-expanded='false'] > .notifications-toast[data-front='false'] > [data-toast-body] {
+    opacity: 0;
+  }
+
+  .notifications-toast-list[data-expanded='false'] > .notifications-toast[data-overflow='true'] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .notifications-toast-list[data-expanded='true'] > .notifications-toast {
+    --toast-y: calc(var(--toast-dir) * (var(--toast-before, 0px) + var(--toast-index, 0) * var(--toast-gap)));
+    --toast-scale: 1;
+
+    height: var(--toast-height, auto);
+  }
+
+  .notifications-toast[data-swiping='true'] {
+    transition: none;
+    user-select: none;
+  }
+
+  .notifications-toast[data-state='closing'] {
+    --toast-scale: 0.95;
+
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .notifications-toast[data-swipe-out='right'] {
+    --toast-swipe: 110%;
+  }
+
+  .notifications-toast[data-swipe-out='left'] {
+    --toast-swipe: -110%;
+  }
+
+  @starting-style {
+    .notifications-toast {
+      opacity: 0;
+      transform: translateY(calc(var(--toast-dir) * -100%));
+    }
+  }
+
+  .notifications-toast-progress {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 2px;
+    background: currentColor;
+    opacity: 0.5;
+    transform-origin: left;
+  }
+
+  /* Like Tailwind's rtl variant, as the build turns :dir() into a list of right-to-left languages. */
+  .notifications-toast-progress:where(:dir(rtl), [dir='rtl'], [dir='rtl'] *) {
+    transform-origin: right;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notifications-toast,
+    .notifications-toast-list {
+      transition-property: opacity;
+    }
+  }
+}

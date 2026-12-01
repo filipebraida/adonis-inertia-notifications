@@ -834,6 +834,10 @@ are **coming in the next release**.
 Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)
 (Laravel), adapted to AdonisJS, Facteur and the AdonisJS Inertia adapter.
 
+Parts of the UI layer (theme, icons, translations and, in later releases, the
+components) are adapted from inertiaui/notifications, MIT, copyright (c)
+Protone Media B.V. The full license text is in [NOTICE.md](NOTICE.md).
+
 ## License
 
 MIT

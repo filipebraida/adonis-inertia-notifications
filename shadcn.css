@@ -1,0 +1,22 @@
+/* Adapted from inertiaui/notifications (react/shadcn.css), MIT, © Protone Media B.V. */
+/**
+ * Maps the toast tokens to the shadcn/ui variables of the Laravel starter kits, such as --popover, --border,
+ * and --radius. Import after theme.css. The variables switch under .dark, so the tokens switch with them, and an
+ * override in :root still wins, as :where() has no specificity. The info, success, and warning colors have no shadcn
+ * equivalent and keep the theme's values. So does the focus ring, as --ring is too faint on the surface for a 2px ring.
+ */
+:where(:root, :host, .dark) {
+  --color-toast-surface: var(--popover);
+  --color-toast-foreground: var(--popover-foreground);
+  --color-toast-muted-foreground: var(--muted-foreground);
+  --color-toast-border: var(--border);
+  --color-toast-icon: var(--muted-foreground);
+  --color-toast-icon-hover: var(--accent-foreground);
+  --color-toast-control-hover: var(--accent);
+  --color-toast-action: var(--primary);
+  --color-toast-default: var(--muted-foreground);
+  --color-toast-error: var(--destructive-foreground, var(--destructive));
+  --color-toast-loading: var(--muted-foreground);
+
+  --radius-toast: var(--radius);
+}

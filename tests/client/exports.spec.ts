@@ -44,11 +44,16 @@ test.group('public exports', () => {
     // Stores, http and realtime plumbing are internal: changing them must
     // not be a breaking release.
     assert.deepEqual(Object.keys(client).sort(), [
+      'DEFAULT_TRANSLATIONS',
       'InboxHttpError',
       'createInertiaBindings',
       'getNotificationsClient',
       'initNotifications',
+      'resolveIcon',
       'runAction',
+      'setIconResolver',
+      'setTranslations',
+      'trans',
       'transmitAdapter',
     ])
   })

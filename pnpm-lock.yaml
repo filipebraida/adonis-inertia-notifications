@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@inertiaui/vanilla':
+        specifier: ^1.9.1
+        version: 1.9.1
+      tailwind-merge:
+        specifier: ^3.7.1
+        version: 3.7.1
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
@@ -730,6 +736,9 @@ packages:
         optional: true
       '@types/react-dom':
         optional: true
+
+  '@inertiaui/vanilla@1.9.1':
+    resolution: {integrity: sha512-DVdxe1XD0ksY7hj+CaltsRBdw7wv8t7Qcn675K2PzUxX331juKQDgupdi+BCNXSjPfjkq7KkuMqQeQTjpt2Gnw==}
 
   '@inquirer/ansi@1.0.2':
     resolution: {integrity: sha512-S8qNSZiYzFd0wAcyG5AXCvUHC5Sr7xpZ9wZ2py9XR88jUz8wooStVx5M6dRzczbBWjic9NP7+rY0Xi7qqK/aMQ==}
@@ -3967,6 +3976,9 @@ packages:
     resolution: {integrity: sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng==}
     engines: {node: '>=20'}
 
+  tailwind-merge@3.7.1:
+    resolution: {integrity: sha512-v7y4BV4FUlO8exj/4M5UXKeoowDiuugVUg3tkMNIyOUCOHy5xp8+5aWQeXCtZ2491sUV1YPsVeM9EveZ6/xuZQ==}
+
   tarn@3.1.2:
     resolution: {integrity: sha512-3RTvqKZcK/17jnJ8rMKFXbyNogywTs1z0gVPPwFsJGX46rkmUHOdIaSQ/aVO1rS7nH+soiXiWk7rvUXxndm8Dg==}
     engines: {node: '>=8.0.0'}
@@ -4896,6 +4908,8 @@ snapshots:
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
     transitivePeerDependencies:
       - axios
+
+  '@inertiaui/vanilla@1.9.1': {}
 
   '@inquirer/ansi@1.0.2': {}
 
@@ -7881,6 +7895,8 @@ snapshots:
       '@pkgr/core': 0.3.6
 
   tagged-tag@1.0.0: {}
+
+  tailwind-merge@3.7.1: {}
 
   tarn@3.1.2: {}
 

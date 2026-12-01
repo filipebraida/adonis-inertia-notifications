@@ -9,7 +9,10 @@
   "files": [
     "build",
     "!build/bin",
-    "!build/tests"
+    "!build/tests",
+    "theme.css",
+    "shadcn.css",
+    "NOTICE.md"
   ],
   "main": "build/index.js",
   "types": "./build/index.d.ts",
@@ -46,7 +49,9 @@
     "./react": {
       "types": "./build/src/client/react/index.d.ts",
       "default": "./build/src/client/react/index.js"
-    }
+    },
+    "./theme.css": "./theme.css",
+    "./shadcn.css": "./shadcn.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -235,6 +240,8 @@
     "typescript": "~6.0.3"
   },
   "dependencies": {
+    "@inertiaui/vanilla": "^1.9.1",
+    "tailwind-merge": "^3.7.1",
     "uuid": "^14.0.3"
   }
 }

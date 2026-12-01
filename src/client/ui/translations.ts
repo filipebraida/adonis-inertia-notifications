@@ -1,0 +1,70 @@
+// Adapted from inertiaui/notifications (js/translations.ts), MIT, © Protone Media B.V.
+
+export type TranslationParams = Record<string, unknown>
+
+/** A string with `{name}` placeholders, or a function that receives the parameters, such as for plurals. */
+export type TranslationValue = string | ((values: TranslationParams) => string)
+
+/**
+ * The English text of every built-in string. Each key starts with the part
+ * of the package it belongs to. Only the toast and general keys exist so far;
+ * the notification center adds its own later.
+ */
+export const DEFAULT_TRANSLATIONS = {
+  toaster_label: 'Notifications',
+  toaster_label_with_hotkey: '{label} ({hotkey})',
+  toaster_hotkey_alt: 'Alt',
+  toaster_hotkey_ctrl: 'Ctrl',
+  toaster_hotkey_meta: 'Meta',
+  toaster_hotkey_shift: 'Shift',
+  toaster_hotkey_separator: '+',
+  toast_dismiss: 'Dismiss: {title}',
+  toast_count: '×{count}',
+  toast_type_default: '',
+  toast_type_success: 'Success',
+  toast_type_info: 'Info',
+  toast_type_warning: 'Warning',
+  toast_type_error: 'Error',
+  toast_type_loading: '',
+
+  error_toast_403: 'This action is unauthorized.',
+  error_toast_419: 'This page has expired.',
+  error_toast_419_description: 'Refresh the page and try again.',
+  error_toast_429: 'Too many requests.',
+  error_toast_429_description: 'Wait a moment and try again.',
+  error_toast_5xx: 'Something went wrong.',
+  error_toast_5xx_description: 'Try again later.',
+  error_toast_network: 'You appear to be offline.',
+  error_toast_network_description: 'Check your connection and try again.',
+} satisfies Record<string, string>
+
+export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS
+
+// Without a prototype, so a key such as __proto__ from a JSON file is stored like any other key.
+const translations: Record<string, TranslationValue> = Object.assign(
+  Object.create(null),
+  DEFAULT_TRANSLATIONS
+)
+
+/** Changes built-in strings for the whole app. Keys left out keep their current text. */
+export function setTranslations(
+  overrides: Partial<Record<TranslationKey, TranslationValue>>
+): void {
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) translations[key] = value
+  }
+}
+
+/** Fills the `{name}` placeholders. Unknown ones stay as written, so a typo is easy to spot. */
+function replacePlaceholders(template: string, values: TranslationParams): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : match
+  )
+}
+
+/** The text of a key with its values. A key without a translation renders as the key. */
+export function trans(key: TranslationKey, values: TranslationParams = {}): string {
+  const value = Object.hasOwn(translations, key) ? translations[key] : undefined
+  if (value === undefined) return key
+  return typeof value === 'function' ? value(values) : replacePlaceholders(value, values)
+}

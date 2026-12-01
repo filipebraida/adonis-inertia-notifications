@@ -1,0 +1,45 @@
+import { test } from '@japa/runner'
+
+import {
+  DEFAULT_TRANSLATIONS,
+  setTranslations,
+  trans,
+} from '../../../src/client/ui/translations.ts'
+
+test.group('translations', (group) => {
+  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+
+  test('renders the English default, and a key without a translation as the key', ({ assert }) => {
+    assert.equal(trans('toast_type_error'), 'Error')
+    assert.equal(trans('toast_dismiss', { title: 'Saved' }), 'Dismiss: Saved')
+    assert.equal(trans('toast_count', { count: 3 }), '×3')
+    assert.equal(trans('nope' as never), 'nope')
+  })
+
+  test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
+    setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
+    assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')
+  })
+
+  test('replaces the defaults and keeps the keys that are left out', ({ assert }) => {
+    setTranslations({ toast_type_error: 'Fout' })
+    setTranslations({ toast_type_success: 'Gelukt' })
+    assert.equal(trans('toast_type_error'), 'Fout')
+    assert.equal(trans('toast_type_success'), 'Gelukt')
+    assert.equal(trans('toast_type_info'), 'Info')
+  })
+
+  test('calls function values with the parameters, such as for plurals', ({ assert }) => {
+    setTranslations({
+      toast_count: ({ count }) => (count === 1 ? 'once' : `${count} times`),
+    })
+    assert.equal(trans('toast_count', { count: 1 }), 'once')
+    assert.equal(trans('toast_count', { count: 4 }), '4 times')
+  })
+
+  test('stores a __proto__ key like any other key', ({ assert }) => {
+    setTranslations(JSON.parse('{"__proto__": "Prototype"}'))
+    assert.equal(trans('__proto__' as never), 'Prototype')
+    assert.equal(trans('toString' as never), 'toString')
+  })
+})

@@ -92,4 +92,40 @@ test.group('build output', (group) => {
     )
     assert.deepEqual(forbidden, [])
   })
+
+  /**
+   * The CSS ships from the package root, outside build/, so `files` and
+   * `exports` must name it, and the UI foundation must not leak into the
+   * client core entry as server code.
+   */
+  test('the stylesheets are exported and shipped from the package root', async ({ assert }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.equal(pkg.exports['./theme.css'], './theme.css')
+    assert.equal(pkg.exports['./shadcn.css'], './shadcn.css')
+    assert.include(pkg.files, 'theme.css')
+    assert.include(pkg.files, 'shadcn.css')
+    assert.include(pkg.files, 'NOTICE.md')
+    const theme = await readFile(new URL('theme.css', BASE_URL), 'utf8')
+    const shadcn = await readFile(new URL('shadcn.css', BASE_URL), 'utf8')
+    assert.include(theme, '--color-toast-surface')
+    assert.include(shadcn, '--color-toast-surface: var(--popover)')
+    assert.notInclude(theme, 'iui-')
+  })
+
+  test('the UI foundation is public from the core entry and declares its packages', async ({
+    assert,
+  }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.property(pkg.dependencies, 'tailwind-merge')
+    assert.property(pkg.dependencies, '@inertiaui/vanilla')
+    // The icon resolver and the translations are public from the core entry.
+    const core = await import(pathToFileURL(join(OUT_DIR, 'src/client/core/index.js')).href)
+    for (const name of ['setTranslations', 'trans', 'setIconResolver', 'resolveIcon']) {
+      assert.isFunction(core[name], name)
+    }
+    const { packages } = await reachable(join(OUT_DIR, 'src/client/core/index.js'))
+    assert.isEmpty(
+      [...packages].filter((name) => name.startsWith('node:') || name.startsWith('@adonisjs/'))
+    )
+  })
 })
