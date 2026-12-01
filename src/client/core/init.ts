@@ -11,8 +11,11 @@ export interface InitOptions {
   flashKey?: string
   /** Name of the inbox shared prop. Defaults to 'inbox'. */
   sharedProp?: string
-  /** Realtime transport; without one the inbox follows page visits (and `poll`). */
-  realtime?: RealtimeAdapter | null
+  /**
+   * Realtime transport; without one (null, false or unset) the inbox
+   * follows page visits (and `poll`).
+   */
+  realtime?: RealtimeAdapter | null | false
   /**
    * Counts refresh interval in ms, also usable as a fallback next to
    * `realtime`. Off when 0, false or unset (the default).
@@ -96,7 +99,8 @@ export function initNotifications(
 
   const flashKey = opts.flashKey ?? 'notifications'
   const sharedProp = opts.sharedProp ?? 'inbox'
-  const adapter = opts.realtime ?? null
+  // `false` is normalized too: `adapter?.uid()` would otherwise call `false.uid`.
+  const adapter = opts.realtime || null
   const poll = opts.poll
   const crossTab = opts.crossTab ?? true
 

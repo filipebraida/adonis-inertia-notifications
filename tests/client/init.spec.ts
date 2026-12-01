@@ -224,6 +224,17 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
     assert.equal(req.headers[TRANSMIT_UID_HEADER], 'uid-1')
   })
 
+  test('realtime: false turns realtime off and requests still go out', async ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings, { realtime: false })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await client.inbox.read(ID1)
+    const req = bindings.requests.find((r) => r.url === `${BASE}/${ID1}/read`)!
+    assert.notProperty(req.headers, TRANSMIT_UID_HEADER)
+    assert.equal(client.inbox.store.getSnapshot().counts.unread, 0)
+    assert.isNull(client.inbox.store.getSnapshot().error)
+  })
+
   test('poll refreshes the counts, alongside realtime too', async ({ assert }) => {
     const bindings = routedBindings()
     init(bindings, { realtime: fakeAdapter(), poll: 10 })
