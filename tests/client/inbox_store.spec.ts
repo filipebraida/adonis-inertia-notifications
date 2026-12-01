@@ -738,6 +738,118 @@ test.group('Inbox store | messages during loads', () => {
   })
 })
 
+test.group('Inbox store | loadMore and own actions during fetches', () => {
+  /** A loaded first page [ID1, ID2] with a cursor; page 2 answers when told. */
+  async function paged() {
+    const page2 = deferred<HttpResponseLike>()
+    const ctx = setup({
+      [`get ${BASE}`]: list([item(ID1), item(ID2)], counts(3, 3), ID2),
+      [`get ${BASE}?cursor=${ID2}`]: () => page2.promise,
+    })
+    ctx.api.hydrate(prop({ counts: counts(3, 3) }))
+    await ctx.api.load()
+    ctx.bindings.requests.length = 0
+    return { ...ctx, page2 }
+  }
+
+  test('a change to a page-2 item during loadMore is applied on top of it', async ({ assert }) => {
+    const { api, state, page2 } = await paged()
+    const pending = api.loadMore()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [ID3] },
+      counts: counts(2, 2),
+    })
+    page2.resolve(list([item(ID3)], counts(3, 3), null))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+    assert.isString(state().items[2].readAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('loadMore does not regress counts set by a message meanwhile', async ({ assert }) => {
+    const { api, state, page2 } = await paged()
+    const pending = api.loadMore()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'archive', ids: ['elsewhere'] },
+      counts: counts(9, 9),
+    })
+    page2.resolve(list([item(ID3)], counts(3, 3), null))
+    await pending
+    assert.deepEqual(state().counts, counts(9, 9))
+  })
+
+  test('loadMore leaves out items deleted since the last full page', async ({ assert }) => {
+    const { api, state, page2 } = await paged()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [ID3] },
+      counts: counts(2, 2),
+    })
+    const pending = api.loadMore()
+    // The page was read before the delete reached the server.
+    page2.resolve(list([item(ID3)], counts(3, 3), null))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2]
+    )
+  })
+
+  test('an own delete during a background reload persists after it lands', async ({ assert }) => {
+    const { api, state, table } = await loaded({
+      [`post ${BASE}/${ID2}/delete`]: change('delete', [ID2], counts(2, 2)),
+    })
+    const page = deferred<HttpResponseLike>()
+    table[`get ${BASE}`] = () => page.promise
+    api.hydrate(prop({ revision: 'r2', counts: counts(3, 3) }))
+    await api.remove(ID2)
+    // The page was read before the delete.
+    page.resolve(list([item(ID1), item(ID2), item(ID3)], counts(3, 3)))
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID3]
+    )
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('an own read during a background reload persists after it lands', async ({ assert }) => {
+    const { api, state, table } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(2, 2)),
+    })
+    const page = deferred<HttpResponseLike>()
+    table[`get ${BASE}`] = () => page.promise
+    api.hydrate(prop({ revision: 'r2', counts: counts(3, 3) }))
+    await api.read(ID1)
+    page.resolve(list([item(ID1), item(ID2), item(ID3)], counts(3, 3)))
+    await new Promise((r) => setTimeout(r, 0))
+    assert.isString(state().items[0].readAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('a page that lands before the own action answers does not undo it', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, table } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: () => answer.promise,
+    })
+    const reading = api.read(ID1)
+    table[`get ${BASE}`] = list([item(ID1), item(ID2), item(ID3)], counts(3, 3))
+    api.hydrate(prop({ revision: 'r2', counts: counts(3, 3) }))
+    await new Promise((r) => setTimeout(r, 0))
+    // The page was read before the server processed the read.
+    assert.isNull(state().items[0].readAt)
+    answer.resolve(change('read', [ID1], counts(2, 2)))
+    await reading
+    assert.isString(state().items[0].readAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+})
+
 test.group('Inbox store | mark all without a list', () => {
   test('markAllRead bounds by latestIds and zeroes counts until the answer', async ({ assert }) => {
     const answer = deferred<HttpResponseLike>()

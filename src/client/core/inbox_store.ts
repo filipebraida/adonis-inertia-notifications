@@ -116,12 +116,19 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   // describes the previous inbox and must not touch the new one.
   let epoch = 0
 
-  // Realtime messages received while a page fetch is in flight. The page
-  // was read before them, so applying them right away would be undone when
-  // it lands: they are replayed on top of it instead. `null` when no fetch
-  // is pending; past MAX_BUFFERED the replay gives way to one more reload.
+  // Realtime messages (and this tab's own confirmed changes) received while
+  // a page fetch is in flight. The page was read before them, so applying
+  // them right away would be undone when it lands: they are replayed on top
+  // of it instead. `null` when no fetch is pending; past MAX_BUFFERED the
+  // replay gives way to one more reload.
   let buffered: RealtimeMessage[] | null = null
   let overflowed = false
+
+  // The fetches the buffer waits for (a full page and/or a loadMore). The
+  // replay runs once the last one lands. A full page supersedes every
+  // fetch before it, so it takes the buffer over alone.
+  const owners = new Set<number>()
+  let nextOwner = 0
 
   // Ids removed by delete/retract since the last full page. A late item
   // fetch or a failed action's restore must not bring them back.
@@ -131,20 +138,42 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   // is loaded yet. Not part of the state: nothing renders it.
   let latestIds: string[] = []
 
-  async function settle(filter: InboxFilter) {
+  function openBuffer(supersedes: boolean): number {
+    const owner = ++nextOwner
+    if (supersedes) owners.clear()
+    owners.add(owner)
+    if (buffered === null) buffered = []
+    return owner
+  }
+
+  /** Replays the buffer once no fetch it waits for is left. */
+  async function closeBuffer(owner: number) {
+    // A superseded fetch (or one from before a reset) leaves the buffer to
+    // whoever owns it now.
+    if (!owners.delete(owner) || owners.size > 0) return
     const messages = buffered ?? []
     const reload = overflowed
     buffered = null
     overflowed = false
     // The reload brings fresh counts along with the list.
-    if (reload) return fetchPage(filter, true)
+    if (reload) return fetchPage(get().filter, true)
     for (const msg of messages) await apply(msg)
+  }
+
+  /** Holds a message for the replay; the bell shows its counts right away. */
+  function hold(msg: RealtimeMessage) {
+    patch({ counts: msg.counts })
+    if (overflowed || buffered === null) return
+    buffered.push(msg)
+    if (buffered.length > MAX_BUFFERED) {
+      overflowed = true
+      buffered = []
+    }
   }
 
   async function fetchPage(filter: InboxFilter, background: boolean) {
     const mine = ++seq
-    // A superseded fetch leaves its buffer to the newer one.
-    if (buffered === null) buffered = []
+    const owner = openBuffer(true)
     if (!background) {
       // Another filter's rows must not show under this one while it loads.
       const switching = filter !== get().filter
@@ -157,29 +186,34 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     }
     try {
       const res = await http.list({ filter: filter === 'all' ? undefined : filter })
-      if (mine !== seq) return
-      patch({
-        items: res.items,
-        nextCursor: res.nextCursor,
-        counts: res.counts,
-        loaded: true,
-        loading: false,
-        filter,
-      })
-      tombstones.clear()
+      if (mine === seq) {
+        patch({
+          items: res.items,
+          nextCursor: res.nextCursor,
+          counts: res.counts,
+          loaded: true,
+          loading: false,
+          filter,
+        })
+        tombstones.clear()
+      }
     } catch (error) {
-      if (mine !== seq) return
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
-      patch(background ? { loading: false } : { loading: false, error: toError(error) })
+      if (mine === seq) {
+        patch(background ? { loading: false } : { loading: false, error: toError(error) })
+      }
     }
-    await settle(filter)
+    await closeBuffer(owner)
   }
 
   async function loadMore() {
     const s = get()
     if (!s.loaded || s.nextCursor === null || s.loading) return
     const mine = seq
+    // The next page is read before whatever arrives meanwhile, exactly
+    // like a full page: messages wait for it and are replayed on top.
+    const owner = openBuffer(false)
     patch({ loading: true, error: null })
     try {
       const res = await http.list({
@@ -187,19 +221,22 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         cursor: s.nextCursor,
       })
       // Superseded by a load, which owns the loading flag from then on.
-      if (mine !== seq) return
-      const current = get().items
-      const known = new Set(current.map((i) => i.id))
-      patch({
-        items: [...current, ...res.items.filter((i) => !known.has(i.id))],
-        nextCursor: res.nextCursor,
-        counts: res.counts,
-        loading: false,
-      })
+      if (mine === seq) {
+        const current = get().items
+        const known = new Set(current.map((i) => i.id))
+        // A page read before a delete reached the server may still hold it.
+        const fresh = res.items.filter((i) => !known.has(i.id) && !tombstones.has(i.id))
+        patch({
+          items: [...current, ...fresh],
+          nextCursor: res.nextCursor,
+          counts: res.counts,
+          loading: false,
+        })
+      }
     } catch (error) {
-      if (mine !== seq) return
-      patch({ loading: false, error: toError(error) })
+      if (mine === seq) patch({ loading: false, error: toError(error) })
     }
+    await closeBuffer(owner)
   }
 
   function emit(msg: RealtimeMessage) {
@@ -236,10 +273,25 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         for (const item of originals) tombstones.add(item.id)
         for (const id of res.change.ids) tombstones.add(id)
       }
-      // Last writer wins: with overlapping actions, each answer's counts
-      // replace the previous ones, and the final answer is the freshest.
-      patch({ counts: res.counts })
-      emit({ event: 'changed', change: res.change, counts: res.counts })
+      const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
+      if (buffered !== null) {
+        // A page is in flight and may have been read before this change:
+        // replay it on top of the page, like a message from elsewhere.
+        hold(msg)
+      } else if (seq !== startSeq) {
+        // A page landed since the optimistic step and may have been read
+        // before the server applied the change: apply it again.
+        const s = get()
+        const ids = new Set(res.change.ids)
+        const now = new Date().toISOString()
+        const { items } = applyChange(s, action, (i) => ids.has(i.id), now, opts.result)
+        core.set({ ...s, items, counts: res.counts })
+      } else {
+        // Last writer wins: with overlapping actions, each answer's counts
+        // replace the previous ones, and the final answer is the freshest.
+        patch({ counts: res.counts })
+      }
+      emit(msg)
     } catch (error) {
       if (epoch !== startEpoch) return
       const current = get()
@@ -274,6 +326,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     epoch++
     buffered = null
     overflowed = false
+    owners.clear()
     tombstones.clear()
   }
 
@@ -434,17 +487,8 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     // Both origins are handled the same way; the parameter lets the
     // caller tell them apart without this store caring.
     async receive(msg) {
-      if (buffered !== null) {
-        // The bell shows the new counts now; the list waits for the page.
-        patch({ counts: msg.counts })
-        if (overflowed) return
-        buffered.push(msg)
-        if (buffered.length > MAX_BUFFERED) {
-          overflowed = true
-          buffered = []
-        }
-        return
-      }
+      // The bell shows the new counts now; the list waits for the page.
+      if (buffered !== null) return hold(msg)
       return apply(msg)
     },
 
