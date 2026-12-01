@@ -73,6 +73,9 @@ function initialState(): InboxState {
 /** Stable reference: `getServerSnapshot` must not return a new object each call. */
 const SERVER_STATE: InboxState = Object.freeze(initialState())
 
+/** Past this many messages during one fetch, reloading beats replaying. */
+const MAX_BUFFERED = 20
+
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
@@ -94,8 +97,35 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   // with an older number belongs to a superseded list and is dropped.
   let seq = 0
 
+  // Realtime messages received while a page fetch is in flight. The page
+  // was read before them, so applying them right away would be undone when
+  // it lands: they are replayed on top of it instead. `null` when no fetch
+  // is pending; past MAX_BUFFERED the replay gives way to one more reload.
+  let buffered: RealtimeMessage[] | null = null
+  let overflowed = false
+
+  // Ids removed by delete/retract since the last full page. A late item
+  // fetch or a failed action's restore must not bring them back.
+  const tombstones = new Set<string>()
+
+  // The newest ids of the shared prop, the bound of "mark all" when no list
+  // is loaded yet. Not part of the state: nothing renders it.
+  let latestIds: string[] = []
+
+  async function settle(filter: InboxFilter) {
+    const messages = buffered ?? []
+    const reload = overflowed
+    buffered = null
+    overflowed = false
+    // The reload brings fresh counts along with the list.
+    if (reload) return fetchPage(filter, true)
+    for (const msg of messages) await apply(msg)
+  }
+
   async function fetchPage(filter: InboxFilter, background: boolean) {
     const mine = ++seq
+    // A superseded fetch leaves its buffer to the newer one.
+    if (buffered === null) buffered = []
     if (!background) {
       // Another filter's rows must not show under this one while it loads.
       const switching = filter !== get().filter
@@ -117,12 +147,14 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         loading: false,
         filter,
       })
+      tombstones.clear()
     } catch (error) {
       if (mine !== seq) return
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
       patch(background ? { loading: false } : { loading: false, error: toError(error) })
     }
+    await settle(filter)
   }
 
   async function loadMore() {
@@ -135,6 +167,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         filter: s.filter === 'all' ? undefined : s.filter,
         cursor: s.nextCursor,
       })
+      // Superseded by a load, which owns the loading flag from then on.
       if (mine !== seq) return
       const current = get().items
       const known = new Set(current.map((i) => i.id))
@@ -167,17 +200,23 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     action: ChangeResponse['change']['action'],
     match: (item: InboxItem) => boolean,
     call: () => Promise<ChangeResponse>,
-    result?: InboxResult
+    opts: { result?: InboxResult; counts?: InboxCounts } = {}
   ) {
     const before = get()
     const startSeq = seq
     const originals = before.items.filter(match)
-    const after = applyChange(before, action, match, new Date().toISOString(), result)
-    core.set({ ...before, ...after, error: null })
+    const after = applyChange(before, action, match, new Date().toISOString(), opts.result)
+    core.set({ ...before, ...after, counts: opts.counts ?? after.counts, error: null })
     const applied = get()
 
     try {
       const res = await call()
+      if (action === 'delete') {
+        for (const item of originals) tombstones.add(item.id)
+        for (const id of res.change.ids) tombstones.add(id)
+      }
+      // Last writer wins: with overlapping actions, each answer's counts
+      // replace the previous ones, and the final answer is the freshest.
       patch({ counts: res.counts })
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
@@ -190,7 +229,9 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       let items = current.items
       if (seq === startSeq) {
         for (const original of originals) {
-          if (belongsTo(original, current.filter)) items = restoreItem(items, original)
+          if (belongsTo(original, current.filter) && !tombstones.has(original.id)) {
+            items = restoreItem(items, original)
+          }
         }
       }
       patch({ items, error: toError(error) })
@@ -206,17 +247,26 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   const byId = (id: string) => (item: InboxItem) => item.id === id
 
   function markAll(kind: 'read' | 'seen') {
-    // The newest loaded id bounds the bulk change, so whatever arrived
-    // after the user looked at the list is left alone.
+    // The newest id the user could see bounds the bulk change, so whatever
+    // arrived after that is left alone: the newest loaded item, or the
+    // newest id of the shared prop when no list is loaded.
     const s = get()
     const before =
-      s.filter === 'archived' || s.items.length === 0
-        ? undefined
-        : s.items.reduce((max, i) => (i.id > max ? i.id : max), s.items[0].id)
+      s.filter !== 'archived' && s.items.length > 0
+        ? s.items.reduce((max, i) => (i.id > max ? i.id : max), s.items[0].id)
+        : latestIds[0]
+    // Without a list there are no items to count down from: assume the
+    // bounded change covers every counted item until the server answers.
+    const counts = s.loaded
+      ? undefined
+      : kind === 'read'
+        ? { unread: 0, unseen: 0 }
+        : { unread: s.counts.unread, unseen: 0 }
     return optimistic(
       kind,
       (i) => i.archivedAt === null && (before === undefined || i.id <= before),
-      () => http.bulk(kind, before === undefined ? undefined : { before })
+      () => http.bulk(kind, before === undefined ? undefined : { before }),
+      { counts }
     )
   }
 
@@ -242,7 +292,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway. New items are never archived.
     const s = get()
-    if (!s.loaded || s.filter === 'archived') return
+    if (!s.loaded || s.filter === 'archived' || tombstones.has(id)) return
     const mine = seq
     let item: InboxItem
     try {
@@ -251,7 +301,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     } catch {
       return
     }
-    if (mine !== seq) return
+    if (mine !== seq || tombstones.has(item.id)) return
     const current = get().items
     if (!belongsTo(item, get().filter)) return
     // A `key()` send reuses the id: update the row instead of duplicating it.
@@ -261,6 +311,9 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
   async function changed(change: ChangeResponse['change'], counts: InboxCounts) {
     const ids = new Set(change.ids)
+    if (change.action === 'delete' || change.action === 'retract') {
+      for (const id of ids) tombstones.add(id)
+    }
     const s = get()
     const { items } = applyChange(s, change.action, (i) => ids.has(i.id), new Date().toISOString())
     core.set({ ...s, items, counts })
@@ -271,15 +324,25 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     }
   }
 
+  function apply(msg: RealtimeMessage) {
+    if (msg.event === 'arrived') return arrived(msg.id, msg.counts)
+    return changed(msg.change, msg.counts)
+  }
+
   return {
     store: core.store,
 
     hydrate(prop) {
       if (prop === null) {
         seq++
+        buffered = null
+        overflowed = false
+        tombstones.clear()
+        latestIds = []
         core.set(initialState())
         return
       }
+      latestIds = prop.latestIds
       const s = get()
       if (s.ready && prop.revision === s.revision) return
       patch({
@@ -312,7 +375,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         'complete',
         byId(id),
         () => http.act(id, 'complete', action === undefined ? undefined : { action }),
-        result
+        { result }
       )
     },
     markAllRead: () => markAll('read'),
@@ -321,8 +384,18 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     // Both origins are handled the same way; the parameter lets the
     // caller tell them apart without this store caring.
     async receive(msg) {
-      if (msg.event === 'arrived') return arrived(msg.id, msg.counts)
-      return changed(msg.change, msg.counts)
+      if (buffered !== null) {
+        // The bell shows the new counts now; the list waits for the page.
+        patch({ counts: msg.counts })
+        if (overflowed) return
+        buffered.push(msg)
+        if (buffered.length > MAX_BUFFERED) {
+          overflowed = true
+          buffered = []
+        }
+        return
+      }
+      return apply(msg)
     },
 
     onChange(listener) {

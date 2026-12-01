@@ -562,3 +562,148 @@ test.group('Inbox store | receive', () => {
     assert.deepEqual(seen, [])
   })
 })
+
+test.group('Inbox store | messages during loads', () => {
+  const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+
+  test('arrived during the first load is replayed on top of the page', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, state, urls } = setup({
+      [`get ${BASE}`]: () => page.promise,
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(4, 4) }),
+    })
+    api.hydrate(prop({ counts: counts(3, 3) }))
+    const pending = api.load()
+    await api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4) })
+    // The bell updates at once; the item waits for the page.
+    assert.deepEqual(state().counts, counts(4, 4))
+    assert.deepEqual(urls(), [`get ${BASE}`])
+
+    page.resolve(list([item(ID1), item(ID2)], counts(3, 3)))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [NEW, ID1, ID2]
+    )
+    assert.deepEqual(state().counts, counts(4, 4))
+  })
+
+  test('changed delete during a load is not reverted by the page', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, state } = setup({ [`get ${BASE}`]: () => page.promise })
+    api.hydrate(prop())
+    const pending = api.load()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [ID2] },
+      counts: counts(1, 1),
+    })
+    page.resolve(list([item(ID1), item(ID2)], counts(2, 2)))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1]
+    )
+    assert.deepEqual(state().counts, counts(1, 1))
+  })
+
+  test('messages during a background reload are replayed too', async ({ assert }) => {
+    const { api, state, table } = await loaded()
+    const page = deferred<HttpResponseLike>()
+    table[`get ${BASE}`] = () => page.promise
+    api.hydrate(prop({ revision: 'r2' }))
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [ID1] },
+      counts: counts(2, 2),
+    })
+    page.resolve(list([item(ID1), item(ID2), item(ID3)], counts(3, 3)))
+    await new Promise((r) => setTimeout(r, 0))
+    assert.isString(state().items[0].readAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('too many messages during a load trigger one reload instead', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, state, table, urls } = setup({ [`get ${BASE}`]: () => page.promise })
+    api.hydrate(prop())
+    const pending = api.load()
+    for (let i = 0; i < 25; i++) {
+      await api.receive({ event: 'arrived', id: `${NEW}${i}`, counts: counts(3 + i, 3 + i) })
+    }
+    table[`get ${BASE}`] = list([item(NEW), item(ID1)], counts(30, 30))
+    page.resolve(list([item(ID1)], counts(3, 3)))
+    await pending
+    assert.deepEqual(urls(), [`get ${BASE}`, `get ${BASE}`])
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [NEW, ID1]
+    )
+    assert.deepEqual(state().counts, counts(30, 30))
+  })
+
+  test('an item deleted while its arrived fetch is pending stays out', async ({ assert }) => {
+    const fetch = deferred<HttpResponseLike>()
+    const { api, state } = await loaded({ [`get ${BASE}/${NEW}`]: () => fetch.promise })
+    const pending = api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4) })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [NEW] },
+      counts: counts(3, 3),
+    })
+    fetch.resolve(ok({ item: item(NEW), counts: counts(4, 4) }))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+  })
+
+  test('a failed action does not restore an item deleted meanwhile', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/archive`]: () => answer.promise,
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2) }),
+    })
+    const pending = api.archive(ID2)
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [ID2] },
+      counts: counts(2, 2),
+    })
+    answer.resolve(fail(500))
+    await pending
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID3]
+    )
+    assert.isNotNull(state().error)
+  })
+})
+
+test.group('Inbox store | mark all without a list', () => {
+  test('markAllRead bounds by latestIds and zeroes counts until the answer', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, bindings } = setup({ [`post ${BASE}/read`]: () => answer.promise })
+    api.hydrate(prop({ latestIds: [ID1, ID2], counts: counts(3, 2) }))
+    const pending = api.markAllRead()
+    assert.deepEqual(state().counts, counts(0, 0))
+    assert.deepEqual(bindings.requests[0].data, { before: ID1 })
+    answer.resolve(fail(500))
+    await pending
+    assert.deepEqual(state().counts, counts(3, 2))
+    assert.isNotNull(state().error)
+  })
+
+  test('markAllSeen zeroes only unseen', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, bindings } = setup({ [`post ${BASE}/seen`]: () => answer.promise })
+    api.hydrate(prop({ latestIds: [ID1], counts: counts(3, 2) }))
+    const pending = api.markAllSeen()
+    assert.deepEqual(state().counts, counts(3, 0))
+    answer.resolve(change('seen', [ID1], counts(3, 0)))
+    await pending
+    assert.deepEqual(bindings.requests[0].data, { before: ID1 })
+    assert.deepEqual(state().counts, counts(3, 0))
+  })
+})
