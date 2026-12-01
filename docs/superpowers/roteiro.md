@@ -1,0 +1,51 @@
+# Roteiro até ficar próximo do inertiaui/notifications
+
+Atualizado em 2026-12-01. Este documento é o compromisso: uma etapa só sai daqui se o autor decidir.
+
+**Alvo:** chegar perto da lib do Laravel em recursos. Os nomes, o formato de dados e o motor continuam nossos.
+
+**Mapa de lacunas (fonte dos IDs entre parênteses):** `docs/superpowers/notes/2026-12-01-gap-map-inertiaui.md`.
+
+## Decisões que valem para todas as etapas
+
+- **Componentes adaptados da referência.** O código dela é MIT (Protone Media B.V.). Adaptamos os componentes React e os controladores de DOM ao nosso motor (`src/wire.ts`, stores, rotas).
+  - O crédito vai no README e num arquivo `NOTICE.md` com a licença dela.
+  - Cada arquivo adaptado diz no topo de qual arquivo da referência veio.
+- **Dependências novas, só no cliente:** `@inertiaui/vanilla` (posicionamento, tooltip, animação, anúncio para leitor de tela) e `tailwind-merge`.
+- **Estilo com Tailwind v4,** como a referência. O app importa `adonis-inertia-notifications/theme.css` (e `shadcn.css`, se usar shadcn) e aponta um `@source` para o build do pacote.
+  - Isso substitui o "CSS puro com prefixo" que estava no §9 do design. Adaptar os componentes com as classes originais é o que mantém a aparência próxima da referência.
+- **Nomes nossos:** arquivos em snake_case, tokens `--color-inbox-*` e `--color-toast-*`, atributos `data-inbox-*` e `data-toast-*`.
+- **React primeiro.** Os controladores de DOM ficam independentes de framework, para o Vue entrar na etapa 8.
+- **Cada etapa termina no starter-kit:** o kit usa o que foi entregue, com stories e cenários de navegador. Bug do pacote achado ali é corrigido no pacote, com teste.
+- **Branches:** `feat/kit-adoption` (pacote) e `feat/adonis-inertia-notifications` (kit), até o autor lançar e avaliar uma versão. Nada de merge, push ou publicação sem ele pedir.
+- **Ao fim de cada etapa:** mostrar o que foi entregue e escrever o plano detalhado da seguinte.
+
+## Etapas
+
+| # | Etapa | O que o usuário passa a ter | Pronto quando | Depende de | Estimativa |
+|---|---|---|---|---|---|
+| 1 | Base de UI e `<Toaster>` | Tema, ícones, textos traduzíveis e toasts completos: tipos (incluindo "carregando"), progresso, pilha, arrastar, tecla de atalho, `toast.promise`, toasts automáticos de erro de requisição | O kit troca a ponte com o sonner pelo `<Toaster>`; o toast aparece por cima de um modal aberto | — | ~2,5 semanas |
+| 2 | Central de notificações | `<NotificationCenter>` (sino + painel) e `<NotificationList>` (página): abas, filtro por categoria, seleção em lote, teclado, "N novas", toast de chegada | O kit apaga o sino e a página dele e usa os componentes; sino e página têm filtros independentes | 1 | ~3 semanas |
+| 3 | Ciclo de vida do item | Soneca, silenciar conversa, agrupar ("Sophie e mais 3"), `key` + `once` juntos, importar notificações antigas, limite por categoria | Os botões de soneca e silenciar aparecem nos componentes e funcionam no kit | 2 | ~2 semanas |
+| 4 | Preferências (opcional por app) e pausa | Tabela categoria × canal, categorias travadas e opt-in, "pausar por 1 h", `<NotificationPreferences>` | O kit tem uma tela de preferências; desligar uma categoria impede o envio; sem categorias na config nada aparece | 2 | ~2 semanas |
+| 5 | Alertas do navegador e push | Contagem no título da aba, som, notificação do sistema; push com a aba fechada, lista de dispositivos | Push chega com o app fechado, num navegador de teste | 4 | ~2 semanas |
+| 6 | Digests e horário de notificação | Resumo por hora/dia/semana no fuso do usuário; e-mails que esperam o horário permitido; `unlessReadWithin` | Um digest é enviado por um workflow no kit | 4 | ~2,5 semanas |
+| 7 | Anúncios | Aviso para todos ou para um público, com validade e estado por usuário | Um anúncio aparece na central de todos os usuários do kit | 2 | ~1,5 semana |
+| 8 | Vue | Os mesmos componentes em Vue 3 | Um app Vue de exemplo usa a central | 1–7 | ~2 semanas |
+
+As estimativas são do levantamento, para uma pessoa experiente. Com agentes o tempo de calendário cai. A ordem dos riscos é a mesma da tabela.
+
+## Planos detalhados
+
+- Etapa 1: `docs/superpowers/plans/2026-12-01-etapa-1-base-ui-toaster.md`
+- Etapa 2: `docs/superpowers/plans/2026-12-01-etapa-2-central.md`
+- Etapas 3 a 8: escritos quando a anterior terminar.
+
+## Estado
+
+| Etapa | Estado |
+|---|---|
+| Servidor, núcleo do cliente, hooks, adoção no kit | Feito (nas branches; pacote com 419 testes em SQLite e em Postgres) |
+| 1 | Planejada |
+| 2 | Planejada |
+| 3–8 | No roteiro |
