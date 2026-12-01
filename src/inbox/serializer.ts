@@ -1,6 +1,7 @@
 import type { DateTime } from 'luxon'
 
-import type { InboxCounts, InboxItem } from '../types.js'
+import { sanitizeUrl } from '../http/safe_url.js'
+import type { ActionData, InboxCounts, InboxItem } from '../types.js'
 import type { InboxNotification } from './models/inbox_notification.js'
 
 export type { InboxCounts, InboxItem }
@@ -47,6 +48,14 @@ function iso(date: DateTime | null): string | null {
   return date ? (date.toUTC().toISO() as string) : null
 }
 
+/**
+ * Stored urls are sanitized on the way out rather than on the way in, so
+ * rows written before (or by hand) get the same treatment.
+ */
+function serializeAction(action: ActionData): ActionData {
+  return { ...action, url: sanitizeUrl(action.url) }
+}
+
 export function serializeItem(row: InboxNotification, translator: Translator): InboxItem {
   const data = row.data
   // Rows written by older versions may lack the values objects.
@@ -61,8 +70,8 @@ export function serializeItem(row: InboxNotification, translator: Translator): I
     body: data.body === null ? null : translate(data.body, bodyValues, translator),
     icon: data.icon,
     image: data.image,
-    url: data.url,
-    actions: data.actions,
+    url: sanitizeUrl(data.url),
+    actions: (data.actions ?? []).map(serializeAction),
     actor: data.actor,
     toast: data.toast,
     meta: data.meta,

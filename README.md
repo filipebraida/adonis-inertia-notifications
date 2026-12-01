@@ -222,6 +222,15 @@ Shared by inbox items and toasts.
 | `.openUrlInNewTab()`                                                | Open the URL in a new tab.                           |
 | `.event(name, payload?)`                                            | Handled on the client: dispatches an event.          |
 
+> **Urls are sanitized when sent to the client.** The `url` of an item and of
+> every action (inbox or toast) is kept only if it is a same-site path (`/x`,
+> but not `//host` or `/\host`) or an absolute `http(s)` url without whitespace
+> or control characters; anything else (`javascript:`, `data:`, relative paths
+> without `/`) reaches the client as `null`. External `http(s)` urls are
+> **allowed on purpose**, since notifications often link to other sites: this
+> is not an open-redirect guard for external hosts, so check the host yourself
+> if users must stay on your domain.
+
 ### Toasts: `ctx.toast` and `Toast`
 
 ```ts

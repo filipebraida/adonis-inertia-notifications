@@ -1,3 +1,4 @@
+import { sanitizeUrl } from '../http/safe_url.js'
 import type { ActionData } from '../types.js'
 
 type Method = ActionData['method']
@@ -72,7 +73,11 @@ export class ToastAction {
     return this
   }
 
+  /**
+   * An unsafe url (`javascript:`, `//host`, ...) is dropped here, so neither
+   * a toast nor a stored inbox action can ever carry one to the client.
+   */
   toJSON(): ActionData {
-    return { ...this.#data }
+    return { ...this.#data, url: sanitizeUrl(this.#data.url) }
   }
 }

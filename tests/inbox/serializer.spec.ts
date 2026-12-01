@@ -14,6 +14,18 @@ const baseData: InboxData = {
   title: 'Invoice {number} paid',
 }
 
+const UNSAFE = [
+  'javascript:alert(1)',
+  'JaVaScRiPt:alert(1)',
+  'data:text/html,x',
+  '//evil.com',
+  '\\\\evil.com',
+  '/\\evil.com',
+  '/a\nb',
+  'invoices/1',
+]
+const SAFE = ['/x', 'https://x.y']
+
 function makeRow(data: InboxData = baseData) {
   const row = new InboxNotification()
   row.id = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
@@ -109,6 +121,22 @@ test.group('serializeItem', () => {
     const row = makeRow()
     row.createdAt = DateTime.fromISO('2026-12-01T07:00:00', { zone: 'America/Sao_Paulo' })
     assert.equal(serializeItem(row, null).createdAt, '2026-12-01T10:00:00.000Z')
+  })
+
+  test('nulls unsafe item and action urls, keeps safe ones', ({ assert }) => {
+    const action = baseData.actions[0]
+    for (const url of UNSAFE) {
+      const item = serializeItem(makeRow({ ...baseData, url, actions: [{ ...action, url }] }), null)
+      assert.isNull(item.url, url)
+      assert.isNull(item.actions[0].url, url)
+      // The rest of the action survives: only the link is dropped.
+      assert.equal(item.actions[0].label, action.label)
+    }
+    for (const url of SAFE) {
+      const item = serializeItem(makeRow({ ...baseData, url, actions: [{ ...action, url }] }), null)
+      assert.equal(item.url, url)
+      assert.equal(item.actions[0].url, url)
+    }
   })
 
   test('returns null for unset dates', ({ assert }) => {

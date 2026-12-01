@@ -6,7 +6,7 @@ import type { NextFn } from '@adonisjs/core/types/http'
 import supertest from 'supertest'
 import { v7 } from 'uuid'
 
-import { safeUrl } from '../../src/http/safe_url.js'
+import { isSafeUrl, safeUrl } from '../../src/http/safe_url.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -376,5 +376,28 @@ test.group('safeUrl', () => {
     assert.equal(safeUrl(' javascript:alert(1)'), '/')
     assert.equal(safeUrl('data:text/html,x'), '/')
     assert.equal(safeUrl('invoices/1'), '/')
+    assert.equal(safeUrl('JaVaScRiPt:alert(1)'), '/')
+    assert.equal(safeUrl('\\\\evil.com'), '/')
+    assert.equal(safeUrl('/a\nb'), '/')
+  })
+
+  test('isSafeUrl follows the same rule', ({ assert }) => {
+    for (const url of ['/x', '/', 'https://x.y', 'http://x.y/a?b=1']) {
+      assert.isTrue(isSafeUrl(url), url)
+    }
+    for (const url of [
+      null,
+      '',
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'data:text/html,x',
+      '//evil.com',
+      '\\\\evil.com',
+      '/\\evil.com',
+      '/a\nb',
+      'invoices/1',
+    ]) {
+      assert.isFalse(isSafeUrl(url), String(url))
+    }
   })
 })

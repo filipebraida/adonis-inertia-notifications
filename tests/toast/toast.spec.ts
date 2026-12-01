@@ -7,6 +7,18 @@ import { ToastAction } from '../../src/toast/toast_action.js'
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
+const UNSAFE = [
+  'javascript:alert(1)',
+  'JaVaScRiPt:alert(1)',
+  'data:text/html,x',
+  '//evil.com',
+  '\\\\evil.com',
+  '/\\evil.com',
+  '/a\nb',
+  'invoices/1',
+]
+const SAFE = ['/x', 'https://x.y']
+
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/toast.json', import.meta.url), 'utf8'))
 
 test.group('Toast', () => {
@@ -61,5 +73,19 @@ test.group('ToastQueue', () => {
     assert.isNull(drained[3].duration)
     assert.isTrue(queue.isEmpty())
     assert.deepEqual(queue.drain(), [])
+  })
+})
+
+test.group('Toast | urls', () => {
+  test('unsafe action urls become null in the toast JSON', ({ assert }) => {
+    for (const url of UNSAFE) {
+      const json = Toast.info('x').action(ToastAction.make('Go').url(url)).toJSON()
+      assert.isNull(json.actions[0].url, url)
+      assert.isNull(ToastAction.make('Go').post(url).toJSON().url, url)
+    }
+    for (const url of SAFE) {
+      const json = Toast.info('x').action(ToastAction.make('Go').url(url)).toJSON()
+      assert.equal(json.actions[0].url, url)
+    }
   })
 })
