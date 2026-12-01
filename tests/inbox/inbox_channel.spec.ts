@@ -108,6 +108,40 @@ test.group('Inbox channel', (group) => {
     assert.lengthOf(arrived, 1)
   })
 
+  test('concurrent once(k) sends store one row and announce it once', async ({ assert }) => {
+    const { manager, broadcaster, arrived, rows } = await setup()
+    manager.setBroadcaster(broadcaster)
+    const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+    const send = (title: string) => manager.store(me, InboxMessage.make(title).type('t').once('k'))
+
+    // Both lookups run before either insert, so both see "no row yet": the
+    // second insert hits the unique index and must count as already sent.
+    const results = await Promise.all([send('First'), send('Second')])
+    assert.lengthOf(
+      results.filter((row) => row !== null),
+      1
+    )
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(arrived, 1)
+  })
+
+  test('once(k) racing inside a transaction keeps the transaction usable', async ({ assert }) => {
+    const { db, manager, rows } = await setup()
+    const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+    await db.transaction(async (trx) => {
+      const send = () =>
+        manager.store(me, InboxMessage.make('x').type('t').once('k').useTransaction(trx))
+      const results = await Promise.all([send(), send()])
+      assert.lengthOf(
+        results.filter((row) => row !== null),
+        1
+      )
+      // Still usable after the conflict.
+      await manager.store(me, InboxMessage.make('y').type('t').useTransaction(trx))
+    })
+    assert.lengthOf(await rows(), 2)
+  })
+
   test('once(k) for another tenant is a different row', async ({ assert }) => {
     const { facteur, rows } = await setup()
     await facteur.notification(InvoicePaidNotification).params({ once: 'k' }).to(user).send()

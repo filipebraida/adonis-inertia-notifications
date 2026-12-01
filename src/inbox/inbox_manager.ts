@@ -88,6 +88,7 @@ export class InboxManager {
         .where('unique_key', unique.key)
         .first()
       if (row && unique.mode === 'once') return null
+      if (unique.mode === 'once') return this.#insertOnce(target, message, type, unique.key, trx)
     }
 
     // A replaced notification keeps its id (and so its place in the list,
@@ -111,6 +112,55 @@ export class InboxManager {
     row.result = null
     if (trx) row.useTransaction(trx)
     await row.save()
+
+    if (!message.isQuiet()) await this.#announce(target, row.id, trx)
+    return row
+  }
+
+  /**
+   * The first send of a `once()` key. Two concurrent sends can both miss the
+   * lookup in `store()`, so the insert itself settles who wins: the unique
+   * index makes the loser's insert a no-op (`ON CONFLICT DO NOTHING`, or
+   * `INSERT IGNORE` on MySQL). A failed insert would also abort the caller's
+   * Postgres transaction, which a skipped one does not. The row is read back
+   * by key: if its id is not ours, another send got there first, and this
+   * one is "already sent" like any other repeated `once()`.
+   */
+  async #insertOnce(
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    key: string,
+    trx: TransactionClientContract | null
+  ): Promise<InboxNotification | null> {
+    const client = trx ?? this.db.connection()
+    const scope = ownerScope(target)
+    const id = v7()
+    const stamp = sqlDateTime(client, new Date())
+
+    await client
+      .knexQuery()
+      .table(this.config.table)
+      .insert({
+        id,
+        ...scope,
+        unique_key: key,
+        type,
+        category: message.getCategory(),
+        group_key: message.getGroup(),
+        data: JSON.stringify(message.toData()),
+        quiet: message.isQuiet(),
+        created_at: stamp,
+        updated_at: stamp,
+      })
+      .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'])
+      .ignore()
+
+    const row = await InboxNotification.query({ client })
+      .where(scope)
+      .where('unique_key', key)
+      .first()
+    if (!row || row.id !== id) return null
 
     if (!message.isQuiet()) await this.#announce(target, row.id, trx)
     return row
