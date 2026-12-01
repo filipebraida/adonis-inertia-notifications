@@ -50,6 +50,16 @@ export { useNotifications } from './use_notifications.js'
 export type { InboxActions } from './use_notifications.js'
 export { useToasts } from './use_toasts.js'
 export type { ToastActions } from './use_toasts.js'
+export { Toaster } from './toaster.js'
+export type {
+  ToastComponentProps,
+  ToasterLabels,
+  ToasterProps,
+  ToastRenderHelpers,
+} from './toaster.js'
+export type { ToastClasses } from './classes.js'
+export type { IconComponent, IconValue, ReactIconResolver } from './parts.js'
+export type { ToastPosition } from '../../wire.js'
 
 /**
  * Starts the notifications client on Inertia's own router and http client

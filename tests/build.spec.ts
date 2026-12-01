@@ -130,6 +130,41 @@ test.group('build output', (group) => {
   })
 
   /**
+   * The app's Tailwind scans the built client directory (`@source`), so the
+   * Toaster's classes must be there as complete literals, on our tokens,
+   * and the React entry must keep React itself external.
+   */
+  test('the react entry exports the Toaster with its Tailwind classes', async ({ assert }) => {
+    // react-dom (createPortal) is the app's own copy: a peer, never bundled.
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.property(pkg.peerDependencies, 'react-dom')
+    const entry = join(OUT_DIR, 'src/client/react/index.js')
+    const built = await import(pathToFileURL(entry).href)
+    assert.isFunction(built.Toaster)
+    const { files, packages } = await reachable(entry)
+    const source = [...files.values()].join('\n')
+    for (const name of [
+      'notifications-toast rounded-toast border-toast-border bg-toast-surface',
+      'text-toast-error',
+      'hover:bg-toast-action/10',
+      'notifications-toast-progress',
+      'notifications-toast-list',
+    ]) {
+      assert.include(source, name)
+    }
+    assert.notInclude(source, 'iui-')
+    for (const name of ['react', 'react-dom', 'react/jsx-runtime']) {
+      assert.include([...packages], name)
+    }
+    assert.isEmpty(
+      [...packages].filter((name) => name.startsWith('node:') || name.startsWith('@adonisjs/'))
+    )
+    for (const [file] of files) {
+      assert.notMatch(file, /src\/(inbox|http|realtime|toast)\//, file)
+    }
+  })
+
+  /**
    * Declarations are emitted by tsc from the sources; a `.ts` specifier
    * there fails to resolve in consumer projects.
    */

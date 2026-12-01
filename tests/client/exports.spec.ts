@@ -20,7 +20,15 @@ import type {
   InboxCounts,
   InboxFilter as ReactInboxFilter,
   InboxItem,
+  IconComponent,
+  ReactIconResolver,
+  ToastClasses,
+  ToastComponentProps,
   ToastData,
+  ToasterLabels,
+  ToasterProps,
+  ToastPosition,
+  ToastRenderHelpers,
 } from '../../src/client/react/index.ts'
 
 // Compile-time only: the public types must stay importable.
@@ -41,6 +49,14 @@ export type PublicTypes = [
   ReactInboxFilter,
   InboxItem,
   ToastData,
+  IconComponent,
+  ReactIconResolver,
+  ToastClasses,
+  ToastComponentProps,
+  ToasterLabels,
+  ToasterProps,
+  ToastPosition,
+  ToastRenderHelpers,
 ]
 
 test.group('public exports', () => {
@@ -62,8 +78,9 @@ test.group('public exports', () => {
     ])
   })
 
-  test('./react exposes the hooks, toast and init helpers', ({ assert }) => {
+  test('./react exposes the Toaster, the hooks, toast and init helpers', ({ assert }) => {
     assert.deepEqual(Object.keys(react).sort(), [
+      'Toaster',
       'getNotificationsClient',
       'initNotifications',
       'runAction',

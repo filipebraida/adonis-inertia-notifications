@@ -103,7 +103,8 @@
     "@inertiajs/core": "^3.11.0",
     "@inertiajs/react": "^3.11.0",
     "@vinejs/vine": "^4.0.0",
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "peerDependenciesMeta": {
     "@adonisjs/assembler": {
@@ -125,6 +126,9 @@
       "optional": true
     },
     "react": {
+      "optional": true
+    },
+    "react-dom": {
       "optional": true
     }
   },

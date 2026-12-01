@@ -561,9 +561,10 @@ Every option is optional; the values above are the defaults.
 
 ## Client
 
-The React client lives in `adonis-inertia-notifications/react`. It is
-headless: two hooks over small external stores, plus a `toast` object and a
-`runAction` helper for code outside components. It also re-exports the types
+The React client lives in `adonis-inertia-notifications/react`: two hooks
+over small external stores, a `toast` object and a `runAction` helper for
+code outside components, and a styled [`<Toaster>`](#toaster) (the hooks
+also work with markup of your own). It also re-exports the types
 you render with (`InboxItem`, `InboxCounts`, `ToastData`, `ActionData`,
 `InboxFilter`). (The framework-agnostic core is exported from
 `adonis-inertia-notifications/client`: `initNotifications`,
@@ -853,6 +854,122 @@ outside components) runs an action outside any toast; before
 `initNotifications()` it does nothing and warns once, like `toast` (whose
 `promise` and `track` still run the work and your callbacks).
 
+### `<Toaster>`
+
+A styled Toaster, adapted from
+[inertiaui/notifications](https://github.com/inertiaui/notifications). It
+shows the toasts of the store above (flashed by `ctx.toast`, or made with
+`toast()` in the browser) and takes care of stacking, timers, swiping, the
+keyboard and screen readers. Render one in a persistent layout:
+
+```tsx
+import { Toaster } from 'adonis-inertia-notifications/react'
+
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      {children}
+      <Toaster />
+    </>
+  )
+}
+```
+
+It needs `react-dom` (an optional peer dependency, already in any React app)
+and Tailwind CSS v4. In your main stylesheet, import the theme and let
+Tailwind scan the package's built client, where the Toaster's classes live
+(the path is relative to the CSS file; this one is for `inertia/css/app.css`):
+
+```css
+@import 'tailwindcss';
+@import 'adonis-inertia-notifications/theme.css';
+/* Optional: map the toast tokens to the shadcn/ui variables (--popover, --border, ...). */
+@import 'adonis-inertia-notifications/shadcn.css';
+
+@source '../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+On the server and during hydration the Toaster renders nothing; the toasts
+appear once the page is hydrated, in an element of their own appended to
+`<body>`.
+
+#### Props
+
+| Prop            | Default          | Description                                                                                                                                                                                                                                                      |
+| --------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position`      | `'bottom-right'` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`, for toasts without a `position` of their own.                                                                                                                           |
+| `name`          |                  | Shows only the toasts whose `toaster` option has this name. Toasts without one go to the Toaster without a name.                                                                                                                                                 |
+| `expand`        | `false`          | Shows every toast at full height instead of stacking them.                                                                                                                                                                                                       |
+| `visibleToasts` | `3`              | How many toasts show in the collapsed stack.                                                                                                                                                                                                                     |
+| `limit`         |                  | The most toasts each Toaster shows at once; the rest wait in the queue. **It configures the shared toast store** (the same setting as `initNotifications({ toasts: { limit } })`, default 5), so it applies to every Toaster, and stays after this one unmounts. |
+| `progress`      | `false`          | A bar that counts down the time left on timed toasts.                                                                                                                                                                                                            |
+| `swipe`         | `true`           | Whether a toast can be swiped away toward its edge.                                                                                                                                                                                                              |
+| `hotkey`        | `'F8'`           | The [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values) that focuses the newest toast, or codes and modifiers such as `['altKey', 'KeyT']`. `false` turns it off.                                      |
+| `aboveModals`   | `true`           | Keeps the toasts usable above the modal dialogs of other libraries and above dialog popovers. Open modal `<dialog>`s are followed either way.                                                                                                                    |
+| `offset`, `gap` | `1rem`, `0.5rem` | Distance from the screen edges and between expanded toasts, any CSS length.                                                                                                                                                                                      |
+| `labels`        |                  | Texts of this Toaster: `region` (its accessible name), `dismiss` (`'Close {title}'`), `count` (`'×{count}'`) and `types` (`{ error: 'Erro' }`, the word announced before the title).                                                                             |
+| `icons`         | `{}`             | Icons by name: for a toast's `icon` option, for a type (`success`, ...) or replacing a built-in icon (`dismiss`, `spinner`). A React element or a component, which receives the built-in `className`.                                                            |
+| `iconResolver`  |                  | `(name, context) => component \| element \| null`, in place of the global `setIconResolver()`.                                                                                                                                                                   |
+| `classes`       | `{}`             | Classes merged over the built-in ones of each part: `toast`, `icon`, `title`, `description`, `actions`, `action`, `dismiss`, `progress`. A conflicting class wins (`{ toast: 'rounded-none' }`).                                                                 |
+| `components`    | `{}`             | Components that render the toasts of a type, keyed by type, such as `{ invite: InviteToast }`. They receive `toast`, `dismiss` and `runAction(index)`.                                                                                                           |
+| `renderToast`   |                  | `(toast, { dismiss, runAction }) => node`, replacing the content of every toast.                                                                                                                                                                                 |
+| `renderIcon`    |                  | `(toast) => node`, replacing the icon of every toast.                                                                                                                                                                                                            |
+
+#### Customization
+
+Colors and the radius are Tailwind theme tokens; override them in your CSS
+(also under `.dark`):
+
+```css
+:root {
+  --color-toast-surface: var(--color-white);
+  --color-toast-action: var(--color-violet-600);
+  --radius-toast: 0.75rem;
+}
+```
+
+The tokens are `--color-toast-` `surface`, `foreground`, `muted-foreground`,
+`border`, `icon`, `icon-hover`, `control-hover`, `ring`, `action`, and one per
+type: `default`, `info`, `success`, `warning`, `error`, `loading`. The stack
+reads `--toast-offset`, `--toast-gap`, `--toast-peek`, `--toast-width`,
+`--toast-duration` and `--toast-easing` on `.notifications-toast-list`.
+
+With `components` or `renderToast` the Toaster still handles stacking,
+timers, swiping, the keyboard and announcements; call `runAction(index)` so
+the URL rule, the pending state and `keepOpen` still apply. Links, buttons
+and form fields never start a swipe; add `data-toast-no-swipe` to anything
+else that should not (selectable text, say).
+
+Built-in texts come from the translations (`setTranslations()`, keys
+`toaster_label`, `toast_dismiss`, `toast_count`, `toast_type_*`,
+`toaster_hotkey_*`); `labels` overrides them for one Toaster.
+
+Actions render as buttons: the first is the primary one (outlined in the
+action color), the rest are secondary. Clicking one runs it through
+`runAction` (visits, events, the URL rule) and closes the toast once it
+succeeds, unless the action has `keepOpen`. While a visit runs the action
+shows a spinner and the toast's actions are disabled.
+
+#### Keyboard and accessibility
+
+- Press <kbd>F8</kbd> (the `hotkey`) to move focus to the newest toast;
+  <kbd>Tab</kbd> moves through the toasts, their actions and dismiss buttons.
+- <kbd>Escape</kbd> on a focused toast dismisses it (not an open modal under
+  it). Focus moves to the next toast, or back to where it was.
+- New toasts never take focus. Screen readers announce each one as plain
+  text ("Error: Payment failed. Your card was declined." plus each action's
+  `altText`): errors in an assertive live region, the rest in a polite one.
+  An updated or repeated toast is announced again.
+- The region is named "Notifications (F8)"; each dismiss button is named
+  after its toast ("Dismiss: Saved").
+- Each type has its own icon shape, so the type does not rely on color.
+- Timers stop while the pointer is over the toasts, a toast has focus, a
+  toast is being swiped, or the tab is hidden; a resumed toast stays at least
+  one more second.
+- With reduced motion, toasts fade instead of sliding and the countdown bar
+  shows the time left without moving.
+- `progress` (0 to 1) renders a `progressbar` named after the toast.
+
 ### Example: a bell with shadcn/ui
 
 ```tsx
@@ -991,7 +1108,8 @@ The client modules never touch `window`, `document` or `BroadcastChannel` at
 import time. Call `initNotifications()` only in the browser entry
 (`inertia/app.tsx`), never in `inertia/ssr.tsx`. On the server the hooks render
 the empty state (no counts, no toasts) and fill in after hydration, so the
-markup always matches.
+markup always matches. `<Toaster>` renders nothing on the server and during
+hydration.
 
 ### Realtime with Transmit
 
@@ -1045,8 +1163,8 @@ Notes:
 
 ### Coming next
 
-`<Toaster>`, `<NotificationCenter>`, `<NotificationList>` and the Vue client
-are **coming in the next release**.
+`<NotificationCenter>`, `<NotificationList>` and the Vue client are
+**coming in the next release**.
 
 ## Credits
 
