@@ -345,6 +345,101 @@ test.group('Toaster', (group) => {
     }
   })
 
+  test('while an action is pending, every click on a link is prevented and runs nothing', async ({
+    assert,
+  }) => {
+    const { bindings } = boot()
+    const { item } = mount()
+    await show(() =>
+      toast('Busy', {
+        actions: [
+          { label: 'First', url: '/first' },
+          { label: 'Second', url: '/second' },
+        ],
+        duration: null,
+      })
+    )
+    await act(async () =>
+      fireEvent.click(within(item('Busy')).getByRole('link', { name: 'First' }))
+    )
+    assert.lengthOf(bindings.visits, 1)
+
+    const second = within(item('Busy')).getByRole('link', { name: 'Second' })
+    assert.equal(second.getAttribute('aria-disabled'), 'true')
+    const prevented: boolean[] = []
+    const record = (event: Event) => {
+      prevented.push(event.defaultPrevented)
+      event.preventDefault()
+    }
+    window.addEventListener('click', record)
+    window.addEventListener('auxclick', record)
+    try {
+      for (const init of [{}, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+        await act(async () => fireEvent.click(second, init))
+      }
+      await act(async () =>
+        fireEvent(
+          second,
+          new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+        )
+      )
+      assert.deepEqual(prevented, [true, true, true, true, true])
+      assert.lengthOf(bindings.visits, 1)
+    } finally {
+      window.removeEventListener('click', record)
+      window.removeEventListener('auxclick', record)
+    }
+  })
+
+  test('Enter on a link action runs it once; keepOpen keeps the toast', async ({ assert }) => {
+    const { bindings, client } = boot()
+    const { item } = mount()
+    await show(() =>
+      toast('Enter', { action: { label: 'Go', url: '/go', keepOpen: true }, duration: null })
+    )
+    const link = within(item('Enter')).getByRole('link', { name: 'Go' })
+    // A browser turns Enter on a focused link into a click; happy-dom does
+    // not, so the key press is followed by that click.
+    await act(async () => {
+      fireEvent.keyDown(link, { key: 'Enter', code: 'Enter' })
+      fireEvent.click(link)
+    })
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/go']
+    )
+    await act(async () => {
+      bindings.visits[0].onSuccess?.({})
+      bindings.visits[0].onFinish?.()
+    })
+    const state = client.toast.store.getSnapshot().toasts.find((t) => t.title === 'Enter')!
+    assert.equal(state.state, 'visible')
+    assert.isNull(state.pendingAction)
+  })
+
+  test('a newTab link opens exactly once on a plain click', async ({ assert }) => {
+    boot()
+    const { item } = mount()
+    await show(() =>
+      toast('Tab', {
+        action: { label: 'New', url: 'https://example.com/x', newTab: true },
+        duration: null,
+      })
+    )
+    const realOpen = window.open
+    const opened: unknown[][] = []
+    window.open = ((...args: unknown[]) => {
+      opened.push(args)
+      return null
+    }) as unknown as typeof window.open
+    try {
+      await act(async () => fireEvent.click(within(item('Tab')).getByRole('link', { name: 'New' })))
+    } finally {
+      window.open = realOpen
+    }
+    assert.deepEqual(opened, [['https://example.com/x', '_blank', 'noopener']])
+  })
+
   test('renderToast runAction with a modified click event runs nothing', async ({ assert }) => {
     const { bindings } = boot()
     mount({

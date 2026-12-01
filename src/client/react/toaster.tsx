@@ -248,7 +248,8 @@ export function Toaster({
 
   // One ref callback per toast, kept across renders, so React does not
   // detach and re-attach every toast element (and the controller re-observe
-  // it) on each render. Entries of toasts that are gone are pruned below.
+  // it) on each render. Entries of toasts that are gone are pruned in the
+  // layout effect below, never during render.
   const refs = useRef(new Map<string, (el: HTMLElement | null) => void>())
   const refFor = (id: string) => {
     let ref = refs.current.get(id)
@@ -277,16 +278,15 @@ export function Toaster({
 
   // The controller lays out, observes and announces what this component rendered.
   useLayoutEffect(() => {
+    // Forget the callbacks of toasts that left the store. React still calls
+    // a removed element's own callback with null, so nothing is missed.
+    for (const id of refs.current.keys()) {
+      if (!toasts.some((toast) => toast.id === id)) refs.current.delete(id)
+    }
     controller.update()
   })
 
   if (!host || !hydrated) return null
-
-  // Forget the callbacks of toasts that left the store. React still calls a
-  // removed element's own callback with null, so nothing is missed.
-  for (const id of refs.current.keys()) {
-    if (!toasts.some((toast) => toast.id === id)) refs.current.delete(id)
-  }
 
   const groups = toastsByPosition(
     toasts.filter((toast) => toast.toaster === (name || null)),
@@ -301,6 +301,13 @@ export function Toaster({
       dismiss: () => api.dismiss(toast.id, 'dismiss'),
       runAction: (index, event) => {
         if (event) {
+          // While an action runs the links are aria-disabled, but a link
+          // still navigates: whatever the click (modified ones included)
+          // is swallowed, so nothing runs twice or leaves the page.
+          if (toast.pendingAction !== null) {
+            event.preventDefault()
+            return
+          }
           // As the reference: the browser opens the link its own way, and
           // the toast stays as it is.
           if (isModifiedClick(event)) return
@@ -369,6 +376,10 @@ export function Toaster({
                     classes.action
                   ),
                   'onClick': (event: MouseEvent) => helpers.runAction(index, event),
+                  // A middle click fires auxclick, which also opens a link.
+                  'onAuxClick': (event: MouseEvent) => {
+                    if (toast.pendingAction !== null) event.preventDefault()
+                  },
                 }
                 const children = (
                   <>
