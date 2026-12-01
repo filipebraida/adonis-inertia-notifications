@@ -3,7 +3,14 @@ import { errors as vineErrors } from '@vinejs/vine'
 
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { serializeItem, type Translator } from '../inbox/serializer.js'
-import type { InboxChange, InboxCounts, NotifiableRef } from '../types.js'
+import type {
+  ChangeResponse,
+  CountsResponse,
+  InboxChange,
+  ItemResponse,
+  ListResponse,
+  NotifiableRef,
+} from '../types.js'
 import { safeUrl } from './safe_url.js'
 import { batchValidator, bulkValidator, completeValidator, listValidator } from './validators.js'
 
@@ -35,7 +42,7 @@ export class InboxController {
     this.#listValidator = listValidator(manager.config.maxPerPage)
   }
 
-  index = this.#handle(async (ctx, target) => {
+  index = this.#handle(async (ctx, target): Promise<ListResponse> => {
     const query = await this.#listValidator.validate(ctx.request.qs())
     const { rows, nextCursor } = await this.manager.list(target, {
       filter: query.filter,
@@ -51,11 +58,11 @@ export class InboxController {
     }
   })
 
-  counts = this.#handle(async (_ctx, target) => {
+  counts = this.#handle(async (_ctx, target): Promise<CountsResponse> => {
     return { counts: await this.manager.counts(target) }
   })
 
-  show = this.#handle(async (ctx, target) => {
+  show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
     const row = await this.#find(ctx, target)
     return {
       item: serializeItem(row, this.#translator(ctx)),
@@ -195,10 +202,7 @@ export class InboxController {
     return (ctx as { i18n?: Translator }).i18n ?? null
   }
 
-  async #changed(
-    target: NotifiableRef,
-    change: InboxChange
-  ): Promise<{ change: InboxChange; counts: InboxCounts }> {
+  async #changed(target: NotifiableRef, change: InboxChange): Promise<ChangeResponse> {
     return { change, counts: await this.manager.counts(target) }
   }
 }

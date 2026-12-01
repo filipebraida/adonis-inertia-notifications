@@ -1,20 +1,9 @@
 import { v7 } from 'uuid'
 
-import type { ActionData, ToastType } from '../types.js'
+import type { ToastData, ToastType } from '../types.js'
 import type { ToastAction } from './toast_action.js'
 
-/**
- * What the frontend receives for each toast, whether it arrives through the
- * session flash (redirects and renders) or the JSON response header.
- */
-export interface ToastData {
-  id: string
-  type: ToastType
-  title: string
-  description: string | null
-  duration: number | null
-  actions: ActionData[]
-}
+export type { ToastData }
 
 const DEFAULT_DURATION = 5000
 

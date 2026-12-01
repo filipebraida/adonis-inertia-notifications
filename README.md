@@ -332,8 +332,7 @@ partial reloads:
   "url": "/_notifications",
   "channel": null,
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
-  "unread": 1,
-  "unseen": 1,
+  "counts": { "unread": 1, "unseen": 1 },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
   "revision": "2026-12-01T13:22:42.000Z"
 }
@@ -341,6 +340,24 @@ partial reloads:
 
 `revision` changes whenever any item changes, so a client can tell whether its
 cached list is stale.
+
+`url` is the real url of the list route (`notifications.index`), so it follows
+the `prefix` given to `router.notifications()` and any group the routes sit in.
+Before the routes are registered it falls back to `routePrefix`.
+
+### Wire types
+
+Every JSON shape the server sends (`InboxItem`, `InboxCounts`, `ActionData`,
+`InboxChange`, `ToastData`, `InboxSharedProp` and the route responses
+`ListResponse`, `ItemResponse`, `ChangeResponse`, `CountsResponse`) lives in one
+module without AdonisJS imports or augmentations, so a browser tsconfig can use
+it directly:
+
+```ts
+import type { InboxItem, InboxSharedProp } from 'adonis-inertia-notifications/wire'
+```
+
+The same types are also exported from the package root and from `./types`.
 
 ### Commands
 

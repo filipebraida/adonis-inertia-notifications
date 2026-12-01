@@ -102,7 +102,7 @@ test.group('shareInbox', (group) => {
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.deepEqual(value.latestIds, [ids[5], ids[4], ids[3], ids[2], ids[1]])
     assert.equal(value.revision, '2030-01-02T03:04:05.000Z')
-    assert.equal(value.unread, 6)
+    assert.equal(value.counts.unread, 6)
   })
 
   test('a user with no items gets zero counts and a null revision', async ({ assert }) => {
@@ -110,8 +110,7 @@ test.group('shareInbox', (group) => {
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.deepEqual(value.latestIds, [])
     assert.isNull(value.revision)
-    assert.equal(value.unread, 0)
-    assert.equal(value.unseen, 0)
+    assert.deepEqual(value.counts, { unread: 0, unseen: 0 })
   })
 
   test('is null without auth or without a user, and runs no query', async ({ assert }) => {
@@ -156,7 +155,7 @@ test.group('shareInbox', (group) => {
 
     const user = shareInbox(makeCtx({ auth: withUser(), inertia: false }))
     const value = await resolve(user.inbox)
-    assert.equal(value.unread, 1)
+    assert.equal(value.counts.unread, 1)
   })
 
   test('sharedProp changes the key', async ({ assert }) => {
@@ -209,7 +208,7 @@ test.group('shareInbox', (group) => {
     // Typed as what an InertiaMiddleware `share()` returns.
     const shared: PageProps = { ...shareInbox(ctx) }
     const page: any = await (ctx as any).inertia.render('home', shared)
-    assert.equal(page.props.inbox.unread, 2)
+    assert.deepEqual(page.props.inbox.counts, { unread: 2, unseen: 2 })
     assert.lengthOf(page.props.inbox.latestIds, 2)
   })
 })

@@ -22,6 +22,10 @@
       "types": "./build/src/types.d.ts",
       "default": "./build/src/types.js"
     },
+    "./wire": {
+      "types": "./build/src/wire.d.ts",
+      "default": "./build/src/wire.js"
+    },
     "./notifications_provider": {
       "types": "./build/providers/notifications_provider.d.ts",
       "default": "./build/providers/notifications_provider.js"
@@ -98,6 +102,7 @@
       "./index.ts",
       "./stubs/main.ts",
       "./src/types.ts",
+      "./src/wire.ts",
       "./providers/notifications_provider.ts",
       "./services/main.ts",
       "./src/toast/toast_middleware.ts",

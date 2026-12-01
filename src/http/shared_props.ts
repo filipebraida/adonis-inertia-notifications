@@ -3,26 +3,10 @@ import { symbols, type Inertia } from '@adonisjs/inertia'
 import type { AlwaysProp } from '@adonisjs/inertia/types'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
-import type { NotifiableRef, ResolvedInboxConfig } from '../types.js'
+import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import { inboxUrl } from './routes.js'
 
-/**
- * What every page receives about the inbox: enough for the bell (counts,
- * newest ids) and for the client to know where to fetch the rest. The
- * `revision` lets the client tell whether its cached list is stale.
- *
- * A type alias rather than an interface: Inertia only accepts JSON-shaped
- * props, and only aliases get the implicit index signature that proves it.
- */
-export type InboxSharedProp = {
-  url: string
-  channel: string | null
-  allowedActions: string[]
-  unread: number
-  unseen: number
-  latestIds: string[]
-  revision: string | null
-}
+export type { InboxSharedProp }
 
 const LATEST = 5
 
@@ -71,8 +55,7 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
     // Filled by the realtime transport (Plano 2).
     channel: null,
     allowedActions: allowedActions(manager.config),
-    unread: counts.unread,
-    unseen: counts.unseen,
+    counts,
     latestIds: latest.map((row) => row.id),
     revision: newest?.updatedAt ? (newest.updatedAt.toUTC().toISO() as string) : null,
   }

@@ -3,6 +3,13 @@ import type { RouteGroup } from '@adonisjs/core/http'
 import type { InboxRoutesOptions } from './http/routes.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
 import type { ToastQueue } from './toast/toast_queue.js'
+import type { InboxChange, InboxCounts } from './wire.js'
+
+/**
+ * The wire types live in their own augmentation-free module so the browser
+ * can import them alone; they are re-exported here for server code.
+ */
+export type * from './wire.js'
 
 export interface InboxConfig {
   table?: string
@@ -18,39 +25,6 @@ export interface InboxConfig {
 
 export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {
   actions: Required<NonNullable<InboxConfig['actions']>>
-}
-
-export type ToastType = 'success' | 'info' | 'warning' | 'error'
-
-export interface ActionData {
-  label: string
-  url: string | null
-  method: 'get' | 'post' | 'put' | 'patch' | 'delete'
-  data: Record<string, unknown> | null
-  external: boolean
-  newTab: boolean
-  event: string | null
-  payload: Record<string, unknown> | null
-}
-
-export interface InboxData {
-  title: string
-  titleValues: Record<string, unknown>
-  body: string | null
-  bodyValues: Record<string, unknown>
-  icon: string | null
-  image: string | null
-  url: string | null
-  actions: ActionData[]
-  actor: { name: string; avatar: string | null } | null
-  toast: ToastType | null
-  meta: Record<string, unknown>
-}
-
-export interface InboxResult {
-  action: number | null
-  message: string | null
-  completedAt: string
 }
 
 export interface NotifiableRef {
@@ -78,50 +52,6 @@ declare module '@adonisjs/core/http' {
     /** Toasts queued during this request, delivered by the toast middleware. */
     toast: ToastQueue
   }
-}
-
-export interface InboxItem {
-  id: string
-  type: string
-  category: string | null
-  group: string | null
-  title: string
-  body: string | null
-  icon: string | null
-  image: string | null
-  url: string | null
-  actions: ActionData[]
-  actor: { name: string; avatar: string | null } | null
-  toast: ToastType | null
-  meta: Record<string, unknown>
-  readAt: string | null
-  seenAt: string | null
-  archivedAt: string | null
-  result: InboxResult | null
-  createdAt: string
-}
-
-export interface InboxCounts {
-  unread: number
-  unseen: number
-}
-
-/**
- * A state change on one or more items, sent to the other tabs of the same
- * notifiable so they can update without refetching.
- */
-export interface InboxChange {
-  action:
-    | 'read'
-    | 'unread'
-    | 'seen'
-    | 'archive'
-    | 'unarchive'
-    | 'complete'
-    | 'delete'
-    | 'update'
-    | 'retract'
-  ids: string[]
 }
 
 /**
