@@ -223,7 +223,7 @@ export function initNotifications(
       // nothing may fire after destroy). Mounted hooks hold on to
       // this client (see the React client resolver), so the change they get
       // here re-renders them against these stores rather than a missing one.
-      toast.clear()
+      toast.destroy()
       if (active?.client === client) active = null
     },
   }

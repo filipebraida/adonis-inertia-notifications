@@ -399,6 +399,7 @@ test.group('toast store: replacing, updating and counting', () => {
       toasts: [
         {
           id,
+          explicitId: false,
           type: 'info',
           title: 'Oi',
           description: null,
@@ -716,6 +717,21 @@ test.group('toast store: default duration and priority', () => {
     )
   })
 
+  test('a defaultDuration function returning an unusable value falls back to the rule', ({
+    assert,
+  }) => {
+    for (const value of [undefined, Number.NaN, -1, Number.POSITIVE_INFINITY, '3000']) {
+      const fn = () => value as unknown as number
+      assert.equal(defaultDuration(content('success', 'Saved'), { defaultDuration: fn }), 5000)
+      assert.isNull(defaultDuration(content('error', 'Failed'), { defaultDuration: fn }))
+    }
+    assert.isNull(defaultDuration(content('success', 'Saved'), { defaultDuration: () => null }))
+    assert.equal(defaultDuration(content('success', 'Saved'), { defaultDuration: () => 0 }), 0)
+    const { api } = setup({ defaultDuration: () => Number.NaN })
+    api.success('Saved')
+    assert.equal(api.store.getSnapshot().toasts[0].duration, 5000)
+  })
+
   test('the store applies the rule: actions keep a toast open unless all have altText', ({
     assert,
   }) => {
@@ -767,6 +783,7 @@ test.group('toast store: server sources', () => {
     assert.deepEqual(
       {
         id: toast.id,
+        explicitId: toast.explicitId,
         type: toast.type,
         title: toast.title,
         description: toast.description,
@@ -796,6 +813,75 @@ test.group('toast store: server sources', () => {
     })
     assert.lengthOf(api.store.getSnapshot().toasts, 1)
     assert.equal(api.store.getSnapshot().toasts[0].revision, 1)
+  })
+
+  test('identical server toasts without an explicit id are counted (×2)', ({ assert }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    const saved = (id: string) => ({
+      id,
+      explicitId: false,
+      type: 'success',
+      title: 'Saved',
+      actions: [{ label: 'View', url: '/items/1' }],
+    })
+    bindings.emitFlash({ notifications: { toasts: [saved('d1')] } })
+    bindings.emitFlash({ notifications: { toasts: [saved('d2')] } })
+    const toasts = api.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.include(toasts[0], { id: 'd1', count: 2, explicitId: false })
+
+    // Different actions are another toast.
+    bindings.emitFlash({
+      notifications: {
+        toasts: [{ ...saved('d3'), actions: [{ label: 'View', url: '/items/2' }] }],
+      },
+    })
+    assert.lengthOf(api.store.getSnapshot().toasts, 2)
+  })
+
+  test('one delivery arriving twice (flash and header) is one toast, not counted', ({ assert }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    const toast = { id: 'd1', explicitId: false, type: 'success', title: 'Saved' }
+    bindings.emitFlash({ notifications: { toasts: [toast] } })
+    bindings.emitHttpResponse({
+      status: 200,
+      headers: { [TOASTS_HEADER.toLowerCase()]: header([toast]) },
+      data: null,
+    })
+    api.fromHeaders({ [TOASTS_HEADER]: header([toast]) })
+    const toasts = api.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.include(toasts[0], { count: 1, revision: 1 })
+  })
+
+  test('explicit ids replace in place; a payload without the flag counts as explicit', ({
+    assert,
+  }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    const upload = (progress: number, explicitId?: boolean) => ({
+      id: 'upload',
+      ...(explicitId === undefined ? {} : { explicitId }),
+      type: 'loading',
+      title: 'Uploading',
+      progress,
+    })
+    bindings.emitFlash({ notifications: { toasts: [upload(0.2, true)] } })
+    bindings.emitFlash({ notifications: { toasts: [upload(0.6, true)] } })
+    bindings.emitFlash({ notifications: { toasts: [upload(0.9)] } })
+    const toasts = api.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.include(toasts[0], { id: 'upload', progress: 0.9, count: 1, explicitId: true })
+
+    // Browser toasts: an id is explicit, none is not.
+    assert.isTrue(api.store.getSnapshot().toasts[0].explicitId)
+    const plain = api.info('Plain')
+    assert.isFalse(api.store.getSnapshot().toasts.find((t) => t.id === plain)!.explicitId)
   })
 
   test('header with accents is decoded', ({ assert }) => {

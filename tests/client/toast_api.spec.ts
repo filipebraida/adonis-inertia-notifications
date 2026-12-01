@@ -108,6 +108,76 @@ test.group('toast.promise', () => {
   })
 })
 
+test.group('toast api: hardening', () => {
+  test('a promise function that throws synchronously becomes a rejection', async ({ assert }) => {
+    const { api } = setup()
+    const failed = api.promise(
+      () => {
+        throw new Error('boom')
+      },
+      { loading: 'Working…', error: (e) => `Failed: ${(e as Error).message}` }
+    )
+    await assert.rejects(() => failed.unwrap(), 'boom')
+    assert.deepEqual(
+      open(api).map((t) => [t.id, t.type, t.title]),
+      [[failed.id, 'error', 'Failed: boom']]
+    )
+  })
+
+  test('after destroy(), late settles and new toasts are no-ops and leave no timer', async ({
+    assert,
+  }) => {
+    const { api, clock } = setup()
+    let resolve!: (v: number) => void
+    const pending = api.promise(new Promise<number>((r) => (resolve = r)), {
+      loading: 'L',
+      success: 'S',
+    })
+    const tracked = api.track({ loading: 'Saving…', success: 'Saved' })
+    tracked.onStart({})
+    const id = api.show('Undo?', {
+      action: { label: 'Undo', onClick: () => new Promise(() => {}) },
+    })
+    api.runToastAction(id, 0)
+
+    api.destroy()
+    assert.deepEqual(api.store.getSnapshot().toasts, [])
+    assert.equal(clock.pending(), 0)
+
+    resolve(1)
+    assert.equal(await pending.unwrap(), 1)
+    tracked.onProgress({ progress: 0.5 })
+    tracked.onSuccess({})
+    tracked.onFinish({})
+    assert.equal(api.show('late'), '')
+    api.success('late too', { duration: 1000 })
+    api.pause()
+    api.resume()
+    assert.deepEqual(api.store.getSnapshot().toasts, [])
+    assert.equal(api.store.getSnapshot().queued, 0)
+    assert.equal(clock.pending(), 0)
+  })
+
+  test('a non-string title is coerced, with one warning', ({ assert }) => {
+    const { api } = setup()
+    const warnings: unknown[] = []
+    const warn = console.warn
+    console.warn = (...a: unknown[]) => void warnings.push(a)
+    try {
+      api.show({ title: 'From object' } as never)
+      api.success(42 as never)
+      api.info({ nope: 1 } as never)
+    } finally {
+      console.warn = warn
+    }
+    assert.deepEqual(
+      open(api).map((t) => t.title),
+      ['From object', '42', '[object Object]']
+    )
+    assert.lengthOf(warnings, 1)
+  })
+})
+
 test.group('toast.track', () => {
   test('shows a loading toast during the visit and keeps the visit options and callbacks', ({
     assert,
@@ -115,12 +185,12 @@ test.group('toast.track', () => {
     const { api } = setup()
     const successes: unknown[] = []
     const callbacks = api.track(
-      { preserveScroll: true, onSuccess: (page: unknown) => successes.push(page) },
       {
         loading: 'Saving…',
         success: 'Saved',
         error: (errors) => `Fix ${Object.keys(errors).length} fields`,
-      }
+      },
+      { preserveScroll: true, onSuccess: (page: unknown) => successes.push(page) }
     )
     assert.isTrue(callbacks.preserveScroll)
 
@@ -151,8 +221,8 @@ test.group('toast.track', () => {
     const { api } = setup()
     const progress: unknown[] = []
     const callbacks = api.track(
-      { onProgress: (p: unknown) => progress.push(p) },
-      { loading: 'Uploading report.pdf…', success: 'Report uploaded' }
+      { loading: 'Uploading report.pdf…', success: 'Report uploaded' },
+      { onProgress: (p: unknown) => progress.push(p) }
     )
     callbacks.onStart({})
     assert.isNull(byTitle(api, 'Uploading report.pdf…')!.progress)
@@ -175,7 +245,7 @@ test.group('toast.track', () => {
   test('keeps the toast the server flashed with the id of the loading toast', ({ assert }) => {
     const { api, bindings } = setup()
     connectToastSources(api, bindings, 'notifications')
-    const callbacks = api.track(undefined, { id: 'review', loading: 'Requesting review…' })
+    const callbacks = api.track({ id: 'review', loading: 'Requesting review…' })
     callbacks.onStart({})
     // The flash of the response arrives before the visit's onSuccess.
     bindings.emitFlash({
@@ -191,7 +261,7 @@ test.group('toast.track', () => {
 
   test('closes the loading toast when the visit is cancelled', ({ assert }) => {
     const { api } = setup()
-    const callbacks = api.track({}, { loading: 'Saving…' })
+    const callbacks = api.track({ loading: 'Saving…' })
     callbacks.onStart({})
     callbacks.onFinish({})
     assert.deepEqual(open(api), [])

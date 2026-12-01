@@ -162,7 +162,18 @@ export interface InboxChange {
  * that delivered the toast.
  */
 export interface ToastData {
+  /**
+   * Delivery identity: one id per toast sent, the same when one response
+   * carries it twice (flash and header).
+   */
   id: string
+  /**
+   * `true` when the app chose the id (`.id()` on the server, `id` in the
+   * browser): a later toast with that id replaces this one in place. A
+   * generated id is only a delivery id, and identical toasts are counted
+   * ("×2") instead.
+   */
+  explicitId: boolean
   type: ToastType
   title: string
   description: string | null

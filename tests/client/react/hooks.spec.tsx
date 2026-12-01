@@ -53,13 +53,13 @@ function Toasts() {
       {toasts
         .filter((t) => t.state === 'visible')
         .map((t) => (
-        <li key={t.id}>
-          {t.title}
-          <button type="button" onClick={() => dismiss(t.id)}>
-            close {t.title}
-          </button>
-        </li>
-      ))}
+          <li key={t.id}>
+            {t.title}
+            <button type="button" onClick={() => dismiss(t.id)}>
+              close {t.title}
+            </button>
+          </li>
+        ))}
     </ul>
   )
 }
@@ -172,7 +172,7 @@ test.group('React hooks', (group) => {
       const tracked = toast.promise(() => Promise.resolve(7), { loading: 'L' })
       assert.equal(tracked.id, '')
       assert.equal(await tracked.unwrap(), 7)
-      const callbacks = toast.track({ preserveScroll: true }, { loading: 'L' })
+      const callbacks = toast.track({ loading: 'L' }, { preserveScroll: true })
       assert.isTrue(callbacks.preserveScroll)
       callbacks.onStart({})
       assert.lengthOf(warnings, 1)

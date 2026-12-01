@@ -57,7 +57,8 @@ test.group('Toast', (group) => {
 
   test('serializes every option to the fixture shape', ({ assert }) => {
     const { id, ...rest } = fullToast().toJSON()
-    const expected = { ...fixture }
+    // `.id()` was not called: the generated id is a delivery id only.
+    const expected = { ...fixture, explicitId: false }
     delete expected.id
     assert.match(id, UUID_V7)
     assert.deepEqual(rest, expected)
@@ -95,6 +96,8 @@ test.group('Toast', (group) => {
     assert.equal(Toast.error('x').toJSON().type, 'error')
     assert.equal(Toast.default('x').toJSON().type, 'default')
     assert.equal(Toast.info('x').id('fixed').toJSON().id, 'fixed')
+    assert.isTrue(Toast.info('x').id('fixed').toJSON().explicitId)
+    assert.isFalse(Toast.info('x').toJSON().explicitId)
     assert.notEqual(Toast.info('x').toJSON().id, Toast.info('x').toJSON().id)
     const json = Toast.info('x').action(ToastAction.make('Ver').url('/a')).toJSON()
     assert.deepEqual(json.actions, [ToastAction.make('Ver').url('/a').toJSON()])

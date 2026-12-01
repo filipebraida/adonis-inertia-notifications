@@ -27,6 +27,7 @@ export type {
   ToastState,
   ToastUpdate,
   TrackMessages,
+  TrackVisitOptions,
   VisibleToast,
   VisitCallbacks,
 } from './toast_store.js'

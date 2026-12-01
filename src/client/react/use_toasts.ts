@@ -4,7 +4,7 @@ import type { ActionData } from '../../wire.js'
 import { runAction, type ToastApi, type ToastState, type VisibleToast } from '../core/index.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 
-export type ToastActions = Omit<ToastApi, 'store' | 'clear'> & {
+export type ToastActions = Omit<ToastApi, 'store' | 'clear' | 'destroy'> & {
   /** Runs an action (visit, external link or DOM event) through this client, outside any toast. */
   runAction(action: ActionData): void
 }
@@ -15,12 +15,13 @@ const actionsCache = new WeakMap<ToastApi, ToastActions>()
 function actionsOf({ toast: api, bindings }: ClientStores): ToastActions {
   let actions = actionsCache.get(api)
   if (!actions) {
-    // Everything but the store and `clear` (which belongs to the client's
-    // teardown). The api's functions close over their store, so they are
-    // already stable.
-    const { store, clear, ...rest } = api
+    // Everything but the store, `clear` and `destroy` (which belong to the
+    // client's teardown). The api's functions close over their store, so
+    // they are already stable.
+    const { store, clear, destroy, ...rest } = api
     void store
     void clear
+    void destroy
     actions = { ...rest, runAction: (action) => void runAction(action, bindings) }
     actionsCache.set(api, actions)
   }

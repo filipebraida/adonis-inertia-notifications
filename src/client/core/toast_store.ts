@@ -149,6 +149,16 @@ export interface TrackMessages extends Omit<ToastOptions, 'type'> {
   error?: ToastInput | ((errors: Record<string, string>) => ToastInput)
 }
 
+/**
+ * Visit options passed through `track()`. `method` is spelled out so
+ * `{ method: 'put' }` keeps its literal type and stays assignable to
+ * Inertia's own `VisitOptions`.
+ */
+export interface TrackVisitOptions {
+  method?: 'get' | 'post' | 'put' | 'patch' | 'delete'
+  [option: string]: unknown
+}
+
 /** The visit callbacks `track()` fills in (Inertia's `VisitOptions` names). */
 export interface VisitCallbacks {
   onStart: (visit: unknown) => void
@@ -178,12 +188,14 @@ export interface ToastApi {
   /** A loading toast until the promise settles, replaced in place by the success or error toast. */
   promise<T>(p: Promise<T> | (() => Promise<T>), msgs: PromiseMessages<T>): PromiseToast<T>
   /**
-   * Returns `visit` with Inertia callbacks that show a loading toast (with the
-   * upload progress) while the visit runs; `visit`'s own callbacks still run.
+   * Returns visit options with Inertia callbacks that show a loading toast
+   * (with the upload progress) while the visit runs:
+   * `router.post(url, data, toast.track({ loading: 'Saving…' }))`. Your own
+   * visit options go second; their callbacks still run.
    */
-  track<V extends object = Record<never, never>>(
-    visit: V | undefined,
-    msgs: TrackMessages
+  track<V extends TrackVisitOptions = Record<never, never>>(
+    msgs: TrackMessages,
+    visit?: V
   ): V & VisitCallbacks
   /** Shows the toasts of a response that did not go through Inertia, such as `fetch()`. */
   fromHeaders(headers: Headers | Record<string, string>): void
@@ -200,6 +212,11 @@ export interface ToastApi {
   configure(settings: Partial<ToastSettings>): void
   /** Removes every toast at once, without exit animations, and stops every timer. */
   clear(): void
+  /**
+   * `clear()`, and from then on every call is a no-op: a promise or a visit
+   * that settles late, or a `show()`, adds no toast and starts no timer.
+   */
+  destroy(): void
 }
 
 export interface ToastApiOptions {
@@ -260,7 +277,14 @@ export function defaultDuration(
   toast: ToastContent,
   settings: Partial<Pick<ToastSettings, 'defaultDuration' | 'persistentErrors'>> = {}
 ): number | null {
-  if (typeof settings.defaultDuration === 'function') return settings.defaultDuration(toast)
+  if (typeof settings.defaultDuration === 'function') {
+    const value: unknown = settings.defaultDuration(toast)
+    if (value === null) return null
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
+    // A function that answers nothing usable (undefined, NaN, a negative or
+    // infinite number) gets the built-in rule rather than a broken timer.
+    return defaultDuration(toast, { persistentErrors: settings.persistentErrors })
+  }
   // Loading toasts wait to be replaced; toasts with actions wait for the
   // user, who may need time to reach them, unless the `altText` of each
   // action tells where else to do the same.
@@ -391,6 +415,15 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   const entries = new Map<string, Entry>()
   const pauses = new Set<string>()
   const listeners = new Set<() => void>()
+  // The run in progress on each toast, so an action settles only the toast
+  // it started on.
+  const actionRuns = new Map<string, object>()
+  // Delivery ids of server toasts without an explicit id already shown, so
+  // the same delivery arriving twice (flash and header of one response) is
+  // not counted as a duplicate. Bounded: only recent deliveries can repeat.
+  const delivered = new Set<string>()
+  let destroyed = false
+  let warnedTitle = false
   // User callbacks run after the store is consistent and listeners were
   // notified, so a throwing callback cannot corrupt it.
   let callbacks: Array<() => void> = []
@@ -469,7 +502,10 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     if (entry.removal !== undefined) clearTimer(entry.removal)
     entry.removal = undefined
     if (entry.timer) stop(entry.timer)
-    if (entries.get(entry.toast.id) === entry) entries.delete(entry.toast.id)
+    if (entries.get(entry.toast.id) === entry) {
+      entries.delete(entry.toast.id)
+      actionRuns.delete(entry.toast.id)
+    }
     dirty = true
     const { onRemove } = entry
     if (onRemove) callbacks.push(onRemove)
@@ -541,7 +577,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     title: string,
     o: ToastOptions,
     requested: number | null | undefined,
-    extra: Pick<Toast, 'count' | 'revision' | 'state'>
+    extra: Pick<Toast, 'count' | 'revision' | 'state' | 'explicitId'>
   ): Toast => {
     const content = {
       type: o.type === undefined ? 'info' : typeOf(o.type),
@@ -566,26 +602,34 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     }
   }
 
-  const findDuplicate = (title: string, o: ToastOptions): Entry | undefined => {
+  /**
+   * An open toast the new one repeats. Loading toasts stand for separate
+   * pieces of work, and data may change what a component of the type shows.
+   * Browser toasts with actions are never counted (their callbacks may
+   * differ); a server toast has no callbacks, so its actions only have to be
+   * the same.
+   */
+  const findDuplicate = (title: string, o: ToastOptions, server: boolean): Entry | undefined => {
     const type = o.type === undefined ? 'info' : typeOf(o.type)
-    // Loading toasts stand for separate pieces of work, actions may differ in
-    // their callbacks, and data in what a component of the type shows.
+    const actions = actionsOf(o)
     if (
       !settings.dedupe ||
       o.id !== undefined ||
       type === 'loading' ||
-      actionsOf(o).length > 0 ||
+      (!server && actions.length > 0) ||
       isRecord(o.data)
     ) {
       return undefined
     }
     const description = stringOrNull(o.description)
     const toaster = stringOrNull(o.toaster)
+    const key = JSON.stringify(actions)
     return [...entries.values()].find(
       ({ toast, hasData }) =>
         toast.state !== 'closing' &&
-        toast.actions.length === 0 &&
         !hasData &&
+        toast.actions.every((action) => !action.onClick) &&
+        JSON.stringify(toast.actions) === key &&
         toast.toaster === toaster &&
         toast.type === type &&
         toast.title === title &&
@@ -593,7 +637,31 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     )
   }
 
+  /** Titles reach here from untyped code too; an object must not be stored as one. */
+  const titleOf = (value: unknown): string => {
+    if (typeof value === 'string') return value
+    if (!warnedTitle) {
+      warnedTitle = true
+      console.warn('[adonis-inertia-notifications] a toast title must be a string; coercing it')
+    }
+    return isRecord(value) && typeof value.title === 'string' ? value.title : String(value)
+  }
+
   function show(title: string, o: ToastOptions = {}): string {
+    return add(titleOf(title), o)
+  }
+
+  /**
+   * `delivery` is the id of a server toast whose id was generated: it names
+   * the new toast but, unlike `o.id`, replaces nothing.
+   */
+  function add(title: string, o: ToastOptions, delivery?: string): string {
+    if (destroyed) return ''
+    if (delivery !== undefined) {
+      if (delivered.has(delivery) || entries.has(delivery)) return delivery
+      delivered.add(delivery)
+      if (delivered.size > 100) delivered.delete(delivered.values().next().value!)
+    }
     const requested = requestedOf(o.duration)
     const existing = o.id === undefined ? undefined : entries.get(o.id)
 
@@ -603,6 +671,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
         count: 1,
         revision: previous.revision,
         state: previous.state,
+        explicitId: true,
       })
       // Screen readers announce the toast again only when its text changed.
       if (
@@ -627,7 +696,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     // A toast still playing its exit animation makes way for the new one.
     if (existing) remove(existing)
 
-    const duplicate = findDuplicate(title, o)
+    const duplicate = findDuplicate(title, o, delivery !== undefined)
     if (duplicate) {
       set(duplicate, {
         ...duplicate.toast,
@@ -639,9 +708,14 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       return duplicate.toast.id
     }
 
-    const id = o.id ?? newId()
+    const id = o.id ?? delivery ?? newId()
     const entry: Entry = {
-      toast: build(id, title, o, requested, { count: 1, revision: 1, state: 'visible' }),
+      toast: build(id, title, o, requested, {
+        count: 1,
+        revision: 1,
+        state: 'visible',
+        explicitId: o.id !== undefined,
+      }),
       requested,
       holds: new Set(),
       sequence: ++sequence,
@@ -672,6 +746,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   function update(id: string, changes: ToastUpdate) {
+    if (destroyed) return
     const entry = entries.get(id)
     if (!entry || entry.toast.state === 'closing') return
 
@@ -724,11 +799,8 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     emit()
   }
 
-  // The run in progress on each toast, so an action settles only the toast
-  // it started on.
-  const actionRuns = new Map<string, object>()
-
   function runToastAction(id: string, index: number) {
+    if (destroyed) return
     const toast = entries.get(id)?.toast
     const action = toast?.actions[index]
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
@@ -790,7 +862,15 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     { loading, success, error, ...common }: PromiseMessages<T>
   ): PromiseToast<T> {
     const id = replace(common.id ?? newId(), 'loading', common, loading)
-    const result = (typeof p === 'function' ? p() : p).then(
+    // A function that throws before returning its promise fails like a
+    // rejection: the loading toast turns into the error toast.
+    let started: Promise<T>
+    try {
+      started = Promise.resolve(typeof p === 'function' ? p() : p)
+    } catch (reason) {
+      started = Promise.reject(reason)
+    }
+    const result = started.then(
       (value) => {
         // fetch() also resolves with the response of a failed request.
         if (typeof Response !== 'undefined' && value instanceof Response && !value.ok) {
@@ -809,9 +889,9 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     return { id, unwrap: () => result }
   }
 
-  function track<V extends object>(
-    visit: V | undefined,
-    { loading, success, error, ...common }: TrackMessages
+  function track<V extends TrackVisitOptions>(
+    { loading, success, error, ...common }: TrackMessages,
+    visit?: V
   ): V & VisitCallbacks {
     const own = (visit ?? {}) as Partial<VisitCallbacks>
     const id = common.id ?? newId()
@@ -869,6 +949,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   function pause(id?: string, reason = 'manual') {
+    if (destroyed) return
     if (id !== undefined) {
       const target = entries.get(id)
       if (target && !target.holds.has(reason)) {
@@ -887,6 +968,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   function resume(id?: string, reason = 'manual') {
+    if (destroyed) return
     if (id !== undefined) {
       const target = entries.get(id)
       if (target?.holds.delete(reason)) {
@@ -930,6 +1012,13 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     emit()
   }
 
+  function destroy() {
+    clear()
+    destroyed = true
+    pauses.clear()
+    delivered.clear()
+  }
+
   const typed =
     (type: ToastType): Typed =>
     (title, o) =>
@@ -964,22 +1053,39 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     runToastAction,
     configure,
     clear,
+    destroy,
   }
 
+  deliverers.set(api, (toast) =>
+    toast.explicit
+      ? void add(toast.title, toast.options)
+      : void add(toast.title, { ...toast.options, id: undefined }, toast.options.id)
+  )
   configure({ limit: opts.max, ...opts.settings })
   return api
 }
+
+interface ServerToast {
+  explicit: boolean
+  title: string
+  options: ToastOptions & { id: string }
+}
+
+/** How each store takes a server toast: kept off `ToastApi`, it is not app-facing. */
+const deliverers = new WeakMap<ToastApi, (toast: ServerToast) => void>()
 
 /**
  * A toast from the server (flash or header) as `show` arguments. These
  * payloads cross a trust boundary (apps can put anything in them), so each
  * field is coerced. Returns null when there is no usable id and title.
  */
-function serverToast(value: unknown): { title: string; options: ToastOptions } | null {
+function serverToast(value: unknown): ServerToast | null {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string') {
     return null
   }
   return {
+    // A hand-made payload with an id and no flag means the id on purpose.
+    explicit: value.explicitId !== false,
     title: value.title,
     options: {
       id: value.id,
@@ -1001,14 +1107,17 @@ function serverToast(value: unknown): { title: string; options: ToastOptions } |
 }
 
 /**
- * Shows each server toast. The same toast (same id) arriving twice, from
- * the flash and the header, replaces itself in place instead of stacking.
+ * Shows each server toast. With an explicit id it replaces the open toast
+ * with that id. Otherwise its id is a delivery id: the same delivery
+ * arriving twice (flash and header) shows once, and an identical toast from
+ * another delivery is counted ("×2").
  */
 function receive(api: ToastApi, list: unknown, what: string, warn: (what: string) => void) {
   if (!Array.isArray(list)) return warn(what)
+  const deliver = deliverers.get(api)
   for (const item of list) {
     const toast = serverToast(item)
-    if (toast) api.show(toast.title, toast.options)
+    if (toast) deliver?.(toast)
     else warn(what)
   }
 }

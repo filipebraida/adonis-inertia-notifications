@@ -37,6 +37,8 @@ let configure: ((toast: Toast) => void) | null = null
  */
 export class Toast {
   #id: string = v7()
+  /** Whether `.id()` was called; see `ToastData.explicitId`. */
+  #explicitId = false
   #type: ToastType
   #title: string
   #titleValues: Record<string, unknown> = {}
@@ -146,6 +148,7 @@ export class Toast {
    */
   id(id: string): this {
     this.#id = id
+    this.#explicitId = true
     return this
   }
 
@@ -224,6 +227,7 @@ export class Toast {
   serialize(translator: Translator = null): ToastData {
     const json: ToastData = {
       id: this.#id,
+      explicitId: this.#explicitId,
       type: this.#type,
       title: translate(this.#title, this.#titleValues, translator),
       description:

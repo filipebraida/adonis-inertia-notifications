@@ -59,8 +59,10 @@
 - **Breaking — full client toast API** (adapted from inertiaui/notifications):
   - `toast(title, opts?)` is callable (type `info`), with `default`, `info`,
     `success`, `warning`, `error`, `loading`, `update`, `dismiss(id?, reason?)`,
-    `promise` (returns `{ id, unwrap }`), `track(visit, msgs)` (Inertia visit
-    callbacks, with the upload progress on the loading toast), `fromHeaders`,
+    `promise` (returns `{ id, unwrap }`; a function that throws counts as a
+    rejection), `track(msgs, visit?)` (Inertia visit options with the
+    callbacks filled in, with the upload progress on the loading toast:
+    `router.post(url, data, toast.track({ loading: 'Saving…' }))`), `fromHeaders`,
     `pause`/`resume(id?, reason?)`, `timer(id)` and `runToastAction(id, index)`.
     `show` now takes `(title, opts)` instead of a `ToastData`-like object.
   - Options: every `ToastData` field, `action` shorthand, `politeness`,
@@ -88,7 +90,18 @@
   - Client toasts vet `image` with the same rule as the server, and every
     action field gets its default (hand-made header payloads may omit them);
     an action with nothing to run is dropped.
-  - `client.destroy()` removes the toasts at once and leaves no timer behind.
+  - `client.destroy()` removes the toasts at once and leaves no timer behind;
+    a promise or visit that settles afterwards, or a later `show()`, does
+    nothing.
+  - A `defaultDuration` function that returns `undefined`, NaN, a negative or
+    an infinite number falls back to the built-in rule; `null` is persistent.
+  - A non-string title is coerced (`String(title)`, or the `title` of an
+    object) with one warning, instead of being stored as is.
+  - **Breaking (wire):** `ToastData` gains `explicitId`, `true` only when the
+    app set the id (`.id()` on the server, `id` in the browser). Server toasts
+    without one are counted like browser toasts ("×2", actions included when
+    they match); the same delivery arriving in the flash and the header still
+    shows once. A payload without the flag counts as explicit.
 
 ### Server
 

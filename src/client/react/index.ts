@@ -15,6 +15,7 @@ import {
   type ToastOptions,
   type ToastUpdate,
   type TrackMessages,
+  type TrackVisitOptions,
   type VisitCallbacks,
 } from '../core/index.js'
 
@@ -38,6 +39,7 @@ export type {
   ToastState,
   ToastUpdate,
   TrackMessages,
+  TrackVisitOptions,
   VisibleToast,
   VisitCallbacks,
 } from '../core/index.js'
@@ -92,7 +94,7 @@ export function runAction(action: ActionData): void {
 
 /** The `toast` function: `toast(title, opts?)` shows an info toast; the methods are the client's. */
 export type ToastFunction = ((title: string, opts?: ToastOptions) => string) &
-  Omit<ToastApi, 'store' | 'clear' | 'configure'>
+  Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure'>
 
 const noop = () => {}
 
@@ -126,16 +128,21 @@ export const toast: ToastFunction = Object.assign(
       const client = getNotificationsClient()
       if (client) return client.toast.promise(p, msgs)
       viaClient(noop, undefined)
-      const result = typeof p === 'function' ? p() : p
+      let result: Promise<T>
+      try {
+        result = Promise.resolve(typeof p === 'function' ? p() : p)
+      } catch (reason) {
+        result = Promise.reject(reason)
+      }
       result.catch(() => {})
       return { id: '', unwrap: () => result }
     },
-    track<V extends object = Record<never, never>>(
-      visit: V | undefined,
-      msgs: TrackMessages
+    track<V extends TrackVisitOptions = Record<never, never>>(
+      msgs: TrackMessages,
+      visit?: V
     ): V & VisitCallbacks {
       const client = getNotificationsClient()
-      if (client) return client.toast.track(visit, msgs)
+      if (client) return client.toast.track(msgs, visit)
       viaClient(noop, undefined)
       const own = (visit ?? {}) as Partial<VisitCallbacks>
       return {

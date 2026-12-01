@@ -279,7 +279,7 @@ ctx.toast.push(Toast.make('Sophie invited you', 'invite').with({ team: 'Acme' })
 | `.values({ name })`                                                            | Values for the title's `{placeholders}`.                                                                                                                                                            |
 | `.description(text, values?)`                                                  | Secondary text and its values.                                                                                                                                                                      |
 | `.duration(ms)` / `.persistent()`                                              | Auto-dismiss delay, or never. Unset, the client picks its default. Negative, NaN or infinite values are ignored.                                                                                    |
-| `.id(id)`                                                                      | Stable id, so the client replaces the open toast with the same id.                                                                                                                                  |
+| `.id(id)`                                                                      | Stable id, so the client replaces the open toast with the same id (`explicitId: true`). Without it, identical toasts are counted ("×2").                                                            |
 | `.action(ToastAction)`                                                         | A button.                                                                                                                                                                                           |
 | `.progress(n)`                                                                 | A progress bar, from 0 to 1 (clamped); `null` removes it.                                                                                                                                           |
 | `.icon(name)` / `.image(url)`                                                  | An icon name the client resolves, or an image (an avatar) in place of the icon. Only rooted paths and `http(s)` images are kept: `data:`, `javascript:`, `//host` and relative paths become `null`. |
@@ -711,8 +711,9 @@ const report = await toast
   .unwrap()
 
 // An Inertia visit: a loading toast (with the upload progress) while it runs.
-// Your own visit options and callbacks go first and keep working.
-router.post('/invoices', data, toast.track({ preserveScroll: true }, { loading: 'Saving…' }))
+router.post('/invoices', data, toast.track({ loading: 'Saving…', error: 'Could not save' }))
+// Your own visit options and callbacks go second and keep working.
+form.post('/invoices', toast.track({ loading: 'Saving…' }, { onSuccess: () => form.reset() }))
 
 // The toasts header of a response that did not go through Inertia.
 toast.fromHeaders((await fetch('/api/copy', { method: 'POST' })).headers)
@@ -743,7 +744,12 @@ character, between 5 and 12 s (warnings at least 8 s). Errors, loading toasts
 and toasts with an action stay open (an action may need time to reach), unless
 every action has an `altText` telling where else to do the same.
 **Duplicates.** The same toast (type, title and description; no id, actions or
-data) shown while open is counted instead of stacked.
+data) shown while open is counted ("×2", `count`) instead of stacked. Server
+toasts count too, also with actions (as long as they are the same), unless
+the app gave them an id with `.id()`: that id replaces the open toast instead
+(a progress message, say). The id the server generates otherwise is only a
+delivery id (`ToastData.explicitId: false`), so one response that carries the
+same toast in the flash and the header still shows it once.
 **Queue.** Beyond `limit` per toaster, toasts wait; errors first, then
 warnings, then toasts with actions, then the rest.
 
@@ -849,18 +855,27 @@ import { useEffect, useRef } from 'react'
 import { toast as sonner } from 'sonner'
 import { useToasts } from 'adonis-inertia-notifications/react'
 
+// Sonner has no `default`, `loading` keeps its own spinner, and custom types
+// (`'deployment'`) are unknown to it: those use the plain `sonner.message`.
+const SONNER_TYPES = ['info', 'success', 'warning', 'error', 'loading'] as const
+const show = (type: string) =>
+  (SONNER_TYPES as readonly string[]).includes(type)
+    ? sonner[type as (typeof SONNER_TYPES)[number]]
+    : sonner.message
+
 export function SonnerBridge() {
   const { toasts, dismiss, runAction } = useToasts()
   const shown = useRef(new Set<string>())
   useEffect(() => {
     for (const t of toasts) {
-      if (t.state !== 'visible' || shown.current.has(t.id)) continue // each toast once, by id
+      // Skip toasts on their way out, and each toast after its first time.
+      if (t.state !== 'visible' || shown.current.has(t.id)) continue
       shown.current.add(t.id)
       const action = t.actions[0]
-      sonner[t.type](t.title, {
+      show(t.type)(t.title, {
         id: t.id,
         description: t.description ?? undefined,
-        duration: t.duration ?? Infinity,
+        duration: t.duration ?? Infinity, // null: stays until dismissed
         action: action && { label: action.label, onClick: () => runAction(action) },
       })
       dismiss(t.id) // sonner owns it from here
