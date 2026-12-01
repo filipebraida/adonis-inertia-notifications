@@ -1,0 +1,459 @@
+import { test } from '@japa/runner'
+import type { Transmit } from '@adonisjs/transmit-client'
+
+import {
+  connectRealtime,
+  startPolling,
+  transmitAdapter,
+  type RealtimeAdapter,
+} from '../../src/client/core/realtime.ts'
+import type { RealtimeMessage } from '../../src/wire.ts'
+import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
+
+/** Records subscriptions; `emit` plays a message on a live channel. */
+function fakeAdapter() {
+  const live = new Map<string, (msg: RealtimeMessage) => void>()
+  const reconnects = new Set<() => void>()
+  const log: string[] = []
+  const adapter: RealtimeAdapter & {
+    log: string[]
+    live: typeof live
+    emit(channel: string, msg: unknown): void
+    reconnect(): void
+  } = {
+    log,
+    live,
+    subscribe(channel, onMessage) {
+      log.push(`+${channel}`)
+      live.set(channel, onMessage)
+      return () => {
+        log.push(`-${channel}`)
+        live.delete(channel)
+      }
+    },
+    uid: () => 'uid-1',
+    onReconnect(listener) {
+      reconnects.add(listener)
+      return () => {
+        reconnects.delete(listener)
+      }
+    },
+    emit(channel, msg) {
+      live.get(channel)?.(msg as RealtimeMessage)
+    },
+    reconnect() {
+      for (const fn of [...reconnects]) fn()
+    },
+  }
+  return adapter
+}
+
+const listOf = (ids: string[], c = counts(2, 2)) =>
+  ok({ items: ids.map((id) => item(id)), nextCursor: null, counts: c })
+
+test.group('connectRealtime | subscriptions', () => {
+  test('follows state.channel: subscribe, resubscribe on change, unsubscribe on null', ({
+    assert,
+  }) => {
+    const { api } = inboxWith()
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    assert.deepEqual(adapter.log, [])
+
+    api.hydrate(prop({ channel: 'notifications/users/1', revision: 'r1' }))
+    assert.deepEqual(adapter.log, ['+notifications/users/1'])
+
+    // A new revision on the same channel keeps the subscription.
+    api.hydrate(prop({ channel: 'notifications/users/1', revision: 'r2' }))
+    assert.deepEqual(adapter.log, ['+notifications/users/1'])
+
+    api.hydrate(prop({ channel: 'notifications/users/2', revision: 'r3' }))
+    assert.deepEqual(adapter.log, [
+      '+notifications/users/1',
+      '-notifications/users/1',
+      '+notifications/users/2',
+    ])
+
+    api.hydrate(null)
+    assert.deepEqual(adapter.log.slice(3), ['-notifications/users/2'])
+    assert.equal(adapter.live.size, 0)
+    dispose()
+  })
+
+  test('subscribes right away when the channel is already known', ({ assert }) => {
+    const { api } = inboxWith()
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    assert.deepEqual(adapter.log, ['+notifications/users/1'])
+    dispose()
+  })
+
+  test('dispose unsubscribes everything and is idempotent', ({ assert }) => {
+    const { api } = inboxWith()
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    dispose()
+    dispose()
+    assert.deepEqual(adapter.log, ['+notifications/users/1', '-notifications/users/1'])
+
+    // No longer follows the store.
+    api.hydrate(prop({ channel: 'notifications/users/2', revision: 'r9' }))
+    assert.lengthOf(adapter.log, 2)
+  })
+
+  test('a failing subscribe is logged and the next channel is still followed', ({ assert }) => {
+    const { api } = inboxWith()
+    const adapter = fakeAdapter()
+    const subscribe = adapter.subscribe
+    let fail = true
+    adapter.subscribe = (channel, cb) => {
+      if (fail) throw new Error('boom')
+      return subscribe(channel, cb)
+    }
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      const dispose = connectRealtime(api, adapter)
+      api.hydrate(prop({ channel: 'notifications/users/1', revision: 'r1' }))
+      assert.lengthOf(errors, 1)
+      fail = false
+      api.hydrate(prop({ channel: 'notifications/users/2', revision: 'r2' }))
+      assert.deepEqual(adapter.log, ['+notifications/users/2'])
+      dispose()
+    } finally {
+      console.error = original
+    }
+  })
+})
+
+test.group('connectRealtime | messages', () => {
+  test('an arrived message reaches the store', async ({ assert }) => {
+    const { api, state, urls } = inboxWith({
+      [`get ${BASE}`]: listOf([ID2], counts(1, 1)),
+      [`get ${BASE}/${ID1}`]: ok({ item: item(ID1) }),
+    })
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    await api.load()
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+
+    adapter.emit('notifications/users/1', { event: 'arrived', id: ID1, counts: counts(2, 2) })
+    await tick()
+    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2]
+    )
+    assert.include(urls(), `get ${BASE}/${ID1}`)
+    dispose()
+  })
+
+  test('malformed payloads are ignored', async ({ assert }) => {
+    const { api, state } = inboxWith()
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    const before = state()
+    for (const junk of [null, 'x', 42, { event: 'nope' }, { event: 'arrived', id: ID1 }]) {
+      adapter.emit('notifications/users/1', junk)
+    }
+    await tick()
+    assert.strictEqual(state(), before)
+    dispose()
+  })
+})
+
+test.group('connectRealtime | reconnect', () => {
+  test('refreshes the counts, and reloads the page when the list is loaded', async ({ assert }) => {
+    const { api, state, urls, bindings } = inboxWith({
+      [`get ${BASE}/counts`]: ok({ counts: counts(7, 5) }),
+      [`get ${BASE}`]: listOf([ID1, ID2], counts(7, 5)),
+    })
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+
+    adapter.reconnect()
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+    assert.deepEqual(state().counts, counts(7, 5))
+
+    await api.load()
+    bindings.requests.length = 0
+    adapter.reconnect()
+    await tick()
+    assert.sameMembers(urls(), [`get ${BASE}/counts`, `get ${BASE}`])
+    // A background reload: no loading flash.
+    assert.isFalse(state().loading)
+
+    dispose()
+    bindings.requests.length = 0
+    adapter.reconnect()
+    await tick()
+    assert.deepEqual(urls(), [])
+  })
+
+  test('does nothing before the shared prop is seen', async ({ assert }) => {
+    const { api, urls } = inboxWith()
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    adapter.reconnect()
+    await tick()
+    assert.deepEqual(urls(), [])
+    dispose()
+  })
+})
+
+/** Shaped like `Transmit` from @adonisjs/transmit-client 1.1. */
+function fakeTransmit(opts: { failCreate?: boolean } = {}) {
+  const events = new Map<string, Set<() => void>>()
+  const calls: string[] = []
+  const subs = new Map<string, { handlers: Set<(m: unknown) => void>; created: boolean }>()
+  const transmit = {
+    uid: 'transmit-uid',
+    calls,
+    subs,
+    subscription(channel: string) {
+      let sub = subs.get(channel)
+      if (!sub) {
+        sub = { handlers: new Set(), created: false }
+        subs.set(channel, sub)
+      }
+      const s = sub
+      return {
+        async create() {
+          calls.push(`create ${channel}`)
+          await tick()
+          if (opts.failCreate) throw new Error('subscribe failed')
+          s.created = true
+        },
+        async delete() {
+          calls.push(`delete ${channel}`)
+          s.created = false
+          subs.delete(channel)
+        },
+        onMessage<T>(cb: (m: T) => void) {
+          const fn = cb as (m: unknown) => void
+          s.handlers.add(fn)
+          return () => {
+            s.handlers.delete(fn)
+          }
+        },
+      }
+    },
+    on(event: 'connected' | 'reconnecting', cb: () => void) {
+      if (!events.has(event)) events.set(event, new Set())
+      events.get(event)!.add(cb)
+    },
+    off(event: 'connected' | 'reconnecting', cb: () => void) {
+      events.get(event)?.delete(cb)
+    },
+    fire(event: string) {
+      for (const cb of [...(events.get(event) ?? [])]) cb()
+    },
+    send(channel: string, payload: unknown) {
+      for (const fn of [...(subs.get(channel)?.handlers ?? [])]) fn(payload)
+    },
+  }
+  return transmit
+}
+
+test.group('transmitAdapter', () => {
+  test('accepts the real Transmit client type', () => {
+    // Compile-time check only: the structural type must fit the real class.
+    const accept = (t: Transmit) => transmitAdapter(t)
+    void accept
+  })
+
+  test('creates the subscription, forwards messages, deletes it on unsubscribe', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    assert.equal(adapter.uid(), 'transmit-uid')
+
+    const got: unknown[] = []
+    const off = adapter.subscribe('ch/1', (m) => got.push(m))
+    await tick(5)
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+    transmit.send('ch/1', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+    assert.lengthOf(got, 1)
+
+    off()
+    off()
+    // The handler goes at once; delete waits for create to settle.
+    transmit.send('ch/1', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+    assert.lengthOf(got, 1)
+    await tick(5)
+    assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
+  })
+
+  test('unsubscribing before create runs never touches the server', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    const off = adapter.subscribe('ch/1', () => {})
+    off()
+    await tick(5)
+    assert.deepEqual(transmit.calls, [])
+  })
+
+  test('unsubscribing while create is pending still deletes afterwards', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    const off = adapter.subscribe('ch/1', () => {})
+    // Let the queued create start, but not finish (it waits a macrotask).
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+    off()
+    await tick(5)
+    assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
+    assert.isFalse(transmit.subs.has('ch/1'))
+  })
+
+  test('switching away and back quickly keeps the channel subscribed', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    const offA = adapter.subscribe('ch/a', () => {})
+    offA()
+    const got: unknown[] = []
+    adapter.subscribe('ch/a', (m) => got.push(m))
+    await tick(10)
+    assert.isTrue(transmit.subs.get('ch/a')?.created)
+    transmit.send('ch/a', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+    assert.lengthOf(got, 1)
+  })
+
+  test('a rejected create is logged once per failure and not deleted', async ({ assert }) => {
+    const transmit = fakeTransmit({ failCreate: true })
+    const adapter = transmitAdapter(transmit)
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      const off = adapter.subscribe('ch/1', () => {})
+      await tick(5)
+      assert.lengthOf(errors, 1)
+      off()
+      await tick(5)
+      assert.deepEqual(transmit.calls, ['create ch/1'])
+    } finally {
+      console.error = original
+    }
+  })
+
+  test('onReconnect fires on connected after reconnecting, not on the first connect', ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(transmit)
+    let fired = 0
+    const off = adapter.onReconnect!(() => fired++)
+
+    transmit.fire('connected')
+    assert.equal(fired, 0)
+    transmit.fire('reconnecting')
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+
+    off()
+    off()
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+  })
+})
+
+function visibility(initial: DocumentVisibilityState) {
+  let current = initial
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => current,
+  })
+  return {
+    set(next: DocumentVisibilityState) {
+      current = next
+      document.dispatchEvent(new Event('visibilitychange'))
+    },
+    restore() {
+      delete (document as unknown as Record<string, unknown>).visibilityState
+    },
+  }
+}
+
+test.group('startPolling', (group) => {
+  let vis: ReturnType<typeof visibility>
+  group.each.setup(() => {
+    vis = visibility('visible')
+    return () => vis.restore()
+  })
+
+  const countsRoute = { [`get ${BASE}/counts`]: ok({ counts: counts(4, 4) }) }
+
+  test('refreshes the counts on an interval while visible', async ({ assert }) => {
+    const { api, state, urls } = inboxWith(countsRoute)
+    api.hydrate(prop())
+    const dispose = startPolling(api, 20)
+    await tick(55)
+    const n = urls().length
+    assert.isAtLeast(n, 2)
+    assert.isTrue(urls().every((u) => u === `get ${BASE}/counts`))
+    assert.deepEqual(state().counts, counts(4, 4))
+    dispose()
+    dispose()
+    await tick(45)
+    assert.lengthOf(urls(), n)
+  })
+
+  test('does not poll while hidden, and refreshes at once on return after a long absence', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith(countsRoute)
+    api.hydrate(prop())
+    vis.set('hidden')
+    const dispose = startPolling(api, 20)
+    await tick(50)
+    assert.deepEqual(urls(), [])
+
+    vis.set('visible')
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+    dispose()
+  })
+
+  test('a short absence waits for the next tick', async ({ assert }) => {
+    const { api, urls } = inboxWith(countsRoute)
+    api.hydrate(prop())
+    const dispose = startPolling(api, 40)
+    vis.set('hidden')
+    await tick(5)
+    vis.set('visible')
+    await tick()
+    assert.deepEqual(urls(), [])
+    dispose()
+  })
+
+  test('never reloads the list, and skips before the shared prop', async ({ assert }) => {
+    const { api, urls, bindings } = inboxWith({
+      ...countsRoute,
+      [`get ${BASE}`]: listOf([ID1]),
+    })
+    const dispose = startPolling(api, 15)
+    await tick(40)
+    assert.deepEqual(urls(), [])
+
+    api.hydrate(prop())
+    await api.load()
+    bindings.requests.length = 0
+    await tick(40)
+    assert.isTrue(urls().length > 0)
+    assert.isTrue(urls().every((u) => u === `get ${BASE}/counts`))
+    dispose()
+  })
+})

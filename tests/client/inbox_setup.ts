@@ -1,0 +1,47 @@
+import { readFileSync } from 'node:fs'
+
+import { InboxHttp } from '../../src/client/core/http.ts'
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { createInboxApi } from '../../src/client/core/inbox_store.ts'
+import type { InboxCounts, InboxItem, InboxSharedProp } from '../../src/wire.ts'
+import { fakeBindings, type RecordedRequest } from './helpers.ts'
+
+const load = (name: string) => JSON.parse(readFileSync(`tests/fixtures/${name}`, 'utf8'))
+const itemFixture: InboxItem = load('inbox_item.json')
+const propFixture: InboxSharedProp = load('shared_prop.json')
+
+export const BASE = '/_notifications'
+export const ID1 = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
+export const ID2 = '0192f1c0-7a3b-7c1e-9d4f-000000000002'
+
+export const ok = (data: unknown): HttpResponseLike => ({ status: 200, headers: {}, data })
+export const counts = (unread: number, unseen: number): InboxCounts => ({ unread, unseen })
+export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+
+export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
+  return { ...itemFixture, id, readAt: null, seenAt: null, archivedAt: null, result: null, ...over }
+}
+
+export const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
+  ...propFixture,
+  url: BASE,
+  ...over,
+})
+
+type Route = (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>
+
+/** An inbox over fake bindings; routes keyed by `method url`, unknown ones 404. */
+export function inboxWith(routes: Record<string, Route | HttpResponseLike> = {}) {
+  const bindings = fakeBindings()
+  const table = { ...routes }
+  bindings.respond((req) => {
+    const route = table[`${req.method} ${req.url}`]
+    if (!route) return { status: 404, headers: {}, data: {} }
+    return typeof route === 'function' ? route(req) : route
+  })
+  const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
+  const api = createInboxApi(http)
+  const state = () => api.store.getSnapshot()
+  const urls = () => bindings.requests.map((r) => `${r.method} ${r.url}`)
+  return { bindings, api, state, table, urls }
+}

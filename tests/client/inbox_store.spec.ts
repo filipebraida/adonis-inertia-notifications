@@ -707,3 +707,24 @@ test.group('Inbox store | mark all without a list', () => {
     assert.deepEqual(state().counts, counts(3, 0))
   })
 })
+
+test.group('Inbox store | refresh', () => {
+  test('a logout while the counts are in flight drops them', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state } = setup({ [`get ${BASE}/counts`]: () => answer.promise })
+    api.hydrate(prop())
+    const pending = api.refresh()
+    api.hydrate(null)
+    answer.resolve(ok({ counts: counts(9, 9) }))
+    await pending
+    assert.deepEqual(state().counts, counts(0, 0))
+  })
+
+  test('a failed counts request is swallowed', async ({ assert }) => {
+    const { api, state } = setup({ [`get ${BASE}/counts`]: fail() })
+    api.hydrate(prop({ counts: counts(3, 3) }))
+    await api.refresh()
+    assert.deepEqual(state().counts, counts(3, 3))
+    assert.isNull(state().error)
+  })
+})

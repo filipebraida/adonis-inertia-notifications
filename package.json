@@ -87,6 +87,7 @@
     "@adonisjs/lucid": "^22.0.0",
     "@adonisjs/session": "^8.0.0",
     "@adonisjs/transmit": "^3.0.0",
+    "@adonisjs/transmit-client": "^1.1.0",
     "@facteurjs/adonisjs": "^2.1.0",
     "@facteurjs/core": "^2.3.0",
     "@inertiajs/core": "^3.0.0",
@@ -102,6 +103,9 @@
       "optional": true
     },
     "@adonisjs/transmit": {
+      "optional": true
+    },
+    "@adonisjs/transmit-client": {
       "optional": true
     },
     "@inertiajs/core": {
@@ -189,6 +193,7 @@
     "@adonisjs/prettier-config": "^1.5.0",
     "@adonisjs/session": "^8.4.0",
     "@adonisjs/transmit": "^3.0.3",
+    "@adonisjs/transmit-client": "^1.1.0",
     "@adonisjs/tsconfig": "^2.0.0",
     "@facteurjs/adonisjs": "^2.1.0",
     "@facteurjs/core": "^2.3.0",

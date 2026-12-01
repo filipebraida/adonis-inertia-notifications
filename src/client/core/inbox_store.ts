@@ -51,6 +51,12 @@ export interface InboxApi {
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
   onChange(listener: (msg: RealtimeMessage) => void): () => void
+  /**
+   * Catches up after messages may have been missed (reconnect, polling):
+   * fetches the counts and, unless `list` is false, reloads the loaded page
+   * in the background. Does nothing before the shared prop is seen.
+   */
+  refresh(opts?: { list?: boolean }): Promise<void>
 }
 
 function initialState(): InboxState {
@@ -396,6 +402,23 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         return
       }
       return apply(msg)
+    },
+
+    async refresh(opts = {}) {
+      const s = get()
+      if (!s.ready) return
+      const reload = opts.list !== false && s.loaded ? fetchPage(s.filter, true) : undefined
+      // Taken after the reload starts, so only a later load or a logout
+      // makes this answer stale.
+      const mine = seq
+      try {
+        const res = await http.counts()
+        // A logout or a newer load since then already decided the counts.
+        if (mine === seq) patch({ counts: res.counts })
+      } catch {
+        // The next poll, reconnect or server answer tries again.
+      }
+      await reload
     },
 
     onChange(listener) {
