@@ -7,7 +7,7 @@ import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
 const BC = FakeBroadcastChannel as unknown as typeof BroadcastChannel
 
 /** One browser tab: its own inbox over its own fake bindings, list loaded. */
-async function tab() {
+async function tab(over: Parameters<typeof prop>[0] = {}) {
   const ctx = inboxWith({
     [`get ${BASE}`]: ok({
       items: [item(ID1), item(ID2)],
@@ -19,7 +19,7 @@ async function tab() {
       counts: counts(1, 2),
     }),
   })
-  ctx.api.hydrate(prop({ counts: counts(2, 2) }))
+  ctx.api.hydrate(prop({ counts: counts(2, 2), ...over }))
   await ctx.api.load()
   ctx.bindings.requests.length = 0
   return ctx
@@ -118,6 +118,48 @@ test.group('connectCrossTab', (group) => {
     await tick()
     assert.strictEqual(b.state(), before)
     raw.close()
+    disposeB()
+  })
+
+  test('tabs of different inboxes ignore each other', async ({ assert }) => {
+    // Same browser, two tenants (or a stale tab of a previous user).
+    const a = await tab({ channel: 'notifications/tenants/a/users/1' })
+    const b = await tab({ channel: 'notifications/tenants/b/users/1' })
+    const disposeA = connectCrossTab(a.api, { BroadcastChannel: BC })
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    const before = b.state()
+
+    await a.api.read(ID1)
+    await tick()
+    assert.lengthOf(FakeBroadcastChannel.posted, 1)
+    assert.strictEqual(b.state(), before)
+    disposeA()
+    disposeB()
+  })
+
+  test('without a channel, the inbox url tells inboxes apart', async ({ assert }) => {
+    const a = await tab()
+    const b = await tab({ url: '/other' })
+    const disposeA = connectCrossTab(a.api, { BroadcastChannel: BC })
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    const before = b.state()
+    await a.api.read(ID1)
+    await tick()
+    assert.strictEqual(b.state(), before)
+    disposeA()
+    disposeB()
+  })
+
+  test('a tab that has not seen the shared prop ignores messages', async ({ assert }) => {
+    const a = await tab()
+    const b = inboxWith()
+    const disposeA = connectCrossTab(a.api, { BroadcastChannel: BC })
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    const before = b.state()
+    await a.api.read(ID1)
+    await tick()
+    assert.strictEqual(b.state(), before)
+    disposeA()
     disposeB()
   })
 

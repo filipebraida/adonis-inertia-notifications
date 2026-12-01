@@ -12,7 +12,21 @@ export interface CrossTabOptions {
 
 interface Envelope {
   tab: string
+  /** Whose inbox the message is about, see `scopeOf`. */
+  scope: string
   msg: RealtimeMessage
+}
+
+/**
+ * Every tab of the browser shares one BroadcastChannel, but not always one
+ * inbox: two tenants side by side, or a stale tab of the previous user.
+ * The realtime channel names the notifiable; without realtime the inbox
+ * url is the best available tell. `null` until the shared prop is seen.
+ */
+function scopeOf(inbox: InboxApi): string | null {
+  const s = inbox.store.getSnapshot()
+  if (!s.ready) return null
+  return s.channel ?? s.url
 }
 
 function randomId() {
@@ -43,12 +57,19 @@ export function connectCrossTab(inbox: InboxApi, opts: CrossTabOptions = {}): ()
     if (typeof data !== 'object' || data === null || typeof data.tab !== 'string') return
     // A real channel never delivers to its sender; a polyfill might.
     if (data.tab === tab || !isRealtimeMessage(data.msg)) return
+    // Someone else's inbox, or this tab does not know yet whose it is.
+    const scope = scopeOf(inbox)
+    if (scope === null || data.scope !== scope) return
     void inbox.receive(data.msg, 'tab')
   }
 
   const offChange = inbox.onChange((msg) => {
+    // onChange only fires for the inbox the action was made in (the store
+    // drops answers that outlive a switch), so the current scope is its own.
+    const scope = scopeOf(inbox)
+    if (scope === null) return
     try {
-      channel.postMessage({ tab, msg } satisfies Envelope)
+      channel.postMessage({ tab, scope, msg } satisfies Envelope)
     } catch {
       // Closed channel or uncloneable payload: the other tabs catch up on
       // their next realtime message or visit.
