@@ -12,6 +12,40 @@ export interface InboxRoutesOptions {
 }
 
 /**
+ * The router each manager's routes were registered on. The shared prop
+ * needs the real url of the list route, which depends on the `prefix`
+ * option and on any group the app wrapped the routes in, so it asks the
+ * router instead of trusting `routePrefix` from the config.
+ */
+const routers = new WeakMap<InboxManager, Router>()
+const urls = new WeakMap<InboxManager, string>()
+
+/**
+ * Where the client fetches the inbox from. Falls back to the configured
+ * prefix when the routes were not registered (an app with its own routes)
+ * or the router is not committed yet.
+ */
+export function inboxUrl(manager: InboxManager): string {
+  const cached = urls.get(manager)
+  if (cached !== undefined) return cached
+
+  const router = routers.get(manager)
+  if (!router) return manager.config.routePrefix
+  try {
+    // Typed against the app's generated routes list, which a package cannot
+    // see, hence the loose signature.
+    const urlFor = router.urlBuilder.urlFor as unknown as (name: string) => string
+    const url = urlFor('notifications.index')
+    // Routes only change until the router is committed, and makeUrl only
+    // succeeds after that, so a resolved url is final.
+    urls.set(manager, url)
+    return url
+  } catch {
+    return manager.config.routePrefix
+  }
+}
+
+/**
  * Registers the inbox routes as one group named `notifications.*`, so the
  * app can still wrap it (another prefix, extra middleware, a domain).
  */
@@ -20,6 +54,8 @@ export function registerInboxRoutes(
   manager: InboxManager,
   opts: InboxRoutesOptions = {}
 ) {
+  routers.set(manager, router)
+  urls.delete(manager)
   const controller = new InboxController(manager)
   // An id that is not a UUID never matches, so it falls through to 404
   // without touching the database.

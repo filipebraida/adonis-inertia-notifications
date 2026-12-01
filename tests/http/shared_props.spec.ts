@@ -175,6 +175,32 @@ test.group('shareInbox', (group) => {
     assert.isNull(value.channel)
   })
 
+  test('url follows the prefix the routes were registered with', async ({ assert }) => {
+    const { app } = await setup()
+    const router = await app.container.make('router')
+    router.notifications({ prefix: '/inbox' })
+    // Before commit the router cannot resolve names yet: the config wins.
+    const early = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(early.url, '/_notifications')
+
+    router.commit()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.url, '/inbox')
+  })
+
+  test('url includes the prefix of an enclosing group', async ({ assert }) => {
+    const { app } = await setup()
+    const router = await app.container.make('router')
+    router
+      .group(() => {
+        router.notifications({ prefix: '/inbox' })
+      })
+      .prefix('/app')
+    router.commit()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.url, '/app/inbox')
+  })
+
   test('is rendered as an always prop by Inertia', async ({ assert }) => {
     const { seed } = await setup()
     await seed(me, 2)

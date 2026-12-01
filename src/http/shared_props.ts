@@ -4,6 +4,7 @@ import type { AlwaysProp } from '@adonisjs/inertia/types'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { NotifiableRef, ResolvedInboxConfig } from '../types.js'
+import { inboxUrl } from './routes.js'
 
 /**
  * What every page receives about the inbox: enough for the bell (counts,
@@ -66,7 +67,7 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
     manager.query(target).select('updated_at').orderBy('updated_at', 'desc').first(),
   ])
   return {
-    url: manager.config.routePrefix,
+    url: inboxUrl(manager),
     // Filled by the realtime transport (Plano 2).
     channel: null,
     allowedActions: allowedActions(manager.config),
