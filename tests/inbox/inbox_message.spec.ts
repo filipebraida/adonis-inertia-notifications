@@ -3,6 +3,7 @@ import { DateTime } from 'luxon'
 import { readFileSync } from 'node:fs'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { setRouteUrlBuilder } from '../../src/registry.js'
 import { ToastAction } from '../../src/toast/toast_action.js'
 
 const fixture = JSON.parse(
@@ -123,5 +124,13 @@ test.group('InboxMessage', () => {
       .with({ fn: () => 1, n: 1 })
       .toData()
     assert.deepEqual(data.meta, { n: 1 })
+  })
+})
+
+test.group('InboxMessage | toRoute without an app', () => {
+  test('toRoute says why it cannot resolve a name before the app boots', ({ assert }) => {
+    setRouteUrlBuilder(null)
+    assert.throws(() => InboxMessage.make('x').toRoute('invoices.show'), /toRoute/)
+    assert.throws(() => ToastAction.make('x').toRoute('invoices.show'), /toRoute/)
   })
 })

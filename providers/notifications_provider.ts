@@ -5,7 +5,7 @@ import { defineConfig } from '../src/define_config.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
-import { setActiveManager, setInboxUrlResolver } from '../src/registry.js'
+import { setActiveManager, setInboxUrlResolver, setRouteUrlBuilder } from '../src/registry.js'
 import { ToastQueue } from '../src/toast/toast_queue.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
 import type { TransmitLike } from '../src/realtime/transmit_broadcaster.js'
@@ -31,6 +31,12 @@ export default class NotificationsProvider {
     // class, which is shared by every app in the process (tests boot many).
     const router = await this.app.container.make('router')
     managers.set(router, manager)
+    // For `toRoute()` on messages and toast actions. The builder's types
+    // only accept the route names of the app being compiled, which a
+    // package cannot know, hence the cast.
+    setRouteUrlBuilder((name, params, options) =>
+      (router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string)(name, params, options)
+    )
     Router.macro('notifications', function (this: Router, opts?: InboxRoutesOptions) {
       const owner = managers.get(this)
       if (!owner) {

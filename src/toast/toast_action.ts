@@ -1,4 +1,5 @@
 import { sanitizeUrl } from '../http/safe_url.js'
+import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import type { ActionData } from '../types.js'
 
 type Method = ActionData['method']
@@ -37,6 +38,11 @@ export class ToastAction {
 
   url(href: string): this {
     return this.#request('get', href)
+  }
+
+  /** Like `url()`, from a route name, resolved when the action is built. */
+  toRoute(...args: Parameters<RouteUrlBuilder>): this {
+    return this.url(routeUrl(...args))
   }
 
   post(href: string, data?: Record<string, unknown>): this {

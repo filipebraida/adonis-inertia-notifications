@@ -1,5 +1,6 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
+import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import type { InboxData, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
@@ -50,6 +51,15 @@ export class InboxMessage {
   url(href: string): this {
     this.#data.url = href
     return this
+  }
+
+  /**
+   * Like `url()`, from a route name. Resolved now and stored as a link, so
+   * an old notification still opens after the route is renamed; the price
+   * is that it keeps the old path if the route's pattern changes.
+   */
+  toRoute(...args: Parameters<RouteUrlBuilder>): this {
+    return this.url(routeUrl(...args))
   }
 
   action(a: ToastAction): this {
