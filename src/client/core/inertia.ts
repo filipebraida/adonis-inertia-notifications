@@ -23,6 +23,11 @@ export interface HttpResponseLike {
  */
 export type PageSource = 'server' | 'client' | 'history' | 'cached'
 
+/** A failed request: an error status, or no answer at all. `url` as the client reported it. */
+export type RequestFailure =
+  | { type: 'response'; url: string | null; response: HttpResponseLike }
+  | { type: 'network'; url: string | null }
+
 /** `true`/`false`, or decided per page once the visit's answer is known. */
 export type PreserveOption = boolean | ((page: { url: string }) => boolean)
 
@@ -57,10 +62,13 @@ export interface InertiaBindings {
    */
   onHttpException(listener: (res: HttpResponseLike) => boolean | void): () => void
   /**
-   * A visit got no answer at all. Return `false` to cancel the default
-   * (Inertia rejects the visit's promise). Router event, visits only.
+   * A request through Inertia's http client failed: visits, `useHttp` and
+   * the `http` helpers alike, but never the requests made with `request()`
+   * (the inbox's own). Cancellations and errors other than an error status
+   * or a real network failure are left out. Reported a macrotask after the
+   * failure, once `request()` has had the chance to claim it.
    */
-  onNetworkError(listener: (error: unknown) => boolean | void): () => void
+  onRequestFailure(listener: (failure: RequestFailure) => void): () => void
   visit(url: string, opts: VisitOptions): void
   request(
     method: 'get' | 'post',
@@ -103,10 +111,6 @@ interface RouterLike {
   on(
     type: 'httpException',
     cb: (event: CancelableEvent<{ response: RawResponse }>) => boolean | void
-  ): () => void
-  on(
-    type: 'networkError',
-    cb: (event: CancelableEvent<{ error: unknown }>) => boolean | void
   ): () => void
   on(
     type: 'navigate' | 'success' | 'clientVisit',
@@ -192,6 +196,23 @@ function responseOf(error: unknown): RawResponse | null {
 }
 
 /**
+ * What a client error says about the request, or null for what is not a
+ * failed request: a cancellation (`ERR_CANCELLED`) or any other error.
+ * Checked by shape (`HttpResponseError` and `HttpNetworkError` in Inertia
+ * 3.11 carry `code`, `url` and, for a response, `response`).
+ */
+function failureOf(error: unknown): RequestFailure | null {
+  if (typeof error !== 'object' || error === null) return null
+  const { code, url } = error as { code?: unknown; url?: unknown }
+  if (code === 'ERR_CANCELLED') return null
+  const where = typeof url === 'string' ? url : null
+  const response = responseOf(error)
+  if (response) return { type: 'response', url: where, response: normalize(response) }
+  if (code === 'ERR_NETWORK') return { type: 'network', url: where }
+  return null
+}
+
+/**
  * A listener bug must not break Inertia's own request pipeline, so its
  * error is reported (as an uncaught error would be) instead of thrown.
  */
@@ -219,6 +240,8 @@ export function createInertiaBindings(
 ): InertiaBindings {
   const router = inertiaRouter as unknown as RouterLike
   const http = inertiaHttp as unknown as HttpLike
+  /** Errors of the requests made with `request()`. */
+  const own = new WeakSet<object>()
   return {
     onFlash(listener) {
       return router.on('flash', (event) => {
@@ -278,11 +301,28 @@ export function createInertiaBindings(
       })
     },
 
-    onNetworkError(listener) {
-      return router.on('networkError', (event) => {
-        if (event.defaultPrevented) return
-        return listener(event.detail.error)
+    onRequestFailure(listener) {
+      const timers = new Set<ReturnType<typeof setTimeout>>()
+      const off = http.onError((error) => {
+        const failure = failureOf(error)
+        if (!failure) return
+        // Inertia runs the error handlers inside the client call, before it
+        // rethrows the same error object to the caller. A request made with
+        // `request()` claims that object in its catch, a few microtasks
+        // later; a macrotask later the claim is settled either way. Telling
+        // requests apart by error identity rather than by url keeps an app
+        // request to the same url, at the same time, reported.
+        const timer = setTimeout(() => {
+          timers.delete(timer)
+          if (!own.has(error as object)) safely(() => listener(failure))
+        }, 0)
+        timers.add(timer)
       })
+      return () => {
+        off()
+        for (const timer of timers) clearTimeout(timer)
+        timers.clear()
+      }
     },
 
     visit(url, opts) {
@@ -308,6 +348,9 @@ export function createInertiaBindings(
       try {
         return normalize(await http.getClient().request(config))
       } catch (error) {
+        // Ours: kept out of onRequestFailure (the inbox reports its own
+        // failures in its state).
+        if (typeof error === 'object' && error !== null) own.add(error)
         // An error status is an answer, not a failure: the caller decides
         // what to do with it. Network errors and cancellations propagate.
         const response = responseOf(error)

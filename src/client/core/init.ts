@@ -41,12 +41,14 @@ export interface InitOptions {
   /** Toast durations, limit and queue; see `ToastSettings`. */
   toasts?: Partial<ToastSettings>
   /**
-   * A toast when an Inertia visit fails (403, 419, 429, 5xx, no network),
-   * in place of Inertia's error dialog. On by default with the
-   * `error_toast_` translations; a string replaces a status's text, `false`
-   * leaves that status to Inertia, and `false` here turns them all off.
-   * `default` covers the server errors without a key of their own. 422 never
-   * toasts. Requests of the inbox never do either: the store has `error`.
+   * A toast when a request through Inertia's http client fails (403, 419,
+   * 429, 5xx, no answer): visits, where it replaces Inertia's error dialog,
+   * `useHttp` and the `http` helpers. Off by default (in development the
+   * dialog shows the AdonisJS error page); `true` turns it on with the
+   * `error_toast_` translations, an object turns it on with a string per
+   * status replacing its text or `false` leaving it to Inertia. `default`
+   * covers the server errors without a key of their own. 422 never toasts,
+   * nor do the inbox's own requests: the store has `error`.
    */
   errorToasts?: ErrorToastsOption
 }

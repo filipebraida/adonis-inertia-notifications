@@ -2,6 +2,7 @@ import type {
   HttpResponseLike,
   InertiaBindings,
   PageSource,
+  RequestFailure,
 } from '../../src/client/core/inertia.ts'
 
 export interface RecordedRequest {
@@ -17,8 +18,8 @@ export type FakeBindings = InertiaBindings & {
   emitHttpResponse(res: HttpResponseLike): void
   /** Like Inertia's dispatch: `false` when a listener cancelled the default (the error dialog). */
   emitHttpException(res: HttpResponseLike): boolean
-  /** `false` when a listener cancelled the default (the rejected visit promise). */
-  emitNetworkError(error: unknown): boolean
+  /** A request through Inertia's http client failed (not one of ours). */
+  emitRequestFailure(failure: RequestFailure): void
   requests: RecordedRequest[]
   visits: Array<{ url: string } & Parameters<InertiaBindings['visit']>[1]>
   respond(fn: (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>): void
@@ -36,7 +37,7 @@ export function fakeBindings(): FakeBindings {
   const page = new Set<(props: Record<string, unknown>, source: PageSource) => void>()
   const responses = new Set<(res: HttpResponseLike) => void>()
   const exceptions = new Set<(res: HttpResponseLike) => boolean | void>()
-  const networkErrors = new Set<(error: unknown) => boolean | void>()
+  const failures = new Set<(failure: RequestFailure) => void>()
   let responder: (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike> = () => ({
     status: 200,
     headers: {},
@@ -57,7 +58,7 @@ export function fakeBindings(): FakeBindings {
     onPage: (listener) => subscribe(page, listener),
     onHttpResponse: (listener) => subscribe(responses, listener),
     onHttpException: (listener) => subscribe(exceptions, listener),
-    onNetworkError: (listener) => subscribe(networkErrors, listener),
+    onRequestFailure: (listener) => subscribe(failures, listener),
     visit(url, opts) {
       fake.visits.push({ url, ...opts })
     },
@@ -70,13 +71,11 @@ export function fakeBindings(): FakeBindings {
     emitPage: (props, source = 'server') => page.forEach((listener) => listener(props, source)),
     emitHttpResponse: (res) => responses.forEach((listener) => listener(res)),
     emitHttpException: (res) => ![...exceptions].map((listener) => listener(res)).includes(false),
-    emitNetworkError: (error) =>
-      ![...networkErrors].map((listener) => listener(error)).includes(false),
+    emitRequestFailure: (failure) => failures.forEach((listener) => listener(failure)),
     respond(fn) {
       responder = fn
     },
-    listenerCount: () =>
-      flash.size + page.size + responses.size + exceptions.size + networkErrors.size,
+    listenerCount: () => flash.size + page.size + responses.size + exceptions.size + failures.size,
   }
   return fake
 }

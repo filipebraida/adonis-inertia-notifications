@@ -629,7 +629,7 @@ initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 | `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
 | `toasts`       | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
 | `maxToasts`    | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
-| `errorToasts`  | on                | A toast when an Inertia visit fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                   |
+| `errorToasts`  | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                          |
 | `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
 | `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
 
@@ -639,9 +639,24 @@ tests or HMR). Components still mounted keep showing the last state.
 
 #### Error toasts
 
-When an Inertia visit fails, an error toast takes the place of Inertia's
-error dialog. The texts come from the `error_toast_` translations
-(`setTranslations()`):
+With `errorToasts` on, a failed request through Inertia's http client shows
+an error toast, and for a visit the toast takes the place of Inertia's error
+dialog. This covers Inertia visits (`runAction` visits included: they go to
+your app's urls), `useHttp` and the `http` helpers. They are off by default,
+as in the reference. The recommended setup turns them on in production only:
+
+```ts
+initNotifications({ errorToasts: import.meta.env.PROD })
+```
+
+In development, Inertia's dialog shows the AdonisJS error page of a 500,
+which a toast would hide. Also, an app that turns them on must render the
+toasts (`useToasts()` or a `<Toaster>`): without a renderer, the failure
+would disappear silently instead of showing the dialog.
+
+The texts come from the `error_toast_` translations (`setTranslations()`).
+500, 503 and the other 5xx share the `error_toast_5xx` key, and their
+`error_toast_5xx_description`:
 
 | Key       | Default title                | Covers                                      |
 | --------- | ---------------------------- | ------------------------------------------- |
@@ -651,16 +666,16 @@ error dialog. The texts come from the `error_toast_` translations
 | `500`     | Something went wrong.        | 500                                         |
 | `503`     | Something went wrong.        | 503                                         |
 | `default` | Something went wrong.        | any other 5xx (500 and 503 fall back to it) |
-| `network` | You appear to be offline.    | a visit that got no answer                  |
+| `network` | You appear to be offline.    | a request that got no answer at all         |
 
 ```ts
+initNotifications({ errorToasts: true }) // the defaults
 initNotifications({
   errorToasts: {
-    419: 'Your session expired. Refresh the page.', // replaces the text
+    419: 'Your session expired. Refresh the page.', // on, with this text
     503: false, // leaves 503 to Inertia's dialog
   },
 })
-initNotifications({ errorToasts: false }) // Inertia's dialog for everything
 ```
 
 - Other statuses (404, a bare 409) keep Inertia's behaviour, and validation
@@ -668,16 +683,23 @@ initNotifications({ errorToasts: false }) // Inertia's dialog for everything
   version mismatch is a full reload Inertia does on its own.
 - An Inertia page answered with an error status (your own error page)
   renders as usual, without a toast.
+- `network` means the request got no answer (Inertia's `ERR_NETWORK`). Other
+  errors thrown while a visit is handled (a stale chunk after a deploy, a
+  throwing `onSuccess`, a render error) do not show it.
 - When the server sent toasts with the failure, they take the place of the
   error toast; the dialog still stays away.
-- Each kind has a fixed id, so a failure repeated while its toast is open
+- A visit shows one toast: it comes from the http client's failure, and
+  Inertia's `httpException` event only keeps the dialog away. A visit whose
+  own `onHttpException` returns `false` still gets the toast.
+- Each text has a fixed id, so a failure repeated while its toast is open
   updates that toast instead of stacking another. Error toasts stay open
   until dismissed (`toasts.persistentErrors`).
-- Requests made with `useHttp`/`http` directly, and the inbox's own
-  requests, are not covered: the inbox exposes its failures in `error`.
-- In development this also hides the error page Inertia would show in its
-  dialog for a 500; pass `errorToasts: { 500: false, default: false }` (or
-  `false`) to keep it while debugging.
+- The inbox's own requests never toast; the inbox exposes its failures in
+  `error`. They are told apart by the error object Inertia's client throws
+  back to the caller, so an app request to the same url at the same moment
+  still toasts. A custom http client must rethrow the same error object it
+  passed to `http.processError()` (Inertia's XHR and axios clients do), or
+  failures of the inbox may toast too.
 
 ### `useNotifications()`
 

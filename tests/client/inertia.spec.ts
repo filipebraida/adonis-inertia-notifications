@@ -1,7 +1,18 @@
+import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
 
-import { createInertiaBindings } from '../../src/client/core/inertia.ts'
+import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import {
+  createInertiaBindings,
+  type HttpResponseLike,
+  type RequestFailure,
+} from '../../src/client/core/inertia.ts'
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/** Mirrors the shared prop the server renders; only `url` matters here. */
+const inboxProp = JSON.parse(readFileSync('tests/fixtures/shared_prop.json', 'utf8'))
 
 type Listener = (event: { detail: any }) => unknown
 
@@ -56,21 +67,34 @@ function fakeRouter() {
   }
 }
 
+type Reply = { status: number; data: string; headers: Record<string, string> }
+
+/** Shaped like Inertia 3.11's `HttpResponseError`: `code`, `url` and `response`. */
 class FakeResponseError extends Error {
+  readonly code = 'ERR_HTTP_RESPONSE'
   constructor(
-    readonly response: { status: number; data: string; headers: Record<string, string> }
+    readonly response: Reply,
+    readonly url?: string
   ) {
     super(`Request failed with status ${response.status}`)
   }
 }
 
+/** Shaped like Inertia 3.11's `HttpNetworkError`. */
+class FakeNetworkError extends Error {
+  readonly code = 'ERR_NETWORK'
+  constructor(readonly url?: string) {
+    super('Network error')
+  }
+}
+
 /**
  * Mirrors Inertia 3's `http`: a client whose `request` runs the response
- * handlers on success and the error handlers (then rethrows) on >= 400.
+ * handlers on success and the error handlers (then rethrows the same error
+ * object) on >= 400 or a network failure. `reply` may answer later (a
+ * promise) or with `'network'` for no answer at all.
  */
-function fakeHttp(
-  reply: (config: any) => { status: number; data: string; headers: Record<string, string> }
-) {
+function fakeHttp(reply: (config: any) => Reply | 'network' | Promise<Reply | 'network'>) {
   const onResponse = new Set<(res: any) => any>()
   const onError = new Set<(err: any) => any>()
   const configs: any[] = []
@@ -84,14 +108,24 @@ function fakeHttp(
       onError.add(handler)
       return () => onError.delete(handler)
     },
+    /** What Inertia's `processError` does for any error a client hands it. */
+    async processError(error: unknown) {
+      for (const handler of onError) await handler(error)
+    },
     getClient() {
+      const http = this
       return {
         async request(config: any) {
           configs.push(config)
-          let response = reply(config)
+          let response = await reply(config)
+          if (response === 'network') {
+            const error = new FakeNetworkError(config.url)
+            await http.processError(error)
+            throw error
+          }
           if (response.status >= 400) {
-            const error = new FakeResponseError(response)
-            for (const handler of onError) await handler(error)
+            const error = new FakeResponseError(response, config.url)
+            await http.processError(error)
             throw error
           }
           for (const handler of onResponse) response = await handler(response)
@@ -102,7 +136,13 @@ function fakeHttp(
   }
 }
 
-function setup(reply = (_config: any) => ({ status: 200, data: '{"ok":true}', headers: {} })) {
+function setup(
+  reply: Parameters<typeof fakeHttp>[0] = () => ({
+    status: 200,
+    data: '{"ok":true}',
+    headers: {},
+  })
+) {
   const router = fakeRouter()
   const http = fakeHttp(reply)
   const bindings = createInertiaBindings(
@@ -366,35 +406,142 @@ test.group('createInertiaBindings', () => {
     assert.equal(calls, 0)
   })
 
-  test('onNetworkError hears the router and returning false cancels the default', ({ assert }) => {
-    const { router, bindings } = setup()
-    const seen: unknown[] = []
-    const off = bindings.onNetworkError((error) => {
-      seen.push(error)
-      return false
-    })
-    const error = new Error('Network error')
-    assert.isFalse(router.dispatch('networkError', { error }))
-    assert.deepEqual(seen, [error])
+  test('onRequestFailure reports failed http client requests, a macrotask later', async ({
+    assert,
+  }) => {
+    let reply: Reply | 'network' = { status: 503, data: 'down', headers: { 'X-A': 'b' } }
+    const { http, bindings } = setup(() => reply)
+    const seen: RequestFailure[] = []
+    const off = bindings.onRequestFailure((failure) => seen.push(failure))
+
+    // As `useHttp` or the `http` helpers would call it.
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/a' }))
+    assert.deepEqual(seen, [])
+    await tick()
+    reply = 'network'
+    await assert.rejects(() => http.getClient().request({ method: 'post', url: '/api/b' }))
+    await tick()
+    assert.deepEqual(
+      seen.map((f) =>
+        f.type === 'response' ? [f.type, f.url, f.response.status] : [f.type, f.url]
+      ),
+      [
+        ['response', '/api/a', 503],
+        ['network', '/api/b'],
+      ]
+    )
+    assert.deepEqual((seen[0] as { response: HttpResponseLike }).response.headers, { 'x-a': 'b' })
+
     off()
-    assert.equal(router.count('networkError'), 0)
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/c' }))
+    await tick()
+    assert.lengthOf(seen, 2)
+  })
+
+  test('onRequestFailure ignores cancellations and errors that are not http failures', async ({
+    assert,
+  }) => {
+    const { http, bindings } = setup()
+    const seen: RequestFailure[] = []
+    bindings.onRequestFailure((failure) => seen.push(failure))
+    // Inertia 3.11's `networkError` router event fires for any error thrown
+    // while a visit is handled (a stale chunk, a throwing onSuccess); only a
+    // real network failure carries `code: 'ERR_NETWORK'`.
+    await http.processError(new Error('boom'))
+    await http.processError(Object.assign(new Error('cancelled'), { code: 'ERR_CANCELLED' }))
+    await http.processError(Object.assign(new Error('offline'), { code: 'ERR_NETWORK' }))
+    await tick()
+    assert.deepEqual(
+      seen.map((f) => f.type),
+      ['network']
+    )
+  })
+
+  test('onRequestFailure leaves out the requests made with request(), told apart by identity', async ({
+    assert,
+  }) => {
+    // The inbox and an app request to the same url run at the same time;
+    // only the app's failure is reported.
+    const gates: Array<() => void> = []
+    const { http, bindings } = setup(
+      (config) =>
+        new Promise((resolve) =>
+          gates.push(() =>
+            resolve(config.url === '/down' ? 'network' : { status: 500, data: '', headers: {} })
+          )
+        )
+    )
+    const seen: RequestFailure[] = []
+    bindings.onRequestFailure((failure) => seen.push(failure))
+
+    const inbox = bindings.request('get', '/n')
+    const app = http.getClient().request({ method: 'get', url: '/n' })
+    const inboxDown = bindings.request('get', '/down')
+    await tick()
+    gates.forEach((open) => open())
+    const answered = await inbox
+    assert.equal(answered.status, 500)
+    await assert.rejects(() => app)
+    await assert.rejects(() => inboxDown)
+    await tick()
+    assert.deepEqual(
+      seen.map((f) => [f.type, f.url]),
+      [['response', '/n']]
+    )
   })
 
   test('requests of the inbox never reach the visit error listeners', async ({ assert }) => {
-    // `request` uses Inertia's http client directly. Its failures run the
-    // http error handlers only; `httpException` and `networkError` are
-    // router events, fired for visits alone.
+    // Near-tautological on purpose: the guarantee comes from Inertia's code
+    // path, not from ours. `request` calls the http client directly, whose
+    // failures run the http error handlers only; `httpException` is a router
+    // event fired for visits alone. This pins down that the adapter does
+    // not forward http failures to the router listeners.
     let status = 500
     const { router, bindings } = setup(() => ({ status, data: '', headers: {} }))
     const failures: unknown[] = []
     bindings.onHttpException((res) => void failures.push(res))
-    bindings.onNetworkError((error) => void failures.push(error))
-    // A listener on the router would see anything the adapter forwarded.
     router.on('httpException', () => failures.push('router'))
 
     await bindings.request('get', '/n')
     status = 419
     await bindings.request('post', '/n/read')
     assert.deepEqual(failures, [])
+  })
+
+  test('end to end: a failed visit toasts once, a useHttp request too, the inbox never', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { router, http, bindings } = setup(() => ({ status: 500, data: '', headers: {} }))
+    const client = initNotifications(bindings, { crossTab: false, errorToasts: true })
+    cleanup(() => getNotificationsClient()?.destroy())
+    const titles = () => client.toast.store.getSnapshot().toasts.map((t) => t.title)
+
+    // The inbox's own requests fail: the store has the error, no toast.
+    router.fire('navigate', { page: { props: { inbox: { ...inboxProp, url: '/n' } } } })
+    await client.inbox.load()
+    await tick()
+    assert.deepEqual(titles(), [])
+    assert.isNotNull(client.inbox.store.getSnapshot().error)
+
+    // A visit: the http client fails, then the router decides on the dialog.
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/reports' }))
+    const response = { status: 500, data: '', headers: {} }
+    assert.isFalse(router.dispatch('httpException', { response }))
+    await tick()
+    assert.deepEqual(titles(), ['Something went wrong.'])
+    assert.equal(client.toast.store.getSnapshot().toasts[0].count, 1)
+
+    client.toast.dismiss()
+    // A `useHttp` request.
+    await assert.rejects(() => http.getClient().request({ method: 'post', url: '/api/x' }))
+    await tick()
+    assert.deepEqual(
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing')
+        .map((t) => t.title),
+      ['Something went wrong.']
+    )
   })
 })

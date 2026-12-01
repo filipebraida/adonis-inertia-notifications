@@ -12,9 +12,10 @@ import { TOASTS_HEADER } from '../../src/wire.ts'
 import { fakeBindings } from './helpers.ts'
 import { BASE, prop, tick } from './inbox_setup.ts'
 
+/** Error toasts are opt-in: on here unless a test says otherwise. */
 function init(opts: InitOptions = {}) {
   const bindings = fakeBindings()
-  const client = initNotifications(bindings, { crossTab: false, ...opts })
+  const client = initNotifications(bindings, { crossTab: false, errorToasts: true, ...opts })
   const shown = () =>
     client.toast.store
       .getSnapshot()
@@ -30,7 +31,26 @@ const failure = (status: number, headers: Record<string, string> = {}): HttpResp
   data: '<h1>Server Error</h1>',
 })
 
-const networkError = () => Object.assign(new Error('Network error'), { code: 'ERR_NETWORK' })
+type Bindings = ReturnType<typeof fakeBindings>
+
+/**
+ * A failed visit as Inertia 3.11 runs it: the http client reports the
+ * failure to its error handlers, then the router decides on its dialog.
+ * Returns `false` when the dialog was cancelled.
+ */
+function visit(bindings: Bindings, response: HttpResponseLike) {
+  bindings.emitRequestFailure({ type: 'response', url: '/reports', response })
+  return bindings.emitHttpException(response)
+}
+
+/** A failed `useHttp`/`http` request: no router event, no dialog. */
+function request(bindings: Bindings, response: HttpResponseLike) {
+  bindings.emitRequestFailure({ type: 'response', url: '/api/reports', response })
+}
+
+function offline(bindings: Bindings) {
+  bindings.emitRequestFailure({ type: 'network', url: '/reports' })
+}
 
 test.group('error toasts', (group) => {
   group.each.teardown(() => {
@@ -38,24 +58,45 @@ test.group('error toasts', (group) => {
     setTranslations(DEFAULT_TRANSLATIONS)
   })
 
-  test('a 500 from a visit shows an error toast with the default text, instead of the dialog', ({
+  test('off by default: nothing shows and Inertia keeps its dialog', ({ assert }) => {
+    for (const errorToasts of [undefined, false] as const) {
+      const { bindings, shown } = init({ errorToasts })
+      assert.isTrue(visit(bindings, failure(500)))
+      request(bindings, failure(503))
+      offline(bindings)
+      assert.deepEqual(shown(), [])
+      assert.equal(bindings.listenerCount(), 3) // flash, response, page: nothing else
+      getNotificationsClient()!.destroy()
+    }
+  })
+
+  test('a 500 from a visit shows one error toast with the default text, instead of the dialog', ({
     assert,
   }) => {
     const { bindings, shown } = init()
     // `false`: the default was prevented, Inertia shows no error dialog.
-    assert.isFalse(bindings.emitHttpException(failure(500)))
+    assert.isFalse(visit(bindings, failure(500)))
     assert.deepEqual(shown(), [
       { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
     ])
   })
 
+  test('a failed useHttp or http request shows the toast too', ({ assert }) => {
+    const { bindings, shown } = init()
+    request(bindings, failure(419))
+    assert.deepEqual(shown(), [
+      {
+        type: 'error',
+        title: 'This page has expired.',
+        description: 'Refresh the page and try again.',
+      },
+    ])
+  })
+
   test('each covered status has its own text', ({ assert }) => {
     const { bindings, shown } = init()
-    bindings.emitHttpException(failure(419))
-    bindings.emitHttpException(failure(403))
-    bindings.emitHttpException(failure(429))
-    bindings.emitHttpException(failure(503))
-    bindings.emitHttpException(failure(502))
+    for (const status of [419, 403, 429, 503]) visit(bindings, failure(status))
+    request(bindings, failure(502))
     assert.deepEqual(shown(), [
       {
         type: 'error',
@@ -65,22 +106,17 @@ test.group('error toasts', (group) => {
       { type: 'error', title: 'This action is unauthorized.', description: null },
       { type: 'error', title: 'Too many requests.', description: 'Wait a moment and try again.' },
       { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
-      { type: 'error', title: 'Something went wrong.', description: 'Try again later.' },
     ])
+    // 503 and 502 are different kinds with the same text.
+    assert.lengthOf(
+      shown().filter((t) => t.title === 'Something went wrong.'),
+      1
+    )
   })
 
-  test('errorToasts: false shows nothing and leaves the dialog to Inertia', ({ assert }) => {
-    const { bindings, shown } = init({ errorToasts: false })
-    assert.isTrue(bindings.emitHttpException(failure(500)))
-    assert.isTrue(bindings.emitNetworkError(networkError()))
-    assert.deepEqual(shown(), [])
-  })
-
-  test('a network error shows a toast and leaves the rest to Inertia', ({ assert }) => {
+  test('a network failure shows a toast', ({ assert }) => {
     const { bindings, shown } = init()
-    // Not cancelled: there is no dialog to replace, and cancelling would
-    // also skip what Inertia does for a failed prefetch.
-    assert.isTrue(bindings.emitNetworkError(networkError()))
+    offline(bindings)
     assert.deepEqual(shown(), [
       {
         type: 'error',
@@ -91,6 +127,8 @@ test.group('error toasts', (group) => {
   })
 
   test('failures of the inbox routes show no toast: the store exposes them', async ({ assert }) => {
+    // The bindings leave the inbox requests out of onRequestFailure (see
+    // inertia.spec); here the store side: the failure lands in `error`.
     const { bindings, client, shown } = init()
     let status = 500
     bindings.respond(() => ({ status, headers: {}, data: {} }))
@@ -109,8 +147,9 @@ test.group('error toasts', (group) => {
     assert,
   }) => {
     const { bindings, shown } = init({ errorToasts: { 419: 'Session expired', 403: false } })
-    assert.isFalse(bindings.emitHttpException(failure(419)))
-    assert.isTrue(bindings.emitHttpException(failure(403)))
+    assert.isFalse(visit(bindings, failure(419)))
+    assert.isTrue(visit(bindings, failure(403)))
+    request(bindings, failure(403))
     assert.deepEqual(shown(), [{ type: 'error', title: 'Session expired', description: null }])
   })
 
@@ -118,15 +157,15 @@ test.group('error toasts', (group) => {
     const { bindings, shown } = init({
       errorToasts: { default: false, 503: 'Down for maintenance' },
     })
-    assert.isTrue(bindings.emitHttpException(failure(500)))
-    assert.isTrue(bindings.emitHttpException(failure(502)))
-    assert.isFalse(bindings.emitHttpException(failure(503)))
+    assert.isTrue(visit(bindings, failure(500)))
+    assert.isTrue(visit(bindings, failure(502)))
+    assert.isFalse(visit(bindings, failure(503)))
     assert.deepEqual(shown(), [{ type: 'error', title: 'Down for maintenance', description: null }])
 
     getNotificationsClient()!.destroy()
     const other = init({ errorToasts: { default: 'Server error', network: 'Offline' } })
-    other.bindings.emitHttpException(failure(500))
-    other.bindings.emitNetworkError(networkError())
+    visit(other.bindings, failure(500))
+    offline(other.bindings)
     assert.deepEqual(
       other.shown().map((t) => t.title),
       ['Server error', 'Offline']
@@ -136,11 +175,13 @@ test.group('error toasts', (group) => {
   test('validation errors, uncovered statuses and 409 never toast', ({ assert }) => {
     const { bindings, shown } = init()
     // A 422 with a JSON body, as a non-Inertia validation answer would carry.
-    assert.isTrue(bindings.emitHttpException({ status: 422, headers: {}, data: { errors: {} } }))
-    assert.isTrue(bindings.emitHttpException(failure(404)))
+    assert.isTrue(visit(bindings, { status: 422, headers: {}, data: { errors: {} } }))
+    request(bindings, { status: 422, headers: {}, data: { errors: {} } })
+    assert.isTrue(visit(bindings, failure(404)))
     // A 409 asset-version mismatch carries x-inertia-location and Inertia
     // follows it without firing httpException; a bare 409 is not covered.
-    assert.isTrue(bindings.emitHttpException(failure(409)))
+    request(bindings, failure(409, { 'x-inertia-location': '/x' }))
+    assert.isTrue(visit(bindings, failure(409)))
     // httpException also fires for a non-Inertia 200 (an HTML page).
     assert.isTrue(bindings.emitHttpException(failure(200)))
     assert.deepEqual(shown(), [])
@@ -149,7 +190,7 @@ test.group('error toasts', (group) => {
   test('an Inertia page with an error status renders the app error page instead', ({ assert }) => {
     const { bindings, shown } = init()
     // Cancelling would stop Inertia from rendering the page.
-    assert.isTrue(bindings.emitHttpException(failure(500, { 'x-inertia': 'true' })))
+    assert.isTrue(visit(bindings, failure(500, { 'x-inertia': 'true' })))
     assert.deepEqual(shown(), [])
   })
 
@@ -164,7 +205,7 @@ test.group('error toasts', (group) => {
     // Inertia's http client hands the response to the response listeners
     // before the router decides on its dialog.
     bindings.emitHttpResponse(response)
-    assert.isFalse(bindings.emitHttpException(response))
+    assert.isFalse(visit(bindings, response))
     assert.deepEqual(
       shown().map((t) => t.title),
       ['Report not saved']
@@ -173,11 +214,11 @@ test.group('error toasts', (group) => {
 
   test('repeated failures update one toast per kind instead of stacking', ({ assert }) => {
     const { bindings, client, shown } = init()
-    bindings.emitHttpException(failure(500))
-    bindings.emitHttpException(failure(500))
-    bindings.emitHttpException(failure(419))
-    bindings.emitNetworkError(networkError())
-    bindings.emitNetworkError(networkError())
+    visit(bindings, failure(500))
+    request(bindings, failure(500))
+    visit(bindings, failure(419))
+    offline(bindings)
+    offline(bindings)
     assert.deepEqual(
       shown().map((t) => t.title),
       ['Something went wrong.', 'This page has expired.', 'You appear to be offline.']
@@ -192,7 +233,7 @@ test.group('error toasts', (group) => {
       error_toast_network: 'Je bent offline.',
       error_toast_network_description: '',
     })
-    bindings.emitNetworkError(networkError())
+    offline(bindings)
     assert.deepEqual(shown(), [{ type: 'error', title: 'Je bent offline.', description: null }])
   })
 
