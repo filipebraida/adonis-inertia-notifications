@@ -1,0 +1,564 @@
+import { readFileSync } from 'node:fs'
+import { test } from '@japa/runner'
+
+import { InboxHttp, InboxHttpError } from '../../src/client/core/http.ts'
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { createInboxApi } from '../../src/client/core/inbox_store.ts'
+import type {
+  InboxCounts,
+  InboxItem,
+  InboxSharedProp,
+  ListResponse,
+  RealtimeMessage,
+} from '../../src/wire.ts'
+import { fakeBindings, type RecordedRequest } from './helpers.ts'
+
+const load = (name: string) => JSON.parse(readFileSync(`tests/fixtures/${name}`, 'utf8'))
+const itemFixture: InboxItem = load('inbox_item.json')
+const listFixture: ListResponse = load('list_response.json')
+const propFixture: InboxSharedProp = load('shared_prop.json')
+
+const BASE = '/_notifications'
+// UUID v7-like ids, newest first (they sort as strings).
+const ID1 = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
+const ID2 = '0192f1c0-7a3b-7c1e-9d4f-000000000002'
+const ID3 = '0192f1c0-7a3b-7c1e-9d4f-000000000001'
+
+function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
+  return {
+    ...itemFixture,
+    id,
+    readAt: null,
+    seenAt: null,
+    archivedAt: null,
+    result: null,
+    ...over,
+  }
+}
+
+const ok = (data: unknown): HttpResponseLike => ({ status: 200, headers: {}, data })
+const fail = (status = 500): HttpResponseLike => ({ status, headers: {}, data: { error: 'x' } })
+const counts = (unread: number, unseen: number): InboxCounts => ({ unread, unseen })
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+type Route = (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>
+
+/** Routes keyed by `method url`; unknown routes answer 404. */
+function setup(routes: Record<string, Route | HttpResponseLike> = {}) {
+  const bindings = fakeBindings()
+  const table = { ...routes }
+  bindings.respond((req) => {
+    const route = table[`${req.method} ${req.url}`]
+    if (!route) return fail(404)
+    return typeof route === 'function' ? route(req) : route
+  })
+  const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
+  const api = createInboxApi(http)
+  const state = () => api.store.getSnapshot()
+  const urls = () => bindings.requests.map((r) => `${r.method} ${r.url}`)
+  return { bindings, api, state, table, urls }
+}
+
+const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
+  ...propFixture,
+  url: BASE,
+  ...over,
+})
+
+const list = (items: InboxItem[], c = counts(2, 2), nextCursor: string | null = null) =>
+  ok({ items, nextCursor, counts: c })
+
+/** A hydrated store with a loaded 'all' list of three unread, unseen items. */
+async function loaded(routes: Record<string, Route | HttpResponseLike> = {}) {
+  const ctx = setup({
+    [`get ${BASE}`]: list([item(ID1), item(ID2), item(ID3)], counts(3, 3)),
+    ...routes,
+  })
+  ctx.api.hydrate(prop({ counts: counts(3, 3) }))
+  await ctx.api.load()
+  ctx.bindings.requests.length = 0
+  return ctx
+}
+
+const change = (action: string, ids: string[], c: InboxCounts) =>
+  ok({ change: { action, ids }, counts: c })
+
+test.group('Inbox store | hydrate', () => {
+  test('starts empty, with a frozen server snapshot', ({ assert }) => {
+    const { api, state } = setup()
+    assert.isFalse(state().ready)
+    assert.deepEqual(state().items, [])
+    assert.isTrue(Object.isFrozen(api.store.getServerSnapshot()))
+    assert.strictEqual(api.store.getServerSnapshot(), api.store.getServerSnapshot())
+  })
+
+  test('copies the shared prop', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(propFixture)
+    assert.isTrue(state().ready)
+    assert.equal(state().url, propFixture.url)
+    assert.equal(state().channel, null)
+    assert.deepEqual(state().allowedActions, propFixture.allowedActions)
+    assert.deepEqual(state().counts, propFixture.counts)
+    assert.equal(state().revision, propFixture.revision)
+  })
+
+  test('same revision does nothing', async ({ assert }) => {
+    const { api, state, bindings } = await loaded()
+    const before = state()
+    api.hydrate(prop({ counts: counts(3, 3) }))
+    assert.strictEqual(state(), before)
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('new revision while loaded reloads in the background', async ({ assert }) => {
+    const { api, state, table, urls } = await loaded()
+    const answer = deferred<HttpResponseLike>()
+    table[`get ${BASE}`] = () => answer.promise
+    api.hydrate(prop({ revision: 'r2', counts: counts(4, 4) }))
+
+    // The current list stays visible and no loading flag flashes.
+    assert.lengthOf(state().items, 3)
+    assert.isFalse(state().loading)
+    assert.deepEqual(urls(), [`get ${BASE}`])
+
+    answer.resolve(list([item(ID1)], counts(1, 1)))
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1]
+    )
+    assert.deepEqual(state().counts, counts(1, 1))
+    assert.equal(state().revision, 'r2')
+  })
+
+  test('new revision before loading only updates the counts', ({ assert }) => {
+    const { api, state, bindings } = setup()
+    api.hydrate(prop())
+    api.hydrate(prop({ revision: 'r2', counts: counts(9, 9) }))
+    assert.deepEqual(state().counts, counts(9, 9))
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('null clears the state (logout)', async ({ assert }) => {
+    const { api, state } = await loaded()
+    api.hydrate(null)
+    assert.isFalse(state().ready)
+    assert.isFalse(state().loaded)
+    assert.deepEqual(state().items, [])
+    assert.deepEqual(state().counts, counts(0, 0))
+    assert.isNull(state().revision)
+  })
+})
+
+test.group('Inbox store | load', () => {
+  test('load replaces items, cursor and counts', async ({ assert }) => {
+    const { api, state, urls } = setup({ [`get ${BASE}`]: ok(listFixture) })
+    api.hydrate(prop())
+    const pending = api.load()
+    assert.isTrue(state().loading)
+    await pending
+    assert.isFalse(state().loading)
+    assert.isTrue(state().loaded)
+    assert.deepEqual(state().items, listFixture.items)
+    assert.equal(state().nextCursor, listFixture.nextCursor)
+    assert.deepEqual(state().counts, listFixture.counts)
+    assert.deepEqual(urls(), [`get ${BASE}`])
+  })
+
+  test('load with a filter sends it and switches the filter', async ({ assert }) => {
+    const { api, state, urls } = setup({ [`get ${BASE}?filter=archived`]: list([]) })
+    api.hydrate(prop())
+    await api.load('archived')
+    assert.equal(state().filter, 'archived')
+    assert.deepEqual(urls(), [`get ${BASE}?filter=archived`])
+  })
+
+  test('loadMore appends and stops at a null cursor', async ({ assert }) => {
+    const { api, state, urls } = setup({
+      [`get ${BASE}`]: list([item(ID1)], counts(3, 3), ID1),
+      [`get ${BASE}?cursor=${ID1}`]: list([item(ID2), item(ID3)], counts(3, 3), null),
+    })
+    api.hydrate(prop())
+    await api.load()
+    await api.loadMore()
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+    assert.isNull(state().nextCursor)
+    await api.loadMore()
+    assert.lengthOf(urls(), 2)
+  })
+
+  test('concurrent loads do not interleave: the last one wins', async ({ assert }) => {
+    const first = deferred<HttpResponseLike>()
+    const { api, state } = setup({
+      [`get ${BASE}?filter=unread`]: () => first.promise,
+      [`get ${BASE}?filter=archived`]: list([item(ID3, { archivedAt: 'x' })]),
+    })
+    api.hydrate(prop())
+    const a = api.load('unread')
+    const b = api.load('archived')
+    await b
+    first.resolve(list([item(ID1)]))
+    await a
+    assert.equal(state().filter, 'archived')
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID3]
+    )
+    assert.isFalse(state().loading)
+  })
+
+  test('a failed load exposes the error without throwing', async ({ assert }) => {
+    const { api, state, table } = setup({ [`get ${BASE}`]: fail(500) })
+    api.hydrate(prop())
+    await api.load()
+    assert.instanceOf(state().error, InboxHttpError)
+    assert.isFalse(state().loading)
+
+    table[`get ${BASE}`] = list([])
+    await api.load()
+    assert.isNull(state().error)
+  })
+})
+
+test.group('Inbox store | optimistic actions', () => {
+  test('read marks read and seen locally, then adopts server counts', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, urls } = await loaded({
+      [`post ${BASE}/${ID2}/read`]: () => answer.promise,
+    })
+    const untouched = state().items[0]
+    const pending = api.read(ID2)
+
+    const mid = state().items[1]
+    assert.isString(mid.readAt)
+    assert.isString(mid.seenAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+    // Unchanged rows keep their identity.
+    assert.strictEqual(state().items[0], untouched)
+
+    answer.resolve(change('read', [ID2], counts(7, 5)))
+    await pending
+    assert.deepEqual(state().counts, counts(7, 5))
+    assert.deepEqual(urls(), [`post ${BASE}/${ID2}/read`])
+  })
+
+  test('unread clears readAt only', async ({ assert }) => {
+    const ctx = setup({
+      [`get ${BASE}`]: list([item(ID1, { readAt: 'a', seenAt: 'b' })], counts(0, 0)),
+      [`post ${BASE}/${ID1}/unread`]: change('unread', [ID1], counts(1, 0)),
+    })
+    ctx.api.hydrate(prop())
+    await ctx.api.load()
+    const pending = ctx.api.unread(ID1)
+    assert.isNull(ctx.state().items[0].readAt)
+    assert.equal(ctx.state().items[0].seenAt, 'b')
+    assert.deepEqual(ctx.state().counts, counts(1, 0))
+    await pending
+  })
+
+  test('archive removes the item outside the archived filter', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID1}/archive`]: change('archive', [ID1], counts(2, 2)),
+    })
+    const pending = api.archive(ID1)
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID2, ID3]
+    )
+    assert.deepEqual(state().counts, counts(2, 2))
+    await pending
+  })
+
+  test('archive keeps the item in the archived filter; unarchive removes it', async ({
+    assert,
+  }) => {
+    const ctx = setup({
+      [`get ${BASE}?filter=archived`]: list([item(ID1, { archivedAt: 'x' })], counts(0, 0)),
+      [`post ${BASE}/${ID1}/unarchive`]: change('unarchive', [ID1], counts(1, 1)),
+    })
+    ctx.api.hydrate(prop())
+    await ctx.api.load('archived')
+    const pending = ctx.api.unarchive(ID1)
+    assert.deepEqual(ctx.state().items, [])
+    assert.deepEqual(ctx.state().counts, counts(1, 1))
+    await pending
+  })
+
+  test('remove takes the item out and posts delete', async ({ assert }) => {
+    const { api, state, urls } = await loaded({
+      [`post ${BASE}/${ID2}/delete`]: change('delete', [ID2], counts(2, 2)),
+    })
+    await api.remove(ID2)
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID3]
+    )
+    assert.deepEqual(urls(), [`post ${BASE}/${ID2}/delete`])
+  })
+
+  test('complete stores the result, marks read and sends the action', async ({ assert }) => {
+    const { api, state, bindings } = await loaded({
+      [`post ${BASE}/${ID1}/complete`]: change('complete', [ID1], counts(2, 2)),
+    })
+    await api.complete(ID1, 2)
+    const done = state().items[0]
+    assert.equal(done.result?.action, 2)
+    assert.isString(done.readAt)
+    assert.deepEqual(bindings.requests[0].data, { action: 2 })
+  })
+
+  test('a failed action restores the exact previous snapshot and sets error', async ({
+    assert,
+  }) => {
+    const { api, state } = await loaded({ [`post ${BASE}/${ID1}/read`]: fail(500) })
+    const before = state()
+    await api.read(ID1)
+    assert.strictEqual(state().items, before.items)
+    assert.strictEqual(state().counts, before.counts)
+    assert.isNull(state().items[0].readAt)
+    assert.instanceOf(state().error, InboxHttpError)
+    assert.equal((state().error as InboxHttpError).status, 500)
+  })
+
+  test('a failed archive puts the item back in place', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/archive`]: () => Promise.reject(new Error('network down')),
+    })
+    await api.archive(ID2)
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+    assert.deepEqual(state().counts, counts(3, 3))
+    assert.equal((state().error as Error).message, 'network down')
+  })
+
+  test('the next action clears the error', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: fail(500),
+      [`post ${BASE}/${ID2}/read`]: change('read', [ID2], counts(2, 2)),
+    })
+    await api.read(ID1)
+    assert.isNotNull(state().error)
+    await api.read(ID2)
+    assert.isNull(state().error)
+  })
+
+  test('overlapping actions: only the failed one is undone and counts resync', async ({
+    assert,
+  }) => {
+    const a = deferred<HttpResponseLike>()
+    const b = deferred<HttpResponseLike>()
+    const { api, state, urls } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: () => a.promise,
+      [`post ${BASE}/${ID2}/read`]: () => b.promise,
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2) }),
+    })
+    const pa = api.read(ID1)
+    const pb = api.read(ID2)
+    assert.deepEqual(state().counts, counts(1, 1))
+
+    // The first one fails while the second is still in flight.
+    a.resolve(fail(500))
+    await pa
+    assert.isNull(state().items[0].readAt)
+    assert.isString(state().items[1].readAt)
+    assert.deepEqual(state().counts, counts(2, 2))
+    assert.include(urls(), `get ${BASE}/counts`)
+    assert.isNotNull(state().error)
+
+    b.resolve(change('read', [ID2], counts(2, 2)))
+    await pb
+    assert.isString(state().items[1].readAt)
+    assert.isNull(state().items[0].readAt)
+  })
+
+  test('markAllRead sends before = newest loaded id and reads the list', async ({ assert }) => {
+    const { api, state, bindings } = await loaded({
+      [`post ${BASE}/read`]: change('read', [ID1, ID2, ID3], counts(0, 0)),
+    })
+    const pending = api.markAllRead()
+    assert.isTrue(state().items.every((i) => i.readAt !== null && i.seenAt !== null))
+    assert.deepEqual(state().counts, counts(0, 0))
+    await pending
+    assert.deepEqual(bindings.requests[0].data, { before: ID1 })
+  })
+
+  test('markAllSeen sends before and marks seen only', async ({ assert }) => {
+    const { api, state, bindings } = await loaded({
+      [`post ${BASE}/seen`]: change('seen', [ID1, ID2, ID3], counts(3, 0)),
+    })
+    await api.markAllSeen()
+    assert.equal(bindings.requests[0].url, `${BASE}/seen`)
+    assert.deepEqual(bindings.requests[0].data, { before: ID1 })
+    assert.isTrue(state().items.every((i) => i.readAt === null && i.seenAt !== null))
+    assert.deepEqual(state().counts, counts(3, 0))
+  })
+
+  test('successful actions emit onChange with the server change', async ({ assert }) => {
+    const { api } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(2, 2)),
+      [`post ${BASE}/${ID2}/read`]: fail(500),
+    })
+    const seen: RealtimeMessage[] = []
+    const off = api.onChange((m) => seen.push(m))
+    await api.read(ID1)
+    await api.read(ID2)
+    off()
+    await api.read(ID1)
+    assert.deepEqual(seen, [
+      { event: 'changed', change: { action: 'read', ids: [ID1] }, counts: counts(2, 2) },
+    ])
+  })
+})
+
+test.group('Inbox store | receive', () => {
+  test('arrived before load updates counts only and fetches nothing', async ({ assert }) => {
+    const { api, state, bindings } = setup()
+    api.hydrate(prop())
+    await api.receive({ event: 'arrived', id: ID1, counts: counts(5, 5) })
+    assert.deepEqual(state().counts, counts(5, 5))
+    assert.lengthOf(bindings.requests, 0)
+    assert.deepEqual(state().items, [])
+  })
+
+  test('arrived while loaded fetches the item and prepends it', async ({ assert }) => {
+    const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+    const { api, state, urls } = await loaded({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(4, 4) }),
+    })
+    await api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4) }, 'realtime')
+    assert.deepEqual(urls(), [`get ${BASE}/${NEW}`])
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [NEW, ID1, ID2, ID3]
+    )
+    assert.deepEqual(state().counts, counts(4, 4))
+  })
+
+  test('arrived with an id already in the list replaces it in place', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`get ${BASE}/${ID2}`]: ok({ item: item(ID2, { title: 'Updated' }), counts: counts(3, 3) }),
+    })
+    const first = state().items[0]
+    await api.receive({ event: 'arrived', id: ID2, counts: counts(3, 3) })
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+    assert.equal(state().items[1].title, 'Updated')
+    assert.strictEqual(state().items[0], first)
+  })
+
+  test('arrived in the archived filter updates counts only', async ({ assert }) => {
+    const ctx = setup({ [`get ${BASE}?filter=archived`]: list([]) })
+    ctx.api.hydrate(prop())
+    await ctx.api.load('archived')
+    ctx.bindings.requests.length = 0
+    await ctx.api.receive({ event: 'arrived', id: ID1, counts: counts(8, 8) })
+    assert.deepEqual(ctx.state().counts, counts(8, 8))
+    assert.lengthOf(ctx.bindings.requests, 0)
+  })
+
+  test('changed applies to ids in the list and adopts counts', async ({ assert }) => {
+    const { api, state, bindings } = await loaded()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [ID1, 'other'] },
+      counts: counts(6, 6),
+    })
+    assert.isString(state().items[0].readAt)
+    assert.isNull(state().items[1].readAt)
+    assert.deepEqual(state().counts, counts(6, 6))
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('changed for ids outside the list updates counts only', async ({ assert }) => {
+    const { api, state } = await loaded()
+    const items = state().items
+    await api.receive({
+      event: 'changed',
+      change: { action: 'archive', ids: ['other'] },
+      counts: counts(1, 1),
+    })
+    assert.strictEqual(state().items, items)
+    assert.deepEqual(state().counts, counts(1, 1))
+  })
+
+  test('changed delete, retract and archive remove items', async ({ assert }) => {
+    const { api, state } = await loaded()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [ID1] },
+      counts: counts(2, 2),
+    })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'retract', ids: [ID2] },
+      counts: counts(1, 1),
+    })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'archive', ids: [ID3] },
+      counts: counts(0, 0),
+    })
+    assert.deepEqual(state().items, [])
+  })
+
+  test('changed read keeps the item in the unread filter', async ({ assert }) => {
+    const ctx = setup({ [`get ${BASE}?filter=unread`]: list([item(ID1)]) })
+    ctx.api.hydrate(prop())
+    await ctx.api.load('unread')
+    await ctx.api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [ID1] },
+      counts: counts(0, 0),
+    })
+    assert.lengthOf(ctx.state().items, 1)
+    assert.isString(ctx.state().items[0].readAt)
+  })
+
+  test('changed update and complete refetch the affected items', async ({ assert }) => {
+    const { api, state, urls } = await loaded({
+      [`get ${BASE}/${ID1}`]: ok({ item: item(ID1, { title: 'New title' }), counts: counts(3, 3) }),
+      [`get ${BASE}/${ID2}`]: ok({
+        item: item(ID2, { readAt: 'r', result: { action: 1, message: null, completedAt: 'c' } }),
+        counts: counts(2, 2),
+      }),
+    })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'update', ids: [ID1] },
+      counts: counts(3, 3),
+    })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'complete', ids: [ID2, 'other'] },
+      counts: counts(2, 2),
+    })
+    assert.deepEqual(urls(), [`get ${BASE}/${ID1}`, `get ${BASE}/${ID2}`])
+    assert.equal(state().items[0].title, 'New title')
+    assert.equal(state().items[1].result?.action, 1)
+    assert.deepEqual(state().counts, counts(2, 2))
+  })
+
+  test('received changes are not re-emitted on onChange', async ({ assert }) => {
+    const { api } = await loaded()
+    const seen: RealtimeMessage[] = []
+    api.onChange((m) => seen.push(m))
+    await api.receive(
+      { event: 'changed', change: { action: 'read', ids: [ID1] }, counts: counts(2, 2) },
+      'tab'
+    )
+    assert.deepEqual(seen, [])
+  })
+})
