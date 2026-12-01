@@ -875,10 +875,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 }
 ```
 
-It needs `react-dom` (an optional peer dependency, already in any React app)
-and Tailwind CSS v4. In your main stylesheet, import the theme and let
-Tailwind scan the package's built client, where the Toaster's classes live
-(the path is relative to the CSS file; this one is for `inertia/css/app.css`):
+It needs Tailwind CSS v4.1 or newer. `react-dom` is an optional peer
+dependency of the package (the server side does not need it), but the
+`adonis-inertia-notifications/react` entry imports it for the Toaster's
+portal, so it must be installed even if you only use the hooks; every React
+DOM app already has it.
+
+In the stylesheet that imports Tailwind, import the theme and let Tailwind
+scan the package's built client, where the Toaster's classes live. The
+`@source` path is relative to that CSS file and must reach the installed
+package's `build/src/client`. In a single app, from `inertia/css/app.css`:
 
 ```css
 @import 'tailwindcss';
@@ -889,31 +895,48 @@ Tailwind scan the package's built client, where the Toaster's classes live
 @source '../../node_modules/adonis-inertia-notifications/build/src/client';
 ```
 
+In a monorepo, point at wherever the package is installed for that app. With
+the app in `apps/web` and its CSS in `apps/web/inertia/css/app.css`, the
+package may sit in the app's own `node_modules` (pnpm) or be hoisted to the
+root one:
+
+```css
+/* apps/web/inertia/css/app.css, package in apps/web/node_modules */
+@source '../../node_modules/adonis-inertia-notifications/build/src/client';
+/* or, hoisted to the repository root's node_modules */
+@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+If the toasts render unstyled, the `@source` path does not reach the package.
+
 On the server and during hydration the Toaster renders nothing; the toasts
 appear once the page is hydrated, in an element of their own appended to
 `<body>`.
 
 #### Props
 
-| Prop            | Default          | Description                                                                                                                                                                                                                                                      |
-| --------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `position`      | `'bottom-right'` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`, for toasts without a `position` of their own.                                                                                                                           |
-| `name`          |                  | Shows only the toasts whose `toaster` option has this name. Toasts without one go to the Toaster without a name.                                                                                                                                                 |
-| `expand`        | `false`          | Shows every toast at full height instead of stacking them.                                                                                                                                                                                                       |
-| `visibleToasts` | `3`              | How many toasts show in the collapsed stack.                                                                                                                                                                                                                     |
-| `limit`         |                  | The most toasts each Toaster shows at once; the rest wait in the queue. **It configures the shared toast store** (the same setting as `initNotifications({ toasts: { limit } })`, default 5), so it applies to every Toaster, and stays after this one unmounts. |
-| `progress`      | `false`          | A bar that counts down the time left on timed toasts.                                                                                                                                                                                                            |
-| `swipe`         | `true`           | Whether a toast can be swiped away toward its edge.                                                                                                                                                                                                              |
-| `hotkey`        | `'F8'`           | The [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values) that focuses the newest toast, or codes and modifiers such as `['altKey', 'KeyT']`. `false` turns it off.                                      |
-| `aboveModals`   | `true`           | Keeps the toasts usable above the modal dialogs of other libraries and above dialog popovers. Open modal `<dialog>`s are followed either way.                                                                                                                    |
-| `offset`, `gap` | `1rem`, `0.5rem` | Distance from the screen edges and between expanded toasts, any CSS length.                                                                                                                                                                                      |
-| `labels`        |                  | Texts of this Toaster: `region` (its accessible name), `dismiss` (`'Close {title}'`), `count` (`'×{count}'`) and `types` (`{ error: 'Erro' }`, the word announced before the title).                                                                             |
-| `icons`         | `{}`             | Icons by name: for a toast's `icon` option, for a type (`success`, ...) or replacing a built-in icon (`dismiss`, `spinner`). A React element or a component, which receives the built-in `className`.                                                            |
-| `iconResolver`  |                  | `(name, context) => component \| element \| null`, in place of the global `setIconResolver()`.                                                                                                                                                                   |
-| `classes`       | `{}`             | Classes merged over the built-in ones of each part: `toast`, `icon`, `title`, `description`, `actions`, `action`, `dismiss`, `progress`. A conflicting class wins (`{ toast: 'rounded-none' }`).                                                                 |
-| `components`    | `{}`             | Components that render the toasts of a type, keyed by type, such as `{ invite: InviteToast }`. They receive `toast`, `dismiss` and `runAction(index)`.                                                                                                           |
-| `renderToast`   |                  | `(toast, { dismiss, runAction }) => node`, replacing the content of every toast.                                                                                                                                                                                 |
-| `renderIcon`    |                  | `(toast) => node`, replacing the icon of every toast.                                                                                                                                                                                                            |
+| Prop            | Default          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position`      | `'bottom-right'` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`, for toasts without a `position` of their own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `name`          |                  | Shows only the toasts whose `toaster` option has this name. Toasts without one go to the Toaster without a name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `expand`        | `false`          | Shows every toast at full height instead of stacking them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `visibleToasts` | `3`              | How many toasts show in the collapsed stack.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `progress`      | `false`          | A bar that counts down the time left on timed toasts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `swipe`         | `true`           | Whether a toast can be swiped away toward its edge.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `hotkey`        | `'F8'`           | The [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values) that focuses the newest toast, or codes and modifiers such as `['altKey', 'KeyT']`. `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `aboveModals`   | `true`           | Keeps the toasts usable above the modal dialogs of other libraries and above dialog popovers. Open modal `<dialog>`s are followed either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `offset`, `gap` | `1rem`, `0.5rem` | Distance from the screen edges and between expanded toasts, any CSS length.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `labels`        |                  | Texts of this Toaster, in place of the translations: `region` (the region's name, default `'Notifications'`; the shortcut is added as `'Notifications (F8)'`), `dismiss` (default `'Dismiss: {title}'`), `count` (default `'×{count}'`) and `types` (the word announced before the title, defaults `'Success'`, `'Info'`, `'Warning'`, `'Error'`), e.g. `{ dismiss: 'Fechar {title}', types: { error: 'Erro' } }`. Coming from inertiaui/notifications: `label` → `labels.region`, `dismissLabel` → `labels.dismiss`, `typeLabels` → `labels.types`; placeholders are `{title}` and `{count}` (not `:title`). |
+| `icons`         | `{}`             | Icons by name: for a toast's `icon` option, for a type (`success`, ...) or replacing a built-in icon (`dismiss`, `spinner`). A React element or a component, which receives the built-in `className`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `iconResolver`  |                  | `(name, context) => component \| element \| null`, in place of the global `setIconResolver()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `classes`       | `{}`             | Classes merged over the built-in ones of each part: `toast`, `icon`, `title`, `description`, `actions`, `action`, `dismiss`, `progress`. A conflicting class wins (`{ toast: 'rounded-none' }`).                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `components`    | `{}`             | Components that render the toasts of a type, keyed by type, such as `{ invite: InviteToast }`. They receive `toast`, `dismiss` and `runAction(index, event?)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `renderToast`   |                  | `(toast, { dismiss, runAction }) => node`, replacing the content of every toast. Pass the click event to `runAction(index, event)` so modified clicks are left to the browser.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `renderIcon`    |                  | `(toast) => node`, replacing the icon of every toast.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+
+The most toasts each Toaster shows at once (5 by default; the rest wait in
+the queue) is set for the whole app with
+`initNotifications({ toasts: { limit } })`, not on the Toaster.
 
 #### Customization
 
@@ -944,11 +967,15 @@ Built-in texts come from the translations (`setTranslations()`, keys
 `toaster_label`, `toast_dismiss`, `toast_count`, `toast_type_*`,
 `toaster_hotkey_*`); `labels` overrides them for one Toaster.
 
-Actions render as buttons: the first is the primary one (outlined in the
-action color), the rest are secondary. Clicking one runs it through
-`runAction` (visits, events, the URL rule) and closes the toast once it
-succeeds, unless the action has `keepOpen`. While a visit runs the action
-shows a spinner and the toast's actions are disabled.
+The first action is the primary one (outlined in the action color), the
+rest are secondary. A GET action with a safe url renders as a link
+(an `a` element, with `target="_blank" rel="noopener noreferrer"` for `newTab`), so
+a middle click or a click with a modifier key opens it the browser's way,
+runs nothing and leaves the toast open. Other actions render as buttons. A
+plain click runs the action through `runAction` (visits, events, the URL
+rule) and closes the toast once it succeeds, unless the action has
+`keepOpen`. While a visit runs the action shows a spinner and the toast's
+actions are disabled.
 
 #### Keyboard and accessibility
 

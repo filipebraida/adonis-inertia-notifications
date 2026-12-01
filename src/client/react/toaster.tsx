@@ -1,16 +1,17 @@
 // Adapted from inertiaui/notifications (react/src/Toaster.tsx), MIT, © Protone Media B.V.
 import {
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ComponentType,
+  type MouseEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import type { ToastPosition } from '../../wire.js'
+import { isSafeUrl } from '../../url_rule.js'
+import type { ActionData, ToastPosition } from '../../wire.js'
 import type { ToastApi, VisibleToast } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import { icons as builtInIcons, own } from '../ui/icons.js'
@@ -35,10 +36,11 @@ export interface ToastRenderHelpers {
   dismiss: () => void
   /**
    * Runs one of its actions through `runAction` and the URL rule, then
-   * closes it unless the action has `keepOpen`. The event is accepted for
-   * the reference's signature and not used.
+   * closes it unless the action has `keepOpen`. Pass the click event: a
+   * modified or non-primary click (new tab, new window) is left to the
+   * browser and runs nothing; a plain click is prevented and runs it.
    */
-  runAction: (index: number, event?: unknown) => void
+  runAction: (index: number, event?: MouseEvent | globalThis.MouseEvent) => void
 }
 
 /** The props of a component in the Toaster's `components` prop, which renders the toasts of one type. */
@@ -75,13 +77,6 @@ export interface ToasterProps {
   hotkey?: string | readonly string[] | false
   /** Keep the toasts usable above modal dialogs and dialog popovers. Defaults to true. */
   aboveModals?: boolean
-  /**
-   * The most toasts each Toaster shows at once; the rest wait in the queue.
-   * It configures the shared toast store (the same setting as
-   * `initNotifications({ toasts: { limit } })`), so it applies to every
-   * Toaster of the app.
-   */
-  limit?: number
   /** How many toasts show in the collapsed stack. Defaults to 3. */
   visibleToasts?: number
   /** Show a bar that counts down the time left on timed toasts. */
@@ -104,6 +99,22 @@ export interface ToasterProps {
   renderToast?: (toast: VisibleToast, helpers: ToastRenderHelpers) => ReactNode
   /** Replaces the icon of each toast. */
   renderIcon?: (toast: VisibleToast) => ReactNode
+}
+
+/**
+ * The url a GET action can render as a link, so the browser offers "open in
+ * new tab" and the like. The same rule `runAction` applies: unsafe urls and
+ * other methods get a button.
+ */
+function actionHref(action: ActionData): string | undefined {
+  return action.method === 'get' && isSafeUrl(action.url) ? action.url : undefined
+}
+
+/** A click the browser handles itself: a middle or other button, or one with a modifier key. */
+function isModifiedClick(
+  event: Pick<globalThis.MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>
+): boolean {
+  return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 }
 
 /** The built-in types with an icon of their own; others show a dot. */
@@ -179,7 +190,6 @@ export function Toaster({
   swipe = true,
   hotkey = DEFAULT_HOTKEY,
   aboveModals = true,
-  limit,
   visibleToasts = 3,
   progress = false,
   offset,
@@ -221,7 +231,8 @@ export function Toaster({
     aboveModals,
     offset,
     gap,
-    name: name ?? null,
+    // An empty name is the unnamed Toaster, as `toaster: ''` is no name either.
+    name: name || null,
     visibleToasts,
     typeLabels: labels.types,
   })
@@ -235,19 +246,14 @@ export function Toaster({
     )
   )
 
-  // One ref callback per toast, so React does not detach and re-attach
-  // every toast element (and the controller re-observe it) on each render.
+  // One ref callback per toast, kept across renders, so React does not
+  // detach and re-attach every toast element (and the controller re-observe
+  // it) on each render. Entries of toasts that are gone are pruned below.
   const refs = useRef(new Map<string, (el: HTMLElement | null) => void>())
   const refFor = (id: string) => {
     let ref = refs.current.get(id)
     if (!ref) {
-      const callback: (el: HTMLElement | null) => void = (el) => {
-        controller.onToastElement(id, el)
-        // Only its own entry: a toast that moved to another list detaches
-        // its old element after a newer callback took the entry.
-        if (!el && refs.current.get(id) === callback) refs.current.delete(id)
-      }
-      ref = callback
+      ref = (el) => controller.onToastElement(id, el)
       refs.current.set(id, ref)
     }
     return ref
@@ -274,14 +280,16 @@ export function Toaster({
     controller.update()
   })
 
-  useEffect(() => {
-    if (limit !== undefined) api.configure({ limit })
-  }, [api, limit])
-
   if (!host || !hydrated) return null
 
+  // Forget the callbacks of toasts that left the store. React still calls a
+  // removed element's own callback with null, so nothing is missed.
+  for (const id of refs.current.keys()) {
+    if (!toasts.some((toast) => toast.id === id)) refs.current.delete(id)
+  }
+
   const groups = toastsByPosition(
-    toasts.filter((toast) => toast.toaster === (name ?? null)),
+    toasts.filter((toast) => toast.toaster === (name || null)),
     position
   )
 
@@ -291,7 +299,15 @@ export function Toaster({
   const content = (toast: VisibleToast) => {
     const helpers: ToastRenderHelpers = {
       dismiss: () => api.dismiss(toast.id, 'dismiss'),
-      runAction: (index) => api.runToastAction(toast.id, index),
+      runAction: (index, event) => {
+        if (event) {
+          // As the reference: the browser opens the link its own way, and
+          // the toast stays as it is.
+          if (isModifiedClick(event)) return
+          event.preventDefault()
+        }
+        api.runToastAction(toast.id, index)
+      },
     }
     const TypeComponent = own(components, toast.type)
     if (TypeComponent) return <TypeComponent toast={toast} {...helpers} />
@@ -343,31 +359,48 @@ export function Toaster({
           )}
           {toast.actions.length > 0 && (
             <div className={cn(styles.actionsClass, classes.actions)}>
-              {toast.actions.map((action, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  aria-disabled={toast.pendingAction !== null || undefined}
-                  aria-busy={toast.pendingAction === index || undefined}
-                  data-toast-action=""
-                  className={cn(
+              {toast.actions.map((action, index) => {
+                const props = {
+                  'aria-disabled': toast.pendingAction !== null || undefined,
+                  'aria-busy': toast.pendingAction === index || undefined,
+                  'data-toast-action': '',
+                  'className': cn(
                     index === 0 ? styles.primaryActionClass : styles.secondaryActionClass,
                     classes.action
-                  )}
-                  onClick={() => helpers.runAction(index)}
-                >
-                  {toast.pendingAction === index && (
-                    <Icon
-                      name="spinner"
-                      context="toast"
-                      icons={icons}
-                      resolver={iconResolver}
-                      className={styles.actionSpinnerClass}
-                    />
-                  )}
-                  {action.label}
-                </button>
-              ))}
+                  ),
+                  'onClick': (event: MouseEvent) => helpers.runAction(index, event),
+                }
+                const children = (
+                  <>
+                    {toast.pendingAction === index && (
+                      <Icon
+                        name="spinner"
+                        context="toast"
+                        icons={icons}
+                        resolver={iconResolver}
+                        className={styles.actionSpinnerClass}
+                      />
+                    )}
+                    {action.label}
+                  </>
+                )
+                const href = actionHref(action)
+                return href === undefined ? (
+                  <button key={index} type="button" {...props}>
+                    {children}
+                  </button>
+                ) : (
+                  <a
+                    key={index}
+                    href={href}
+                    target={action.newTab ? '_blank' : undefined}
+                    rel={action.newTab ? 'noopener noreferrer' : undefined}
+                    {...props}
+                  >
+                    {children}
+                  </a>
+                )
+              })}
             </div>
           )}
         </div>
@@ -396,7 +429,7 @@ export function Toaster({
       aria-label={regionLabel(labels.region, hotkey)}
       tabIndex={-1}
       className={styles.toasterClass}
-      data-toaster={name ?? ''}
+      data-toaster={name || ''}
     >
       {groups.map(([listPosition, items]) => (
         <ol

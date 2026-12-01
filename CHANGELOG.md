@@ -9,14 +9,20 @@
   swipe to dismiss, pause on hover, focus and hidden tab, `F8` to reach the
   toasts and `Escape` to dismiss, screen reader announcements (errors
   assertive, others polite), toasts kept usable above modal dialogs, and
-  the `position`, `name`, `expand`, `visibleToasts`, `limit` (configures the
-  shared store), `progress`, `swipe`, `hotkey`, `aboveModals`, `offset`,
-  `gap`, `labels`, `icons`, `iconResolver`, `classes`, `components`,
-  `renderToast` and `renderIcon` props. Styled with Tailwind v4: import
-  `theme.css` (and optionally `shadcn.css`) and add an `@source` for
-  `node_modules/adonis-inertia-notifications/build/src/client`. Renders
-  nothing on the server.
-- `react-dom` `^19` is an optional peer dependency (the Toaster's portal).
+  the `position`, `name`, `expand`, `visibleToasts`, `progress`, `swipe`,
+  `hotkey`, `aboveModals`, `offset`, `gap`, `labels`, `icons`,
+  `iconResolver`, `classes`, `components`, `renderToast` and `renderIcon`
+  props. The limit stays an app setting (`initNotifications({ toasts:
+{ limit } })`). GET actions with a safe url render as links, so modified
+  and middle clicks are left to the browser. An icon from `icons`, a
+  resolver or the global resolver that is neither a React element nor a
+  component falls back to the built-in icon. Styled with Tailwind v4.1 or
+  newer: import `theme.css` (and optionally `shadcn.css`) and add an
+  `@source` that reaches the installed package's `build/src/client`.
+  Renders nothing on the server.
+- `react-dom` `^19` is an optional peer dependency. The `./react` entry
+  imports it (the Toaster's portal), so apps using that entry need it
+  installed, hooks only included.
 - `adonis-inertia-notifications/react`: `initNotifications()` (call once in the
   browser entry, before `createInertiaApp`), `useNotifications()` (counts,
   paginated list, optimistic read/unread/archive/delete/complete, bulk actions,

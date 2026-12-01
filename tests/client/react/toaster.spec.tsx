@@ -236,7 +236,7 @@ test.group('Toaster', (group) => {
       assert.include(other.className, 'border-toast-border')
 
       await act(async () =>
-        fireEvent.click(within(item('Visit')).getByRole('button', { name: 'Go' }))
+        fireEvent.click(within(item('Visit')).getByRole('link', { name: 'Go' }))
       )
       assert.deepEqual(
         bindings.visits.map((v) => v.url),
@@ -245,7 +245,7 @@ test.group('Toaster', (group) => {
       const states = () =>
         Object.fromEntries(client.toast.store.getSnapshot().toasts.map((t) => [t.title, t.state]))
       // A visit keeps the action pending (busy, the others disabled) until it finishes.
-      const go = within(item('Visit')).getByRole('button', { name: 'Go' })
+      const go = within(item('Visit')).getByRole('link', { name: 'Go' })
       assert.equal(go.getAttribute('aria-busy'), 'true')
       assert.equal(go.getAttribute('aria-disabled'), 'true')
       await act(async () => {
@@ -265,15 +265,128 @@ test.group('Toaster', (group) => {
     }
   })
 
-  test('an unsafe action url is never visited', async ({ assert }) => {
+  test('an unsafe or non-GET action renders a button, never a link', async ({ assert }) => {
     const { bindings } = boot()
     const { item } = mount()
-    await show(() =>
-      toast('Bad', { action: { label: 'Go', url: 'javascript:alert(1)' }, duration: null })
-    )
-    const button = within(item('Bad')).queryByRole('button', { name: 'Go' })
-    if (button) await act(async () => fireEvent.click(button))
+    await show(() => {
+      // The store drops the unsafe url and keeps the event, so the action stays.
+      toast('Bad', {
+        action: { label: 'Go', url: 'javascript:alert(1)', event: 'bad-event' },
+        duration: null,
+      })
+      toast('Post', { action: { label: 'Send', url: '/send', method: 'post' }, duration: null })
+    })
+    assert.isNull(item('Bad').querySelector('a'))
+    assert.isNull(item('Post').querySelector('a'))
+    const bad = within(item('Bad')).getByRole('button', { name: 'Go' })
+    await act(async () => fireEvent.click(bad))
     assert.lengthOf(bindings.visits, 0)
+    await act(async () =>
+      fireEvent.click(within(item('Post')).getByRole('button', { name: 'Send' }))
+    )
+    assert.deepEqual(
+      bindings.visits.map((v) => [v.url, v.method]),
+      [['/send', 'post']]
+    )
+  })
+
+  test('a GET action is a link; a plain click runs it, a modified click is the browser’s', async ({
+    assert,
+  }) => {
+    const { bindings, client } = boot()
+    const { item } = mount()
+    await show(() => {
+      toast('Link', { action: { label: 'Open', url: '/reports/1' }, duration: null })
+      toast('Tab', {
+        action: { label: 'New', url: 'https://example.com/x', newTab: true },
+        duration: null,
+      })
+    })
+    const link = within(item('Link')).getByRole('link', { name: 'Open' })
+    assert.equal(link.getAttribute('href'), '/reports/1')
+    assert.isNull(link.getAttribute('target'))
+    assert.isNull(link.getAttribute('rel'))
+    const tab = within(item('Tab')).getByRole('link', { name: 'New' })
+    assert.equal(tab.getAttribute('target'), '_blank')
+    assert.equal(tab.getAttribute('rel'), 'noopener noreferrer')
+
+    // Records whether the Toaster prevented the click, then stops happy-dom's
+    // own navigation so the test page stays put.
+    const prevented: boolean[] = []
+    const record = (event: Event) => {
+      prevented.push(event.defaultPrevented)
+      event.preventDefault()
+    }
+    window.addEventListener('click', record)
+    try {
+      for (const init of [
+        { ctrlKey: true },
+        { metaKey: true },
+        { shiftKey: true },
+        { altKey: true },
+        { button: 1 },
+      ]) {
+        await act(async () => fireEvent.click(link, init))
+      }
+      assert.deepEqual(prevented, [false, false, false, false, false])
+      assert.lengthOf(bindings.visits, 0)
+      const state = () => client.toast.store.getSnapshot().toasts.find((t) => t.title === 'Link')!
+      assert.equal(state().state, 'visible')
+      assert.isNull(state().pendingAction)
+
+      await act(async () => fireEvent.click(link))
+      assert.deepEqual(prevented.at(-1), true)
+      assert.deepEqual(
+        bindings.visits.map((v) => v.url),
+        ['/reports/1']
+      )
+    } finally {
+      window.removeEventListener('click', record)
+    }
+  })
+
+  test('renderToast runAction with a modified click event runs nothing', async ({ assert }) => {
+    const { bindings } = boot()
+    mount({
+      renderToast: (t, { runAction }) => (
+        <a href="/r" onClick={(event) => runAction(0, event)}>
+          run {t.title}
+        </a>
+      ),
+    })
+    await show(() => toast('Custom', { action: { label: 'Go', url: '/r' }, duration: null }))
+    const prevented: boolean[] = []
+    const record = (event: Event) => {
+      prevented.push(event.defaultPrevented)
+      event.preventDefault()
+    }
+    window.addEventListener('click', record)
+    try {
+      await act(async () => fireEvent.click(screen.getByText('run Custom'), { ctrlKey: true }))
+      assert.lengthOf(bindings.visits, 0)
+      await act(async () => fireEvent.click(screen.getByText('run Custom')))
+      assert.deepEqual(prevented, [false, true])
+      assert.lengthOf(bindings.visits, 1)
+    } finally {
+      window.removeEventListener('click', record)
+    }
+  })
+
+  test('an empty name is the unnamed Toaster', async ({ assert }) => {
+    boot()
+    const { region } = mount({ name: '' })
+    await show(() => {
+      toast('Default one', { duration: null })
+      toast('Upload one', { duration: null, toaster: 'uploads' })
+    })
+    assert.include(region().textContent, 'Default one')
+    assert.notInclude(region().textContent, 'Upload one')
+    // The controller treats it as unnamed too: its toasts are announced.
+    await act(() => tick(250))
+    assert.equal(
+      region().querySelector('[data-toaster-live="polite"]')!.textContent,
+      'Info: Default one.'
+    )
   })
 
   test('a named Toaster shows only its own toasts', async ({ assert }) => {
@@ -352,7 +465,9 @@ test.group('Toaster', (group) => {
       <svg data-testid="upload" className={props.className} />
     )
     setIconResolver((name) => (name === 'cloud' ? <i data-testid="global-cloud" /> : null))
-    const { item } = mount({ icons: { upload: Upload }, limit: 10 })
+    // Six toasts: more than the default limit of 5 would queue one.
+    getNotificationsClient()!.toast.configure({ limit: 10 })
+    const { item } = mount({ icons: { upload: Upload } })
     await show(() => {
       toast.success('Typed', { duration: null })
       toast('Named', { icon: 'upload', duration: null })
@@ -445,20 +560,6 @@ test.group('Toaster', (group) => {
     const { item } = mount()
     await show(() => toast('Timed', { duration: 5000 }))
     assert.isNull(item('Timed').querySelector('[data-toast-progress]'))
-  })
-
-  test('limit configures the shared store', async ({ assert }) => {
-    const { client } = boot()
-    mount({ limit: 1 })
-    await show(() => {
-      toast('First', { duration: null })
-      toast('Second', { duration: null })
-    })
-    assert.deepEqual(
-      client.toast.store.getSnapshot().toasts.map((t) => t.title),
-      ['First']
-    )
-    assert.equal(client.toast.store.getSnapshot().queued, 1)
   })
 
   test('Escape on a focused toast dismisses it through the controller', async ({ assert }) => {
