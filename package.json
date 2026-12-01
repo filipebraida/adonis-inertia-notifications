@@ -96,6 +96,7 @@
   "tsdown": {
     "entry": [
       "./index.ts",
+      "./stubs/main.ts",
       "./src/types.ts",
       "./providers/notifications_provider.ts",
       "./services/main.ts",
@@ -105,6 +106,10 @@
       "./commands/make_inbox_notification.ts"
     ],
     "outDir": "./build",
+    "external": [
+      "./stubs/main.js",
+      "../stubs/main.js"
+    ],
     "clean": true,
     "format": "esm",
     "minify": "dce-only",
