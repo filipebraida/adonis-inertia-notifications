@@ -44,11 +44,26 @@ export type TenantResolver = (
   ctx: HttpContext
 ) => string | number | null | undefined | Promise<string | number | null | undefined>
 
+/**
+ * Finds the notifiable behind a request when it is not simply the default
+ * auth user (another guard, an admin area, an impersonated account).
+ * `null` (or `undefined`) means nobody: the routes answer 401 and the
+ * shared prop is `null`.
+ */
+export type NotifiableResolver = (
+  ctx: HttpContext
+) =>
+  | { type: string; id: string | number }
+  | null
+  | undefined
+  | Promise<{ type: string; id: string | number } | null | undefined>
+
 const CHUNK = 500
 
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
   #tenantResolver: TenantResolver | null = null
+  #notifiableResolver: NotifiableResolver | null = null
   #pageValidator: ReturnType<typeof listValidator> | null = null
 
   constructor(
@@ -354,20 +369,48 @@ export class InboxManager {
   }
 
   /**
+   * Plugs in how the notifiable of a request is found. Without it, the
+   * reading side (routes, shared prop, `page()`) uses the default auth user
+   * with the configured `notifiableType`, which only fits apps whose inbox
+   * routes sit behind a guard for that kind of notifiable.
+   */
+  resolveNotifiableUsing(resolver: NotifiableResolver | null): void {
+    this.#notifiableResolver = resolver
+  }
+
+  /**
+   * Whether a custom resolver decides the notifiable. The shared prop uses
+   * it to skip any work for guests only when the default (auth.user) rule
+   * applies.
+   *
+   * @internal
+   */
+  hasNotifiableResolver(): boolean {
+    return this.#notifiableResolver !== null
+  }
+
+  /**
    * The notifiable behind a request, or `null` when nobody is logged in
    * (an error page rendered before auth ran, for example).
    */
   async targetFor(ctx: HttpContext): Promise<NotifiableRef | null> {
-    // Read loosely: the package does not depend on @adonisjs/auth.
-    const user = (ctx as { auth?: { user?: { id: string | number } | null } }).auth?.user
-    if (!user) return null
+    const notifiable = await this.#notifiableFor(ctx)
+    if (!notifiable) return null
 
     const tenant = this.#tenantResolver ? await this.#tenantResolver(ctx) : null
     return {
-      type: this.config.notifiableType,
-      id: String(user.id),
+      type: notifiable.type,
+      id: String(notifiable.id),
       tenantId: tenant === null || tenant === undefined ? null : String(tenant),
     }
+  }
+
+  async #notifiableFor(ctx: HttpContext): Promise<{ type: string; id: string | number } | null> {
+    if (this.#notifiableResolver) return (await this.#notifiableResolver(ctx)) ?? null
+
+    // Read loosely: the package does not depend on @adonisjs/auth.
+    const user = (ctx as { auth?: { user?: { id: string | number } | null } }).auth?.user
+    return user ? { type: this.config.notifiableType, id: user.id } : null
   }
 
   /**

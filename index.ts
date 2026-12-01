@@ -6,6 +6,7 @@ export type {
   MarkAction,
   ListOptions,
   TenantResolver,
+  NotifiableResolver,
   InboxFilter,
   InboxPageProps,
 } from './src/inbox/inbox_manager.js'

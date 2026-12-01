@@ -146,6 +146,22 @@ test.group('shareInbox', (group) => {
     assert.isFalse(checked)
   })
 
+  test('uses the notifiable resolver when one is set', async ({ assert }) => {
+    const { seed, manager } = await setup()
+    await seed(me, 2)
+    await seed({ type: 'admins', id: '5', tenantId: null }, 1)
+
+    manager.resolveNotifiableUsing(() => ({ type: 'admins', id: '5' }))
+    const admin = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(admin.counts, { unread: 1, unseen: 1 })
+    // The resolver may read another guard, so auth.user is not required.
+    const noUser = await resolve(shareInbox(makeCtx()).inbox)
+    assert.deepEqual(noUser.counts, { unread: 1, unseen: 1 })
+
+    manager.resolveNotifiableUsing(() => null)
+    assert.isNull(await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox))
+  })
+
   test('works on a partial context without ctx.inertia', async ({ assert }) => {
     const { seed } = await setup()
     await seed(me, 1)

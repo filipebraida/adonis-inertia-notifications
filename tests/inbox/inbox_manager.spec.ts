@@ -460,4 +460,35 @@ test.group('InboxManager | context', (group) => {
     manager.resolveContextUsing(() => undefined)
     assert.isNull((await manager.targetFor(ctx))!.tenantId)
   })
+
+  test('targetFor uses the notifiable resolver before the default', async ({ assert }) => {
+    const { manager } = await setup()
+    const ctx = new HttpContextFactory().create()
+    ;(ctx as any).auth = { user: { id: 1 } }
+    manager.resolveContextUsing(() => 'org-9')
+
+    manager.resolveNotifiableUsing(() => ({ type: 'admins', id: 5 }))
+    assert.deepEqual(await manager.targetFor(ctx), {
+      type: 'admins',
+      id: '5',
+      tenantId: 'org-9',
+    })
+
+    manager.resolveNotifiableUsing(async (c) => ({
+      type: 'admins',
+      id: String((c as any).auth.user.id),
+    }))
+    assert.equal((await manager.targetFor(ctx))!.id, '1')
+
+    // null means "nobody": the default (auth.user) is not used as a fallback.
+    manager.resolveNotifiableUsing(() => null)
+    assert.isNull(await manager.targetFor(ctx))
+  })
+
+  test('the notifiable resolver works without auth.user', async ({ assert }) => {
+    const { manager } = await setup()
+    const ctx = new HttpContextFactory().create()
+    manager.resolveNotifiableUsing(() => ({ type: 'devices', id: 'abc' }))
+    assert.deepEqual(await manager.targetFor(ctx), { type: 'devices', id: 'abc', tenantId: null })
+  })
 })

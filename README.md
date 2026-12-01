@@ -274,9 +274,24 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `update(target, key, message \| (data) => data)`             | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.              |
 | `retract(target, key)`                                       | Delete a keyed item that stopped being true.                                                |
 | `resolveContextUsing((ctx) => tenantId)`                     | How the tenant of a request is found. Without it, items are tenantless.                     |
-| `targetFor(ctx)`                                             | The target of the logged-in user, or `null`.                                                |
+| `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`    | How the notifiable of a request is found (sync or async). Without it: `auth.user`.          |
+| `targetFor(ctx)`                                             | The target of the request (resolver, or the logged-in user), or `null`.                     |
 | `page(ctx, { filter? })`                                     | Props for a full notifications page: `{ filter, notifications }` (an Inertia scroll prop).  |
 | `prune(days?)`                                               | Delete items read or archived more than `days` ago (default `pruneAfterDays`).              |
+
+> **Who is the notifiable on the reading side?** By default the routes, the
+> shared prop and `page()` use `ctx.auth.user.id` with the configured
+> `notifiableType`. So without `resolveNotifiableUsing()`, the inbox routes must
+> sit behind a guard whose user **is** that notifiable type: behind an `admin`
+> guard whose users live in another table, the default rule would read the
+> inbox of the user with the same id. For anything else, plug in a resolver:
+>
+> ```ts
+> inbox.resolveNotifiableUsing((ctx) => {
+>   const admin = ctx.auth.use('admin').user
+>   return admin ? { type: 'admins', id: admin.id } : null // null → 401 / prop null
+> })
+> ```
 
 The model mixin gives the same reads to code that already holds the user:
 

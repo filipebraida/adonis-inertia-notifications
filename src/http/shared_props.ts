@@ -69,7 +69,8 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
  * `share()` also runs for pages rendered before auth (a 404, for example),
  * so this never throws and never calls `auth.check()`: it only reads a user
  * that auth already loaded. Without one the prop is `null` and no query
- * runs. The value is lazy, so it is only computed when the page is
+ * runs, unless `resolveNotifiableUsing()` was set: then that resolver
+ * decides, and a `null` from it gives a `null` prop. The value is lazy, so it is only computed when the page is
  * rendered, and an "always" prop, so partial reloads still refresh the bell.
  */
 export function shareInbox(ctx: HttpContext): Record<string, AlwaysProp<InboxSharedProp | null>> {
@@ -79,7 +80,10 @@ export function shareInbox(ctx: HttpContext): Record<string, AlwaysProp<InboxSha
   const compute = async (): Promise<InboxSharedProp | null> => {
     // Read loosely: the package does not depend on @adonisjs/auth.
     const user = (ctx as { auth?: { user?: unknown } }).auth?.user
-    if (!manager || !user) return null
+    if (!manager) return null
+    // A custom notifiable resolver may read another guard, so only the
+    // default rule (auth.user) can be checked here without a query.
+    if (!user && !manager.hasNotifiableResolver()) return null
     try {
       const target = await manager.targetFor(ctx)
       return target ? await build(manager, target) : null

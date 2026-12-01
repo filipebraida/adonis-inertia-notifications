@@ -328,6 +328,24 @@ test.group('HTTP routes', (group) => {
     assert.equal(await locationOf(api.get(`/${safe}/open`)), '/invoices/1')
   })
 
+  test('a custom notifiable resolver decides whose inbox is served', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const admin: NotifiableRef = { type: 'admins', id: '5', tenantId: null }
+    await seed(me, 2)
+    const [adminItem] = await seed(admin, 1)
+
+    manager.resolveNotifiableUsing(() => ({ type: 'admins', id: 5 }))
+    const res = await api.get('/')
+    assert.equal(res.status, 200)
+    assert.deepEqual(
+      res.body.items.map((item: { id: string }) => item.id),
+      [adminItem]
+    )
+
+    manager.resolveNotifiableUsing(() => null)
+    assert.equal(await status(api.get('/')), 401)
+  })
+
   test('routes are named and the prefix can be changed', async ({ assert }) => {
     const { app } = await setupApp()
     apps.push(app)
