@@ -78,7 +78,8 @@ export interface InboxBroadcaster {
   ): void | Promise<void>
   /**
    * The channel a notifiable's browser subscribes to. When present, the
-   * shared prop's `channel` carries it; without it the prop says `null`.
+   * shared prop's `channel` carries it; without it (or when it returns
+   * `null`, for a notifiable it cannot name safely) the prop says `null`.
    */
-  channelFor?(target: NotifiableRef): string
+  channelFor?(target: NotifiableRef): string | null
 }

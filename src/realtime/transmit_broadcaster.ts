@@ -27,13 +27,16 @@ export class TransmitBroadcaster implements InboxBroadcaster {
     this.#transmit = transmit
   }
 
-  channelFor(target: NotifiableRef): string {
+  channelFor(target: NotifiableRef): string | null {
     return channelName(target)
   }
 
+  /** Nothing is published for a notifiable without a channel (see `channelName`). */
   arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void {
+    const channel = channelName(target)
+    if (channel === null) return
     const message: RealtimeMessage = { event: 'arrived', id: payload.id, counts: payload.counts }
-    this.#transmit.broadcast(channelName(target), message)
+    this.#transmit.broadcast(channel, message)
   }
 
   /**
@@ -45,15 +48,17 @@ export class TransmitBroadcaster implements InboxBroadcaster {
     payload: { change: InboxChange; counts: InboxCounts },
     exceptUid?: string
   ): void {
+    const channel = channelName(target)
+    if (channel === null) return
     const message: RealtimeMessage = {
       event: 'changed',
       change: payload.change,
       counts: payload.counts,
     }
     if (exceptUid) {
-      this.#transmit.broadcastExcept(channelName(target), message, exceptUid)
+      this.#transmit.broadcastExcept(channel, message, exceptUid)
     } else {
-      this.#transmit.broadcast(channelName(target), message)
+      this.#transmit.broadcast(channel, message)
     }
   }
 }

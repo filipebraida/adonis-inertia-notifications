@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { test } from '@japa/runner'
 import { HttpContextFactory } from '@adonisjs/core/factories/http'
 import type { HttpContext } from '@adonisjs/core/http'
@@ -6,7 +8,7 @@ import type { ApplicationService } from '@adonisjs/core/types'
 
 import { shareInbox } from '../../src/http/shared_props.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
-import { CHANNEL_PATTERNS } from '../../src/realtime/channels.js'
+import { CHANNEL_PATTERNS, channelName } from '../../src/realtime/channels.js'
 import {
   TransmitBroadcaster,
   authorizeInboxChannels,
@@ -38,6 +40,22 @@ class FakeTransmit implements TransmitLike {
 }
 
 const me: NotifiableRef = { type: 'users', id: '7', tenantId: null }
+
+/** The slice of @boringnode/transmit's `Transmit` the real-instance test drives. */
+interface RealTransmit extends TransmitLike {
+  getManager(): { verifyAccess(channel: string, ctx: unknown): Promise<boolean> }
+  shutdown(): Promise<void>
+}
+
+/**
+ * @boringnode/transmit is what @adonisjs/transmit runs on, but only as its
+ * own dependency (pnpm does not hoist it), so it is resolved from there.
+ */
+async function realTransmit(): Promise<RealTransmit> {
+  const require = createRequire(import.meta.resolve('@adonisjs/transmit'))
+  const { Transmit } = await import(pathToFileURL(require.resolve('@boringnode/transmit')).href)
+  return new Transmit({ pingInterval: false, transport: null })
+}
 const counts = { unread: 2, unseen: 1 }
 
 test.group('TransmitBroadcaster', () => {
@@ -80,6 +98,18 @@ test.group('TransmitBroadcaster', () => {
   test('names the channel for the shared prop', ({ assert }) => {
     const broadcaster = new TransmitBroadcaster(new FakeTransmit())
     assert.equal(broadcaster.channelFor(me), 'notifications/users/7')
+  })
+  test('publishes nothing and names no channel when a segment is empty', async ({ assert }) => {
+    const transmit = new FakeTransmit()
+    const broadcaster = new TransmitBroadcaster(transmit)
+    const blank: NotifiableRef = { type: 'users', id: '', tenantId: null }
+    const change = { action: 'read' as const, ids: ['abc'] }
+    await broadcaster.arrived(blank, { id: 'abc', counts })
+    await broadcaster.changed(blank, { change, counts })
+    await broadcaster.changed({ ...me, tenantId: '' }, { change, counts }, 'uid-1')
+    assert.deepEqual(transmit.broadcasts, [])
+    assert.deepEqual(transmit.excepts, [])
+    assert.isNull(broadcaster.channelFor(blank))
   })
 })
 
@@ -180,6 +210,49 @@ test.group('authorizeInboxChannels', (group) => {
     assert.isFalse(
       await check({ id: 7 }, '%E0', CHANNEL_PATTERNS[1], { tenant: '%E0', type: 'users', id: '7' })
     )
+  })
+
+  test('a real Transmit lets the owner into the channel channelName builds, nobody else', async ({
+    assert,
+  }) => {
+    ;({ app } = await setupApp())
+    const manager = await app.container.make('inbox.manager')
+    manager.resolveContextUsing((ctx) => (ctx as any).tenant ?? null)
+    const transmit = await realTransmit()
+    authorizeInboxChannels(transmit, manager)
+
+    // What Transmit's subscribe route runs: match the channel against the
+    // registered patterns and call the callback with the raw params.
+    const allowed = (
+      channel: string | null,
+      user: { id: number | string } | null,
+      tenant: string | null
+    ) => {
+      const ctx = new HttpContextFactory().create()
+      ;(ctx as any).auth = { user }
+      ;(ctx as any).tenant = tenant
+      return transmit.getManager().verifyAccess(channel!, ctx)
+    }
+
+    try {
+      const tenanted = channelName({ type: 'users', id: '7', tenantId: 'org/1' })
+      assert.isTrue(await allowed(tenanted, { id: 7 }, 'org/1'))
+      assert.isFalse(await allowed(tenanted, { id: 8 }, 'org/1'))
+      assert.isFalse(await allowed(tenanted, { id: 7 }, 'org'))
+      assert.isFalse(await allowed(tenanted, { id: 7 }, null))
+      assert.isFalse(await allowed(tenanted, null, 'org/1'))
+
+      const plain = channelName({ type: 'users', id: 'a b', tenantId: null })
+      assert.isTrue(await allowed(plain, { id: 'a b' }, null))
+      assert.isFalse(await allowed(plain, { id: 'a' }, null))
+      assert.isFalse(await allowed(plain, { id: 'a b' }, 'org/1'))
+
+      // Why channelName refuses empty segments: an empty trailing segment
+      // matches no pattern, and Transmit lets anyone into such a channel.
+      assert.isTrue(await allowed('notifications/users/', null, null))
+    } finally {
+      await transmit.shutdown()
+    }
   })
 
   test('refuses when the resolver throws', async ({ assert }) => {
