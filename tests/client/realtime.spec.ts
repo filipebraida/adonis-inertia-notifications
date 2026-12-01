@@ -1,7 +1,12 @@
 import { test } from '@japa/runner'
 import type { Transmit } from '@adonisjs/transmit-client'
 
-import { connectRealtime, startPolling, transmitAdapter } from '../../src/client/core/realtime.ts'
+import {
+  connectRealtime,
+  isRealtimeMessage,
+  startPolling,
+  transmitAdapter,
+} from '../../src/client/core/realtime.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 
@@ -117,6 +122,62 @@ test.group('connectRealtime | messages', () => {
     for (const junk of [null, 'x', 42, { event: 'nope' }, { event: 'arrived', id: ID1 }]) {
       adapter.emit('notifications/users/1', junk)
     }
+    await tick()
+    assert.strictEqual(state(), before)
+    dispose()
+  })
+})
+
+test.group('isRealtimeMessage', () => {
+  const c = counts(1, 1)
+
+  test('accepts every change action the server sends', ({ assert }) => {
+    for (const action of [
+      'read',
+      'unread',
+      'seen',
+      'archive',
+      'unarchive',
+      'complete',
+      'delete',
+      'update',
+      'retract',
+    ]) {
+      assert.isTrue(
+        isRealtimeMessage({ event: 'changed', change: { action, ids: [ID1] }, counts: c }),
+        action
+      )
+    }
+  })
+
+  test('refuses unknown actions and ids that are not strings', ({ assert }) => {
+    for (const change of [
+      { action: 'pin', ids: [ID1] },
+      { action: 'toString', ids: [ID1] },
+      { action: 'read', ids: [1] },
+      { action: 'read', ids: [ID1, null] },
+      { action: 'read', ids: 'x' },
+    ]) {
+      assert.isFalse(
+        isRealtimeMessage({ event: 'changed', change, counts: c }),
+        String(change.action)
+      )
+    }
+  })
+
+  test('a message with an unknown action leaves the store alone', async ({ assert }) => {
+    // A newer server build may send actions this client does not know.
+    const { api, state } = inboxWith({ [`get ${BASE}`]: listOf([ID1], counts(1, 1)) })
+    api.hydrate(prop({ channel: 'notifications/users/1' }))
+    await api.load()
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    const before = state()
+    adapter.emit('notifications/users/1', {
+      event: 'changed',
+      change: { action: 'pin', ids: [ID1] },
+      counts: counts(0, 0),
+    })
     await tick()
     assert.strictEqual(state(), before)
     dispose()

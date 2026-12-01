@@ -1,4 +1,4 @@
-import type { RealtimeMessage } from '../../wire.js'
+import type { InboxChange, RealtimeMessage } from '../../wire.js'
 import type { InboxApi } from './inbox_store.js'
 
 /**
@@ -41,9 +41,28 @@ function isCounts(value: unknown): boolean {
 }
 
 /**
+ * Every action the store knows how to apply. `satisfies` makes the build
+ * fail when the wire type gains an action this list misses.
+ */
+const CHANGE_ACTIONS = new Set<string>(
+  Object.keys({
+    read: true,
+    unread: true,
+    seen: true,
+    archive: true,
+    unarchive: true,
+    complete: true,
+    delete: true,
+    update: true,
+    retract: true,
+  } satisfies Record<InboxChange['action'], true>)
+)
+
+/**
  * Payloads come from the network or from other tabs, possibly running an
- * older build: anything that does not look like a message is dropped
- * rather than fed to the store.
+ * older or newer build: anything that does not look like a message this
+ * build can apply (an unknown action, ids that are not strings) is dropped
+ * rather than fed to the store, where it would throw.
  */
 export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   if (typeof value !== 'object' || value === null) return false
@@ -52,7 +71,12 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   if (m.event === 'arrived') return typeof m.id === 'string'
   if (m.event !== 'changed' || typeof m.change !== 'object' || m.change === null) return false
   const change = m.change as Record<string, unknown>
-  return typeof change.action === 'string' && Array.isArray(change.ids)
+  return (
+    typeof change.action === 'string' &&
+    CHANGE_ACTIONS.has(change.action) &&
+    Array.isArray(change.ids) &&
+    change.ids.every((id) => typeof id === 'string')
+  )
 }
 
 interface ChannelEntry {
