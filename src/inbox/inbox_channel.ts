@@ -55,7 +55,7 @@ export class InboxChannel implements Channel<
 }
 
 /**
- * Channel factory for the `channels` list of `config/notification.ts`. It is
+ * Channel factory for the `channels` list of `config/notifications.ts`. It is
  * resolved lazily so the manager comes from the container with the app's
  * inbox config.
  */

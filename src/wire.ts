@@ -2,9 +2,10 @@
  * The JSON contract between the server and the browser: every shape the
  * routes answer, the shared prop and the toasts carry, plus the two header
  * names both sides use. It is the single source of truth for both sides,
- * which is why this module imports nothing and augments nothing. A browser tsconfig can import it through
- * `adonis-inertia-notifications/wire` without pulling the AdonisJS module
- * augmentations (and their packages) into the client build.
+ * which is why this module imports nothing and augments nothing. A browser
+ * tsconfig can import it through `adonis-inertia-notifications/wire` without
+ * pulling the AdonisJS module augmentations (and their packages) into the
+ * client build.
  */
 
 /**

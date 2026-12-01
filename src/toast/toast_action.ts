@@ -4,9 +4,9 @@ import type { ActionData } from '../types.js'
 type Method = ActionData['method']
 
 /**
- * Botão ou link anexado a uma notificação ou toast. Serializa para o mesmo
- * formato `ActionData` que o frontend recebe, então o Toast (Task 10) reusa
- * `toJSON()` sem conversão.
+ * A button or link attached to an inbox item or a toast. It serializes to the
+ * same `ActionData` shape the frontend receives, so both reuse `toJSON()`
+ * without any conversion.
  */
 export class ToastAction {
   #data: ActionData
@@ -55,7 +55,7 @@ export class ToastAction {
     return this.#request('delete', href, data)
   }
 
-  /** Navegação completa do navegador em vez de visita Inertia. */
+  /** A full browser navigation instead of an Inertia visit. */
   external(): this {
     this.#data.external = true
     return this
@@ -66,7 +66,7 @@ export class ToastAction {
     return this
   }
 
-  /** Ação tratada no cliente: dispara um evento em vez de navegar. */
+  /** Handled on the client: dispatches an event instead of navigating. */
   event(name: string, payload?: Record<string, unknown>): this {
     this.#data.event = name
     this.#data.payload = payload ?? null

@@ -7,10 +7,10 @@ type Actor = { name: string; avatar?: string | null }
 type ActorSource = Actor | { toInboxActor(): Actor }
 
 /**
- * Descreve o conteúdo de uma notificação da inbox. É um builder puro: o canal
- * do Facteur lê os getters e grava a linha, então nada aqui toca banco ou
- * container. Categoria, grupo e tipo ficam fora do `InboxData` porque são
- * colunas da linha, não parte do payload.
+ * Describes the content of an inbox notification. It is a pure builder: the
+ * Facteur channel reads the getters and writes the row, so nothing here
+ * touches the database or the container. Category, group and type stay out
+ * of `InboxData` because they are columns of the row, not part of the payload.
  */
 export class InboxMessage {
   #data: InboxData
@@ -88,13 +88,13 @@ export class InboxMessage {
     return this
   }
 
-  /** Substitui a notificação existente com a mesma chave. */
+  /** Replaces the recipient's existing notification with the same key. */
   key(k: string): this {
     this.#unique = { key: k, mode: 'key' }
     return this
   }
 
-  /** Ignora o envio se já existir uma notificação com a mesma chave. */
+  /** Skips the send when a notification with the same key already exists. */
   once(k: string): this {
     this.#unique = { key: k, mode: 'once' }
     return this
@@ -121,9 +121,9 @@ export class InboxMessage {
   }
 
   /**
-   * Deriva tipo e categoria da classe da notificação do Facteur. O que já foi
-   * definido por `.type()` ou `.category()` não é sobrescrito, para que a
-   * chamada explícita sempre vença, em qualquer ordem.
+   * Derives type and category from the Facteur notification class. Whatever
+   * `.type()` or `.category()` already set is not overwritten, so the
+   * explicit call always wins, in any order.
    */
   from(notification: object): this {
     const ctor = notification.constructor as { name: string; options?: Record<string, any> }
@@ -163,8 +163,8 @@ export class InboxMessage {
   }
 
   toData(): InboxData {
-    // O destino é uma coluna JSON, então a cópia segue a semântica de JSON:
-    // respeita toJSON (ex.: DateTime vira ISO) e descarta funções.
+    // The destination is a JSON column, so the copy follows JSON semantics:
+    // it honours toJSON (a DateTime becomes ISO) and drops functions.
     return JSON.parse(JSON.stringify(this.#data))
   }
 }
