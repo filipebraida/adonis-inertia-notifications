@@ -1,0 +1,34 @@
+{
+  "title": "Invoice {number} paid",
+  "titleValues": { "number": 42 },
+  "body": "Paid by {name}",
+  "bodyValues": { "name": "Ana" },
+  "icon": "receipt",
+  "image": "/img/invoice.png",
+  "url": "/invoices/42",
+  "actions": [
+    {
+      "label": "View",
+      "url": "/invoices/42",
+      "method": "get",
+      "data": null,
+      "external": false,
+      "newTab": false,
+      "event": null,
+      "payload": null
+    },
+    {
+      "label": "Archive",
+      "url": "/invoices/42/archive",
+      "method": "post",
+      "data": { "a": 1 },
+      "external": true,
+      "newTab": true,
+      "event": null,
+      "payload": null
+    }
+  ],
+  "actor": { "name": "Ana", "avatar": null },
+  "toast": "success",
+  "meta": { "invoiceId": 42 }
+}

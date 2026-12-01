@@ -1,0 +1,112 @@
+import { test } from '@japa/runner'
+import { readFileSync } from 'node:fs'
+
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { ToastAction } from '../../src/toast/toast_action.js'
+
+const fixture = JSON.parse(
+  readFileSync(new URL('../fixtures/inbox_data.json', import.meta.url), 'utf8')
+)
+
+test.group('InboxMessage', () => {
+  test('full message matches fixture', ({ assert }) => {
+    const data = InboxMessage.make('Invoice {number} paid', { number: 42 })
+      .body('Paid by {name}', { name: 'Ana' })
+      .icon('receipt')
+      .image('/img/invoice.png')
+      .url('/invoices/42')
+      .action(ToastAction.make('View').url('/invoices/42'))
+      .actions([
+        ToastAction.make('Archive')
+          .post('/invoices/42/archive', { a: 1 })
+          .external()
+          .openUrlInNewTab(),
+      ])
+      .actor({ name: 'Ana' })
+      .toast('success')
+      .with({ invoiceId: 42 })
+      .toData()
+    assert.deepEqual(data, fixture)
+  })
+
+  test('defaults', ({ assert }) => {
+    const m = InboxMessage.make('T')
+    assert.deepEqual(m.toData(), {
+      title: 'T',
+      titleValues: {},
+      body: null,
+      bodyValues: {},
+      icon: null,
+      image: null,
+      url: null,
+      actions: [],
+      actor: null,
+      toast: null,
+      meta: {},
+    })
+    assert.isNull(m.getType())
+    assert.isNull(m.getCategory())
+    assert.isNull(m.getGroup())
+    assert.isNull(m.getUniqueKey())
+    assert.isFalse(m.isQuiet())
+    assert.isNull(m.getTransaction())
+  })
+
+  test('from() uses class name and category', ({ assert }) => {
+    class InvoicePaid {
+      static options = { name: 'x', category: 'billing' }
+    }
+    const m = InboxMessage.make('T').from(new InvoicePaid())
+    assert.equal(m.getType(), 'InvoicePaid')
+    assert.equal(m.getCategory(), 'billing')
+  })
+
+  test('from() prefers options.identifier', ({ assert }) => {
+    class InvoicePaid {
+      static options = { identifier: 'invoice-paid' }
+    }
+    assert.equal(InboxMessage.make('T').from(new InvoicePaid()).getType(), 'invoice-paid')
+  })
+
+  test('from() without options uses class name', ({ assert }) => {
+    class Plain {}
+    const m = InboxMessage.make('T').from(new Plain())
+    assert.equal(m.getType(), 'Plain')
+    assert.isNull(m.getCategory())
+  })
+
+  test('from() does not override type() or category()', ({ assert }) => {
+    class InvoicePaid {
+      static options = { category: 'billing' }
+    }
+    const m = InboxMessage.make('T').type('a').category('c').from(new InvoicePaid())
+    assert.equal(m.getType(), 'a')
+    assert.equal(m.getCategory(), 'c')
+  })
+
+  test('last of key/once wins', ({ assert }) => {
+    assert.deepEqual(InboxMessage.make('T').once('a').key('b').getUniqueKey(), {
+      key: 'b',
+      mode: 'key',
+    })
+    assert.deepEqual(InboxMessage.make('T').key('a').once('b').getUniqueKey(), {
+      key: 'b',
+      mode: 'once',
+    })
+  })
+
+  test('actor from toInboxActor()', ({ assert }) => {
+    const data = InboxMessage.make('T')
+      .actor({ toInboxActor: () => ({ name: 'Bia', avatar: '/a.png' }) })
+      .toData()
+    assert.deepEqual(data.actor, { name: 'Bia', avatar: '/a.png' })
+  })
+
+  test('group, quiet, transaction', ({ assert }) => {
+    const trx = {} as any
+    const m = InboxMessage.make('T').group('g').quiet().useTransaction(trx)
+    assert.equal(m.getGroup(), 'g')
+    assert.isTrue(m.isQuiet())
+    assert.strictEqual(m.getTransaction(), trx)
+  })
+})

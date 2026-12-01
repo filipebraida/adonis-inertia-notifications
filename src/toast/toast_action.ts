@@ -1,0 +1,78 @@
+import type { ActionData } from '../types.js'
+
+type Method = ActionData['method']
+
+/**
+ * Botão ou link anexado a uma notificação ou toast. Serializa para o mesmo
+ * formato `ActionData` que o frontend recebe, então o Toast (Task 10) reusa
+ * `toJSON()` sem conversão.
+ */
+export class ToastAction {
+  #data: ActionData
+
+  private constructor(label: string) {
+    this.#data = {
+      label,
+      url: null,
+      method: 'get',
+      data: null,
+      external: false,
+      newTab: false,
+      event: null,
+      payload: null,
+    }
+  }
+
+  static make(label: string): ToastAction {
+    return new ToastAction(label)
+  }
+
+  #request(method: Method, href: string, data?: Record<string, unknown>): this {
+    this.#data.method = method
+    this.#data.url = href
+    this.#data.data = data ?? null
+    return this
+  }
+
+  url(href: string): this {
+    return this.#request('get', href)
+  }
+
+  post(href: string, data?: Record<string, unknown>): this {
+    return this.#request('post', href, data)
+  }
+
+  put(href: string, data?: Record<string, unknown>): this {
+    return this.#request('put', href, data)
+  }
+
+  patch(href: string, data?: Record<string, unknown>): this {
+    return this.#request('patch', href, data)
+  }
+
+  delete(href: string, data?: Record<string, unknown>): this {
+    return this.#request('delete', href, data)
+  }
+
+  /** Navegação completa do navegador em vez de visita Inertia. */
+  external(): this {
+    this.#data.external = true
+    return this
+  }
+
+  openUrlInNewTab(): this {
+    this.#data.newTab = true
+    return this
+  }
+
+  /** Ação tratada no cliente: dispara um evento em vez de navegar. */
+  event(name: string, payload?: Record<string, unknown>): this {
+    this.#data.event = name
+    this.#data.payload = payload ?? null
+    return this
+  }
+
+  toJSON(): ActionData {
+    return { ...this.#data }
+  }
+}
