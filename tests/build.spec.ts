@@ -94,6 +94,28 @@ test.group('build output', (group) => {
   })
 
   /**
+   * The testing entry runs in Node test processes: no DOM client code, no
+   * test framework at runtime.
+   */
+  test('the testing entry is exported and reaches no client code or test frameworks', async ({
+    assert,
+  }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.isTrue(Object.hasOwn(pkg.exports, './testing'))
+    const entry = join(OUT_DIR, 'src/testing/main.js')
+    const built = await import(pathToFileURL(entry).href)
+    for (const name of ['readToasts', 'assertToast', 'assertNoToasts']) {
+      assert.isFunction(built[name], name)
+    }
+    const { files, packages } = await reachable(entry)
+    for (const [file] of files) assert.notMatch(file, /src\/(client|inbox|http)\//, file)
+    assert.deepEqual(
+      [...packages].filter((name) => /^@japa\/|^react|^@adonisjs\//.test(name)),
+      []
+    )
+  })
+
+  /**
    * The CSS ships from the package root, outside build/, so `files` and
    * `exports` must name it, and the UI foundation must not leak into the
    * client core entry as server code.

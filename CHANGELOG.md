@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Testing
+
+- `adonis-inertia-notifications/testing`: `readToasts`, `assertToast` and
+  `assertNoToasts` read the toasts of a response (the `X-Notifications-Toasts`
+  header or an Inertia page's flash), for `@japa/api-client` responses and
+  plain `{ headers, body }` objects.
+
+### Fixed
+
+- A toast link with an action in progress ignores every click (modified and
+  middle clicks included), and the Toaster prunes its ref callbacks in a
+  layout effect instead of during render.
+
 ### Client (React)
 
 - `<Toaster>` from `adonis-inertia-notifications/react`, adapted from

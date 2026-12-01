@@ -1193,6 +1193,38 @@ Notes:
 `<NotificationCenter>`, `<NotificationList>` and the Vue client are
 **coming in the next release**.
 
+## Testing
+
+`adonis-inertia-notifications/testing` reads the toasts a response delivered,
+in a Japa test. It works with a `@japa/api-client` response or a plain
+`{ headers, body }` object, and takes `assert` from the test context (any
+object with `fail(message)` does). It has no dependency on either package.
+
+```ts
+import { assertNoToasts, assertToast, readToasts } from 'adonis-inertia-notifications/testing'
+
+// A JSON response: the toasts ride the X-Notifications-Toasts header.
+test('saving shows a toast', async ({ client, assert }) => {
+  const response = await client.post('/settings').json({ theme: 'dark' })
+  assertToast(assert, response, { type: 'success', title: 'Saved' })
+  // A subset of the fields; `actions` and other objects are matched by the
+  // keys you list. A predicate works too:
+  assertToast(assert, response, (toast) => toast.actions.length === 1)
+})
+
+// An Inertia page: ask for the page object, the toasts are in its flash.
+test('a failed save shows an error', async ({ client, assert }) => {
+  const response = await client.get('/settings').header('X-Inertia', 'true')
+  assertToast(assert, response, { type: 'error' })
+  assert.lengthOf(readToasts(response), 1)
+  assertNoToasts(assert, await client.get('/about').header('X-Inertia', 'true'))
+})
+```
+
+A toast queued before a redirect is flashed to the session, so it shows on
+the response of the next page you request with the same cookies. If the app
+changed `flashKey`, pass `{ flashKey }` as the last argument.
+
 ## Credits
 
 Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)

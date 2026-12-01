@@ -42,6 +42,10 @@
       "types": "./build/src/toast/toast_middleware.d.ts",
       "default": "./build/src/toast/toast_middleware.js"
     },
+    "./testing": {
+      "types": "./build/src/testing/main.d.ts",
+      "default": "./build/src/testing/main.js"
+    },
     "./client": {
       "types": "./build/src/client/core/index.d.ts",
       "default": "./build/src/client/core/index.js"
@@ -141,6 +145,7 @@
       "./stubs/main.ts",
       "./src/types.ts",
       "./src/wire.ts",
+      "./src/testing/main.ts",
       "./providers/notifications_provider.ts",
       "./services/main.ts",
       "./src/toast/toast_middleware.ts",
