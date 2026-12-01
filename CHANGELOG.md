@@ -16,6 +16,12 @@
   `transmitAdapter` also takes a promise or a factory for a lazily loaded
   Transmit client; a factory runs on the first subscription only, so a page
   without a channel (logged out) opens no connection.
+- Counts carry `at`, the server time they were read at, and the client only
+  moves forward: a page rendered before a change was stored, a prefetched
+  page, a late realtime message or an out-of-order answer no longer bring
+  an older number back. Nothing has to be awaited before navigating.
+- Fixed: an action that failed could put back an item deleted elsewhere in
+  the meantime.
 - Only a page that came from the server carries fresh counts. Client-side
   visits (`router.replace`, `router.push`, `replaceProp`), history entries
   (back/forward) and prefetched pages reuse props rendered earlier, so they

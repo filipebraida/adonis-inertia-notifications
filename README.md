@@ -741,22 +741,24 @@ export function SonnerBridge() {
 
 Render `<SonnerBridge />` next to sonner's `<Toaster />`.
 
-### Which pages update the counts
+### Which counts win
 
-Only a page that came from the server carries fresh counts. A client-side
-visit (`router.push`, `router.replace`, `replaceProp`), a back/forward and a
-prefetched page all reuse props rendered earlier, so the store keeps what it
-knows; after a back/forward or a prefetched page it asks the server for the
-counts. A first page and a change of inbox (another user or tenant) are
-always taken.
-
-One race is left to the app: a server visit started while a change is still
-in flight can render the old counts. Await the action before navigating:
+Counts reach the browser from several places: the page prop, the answer of an
+action, a realtime message, another tab. Each carries `at`, the server time
+they were read at, and the store only moves forward: counts older than the
+ones on screen are dropped. A page rendered just before a change was stored,
+a prefetched page or a late message can no longer bring an old number back,
+so there is nothing to await before navigating:
 
 ```ts
-await read(item.id)
+void read(item.id)
 router.visit(item.url)
 ```
+
+Client-side visits (`router.push`, `router.replace`, `replaceProp`) and
+back/forward reuse props rendered earlier; after a back/forward or a
+prefetched page the store also asks the server for the counts. With more than
+one server, keep their clocks in sync (NTP): the stamp is each server's own.
 
 ### SSR
 

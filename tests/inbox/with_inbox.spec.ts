@@ -34,8 +34,7 @@ test.group('withInbox', (group) => {
     const user = new User()
     user.id = 1
 
-    assert.deepEqual(await user.inboxCounts(), await manager.counts(me))
-    assert.deepEqual(await user.inboxCounts(), { unread: 2, unseen: 2 })
+    assert.containsSubset(await user.inboxCounts(), { unread: 2, unseen: 2 })
     assert.lengthOf(await user.inbox(), 3)
     assert.lengthOf(await user.inbox().whereNull('read_at'), 2)
   })

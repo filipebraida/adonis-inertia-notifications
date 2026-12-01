@@ -32,7 +32,7 @@ test.group('Inbox reducers', () => {
   test('archived items do not count', ({ assert }) => {
     const state = {
       items: [item('a', { archivedAt: 'x' })],
-      counts: { unread: 1, unseen: 1 },
+      counts: { unread: 1, unseen: 1, at: 0 },
       filter: 'archived' as const,
     }
     const out = applyChange(state, 'read', () => true, NOW)
@@ -40,15 +40,27 @@ test.group('Inbox reducers', () => {
   })
 
   test('no match keeps the same arrays', ({ assert }) => {
-    const state = { items: [item('a')], counts: { unread: 1, unseen: 1 }, filter: 'all' as const }
+    const state = {
+      items: [item('a')],
+      counts: { unread: 1, unseen: 1, at: 0 },
+      filter: 'all' as const,
+    }
     const out = applyChange(state, 'read', () => false, NOW)
     assert.strictEqual(out.items, state.items)
     assert.strictEqual(out.counts, state.counts)
   })
 
   test('counts never go below zero', ({ assert }) => {
-    const state = { items: [item('a')], counts: { unread: 0, unseen: 0 }, filter: 'all' as const }
-    assert.deepEqual(applyChange(state, 'delete', () => true, NOW).counts, { unread: 0, unseen: 0 })
+    const state = {
+      items: [item('a')],
+      counts: { unread: 0, unseen: 0, at: 0 },
+      filter: 'all' as const,
+    }
+    assert.deepEqual(applyChange(state, 'delete', () => true, NOW).counts, {
+      unread: 0,
+      unseen: 0,
+      at: 0,
+    })
   })
 
   test('restoreItem puts an item back in id order', ({ assert }) => {

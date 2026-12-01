@@ -588,13 +588,17 @@ export class InboxManager {
   }
 
   async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
+    // Taken before the queries: the counts then describe the inbox at that
+    // moment or later, never earlier, which is what lets the client order
+    // them by this stamp.
+    const at = Date.now()
     const base = () =>
       client.from(this.config.table).where(ownerScope(target)).whereNull('archived_at')
 
     const [unread] = await base().whereNull('read_at').count('* as total')
     const [unseen] = await base().whereNull('seen_at').count('* as total')
     // Postgres returns counts as strings.
-    return { unread: Number(unread.total), unseen: Number(unseen.total) }
+    return { unread: Number(unread.total), unseen: Number(unseen.total), at }
   }
 
   /**

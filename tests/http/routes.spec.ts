@@ -128,7 +128,7 @@ test.group('HTTP routes', (group) => {
     assert.sameMembers(Object.keys(res.body.items[0]), Object.keys(expected.items[0]))
     assert.sameMembers(Object.keys(res.body.counts), Object.keys(expected.counts))
     assert.isString(res.body.nextCursor)
-    assert.deepEqual(res.body.counts, { unread: 2, unseen: 2 })
+    assert.containsSubset(res.body.counts, { unread: 2, unseen: 2 })
 
     const next = await api.get(`/?per_page=1&cursor=${res.body.nextCursor}`)
     assert.lengthOf(next.body.items, 1)
@@ -152,12 +152,12 @@ test.group('HTTP routes', (group) => {
     const [id] = await seed(me, 1)
 
     const counts = await api.get('/counts')
-    assert.deepEqual(counts.body, { counts: { unread: 1, unseen: 1 } })
+    assert.containsSubset(counts.body, { counts: { unread: 1, unseen: 1 } })
 
     const show = await api.get(`/${id}`)
     assert.equal(show.status, 200)
     assert.equal(show.body.item.id, id)
-    assert.deepEqual(show.body.counts, { unread: 1, unseen: 1 })
+    assert.containsSubset(show.body.counts, { unread: 1, unseen: 1 })
   })
 
   test('a guest gets 401', async ({ assert }) => {
@@ -209,7 +209,7 @@ test.group('HTTP routes', (group) => {
 
     const read = await api.post(`/${id}/read`)
     assert.equal(read.status, 200)
-    assert.deepEqual(read.body, {
+    assert.containsSubset(read.body, {
       change: { action: 'read', ids: [id] },
       counts: { unread: 0, unseen: 0 },
     })
@@ -238,7 +238,7 @@ test.group('HTTP routes', (group) => {
 
     const res = await api.post(`/${id}/complete`, { action: 1, message: 'Accepted' })
     assert.equal(res.status, 200)
-    assert.deepEqual(res.body, {
+    assert.containsSubset(res.body, {
       change: { action: 'complete', ids: [id] },
       counts: { unread: 0, unseen: 0 },
     })
@@ -275,7 +275,7 @@ test.group('HTTP routes', (group) => {
     assert.deepEqual(seen.body.change, { action: 'seen', ids })
 
     const read = await api.post('/read', { before: ids[1] })
-    assert.deepEqual(read.body, {
+    assert.containsSubset(read.body, {
       change: { action: 'read', ids: ids.slice(0, 2) },
       counts: { unread: 2, unseen: 1 },
     })

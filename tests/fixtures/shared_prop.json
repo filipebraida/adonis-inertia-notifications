@@ -4,7 +4,8 @@
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
   "counts": {
     "unread": 3,
-    "unseen": 3
+    "unseen": 3,
+    "at": "{timestamp}"
   },
   "latestIds": ["{uuid}", "{uuid}", "{uuid}"],
   "revision": "{iso}#3"

@@ -75,7 +75,7 @@ function initialState(): InboxState {
     url: '',
     channel: null,
     allowedActions: [],
-    counts: { unread: 0, unseen: 0 },
+    counts: { unread: 0, unseen: 0, at: 0 },
     revision: null,
     items: [],
     loaded: false,
@@ -93,7 +93,19 @@ const SERVER_STATE: InboxState = Object.freeze(initialState())
 const MAX_BUFFERED = 20
 
 function sameCounts(a: InboxCounts, b: InboxCounts) {
-  return a.unread === b.unread && a.unseen === b.unseen
+  return a.unread === b.unread && a.unseen === b.unseen && a.at === b.at
+}
+
+/**
+ * The counts to keep when new ones arrive: the ones the server read last.
+ * A page rendered before a change was stored, a prefetched page, a message
+ * delayed on the wire all carry an older stamp and lose to what is on
+ * screen. The same stamp is taken, so a re-read of the same instant wins.
+ */
+function latest(current: InboxCounts, next: InboxCounts): InboxCounts {
+  // Counts without a stamp (a hand-written payload) are taken as they come.
+  if (typeof next.at === 'number' && next.at < current.at) return current
+  return sameCounts(current, next) ? current : next
 }
 
 function sameList(a: string[], b: string[]) {
@@ -172,7 +184,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
   /** Holds a message for the replay; the bell shows its counts right away. */
   function hold(msg: RealtimeMessage) {
-    patch({ counts: msg.counts })
+    patch({ counts: latest(get().counts, msg.counts) })
     if (overflowed || buffered === null) return
     buffered.push(msg)
     if (buffered.length > MAX_BUFFERED) {
@@ -200,7 +212,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         patch({
           items: res.items,
           nextCursor: res.nextCursor,
-          counts: res.counts,
+          counts: latest(get().counts, res.counts),
           loaded: true,
           loading: false,
           filter,
@@ -267,7 +279,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         patch({
           items: [...current, ...fresh],
           nextCursor: res.nextCursor,
-          counts: res.counts,
+          counts: latest(get().counts, res.counts),
           loading: false,
         })
       }
@@ -323,17 +335,20 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         const ids = new Set(res.change.ids)
         const now = new Date().toISOString()
         const { items } = applyChange(s, action, (i) => ids.has(i.id), now, opts.result)
-        core.set({ ...s, items, counts: res.counts })
+        core.set({ ...s, items, counts: latest(s.counts, res.counts) })
       } else {
         // Last writer wins: with overlapping actions, each answer's counts
         // replace the previous ones, and the final answer is the freshest.
-        patch({ counts: res.counts })
+        patch({ counts: latest(get().counts, res.counts) })
       }
       emit(msg)
     } catch (error) {
       if (epoch !== startEpoch) return
       const current = get()
-      if (current.items === applied.items && current.counts === applied.counts) {
+      // An item deleted elsewhere meanwhile is gone for good, even when
+      // that left the list and the counts looking untouched.
+      const deleted = originals.some((item) => tombstones.has(item.id))
+      if (!deleted && current.items === applied.items && current.counts === applied.counts) {
         patch({ items: before.items, counts: before.counts, error: toError(error) })
         return
       }
@@ -349,7 +364,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       patch({ items, error: toError(error) })
       try {
         const fresh = await http.counts()
-        if (epoch === startEpoch) patch({ counts: fresh.counts })
+        if (epoch === startEpoch) patch({ counts: latest(get().counts, fresh.counts) })
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -386,8 +401,8 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       s.loaded && s.filter === 'archived'
         ? undefined
         : kind === 'read'
-          ? { unread: 0, unseen: 0 }
-          : { unread: s.counts.unread, unseen: 0 }
+          ? { ...s.counts, unread: 0, unseen: 0 }
+          : { ...s.counts, unseen: 0 }
     return optimistic(
       kind,
       (i) => i.archivedAt === null && (before === undefined || i.id <= before),
@@ -414,7 +429,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   }
 
   async function arrived(id: string, counts: InboxCounts) {
-    patch({ counts })
+    patch({ counts: latest(get().counts, counts) })
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway. New items are never archived.
     const s = get()
@@ -442,7 +457,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     }
     const s = get()
     const { items } = applyChange(s, change.action, (i) => ids.has(i.id), new Date().toISOString())
-    core.set({ ...s, items, counts })
+    core.set({ ...s, items, counts: latest(s.counts, counts) })
     // The local guess of a completed or edited item misses its new
     // content (result, title...): ask the server for it.
     if (change.action === 'update' || change.action === 'complete') {
@@ -465,7 +480,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     try {
       const res = await http.counts()
       // A logout or a newer load since then already decided the counts.
-      if (mine === seq) patch({ counts: res.counts })
+      if (mine === seq) patch({ counts: latest(get().counts, res.counts) })
     } catch {
       // The next poll, reconnect or server answer tries again.
     }
@@ -521,7 +536,10 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       if (!sameList(prop.allowedActions, s.allowedActions)) {
         next.allowedActions = prop.allowedActions
       }
-      if (!sameCounts(prop.counts, s.counts)) next.counts = prop.counts
+      // Another inbox starts from its own counts; the same one only moves
+      // forward in time.
+      const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
+      if (!sameCounts(counts, s.counts)) next.counts = counts
       if (switched) {
         Object.assign(next, {
           items: [],

@@ -82,8 +82,10 @@ test.group('shareInbox', (group) => {
     assert.sameMembers(Object.keys(value), Object.keys(expected))
     for (const id of value.latestIds) assert.match(id, UUID)
     assert.match(value.revision, REVISION)
+    assert.isNumber(value.counts.at)
     assert.deepEqual(value, {
       ...expected,
+      counts: { ...expected.counts, at: value.counts.at },
       latestIds: [...ids].reverse(),
       revision: value.revision,
     })
@@ -127,7 +129,7 @@ test.group('shareInbox', (group) => {
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.deepEqual(value.latestIds, [])
     assert.isNull(value.revision)
-    assert.deepEqual(value.counts, { unread: 0, unseen: 0 })
+    assert.containsSubset(value.counts, { unread: 0, unseen: 0 })
   })
 
   test('runs its queries one after another', async ({ assert }) => {
@@ -202,10 +204,10 @@ test.group('shareInbox', (group) => {
 
     manager.resolveNotifiableUsing(() => ({ type: 'admins', id: '5' }))
     const admin = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
-    assert.deepEqual(admin.counts, { unread: 1, unseen: 1 })
+    assert.containsSubset(admin.counts, { unread: 1, unseen: 1 })
     // The resolver may read another guard, so auth.user is not required.
     const noUser = await resolve(shareInbox(makeCtx()).inbox)
-    assert.deepEqual(noUser.counts, { unread: 1, unseen: 1 })
+    assert.containsSubset(noUser.counts, { unread: 1, unseen: 1 })
 
     manager.resolveNotifiableUsing(() => null)
     assert.isNull(await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox))
@@ -335,7 +337,7 @@ test.group('shareInbox', (group) => {
     // Typed as what an InertiaMiddleware `share()` returns.
     const shared: PageProps = { ...shareInbox(ctx) }
     const page: any = await (ctx as any).inertia.render('home', shared)
-    assert.deepEqual(page.props.inbox.counts, { unread: 2, unseen: 2 })
+    assert.containsSubset(page.props.inbox.counts, { unread: 2, unseen: 2 })
     assert.lengthOf(page.props.inbox.latestIds, 2)
   })
 })

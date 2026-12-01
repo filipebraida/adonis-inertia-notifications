@@ -44,7 +44,7 @@ export function transitionItem(
 }
 
 /** What one item adds to the counts: only items outside the archive count. */
-function weight(item: InboxItem | null): InboxCounts {
+function weight(item: InboxItem | null): Pick<InboxCounts, 'unread' | 'unseen'> {
   if (item === null || item.archivedAt !== null) return { unread: 0, unseen: 0 }
   return { unread: item.readAt === null ? 1 : 0, unseen: item.seenAt === null ? 1 : 0 }
 }
@@ -102,6 +102,8 @@ export function applyChange(
     unread === 0 && unseen === 0
       ? state.counts
       : {
+          // A local guess, not a newer reading: it keeps the stamp.
+          ...state.counts,
           unread: Math.max(0, state.counts.unread + unread),
           unseen: Math.max(0, state.counts.unseen + unseen),
         }

@@ -15,7 +15,11 @@ export const ID1 = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
 export const ID2 = '0192f1c0-7a3b-7c1e-9d4f-000000000002'
 
 export const ok = (data: unknown): HttpResponseLike => ({ status: 200, headers: {}, data })
-export const counts = (unread: number, unseen: number): InboxCounts => ({ unread, unseen })
+export const counts = (unread: number, unseen: number, at = 0): InboxCounts => ({
+  unread,
+  unseen,
+  at,
+})
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
 export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
@@ -24,6 +28,8 @@ export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
 
 export const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
   ...propFixture,
+  // The fixture stamps its counts with a placeholder; tests order them by hand.
+  counts: { ...propFixture.counts, at: 0 },
   url: BASE,
   ...over,
 })

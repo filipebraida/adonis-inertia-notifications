@@ -88,6 +88,13 @@ export interface InboxItem {
 export type InboxCounts = {
   unread: number
   unseen: number
+  /**
+   * The server clock (ms) when these counts were read. Counts reach the
+   * browser from several places (the page prop, an action's answer, a
+   * realtime message, another tab) in no guaranteed order: the client keeps
+   * the ones read last and drops anything older.
+   */
+  at: number
 }
 
 /**

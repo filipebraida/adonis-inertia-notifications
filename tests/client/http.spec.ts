@@ -34,7 +34,7 @@ test.group('InboxHttp', () => {
 
   test('list returns the parsed body', async ({ assert }) => {
     const { bindings, http } = setup()
-    const body = { items: [], nextCursor: null, counts: { unread: 1, unseen: 2 } }
+    const body = { items: [], nextCursor: null, counts: { unread: 1, unseen: 2, at: 0 } }
     bindings.respond(() => ({ status: 200, headers: {}, data: body }))
     assert.deepEqual(await http.list({}), body)
   })

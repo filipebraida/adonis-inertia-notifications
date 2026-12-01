@@ -160,7 +160,12 @@ test.group('InboxManager | queries', (group) => {
     assert.isNull(await manager.find(me, foreign))
     assert.isNull(await manager.find(me, inOrg))
     assert.isNotNull(await manager.find(meInOrg, inOrg))
-    assert.deepEqual(await manager.counts(me), { unread: 2, unseen: 2 })
+    const before = Date.now()
+    const stamped = await manager.counts(me)
+    assert.containsSubset(stamped, { unread: 2, unseen: 2 })
+    // Stamped with the server clock, read before the queries ran.
+    assert.isAtLeast(stamped.at, before)
+    assert.isAtMost(stamped.at, Date.now())
     assert.deepEqual(await manager.mark(me, [foreign, inOrg], 'read'), [])
     assert.isNull((await manager.find(other, foreign))!.readAt)
     assert.isNull((await manager.find(meInOrg, inOrg))!.readAt)
@@ -233,7 +238,7 @@ test.group('InboxManager | operations', (group) => {
 
     await manager.mark(me, [a, b], 'read', 'tab-1')
     assert.lengthOf(changed, 1)
-    assert.deepEqual(changed[0], {
+    assert.containsSubset(changed[0], {
       target: me,
       change: { action: 'read', ids: [a, b] },
       counts: { unread: 0, unseen: 0 },
@@ -285,7 +290,7 @@ test.group('InboxManager | operations', (group) => {
     for (const id of ids.slice(3)) assert.isNull(await col(id, 'read_at'))
     assert.isNull(await col(foreign, 'read_at'))
     assert.deepEqual(changed[0].change, { action: 'read', ids: ids.slice(0, 3) })
-    assert.deepEqual(changed[0].counts, { unread: 2, unseen: 2 })
+    assert.containsSubset(changed[0].counts, { unread: 2, unseen: 2 })
 
     // Only what is still unread counts as changed.
     assert.deepEqual(await manager.markAll(me, 'read', {}), ids.slice(3))
@@ -303,7 +308,7 @@ test.group('InboxManager | operations', (group) => {
     assert.isNull(await col(ids[2], 'seen_at'))
 
     assert.lengthOf(await manager.markAll(me, 'archive', {}), 3)
-    assert.deepEqual(await manager.counts(me), { unread: 0, unseen: 0 })
+    assert.containsSubset(await manager.counts(me), { unread: 0, unseen: 0 })
   })
 
   test('complete by id and by key stores the result and marks read', async ({ assert }) => {

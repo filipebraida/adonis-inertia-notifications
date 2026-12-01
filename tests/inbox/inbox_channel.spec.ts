@@ -212,7 +212,7 @@ test.group('Inbox channel', (group) => {
     const all = await rows()
     assert.deepEqual(arrived[0].target, { type: 'users', id: '1', tenantId: null })
     assert.equal(arrived[0].payload.id, all[1].id)
-    assert.deepEqual(arrived[0].payload.counts, { unread: 2, unseen: 2 })
+    assert.containsSubset(arrived[0].payload.counts, { unread: 2, unseen: 2 })
   })
 
   test('counts ignores archived, read and seen rows and other scopes', async ({ assert }) => {
@@ -226,11 +226,11 @@ test.group('Inbox channel', (group) => {
     await db.from('inbox_notifications').where('id', ids[0]).update({ archived_at: '2026-12-01' })
     await db.from('inbox_notifications').where('id', ids[1]).update({ read_at: '2026-12-01' })
     await db.from('inbox_notifications').where('id', ids[2]).update({ seen_at: '2026-12-01' })
-    assert.deepEqual(await manager.counts({ type: 'users', id: '1', tenantId: null }), {
+    assert.containsSubset(await manager.counts({ type: 'users', id: '1', tenantId: null }), {
       unread: 2,
       unseen: 2,
     })
-    assert.deepEqual(await manager.counts({ type: 'users', id: '1', tenantId: 'org-9' }), {
+    assert.containsSubset(await manager.counts({ type: 'users', id: '1', tenantId: 'org-9' }), {
       unread: 1,
       unseen: 1,
     })
@@ -246,7 +246,7 @@ test.group('Inbox channel', (group) => {
       assert.lengthOf(arrived, 0)
     })
     assert.lengthOf(arrived, 3)
-    assert.deepEqual(arrived[2].payload.counts, { unread: 3, unseen: 3 })
+    assert.containsSubset(arrived[2].payload.counts, { unread: 3, unseen: 3 })
     assert.lengthOf(await rows(), 3)
   })
 

@@ -38,7 +38,11 @@ function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
 
 const ok = (data: unknown): HttpResponseLike => ({ status: 200, headers: {}, data })
 const fail = (status = 500): HttpResponseLike => ({ status, headers: {}, data: { error: 'x' } })
-const counts = (unread: number, unseen: number): InboxCounts => ({ unread, unseen })
+const counts = (unread: number, unseen: number, at = 0): InboxCounts => ({
+  unread,
+  unseen,
+  at,
+})
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
@@ -68,6 +72,8 @@ function setup(routes: Record<string, Route | HttpResponseLike> = {}) {
 
 const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
   ...propFixture,
+  // The fixture stamps its counts with a placeholder; tests order them by hand.
+  counts: { ...propFixture.counts, at: 0 },
   url: BASE,
   ...over,
 })
@@ -101,12 +107,12 @@ test.group('Inbox store | hydrate', () => {
 
   test('copies the shared prop', ({ assert }) => {
     const { api, state } = setup()
-    api.hydrate(propFixture)
+    api.hydrate({ ...propFixture, counts: { ...propFixture.counts, at: 5 } })
     assert.isTrue(state().ready)
     assert.equal(state().url, propFixture.url)
     assert.equal(state().channel, null)
     assert.deepEqual(state().allowedActions, propFixture.allowedActions)
-    assert.deepEqual(state().counts, propFixture.counts)
+    assert.deepEqual(state().counts, { ...propFixture.counts, at: 5 })
     assert.equal(state().revision, propFixture.revision)
   })
 
@@ -1066,5 +1072,66 @@ test.group('Inbox store | hydrate from pages that did not come from the server',
     api.hydrate(prop())
     api.hydrate(null, { source: 'client' })
     assert.isFalse(state().ready)
+  })
+})
+
+test.group('Inbox store | counts carry the server time they were read at', () => {
+  test('older counts never replace newer ones, whatever brings them', async ({ assert }) => {
+    const { api, state } = setup({
+      [`get ${BASE}/counts`]: ok({ counts: counts(8, 8, 50) }),
+      [`get ${BASE}`]: list([item(ID1)], counts(7, 7, 60)),
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(0, 0, 100)),
+    })
+    api.hydrate(prop({ counts: counts(1, 1, 90) }))
+    await api.load()
+    // The list was read at 60, the prop at 90.
+    assert.deepEqual(state().counts, counts(1, 1, 90))
+    await api.read(ID1)
+    assert.deepEqual(state().counts, counts(0, 0, 100))
+
+    // A page rendered before the read was stored (the visit × mutation race).
+    api.hydrate(prop({ counts: counts(1, 1, 95), revision: 'r2' }))
+    assert.deepEqual(state().counts, counts(0, 0, 100))
+    // A late realtime message and a late counts answer.
+    await api.receive({
+      event: 'changed',
+      change: { action: 'unread', ids: [] },
+      counts: counts(3, 3, 70),
+    })
+    await api.refresh({ list: false })
+    assert.deepEqual(state().counts, counts(0, 0, 100))
+  })
+
+  test('counts read at the same time or later are adopted', async ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop({ counts: counts(1, 1, 90) }))
+    await api.receive({ event: 'arrived', id: ID2, counts: counts(2, 2, 90) })
+    assert.deepEqual(state().counts, counts(2, 2, 90))
+    api.hydrate(prop({ counts: counts(5, 5, 120), revision: 'r2' }))
+    assert.deepEqual(state().counts, counts(5, 5, 120))
+  })
+
+  test('an optimistic guess keeps the time of the counts it started from', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state } = setup({
+      [`get ${BASE}`]: list([item(ID1)], counts(1, 1, 90)),
+      [`post ${BASE}/${ID1}/read`]: () => answer.promise,
+    })
+    api.hydrate(prop({ counts: counts(1, 1, 90) }))
+    await api.load()
+    const pending = api.read(ID1)
+    assert.deepEqual(state().counts, counts(0, 0, 90))
+    answer.resolve(change('read', [ID1], counts(0, 0, 100)))
+    await pending
+  })
+
+  test('another inbox starts from its own counts, even older ones', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop({ channel: 'notifications/users/1', counts: counts(1, 1, 500) }))
+    api.hydrate(prop({ channel: 'notifications/users/2', counts: counts(4, 4, 100) }))
+    assert.deepEqual(state().counts, counts(4, 4, 100))
+    api.hydrate(null)
+    api.hydrate(prop({ counts: counts(2, 2, 10) }))
+    assert.deepEqual(state().counts, counts(2, 2, 10))
   })
 })

@@ -56,7 +56,7 @@ async function realTransmit(): Promise<RealTransmit> {
   const { Transmit } = await import(pathToFileURL(require.resolve('@boringnode/transmit')).href)
   return new Transmit({ pingInterval: false, transport: null })
 }
-const counts = { unread: 2, unseen: 1 }
+const counts = { unread: 2, unseen: 1, at: 0 }
 
 test.group('TransmitBroadcaster', () => {
   test('publishes arrived on the notifiable channel', async ({ assert }) => {
@@ -304,7 +304,7 @@ test.group('provider wiring', (group) => {
       { type: 'users', id: '1', tenantId: null },
       InboxMessage.make('Hi').type('test')
     )
-    assert.deepEqual(transmit.broadcasts, [
+    assert.containsSubset(transmit.broadcasts, [
       {
         channel: 'notifications/users/1',
         payload: { event: 'arrived', id: row!.id, counts: { unread: 1, unseen: 1 } },

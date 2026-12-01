@@ -163,7 +163,8 @@ test.group('interpolate', () => {
 test.group('InboxCounts fixture', () => {
   test('matches the InboxCounts shape', ({ assert }) => {
     const counts: InboxCounts = fixture('inbox_counts.json')
-    assert.deepEqual(Object.keys(counts).sort(), ['unread', 'unseen'])
+    assert.deepEqual(Object.keys(counts).sort(), ['at', 'unread', 'unseen'])
+    assert.isNumber(counts.at)
     assert.isNumber(counts.unread)
     assert.isNumber(counts.unseen)
   })
