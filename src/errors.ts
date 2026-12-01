@@ -11,3 +11,9 @@ export const E_INBOX_INVALID_CONFIG = createError<[string]>(
   'E_INBOX_INVALID_CONFIG',
   500
 )
+
+export const E_INBOX_MISSING_TARGET = createError(
+  'Cannot send an inbox notification without targets. Return "{ inbox: { notifiableId } }" from "notificationTargets()" on the notifiable.',
+  'E_INBOX_MISSING_TARGET',
+  500
+)

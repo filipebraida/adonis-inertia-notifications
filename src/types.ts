@@ -86,3 +86,34 @@ export interface InboxCounts {
   unread: number
   unseen: number
 }
+
+/**
+ * A state change on one or more items, sent to the other tabs of the same
+ * notifiable so they can update without refetching.
+ */
+export interface InboxChange {
+  action:
+    | 'read'
+    | 'unread'
+    | 'seen'
+    | 'archive'
+    | 'unarchive'
+    | 'complete'
+    | 'delete'
+    | 'update'
+    | 'retract'
+  ids: string[]
+}
+
+/**
+ * Pushes inbox events to the browser. The manager only knows this interface,
+ * so the transport (Transmit, in the next plan) is plugged in from outside.
+ */
+export interface InboxBroadcaster {
+  arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void
+  changed(
+    target: NotifiableRef,
+    payload: { change: InboxChange; counts: InboxCounts },
+    exceptUid?: string
+  ): void
+}
