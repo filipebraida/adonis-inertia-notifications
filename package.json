@@ -38,6 +38,10 @@
     "./toast_middleware": {
       "types": "./build/src/toast/toast_middleware.d.ts",
       "default": "./build/src/toast/toast_middleware.js"
+    },
+    "./client": {
+      "types": "./build/src/client/core/index.d.ts",
+      "default": "./build/src/client/core/index.js"
     }
   },
   "scripts": {
@@ -85,7 +89,10 @@
     "@adonisjs/transmit": "^3.0.0",
     "@facteurjs/adonisjs": "^2.1.0",
     "@facteurjs/core": "^2.3.0",
-    "@vinejs/vine": "^4.0.0"
+    "@inertiajs/core": "^3.0.0",
+    "@inertiajs/react": "^3.0.0",
+    "@vinejs/vine": "^4.0.0",
+    "react": "^19.0.0"
   },
   "peerDependenciesMeta": {
     "@adonisjs/assembler": {
@@ -95,6 +102,15 @@
       "optional": true
     },
     "@adonisjs/transmit": {
+      "optional": true
+    },
+    "@inertiajs/core": {
+      "optional": true
+    },
+    "@inertiajs/react": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   },
@@ -112,7 +128,8 @@
       "./src/toast/toast_middleware.ts",
       "./commands/main.ts",
       "./commands/inbox_prune.ts",
-      "./commands/make_inbox_notification.ts"
+      "./commands/make_inbox_notification.ts",
+      "./src/client/core/index.ts"
     ],
     "outDir": "./build",
     "external": [
@@ -175,12 +192,19 @@
     "@adonisjs/tsconfig": "^2.0.0",
     "@facteurjs/adonisjs": "^2.1.0",
     "@facteurjs/core": "^2.3.0",
+    "@happy-dom/global-registrator": "^16.8.1",
+    "@inertiajs/core": "^3.11.0",
+    "@inertiajs/react": "^3.11.0",
     "@japa/assert": "^4.2.0",
     "@japa/runner": "^5.4.0",
     "@poppinss/ts-exec": "^1.5.2",
     "@release-it/conventional-changelog": "^10.0.6",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/luxon": "^3.7.6",
     "@types/node": "~26.2.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@types/supertest": "^7.2.1",
     "@vinejs/vine": "^4.0.0",
     "better-sqlite3": "^13.2.0",
@@ -190,6 +214,8 @@
     "eslint": "^10.16.0",
     "luxon": "^3.7.2",
     "prettier": "^3.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "release-it": "^19.2.4",
     "supertest": "^7.3.2",
     "tempura": "0.4.1",

@@ -1,0 +1,239 @@
+import { test } from '@japa/runner'
+import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
+
+import { createInertiaBindings } from '../../src/client/core/inertia.ts'
+
+type Listener = (event: { detail: any }) => unknown
+
+/**
+ * A router shaped like Inertia 3's: `on(name, cb)` hands the callback a
+ * CustomEvent-like object whose `detail` carries the payload, and returns
+ * an unsubscribe function.
+ */
+function fakeRouter() {
+  const listeners = new Map<string, Set<Listener>>()
+  const visits: Array<[string, unknown]> = []
+  return {
+    visits,
+    on(name: string, cb: Listener) {
+      if (!listeners.has(name)) listeners.set(name, new Set())
+      listeners.get(name)!.add(cb)
+      return () => listeners.get(name)!.delete(cb)
+    },
+    visit(url: string, opts: unknown) {
+      visits.push([url, opts])
+    },
+    fire(name: string, detail: unknown) {
+      listeners.get(name)?.forEach((cb) => cb({ detail }))
+    },
+    count(name: string) {
+      return listeners.get(name)?.size ?? 0
+    },
+  }
+}
+
+class FakeResponseError extends Error {
+  constructor(
+    readonly response: { status: number; data: string; headers: Record<string, string> }
+  ) {
+    super(`Request failed with status ${response.status}`)
+  }
+}
+
+/**
+ * Mirrors Inertia 3's `http`: a client whose `request` runs the response
+ * handlers on success and the error handlers (then rethrows) on >= 400.
+ */
+function fakeHttp(
+  reply: (config: any) => { status: number; data: string; headers: Record<string, string> }
+) {
+  const onResponse = new Set<(res: any) => any>()
+  const onError = new Set<(err: any) => any>()
+  const configs: any[] = []
+  return {
+    configs,
+    onResponse(handler: (res: any) => any) {
+      onResponse.add(handler)
+      return () => onResponse.delete(handler)
+    },
+    onError(handler: (err: any) => any) {
+      onError.add(handler)
+      return () => onError.delete(handler)
+    },
+    getClient() {
+      return {
+        async request(config: any) {
+          configs.push(config)
+          let response = reply(config)
+          if (response.status >= 400) {
+            const error = new FakeResponseError(response)
+            for (const handler of onError) await handler(error)
+            throw error
+          }
+          for (const handler of onResponse) response = await handler(response)
+          return response
+        },
+      }
+    },
+  }
+}
+
+function setup(reply = (_config: any) => ({ status: 200, data: '{"ok":true}', headers: {} })) {
+  const router = fakeRouter()
+  const http = fakeHttp(reply)
+  const bindings = createInertiaBindings(
+    router as unknown as typeof InertiaRouter,
+    http as unknown as typeof InertiaHttp
+  )
+  return { router, http, bindings }
+}
+
+test.group('createInertiaBindings', () => {
+  test('onPage fires on navigate and on success', ({ assert }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    bindings.onPage((props) => seen.push(props))
+
+    router.fire('navigate', { page: { props: { a: 1 } }, type: 'initial' })
+    router.fire('success', { page: { props: { a: 2 } } })
+    assert.deepEqual(seen, [{ a: 1 }, { a: 2 }])
+  })
+
+  test('onPage fires once when navigate and success carry the same page', ({ assert }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    bindings.onPage((props) => seen.push(props))
+
+    const page = { props: { a: 1 } }
+    router.fire('navigate', { page, type: 'visit' })
+    router.fire('success', { page })
+    assert.lengthOf(seen, 1)
+  })
+
+  test('onPage and onFlash unsubscribe from the router', ({ assert }) => {
+    const { router, bindings } = setup()
+    const offPage = bindings.onPage(() => {})
+    const offFlash = bindings.onFlash(() => {})
+    assert.equal(router.count('navigate') + router.count('success') + router.count('flash'), 3)
+    offPage()
+    offFlash()
+    assert.equal(router.count('navigate') + router.count('success') + router.count('flash'), 0)
+  })
+
+  test('onFlash passes the flash object', ({ assert }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    bindings.onFlash((flash) => seen.push(flash))
+    router.fire('flash', { flash: { toasts: [1] } })
+    assert.deepEqual(seen, [{ toasts: [1] }])
+  })
+
+  test('visit delegates to router.visit', ({ assert }) => {
+    const { router, bindings } = setup()
+    bindings.visit('/x', { method: 'POST', data: { a: 1 } })
+    bindings.visit('/y', {})
+    assert.deepEqual(router.visits, [
+      ['/x', { method: 'post', data: { a: 1 } }],
+      ['/y', { method: 'get', data: undefined }],
+    ])
+  })
+
+  test('request goes through the http client with Accept json and parses the body', async ({
+    assert,
+  }) => {
+    const { http, bindings } = setup(() => ({
+      status: 200,
+      data: '{"ok":true}',
+      headers: { 'X-Notifications-Toasts': 'abc' },
+    }))
+    const res = await bindings.request('post', '/n/1/read', { a: 1 }, { 'x-transmit-uid': 'u' })
+    assert.deepEqual(res, {
+      status: 200,
+      headers: { 'x-notifications-toasts': 'abc' },
+      data: { ok: true },
+    })
+    assert.deepEqual(http.configs[0], {
+      method: 'post',
+      url: '/n/1/read',
+      data: { a: 1 },
+      headers: { 'Accept': 'application/json', 'x-transmit-uid': 'u' },
+    })
+  })
+
+  test('request sends get data as params', async ({ assert }) => {
+    const { http, bindings } = setup()
+    await bindings.request('get', '/n', { filter: 'unread' })
+    assert.deepEqual(http.configs[0].params, { filter: 'unread' })
+    assert.isUndefined(http.configs[0].data)
+  })
+
+  test('request resolves error responses instead of throwing', async ({ assert }) => {
+    const { bindings } = setup(() => ({ status: 404, data: '{"message":"nope"}', headers: {} }))
+    const res = await bindings.request('get', '/n/1')
+    assert.deepEqual(res, { status: 404, headers: {}, data: { message: 'nope' } })
+  })
+
+  test('request parses an empty body as null', async ({ assert }) => {
+    const { bindings } = setup(() => ({ status: 204, data: '', headers: {} }))
+    const res = await bindings.request('post', '/n/read')
+    assert.isNull(res.data)
+  })
+
+  test('request rethrows network errors', async ({ assert }) => {
+    const router = fakeRouter()
+    const http = {
+      onResponse: () => () => {},
+      onError: () => () => {},
+      getClient: () => ({
+        request: async () => {
+          throw new Error('Network error')
+        },
+      }),
+    }
+    const bindings = createInertiaBindings(
+      router as unknown as typeof InertiaRouter,
+      http as unknown as typeof InertiaHttp
+    )
+    await assert.rejects(() => bindings.request('get', '/n'), 'Network error')
+  })
+
+  test('onHttpResponse sees successful and error responses, normalized', async ({ assert }) => {
+    let status = 200
+    const { bindings } = setup(() => ({ status, data: '{"x":1}', headers: { 'X-A': 'b' } }))
+    const seen: unknown[] = []
+    const off = bindings.onHttpResponse((res) => seen.push(res))
+
+    const res = await bindings.request('get', '/n')
+    status = 500
+    await bindings.request('get', '/n')
+    off()
+    status = 200
+    await bindings.request('get', '/n')
+
+    assert.deepEqual(res.data, { x: 1 })
+    assert.deepEqual(seen, [
+      { status: 200, headers: { 'x-a': 'b' }, data: { x: 1 } },
+      { status: 500, headers: { 'x-a': 'b' }, data: { x: 1 } },
+    ])
+  })
+
+  test('a throwing onHttpResponse listener is reported without breaking the response', async ({
+    assert,
+    cleanup,
+  }) => {
+    const { bindings } = setup()
+    const reported: unknown[] = []
+    const original = globalThis.reportError
+    globalThis.reportError = (error) => reported.push(error)
+    cleanup(() => {
+      globalThis.reportError = original
+    })
+
+    bindings.onHttpResponse(() => {
+      throw new Error('boom')
+    })
+    const res = await bindings.request('get', '/n')
+    assert.equal(res.status, 200)
+    assert.lengthOf(reported, 1)
+  })
+})

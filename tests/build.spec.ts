@@ -77,4 +77,19 @@ test.group('build output', (group) => {
       [...packages].join(', ')
     )
   })
+
+  /**
+   * The client entry ships to the browser: it must not pull server code,
+   * Node built-ins or AdonisJS packages, even through a shared chunk.
+   */
+  test('the client entry reaches no server code', async ({ assert }) => {
+    const { files, packages } = await reachable(join(OUT_DIR, 'src/client/core/index.js'))
+    for (const [file] of files) {
+      assert.notMatch(file, /src\/(inbox|http|realtime|toast)\//, file)
+    }
+    const forbidden = [...packages].filter(
+      (name) => name.startsWith('node:') || name.startsWith('@adonisjs/')
+    )
+    assert.deepEqual(forbidden, [])
+  })
 })

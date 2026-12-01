@@ -1,0 +1,208 @@
+import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
+
+/**
+ * A response as the rest of the client sees it: header names lowercased
+ * and the body already parsed, whatever HTTP client Inertia is using.
+ */
+export interface HttpResponseLike {
+  status: number
+  headers: Record<string, string>
+  data: unknown
+}
+
+/**
+ * The few things the client core needs from Inertia. Going through this
+ * interface keeps the core testable without a browser router and keeps
+ * every Inertia-specific detail in one file.
+ */
+export interface InertiaBindings {
+  onFlash(listener: (flash: Record<string, unknown>) => void): () => void
+  /**
+   * Fires with the page props after every navigation (including the
+   * initial one, when subscribed before Inertia fires it) and after every
+   * successful visit, partial reloads included.
+   */
+  onPage(listener: (props: Record<string, unknown>) => void): () => void
+  /** Every response that goes through Inertia's http client, errors included. */
+  onHttpResponse(listener: (res: HttpResponseLike) => void): () => void
+  visit(url: string, opts: { method?: string; data?: Record<string, unknown> | null }): void
+  request(
+    method: 'get' | 'post',
+    url: string,
+    data?: Record<string, unknown>,
+    headers?: Record<string, string>
+  ): Promise<HttpResponseLike>
+}
+
+type VisitMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+interface RawResponse {
+  status: number
+  headers: Record<string, string>
+  data: unknown
+}
+
+interface PageLike {
+  props: Record<string, unknown>
+}
+
+/**
+ * The slices of Inertia 3's `router` and `http` we use, as declared in
+ * `@inertiajs/core/types/{router,http,types}.d.ts`. Inertia's own `.d.ts`
+ * files use extensionless relative imports, which this package's NodeNext
+ * resolution cannot follow (they degrade to `any`), so we narrow to these
+ * shapes to keep the adapter type-checked. Apps resolving with `bundler`
+ * still see the real types on the public signature.
+ */
+interface RouterLike {
+  on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
+  on(type: 'navigate' | 'success', cb: (event: { detail: { page: PageLike } }) => void): () => void
+  visit(url: string, options: { method: VisitMethod; data?: Record<string, unknown> }): void
+}
+
+interface HttpLike {
+  getClient(): {
+    request(config: {
+      method: 'get' | 'post'
+      url: string
+      data?: unknown
+      params?: Record<string, unknown>
+      headers?: Record<string, unknown>
+    }): Promise<RawResponse>
+  }
+  onResponse(handler: (response: RawResponse) => RawResponse | Promise<RawResponse>): () => void
+  onError(handler: (error: unknown) => void | Promise<void>): () => void
+}
+
+/**
+ * Inertia's XHR client already lowercases header names, but a custom
+ * client (the axios adapter, an app's own) may not, so we do it again.
+ */
+function normalize(res: RawResponse): HttpResponseLike {
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(res.headers ?? {})) {
+    headers[name.toLowerCase()] = value
+  }
+  return { status: res.status, headers, data: parseBody(res.data) }
+}
+
+/** Inertia 3 hands the body over as text; non-JSON text is kept as is. */
+function parseBody(data: unknown): unknown {
+  if (typeof data !== 'string') return data ?? null
+  if (data.trim() === '') return null
+  try {
+    return JSON.parse(data)
+  } catch {
+    return data
+  }
+}
+
+/**
+ * Inertia's client rejects with `HttpResponseError` on >= 400. We check its
+ * shape rather than `instanceof`, so a second copy of @inertiajs/core in the
+ * app's bundle does not break the check.
+ */
+function responseOf(error: unknown): RawResponse | null {
+  if (typeof error !== 'object' || error === null || !('response' in error)) return null
+  const response = (error as { response: unknown }).response
+  if (typeof response !== 'object' || response === null || !('status' in response)) return null
+  return response as RawResponse
+}
+
+/**
+ * A listener bug must not break Inertia's own request pipeline, so its
+ * error is reported (as an uncaught error would be) instead of thrown.
+ */
+function safely(fn: () => void) {
+  try {
+    fn()
+  } catch (error) {
+    if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
+    else console.error(error)
+  }
+}
+
+/**
+ * Adapts Inertia 3's `router` and `http` to `InertiaBindings`. Nothing is
+ * touched until a method is called, so this is safe to call during SSR.
+ *
+ * Inertia 3 has no public getter for the current page: the initial page
+ * arrives through the `navigate` event (`type: 'initial'`), fired after
+ * `createInertiaApp` mounts. Subscribers registered after that must read
+ * the initial props from the app (`usePage`) themselves.
+ */
+export function createInertiaBindings(
+  inertiaRouter: typeof InertiaRouter,
+  inertiaHttp: typeof InertiaHttp
+): InertiaBindings {
+  const router = inertiaRouter as unknown as RouterLike
+  const http = inertiaHttp as unknown as HttpLike
+  return {
+    onFlash(listener) {
+      return router.on('flash', (event) => {
+        listener((event.detail.flash ?? {}) as Record<string, unknown>)
+      })
+    },
+
+    onPage(listener) {
+      // A regular visit fires `navigate` and then `success` with the same
+      // page object; reporting it once spares listeners a duplicate.
+      let last: PageLike | null = null
+      const emit = (page: PageLike) => {
+        if (page === last) return
+        last = page
+        listener(page.props)
+      }
+      const offNavigate = router.on('navigate', (event) => emit(event.detail.page))
+      const offSuccess = router.on('success', (event) => emit(event.detail.page))
+      return () => {
+        offNavigate()
+        offSuccess()
+      }
+    },
+
+    onHttpResponse(listener) {
+      const offResponse = http.onResponse((response) => {
+        safely(() => listener(normalize(response)))
+        return response
+      })
+      // Error statuses skip the response handlers in Inertia 3 and go to
+      // the error handlers instead; they can carry toasts too.
+      const offError = http.onError((error) => {
+        const response = responseOf(error)
+        if (response) safely(() => listener(normalize(response)))
+      })
+      return () => {
+        offResponse()
+        offError()
+      }
+    },
+
+    visit(url, opts) {
+      router.visit(url, {
+        method: (opts.method ?? 'get').toLowerCase() as VisitMethod,
+        data: opts.data ?? undefined,
+      })
+    },
+
+    async request(method, url, data, headers = {}) {
+      // Inertia's client sends the XSRF cookie back as a header, which is
+      // why we use it instead of fetch.
+      const config = {
+        method,
+        url,
+        headers: { Accept: 'application/json', ...headers },
+        ...(method === 'get' ? { params: data } : { data }),
+      }
+      try {
+        return normalize(await http.getClient().request(config))
+      } catch (error) {
+        // An error status is an answer, not a failure: the caller decides
+        // what to do with it. Network errors and cancellations propagate.
+        const response = responseOf(error)
+        if (response) return normalize(response)
+        throw error
+      }
+    },
+  }
+}
