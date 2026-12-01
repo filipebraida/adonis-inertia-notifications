@@ -8,6 +8,7 @@ import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes
 import { setActiveManager, setInboxUrlResolver } from '../src/registry.js'
 import { ToastQueue } from '../src/toast/toast_queue.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
+import type { TransmitLike } from '../src/realtime/transmit_broadcaster.js'
 
 const managers = new WeakMap<Router, InboxManager>()
 
@@ -41,6 +42,24 @@ export default class NotificationsProvider {
     // One queue per request: the getter is a singleton on each context,
     // created the first time a toast is queued or read.
     HttpContext.getter('toast', () => new ToastQueue(), true)
+
+    await this.#wireRealtime(manager)
+  }
+
+  /**
+   * Transmit is an optional peer: it is only used when the app registered
+   * its provider, and the broadcaster module is loaded only then, so an app
+   * without it never pulls in any realtime code.
+   */
+  async #wireRealtime(manager: InboxManager) {
+    if (manager.config.realtime === false) return
+    if (!this.app.container.hasBinding('transmit')) return
+
+    const transmit = (await this.app.container.make('transmit' as any)) as TransmitLike
+    const { TransmitBroadcaster, authorizeInboxChannels } =
+      await import('../src/realtime/transmit_broadcaster.js')
+    manager.setBroadcaster(new TransmitBroadcaster(transmit))
+    authorizeInboxChannels(transmit, manager)
   }
 
   register() {

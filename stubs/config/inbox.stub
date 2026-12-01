@@ -33,4 +33,8 @@ export default defineConfig({
 
   // Turn individual inbox actions off.
   // actions: { unread: true, archive: true, delete: true, complete: true },
+
+  // Push inbox changes to the browser through @adonisjs/transmit when it is
+  // installed. Set to false to stay offline even with Transmit registered.
+  // realtime: 'auto',
 })

@@ -159,3 +159,11 @@ export interface ChangeResponse {
 export interface CountsResponse {
   counts: InboxCounts
 }
+
+/**
+ * What the server publishes on a notifiable's realtime channel. `arrived`
+ * carries only the id: the client fetches the item when it needs it.
+ */
+export type RealtimeMessage =
+  | { event: 'arrived'; id: string; counts: InboxCounts }
+  | { event: 'changed'; change: InboxChange; counts: InboxCounts }

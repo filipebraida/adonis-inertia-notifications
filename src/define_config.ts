@@ -21,6 +21,7 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
       delete: config.actions?.delete ?? true,
       complete: config.actions?.complete ?? true,
     },
+    realtime: config.realtime ?? 'auto',
   }
 
   if (resolved.perPage > resolved.maxPerPage) {

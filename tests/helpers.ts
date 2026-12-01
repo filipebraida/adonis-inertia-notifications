@@ -15,7 +15,9 @@ export const BASE_URL = new URL('../', import.meta.url)
  * Boots a real app with SQLite in memory, session, i18n and inertia, then
  * runs every migration found in tests/migrations.
  */
-export async function setupApp(opts: { inbox?: InboxConfig; providers?: ProviderNode[] } = {}) {
+export async function setupApp(
+  opts: { inbox?: InboxConfig; providers?: ProviderNode['file'][] } = {}
+) {
   const ignitor = new IgnitorFactory()
     .withCoreConfig()
     .withCoreProviders()

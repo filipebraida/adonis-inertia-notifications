@@ -59,6 +59,7 @@ test.group('stubs', () => {
     assert.include(output, 'defineConfig({')
     assert.include(output, "// routePrefix: '/_notifications'")
     assert.include(output, '// pruneAfterDays: 90')
+    assert.include(output, "// realtime: 'auto'")
     // Regression: tempura 0.4.1 (the engine Adonis uses) failed to compile this
     // stub while a comment in it contained backticks.
     assert.include(output, 'inbox:prune')

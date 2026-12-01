@@ -21,6 +21,11 @@ export interface InboxConfig {
   maxPerPage?: number
   pruneAfterDays?: number
   actions?: { unread?: boolean; archive?: boolean; delete?: boolean; complete?: boolean }
+  /**
+   * `'auto'` plugs in the Transmit broadcaster when @adonisjs/transmit is
+   * installed and registered; `false` keeps the inbox offline even then.
+   */
+  realtime?: 'auto' | false
 }
 
 export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {

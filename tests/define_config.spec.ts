@@ -13,6 +13,7 @@ test.group('defineConfig', () => {
       maxPerPage: 100,
       pruneAfterDays: 90,
       actions: { unread: true, archive: true, delete: true, complete: true },
+      realtime: 'auto',
     })
   })
 
