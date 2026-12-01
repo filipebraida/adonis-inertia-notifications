@@ -4,7 +4,13 @@ import { createAnnouncer, prefersReducedMotion, type Announcer } from '@inertiau
 import type { ToastPosition } from '../../wire.js'
 import type { ToastApi, VisibleToast } from '../core/toast_store.js'
 import { own } from './icons.js'
-import { DEFAULT_TRANSLATIONS, trans, type TranslationKey } from './translations.js'
+import {
+  DEFAULT_TRANSLATIONS,
+  formatTranslation,
+  trans,
+  type TranslationKey,
+  type TranslationValue,
+} from './translations.js'
 
 /** The shortcut that focuses the newest toast, as in the reference. */
 export const DEFAULT_HOTKEY = 'F8'
@@ -111,6 +117,20 @@ export function regionLabel(label: string | undefined, hotkey: ToasterSettings['
     : name
 }
 
+/**
+ * The accessible name of a dismiss button: the given template (such as a
+ * Toaster's `dismissLabel` prop, with `{title}`), or the `toast_dismiss`
+ * translation, with the toast's title.
+ */
+export function dismissLabel(
+  template: TranslationValue | undefined,
+  toast: Pick<VisibleToast, 'title'>
+): string {
+  return template === undefined
+    ? trans('toast_dismiss', { title: toast.title })
+    : formatTranslation(template, { title: toast.title })
+}
+
 /** The word that screen readers announce before a toast's title, from `labels` or the `toast_type_` translation. */
 export function typeLabel(type: string, labels: ToasterSettings['typeLabels'] = {}): string {
   const label = own(labels, type)
@@ -155,6 +175,19 @@ export function toastsByPosition<T extends { position: ToastPosition | null }>(
 }
 
 let controllerCounter = 0
+
+/**
+ * `element.matches()` for selectors a browser may not know, such as `:modal`
+ * or `:popover-open` in older engines: an unknown one matches nothing
+ * instead of throwing inside an observer or event callback.
+ */
+function matchesSafely(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector)
+  } catch {
+    return false
+  }
+}
 
 /**
  * The DOM behaviour of a Toaster, for any framework: measuring and stacking
@@ -212,7 +245,9 @@ export function createToasterController(
       const previous = elements.get(toastId)
       if (el) elements.set(toastId, el)
       else elements.delete(toastId)
-      if (previous !== el) mounted?.observe(el)
+      if (previous === el) return
+      if (previous) mounted?.unobserve(previous)
+      mounted?.observe(el)
     },
     update() {
       mounted?.update()
@@ -223,6 +258,7 @@ export function createToasterController(
 interface Mounted {
   update(): void
   observe(el: HTMLElement | null): void
+  unobserve(el: HTMLElement): void
   dispose(): void
 }
 
@@ -341,6 +377,14 @@ function mountController(
     }
   }
 
+  const unobserve = (el: HTMLElement): void => {
+    const body = el.querySelector('[data-toast-body]')
+    if (body && resizeObserver && observed.has(body)) {
+      observed.delete(body)
+      resizeObserver.unobserve(body)
+    }
+  }
+
   const syncProgress = (): void => {
     const animate = !prefersReducedMotion()
     const seen = new Set<string>()
@@ -435,8 +479,8 @@ function mountController(
     layout()
   }
 
-  // A removed element may or may not fire focusout, and the new focus is only known afterwards.
-  const onFocusOut = (): void => {
+  // Checks focus once the browser has settled it, cancelled on dispose.
+  const recheckFocus = (): void => {
     const handle = setTimeout(() => {
       timeouts.delete(handle)
       checkFocus()
@@ -444,6 +488,9 @@ function mountController(
     })
     timeouts.add(handle)
   }
+
+  // A removed element may or may not fire focusout, and the new focus is only known afterwards.
+  const onFocusOut = (): void => recheckFocus()
 
   const onKeyDown = (event: KeyboardEvent): void => {
     modality = 'keyboard'
@@ -454,6 +501,10 @@ function mountController(
       item.dataset.dismissible !== 'false'
     ) {
       event.preventDefault()
+      // Handled here: a dialog around the host that closes on any Escape the
+      // document hears (without checking defaultPrevented, as
+      // adonis-inertia-modal does) must not close as well.
+      event.stopPropagation()
       api.dismiss(item.dataset.toastId, 'escape')
     }
   }
@@ -644,8 +695,8 @@ function mountController(
   const isOpenSurface = (surface: HTMLElement): boolean =>
     surface.isConnected &&
     (surface instanceof HTMLDialogElement
-      ? surface.open && surface.matches(':modal')
-      : layered && surface.matches(':popover-open'))
+      ? surface.open && matchesSafely(surface, ':modal')
+      : layered && matchesSafely(surface, ':popover-open'))
 
   const isDialogPopover = (target: EventTarget | null): target is HTMLElement =>
     target instanceof HTMLElement &&
@@ -668,12 +719,12 @@ function mountController(
   }
 
   /** Whether the toasts should be in the top layer but are not. */
-  const hidden = (): boolean => host.isConnected && layered && !host.matches(':popover-open')
+  const hidden = (): boolean => host.isConnected && layered && !matchesSafely(host, ':popover-open')
 
   // The element that entered the top layer last shows above the others, so the toasts enter it again.
   const raise = (): void => {
     if (!host.isConnected || !layered) return
-    if (host.matches(':popover-open')) host.hidePopover()
+    if (matchesSafely(host, ':popover-open')) host.hidePopover()
     try {
       host.showPopover()
     } catch {
@@ -697,6 +748,10 @@ function mountController(
         parent.append(host)
         raise()
       })
+      // Moving the host blurs a focused toast, and a dialog removed while
+      // open takes the host out without any focusout reaching it: check
+      // focus again so a held focus pause is released.
+      recheckFocus()
     } else if (hidden()) {
       raise()
     }
@@ -704,7 +759,7 @@ function mountController(
 
   const trackDialog = (dialog: HTMLDialogElement): void => {
     forget(dialog)
-    if (dialog.open && dialog.matches(':modal')) surfaces.push(dialog)
+    if (dialog.open && matchesSafely(dialog, ':modal')) surfaces.push(dialog)
   }
 
   // A dialog popover that closes would take the toasts with it, so they leave
@@ -791,7 +846,7 @@ function mountController(
       }
     } else {
       stopListeningAboveModals()
-      if (host.matches(':popover-open')) host.hidePopover()
+      if (matchesSafely(host, ':popover-open')) host.hidePopover()
       host.removeAttribute('popover')
       host.removeAttribute('aria-live')
       Object.keys(LAYER_STYLES).forEach((property) => host.style.removeProperty(property))
@@ -846,21 +901,24 @@ function mountController(
 
   for (const el of elements.values()) observe(el)
 
-  const announce = (toast: VisibleToast): void => {
+  /** Announces a toast; `false` when the live regions are not rendered yet, so it is tried again. */
+  const announce = (toast: VisibleToast): boolean => {
     if (!announcer) {
       const polite = region().querySelector<HTMLElement>('[data-toaster-live="polite"]')
       const assertive = region().querySelector<HTMLElement>('[data-toaster-live="assertive"]')
-      if (!polite || !assertive) return
+      if (!polite || !assertive) return false
       announcer = createAnnouncer({ polite, assertive })
     }
     announcer.announce(
       announcement(toast, settings().typeLabels),
       toast.politeness ?? (toast.type === 'error' ? 'assertive' : 'polite')
     )
+    return true
   }
 
   return {
     observe,
+    unobserve,
     update() {
       if (disposed) return
       setLayered(settings().aboveModals)
@@ -871,9 +929,8 @@ function mountController(
       for (const toast of toasts) {
         if (toast.state === 'closing') continue
 
-        if (announced.get(toast.id) !== toast.revision) {
+        if (announced.get(toast.id) !== toast.revision && announce(toast)) {
           announced.set(toast.id, toast.revision)
-          announce(toast)
         }
 
         const element = elementOf(toast.id)
@@ -907,7 +964,7 @@ function mountController(
       if (swipe && !swipe.item.isConnected) endSwipe(false)
 
       // The toast under the pointer may close without a pointerout event.
-      if (hovered && !hovered.matches(':hover')) {
+      if (hovered && !matchesSafely(hovered, ':hover')) {
         hovered = null
         api.resume(undefined, reasons.hover)
       }

@@ -9,6 +9,7 @@ import {
 import {
   announcement,
   createToasterController,
+  dismissLabel,
   hotkeyLabel,
   regionLabel,
   toastsByPosition,
@@ -18,7 +19,58 @@ import {
 } from '../../../src/client/ui/toaster.ts'
 import { fakeClock } from '../helpers.ts'
 
-const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+// Captured before any test swaps the globals: happy-dom's MutationObserver
+// delivers records on its own window timer, which these real waits let run.
+const realSetTimeout = globalThis.setTimeout
+const tick = (ms = 0) => new Promise((resolve) => realSetTimeout(resolve, ms))
+
+/**
+ * Replaces the global `setTimeout`, `clearTimeout` and `Date.now` that the
+ * controller's focus check and the vanilla announcer use, so tests advance
+ * time instead of waiting for it.
+ */
+function fakeTimers() {
+  const real = {
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    now: Date.now,
+  }
+  let time = real.now()
+  let next = 1
+  // Handles are objects of their own, so a timer set before the swap (such
+  // as Japa's test timeout) is still cleared by the real clearTimeout.
+  const timers = new Map<object, { at: number; order: number; fn: () => void }>()
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+    const id = {}
+    timers.set(id, { at: time + ms, order: next++, fn })
+    return id
+  }) as never
+  globalThis.clearTimeout = ((id: never) => {
+    if (!timers.delete(id)) real.clearTimeout(id)
+  }) as never
+  Date.now = () => time
+  return {
+    advance(ms = 0) {
+      const target = time + ms
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, timer]) => timer.at <= target)
+          .sort((a, b) => a[1].at - b[1].at || a[1].order - b[1].order)[0]
+        if (!due) break
+        timers.delete(due[0])
+        time = due[1].at
+        due[1].fn()
+      }
+      time = target
+    },
+    pending: () => timers.size,
+    restore() {
+      globalThis.setTimeout = real.setTimeout
+      globalThis.clearTimeout = real.clearTimeout
+      Date.now = real.now
+    },
+  }
+}
 
 const defaults: ToasterSettings = {
   position: 'bottom-right',
@@ -51,9 +103,11 @@ const elementProto = Element.prototype as unknown as Record<string, unknown> & {
 }
 
 function setup(settings: Partial<ToasterSettings> = {}) {
+  // Installed here, inside the test body, so Japa's own timeout timer stays real.
+  const timers = fakeTimers()
   const matches = elementProto.matches
   elementProto.matches = function (this: Element, selector: string) {
-    if (selector === ':hover') return !!hovering && this.contains(hovering)
+    if (selector === ':hover') return !!hovering?.isConnected && this.contains(hovering)
     return matches.call(this, selector)
   }
   const clock = fakeClock()
@@ -97,7 +151,7 @@ function setup(settings: Partial<ToasterSettings> = {}) {
         list = document.createElement('ol')
         list.setAttribute('data-toast-list', '')
         list.dataset.position = position
-        region.insertBefore(list, polite)
+        region.insertBefore(list, region.querySelector('[data-toaster-live]'))
       }
       toasts.forEach((toast, index) => {
         seen.add(toast.id)
@@ -153,7 +207,9 @@ function setup(settings: Partial<ToasterSettings> = {}) {
       current = { ...current, ...changes }
       render()
     },
+    timers,
     cleanup() {
+      timers.restore()
       elementProto.matches = matches
       hovering = null
       unsubscribe()
@@ -285,6 +341,15 @@ test.group('toaster: helpers', () => {
     assert.equal(typeLabel('success', { success: 'Done' }), 'Done')
   })
 
+  test('labels the dismiss button with the toast title', ({ assert }) => {
+    assert.equal(dismissLabel(undefined, { title: 'Saved' }), 'Dismiss: Saved')
+    assert.equal(dismissLabel('Close {title}', { title: 'Saved' }), 'Close Saved')
+    assert.equal(
+      dismissLabel(({ title }) => `× ${title}`, { title: 'Saved' }),
+      '× Saved'
+    )
+  })
+
   test('labels the region with the shortcut', ({ assert }) => {
     assert.equal(hotkeyLabel(['altKey', 'KeyT']), 'Alt+T')
     assert.equal(regionLabel(undefined, 'F8'), 'Notifications (F8)')
@@ -313,7 +378,9 @@ test.group('toaster: helpers', () => {
 
 test.group('toaster: mount and dispose', (group) => {
   let t: Setup
-  group.each.teardown(() => t?.cleanup())
+  group.each.teardown(() => {
+    t?.cleanup()
+  })
 
   test('touches no DOM until mount', ({ assert }) => {
     let reads = 0
@@ -330,7 +397,7 @@ test.group('toaster: mount and dispose', (group) => {
     api.destroy()
   })
 
-  test('the disposer removes every listener and observer it added', async ({ assert }) => {
+  test('the disposer removes every listener, observer and timer it added', ({ assert }) => {
     t = setup({ aboveModals: true })
     const top = emulateTopLayer()
     const spy = spyListeners([window, document, t.host, t.region])
@@ -351,13 +418,15 @@ test.group('toaster: mount and dispose', (group) => {
       t.item(id).focus()
       t.item(id).dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
       assert.isAbove(spy.live().length, 0)
+      // The focusout check and the announcer are waiting.
+      assert.isAbove(t.timers.pending(), 0)
       dispose()
       assert.deepEqual(spy.live(), [])
       assert.sameMembers(disconnects, ['mutation', 'resize'])
       assert.isFalse(t.host.hasAttribute('popover'))
-      // Nothing it paused stays paused, and a pending focusout check never runs.
+      // Nothing it paused stays paused, and no timer of its own is left.
       assert.isFalse(paused(t, id))
-      await tick(5)
+      assert.equal(t.timers.pending(), 0)
     } finally {
       MutationObserver.prototype.disconnect = mutation
       ResizeObserver.prototype.disconnect = resize
@@ -398,7 +467,7 @@ test.group('toaster: pausing', (group) => {
     assert.isFalse(paused(t, id))
   })
 
-  test('hover and focus pause for distinct reasons', async ({ assert }) => {
+  test('hover and focus pause for distinct reasons', ({ assert }) => {
     t = setup()
     dispose = t.controller.mount()
     const id = t.show('Saved', { duration: 5000 })
@@ -407,8 +476,21 @@ test.group('toaster: pausing', (group) => {
     leave(t.item(id))
     assert.isTrue(paused(t, id), 'focus still holds it')
     t.item(id).blur()
-    await tick(5)
+    assert.isTrue(paused(t, id), 'the new focus is only known after the focusout')
+    t.timers.advance()
     assert.isFalse(paused(t, id))
+  })
+
+  test('a toast removed while hovered releases the hover reason', ({ assert }) => {
+    t = setup()
+    dispose = t.controller.mount()
+    const gone = t.show('Gone', { duration: 5000 })
+    hover(t.item(gone))
+    assert.isTrue(paused(t, gone))
+    t.api.dismiss(gone)
+    t.clock.advance(1000)
+    const next = t.show('Next', { duration: 5000 })
+    assert.isFalse(paused(t, next))
   })
 
   test('a tab hidden at mount pauses at once, and resumes with at least a second', ({ assert }) => {
@@ -477,6 +559,38 @@ test.group('toaster: keyboard and focus', (group) => {
     press(t.item(older), { key: 'Escape' })
     assert.deepEqual(closed, ['escape', 'escape'])
     assert.equal(document.activeElement, origin)
+  })
+
+  test('Escape that dismisses a toast stays in the toaster, so a modal listening on the document stays open', ({
+    assert,
+  }) => {
+    t = setup()
+    dispose = t.controller.mount()
+    // Like adonis-inertia-modal: closes on any Escape the document hears, without checking defaultPrevented.
+    const heard: string[] = []
+    const listener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') heard.push('escape')
+    }
+    document.addEventListener('keydown', listener)
+    try {
+      const id = t.show('Saved')
+      t.item(id).focus()
+      press(t.item(id), { key: 'Escape' })
+      assert.equal(t.api.store.getSnapshot().toasts[0].state, 'closing')
+      assert.deepEqual(heard, [])
+
+      // Without a focused toast, Escape reaches the page as usual.
+      press(button(), { key: 'Escape' })
+      assert.deepEqual(heard, ['escape'])
+
+      // A toast that cannot be dismissed does not claim it either.
+      const fixed = t.show('Fixed', { dismissible: false })
+      t.item(fixed).focus()
+      press(t.item(fixed), { key: 'Escape' })
+      assert.deepEqual(heard, ['escape', 'escape'])
+    } finally {
+      document.removeEventListener('keydown', listener)
+    }
   })
 
   test('without toasts, or with the shortcut off, F8 does nothing', ({ assert }) => {
@@ -552,7 +666,9 @@ test.group('toaster: swipe', (group) => {
     assert.equal(t.api.store.getSnapshot().toasts[0].state, 'visible')
   })
 
-  test('a drag pauses the timers until released', ({ assert }) => {
+  test('a drag pauses the timers; pointercancel ends it in place and releases the reason', ({
+    assert,
+  }) => {
     t = setup()
     dispose = t.controller.mount()
     const id = t.show('Saved', { duration: 5000 })
@@ -561,8 +677,15 @@ test.group('toaster: swipe', (group) => {
     t.item(id).dispatchEvent(pointer('pointermove', { ...base, clientX: 110 }))
     assert.isTrue(paused(t, id))
     assert.equal(t.item(id).dataset.swiping, 'true')
+    assert.equal(t.item(id).style.getPropertyValue('--toast-swipe'), '10px')
     t.item(id).dispatchEvent(pointer('pointercancel', { ...base }))
     assert.isFalse(paused(t, id))
+    assert.isUndefined(t.item(id).dataset.swiping)
+    assert.equal(t.item(id).style.getPropertyValue('--toast-swipe'), '')
+    assert.equal(t.api.store.getSnapshot().toasts[0].state, 'visible')
+    // The swipe is over: later moves of that pointer do nothing.
+    t.item(id).dispatchEvent(pointer('pointermove', { ...base, clientX: 200 }))
+    assert.equal(t.item(id).style.getPropertyValue('--toast-swipe'), '')
   })
 })
 
@@ -592,7 +715,7 @@ test.group('toaster: layout and announcements', (group) => {
     assert.equal(list.dataset.expanded, 'true')
   })
 
-  test('errors are announced assertively, others politely, unless the toast says otherwise', async ({
+  test('errors are announced assertively, others politely, unless the toast says otherwise', ({
     assert,
   }) => {
     t = setup()
@@ -600,21 +723,64 @@ test.group('toaster: layout and announcements', (group) => {
     t.show('Payment failed', { type: 'error' })
     t.show('Saved', { type: 'success' })
     t.show('Heads up', { type: 'info', politeness: 'assertive' })
-    await tick(250)
+    t.timers.advance(250)
     assert.equal(t.assertive.textContent, 'Error: Payment failed. Info: Heads up.')
     assert.equal(t.polite.textContent, 'Success: Saved.')
   })
 
-  test('a changed text is announced again, a re-render is not', async ({ assert }) => {
+  test('a changed text is announced again, a re-render is not', ({ assert }) => {
     t = setup()
     dispose = t.controller.mount()
     const id = t.show('Uploading', { type: 'info' })
     t.render()
-    await tick(250)
+    t.timers.advance(250)
     assert.equal(t.polite.textContent, 'Info: Uploading.')
+    t.timers.advance(2000)
+    assert.equal(t.polite.textContent, '', 'the announcer clears its region')
+    t.render()
+    t.timers.advance(250)
+    assert.equal(t.polite.textContent, '')
     t.api.update(id, { title: 'Uploaded' })
-    await tick(250)
+    t.timers.advance(250)
     assert.equal(t.polite.textContent, 'Info: Uploaded.')
+  })
+
+  test('a toast rendered before the live regions is announced once they exist', ({ assert }) => {
+    t = setup()
+    t.polite.remove()
+    t.assertive.remove()
+    dispose = t.controller.mount()
+    t.show('Saved', { type: 'success' })
+    t.timers.advance(250)
+    t.region.append(t.polite, t.assertive)
+    t.render()
+    t.timers.advance(250)
+    assert.equal(t.polite.textContent, 'Success: Saved.')
+  })
+
+  test('a toast element that goes away is no longer observed for its size', ({ assert }) => {
+    const observed = new Set<Element>()
+    const proto = ResizeObserver.prototype
+    const original = { observe: proto.observe, unobserve: proto.unobserve }
+    proto.observe = function (target: Element) {
+      observed.add(target)
+    }
+    proto.unobserve = function (target: Element) {
+      observed.delete(target)
+    }
+    try {
+      t = setup()
+      dispose = t.controller.mount()
+      const id = t.show('Saved')
+      const body = t.item(id).querySelector('[data-toast-body]')!
+      assert.isTrue(observed.has(body))
+      t.api.dismiss(id)
+      t.clock.advance(1000)
+      assert.isFalse(observed.has(body))
+    } finally {
+      proto.observe = original.observe
+      proto.unobserve = original.unobserve
+    }
   })
 
   test('the progress bar animates, but shows the time left without motion', ({ assert }) => {
@@ -683,6 +849,57 @@ test.group('toaster: above modals', (group) => {
     first.close()
     await tick()
     assert.equal(t.host.parentElement, document.body)
+  })
+
+  test('a dialog removed while open sends the host back and releases the focus pause', async ({
+    assert,
+  }) => {
+    t = setup()
+    dispose = t.controller.mount()
+    const id = t.show('Saved', { duration: 5000 })
+    const dialog = document.createElement('dialog')
+    document.body.append(dialog)
+    dialog.showModal()
+    await tick()
+    assert.equal(t.host.parentElement, dialog)
+    t.item(id).focus()
+    assert.isTrue(paused(t, id))
+    // Unmounted by its framework without close(): no focusout reaches the toaster.
+    dialog.remove()
+    await tick()
+    assert.equal(t.host.parentElement, document.body)
+    t.timers.advance()
+    assert.isFalse(paused(t, id))
+  })
+
+  test('a browser without :modal or :popover-open degrades instead of throwing', async ({
+    assert,
+  }) => {
+    const matches = elementProto.matches
+    elementProto.matches = function (this: Element, selector: string) {
+      if (selector === ':modal' || selector === ':popover-open') {
+        throw new SyntaxError(`unknown pseudo-class ${selector}`)
+      }
+      return matches.call(this, selector)
+    }
+    const errors: unknown[] = []
+    const onError = (event: ErrorEvent) => errors.push(event.error)
+    window.addEventListener('error', onError)
+    try {
+      t = setup({ aboveModals: true })
+      dispose = t.controller.mount()
+      const dialog = document.createElement('dialog')
+      document.body.append(dialog)
+      dialog.showModal()
+      await tick()
+      dialog.close()
+      await tick()
+      assert.equal(t.host.parentElement, document.body)
+      assert.deepEqual(errors, [])
+    } finally {
+      window.removeEventListener('error', onError)
+      elementProto.matches = matches
+    }
   })
 
   test('a dialog opened with show() is not modal, and the host stays', async ({ assert }) => {

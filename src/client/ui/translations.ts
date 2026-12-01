@@ -62,9 +62,14 @@ function replacePlaceholders(template: string, values: TranslationParams): strin
   )
 }
 
+/** The text of a translation value given in place of a key, such as a component prop. */
+export function formatTranslation(value: TranslationValue, values: TranslationParams = {}): string {
+  return typeof value === 'function' ? value(values) : replacePlaceholders(value, values)
+}
+
 /** The text of a key with its values. A key without a translation renders as the key. */
 export function trans(key: TranslationKey, values: TranslationParams = {}): string {
   const value = Object.hasOwn(translations, key) ? translations[key] : undefined
   if (value === undefined) return key
-  return typeof value === 'function' ? value(values) : replacePlaceholders(value, values)
+  return formatTranslation(value, values)
 }
