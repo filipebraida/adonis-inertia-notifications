@@ -13,13 +13,15 @@ import {
 
 export { transmitAdapter, getNotificationsClient } from '../core/index.js'
 export type {
+  InboxFilter,
   InboxState,
   InitOptions,
   NotificationsClient,
   RealtimeAdapter,
   ToastApi,
-  ToastOptions,
 } from '../core/index.js'
+export type { ToastOptions } from '../core/toast_store.js'
+export type { ActionData, InboxCounts, InboxItem, ToastData } from '../../wire.js'
 export { useNotifications } from './use_notifications.js'
 export type { InboxActions } from './use_notifications.js'
 export { useToasts } from './use_toasts.js'

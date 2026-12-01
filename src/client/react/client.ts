@@ -1,11 +1,8 @@
-import {
-  createInboxApi,
-  createToastApi,
-  getNotificationsClient,
-  InboxHttp,
-  type InertiaBindings,
-  type NotificationsClient,
-} from '../core/index.js'
+import { InboxHttp } from '../core/http.js'
+import { createInboxApi } from '../core/inbox_store.js'
+import type { InertiaBindings } from '../core/inertia.js'
+import { getNotificationsClient, type NotificationsClient } from '../core/init.js'
+import { createToastApi } from '../core/toast_store.js'
 
 const MISSING_INIT =
   '[adonis-inertia-notifications] call initNotifications() before createInertiaApp'

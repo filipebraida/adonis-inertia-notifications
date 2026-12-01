@@ -1,18 +1,16 @@
-export { createInertiaBindings } from './inertia.js'
-export type { HttpResponseLike, InertiaBindings } from './inertia.js'
-export { InboxHttp, InboxHttpError } from './http.js'
-export type { BulkAction, ItemAction, ListQuery } from './http.js'
-export { createStore } from './store.js'
-export type { ExternalStore } from './store.js'
-export { createToastApi, connectToastSources } from './toast_store.js'
-export type { ToastApi, ToastApiOptions, ToastOptions, ToastState } from './toast_store.js'
-export { runAction } from './actions.js'
-export { createInboxApi } from './inbox_store.js'
-export type { InboxApi, InboxState } from './inbox_store.js'
-export type { InboxFilter } from './inbox_reducers.js'
-export { connectRealtime, isRealtimeMessage, startPolling, transmitAdapter } from './realtime.js'
-export type { RealtimeAdapter, TransmitLike, TransmitSubscriptionLike } from './realtime.js'
-export { CROSS_TAB_CHANNEL, connectCrossTab } from './cross_tab.js'
-export type { CrossTabOptions } from './cross_tab.js'
+/**
+ * The framework-agnostic client. Only what an app or a framework binding
+ * needs is public; the stores, the http layer and the realtime plumbing
+ * stay internal so they can change without a breaking release.
+ */
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient } from './init.js'
+export { createInertiaBindings } from './inertia.js'
+export type { InertiaBindings } from './inertia.js'
+export { transmitAdapter } from './realtime.js'
+export type { RealtimeAdapter } from './realtime.js'
+export { runAction } from './actions.js'
+export { InboxHttpError } from './http.js'
+export type { InboxApi, InboxState } from './inbox_store.js'
+export type { InboxFilter } from './inbox_reducers.js'
+export type { ToastApi, ToastState } from './toast_store.js'

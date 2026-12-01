@@ -1,0 +1,67 @@
+import { test } from '@japa/runner'
+
+import * as client from '../../src/client/core/index.ts'
+import type {
+  InboxApi,
+  InboxFilter,
+  InboxState,
+  InertiaBindings,
+  InitOptions,
+  NotificationsClient,
+  RealtimeAdapter,
+  ToastApi,
+  ToastState,
+} from '../../src/client/core/index.ts'
+import * as react from '../../src/client/react/index.ts'
+import type {
+  ActionData,
+  InboxCounts,
+  InboxFilter as ReactInboxFilter,
+  InboxItem,
+  ToastData,
+} from '../../src/client/react/index.ts'
+
+// Compile-time only: the public types must stay importable.
+export type PublicTypes = [
+  InboxApi,
+  InboxFilter,
+  InboxState,
+  InertiaBindings,
+  InitOptions,
+  NotificationsClient,
+  RealtimeAdapter,
+  ToastApi,
+  ToastState,
+  ActionData,
+  InboxCounts,
+  ReactInboxFilter,
+  InboxItem,
+  ToastData,
+]
+
+test.group('public exports', () => {
+  test('./client exposes only the app-facing api', ({ assert }) => {
+    // Stores, http and realtime plumbing are internal: changing them must
+    // not be a breaking release.
+    assert.deepEqual(Object.keys(client).sort(), [
+      'InboxHttpError',
+      'createInertiaBindings',
+      'getNotificationsClient',
+      'initNotifications',
+      'runAction',
+      'transmitAdapter',
+    ])
+  })
+
+  test('./react exposes the hooks, toast and init helpers', ({ assert }) => {
+    assert.deepEqual(Object.keys(react).sort(), [
+      'getNotificationsClient',
+      'initNotifications',
+      'runAction',
+      'toast',
+      'transmitAdapter',
+      'useNotifications',
+      'useToasts',
+    ])
+  })
+})
