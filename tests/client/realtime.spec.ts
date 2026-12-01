@@ -491,6 +491,25 @@ test.group('transmitAdapter', () => {
     assert.equal(calls, 4)
   })
 
+  test('a client that never loads is reported as down', async ({ assert }) => {
+    const timers = fakeTimers()
+    const adapter = transmitAdapter(async () => {
+      throw new Error('chunk failed')
+    }, timers)
+    const quiet = silenceErrors()
+    const seen: boolean[] = []
+    adapter.onStatus!((up) => seen.push(up))
+    adapter.subscribe('ch/1', () => {})
+    await tick(5)
+    timers.runNext()
+    await tick(5)
+    assert.deepEqual(seen, [])
+    timers.runNext()
+    await tick(5)
+    quiet.restore()
+    assert.deepEqual(seen, [false])
+  })
+
   test('no retry is left pending once nothing is subscribed', async ({ assert }) => {
     const timers = fakeTimers()
     let calls = 0

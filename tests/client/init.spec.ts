@@ -373,6 +373,27 @@ test.group('initNotifications | realtime down', (group) => {
     assert.equal(countsRequests(bindings), base)
   })
 
+  for (const off of [0, null, false] as const) {
+    test(`fallbackPoll: ${off} is off, like poll`, async ({ assert }) => {
+      const bindings = routedBindings()
+      const adapter = fakeAdapter()
+      init(bindings, { realtime: adapter, fallbackPoll: off })
+      bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+      await tick(5)
+      const base = countsRequests(bindings)
+      assert.doesNotThrow(() => adapter.status(false))
+      await tick(40)
+      assert.equal(countsRequests(bindings), base)
+    })
+  }
+
+  test('a broken fallbackPoll fails at init, not during an outage', ({ assert }) => {
+    assert.throws(() => init(routedBindings(), { realtime: fakeAdapter(), fallbackPoll: -5 }))
+    assert.throws(() =>
+      init(routedBindings(), { realtime: fakeAdapter(), fallbackPoll: Number.NaN })
+    )
+  })
+
   test('destroy stops the fallback polling', async ({ assert }) => {
     const bindings = routedBindings()
     const adapter = fakeAdapter()

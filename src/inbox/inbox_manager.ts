@@ -592,33 +592,57 @@ export class InboxManager {
     // moment or later, never earlier, which is what lets the client order
     // them by this stamp.
     const at = Date.now()
-    const base = () =>
-      client.from(this.config.table).where(ownerScope(target)).whereNull('archived_at')
-
-    const [unread] = await base().whereNull('read_at').count('* as total')
-    const [unseen] = await base().whereNull('seen_at').count('* as total')
-    // Postgres returns counts as strings.
-    return { unread: Number(unread.total), unseen: Number(unseen.total), at }
+    // One statement, so both numbers come from the same snapshot.
+    const [row] = await client
+      .from(this.config.table)
+      .where(ownerScope(target))
+      .whereNull('archived_at')
+      .select(
+        client.raw('SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread'),
+        client.raw('SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS unseen')
+      )
+    // SUM is null without rows, and Postgres returns it as a string.
+    return { unread: Number(row?.unread ?? 0), unseen: Number(row?.unseen ?? 0), at }
   }
 
   /**
-   * Counts are taken inside the transaction so they include the new row,
-   * but the event only leaves after commit: a rolled back notification must
-   * never reach the browser.
+   * The event only leaves after commit: a rolled back notification must
+   * never reach the browser. Its counts are read after the commit too.
+   * Read inside the transaction, they would carry a stamp from before it
+   * committed and miss what others committed meanwhile; the browser trusts
+   * the later stamp, so any reading taken in between would hide the arrival.
+   *
+   * A nested transaction is the exception: its hook runs when the savepoint
+   * is released, with the outer transaction still open, and only that
+   * transaction sees the row. Its counts are read inside it.
    */
   async #announce(target: NotifiableRef, id: string, trx: TransactionClientContract | null) {
     if (!this.#broadcaster) return
 
+    const send = async (client: QueryClientContract) => {
+      let counts: InboxCounts
+      try {
+        counts = await this.#counts(client, target)
+      } catch (error) {
+        return this.#report(error)
+      }
+      await this.#publish((b) => b.arrived(target, { id, counts }))
+    }
+
+    if (!trx) return send(this.db.connection())
+
+    const nested = Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
+    if (!nested) {
+      trx.after('commit', () => send(this.db.connection()))
+      return
+    }
     let counts: InboxCounts
     try {
-      counts = await this.#counts(trx ?? this.db.connection(), target)
+      counts = await this.#counts(trx, target)
     } catch (error) {
       return this.#report(error)
     }
-
-    const send = () => this.#publish((b) => b.arrived(target, { id, counts }))
-    if (trx) trx.after('commit', send)
-    else await send()
+    trx.after('commit', () => this.#publish((b) => b.arrived(target, { id, counts })))
   }
 
   /**

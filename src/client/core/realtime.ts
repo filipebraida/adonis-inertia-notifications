@@ -165,13 +165,27 @@ export function transmitAdapter(
   // Reconnect listeners registered before anything loaded the client.
   const awaiting = new Set<(t: TransmitLike) => void>()
 
+  // Whether the connection is believed to be up. Starts optimistic: the
+  // first `connected` of a healthy client must not look like a recovery.
+  let up = true
+  const statusListeners = new Set<(up: boolean) => void>()
+  function reportStatus(next: boolean) {
+    // Transmit repeats `reconnecting` on every failed attempt; only the
+    // change of state is reported.
+    if (next === up) return
+    up = next
+    for (const fn of [...statusListeners]) fn(next)
+  }
+
   // Status listeners attach here, once, whichever way the instance came.
   function adopt(instance: TransmitLike) {
     transmit = instance
+    instance.on('reconnecting', () => reportStatus(false))
     for (const attach of awaiting) attach(instance)
     awaiting.clear()
     // Registered once for the adapter's lifetime, like the Transmit client.
     instance.on('connected', () => {
+      reportStatus(true)
       for (const [channel, entry] of entries) {
         if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
           schedule(channel, entry, () => ensure(channel, entry))
@@ -201,7 +215,12 @@ export function transmitAdapter(
   }
 
   function retryLater() {
-    if (retryTimer !== null || retries >= RETRY_DELAYS.length) return
+    if (retryTimer !== null) return
+    if (retries >= RETRY_DELAYS.length) {
+      // Out of attempts: there is no connection, and nothing will say so.
+      // Reported as down, so the client falls back to polling.
+      return reportStatus(false)
+    }
     retryTimer = setTimer(() => {
       retryTimer = null
       // Whoever is still subscribed gets another go; `ensure` loads again.
@@ -377,32 +396,11 @@ export function transmitAdapter(
     },
 
     onStatus(listener) {
-      // Transmit repeats `reconnecting` on every failed attempt; only the
-      // change of state is reported.
-      let up = true
-      let active = true
-      const report = (next: boolean) => {
-        if (!active || next === up) return
-        up = next
-        listener(next)
-      }
-      const onLost = () => report(false)
-      const onConnected = () => report(true)
-      let attached: TransmitLike | null = null
-      const attach = (t: TransmitLike | null) => {
-        if (!t || !active) return
-        attached = t
-        t.on('reconnecting', onLost)
-        t.on('connected', onConnected)
-      }
-      if (transmit) attach(transmit)
-      else awaiting.add(attach)
+      statusListeners.add(listener)
+      // A listener that arrives during an outage hears about it.
+      if (!up) listener(false)
       return () => {
-        if (!active) return
-        active = false
-        awaiting.delete(attach)
-        attached?.off?.('reconnecting', onLost)
-        attached?.off?.('connected', onConnected)
+        statusListeners.delete(listener)
       }
     },
   }

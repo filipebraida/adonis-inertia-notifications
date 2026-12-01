@@ -214,7 +214,9 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 
 > With a **nested** transaction (a savepoint) passed to `.useTransaction()`,
 > the realtime "arrived" event fires when the savepoint is released, not when
-> the outer transaction commits.
+> the outer transaction commits, and its counts are read inside the
+> transaction (they can miss what others commit before it does). Pass the
+> outer transaction when the event must wait for the real commit.
 
 ### `ToastAction`
 
@@ -568,15 +570,15 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option         | Default           | Description                                                                                                     |
-| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `realtime`     | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                           |
-| `poll`         | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.   |
-| `fallbackPoll` | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `false` turns it off; unused when `poll` is on. |
-| `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                               |
-| `maxToasts`    | `5`               | Maximum visible toasts; the oldest leaves first.                                                                |
-| `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                     |
-| `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                   |
+| Option         | Default           | Description                                                                                                                   |
+| -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `realtime`     | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                         |
+| `poll`         | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                 |
+| `fallbackPoll` | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on. |
+| `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
+| `maxToasts`    | `5`               | Maximum visible toasts; the oldest leaves first.                                                                              |
+| `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
+| `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -746,19 +748,23 @@ Render `<SonnerBridge />` next to sonner's `<Toaster />`.
 Counts reach the browser from several places: the page prop, the answer of an
 action, a realtime message, another tab. Each carries `at`, the server time
 they were read at, and the store only moves forward: counts older than the
-ones on screen are dropped. A page rendered just before a change was stored,
-a prefetched page or a late message can no longer bring an old number back,
-so there is nothing to await before navigating:
+ones on screen are dropped. A prefetched page or a late message cannot bring
+an old number back, and nothing has to be awaited before navigating:
 
 ```ts
 void read(item.id)
 router.visit(item.url)
 ```
 
+If the page is rendered before the server stored the read, it can show the
+previous count for a moment, until the read's answer arrives; from then on
+that page's older counts lose.
+
 Client-side visits (`router.push`, `router.replace`, `replaceProp`) and
 back/forward reuse props rendered earlier; after a back/forward or a
 prefetched page the store also asks the server for the counts. With more than
-one server, keep their clocks in sync (NTP): the stamp is each server's own.
+one server, keep their clocks in sync (NTP): the stamp is each server's own,
+and a server running ahead makes the others' counts lose for that long.
 
 ### SSR
 

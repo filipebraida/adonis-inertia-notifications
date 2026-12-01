@@ -179,7 +179,9 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     overflowed = false
     // The reload brings fresh counts along with the list.
     if (reload) return fetchPage(get().filter, true)
-    for (const msg of messages) await apply(msg)
+    // `hold` already took their counts: taking them again here would undo
+    // an optimistic guess made since.
+    for (const msg of messages) await apply(msg, false)
   }
 
   /** Holds a message for the replay; the bell shows its counts right away. */
@@ -428,8 +430,8 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     )
   }
 
-  async function arrived(id: string, counts: InboxCounts) {
-    patch({ counts: latest(get().counts, counts) })
+  async function arrived(id: string, counts: InboxCounts | null) {
+    if (counts) patch({ counts: latest(get().counts, counts) })
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway. New items are never archived.
     const s = get()
@@ -450,14 +452,14 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     patch({ items: replaced !== current ? replaced : [item, ...current] })
   }
 
-  async function changed(change: ChangeResponse['change'], counts: InboxCounts) {
+  async function changed(change: ChangeResponse['change'], counts: InboxCounts | null) {
     const ids = new Set(change.ids)
     if (change.action === 'delete' || change.action === 'retract') {
       for (const id of ids) tombstones.add(id)
     }
     const s = get()
     const { items } = applyChange(s, change.action, (i) => ids.has(i.id), new Date().toISOString())
-    core.set({ ...s, items, counts: latest(s.counts, counts) })
+    core.set({ ...s, items, counts: counts ? latest(s.counts, counts) : s.counts })
     // The local guess of a completed or edited item misses its new
     // content (result, title...): ask the server for it.
     if (change.action === 'update' || change.action === 'complete') {
@@ -465,9 +467,10 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     }
   }
 
-  function apply(msg: RealtimeMessage) {
-    if (msg.event === 'arrived') return arrived(msg.id, msg.counts)
-    return changed(msg.change, msg.counts)
+  function apply(msg: RealtimeMessage, withCounts = true) {
+    const counts = withCounts ? msg.counts : null
+    if (msg.event === 'arrived') return arrived(msg.id, counts)
+    return changed(msg.change, counts)
   }
 
   async function refresh(opts: { list?: boolean } = {}) {

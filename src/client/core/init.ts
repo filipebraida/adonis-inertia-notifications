@@ -27,7 +27,7 @@ export interface InitOptions {
    * recover from. Defaults to 30000; `false` turns it off. Not used when
    * `poll` is already on.
    */
-  fallbackPoll?: number | false
+  fallbackPoll?: number | false | null
   /** Relays this tab's actions to the other tabs. Defaults to true. */
   crossTab?: boolean
   /** Maximum visible toasts. Defaults to 5. */
@@ -161,8 +161,14 @@ export function initNotifications(
     }
 
     const polling = poll !== undefined && poll !== null && poll !== false && poll !== 0
-    const fallback = opts.fallbackPoll ?? 30000
-    if (adapter?.onStatus && !polling && fallback !== false) {
+    // Same rules as `poll`: 0, false and null are off, and a broken value
+    // fails here, at setup, not in the middle of an outage.
+    const fallback = opts.fallbackPoll === undefined ? 30000 : opts.fallbackPoll
+    const fallbackOn = fallback !== null && fallback !== false && fallback !== 0
+    if (fallbackOn && !(fallback > 0)) {
+      throw new RangeError('[adonis-inertia-notifications] fallbackPoll must be a positive number')
+    }
+    if (adapter?.onStatus && !polling && fallbackOn) {
       let stop: (() => void) | null = null
       disposers.push(
         adapter.onStatus((up) => {

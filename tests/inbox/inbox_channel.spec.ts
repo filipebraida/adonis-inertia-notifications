@@ -253,6 +253,36 @@ test.group('Inbox channel', (group) => {
     assert.lengthOf(await rows(), 3)
   })
 
+  test('counts announced after a transaction are read once it committed', async ({ assert }) => {
+    // Read inside the transaction, they would be stamped before the commit
+    // and miss whatever others committed meanwhile: a reading taken in
+    // between would then outrank them in the browser and hide the arrival.
+    const { db, facteur, manager, broadcaster, arrived } = await setup()
+    manager.setBroadcaster(broadcaster)
+    const trx = await db.transaction()
+    await facteur.notification(InvoicePaidNotification).params({ trx }).to(user).send()
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    const beforeCommit = Date.now()
+    await trx.commit()
+    assert.lengthOf(arrived, 1)
+    assert.isAtLeast(arrived[0].payload.counts.at, beforeCommit)
+    assert.containsSubset(arrived[0].payload.counts, { unread: 1, unseen: 1 })
+  })
+
+  test('inside a savepoint, the counts still include the new row', async ({ assert }) => {
+    // The hook of a nested transaction runs when the savepoint is released,
+    // while the outer one is still open: only it can see the row.
+    const { db, facteur, manager, broadcaster, arrived } = await setup()
+    manager.setBroadcaster(broadcaster)
+    await db.transaction(async (outer) => {
+      await outer.transaction(async (trx) => {
+        await facteur.notification(InvoicePaidNotification).params({ trx }).to(user).send()
+      })
+      assert.lengthOf(arrived, 1)
+      assert.containsSubset(arrived[0].payload.counts, { unread: 1, unseen: 1 })
+    })
+  })
+
   test('inside a transaction, nothing is published on rollback', async ({ assert }) => {
     const { db, facteur, manager, broadcaster, arrived, rows } = await setup()
     manager.setBroadcaster(broadcaster)

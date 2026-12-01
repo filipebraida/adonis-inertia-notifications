@@ -19,10 +19,13 @@
 - Counts carry `at`, the server time they were read at, and the client only
   moves forward: a page rendered before a change was stored, a prefetched
   page, a late realtime message or an out-of-order answer no longer bring
-  an older number back. Nothing has to be awaited before navigating.
+  an older number back. Nothing has to be awaited before navigating. A send
+  inside a transaction reads its counts after the commit, so they are never
+  stamped before what others committed meanwhile.
 - While the realtime connection is down the counts are polled every 30 s
-  (`fallbackPoll`, `false` to turn it off), so the bell keeps moving through
-  an outage, including one the browser does not recover from.
+  (`fallbackPoll`; `0`, `false` or `null` turn it off), so the bell keeps
+  moving through an outage, including one the browser does not recover from
+  and a Transmit client that never loaded.
 - The suite also runs on Postgres (`pnpm test:pg`, and in CI).
 - Fixed: an action that failed could put back an item deleted elsewhere in
   the meantime.

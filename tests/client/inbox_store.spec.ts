@@ -696,9 +696,9 @@ test.group('Inbox store | messages during loads', () => {
     })
     api.hydrate(prop({ counts: counts(3, 3) }))
     const pending = api.load()
-    await api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4) })
+    await api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4, 1) })
     // The bell updates at once; the item waits for the page.
-    assert.deepEqual(state().counts, counts(4, 4))
+    assert.deepEqual(state().counts, counts(4, 4, 1))
     assert.deepEqual(urls(), [`get ${BASE}`])
 
     page.resolve(list([item(ID1), item(ID2)], counts(3, 3)))
@@ -707,7 +707,7 @@ test.group('Inbox store | messages during loads', () => {
       state().items.map((i) => i.id),
       [NEW, ID1, ID2]
     )
-    assert.deepEqual(state().counts, counts(4, 4))
+    assert.deepEqual(state().counts, counts(4, 4, 1))
   })
 
   test('changed delete during a load is not reverted by the page', async ({ assert }) => {
@@ -718,7 +718,7 @@ test.group('Inbox store | messages during loads', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'delete', ids: [ID2] },
-      counts: counts(1, 1),
+      counts: counts(1, 1, 1),
     })
     page.resolve(list([item(ID1), item(ID2)], counts(2, 2)))
     await pending
@@ -726,7 +726,7 @@ test.group('Inbox store | messages during loads', () => {
       state().items.map((i) => i.id),
       [ID1]
     )
-    assert.deepEqual(state().counts, counts(1, 1))
+    assert.deepEqual(state().counts, counts(1, 1, 1))
   })
 
   test('messages during a background reload are replayed too', async ({ assert }) => {
@@ -737,12 +737,12 @@ test.group('Inbox store | messages during loads', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'read', ids: [ID1] },
-      counts: counts(2, 2),
+      counts: counts(2, 2, 1),
     })
     page.resolve(list([item(ID1), item(ID2), item(ID3)], counts(3, 3)))
     await new Promise((r) => setTimeout(r, 0))
     assert.isString(state().items[0].readAt)
-    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(state().counts, counts(2, 2, 1))
   })
 
   test('too many messages during a load trigger one reload instead', async ({ assert }) => {
@@ -771,7 +771,7 @@ test.group('Inbox store | messages during loads', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'delete', ids: [NEW] },
-      counts: counts(3, 3),
+      counts: counts(3, 3, 1),
     })
     fetch.resolve(ok({ item: item(NEW), counts: counts(4, 4) }))
     await pending
@@ -791,7 +791,7 @@ test.group('Inbox store | messages during loads', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'delete', ids: [ID2] },
-      counts: counts(2, 2),
+      counts: counts(2, 2, 1),
     })
     answer.resolve(fail(500))
     await pending
@@ -823,7 +823,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'read', ids: [ID3] },
-      counts: counts(2, 2),
+      counts: counts(2, 2, 1),
     })
     page2.resolve(list([item(ID3)], counts(3, 3), null))
     await pending
@@ -832,7 +832,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
       [ID1, ID2, ID3]
     )
     assert.isString(state().items[2].readAt)
-    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(state().counts, counts(2, 2, 1))
   })
 
   test('loadMore does not regress counts set by a message meanwhile', async ({ assert }) => {
@@ -841,11 +841,11 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'archive', ids: ['elsewhere'] },
-      counts: counts(9, 9),
+      counts: counts(9, 9, 1),
     })
     page2.resolve(list([item(ID3)], counts(3, 3), null))
     await pending
-    assert.deepEqual(state().counts, counts(9, 9))
+    assert.deepEqual(state().counts, counts(9, 9, 1))
   })
 
   test('loadMore leaves out items deleted since the last full page', async ({ assert }) => {
@@ -853,7 +853,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     await api.receive({
       event: 'changed',
       change: { action: 'delete', ids: [ID3] },
-      counts: counts(2, 2),
+      counts: counts(2, 2, 1),
     })
     const pending = api.loadMore()
     // The page was read before the delete reached the server.
@@ -867,7 +867,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
 
   test('an own delete during a background reload persists after it lands', async ({ assert }) => {
     const { api, state, table } = await loaded({
-      [`post ${BASE}/${ID2}/delete`]: change('delete', [ID2], counts(2, 2)),
+      [`post ${BASE}/${ID2}/delete`]: change('delete', [ID2], counts(2, 2, 1)),
     })
     const page = deferred<HttpResponseLike>()
     table[`get ${BASE}`] = () => page.promise
@@ -880,12 +880,12 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
       state().items.map((i) => i.id),
       [ID1, ID3]
     )
-    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(state().counts, counts(2, 2, 1))
   })
 
   test('an own read during a background reload persists after it lands', async ({ assert }) => {
     const { api, state, table } = await loaded({
-      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(2, 2)),
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(2, 2, 1)),
     })
     const page = deferred<HttpResponseLike>()
     table[`get ${BASE}`] = () => page.promise
@@ -894,7 +894,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     page.resolve(list([item(ID1), item(ID2), item(ID3)], counts(3, 3)))
     await new Promise((r) => setTimeout(r, 0))
     assert.isString(state().items[0].readAt)
-    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(state().counts, counts(2, 2, 1))
   })
 
   test('a page that lands before the own action answers does not undo it', async ({ assert }) => {
@@ -908,10 +908,10 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     await new Promise((r) => setTimeout(r, 0))
     // The page was read before the server processed the read.
     assert.isNull(state().items[0].readAt)
-    answer.resolve(change('read', [ID1], counts(2, 2)))
+    answer.resolve(change('read', [ID1], counts(2, 2, 1)))
     await reading
     assert.isString(state().items[0].readAt)
-    assert.deepEqual(state().counts, counts(2, 2))
+    assert.deepEqual(state().counts, counts(2, 2, 1))
   })
 })
 
@@ -1133,5 +1133,36 @@ test.group('Inbox store | counts carry the server time they were read at', () =>
     api.hydrate(null)
     api.hydrate(prop({ counts: counts(2, 2, 10) }))
     assert.deepEqual(state().counts, counts(2, 2, 10))
+  })
+})
+
+test.group('Inbox store | replayed messages and optimistic guesses', () => {
+  test('a held message does not undo a guess made after it', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, table } = setup({
+      [`get ${BASE}`]: list([item(ID1), item(ID2)], counts(1, 1, 50)),
+      [`get ${BASE}/${ID3}`]: ok({ item: item(ID3), counts: counts(2, 2, 100) }),
+      [`post ${BASE}/${ID1}/read`]: () => answer.promise,
+    })
+    api.hydrate(prop({ counts: counts(1, 1, 50) }))
+    await api.load()
+    // A background reload is in flight when a new item arrives.
+    table[`get ${BASE}`] = () => page.promise
+    const reload = api.refresh()
+    await api.receive({ event: 'arrived', id: ID3, counts: counts(2, 2, 100) })
+    assert.deepEqual(state().counts, counts(2, 2, 100))
+
+    const reading = api.read(ID1)
+    assert.deepEqual(state().counts, counts(1, 1, 100))
+    // The page lands and the held arrival is replayed: its counts were
+    // already taken, and must not put the guess back to 2.
+    page.resolve(list([item(ID1), item(ID2)], counts(1, 1, 60)))
+    await reload
+    await tick()
+    assert.deepEqual(state().counts, counts(1, 1, 100))
+
+    answer.resolve(change('read', [ID1], counts(1, 1, 120)))
+    await reading
   })
 })

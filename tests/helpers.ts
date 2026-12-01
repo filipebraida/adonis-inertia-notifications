@@ -94,6 +94,10 @@ export async function setupApp(
   const db = await app.container.make('lucid.db')
   const { MigrationRunner } = await import('@adonisjs/lucid/migration')
   if (usePg) {
+    const database = String(connections.primary.connection.database)
+    if (!database.endsWith('_test')) {
+      throw new Error(`Refusing to reset "${database}": the test database name must end in _test`)
+    }
     // Every app of the suite expects an empty database, which SQLite in
     // memory gives for free.
     await db.rawQuery(
