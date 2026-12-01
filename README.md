@@ -189,24 +189,24 @@ and an `asInboxMessage()` that already calls `.from(this)`.
 
 Returned from `asInboxMessage()`. Every method is chainable.
 
-| Method                                  | Description                                                                                           |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                |
-| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                              |
-| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                   |
-| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link.            |
-| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                  |
-| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                      |
-| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                             |
-| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                |
-| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread (same id).           |
-| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends.            |
-| `.with(meta)`                           | Free-form metadata for the client.                                                                    |
-| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                      |
-| `.quiet()`                              | Store without announcing it in realtime.                                                              |
-| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification. |
-| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                              |
-| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                              |
+| Method                                  | Description                                                                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                                        |
+| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                                                      |
+| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                                           |
+| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link. Works in commands and workers too. |
+| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                                          |
+| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                              |
+| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                                                     |
+| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                        |
+| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread (same id).                                   |
+| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends.                                    |
+| `.with(meta)`                           | Free-form metadata for the client.                                                                                            |
+| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                              |
+| `.quiet()`                              | Store without announcing it in realtime.                                                                                      |
+| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                         |
+| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                      |
+| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                      |
 
 **`.from(this)` (or `.type()`) is required.** Facteur does not pass the
 notification to the channel, so the message has to carry its type. Without
@@ -224,6 +224,7 @@ Shared by inbox items and toasts.
 | ------------------------------------------------------------------- | ---------------------------------------------------- |
 | `ToastAction.make(label)`                                           | A button with this label.                            |
 | `.url(href)`                                                        | Inertia visit (GET).                                 |
+| `.toRoute(name, params?, { qs }?)`                                  | Like `.url()` (GET), from a route name.              |
 | `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | Inertia visit with that method and body.             |
 | `.external()`                                                       | Full browser navigation instead of an Inertia visit. |
 | `.openUrlInNewTab()`                                                | Open the URL in a new tab.                           |
@@ -471,12 +472,16 @@ prop's `channel` carries that channel name (otherwise `null`).
 - **More than one server.** Behind a load balancer, configure Transmit with
   its Redis transport, or a message published on one node never reaches the
   tabs connected to another.
-- **Restarts and deploys.** `@adonisjs/transmit-client` stops reconnecting
+- **Restarts and outages.** `@adonisjs/transmit-client` stops reconnecting
   after 5 failed attempts (about 15 seconds), and an Inertia tab never
-  reloads: an outage longer than that leaves open tabs without realtime.
-  Create the client with `maxReconnectAttempts: Number.POSITIVE_INFINITY` so
-  it keeps retrying; after it reconnects, the inbox refreshes its counts and
-  loaded list, so whatever was sent meanwhile shows up.
+  reloads: a network outage longer than that leaves open tabs without
+  realtime. Create the client with
+  `maxReconnectAttempts: Number.POSITIVE_INFINITY` so it keeps retrying; after
+  it reconnects, the inbox refreshes its counts and loaded list, so whatever
+  was sent meanwhile shows up. This covers a server that is unreachable. A
+  proxy that answers the event stream with an HTTP error (a 502 or 503 during
+  a deploy) closes it for good, as browsers do not retry those: add `poll` as
+  a fallback if your deploys do that.
 - **Modular apps.** `configure` publishes the migration to
   `database/migrations`; move it wherever your migrations live.
 
@@ -533,7 +538,7 @@ initNotifications({
   realtime: transmitAdapter(
     new Transmit({
       baseUrl: window.location.origin,
-      // keep reconnecting through a restart or deploy (the default gives up after ~15 s)
+      // keep retrying through a network outage (the default gives up after ~15 s)
       maxReconnectAttempts: Number.POSITIVE_INFINITY,
     })
   ),

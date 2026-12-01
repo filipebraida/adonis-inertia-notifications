@@ -55,7 +55,8 @@
   is read from the registered list route itself, not looked up by name.
 - `InboxMessage.toRoute(name, params?, { qs }?)` and `ToastAction.toRoute(...)`
   take a route name instead of a ready link; it is resolved when the message
-  is built and stored as a url.
+  is built and stored as a url, in commands and workers too (the routes are
+  committed on demand there).
 - The published migration uses `jsonb` columns (json or text on databases
   without it).
 - `shareInbox()` and `flashToasts()` type their key (`inbox`, `notifications`),

@@ -11,9 +11,9 @@ export interface InboxRoutesOptions {
   /** Usually the app's auth middleware, e.g. `[middleware.auth()]`. */
   middleware?: Array<MiddlewareFn | ParsedNamedMiddleware>
   /**
-   * Name prefix of the routes, `notifications` by default. Change it when the
-   * app already names a route `notifications.index` (its own page, say):
-   * the router refuses duplicate names in a domain when it commits.
+   * Name of the route group: `inbox` by default (`inbox.index`,
+   * `inbox.read`, ...). Change it when the app already uses those names,
+   * since the router refuses a duplicate when it commits the routes.
    */
   as?: string
 }

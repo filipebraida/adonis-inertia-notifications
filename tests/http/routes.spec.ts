@@ -401,6 +401,19 @@ test.group('HTTP routes', (group) => {
     assert.throws(() => router.commit(), /already exists/)
   })
 
+  test('toRoute works in a process that never served a request', async ({ assert }) => {
+    // Only the HTTP server commits the routes. A command or a worker boots
+    // the app and sends without it, and the url builder knows no route yet.
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.get('/invoices/:id', () => 'page').as('invoices.show')
+    const data = InboxMessage.make('Paid').toRoute('invoices.show', { id: 7 }).toData()
+    assert.equal(data.url, '/invoices/7')
+    // The server committing afterwards (a send during boot) must not fail.
+    assert.doesNotThrow(() => router.commit())
+  })
+
   test('toRoute resolves a route name into the stored url', async ({ assert }) => {
     const { app } = await setupApp()
     apps.push(app)

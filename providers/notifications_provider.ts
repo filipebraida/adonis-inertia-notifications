@@ -34,9 +34,14 @@ export default class NotificationsProvider {
     // For `toRoute()` on messages and toast actions. The builder's types
     // only accept the route names of the app being compiled, which a
     // package cannot know, hence the cast.
-    setRouteUrlBuilder((name, params, options) =>
-      (router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string)(name, params, options)
-    )
+    setRouteUrlBuilder((name, params, options) => {
+      // Only the HTTP server commits the routes, and the url builder knows
+      // none before that: a command or a worker that sends a notification
+      // would fail to resolve any name. Ace's own route commands do the same.
+      if (!router.commited) router.commit()
+      const urlFor = router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string
+      return urlFor(name, params, options)
+    })
     Router.macro('notifications', function (this: Router, opts?: InboxRoutesOptions) {
       const owner = managers.get(this)
       if (!owner) {
