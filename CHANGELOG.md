@@ -24,6 +24,12 @@
   hydrate a first page and a change of inbox (another user or tenant).
 - Inertia `^3.11.0` is now required (`navigate` tells history visits apart
   from that version on).
+- A lazily loaded Transmit client that fails to load (a chunk that did not
+  download) is retried after 5s and 30s while something is subscribed, then
+  on the next subscription; a factory that throws no longer blocks its
+  channel, and a rejected promise never surfaces as an unhandled rejection.
+- A `load()` waiting for the shared prop ends, without a request, on a page
+  whose props do not carry it.
 - A `load()` called before the first page
   is reported (a page's mount effect) waits for the shared prop instead of
   requesting an empty url.

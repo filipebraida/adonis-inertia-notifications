@@ -122,7 +122,8 @@ export function initNotifications(
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)
-        if (prop === undefined) return
+        // A page without the key: nothing to hydrate, but a waiting load ends.
+        if (prop === undefined) return inbox.hydrate(undefined)
         // `router.push()` builds the next page from the props in memory and
         // announces it like a server visit. The same prop object seen again
         // is the tell: a server answer is always a new one. Hydrating it

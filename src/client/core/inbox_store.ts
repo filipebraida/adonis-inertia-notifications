@@ -41,8 +41,11 @@ export interface InboxApi {
    * any other source the prop may be older than what the store already
    * knows, so it only counts for a first page or another inbox, and a
    * `history` or `cached` page asks the server for the counts instead.
+   * `undefined` is a page that says nothing about the inbox (its props lack
+   * the key): the store is left alone, but a `load()` waiting for the prop
+   * ends there, since nothing says one will ever come.
    */
-  hydrate(prop: InboxSharedProp | null, opts?: { source?: PageSource }): void
+  hydrate(prop: InboxSharedProp | null | undefined, opts?: { source?: PageSource }): void
   /** Loads the first page of a filter, replacing the items. */
   load(filter?: InboxFilter): Promise<void>
   loadMore(): Promise<void>
@@ -473,6 +476,10 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     store: core.store,
 
     hydrate(prop, opts = {}) {
+      if (prop === undefined) {
+        if (waiting) patch({ loading: false })
+        return releaseWaiting(false)
+      }
       if (prop === null) {
         reset()
         latestIds = []

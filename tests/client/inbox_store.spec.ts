@@ -262,6 +262,17 @@ test.group('Inbox store | load', () => {
     assert.isFalse(state().loaded)
   })
 
+  test('a page that says nothing about the inbox ends a waiting load', async ({ assert }) => {
+    const { api, state, urls } = setup()
+    const loading = api.load()
+    api.hydrate(undefined)
+    await loading
+    assert.deepEqual(urls(), [])
+    assert.isFalse(state().loading)
+    assert.isFalse(state().loaded)
+    assert.isFalse(state().ready)
+  })
+
   test('load replaces items, cursor and counts', async ({ assert }) => {
     const { api, state, urls } = setup({ [`get ${BASE}`]: ok(listFixture) })
     api.hydrate(prop())

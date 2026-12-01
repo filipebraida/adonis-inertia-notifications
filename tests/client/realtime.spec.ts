@@ -243,6 +243,36 @@ test.group('connectRealtime | reconnect', () => {
   })
 })
 
+/** Timers the test fires by hand, in the shape `transmitAdapter` accepts. */
+function fakeTimers() {
+  const pending: Array<{ fn: () => void; ms: number }> = []
+  const seen: number[] = []
+  return {
+    seen,
+    setTimer(fn: () => void, ms: number) {
+      const timer = { fn, ms }
+      pending.push(timer)
+      seen.push(ms)
+      return timer
+    },
+    clearTimer(timer: unknown) {
+      const at = pending.indexOf(timer as { fn: () => void; ms: number })
+      if (at >= 0) pending.splice(at, 1)
+    },
+    delays: () => pending.map((t) => t.ms),
+    runNext() {
+      pending.shift()?.fn()
+    },
+  }
+}
+
+function silenceErrors() {
+  const errors: unknown[][] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => errors.push(args)
+  return { errors, restore: () => (console.error = original) }
+}
+
 /** Shaped like `Transmit` from @adonisjs/transmit-client 1.1. */
 function fakeTransmit(opts: { failCreate?: boolean; refuse?: boolean } = {}) {
   const events = new Map<string, Set<() => void>>()
@@ -354,6 +384,113 @@ test.group('transmitAdapter', () => {
     transmit.fire('reconnecting')
     transmit.fire('connected')
     assert.equal(fired, 1)
+  })
+
+  test('a factory that throws synchronously does not jam the channel', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const timers = fakeTimers()
+    let broken = true
+    const adapter = transmitAdapter(() => {
+      if (broken) throw new Error('chunk failed')
+      return Promise.resolve(transmit)
+    }, timers)
+    const quiet = silenceErrors()
+    const off = adapter.subscribe('ch/1', () => {})
+    await tick(5)
+    off()
+    await tick(5)
+    broken = false
+    adapter.subscribe('ch/1', () => {})
+    await tick(10)
+    quiet.restore()
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+  })
+
+  test('a rejected Transmit promise is handled even if nothing subscribes', async ({ assert }) => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    const quiet = silenceErrors()
+    transmitAdapter(Promise.reject(new Error('no transmit')))
+    await tick(10)
+    quiet.restore()
+    process.off('unhandledRejection', onUnhandled)
+    assert.deepEqual(unhandled, [])
+    assert.lengthOf(quiet.errors, 1)
+  })
+
+  test('a failed load is retried after 5s and the pending subscription goes live', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    const timers = fakeTimers()
+    let calls = 0
+    const adapter = transmitAdapter(async () => {
+      calls++
+      if (calls === 1) throw new Error('chunk failed')
+      return transmit
+    }, timers)
+    const quiet = silenceErrors()
+    let ready = 0
+    adapter.subscribe(
+      'ch/1',
+      () => {},
+      () => ready++
+    )
+    await tick(5)
+    assert.equal(calls, 1)
+    assert.deepEqual(timers.delays(), [5000])
+
+    timers.runNext()
+    await tick(10)
+    quiet.restore()
+    assert.equal(calls, 2)
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+    assert.equal(ready, 1)
+  })
+
+  test('the load gives up after three failures, until someone subscribes again', async ({
+    assert,
+  }) => {
+    const timers = fakeTimers()
+    let calls = 0
+    const adapter = transmitAdapter(async () => {
+      calls++
+      throw new Error('chunk failed')
+    }, timers)
+    const quiet = silenceErrors()
+    adapter.subscribe('ch/1', () => {})
+    await tick(5)
+    timers.runNext()
+    await tick(5)
+    timers.runNext()
+    await tick(5)
+    assert.equal(calls, 3)
+    assert.deepEqual(timers.seen, [5000, 30000])
+    assert.deepEqual(timers.delays(), [])
+
+    adapter.subscribe('ch/2', () => {})
+    await tick(5)
+    quiet.restore()
+    assert.equal(calls, 4)
+  })
+
+  test('no retry is left pending once nothing is subscribed', async ({ assert }) => {
+    const timers = fakeTimers()
+    let calls = 0
+    const adapter = transmitAdapter(async () => {
+      calls++
+      throw new Error('chunk failed')
+    }, timers)
+    const quiet = silenceErrors()
+    const off = adapter.subscribe('ch/1', () => {})
+    await tick(5)
+    off()
+    await tick(5)
+    timers.runNext()
+    await tick(5)
+    quiet.restore()
+    assert.equal(calls, 1)
   })
 
   test('onReconnect alone never calls the factory: only a subscription loads Transmit', async ({

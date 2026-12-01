@@ -157,6 +157,20 @@ test.group('initNotifications | page sources', (group) => {
   })
 })
 
+test.group('initNotifications | pages without the prop', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  test('a load waiting for the prop ends on a page that does not carry it', async ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    const loading = client.inbox.load()
+    bindings.emitPage({ other: 1 })
+    await loading
+    assert.isFalse(client.inbox.store.getSnapshot().loading)
+    assert.lengthOf(bindings.requests, 0)
+  })
+})
+
 test.group('initNotifications | singleton', (group) => {
   group.each.teardown(() => getNotificationsClient()?.destroy())
 

@@ -126,12 +126,32 @@ interface ChannelEntry {
  * apps that load Transmit on demand). A factory is called once, on the
  * first `subscribe`, never by `onReconnect` or `uid()`: a page without a
  * channel (logged out) opens no connection. Until it resolves
- * `uid()` is `null`, and listeners attach when it does. A failed load is
- * logged and leaves the adapter inert.
+ * `uid()` is `null`, and listeners attach when it does.
+ *
+ * A factory that fails (a chunk that did not download, usually) is called
+ * again after 5s and then 30s while something is still subscribed: nothing
+ * else would retry it, since there is no connection to come back and the
+ * channel rarely changes. After that it waits for the next `subscribe`. A
+ * promise that rejects cannot be asked again and leaves the adapter inert.
  */
 export type TransmitSource = TransmitLike | Promise<TransmitLike> | (() => Promise<TransmitLike>)
 
-export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
+/** @internal Timers are injectable so tests do not wait for real seconds. */
+export interface TransmitAdapterTimers {
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (timer: unknown) => void
+}
+
+const RETRY_DELAYS = [5000, 30000]
+
+export function transmitAdapter(
+  source: TransmitSource,
+  timers: TransmitAdapterTimers = {}
+): RealtimeAdapter {
+  const setTimer = timers.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = timers.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>))
+  let retries = 0
+  let retryTimer: unknown = null
   const entries = new Map<string, ChannelEntry>()
   let transmit: TransmitLike | null = null
   let loading: Promise<TransmitLike | null> | null = null
@@ -156,18 +176,47 @@ export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
 
   function load(): Promise<TransmitLike | null> {
     if (loading) return loading
-    const pending = typeof source === 'function' ? source() : source
-    loading = Promise.resolve(pending).then(adopt, (error) => {
-      console.error(`${LOG_PREFIX} could not load the Transmit client`, error)
-      return null
-    })
-    return loading
+    // Inside a `then`, so a factory that throws synchronously is a failed
+    // load like any other instead of an exception in the channel queue.
+    const attempt = Promise.resolve()
+      .then(() => (typeof source === 'function' ? source() : source))
+      .then(adopt, (error) => {
+        console.error(`${LOG_PREFIX} could not load the Transmit client`, error)
+        if (typeof source === 'function') {
+          // Forgotten, so the next attempt calls the factory again.
+          if (loading === attempt) loading = null
+          retryLater()
+        }
+        return null
+      })
+    loading = attempt
+    return attempt
+  }
+
+  function retryLater() {
+    if (retryTimer !== null || retries >= RETRY_DELAYS.length) return
+    retryTimer = setTimer(() => {
+      retryTimer = null
+      // Whoever is still subscribed gets another go; `ensure` loads again.
+      for (const [channel, entry] of entries) {
+        if (entry.handlers.size > 0 && !entry.live) {
+          schedule(channel, entry, () => ensure(channel, entry))
+        }
+      }
+    }, RETRY_DELAYS[retries++])
   }
 
   if (typeof source === 'object' && !('then' in source)) adopt(source)
+  // A promise is already running: its rejection is handled here, or it
+  // would surface as an unhandled one on a page that never subscribes.
+  else if (typeof source === 'object') void load()
 
   function schedule(channel: string, entry: ChannelEntry, op: () => Promise<void>) {
-    const run = entry.tail.then(op)
+    // The queue outlives any one operation: an error is logged and the
+    // next one still runs, instead of every later op being skipped.
+    const run = entry.tail.then(op).catch((error) => {
+      console.error(`${LOG_PREFIX} realtime operation failed on "${channel}"`, error)
+    })
     entry.tail = run
     void run.then(() => {
       // Forget idle channels, unless something was queued meanwhile.
@@ -269,6 +318,8 @@ export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
       const handler = (msg: RealtimeMessage) => onMessage(msg)
       current.handlers.add(handler)
       if (onReady) current.waiting.set(handler, onReady)
+      // A new subscription is a fresh reason to try a client that gave up.
+      if (transmit === null && retryTimer === null) retries = 0
       // On a live channel this only reports ready, in order with the queue.
       schedule(channel, current, () => ensure(channel, current))
 
@@ -279,6 +330,11 @@ export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
         current.handlers.delete(handler)
         current.waiting.delete(handler)
         if (current.handlers.size === 0) schedule(channel, current, () => release(current))
+        // Nobody left to retry for.
+        if (retryTimer !== null && ![...entries.values()].some((e) => e.handlers.size > 0)) {
+          clearTimer(retryTimer)
+          retryTimer = null
+        }
       }
     },
 

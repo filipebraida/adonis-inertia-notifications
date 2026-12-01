@@ -526,6 +526,11 @@ initNotifications({
 })
 ```
 
+A factory that fails (a chunk that did not download) is called again after 5 s
+and 30 s while a channel is subscribed, and then on the next subscription. A
+`load()` called on a page whose props do not carry the inbox prop ends without
+a request.
+
 Without Transmit, the counts follow page visits; add polling if you want them
 to move on their own:
 
