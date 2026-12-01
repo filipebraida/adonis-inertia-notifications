@@ -177,7 +177,7 @@
     "prettier": "^3.10.1",
     "release-it": "^19.2.4",
     "supertest": "^7.3.2",
-    "tempura": "^1.0.1",
+    "tempura": "0.4.1",
     "tsdown": "^0.22.14",
     "typescript": "~6.0.3"
   },

@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises'
+
 import type Configure from '@adonisjs/core/commands/configure'
 
 import { stubsRoot } from './stubs/main.js'
@@ -6,9 +8,22 @@ export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
   await codemods.makeUsingStub(stubsRoot, 'config/inbox.stub', {})
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
-    time: Date.now(),
-  })
+  /**
+   * The migration file name carries a timestamp, so running configure again
+   * would publish a second copy and the next migrate would fail with "table
+   * already exists". Publish it only once.
+   */
+  const migrationsDir = command.app.migrationsPath()
+  const published = await readdir(migrationsDir).catch(() => [] as string[])
+  if (published.some((file) => file.endsWith('_create_inbox_notifications_table.ts'))) {
+    command.logger
+      .action('create database/migrations/*_create_inbox_notifications_table.ts')
+      .skipped('already exists')
+  } else {
+    await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
+      time: Date.now(),
+    })
+  }
 
   await codemods.updateRcFile((rcFile) => {
     rcFile.addProvider('adonis-inertia-notifications/notifications_provider')

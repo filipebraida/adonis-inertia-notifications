@@ -69,29 +69,44 @@ test.group('commands | inbox:prune', () => {
   })
 })
 
-test.group('commands | make:inbox-notification', () => {
-  test('generates a normalized notification class', async ({ assert }) => {
-    const root = new URL('./tests/tmp/make-app/', BASE_URL)
+test.group('commands | make:inbox-notification', (group) => {
+  const root = new URL('./tests/tmp/make-app/', BASE_URL)
+
+  group.each.setup(async () => {
     await rm(root, { recursive: true, force: true })
     await mkdir(root, { recursive: true })
+  })
+  group.each.teardown(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
 
+  async function make(name: string) {
     const ignitor = new IgnitorFactory().withCoreConfig().withCoreProviders().create(root)
     const app = ignitor.createApp('console')
     await app.init()
     await app.boot()
     const ace = await app.container.make('ace')
     ace.ui.switchMode('raw')
-
-    const command = await ace.create(MakeInboxNotification, ['invoice_paid_notification'])
+    const command = await ace.create(MakeInboxNotification, [name])
     await command.exec()
+  }
 
-    const file = await readFile(
-      new URL('app/notifications/invoice_paid_notification.ts', root),
-      'utf8'
-    )
-    assert.include(file, 'export default class InvoicePaidNotification extends Notification')
-    assert.include(file, "name: 'Invoice paid'")
-    assert.include(file, '.from(this)')
-    await rm(root, { recursive: true, force: true })
-  })
+  for (const name of [
+    'invoice_paid_notification',
+    'InvoicePaid',
+    'InvoicePaidNotification',
+    'invoice-paid-notification',
+  ]) {
+    test(`normalizes "${name}"`, async ({ assert }) => {
+      await make(name)
+
+      const file = await readFile(
+        new URL('app/notifications/invoice_paid_notification.ts', root),
+        'utf8'
+      )
+      assert.include(file, 'export default class InvoicePaidNotification extends Notification')
+      assert.include(file, "name: 'Invoice paid'")
+      assert.include(file, '.from(this)')
+    })
+  }
 })

@@ -32,7 +32,7 @@ const APP_DIR = new URL('./tests/tmp/configure-app/', BASE_URL)
  * Runs the real Configure command against a scratch app, so the codemods
  * actually rewrite adonisrc.ts and start/kernel.ts.
  */
-async function runConfigure() {
+async function runConfigure(times = 1) {
   await rm(APP_DIR, { recursive: true, force: true })
   await mkdir(new URL('start/', APP_DIR), { recursive: true })
   await mkdir(new URL('database/migrations/', APP_DIR), { recursive: true })
@@ -63,7 +63,11 @@ async function runConfigure() {
   const ace = await app.container.make('ace')
   ace.ui.switchMode('raw')
   const command = await ace.create(Configure, ['adonis-inertia-notifications'])
-  await configure(command)
+  for (let i = 0; i < times; i++) {
+    await configure(command)
+    // Timestamps are in milliseconds; make sure a second run would get a new one.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
   return { app, logs: ace.ui.logger.getLogs().map((log) => log.message) }
 }
 
@@ -104,6 +108,16 @@ test.group('configure', (group) => {
     assert.isAbove(
       kernel.indexOf('adonis-inertia-notifications/toast_middleware'),
       kernel.indexOf('session_middleware')
+    )
+  })
+
+  test('does not publish a second migration when run again', async ({ assert }) => {
+    await runConfigure(2)
+
+    const migrations = await readdir(new URL('database/migrations/', APP_DIR))
+    assert.lengthOf(
+      migrations.filter((file) => file.endsWith('_create_inbox_notifications_table.ts')),
+      1
     )
   })
 
