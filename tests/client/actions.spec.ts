@@ -17,15 +17,22 @@ const base: ActionData = {
 
 test.group('runAction', (group) => {
   const realOpen = window.open
+  const realAssign = window.location.assign
   const opened: unknown[][] = []
+  const assigned: string[] = []
   group.each.setup(() => {
     opened.length = 0
+    assigned.length = 0
     window.open = ((...args: unknown[]) => {
       opened.push(args)
       return null
     }) as unknown as typeof window.open
+    window.location.assign = (url: string | URL) => {
+      assigned.push(String(url))
+    }
     return () => {
       window.open = realOpen
+      window.location.assign = realAssign
     }
   })
 
@@ -78,6 +85,49 @@ test.group('runAction', (group) => {
     }
     assert.lengthOf(opened, 0)
     assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('relative paths that are not rooted are refused', ({ assert }) => {
+    const bindings = fakeBindings()
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      for (const url of ['x', '//evil.com', '/\\evil.com', '/\t/evil.com']) {
+        runAction({ ...base, url }, bindings)
+      }
+    } finally {
+      console.warn = warn
+    }
+    assert.lengthOf(bindings.visits, 0)
+    assert.lengthOf(assigned, 0)
+  })
+
+  test('another origin without external leaves through the browser, not Inertia', ({ assert }) => {
+    // An Inertia visit to another origin would fail as a cross-origin XHR.
+    const bindings = fakeBindings()
+    runAction({ ...base, url: 'https://elsewhere.test/a' }, bindings)
+    runAction({ ...base, url: 'mailto:a@b.c' }, bindings)
+    assert.deepEqual(assigned, ['https://elsewhere.test/a', 'mailto:a@b.c'])
+    assert.lengthOf(bindings.visits, 0)
+    assert.lengthOf(opened, 0)
+  })
+
+  test('an absolute url on the current origin is still an Inertia visit', ({ assert }) => {
+    const happyDOM = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
+    const previous = window.location.href
+    happyDOM.setURL('http://app.test/page')
+    try {
+      const bindings = fakeBindings()
+      runAction({ ...base, url: 'http://app.test/same' }, bindings)
+      runAction({ ...base, url: 'http://other.test/same' }, bindings)
+      assert.deepEqual(
+        bindings.visits.map((v) => v.url),
+        ['http://app.test/same']
+      )
+      assert.deepEqual(assigned, ['http://other.test/same'])
+    } finally {
+      happyDOM.setURL(previous)
+    }
   })
 
   test('mailto and https external urls open', ({ assert }) => {

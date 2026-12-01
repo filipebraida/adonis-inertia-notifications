@@ -7,7 +7,7 @@ import supertest from 'supertest'
 import { v7 } from 'uuid'
 
 import { TRANSMIT_UID_HEADER } from '../../index.js'
-import { isSafeUrl, safeUrl } from '../../src/http/safe_url.js'
+import { isSafeUrl, safeUrl, sanitizeUrl } from '../../src/http/safe_url.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -402,6 +402,15 @@ test.group('safeUrl', () => {
     assert.equal(safeUrl('JaVaScRiPt:alert(1)'), '/')
     assert.equal(safeUrl('\\\\evil.com'), '/')
     assert.equal(safeUrl('/a\nb'), '/')
+  })
+
+  test('mailto and tel are fine links but not redirect targets', ({ assert }) => {
+    assert.equal(sanitizeUrl('mailto:a@b.c'), 'mailto:a@b.c')
+    assert.equal(sanitizeUrl('tel:+1'), 'tel:+1')
+    assert.isNull(sanitizeUrl('javascript:x'))
+    // A redirect to mailto: would leave the browser on a blank response.
+    assert.equal(safeUrl('mailto:a@b.c'), '/')
+    assert.equal(safeUrl('tel:+1'), '/')
   })
 
   test('isSafeUrl follows the same rule', ({ assert }) => {
