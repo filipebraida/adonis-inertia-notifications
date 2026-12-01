@@ -877,6 +877,52 @@ test.group('Inbox store | mark all without a list', () => {
   })
 })
 
+test.group('Inbox store | mark all with a list', () => {
+  // The first page holds 2 items, but 10 are unread in all.
+  async function partial(filter: 'all' | 'unread' | 'archived', route: string) {
+    const answer = deferred<HttpResponseLike>()
+    const query = filter === 'all' ? '' : `?filter=${filter}`
+    const items =
+      filter === 'archived'
+        ? [item(ID1, { archivedAt: 'x' }), item(ID2, { archivedAt: 'x' })]
+        : [item(ID1), item(ID2)]
+    const ctx = setup({
+      [`get ${BASE}${query}`]: list(items, counts(10, 8), ID2),
+      [`post ${BASE}/${route}`]: () => answer.promise,
+    })
+    ctx.api.hydrate(prop({ latestIds: [ID1], counts: counts(10, 8) }))
+    await ctx.api.load(filter)
+    return { ...ctx, answer }
+  }
+
+  test('markAllRead zeroes the counts, not only the loaded rows', async ({ assert }) => {
+    for (const filter of ['all', 'unread'] as const) {
+      const { api, state, answer } = await partial(filter, 'read')
+      const pending = api.markAllRead()
+      assert.deepEqual(state().counts, counts(0, 0), filter)
+      answer.resolve(change('read', [ID1, ID2], counts(0, 0)))
+      await pending
+    }
+  })
+
+  test('markAllSeen zeroes unseen and keeps unread', async ({ assert }) => {
+    const { api, state, answer } = await partial('all', 'seen')
+    const pending = api.markAllSeen()
+    assert.deepEqual(state().counts, counts(10, 0))
+    answer.resolve(change('seen', [ID1, ID2], counts(10, 0)))
+    await pending
+  })
+
+  test('the archived filter leaves the counts to the server', async ({ assert }) => {
+    const { api, state, answer } = await partial('archived', 'read')
+    const pending = api.markAllRead()
+    assert.deepEqual(state().counts, counts(10, 8))
+    answer.resolve(change('read', [], counts(0, 0)))
+    await pending
+    assert.deepEqual(state().counts, counts(0, 0))
+  })
+})
+
 test.group('Inbox store | refresh', () => {
   test('a logout while the counts are in flight drops them', async ({ assert }) => {
     const answer = deferred<HttpResponseLike>()

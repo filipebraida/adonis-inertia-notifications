@@ -339,13 +339,17 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       s.filter !== 'archived' && s.items.length > 0
         ? s.items.reduce((max, i) => (i.id > max ? i.id : max), s.items[0].id)
         : latestIds[0]
-    // Without a list there are no items to count down from: assume the
-    // bounded change covers every counted item until the server answers.
-    const counts = s.loaded
-      ? undefined
-      : kind === 'read'
-        ? { unread: 0, unseen: 0 }
-        : { unread: s.counts.unread, unseen: 0 }
+    // The bound covers every counted item (they all sort at or below the
+    // newest one the user could see), including those on pages not loaded
+    // yet: counting down only the loaded rows would leave the bell showing
+    // the rest until the server answers. In the archived filter the loaded
+    // rows are not counted and the bound is a guess, so the counts wait.
+    const counts =
+      s.loaded && s.filter === 'archived'
+        ? undefined
+        : kind === 'read'
+          ? { unread: 0, unseen: 0 }
+          : { unread: s.counts.unread, unseen: 0 }
     return optimistic(
       kind,
       (i) => i.archivedAt === null && (before === undefined || i.id <= before),
