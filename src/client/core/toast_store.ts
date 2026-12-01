@@ -1,0 +1,208 @@
+import type { ToastData } from '../../wire.js'
+import { TOASTS_HEADER } from '../../wire.js'
+import type { InertiaBindings } from './inertia.js'
+import { createStore, type ExternalStore } from './store.js'
+
+export interface ToastState {
+  toasts: ToastData[]
+}
+
+export interface ToastOptions {
+  description?: string
+  duration?: number | null
+}
+
+export interface ToastApi {
+  store: ExternalStore<ToastState>
+  show(t: Partial<ToastData> & { title: string }): string
+  success(title: string, opts?: ToastOptions): string
+  info(title: string, opts?: ToastOptions): string
+  warning(title: string, opts?: ToastOptions): string
+  error(title: string, opts?: ToastOptions): string
+  dismiss(id?: string): void
+  pause(id: string): void
+  resume(id: string): void
+}
+
+export interface ToastApiOptions {
+  /** Maximum visible toasts; the oldest leaves first. Defaults to 5. */
+  max?: number
+  /** Clock and timers are injectable so tests do not depend on real time. */
+  now?: () => number
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (handle: unknown) => void
+}
+
+const DEFAULT_DURATION = 5000
+
+/** Stable reference: `getServerSnapshot` must not return a new object each call. */
+const SERVER_STATE: ToastState = Object.freeze({ toasts: [] }) as ToastState
+
+let counter = 0
+function newId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+  counter += 1
+  return `t-${counter}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
+  const max = opts.max ?? 5
+  const now = opts.now ?? Date.now
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
+
+  const core = createStore<ToastState>({ toasts: [] }, SERVER_STATE)
+
+  // Timer bookkeeping per toast: the handle while running, the time left
+  // while paused, and when the current run started.
+  const timers = new Map<string, { handle: unknown; startedAt: number; remaining: number }>()
+  const paused = new Map<string, number>()
+
+  function stopTimer(id: string) {
+    const t = timers.get(id)
+    if (t) clearTimer(t.handle)
+    timers.delete(id)
+  }
+
+  function forget(id: string) {
+    stopTimer(id)
+    paused.delete(id)
+  }
+
+  function startTimer(id: string, ms: number) {
+    stopTimer(id)
+    const handle = setTimer(() => {
+      timers.delete(id)
+      dismiss(id)
+    }, ms)
+    timers.set(id, { handle, startedAt: now(), remaining: ms })
+  }
+
+  function dismiss(id?: string) {
+    if (id === undefined) {
+      for (const t of core.get().toasts) forget(t.id)
+      core.set({ toasts: [] })
+      return
+    }
+    forget(id)
+    const toasts = core.get().toasts
+    if (toasts.some((t) => t.id === id)) core.set({ toasts: toasts.filter((t) => t.id !== id) })
+  }
+
+  function show(input: Partial<ToastData> & { title: string }): string {
+    const toast: ToastData = {
+      id: input.id ?? newId(),
+      type: input.type ?? 'info',
+      title: input.title,
+      description: input.description ?? null,
+      duration: input.duration === undefined ? DEFAULT_DURATION : input.duration,
+      actions: input.actions ?? [],
+    }
+    forget(toast.id)
+    let toasts = [...core.get().toasts.filter((t) => t.id !== toast.id), toast]
+    while (toasts.length > max) {
+      forget(toasts[0].id)
+      toasts = toasts.slice(1)
+    }
+    core.set({ toasts })
+    if (toast.duration !== null) startTimer(toast.id, toast.duration)
+    return toast.id
+  }
+
+  function pause(id: string) {
+    const t = timers.get(id)
+    if (!t) return
+    paused.set(id, Math.max(0, t.remaining - (now() - t.startedAt)))
+    stopTimer(id)
+  }
+
+  function resume(id: string) {
+    const left = paused.get(id)
+    if (left === undefined) return
+    paused.delete(id)
+    startTimer(id, left)
+  }
+
+  const typed =
+    (type: ToastData['type']) =>
+    (title: string, o: ToastOptions = {}) =>
+      show({ title, type, ...o })
+
+  return {
+    store: core.store,
+    show,
+    success: typed('success'),
+    info: typed('info'),
+    warning: typed('warning'),
+    error: typed('error'),
+    dismiss,
+    pause,
+    resume,
+  }
+}
+
+function isToast(value: unknown): value is ToastData {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as ToastData).title === 'string' &&
+    typeof (value as ToastData).id === 'string'
+  )
+}
+
+/** base64 of UTF-8 JSON; `atob` alone would garble accents. */
+function decodeHeader(value: string): unknown {
+  const binary = atob(value)
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  return JSON.parse(new TextDecoder().decode(bytes))
+}
+
+/**
+ * Feeds the store from flash data and from the toasts header of Inertia's
+ * http responses. Malformed payloads are ignored, warning once.
+ */
+export function connectToastSources(
+  api: ToastApi,
+  bindings: InertiaBindings,
+  flashKey: string
+): () => void {
+  let warned = false
+  const warn = (what: string) => {
+    if (warned) return
+    warned = true
+    console.warn(`[notifications] ignoring malformed toast payload (${what})`)
+  }
+  const add = (list: unknown, what: string) => {
+    if (!Array.isArray(list)) return warn(what)
+    for (const item of list) {
+      if (isToast(item)) api.show(item)
+      else warn(what)
+    }
+  }
+
+  const offFlash = bindings.onFlash((flash) => {
+    const slot = flash?.[flashKey]
+    if (slot === undefined || slot === null) return
+    const toasts = (slot as { toasts?: unknown }).toasts
+    if (toasts === undefined) return
+    add(toasts, 'flash')
+  })
+
+  const header = TOASTS_HEADER.toLowerCase()
+  const offHttp = bindings.onHttpResponse((res) => {
+    const value = res.headers[header]
+    if (!value) return
+    let decoded: unknown
+    try {
+      decoded = decodeHeader(value)
+    } catch {
+      return warn('header')
+    }
+    add(decoded, 'header')
+  })
+
+  return () => {
+    offFlash()
+    offHttp()
+  }
+}

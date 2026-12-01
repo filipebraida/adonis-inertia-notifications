@@ -1,0 +1,66 @@
+import { test } from '@japa/runner'
+
+import { runAction } from '../../src/client/core/actions.ts'
+import type { ActionData } from '../../src/wire.ts'
+import { fakeBindings } from './helpers.ts'
+
+const base: ActionData = {
+  label: 'Go',
+  url: '/x',
+  method: 'get',
+  data: null,
+  external: false,
+  newTab: false,
+  event: null,
+  payload: null,
+}
+
+test.group('runAction', (group) => {
+  const realOpen = window.open
+  const opened: unknown[][] = []
+  group.each.setup(() => {
+    opened.length = 0
+    window.open = ((...args: unknown[]) => {
+      opened.push(args)
+      return null
+    }) as unknown as typeof window.open
+    return () => {
+      window.open = realOpen
+    }
+  })
+
+  test('event dispatches a CustomEvent with the payload', ({ assert }) => {
+    const bindings = fakeBindings()
+    let detail: unknown = null
+    const listener = (e: Event) => (detail = (e as CustomEvent).detail)
+    window.addEventListener('my:event', listener)
+    runAction({ ...base, url: null, event: 'my:event', payload: { a: 1 } }, bindings)
+    window.removeEventListener('my:event', listener)
+    assert.deepEqual(detail, { a: 1 })
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('external opens in the same window with noopener', ({ assert }) => {
+    runAction({ ...base, url: 'https://a.test', external: true }, fakeBindings())
+    assert.deepEqual(opened, [['https://a.test', '_self', 'noopener']])
+  })
+
+  test('newTab opens a new tab', ({ assert }) => {
+    runAction({ ...base, newTab: true }, fakeBindings())
+    assert.deepEqual(opened, [['/x', '_blank', 'noopener']])
+  })
+
+  test('otherwise it visits through Inertia', ({ assert }) => {
+    const bindings = fakeBindings()
+    runAction({ ...base, method: 'post', data: { k: 1 } }, bindings)
+    assert.deepEqual(bindings.visits, [{ url: '/x', method: 'post', data: { k: 1 } }])
+    assert.lengthOf(opened, 0)
+  })
+
+  test('null url without event does nothing', ({ assert }) => {
+    const bindings = fakeBindings()
+    runAction({ ...base, url: null }, bindings)
+    assert.lengthOf(bindings.visits, 0)
+    assert.lengthOf(opened, 0)
+  })
+})
