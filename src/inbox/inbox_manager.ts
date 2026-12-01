@@ -82,6 +82,14 @@ export class InboxManager {
   }
 
   /**
+   * The realtime channel of a notifiable, when the broadcaster names one.
+   * The client reads it from the shared prop to know what to subscribe to.
+   */
+  channelFor(target: NotifiableRef): string | null {
+    return this.#broadcaster?.channelFor?.(target) ?? null
+  }
+
+  /**
    * Persists a message for the target and announces it. Returns `null` when
    * a `once()` key already exists, since nothing new was stored.
    */

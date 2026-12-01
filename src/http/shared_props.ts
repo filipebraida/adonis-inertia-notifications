@@ -65,8 +65,8 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
   ])
   return {
     url: inboxUrl(manager),
-    // Filled by the realtime transport (Plano 2).
-    channel: null,
+    // Named by the realtime transport, when one is plugged in.
+    channel: manager.channelFor(target),
     allowedActions: allowedActions(manager.config),
     counts,
     latestIds: latest.map((row) => row.id),

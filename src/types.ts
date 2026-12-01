@@ -57,12 +57,23 @@ declare module '@adonisjs/core/http' {
 /**
  * Pushes inbox events to the browser. The manager only knows this interface,
  * so the transport (Transmit, in the next plan) is plugged in from outside.
+ * Methods may be async: the manager awaits them, and a rejection is logged,
+ * never thrown at the caller.
  */
 export interface InboxBroadcaster {
-  arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void
+  /**
+   * A new item, or a `key()` send that replaced an existing one: then `id`
+   * is an id the client may already hold, and it updates that item in place.
+   */
+  arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void | Promise<void>
   changed(
     target: NotifiableRef,
     payload: { change: InboxChange; counts: InboxCounts },
     exceptUid?: string
-  ): void
+  ): void | Promise<void>
+  /**
+   * The channel a notifiable's browser subscribes to. When present, the
+   * shared prop's `channel` carries it; without it the prop says `null`.
+   */
+  channelFor?(target: NotifiableRef): string
 }

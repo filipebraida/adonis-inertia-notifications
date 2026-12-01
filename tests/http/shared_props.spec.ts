@@ -232,6 +232,22 @@ test.group('shareInbox', (group) => {
     assert.equal(value.url, '/app/inbox')
   })
 
+  test('channel comes from the broadcaster when it names one', async ({ assert }) => {
+    const { manager } = await setup()
+    const noop = () => {}
+    manager.setBroadcaster({ arrived: noop, changed: noop })
+    let value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.isNull(value.channel)
+
+    manager.setBroadcaster({
+      arrived: async () => {},
+      changed: async () => {},
+      channelFor: (target) => `inbox/${target.type}/${target.id}`,
+    })
+    value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.channel, 'inbox/users/1')
+  })
+
   test('is rendered as an always prop by Inertia', async ({ assert }) => {
     const { seed } = await setup()
     await seed(me, 2)

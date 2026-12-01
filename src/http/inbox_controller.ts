@@ -11,6 +11,7 @@ import type {
   ListResponse,
   NotifiableRef,
 } from '../types.js'
+import { TRANSMIT_UID_HEADER } from '../wire.js'
 import { safeUrl } from './safe_url.js'
 import { batchValidator, bulkValidator, completeValidator, listValidator } from './validators.js'
 
@@ -200,7 +201,7 @@ export class InboxController {
   }
 
   #exceptUid(ctx: HttpContext): string | undefined {
-    return ctx.request.header('x-transmit-uid') || undefined
+    return ctx.request.header(TRANSMIT_UID_HEADER) || undefined
   }
 
   /**

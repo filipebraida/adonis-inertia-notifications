@@ -24,7 +24,9 @@ async function setup() {
   const manager = await app.container.make('inbox.manager')
   const arrived: Array<{ target: NotifiableRef; payload: { id: string; counts: InboxCounts } }> = []
   const broadcaster: InboxBroadcaster = {
-    arrived: (target, payload) => arrived.push({ target, payload }),
+    arrived: (target, payload) => {
+      arrived.push({ target, payload })
+    },
     changed: () => {},
   }
   const rows = () => db.from('inbox_notifications').select('*').orderBy('id')

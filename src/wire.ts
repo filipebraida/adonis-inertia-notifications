@@ -1,11 +1,21 @@
 /**
  * The JSON contract between the server and the browser: every shape the
- * routes answer, the shared prop and the toasts carry. It is the single
- * source of truth for both sides, which is why this module imports nothing
- * and augments nothing. A browser tsconfig can import it through
+ * routes answer, the shared prop and the toasts carry, plus the two header
+ * names both sides use. It is the single source of truth for both sides,
+ * which is why this module imports nothing and augments nothing. A browser tsconfig can import it through
  * `adonis-inertia-notifications/wire` without pulling the AdonisJS module
  * augmentations (and their packages) into the client build.
  */
+
+/**
+ * Request header carrying the realtime connection id of the tab that made a
+ * change. The server leaves that tab out of the broadcast, since it already
+ * applied the change from the HTTP response.
+ */
+export const TRANSMIT_UID_HEADER = 'x-transmit-uid'
+
+/** Response header with the toasts of a JSON response, base64 of a `ToastData[]`. */
+export const TOASTS_HEADER = 'X-Notifications-Toasts'
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error'
 

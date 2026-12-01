@@ -27,3 +27,4 @@ export type {
   InboxBroadcaster,
 } from './src/types.js'
 export type * from './src/wire.js'
+export { TRANSMIT_UID_HEADER, TOASTS_HEADER } from './src/wire.js'

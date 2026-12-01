@@ -28,8 +28,9 @@ async function setup(inbox?: InboxConfig) {
   const changed: Changed[] = []
   const broadcaster: InboxBroadcaster = {
     arrived: () => {},
-    changed: (target, { change, counts }, except) =>
-      changed.push({ target, change, counts, except }),
+    changed: (target, { change, counts }, except) => {
+      changed.push({ target, change, counts, except })
+    },
   }
 
   /** Stores `n` messages for the target and returns their ids, oldest first. */

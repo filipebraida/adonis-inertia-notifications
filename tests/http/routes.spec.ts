@@ -6,6 +6,7 @@ import type { NextFn } from '@adonisjs/core/types/http'
 import supertest from 'supertest'
 import { v7 } from 'uuid'
 
+import { TRANSMIT_UID_HEADER } from '../../index.js'
 import { isSafeUrl, safeUrl } from '../../src/http/safe_url.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
@@ -249,10 +250,16 @@ test.group('HTTP routes', (group) => {
   test('the X-Transmit-Uid header is passed on as exceptUid', async ({ assert }) => {
     const { api, seed, manager } = await setup()
     const excepts: Array<string | undefined> = []
-    manager.setBroadcaster({ arrived: () => {}, changed: (_t, _p, except) => excepts.push(except) })
+    manager.setBroadcaster({
+      arrived: () => {},
+      changed: (_t, _p, except) => {
+        excepts.push(except)
+      },
+    })
     const [id] = await seed(me, 1)
 
-    await api.post(`/${id}/read`).set('x-transmit-uid', 'tab-1')
+    assert.equal(TRANSMIT_UID_HEADER, 'x-transmit-uid')
+    await api.post(`/${id}/read`).set(TRANSMIT_UID_HEADER, 'tab-1')
     assert.deepEqual(excepts, ['tab-1'])
   })
 

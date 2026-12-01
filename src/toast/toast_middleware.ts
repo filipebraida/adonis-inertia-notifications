@@ -1,9 +1,11 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 
+import { TOASTS_HEADER } from '../wire.js'
 import { previousToasts, toastFlashKey } from './flash.js'
 
-export const TOASTS_HEADER = 'X-Notifications-Toasts'
+// Kept here too, where it was first exported.
+export { TOASTS_HEADER }
 
 /**
  * Delivers the toasts nobody rendered. Register it after the session
