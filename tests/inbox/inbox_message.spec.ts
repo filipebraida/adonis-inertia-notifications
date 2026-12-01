@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { DateTime } from 'luxon'
 import { readFileSync } from 'node:fs'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
@@ -108,5 +109,19 @@ test.group('InboxMessage', () => {
     assert.equal(m.getGroup(), 'g')
     assert.isTrue(m.isQuiet())
     assert.strictEqual(m.getTransaction(), trx)
+  })
+
+  test('toData serializes values like JSON (DateTime to ISO)', ({ assert }) => {
+    const data = InboxMessage.make('Vence {date}', {
+      date: DateTime.fromISO('2026-12-01T10:00:00Z', { zone: 'utc' }),
+    }).toData()
+    assert.equal(data.titleValues.date, '2026-12-01T10:00:00.000Z')
+  })
+
+  test('toData drops functions instead of throwing', ({ assert }) => {
+    const data = InboxMessage.make('T')
+      .with({ fn: () => 1, n: 1 })
+      .toData()
+    assert.deepEqual(data.meta, { n: 1 })
   })
 })

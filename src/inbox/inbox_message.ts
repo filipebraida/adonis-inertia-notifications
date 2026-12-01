@@ -163,6 +163,8 @@ export class InboxMessage {
   }
 
   toData(): InboxData {
-    return structuredClone(this.#data)
+    // O destino é uma coluna JSON, então a cópia segue a semântica de JSON:
+    // respeita toJSON (ex.: DateTime vira ISO) e descarta funções.
+    return JSON.parse(JSON.stringify(this.#data))
   }
 }
