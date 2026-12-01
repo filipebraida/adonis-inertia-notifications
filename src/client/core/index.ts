@@ -13,7 +13,25 @@ export { runAction } from './actions.js'
 export { InboxHttpError } from './http.js'
 export type { InboxApi, InboxState } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
-export type { ToastApi, ToastState } from './toast_store.js'
+export type {
+  PromiseMessages,
+  PromiseToast,
+  ToastAction,
+  ToastActionInput,
+  ToastApi,
+  ToastCloseReason,
+  ToastContent,
+  ToastInput,
+  ToastOptions,
+  ToastSettings,
+  ToastState,
+  ToastUpdate,
+  TrackMessages,
+  VisibleToast,
+  VisitCallbacks,
+} from './toast_store.js'
+export type { ActionOutcome, RunnableAction } from './actions.js'
+export type { VisitOptions } from './inertia.js'
 export { DEFAULT_TRANSLATIONS, setTranslations, trans } from '../ui/translations.js'
 export type { TranslationKey, TranslationParams, TranslationValue } from '../ui/translations.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'

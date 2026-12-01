@@ -1,11 +1,11 @@
 import { useRef, useSyncExternalStore } from 'react'
 
-import type { ActionData, ToastData } from '../../wire.js'
-import { runAction, type ToastApi } from '../core/index.js'
+import type { ActionData } from '../../wire.js'
+import { runAction, type ToastApi, type ToastState, type VisibleToast } from '../core/index.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 
-export type ToastActions = Omit<ToastApi, 'store'> & {
-  /** Runs a toast action (visit, external link or DOM event) through this client. */
+export type ToastActions = Omit<ToastApi, 'store' | 'clear'> & {
+  /** Runs an action (visit, external link or DOM event) through this client, outside any toast. */
   runAction(action: ActionData): void
 }
 
@@ -15,24 +15,24 @@ const actionsCache = new WeakMap<ToastApi, ToastActions>()
 function actionsOf({ toast: api, bindings }: ClientStores): ToastActions {
   let actions = actionsCache.get(api)
   if (!actions) {
-    actions = {
-      show: api.show,
-      success: api.success,
-      info: api.info,
-      warning: api.warning,
-      error: api.error,
-      dismiss: api.dismiss,
-      pause: api.pause,
-      resume: api.resume,
-      runAction: (action) => runAction(action, bindings),
-    }
+    // Everything but the store and `clear` (which belongs to the client's
+    // teardown). The api's functions close over their store, so they are
+    // already stable.
+    const { store, clear, ...rest } = api
+    void store
+    void clear
+    actions = { ...rest, runAction: (action) => void runAction(action, bindings) }
     actionsCache.set(api, actions)
   }
   return actions
 }
 
-/** The visible toasts and the functions that manage them. */
-export function useToasts(): { toasts: ToastData[] } & ToastActions {
+/**
+ * The toasts on screen (`closing` ones included, for exit animations; the
+ * queued ones are only counted in `state.queued`) and the functions that
+ * manage them.
+ */
+export function useToasts(): { toasts: VisibleToast[]; state: ToastState } & ToastActions {
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
   const { toast } = stores
@@ -41,5 +41,5 @@ export function useToasts(): { toasts: ToastData[] } & ToastActions {
     toast.store.getSnapshot,
     toast.store.getServerSnapshot
   )
-  return { toasts: state.toasts, ...actionsOf(stores) }
+  return { toasts: state.toasts, state, ...actionsOf(stores) }
 }

@@ -1,70 +1,828 @@
+// Ported in part from inertiaui/notifications (js/toastStore.test.ts, js/flash.test.ts), MIT, © Protone Media B.V.
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 
-import { connectToastSources, createToastApi } from '../../src/client/core/toast_store.ts'
+import {
+  connectToastSources,
+  createToastApi,
+  defaultDuration,
+  toastPriority,
+  type ToastApiOptions,
+  type ToastContent,
+} from '../../src/client/core/toast_store.ts'
 import { TOASTS_HEADER } from '../../src/wire.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, fakeClock } from './helpers.ts'
 
 const fixture = JSON.parse(readFileSync('tests/fixtures/toast.json', 'utf8'))
 
-/** Manual clock and timers: `advance` fires due timers in order. */
-function fakeClock() {
-  let time = 0
-  let next = 1
-  const pending = new Map<number, { at: number; fn: () => void }>()
-  return {
-    now: () => time,
-    setTimer: (fn: () => void, ms: number) => {
-      const id = next++
-      pending.set(id, { at: time + ms, fn })
-      return id
-    },
-    clearTimer: (h: unknown) => void pending.delete(h as number),
-    advance(ms: number) {
-      const target = time + ms
-      for (;;) {
-        const due = [...pending.entries()]
-          .filter(([, t]) => t.at <= target)
-          .sort((a, b) => a[1].at - b[1].at)[0]
-        if (!due) break
-        pending.delete(due[0])
-        time = due[1].at
-        due[1].fn()
-      }
-      time = target
-    },
-  }
+type Api = ReturnType<typeof createToastApi>
+
+function setup(settings: ToastApiOptions['settings'] = {}) {
+  const clock = fakeClock()
+  const api = createToastApi({ ...clock, settings })
+  return { clock, api }
 }
 
-const ids = (api: ReturnType<typeof createToastApi>) =>
-  api.store.getSnapshot().toasts.map((t) => t.id)
+/** Titles of the toasts on screen that are not closing. */
+const open = (api: Api) =>
+  api.store
+    .getSnapshot()
+    .toasts.filter((t) => t.state !== 'closing')
+    .map((t) => t.title)
+const find = (api: Api, title: string) =>
+  api.store.getSnapshot().toasts.find((t) => t.title === title)!
 
-test.group('toast store', () => {
+const header = (toasts: unknown[]) => Buffer.from(JSON.stringify(toasts), 'utf8').toString('base64')
+
+test.group('toast store: timers', () => {
+  test('closes after its duration, stays rendered for the exit animation, then leaves', ({
+    assert,
+  }) => {
+    const { clock, api } = setup({ defaultDuration: 1000, removeDelay: 200 })
+    api.show('Timed')
+    api.show('Persistent', { duration: null })
+
+    clock.advance(999)
+    assert.deepEqual(open(api), ['Timed', 'Persistent'])
+    clock.advance(1)
+    assert.deepEqual(open(api), ['Persistent'])
+    assert.equal(find(api, 'Timed').state, 'closing')
+
+    clock.advance(200)
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => t.title),
+      ['Persistent']
+    )
+    clock.advance(60_000)
+    assert.deepEqual(open(api), ['Persistent'])
+  })
+
+  test('resumes each toast with the time it had left, but at least a second', ({ assert }) => {
+    const { clock, api } = setup()
+    api.show('Early', { duration: 3000 })
+    api.show('Almost gone', { duration: 2000 })
+    clock.advance(1800)
+
+    api.pause()
+    api.show('Added while paused', { duration: 500 })
+    clock.advance(10_000)
+    assert.deepEqual(open(api), ['Early', 'Almost gone', 'Added while paused'])
+
+    api.resume()
+    // "Almost gone" had 200 ms left and gets a full second; the new one keeps its shorter duration.
+    clock.advance(500)
+    assert.deepEqual(open(api), ['Early', 'Almost gone'])
+    clock.advance(500)
+    assert.deepEqual(open(api), ['Early'])
+    clock.advance(199)
+    assert.deepEqual(open(api), ['Early'])
+    clock.advance(1)
+    assert.deepEqual(open(api), [])
+  })
+
+  test('keeps timers stopped until every pause reason is resumed, for all toasts or one', ({
+    assert,
+  }) => {
+    const { clock, api } = setup({ defaultDuration: 1000 })
+    const saved = api.show('Saved')
+    api.show('Other')
+
+    api.pause(undefined, 'hover')
+    api.pause(undefined, 'hidden')
+    api.resume(undefined, 'hover')
+    api.resume(undefined, 'focus')
+    clock.advance(5000)
+    assert.deepEqual(open(api), ['Saved', 'Other'])
+
+    api.pause(saved, 'swipe')
+    api.resume(undefined, 'hidden')
+    clock.advance(1000)
+    assert.deepEqual(open(api), ['Saved'])
+
+    api.resume(saved, 'swipe')
+    clock.advance(1000)
+    assert.deepEqual(open(api), [])
+  })
+
+  test('pause(id) and resume(id) use the manual reason; timer() reports what is left', ({
+    assert,
+  }) => {
+    const { clock, api } = setup()
+    const id = api.show('a', { duration: 3000 })
+    clock.advance(400)
+    assert.deepEqual(api.timer(id), { duration: 3000, remaining: 2600, paused: false })
+    api.pause(id)
+    clock.advance(5000)
+    assert.deepEqual(api.timer(id), { duration: 3000, remaining: 2600, paused: true })
+    api.resume(id)
+    clock.advance(2599)
+    assert.deepEqual(open(api), ['a'])
+    clock.advance(1)
+    assert.deepEqual(open(api), [])
+    assert.isNull(api.timer(id))
+    assert.isNull(api.timer('missing'))
+  })
+
+  test('null duration never expires', ({ assert }) => {
+    const { clock, api } = setup()
+    api.show('a', { duration: null })
+    clock.advance(1_000_000)
+    assert.deepEqual(open(api), ['a'])
+    assert.isNull(api.timer(find(api, 'a').id))
+  })
+
+  test('applies the duration scale and the auto-dismiss switch to toasts added afterwards', ({
+    assert,
+  }) => {
+    const { api } = setup({ defaultDuration: 1000 })
+    const before = api.show('Before')
+    api.configure({ durationScale: 3 })
+    const scaled = api.show('Scaled')
+    const explicit = api.show('Explicit', { duration: 2000 })
+    api.configure({ autoDismiss: false })
+    const kept = api.show('Kept', { duration: 2000 })
+
+    const durations = Object.fromEntries(
+      api.store.getSnapshot().toasts.map((t) => [t.id, t.duration])
+    )
+    assert.deepEqual(
+      [durations[before], durations[scaled], durations[explicit], durations[kept]],
+      [1000, 3000, 6000, null]
+    )
+  })
+
+  test('clear() removes everything at once and leaves no timer behind', ({ assert }) => {
+    const { clock, api } = setup()
+    const removed: string[] = []
+    api.show('a', { duration: 1000, onRemove: () => removed.push('a') })
+    api.show('b', { duration: null, onRemove: () => removed.push('b') })
+    api.dismiss(find(api, 'a').id)
+    assert.isAbove(clock.pending(), 0)
+    api.clear()
+    assert.deepEqual(api.store.getSnapshot().toasts, [])
+    assert.equal(clock.pending(), 0)
+    assert.deepEqual(removed.sort(), ['a', 'b'])
+  })
+})
+
+test.group('toast store: replacing, updating and counting', () => {
+  test('replaces an open toast with the same id in place, restarts its timer and reports it', ({
+    assert,
+  }) => {
+    const reasons: string[] = []
+    const { clock, api } = setup({ defaultDuration: 1000 })
+    const id = api.show('Uploading', { type: 'loading', onClose: (r) => reasons.push(r) })
+    api.show('Other', { duration: null })
+    clock.advance(800)
+
+    assert.equal(api.show('Uploaded', { id, type: 'success' }), id)
+    const [first, second] = api.store.getSnapshot().toasts
+    assert.include(first, { id, title: 'Uploaded', type: 'success', revision: 2, duration: 1000 })
+    assert.equal(second.title, 'Other')
+    assert.deepEqual(reasons, ['replaced'])
+
+    clock.advance(999)
+    assert.deepEqual(open(api), ['Uploaded', 'Other'])
+    clock.advance(1)
+    assert.deepEqual(open(api), ['Other'])
+  })
+
+  test('announces a replaced toast again only when its text changed', ({ assert }) => {
+    const { api } = setup()
+    api.show('Deployment finished', { id: 'deploy', type: 'success' })
+    api.show('Deployment finished', {
+      id: 'deploy',
+      type: 'success',
+      actions: [{ label: 'View', url: '/' }],
+    })
+    assert.equal(find(api, 'Deployment finished').revision, 1)
+    assert.equal(find(api, 'Deployment finished').actions[0].label, 'View')
+
+    api.show('Deployment finished', { id: 'deploy', type: 'success', description: 'v2.1' })
+    assert.equal(find(api, 'Deployment finished').revision, 2)
+  })
+
+  test('adds a fresh toast for the id of a toast that is closing', ({ assert }) => {
+    const { api } = setup()
+    api.show('Uploading', { id: 'upload' })
+    api.dismiss('upload')
+    api.show('Uploading again', { id: 'upload' })
+    const toasts = api.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.include(toasts[0], {
+      id: 'upload',
+      title: 'Uploading again',
+      state: 'visible',
+      revision: 1,
+    })
+  })
+
+  test('reports why each toast closed, then removes it', ({ assert }) => {
+    const events: string[] = []
+    const { clock, api } = setup({ defaultDuration: 1000, removeDelay: 100 })
+    const track = (title: string) => ({
+      onClose: (reason: string) => events.push(`${title} closed: ${reason}`),
+      onRemove: () => events.push(`${title} removed`),
+    })
+    api.show('Timed', track('Timed'))
+    const swiped = api.show('Swiped', { ...track('Swiped'), duration: null })
+    api.show('Rest', { ...track('Rest'), duration: null })
+
+    api.dismiss(swiped, 'swipe')
+    clock.advance(1000)
+    api.dismiss()
+    clock.advance(100)
+
+    assert.deepEqual(events, [
+      'Swiped closed: swipe',
+      'Swiped removed',
+      'Timed closed: timeout',
+      'Rest closed: programmatic',
+      'Timed removed',
+      'Rest removed',
+    ])
+  })
+
+  test('removeDelay 0 removes a dismissed toast at once', ({ assert }) => {
+    const { clock, api } = setup({ removeDelay: 0 })
+    const id = api.show('a', { duration: null })
+    api.dismiss(id, 'dismiss')
+    assert.deepEqual(api.store.getSnapshot().toasts, [])
+    assert.equal(clock.pending(), 0)
+  })
+
+  test('counts a toast shown again while open instead of adding it twice', ({ assert }) => {
+    const { clock, api } = setup({ defaultDuration: 1000 })
+    const id = api.success('Copied')
+    clock.advance(900)
+
+    assert.equal(api.success('Copied'), id)
+    assert.notEqual(api.info('Copied'), id)
+    assert.include(
+      api.store.getSnapshot().toasts.find((t) => t.id === id),
+      { count: 2, revision: 2 }
+    )
+    // Showing it again restarts the timer.
+    clock.advance(999)
+    assert.isTrue(api.store.getSnapshot().toasts.some((t) => t.id === id && t.state === 'visible'))
+
+    // A toast with an id, actions or data, or of the loading type, is never
+    // counted; an open toast with an id still counts a plain one shown again.
+    const other = setup().api
+    other.show('Same', { id: 'x' })
+    other.show('Same', { id: 'x' })
+    other.show('Same')
+    other.show('Same', { actions: [{ label: 'Go', url: '/' }] })
+    other.show('Same', { data: { a: 1 } })
+    other.loading('Same')
+    other.loading('Same')
+    assert.deepEqual(
+      other.store.getSnapshot().toasts.map((t) => [t.id === 'x', t.count]),
+      [
+        [true, 2],
+        [false, 1],
+        [false, 1],
+        [false, 1],
+        [false, 1],
+      ]
+    )
+
+    const unique = setup({ dedupe: false }).api
+    unique.show('Copied')
+    unique.show('Copied')
+    assert.deepEqual(open(unique), ['Copied', 'Copied'])
+  })
+
+  test('keeps the data of each toast and updates it without announcing again', ({ assert }) => {
+    const { api } = setup()
+    const id = api.show('You were invited', { type: 'invite', data: { team: 'Acme' } })
+    api.show('You were invited', { type: 'invite' })
+    api.show('You were invited', { type: 'invite', data: { team: 'Apollo' } })
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => [t.data, t.count]),
+      [
+        [{ team: 'Acme' }, 1],
+        [{}, 1],
+        [{ team: 'Apollo' }, 1],
+      ]
+    )
+    api.update(id, { data: { team: 'Atlas' } })
+    assert.deepEqual(api.store.getSnapshot().toasts[0].data, { team: 'Atlas' })
+    assert.equal(api.store.getSnapshot().toasts[0].revision, 1)
+  })
+
+  test('keeps the progress between 0 and 1, updating it without announcing again', ({ assert }) => {
+    const { clock, api } = setup({ defaultDuration: 1000 })
+    const id = api.show('Uploading', { progress: 1.5 })
+    clock.advance(900)
+    assert.equal(find(api, 'Uploading').progress, 1)
+
+    api.update(id, { progress: 0.4 })
+    assert.include(find(api, 'Uploading'), { progress: 0.4, revision: 1 })
+    api.update(id, { progress: -1 })
+    assert.equal(find(api, 'Uploading').progress, 0)
+
+    // A progress update is not a change of content: the timer keeps running.
+    clock.advance(100)
+    assert.deepEqual(open(api), [])
+
+    api.show('Uploading', { id: 'upload', progress: 0.5 })
+    api.show('Uploaded', { id: 'upload', type: 'success' })
+    assert.isNull(find(api, 'Uploaded').progress)
+  })
+
+  test('update changes only the given fields and restarts the timer when content changes', ({
+    assert,
+  }) => {
+    const { clock, api } = setup({ defaultDuration: 1000 })
+    const id = api.show('Uploading', { description: '1 of 3 files', icon: 'upload' })
+    clock.advance(900)
+
+    api.update(id, { icon: 'cloud' })
+    assert.include(find(api, 'Uploading'), { icon: 'cloud', revision: 1 })
+
+    api.update(id, { description: undefined, type: 'warning' })
+    assert.include(find(api, 'Uploading'), {
+      description: null,
+      type: 'warning',
+      revision: 2,
+      duration: 1000,
+    })
+
+    clock.advance(999)
+    assert.deepEqual(open(api), ['Uploading'])
+    clock.advance(1)
+    assert.deepEqual(open(api), [])
+
+    api.update('missing', { title: 'x' })
+    assert.deepEqual(open(api), [])
+  })
+
+  test('update can change the title; an update to a closing toast is ignored', ({ assert }) => {
+    const { api } = setup()
+    const id = api.loading('Uploading 1 of 3')
+    api.update(id, { title: 'Uploading 2 of 3' })
+    assert.deepEqual(open(api), ['Uploading 2 of 3'])
+    api.dismiss(id)
+    api.update(id, { title: 'late' })
+    assert.equal(api.store.getSnapshot().toasts[0].title, 'Uploading 2 of 3')
+  })
+
+  test('image urls are vetted on show and update; icons are kept as names', ({ assert }) => {
+    const { api } = setup({ limit: 10 })
+    const images = [
+      '/a.png',
+      'https://cdn.x/a.png',
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      '//evil.com/a.png',
+      'relative.png',
+    ]
+    const ids = images.map((image, i) => api.show(`t${i}`, { image, icon: 'avatar' }))
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => t.image),
+      ['/a.png', 'https://cdn.x/a.png', null, null, null, null]
+    )
+    assert.isTrue(api.store.getSnapshot().toasts.every((t) => t.icon === 'avatar'))
+
+    api.update(ids[0], { description: 'Looks great!' })
+    assert.equal(api.store.getSnapshot().toasts[0].image, '/a.png')
+    api.update(ids[0], { image: 'javascript:alert(1)' })
+    assert.isNull(api.store.getSnapshot().toasts[0].image)
+  })
+
+  test('show fills defaults', ({ assert }) => {
+    const { api } = setup()
+    const id = api.show('Oi')
+    assert.deepEqual(api.store.getSnapshot(), {
+      queued: 0,
+      toasts: [
+        {
+          id,
+          type: 'info',
+          title: 'Oi',
+          description: null,
+          duration: 5000,
+          actions: [],
+          icon: null,
+          image: null,
+          progress: null,
+          dismissible: true,
+          position: null,
+          toaster: null,
+          data: {},
+          politeness: null,
+          count: 1,
+          revision: 1,
+          state: 'visible',
+          pendingAction: null,
+        },
+      ],
+    })
+  })
+
+  test('typed helpers set the type; default is the neutral one', ({ assert }) => {
+    const { api } = setup({ limit: 10 })
+    api.default('a')
+    api.info('b')
+    api.success('c')
+    api.warning('d')
+    api.error('e')
+    api.loading('f')
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => t.type),
+      ['default', 'info', 'success', 'warning', 'error', 'loading']
+    )
+    api.show('g', { type: 'deployment' })
+    api.show('h', { type: 'Not a type!' })
+    assert.deepEqual(
+      api.store
+        .getSnapshot()
+        .toasts.slice(-2)
+        .map((t) => t.type),
+      ['deployment', 'info']
+    )
+  })
+
+  test('actions are normalized: every field gets its default', ({ assert }) => {
+    const { api } = setup()
+    api.show('a', {
+      actions: [
+        { label: 'Bare', url: '/x' },
+        { label: 'Event', event: 'go', payload: { a: 1 }, altText: 'Also in the inbox' },
+        { label: 'Odd', url: '/y', method: 'TRACE' as never, only: ['a', 3] as never },
+        { label: 'Unsafe', url: 'javascript:alert(1)' },
+        { label: 'Nothing to run' },
+        { nope: 1 } as never,
+      ],
+    })
+    const actions = find(api, 'a').actions
+    assert.deepEqual(actions[0], {
+      label: 'Bare',
+      url: '/x',
+      method: 'get',
+      data: null,
+      external: false,
+      newTab: false,
+      event: null,
+      payload: null,
+      preserveScroll: null,
+      preserveState: null,
+      only: null,
+      keepOpen: false,
+      altText: null,
+      result: null,
+    })
+    assert.include(actions[1], { event: 'go', altText: 'Also in the inbox', url: null })
+    assert.deepEqual(actions[1].payload, { a: 1 })
+    assert.include(actions[2], { method: 'get', only: null })
+    // An action with nothing to run (no url, event or callback) is dropped,
+    // like one whose url the rule refused.
+    assert.deepEqual(
+      actions.map((a) => a.label),
+      ['Bare', 'Event', 'Odd']
+    )
+  })
+
+  test('snapshots are stable until state changes and notify subscribers once per change', ({
+    assert,
+  }) => {
+    const { api } = setup()
+    const a = api.store.getSnapshot()
+    assert.strictEqual(api.store.getSnapshot(), a)
+    let n = 0
+    const off = api.store.subscribe(() => n++)
+    const first = api.info('x')
+    assert.equal(n, 1)
+    assert.notStrictEqual(api.store.getSnapshot(), a)
+    api.dismiss(first)
+    api.dismiss('missing')
+    api.dismiss(first)
+    assert.equal(n, 2)
+    off()
+    api.info('y')
+    assert.equal(n, 2)
+  })
+
+  test('getServerSnapshot is a stable empty state', ({ assert }) => {
+    const a = setup().api
+    const b = setup().api
+    a.info('x')
+    assert.strictEqual(a.store.getServerSnapshot(), b.store.getServerSnapshot())
+    assert.deepEqual(a.store.getServerSnapshot(), { toasts: [], queued: 0 })
+  })
+})
+
+test.group('toast store: limit and queue', () => {
+  test('queues toasts beyond the limit, most important first, timers start when shown', ({
+    assert,
+  }) => {
+    const { clock, api } = setup({ limit: 2, defaultDuration: 1000 })
+    api.show('First', { duration: null })
+    const second = api.show('Second', { duration: null })
+    api.info('Info')
+    api.error('Error', { duration: 1000 })
+    api.show('Undo', { duration: 1000, action: { label: 'Undo', event: 'undo' } })
+
+    assert.deepEqual(open(api), ['First', 'Second'])
+    assert.equal(api.store.getSnapshot().queued, 3)
+
+    // The queued info toast's timer has not started.
+    clock.advance(5000)
+    assert.equal(api.store.getSnapshot().queued, 3)
+
+    api.dismiss(second)
+    assert.deepEqual(open(api), ['First', 'Error'])
+    api.dismiss(find(api, 'Error').id)
+    assert.deepEqual(open(api), ['First', 'Undo'])
+    api.dismiss(find(api, 'Undo').id)
+    assert.deepEqual(open(api), ['First', 'Info'])
+    assert.equal(api.store.getSnapshot().queued, 0)
+
+    clock.advance(999)
+    assert.deepEqual(open(api), ['First', 'Info'])
+    clock.advance(1)
+    assert.deepEqual(open(api), ['First'])
+  })
+
+  test('updates a queued toast without showing it early', ({ assert }) => {
+    const { api } = setup({ limit: 1 })
+    api.show('Visible', { duration: null })
+    const queued = api.loading('Uploading')
+    api.show('Uploaded', { id: queued, type: 'success' })
+    api.update(queued, { description: '3 files' })
+    assert.deepEqual(open(api), ['Visible'])
+    assert.equal(api.store.getSnapshot().queued, 1)
+
+    api.dismiss()
+    // dismiss() also closes the queued one, which leaves without an exit animation.
+    assert.deepEqual(open(api), [])
+    assert.equal(api.store.getSnapshot().queued, 0)
+  })
+
+  test('counts limits per toaster', ({ assert }) => {
+    const { api } = setup({ limit: 1 })
+    api.show('Main', { duration: null })
+    api.show('Sidebar', { toaster: 'sidebar', duration: null })
+    api.show('Main queued', { duration: null })
+    assert.deepEqual(open(api), ['Main', 'Sidebar'])
+  })
+
+  test('drop-oldest closes the least important visible toast with the overflow reason', ({
+    assert,
+  }) => {
+    const reasons: string[] = []
+    const { api } = setup({ limit: 2, overflow: 'drop-oldest' })
+    api.error('Error')
+    api.info('Older info', { duration: null, onClose: (r) => reasons.push(r) })
+    api.info('Newer info', { duration: null })
+    assert.deepEqual(open(api), ['Error', 'Newer info'])
+    assert.deepEqual(reasons, ['overflow'])
+  })
+
+  test('hide moves the least important toast back to the queue with the time it had left', ({
+    assert,
+  }) => {
+    const reasons: string[] = []
+    const { clock, api } = setup({ limit: 2, overflow: 'hide' })
+    api.error('Error', { duration: null })
+    api.show('First', { duration: 3000, onClose: (r) => reasons.push(r) })
+    clock.advance(1000)
+    const second = api.show('Second', { duration: null })
+    assert.deepEqual(open(api), ['Error', 'Second'])
+    assert.equal(api.store.getSnapshot().queued, 1)
+
+    const third = api.show('Third', { duration: null })
+    assert.deepEqual(open(api), ['Error', 'Third'])
+
+    // A hidden toast's timer stops.
+    clock.advance(10_000)
+    assert.deepEqual(reasons, [])
+
+    // The toast that hid last shows first.
+    api.dismiss(third)
+    assert.deepEqual(open(api), ['Error', 'Second'])
+    api.dismiss(second)
+    assert.deepEqual(open(api), ['Error', 'First'])
+
+    const first = find(api, 'First').id
+    assert.deepEqual(api.timer(first), { duration: 3000, remaining: 2000, paused: false })
+    clock.advance(2000)
+    assert.deepEqual(reasons, ['timeout'])
+  })
+
+  test('shows the next queued toast of a toaster a toast moved away from', ({ assert }) => {
+    const { clock, api } = setup({ limit: 1 })
+    const id = api.show('Uploading', { duration: null })
+    api.show('Saved', { duration: 1000 })
+    assert.deepEqual(open(api), ['Uploading'])
+
+    api.update(id, { toaster: 'uploads' })
+    assert.deepEqual(open(api), ['Uploading', 'Saved'])
+    clock.advance(1000)
+    assert.deepEqual(open(api), ['Uploading'])
+  })
+
+  test('a visible toast moved to a full toaster meets its overflow like a new one', ({
+    assert,
+  }) => {
+    const drop = setup({ limit: 1, overflow: 'drop-oldest' }).api
+    const dropping = drop.show('Uploading', { duration: null })
+    drop.show('Sidebar', { toaster: 'sidebar', duration: null })
+    drop.update(dropping, { toaster: 'sidebar' })
+    assert.deepEqual(open(drop), ['Uploading'])
+
+    const queue = setup({ limit: 1 }).api
+    const waiting = queue.show('Uploading', { duration: 5000 })
+    queue.show('Saved', { duration: null })
+    queue.show('Sidebar', { toaster: 'sidebar', duration: null })
+    queue.update(waiting, { toaster: 'sidebar' })
+    assert.deepEqual(open(queue), ['Saved', 'Sidebar'])
+    assert.isTrue(queue.timer(waiting)!.paused)
+  })
+
+  test('raising the limit shows queued toasts; maxToasts-style max is the limit', ({ assert }) => {
+    const { api } = setup({ limit: 1 })
+    api.show('First', { duration: null })
+    api.show('Second', { duration: null })
+    api.configure({ limit: 2 })
+    assert.deepEqual(open(api), ['First', 'Second'])
+
+    const legacy = createToastApi({ ...fakeClock(), max: 1 })
+    legacy.show('a', { duration: null })
+    legacy.show('b', { duration: null })
+    assert.deepEqual(open(legacy), ['a'])
+    assert.equal(legacy.store.getSnapshot().queued, 1)
+  })
+})
+
+test.group('toast store: default duration and priority', () => {
+  const content = (type: string, title: string, description?: string): ToastContent => ({
+    type,
+    title,
+    description: description ?? null,
+    actions: [],
+  })
+  const action = (extra: Record<string, unknown> = {}) =>
+    ({ label: 'Undo', altText: null, ...extra }) as unknown as ToastContent['actions'][number]
+
+  test('grows with the length of the toast, between 5 and 12 seconds', ({ assert }) => {
+    assert.equal(defaultDuration(content('success', 'Saved')), 5000)
+    // 2000 + 60 × (30 + 50) characters
+    assert.equal(defaultDuration(content('info', 'a'.repeat(30), 'b'.repeat(50))), 6800)
+    assert.equal(defaultDuration(content('default', 'a'.repeat(400))), 12_000)
+  })
+
+  test('warnings get at least 8 s; errors, loading and toasts with actions stay open', ({
+    assert,
+  }) => {
+    assert.equal(defaultDuration(content('warning', 'Storage almost full')), 8000)
+    assert.equal(defaultDuration(content('warning', 'a'.repeat(150))), 11_000)
+    assert.isNull(defaultDuration(content('error', 'Payment failed')))
+    assert.equal(
+      defaultDuration(content('error', 'Payment failed'), { persistentErrors: false }),
+      5000
+    )
+    assert.isNull(defaultDuration(content('error', 'Payment failed'), { defaultDuration: 4000 }))
+    assert.isNull(defaultDuration(content('loading', 'Uploading'), { defaultDuration: 4000 }))
+    assert.isNull(
+      defaultDuration(
+        { ...content('success', 'Archived'), actions: [action()] },
+        { defaultDuration: 4000 }
+      )
+    )
+    assert.equal(defaultDuration(content('success', 'Saved'), { defaultDuration: 4000 }), 4000)
+
+    // An action that tells where else to do the same does not keep the toast
+    // open, but one without among them does.
+    const view = action({ label: 'View', altText: 'Also in your notifications.' })
+    assert.equal(
+      defaultDuration(
+        { ...content('info', 'Sam mentioned you'), actions: [view] },
+        { defaultDuration: 4000 }
+      ),
+      4000
+    )
+    assert.isNull(
+      defaultDuration(
+        { ...content('info', 'Sam mentioned you'), actions: [view, action()] },
+        { defaultDuration: 4000 }
+      )
+    )
+    assert.isNull(defaultDuration({ ...content('error', 'Deploy failed'), actions: [view] }))
+    assert.equal(
+      defaultDuration(content('error', 'Payment failed'), { defaultDuration: () => 7000 }),
+      7000
+    )
+  })
+
+  test('the store applies the rule: actions keep a toast open unless all have altText', ({
+    assert,
+  }) => {
+    const { api } = setup()
+    api.success('Kept', { actions: [{ label: 'Undo', url: '/undo', method: 'post' }] })
+    api.success('Timed', { actions: [{ label: 'View', url: '/v', altText: 'In the inbox' }] })
+    api.success('Explicit', { duration: 3000, actions: [{ label: 'Undo', url: '/u' }] })
+    api.error('Error')
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => t.duration),
+      [null, 5000, 3000, null]
+    )
+    const loose = setup({ persistentErrors: false }).api
+    loose.error('Error')
+    assert.equal(loose.store.getSnapshot().toasts[0].duration, 5000)
+  })
+
+  test('ranks errors, then warnings, then the rest, with actions before none', ({ assert }) => {
+    const act = [action()]
+    const ranked = [
+      { type: 'info', actions: [] },
+      { type: 'error', actions: [] },
+      { type: 'warning', actions: act },
+      { type: 'success', actions: act },
+      { type: 'error', actions: act },
+      { type: 'warning', actions: [] },
+    ]
+    assert.deepEqual(
+      [...ranked].sort((a, b) => toastPriority(a) - toastPriority(b)),
+      [
+        { type: 'error', actions: act },
+        { type: 'error', actions: [] },
+        { type: 'warning', actions: act },
+        { type: 'warning', actions: [] },
+        { type: 'success', actions: act },
+        { type: 'info', actions: [] },
+      ]
+    )
+  })
+})
+
+test.group('toast store: server sources', () => {
   test('flash from the server shows up in the store', ({ assert }) => {
-    const api = createToastApi(fakeClock())
+    const { api } = setup()
     const bindings = fakeBindings()
     connectToastSources(api, bindings, 'notifications')
     bindings.emitFlash({ notifications: { toasts: [fixture] } })
-    assert.deepEqual(api.store.getSnapshot().toasts, [fixture])
+    const [toast] = api.store.getSnapshot().toasts
+    assert.deepEqual(
+      {
+        id: toast.id,
+        type: toast.type,
+        title: toast.title,
+        description: toast.description,
+        duration: toast.duration,
+        actions: toast.actions,
+        icon: toast.icon,
+        image: toast.image,
+        progress: toast.progress,
+        dismissible: toast.dismissible,
+        position: toast.position,
+        toaster: toast.toaster,
+        data: toast.data,
+      },
+      fixture
+    )
+  })
+
+  test('the same toast from flash and header is shown once, by id', ({ assert }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    bindings.emitFlash({ notifications: { toasts: [fixture] } })
+    bindings.emitHttpResponse({
+      status: 200,
+      headers: { [TOASTS_HEADER.toLowerCase()]: header([fixture]) },
+      data: null,
+    })
+    assert.lengthOf(api.store.getSnapshot().toasts, 1)
+    assert.equal(api.store.getSnapshot().toasts[0].revision, 1)
   })
 
   test('header with accents is decoded', ({ assert }) => {
-    const api = createToastApi(fakeClock())
+    const { api } = setup()
     const bindings = fakeBindings()
     connectToastSources(api, bindings, 'notifications')
     const toast = { ...fixture, title: 'Ação concluída', description: 'não é útil' }
-    const header = Buffer.from(JSON.stringify([toast]), 'utf8').toString('base64')
     bindings.emitHttpResponse({
       status: 200,
-      headers: { [TOASTS_HEADER.toLowerCase()]: header },
+      headers: { [TOASTS_HEADER.toLowerCase()]: header([toast]) },
       data: null,
     })
     assert.equal(api.store.getSnapshot().toasts[0].title, 'Ação concluída')
     assert.equal(api.store.getSnapshot().toasts[0].description, 'não é útil')
   })
 
+  test('fromHeaders reads the toasts header of a fetch response', ({ assert }) => {
+    const { api } = setup()
+    api.fromHeaders(new Headers({ [TOASTS_HEADER]: header([{ id: 'f1', title: 'Copied' }]) }))
+    api.fromHeaders({ 'x-notifications-toasts': header([{ id: 'f2', title: 'Pasted' }]) })
+    api.fromHeaders({ [TOASTS_HEADER]: header([{ id: 'f3', title: 'Cut' }]) })
+    api.fromHeaders({})
+    assert.deepEqual(open(api), ['Copied', 'Pasted', 'Cut'])
+  })
+
   test('malformed payloads are ignored and warn once', ({ assert }) => {
-    const api = createToastApi(fakeClock())
+    const { api } = setup()
     const bindings = fakeBindings()
     const off = connectToastSources(api, bindings, 'notifications')
     const warn = console.warn
@@ -89,7 +847,7 @@ test.group('toast store', () => {
   })
 
   test('flash payloads are normalized', ({ assert }) => {
-    const api = createToastApi(fakeClock())
+    const { api } = setup()
     const bindings = fakeBindings()
     connectToastSources(api, bindings, 'notifications')
     bindings.emitFlash({
@@ -101,35 +859,13 @@ test.group('toast store', () => {
             type: 'Not a type!',
             description: 5,
             duration: -1,
-            actions: [{ x: 1 }, { label: 'ok' }],
+            actions: [{ x: 1 }, { label: 'ok', url: '/ok' }],
           },
           { id: 'b', title: 'b', duration: null, actions: 'no' },
-        ],
-      },
-    })
-    const [a, b] = api.store.getSnapshot().toasts
-    assert.equal(a.type, 'info')
-    assert.isNull(a.description)
-    assert.equal(a.duration, 5000)
-    assert.deepEqual(
-      a.actions.map((x) => x.label),
-      ['ok']
-    )
-    assert.isNull(b.duration)
-    assert.deepEqual(b.actions, [])
-  })
-
-  test('flash payloads: omitted duration, custom types and the newer options', ({ assert }) => {
-    const api = createToastApi(fakeClock())
-    const bindings = fakeBindings()
-    connectToastSources(api, bindings, 'notifications')
-    bindings.emitFlash({
-      notifications: {
-        toasts: [
-          { id: 'a', title: 'a', type: 'deployment' },
+          { id: 'c', title: 'c', type: 'deployment' },
           {
-            id: 'b',
-            title: 'b',
+            id: 'd',
+            title: 'd',
             icon: 3,
             image: false,
             progress: 7,
@@ -138,38 +874,66 @@ test.group('toast store', () => {
             toaster: {},
             data: [1],
           },
-          { id: 'c', title: 'c', progress: -1, data: null },
+          { id: 'e', title: 'e', progress: -1, data: null },
         ],
       },
     })
-    const [a, b, c] = api.store.getSnapshot().toasts
-    assert.equal(a.type, 'deployment')
-    // The server leaves the duration out to let the client pick its default.
-    assert.equal(a.duration, 5000)
+    const [a, b, c, d, e] = api.store.getSnapshot().toasts
+    assert.equal(a.type, 'info')
+    assert.isNull(a.description)
+    // Omitted or unusable durations get the client default.
+    assert.equal(a.duration, null) // it has an action without altText
     assert.deepEqual(
-      { ...b, id: undefined, title: undefined },
-      {
-        id: undefined,
-        title: undefined,
-        type: 'info',
-        description: null,
-        duration: 5000,
-        actions: [],
-        icon: null,
-        image: null,
-        progress: 1,
-        dismissible: true,
-        position: null,
-        toaster: null,
-        data: {},
-      }
+      a.actions.map((x) => x.label),
+      ['ok']
     )
-    assert.equal(c.progress, 0)
-    assert.deepEqual(c.data, {})
+    assert.isNull(b.duration)
+    assert.deepEqual(b.actions, [])
+    assert.equal(c.type, 'deployment')
+    assert.equal(c.duration, 5000)
+    assert.include(d, {
+      type: 'info',
+      description: null,
+      duration: 5000,
+      icon: null,
+      image: null,
+      progress: 1,
+      dismissible: true,
+      position: null,
+      toaster: null,
+    })
+    assert.deepEqual(d.data, {})
+    assert.equal(e.progress, 0)
+    assert.deepEqual(e.data, {})
+  })
+
+  test('hand-made header actions get every field, preserve flags left unset', ({ assert }) => {
+    const { api } = setup()
+    api.fromHeaders({
+      [TOASTS_HEADER]: header([
+        { id: 'h', title: 'h', actions: [{ label: 'Undo', url: '/undo', method: 'post' }] },
+      ]),
+    })
+    assert.deepEqual(api.store.getSnapshot().toasts[0].actions[0], {
+      label: 'Undo',
+      url: '/undo',
+      method: 'post',
+      data: null,
+      external: false,
+      newTab: false,
+      event: null,
+      payload: null,
+      preserveScroll: null,
+      preserveState: null,
+      only: null,
+      keepOpen: false,
+      altText: null,
+      result: null,
+    })
   })
 
   test('flash payloads keep only rooted and http(s) images', ({ assert }) => {
-    const api = createToastApi(fakeClock())
+    const { api } = setup()
     const bindings = fakeBindings()
     connectToastSources(api, bindings, 'notifications')
     const images = [
@@ -186,103 +950,5 @@ test.group('toast store', () => {
       api.store.getSnapshot().toasts.map((t) => t.image),
       ['/a.png', 'https://cdn.x/a.png', null, null, null]
     )
-  })
-
-  test('show fills defaults', ({ assert }) => {
-    const api = createToastApi(fakeClock())
-    const id = api.show({ title: 'Oi' })
-    assert.deepEqual(api.store.getSnapshot().toasts[0], {
-      id,
-      type: 'info',
-      title: 'Oi',
-      description: null,
-      duration: 5000,
-      actions: [],
-      icon: null,
-      image: null,
-      progress: null,
-      dismissible: true,
-      position: null,
-      toaster: null,
-      data: {},
-    })
-  })
-
-  test('duration expires, honouring pause and resume', ({ assert }) => {
-    const clock = fakeClock()
-    const api = createToastApi(clock)
-    const id = api.show({ title: 'a', duration: 1000 })
-    clock.advance(400)
-    api.pause(id)
-    clock.advance(5000)
-    assert.deepEqual(ids(api), [id])
-    api.resume(id)
-    clock.advance(599)
-    assert.deepEqual(ids(api), [id])
-    clock.advance(1)
-    assert.deepEqual(ids(api), [])
-  })
-
-  test('null duration never expires', ({ assert }) => {
-    const clock = fakeClock()
-    const api = createToastApi(clock)
-    const id = api.show({ title: 'a', duration: null })
-    clock.advance(1_000_000)
-    assert.deepEqual(ids(api), [id])
-  })
-
-  test('max drops the oldest', ({ assert }) => {
-    const api = createToastApi({ ...fakeClock(), max: 2 })
-    api.show({ id: 'a', title: 'a' })
-    api.show({ id: 'b', title: 'b' })
-    api.show({ id: 'c', title: 'c' })
-    assert.deepEqual(ids(api), ['b', 'c'])
-  })
-
-  test('same id replaces and restarts the timer', ({ assert }) => {
-    const clock = fakeClock()
-    const api = createToastApi(clock)
-    api.show({ id: 'a', title: 'one', duration: 1000 })
-    clock.advance(800)
-    api.show({ id: 'a', title: 'two', duration: 1000 })
-    clock.advance(800)
-    assert.deepEqual(
-      api.store.getSnapshot().toasts.map((t) => t.title),
-      ['two']
-    )
-  })
-
-  test('dismiss without id clears everything; typed helpers set the type', ({ assert }) => {
-    const api = createToastApi(fakeClock())
-    api.success('a')
-    api.error('b', { duration: null })
-    assert.deepEqual(
-      api.store.getSnapshot().toasts.map((t) => t.type),
-      ['success', 'error']
-    )
-    api.dismiss()
-    assert.lengthOf(api.store.getSnapshot().toasts, 0)
-  })
-
-  test('snapshots are stable until state changes and notify subscribers', ({ assert }) => {
-    const api = createToastApi(fakeClock())
-    const a = api.store.getSnapshot()
-    assert.strictEqual(api.store.getSnapshot(), a)
-    let n = 0
-    const off = api.store.subscribe(() => n++)
-    api.info('x')
-    assert.equal(n, 1)
-    assert.notStrictEqual(api.store.getSnapshot(), a)
-    off()
-    api.info('y')
-    assert.equal(n, 1)
-  })
-
-  test('getServerSnapshot is a stable empty state', ({ assert }) => {
-    const a = createToastApi(fakeClock())
-    const b = createToastApi(fakeClock())
-    a.info('x')
-    assert.strictEqual(a.store.getServerSnapshot(), b.store.getServerSnapshot())
-    assert.deepEqual(a.store.getServerSnapshot(), { toasts: [] })
   })
 })

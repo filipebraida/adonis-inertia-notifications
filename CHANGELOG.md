@@ -56,6 +56,39 @@
   empty state on the server.
 - `client.destroy()` detaches the client; mounted hooks keep the last state
   instead of throwing.
+- **Breaking — full client toast API** (adapted from inertiaui/notifications):
+  - `toast(title, opts?)` is callable (type `info`), with `default`, `info`,
+    `success`, `warning`, `error`, `loading`, `update`, `dismiss(id?, reason?)`,
+    `promise` (returns `{ id, unwrap }`), `track(visit, msgs)` (Inertia visit
+    callbacks, with the upload progress on the loading toast), `fromHeaders`,
+    `pause`/`resume(id?, reason?)`, `timer(id)` and `runToastAction(id, index)`.
+    `show` now takes `(title, opts)` instead of a `ToastData`-like object.
+  - Options: every `ToastData` field, `action` shorthand, `politeness`,
+    `onClose(reason)`, `onRemove()`; browser actions may have an `onClick`
+    (a returned promise keeps the action pending).
+  - The store's state is `{ toasts: VisibleToast[], queued }`. Toasts carry
+    `count`, `revision`, `politeness`, `pendingAction` and `state`
+    (`visible`/`closing`); a dismissed toast stays as `closing` for
+    `removeDelay` (200 ms) before it leaves.
+  - Default duration by length (5 to 12 s; warnings at least 8 s); errors,
+    loading toasts and toasts with an action without `altText` stay open.
+  - Beyond the limit toasts are queued by priority (error > warning > with
+    actions > rest) instead of dropping the oldest; `overflow: 'drop-oldest'`
+    or `'hide'` change that. Identical toasts are counted ("×2").
+  - `InitOptions.toasts` (`limit`, `overflow`, `defaultDuration`,
+    `persistentErrors`, `durationScale`, `autoDismiss`, `removeDelay`,
+    `dedupe`); `maxToasts` stays as an alias of `toasts.limit`.
+  - `useToasts()` also returns `state`, `update`, `promise`, `track`, `timer`,
+    `runToastAction` and the typed helpers.
+  - `runAction` honours `preserveScroll`, `preserveState` and `only`. Unset
+    (`null`), a POST/PUT/PATCH/DELETE action keeps state and scroll when it
+    lands on the current page; GET visits start fresh. Another method than
+    GET is always an Inertia visit, even with `external`/`newTab`. An action
+    with an `event` and a url now dispatches the event and still runs.
+  - Client toasts vet `image` with the same rule as the server, and every
+    action field gets its default (hand-made header payloads may omit them);
+    an action with nothing to run is dropped.
+  - `client.destroy()` removes the toasts at once and leaves no timer behind.
 
 ### Server
 

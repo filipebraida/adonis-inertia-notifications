@@ -16,7 +16,7 @@ export type FakeBindings = InertiaBindings & {
   emitPage(props: Record<string, unknown>, source?: PageSource): void
   emitHttpResponse(res: HttpResponseLike): void
   requests: RecordedRequest[]
-  visits: Array<{ url: string; method?: string; data?: Record<string, unknown> | null }>
+  visits: Array<{ url: string } & Parameters<InertiaBindings['visit']>[1]>
   respond(fn: (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>): void
   /** Live flash, page and response listeners, to check that disposers ran. */
   listenerCount(): number
@@ -67,4 +67,37 @@ export function fakeBindings(): FakeBindings {
     listenerCount: () => flash.size + page.size + responses.size,
   }
   return fake
+}
+
+/**
+ * Manual clock and timers for the toast store: `advance` fires due timers in
+ * order, and `pending()` tells whether any timer is left behind.
+ */
+export function fakeClock() {
+  let time = 0
+  let next = 1
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  return {
+    now: () => time,
+    setTimer: (fn: () => void, ms: number) => {
+      const id = next++
+      timers.set(id, { at: time + ms, fn })
+      return id
+    },
+    clearTimer: (h: unknown) => void timers.delete(h as number),
+    advance(ms: number) {
+      const target = time + ms
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, t]) => t.at <= target)
+          .sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0]
+        if (!due) break
+        timers.delete(due[0])
+        time = due[1].at
+        due[1].fn()
+      }
+      time = target
+    },
+    pending: () => timers.size,
+  }
 }

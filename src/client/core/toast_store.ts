@@ -1,158 +1,284 @@
-import type { ActionData, ToastData, ToastPosition } from '../../wire.js'
-import { isImageUrl } from '../../url_rule.js'
+// Adapted from inertiaui/notifications (js/toastStore.ts, js/toast.ts, js/flash.ts), MIT, © Protone Media B.V.
+import type { ActionData, ToastData, ToastPosition, ToastType } from '../../wire.js'
+import { isImageUrl, isSafeUrl } from '../../url_rule.js'
 import { TOASTS_HEADER } from '../../wire.js'
+import { runAction } from './actions.js'
 import type { InertiaBindings } from './inertia.js'
-import { createStore, type ExternalStore } from './store.js'
+import type { ExternalStore } from './store.js'
+
+/** Why a toast closed, passed to `onClose`. */
+export type ToastCloseReason =
+  /** Its duration ran out. */
+  | 'timeout'
+  /** The user pressed its dismiss button. */
+  | 'dismiss'
+  /** The user ran one of its actions. */
+  | 'action'
+  /** A new toast with the same id took its place. */
+  | 'replaced'
+  /** The limit was reached with `overflow: 'drop-oldest'` and a newer toast pushed it out. */
+  | 'overflow'
+  /** The user swiped it away. */
+  | 'swipe'
+  /** The user pressed Escape while it had focus. */
+  | 'escape'
+  /** Code called `dismiss()` without a reason. */
+  | 'programmatic'
+
+/** A toast action as the client holds it: the wire shape, plus a callback for browser-made toasts. */
+export interface ToastAction extends ActionData {
+  /**
+   * Runs when the action is clicked. Return a promise to keep the toast open,
+   * with the action pending, until it settles.
+   */
+  onClick?: (toast: VisibleToast) => unknown
+}
+
+/** An action as code may pass it: a label and whichever fields it needs. */
+export type ToastActionInput = Partial<Omit<ToastAction, 'label'>> & { label: string }
+
+/** Every `ToastData` field, optional, plus the callbacks only a browser toast can carry. */
+export interface ToastOptions {
+  /** Replaces the open (or queued) toast with this id instead of adding another one. */
+  id?: string
+  type?: ToastType
+  description?: string | null
+  /**
+   * Milliseconds on screen; `null` keeps it open. Left out, the default for
+   * its type and length applies (see `defaultDuration`).
+   */
+  duration?: number | null
+  /** Shorthand for a single action, placed before `actions`. */
+  action?: ToastActionInput
+  actions?: readonly ToastActionInput[]
+  /** An icon name the UI resolves, never a url. */
+  icon?: string | null
+  /** Rooted paths and http(s) urls only; anything else becomes `null`. */
+  image?: string | null
+  progress?: number | null
+  dismissible?: boolean
+  position?: ToastPosition | null
+  toaster?: string | null
+  /** Toasts with data are never counted as duplicates. */
+  data?: Record<string, unknown> | null
+  /** Overrides how urgently screen readers announce it (errors are assertive, others polite). */
+  politeness?: 'polite' | 'assertive'
+  onClose?: (reason: ToastCloseReason) => void
+  /** Runs after the exit animation, when the toast is removed. */
+  onRemove?: () => void
+}
+
+/** Changes for `update()`; omitted fields keep their value. */
+export type ToastUpdate = Omit<ToastOptions, 'id'> & { title?: string }
+
+/** A toast on screen, or playing its exit animation (`closing`). */
+export interface VisibleToast extends Omit<ToastData, 'actions' | 'duration'> {
+  /** The resolved duration: the client default already applied, `null` for persistent. */
+  duration: number | null
+  actions: ToastAction[]
+  politeness: 'polite' | 'assertive' | null
+  /** How often the same toast was shown while it was open ("×2"). */
+  count: number
+  /** Increases each time the text changes, so screen readers announce it again. */
+  revision: number
+  state: 'visible' | 'closing'
+  /** The index of the action that is running. */
+  pendingAction: number | null
+}
 
 export interface ToastState {
-  toasts: ToastData[]
+  toasts: VisibleToast[]
+  /** Toasts waiting for room under the limit. */
+  queued: number
 }
 
-export interface ToastOptions {
-  description?: string
-  duration?: number | null
+/** What a `defaultDuration` function receives. */
+export type ToastContent = Pick<VisibleToast, 'type' | 'title' | 'description'> & {
+  actions: readonly Pick<ToastAction, 'altText'>[]
 }
+
+export interface ToastSettings {
+  /** The most toasts each toaster shows at once. Defaults to 5. */
+  limit: number
+  /**
+   * Beyond the limit a new toast waits for room (`queue`, the default), or
+   * the least important showing toast closes (`drop-oldest`) or goes back to
+   * the queue keeping the time it had left (`hide`).
+   */
+  overflow: 'queue' | 'drop-oldest' | 'hide'
+  /** Multiplies every timed toast's duration. Defaults to 1. */
+  durationScale: number
+  /** `false` keeps every toast open until dismissed. Defaults to true. */
+  autoDismiss: boolean
+  /** Error toasts stay open until dismissed. Defaults to true. Ignored when `defaultDuration` is a function. */
+  persistentErrors: boolean
+  /** Milliseconds a closing toast stays rendered for its exit animation. Defaults to 200; 0 removes at once. */
+  removeDelay: number
+  /**
+   * Milliseconds for toasts that do not set a duration (except the ones that
+   * stay open), or a function deciding per toast. Unset: 5 to 12 s by length.
+   */
+  defaultDuration?: number | ((toast: ToastContent) => number | null)
+  /** Counts an identical open toast ("×2") instead of adding it again. Defaults to true. */
+  dedupe: boolean
+}
+
+/** A title, or a title with options. */
+export type ToastInput = string | (ToastOptions & { title: string })
+
+export interface PromiseMessages<T> extends Omit<ToastOptions, 'type'> {
+  loading: ToastInput
+  /** Replaces the loading toast when the promise resolves; omit to close it. */
+  success?: ToastInput | ((value: T) => ToastInput)
+  /** Replaces it when the promise rejects or resolves with a failed `Response`; omit to close it. */
+  error?: ToastInput | ((error: unknown) => ToastInput)
+}
+
+export interface PromiseToast<T> {
+  id: string
+  /** The original promise. Returned behind a function so a failure is not an unhandled rejection. */
+  unwrap(): Promise<T>
+}
+
+export interface TrackMessages extends Omit<ToastOptions, 'type'> {
+  /** Shown while the visit runs, with the upload progress. */
+  loading?: ToastInput
+  /** Shown when the visit succeeds; omit when the server flashes its own toast. */
+  success?: ToastInput | ((page: unknown) => ToastInput)
+  /** Shown when the visit fails validation, with the errors; omit to just close the loading toast. */
+  error?: ToastInput | ((errors: Record<string, string>) => ToastInput)
+}
+
+/** The visit callbacks `track()` fills in (Inertia's `VisitOptions` names). */
+export interface VisitCallbacks {
+  onStart: (visit: unknown) => void
+  onProgress: (progress: unknown) => void
+  onSuccess: (page: unknown) => void
+  onError: (errors: unknown) => void
+  onFinish: (visit: unknown) => void
+}
+
+type Typed = (title: string, opts?: Omit<ToastOptions, 'type'>) => string
 
 export interface ToastApi {
   store: ExternalStore<ToastState>
-  show(t: Partial<ToastData> & { title: string }): string
-  success(title: string, opts?: ToastOptions): string
-  info(title: string, opts?: ToastOptions): string
-  warning(title: string, opts?: ToastOptions): string
-  error(title: string, opts?: ToastOptions): string
-  dismiss(id?: string): void
-  pause(id: string): void
-  resume(id: string): void
+  /** Adds a toast (type `info` unless given) and returns its id. */
+  show(title: string, opts?: ToastOptions): string
+  default: Typed
+  info: Typed
+  success: Typed
+  warning: Typed
+  error: Typed
+  /** A spinner toast that stays open until replaced (same id) or dismissed. */
+  loading: Typed
+  /** Changes an open or queued toast. A change of text, type, duration or actions restarts its timer. */
+  update(id: string, patch: ToastUpdate): void
+  /** Closes one toast, or every toast without an id. */
+  dismiss(id?: string, reason?: ToastCloseReason): void
+  /** A loading toast until the promise settles, replaced in place by the success or error toast. */
+  promise<T>(p: Promise<T> | (() => Promise<T>), msgs: PromiseMessages<T>): PromiseToast<T>
+  /**
+   * Returns `visit` with Inertia callbacks that show a loading toast (with the
+   * upload progress) while the visit runs; `visit`'s own callbacks still run.
+   */
+  track<V extends object = Record<never, never>>(
+    visit: V | undefined,
+    msgs: TrackMessages
+  ): V & VisitCallbacks
+  /** Shows the toasts of a response that did not go through Inertia, such as `fetch()`. */
+  fromHeaders(headers: Headers | Record<string, string>): void
+  /**
+   * Stops timers for a reason: one toast's, or every toast's without an id.
+   * They run again once every reason is resumed, with at least a second left.
+   */
+  pause(id?: string, reason?: string): void
+  resume(id?: string, reason?: string): void
+  timer(id: string): { duration: number; remaining: number; paused: boolean } | null
+  /** Runs an action of an open toast through `runAction`; ignored while another of its actions runs. */
+  runToastAction(id: string, index: number): void
+  /** Changes the settings of toasts added from now on, and the limit. */
+  configure(settings: Partial<ToastSettings>): void
+  /** Removes every toast at once, without exit animations, and stops every timer. */
+  clear(): void
 }
 
 export interface ToastApiOptions {
-  /** Maximum visible toasts; the oldest leaves first. Defaults to 5. */
+  settings?: Partial<ToastSettings>
+  /** @deprecated alias of `settings.limit`, kept for `InitOptions.maxToasts`. */
   max?: number
+  /** Runs toast actions; without it, only GET links (in the browser) and events work. */
+  bindings?: InertiaBindings | null
   /** Clock and timers are injectable so tests do not depend on real time. */
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
 }
 
-const DEFAULT_DURATION = 5000
+type Status = 'queued' | 'visible' | 'closing'
 
-/** Stable reference: `getServerSnapshot` must not return a new object each call. */
-const SERVER_STATE: ToastState = Object.freeze({ toasts: [] }) as ToastState
-
-let counter = 0
-function newId(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
-  counter += 1
-  return `t-${counter}-${Math.random().toString(36).slice(2, 10)}`
+/** The toast as stored; `queued` ones are kept out of the snapshot's list. */
+interface Toast extends Omit<VisibleToast, 'state'> {
+  state: Status
 }
 
-export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
-  const max = opts.max ?? 5
-  const now = opts.now ?? Date.now
-  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
-  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
+interface Timer {
+  duration: number
+  remaining: number
+  startedAt: number
+  handle?: unknown
+}
 
-  const core = createStore<ToastState>({ toasts: [] }, SERVER_STATE)
+interface Entry {
+  toast: Toast
+  /** The duration the caller asked for; `undefined` uses the default for its type and length. */
+  requested: number | null | undefined
+  timer?: Timer
+  /** Pause reasons that apply to this toast only. */
+  holds: Set<string>
+  /** Insertion order, to queue toasts of the same priority first in, first out. */
+  sequence: number
+  removal?: unknown
+  /** Whether the caller gave data: such toasts are never counted as duplicates. */
+  hasData: boolean
+  onClose?: (reason: ToastCloseReason) => void
+  onRemove?: () => void
+}
 
-  // Timer bookkeeping per toast: the handle while running, the time left
-  // while paused, and when the current run started.
-  const timers = new Map<string, { handle: unknown; startedAt: number; remaining: number }>()
-  const paused = new Map<string, number>()
+/** A resumed toast stays open at least this long, so it does not vanish the moment the pointer leaves. */
+export const MIN_REMAINING = 1000
 
-  function stopTimer(id: string) {
-    const t = timers.get(id)
-    if (t) clearTimer(t.handle)
-    timers.delete(id)
-  }
+/** Time to read a toast: 2 seconds plus 60 ms per character, between 5 and 12 seconds. */
+export function readingDuration({
+  title,
+  description,
+}: Pick<ToastContent, 'title' | 'description'>): number {
+  const characters = title.length + (description?.length ?? 0)
+  return Math.min(Math.max(2000 + 60 * characters, 5000), 12_000)
+}
 
-  function forget(id: string) {
-    stopTimer(id)
-    paused.delete(id)
-  }
+export function defaultDuration(
+  toast: ToastContent,
+  settings: Partial<Pick<ToastSettings, 'defaultDuration' | 'persistentErrors'>> = {}
+): number | null {
+  if (typeof settings.defaultDuration === 'function') return settings.defaultDuration(toast)
+  // Loading toasts wait to be replaced; toasts with actions wait for the
+  // user, who may need time to reach them, unless the `altText` of each
+  // action tells where else to do the same.
+  if (toast.type === 'loading' || toast.actions.some((action) => !action.altText)) return null
+  if (toast.type === 'error' && settings.persistentErrors !== false) return null
+  if (typeof settings.defaultDuration === 'number') return settings.defaultDuration
+  return toast.type === 'warning' ? Math.max(readingDuration(toast), 8000) : readingDuration(toast)
+}
 
-  function startTimer(id: string, ms: number) {
-    stopTimer(id)
-    const handle = setTimer(() => {
-      timers.delete(id)
-      dismiss(id)
-    }, ms)
-    timers.set(id, { handle, startedAt: now(), remaining: ms })
-  }
-
-  function dismiss(id?: string) {
-    if (id === undefined) {
-      for (const t of core.get().toasts) forget(t.id)
-      core.set({ toasts: [] })
-      return
-    }
-    forget(id)
-    const toasts = core.get().toasts
-    if (toasts.some((t) => t.id === id)) core.set({ toasts: toasts.filter((t) => t.id !== id) })
-  }
-
-  function show(input: Partial<ToastData> & { title: string }): string {
-    const duration = input.duration === undefined ? DEFAULT_DURATION : input.duration
-    const toast: ToastData = {
-      id: input.id ?? newId(),
-      type: input.type ?? 'info',
-      title: input.title,
-      description: input.description ?? null,
-      duration,
-      actions: input.actions ?? [],
-      icon: input.icon ?? null,
-      image: input.image ?? null,
-      progress: input.progress ?? null,
-      dismissible: input.dismissible ?? true,
-      position: input.position ?? null,
-      toaster: input.toaster ?? null,
-      data: input.data ?? {},
-    }
-    forget(toast.id)
-    let toasts = [...core.get().toasts.filter((t) => t.id !== toast.id), toast]
-    while (toasts.length > max) {
-      forget(toasts[0].id)
-      toasts = toasts.slice(1)
-    }
-    core.set({ toasts })
-    if (duration !== null) startTimer(toast.id, duration)
-    return toast.id
-  }
-
-  function pause(id: string) {
-    const t = timers.get(id)
-    if (!t) return
-    paused.set(id, Math.max(0, t.remaining - (now() - t.startedAt)))
-    stopTimer(id)
-  }
-
-  function resume(id: string) {
-    const left = paused.get(id)
-    if (left === undefined) return
-    paused.delete(id)
-    startTimer(id, left)
-  }
-
-  const typed =
-    (type: ToastData['type']) =>
-    (title: string, o: ToastOptions = {}) =>
-      show({ title, type, ...o })
-
-  return {
-    store: core.store,
-    show,
-    success: typed('success'),
-    info: typed('info'),
-    warning: typed('warning'),
-    error: typed('error'),
-    dismiss,
-    pause,
-    resume,
-  }
+/** Lower is more important: errors, then warnings, then the rest; toasts with actions before those without. */
+export function toastPriority(toast: { type: string; actions: readonly unknown[] }): number {
+  const base = toast.type === 'error' ? 0 : toast.type === 'warning' ? 2 : 4
+  return base + (toast.actions.length > 0 ? 0 : 1)
 }
 
 /** Same rule as the server: built-in or custom, a plain identifier. */
 const TYPE_PATTERN = /^[a-z][a-z0-9-]*$/
-
+const METHODS: readonly string[] = ['get', 'post', 'put', 'patch', 'delete']
 const POSITIONS: readonly string[] = [
   'top-left',
   'top-center',
@@ -162,52 +288,728 @@ const POSITIONS: readonly string[] = [
   'bottom-right',
 ]
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+const booleanOrNull = (value: unknown): boolean | null =>
+  typeof value === 'boolean' ? value : null
+const typeOf = (value: unknown): ToastType =>
+  typeof value === 'string' && TYPE_PATTERN.test(value) ? value : 'info'
+const positionOf = (value: unknown): ToastPosition | null =>
+  POSITIONS.includes(value as string) ? (value as ToastPosition) : null
+const imageOf = (value: unknown): string | null =>
+  typeof value === 'string' && isImageUrl(value) ? value : null
+
+/** A progress between 0 and 1, or `null` for none. */
+const fraction = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : null
 
 /**
- * Flash and header payloads cross a trust boundary (apps can put anything
- * in them), so each field is coerced to what the UI expects.
- * Returns null when there is no usable id and title.
+ * Every field of an action, defaulted: hand-made header payloads and
+ * browser toasts may leave any of them out. Unsafe urls become `null`, and
+ * an action with nothing to run (no url, event or callback) is dropped.
  */
-function normalizeToast(value: unknown): ToastData | null {
-  if (typeof value !== 'object' || value === null) return null
-  const t = value as Record<string, unknown>
-  if (typeof t.id !== 'string' || typeof t.title !== 'string') return null
-  // The server leaves the duration out when the toast did not set one, to
-  // let the client pick its default; anything unusable gets it too.
-  const duration =
-    t.duration === null
-      ? null
-      : typeof t.duration === 'number' && Number.isFinite(t.duration) && t.duration >= 0
-        ? t.duration
-        : DEFAULT_DURATION
-  const progress =
-    typeof t.progress === 'number' && Number.isFinite(t.progress)
-      ? Math.min(1, Math.max(0, t.progress))
-      : null
-  const data =
-    typeof t.data === 'object' && t.data !== null && !Array.isArray(t.data)
-      ? (t.data as Record<string, unknown>)
-      : {}
+function normalizeAction(value: unknown): ToastAction | null {
+  if (!isRecord(value) || typeof value.label !== 'string') return null
+  const url = typeof value.url === 'string' && isSafeUrl(value.url) ? value.url : null
+  const event = stringOrNull(value.event)
+  const onClick = typeof value.onClick === 'function' ? value.onClick : undefined
+  if (url === null && event === null && !onClick) return null
+  const action: ToastAction = {
+    label: value.label,
+    url,
+    method: METHODS.includes(value.method as string)
+      ? (value.method as ActionData['method'])
+      : 'get',
+    data: isRecord(value.data) ? value.data : null,
+    external: value.external === true,
+    newTab: value.newTab === true,
+    event,
+    payload: isRecord(value.payload) ? value.payload : null,
+    preserveScroll: booleanOrNull(value.preserveScroll),
+    preserveState: booleanOrNull(value.preserveState),
+    only:
+      Array.isArray(value.only) && value.only.every((p) => typeof p === 'string')
+        ? (value.only as string[])
+        : null,
+    keepOpen: value.keepOpen === true,
+    altText: stringOrNull(value.altText),
+    result: stringOrNull(value.result),
+  }
+  if (onClick) action.onClick = onClick as ToastAction['onClick']
+  return action
+}
+
+const actionsOf = (opts: Pick<ToastOptions, 'action' | 'actions'>): ToastAction[] =>
+  [...(opts.action ? [opts.action] : []), ...(Array.isArray(opts.actions) ? opts.actions : [])]
+    .map(normalizeAction)
+    .filter((a): a is ToastAction => a !== null)
+
+/** A duration the caller asked for; anything unusable means "not set". */
+const requestedOf = (value: unknown): number | null | undefined =>
+  value === null
+    ? null
+    : typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? value
+      : undefined
+
+const DEFAULT_SETTINGS: ToastSettings = {
+  limit: 5,
+  overflow: 'queue',
+  durationScale: 1,
+  autoDismiss: true,
+  persistentErrors: true,
+  removeDelay: 200,
+  defaultDuration: undefined,
+  dedupe: true,
+}
+
+/** Stable reference: `getServerSnapshot` must not return a new object each call. */
+const SERVER_STATE: ToastState = Object.freeze({
+  toasts: Object.freeze([]) as unknown as VisibleToast[],
+  queued: 0,
+}) as ToastState
+
+let counter = 0
+function newId(): string {
+  // randomUUID is missing outside secure contexts (plain http on a LAN ip).
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+  counter += 1
+  return `t-${counter}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
+  const now = opts.now ?? Date.now
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
+  const bindings = opts.bindings ?? null
+
+  let settings: ToastSettings = { ...DEFAULT_SETTINGS }
+  let sequence = 0
+  let state: ToastState = { toasts: [], queued: 0 }
+  let dirty = false
+  const entries = new Map<string, Entry>()
+  const pauses = new Set<string>()
+  const listeners = new Set<() => void>()
+  // User callbacks run after the store is consistent and listeners were
+  // notified, so a throwing callback cannot corrupt it.
+  let callbacks: Array<() => void> = []
+
+  const emit = () => {
+    if (dirty) {
+      dirty = false
+      const all = [...entries.values()].map((entry) => entry.toast)
+      state = {
+        toasts: all.filter((t) => t.state !== 'queued') as VisibleToast[],
+        queued: all.filter((t) => t.state === 'queued').length,
+      }
+    }
+    // Also called when timers pause or resume, which keep the same snapshot.
+    for (const fn of [...listeners]) fn()
+    const pending = callbacks
+    callbacks = []
+    for (const callback of pending) callback()
+  }
+
+  const set = (entry: Entry, toast: Toast) => {
+    entry.toast = toast
+    dirty = true
+  }
+
+  const resolveDuration = (
+    content: ToastContent,
+    requested: number | null | undefined
+  ): number | null => {
+    const duration = requested === undefined ? defaultDuration(content, settings) : requested
+    if (duration === null || !settings.autoDismiss) return null
+    return Math.round(duration * settings.durationScale)
+  }
+
+  const stop = (running: Timer) => {
+    if (running.handle === undefined) return
+    clearTimer(running.handle)
+    running.handle = undefined
+    running.remaining -= now() - running.startedAt
+  }
+
+  // A timer runs while its toast is visible and nothing pauses it: no global
+  // reason, no reason of its own, and no action running.
+  const sync = (entry: Entry) => {
+    const { timer: clock } = entry
+    if (!clock) return
+    const runnable =
+      entry.toast.state === 'visible' &&
+      pauses.size === 0 &&
+      entry.holds.size === 0 &&
+      entry.toast.pendingAction === null
+    if (runnable && clock.handle === undefined) {
+      clock.remaining = Math.max(clock.remaining, Math.min(MIN_REMAINING, clock.duration))
+      clock.startedAt = now()
+      clock.handle = setTimer(() => {
+        clock.handle = undefined
+        dismiss(entry.toast.id, 'timeout')
+      }, clock.remaining)
+    } else if (!runnable) {
+      stop(clock)
+    }
+  }
+
+  const restartTimer = (entry: Entry) => {
+    if (entry.timer) stop(entry.timer)
+    const { duration } = entry.toast
+    entry.timer = duration === null ? undefined : { duration, remaining: duration, startedAt: 0 }
+    sync(entry)
+  }
+
+  const group = (entry: Entry) =>
+    [...entries.values()].filter((other) => other.toast.toaster === entry.toast.toaster)
+  const limit = () => Math.max(1, settings.limit)
+
+  const remove = (entry: Entry) => {
+    if (entry.removal !== undefined) clearTimer(entry.removal)
+    entry.removal = undefined
+    if (entry.timer) stop(entry.timer)
+    if (entries.get(entry.toast.id) === entry) entries.delete(entry.toast.id)
+    dirty = true
+    const { onRemove } = entry
+    if (onRemove) callbacks.push(onRemove)
+  }
+
+  const close = (entry: Entry, reason: ToastCloseReason) => {
+    const queued = entry.toast.state === 'queued'
+    if (entry.timer) {
+      stop(entry.timer)
+      entry.timer = undefined
+    }
+    set(entry, { ...entry.toast, state: 'closing', pendingAction: null })
+    const { onClose } = entry
+    if (onClose) callbacks.push(() => onClose(reason))
+    // A queued toast was never shown, so it has no exit animation.
+    if (queued || settings.removeDelay <= 0) {
+      remove(entry)
+    } else {
+      entry.removal = setTimer(() => {
+        entry.removal = undefined
+        remove(entry)
+        emit()
+      }, settings.removeDelay)
+    }
+  }
+
+  // Shows queued toasts while there is room, most important first: the
+  // first added among equals, or with `hide` the last added.
+  const promote = () => {
+    const order = settings.overflow === 'hide' ? -1 : 1
+    for (const entry of entries.values()) {
+      if (entry.toast.state !== 'queued') continue
+      const members = group(entry)
+      let visible = members.filter((m) => m.toast.state === 'visible').length
+      const queued = members
+        .filter((m) => m.toast.state === 'queued')
+        .sort(
+          (a, b) =>
+            toastPriority(a.toast) - toastPriority(b.toast) || order * (a.sequence - b.sequence)
+        )
+      for (const next of queued) {
+        if (visible >= limit()) break
+        visible++
+        set(next, { ...next.toast, state: 'visible' })
+        sync(next)
+      }
+    }
+  }
+
+  const initialState = (entry: Entry): Status => {
+    const visible = group(entry).filter((m) => m !== entry && m.toast.state === 'visible')
+    if (visible.length < limit()) return 'visible'
+    if (settings.overflow === 'queue') return 'queued'
+    // The least important toast makes way, the oldest among equals.
+    const victim = visible.reduce((least, candidate) =>
+      toastPriority(candidate.toast) > toastPriority(least.toast) ? candidate : least
+    )
+    if (settings.overflow === 'hide') {
+      set(victim, { ...victim.toast, state: 'queued' })
+      sync(victim)
+    } else {
+      close(victim, 'overflow')
+    }
+    return 'visible'
+  }
+
+  const build = (
+    id: string,
+    title: string,
+    o: ToastOptions,
+    requested: number | null | undefined,
+    extra: Pick<Toast, 'count' | 'revision' | 'state'>
+  ): Toast => {
+    const content = {
+      type: o.type === undefined ? 'info' : typeOf(o.type),
+      title,
+      description: stringOrNull(o.description),
+      actions: actionsOf(o),
+    }
+    return {
+      id,
+      ...content,
+      duration: resolveDuration(content, requested),
+      icon: stringOrNull(o.icon),
+      image: imageOf(o.image),
+      progress: fraction(o.progress),
+      dismissible: typeof o.dismissible === 'boolean' ? o.dismissible : true,
+      position: positionOf(o.position),
+      toaster: stringOrNull(o.toaster),
+      data: isRecord(o.data) ? o.data : {},
+      politeness: o.politeness === 'polite' || o.politeness === 'assertive' ? o.politeness : null,
+      pendingAction: null,
+      ...extra,
+    }
+  }
+
+  const findDuplicate = (title: string, o: ToastOptions): Entry | undefined => {
+    const type = o.type === undefined ? 'info' : typeOf(o.type)
+    // Loading toasts stand for separate pieces of work, actions may differ in
+    // their callbacks, and data in what a component of the type shows.
+    if (
+      !settings.dedupe ||
+      o.id !== undefined ||
+      type === 'loading' ||
+      actionsOf(o).length > 0 ||
+      isRecord(o.data)
+    ) {
+      return undefined
+    }
+    const description = stringOrNull(o.description)
+    const toaster = stringOrNull(o.toaster)
+    return [...entries.values()].find(
+      ({ toast, hasData }) =>
+        toast.state !== 'closing' &&
+        toast.actions.length === 0 &&
+        !hasData &&
+        toast.toaster === toaster &&
+        toast.type === type &&
+        toast.title === title &&
+        toast.description === description
+    )
+  }
+
+  function show(title: string, o: ToastOptions = {}): string {
+    const requested = requestedOf(o.duration)
+    const existing = o.id === undefined ? undefined : entries.get(o.id)
+
+    if (existing && existing.toast.state !== 'closing') {
+      const previous = existing.toast
+      const next = build(previous.id, title, o, requested, {
+        count: 1,
+        revision: previous.revision,
+        state: previous.state,
+      })
+      // Screen readers announce the toast again only when its text changed.
+      if (
+        next.type !== previous.type ||
+        next.title !== previous.title ||
+        next.description !== previous.description
+      ) {
+        next.revision++
+      }
+      const replaced = existing.onClose
+      if (replaced) callbacks.push(() => replaced('replaced'))
+      existing.requested = requested
+      existing.hasData = isRecord(o.data)
+      existing.onClose = o.onClose
+      existing.onRemove = o.onRemove
+      set(existing, next)
+      restartTimer(existing)
+      emit()
+      return previous.id
+    }
+
+    // A toast still playing its exit animation makes way for the new one.
+    if (existing) remove(existing)
+
+    const duplicate = findDuplicate(title, o)
+    if (duplicate) {
+      set(duplicate, {
+        ...duplicate.toast,
+        count: duplicate.toast.count + 1,
+        revision: duplicate.toast.revision + 1,
+      })
+      restartTimer(duplicate)
+      emit()
+      return duplicate.toast.id
+    }
+
+    const id = o.id ?? newId()
+    const entry: Entry = {
+      toast: build(id, title, o, requested, { count: 1, revision: 1, state: 'visible' }),
+      requested,
+      holds: new Set(),
+      sequence: ++sequence,
+      hasData: isRecord(o.data),
+      onClose: o.onClose,
+      onRemove: o.onRemove,
+    }
+    entries.set(id, entry)
+    set(entry, { ...entry.toast, state: initialState(entry) })
+    restartTimer(entry)
+    emit()
+    return id
+  }
+
+  function dismiss(id?: string, reason: ToastCloseReason = 'programmatic') {
+    const targets = id === undefined ? [...entries.values()] : [entries.get(id)]
+    let changed = false
+    for (const entry of targets) {
+      if (entry && entry.toast.state !== 'closing') {
+        close(entry, reason)
+        changed = true
+      }
+    }
+    if (changed) {
+      promote()
+      emit()
+    }
+  }
+
+  function update(id: string, changes: ToastUpdate) {
+    const entry = entries.get(id)
+    if (!entry || entry.toast.state === 'closing') return
+
+    const contentChanged = ['title', 'type', 'description', 'duration', 'action', 'actions'].some(
+      (key) => key in changes
+    )
+    const next: Toast = { ...entry.toast }
+    if (typeof changes.title === 'string') next.title = changes.title
+    if (changes.type !== undefined) next.type = typeOf(changes.type)
+    if ('description' in changes) next.description = stringOrNull(changes.description)
+    if (changes.icon !== undefined) next.icon = stringOrNull(changes.icon)
+    if (changes.image !== undefined) next.image = imageOf(changes.image)
+    if (changes.progress !== undefined) next.progress = fraction(changes.progress)
+    if (typeof changes.dismissible === 'boolean') next.dismissible = changes.dismissible
+    if (changes.position !== undefined) next.position = positionOf(changes.position)
+    if (changes.toaster !== undefined) next.toaster = stringOrNull(changes.toaster)
+    if (changes.politeness !== undefined) next.politeness = changes.politeness
+    if (changes.data !== undefined) {
+      next.data = isRecord(changes.data) ? changes.data : {}
+      entry.hasData = isRecord(changes.data)
+    }
+    if (changes.action !== undefined || changes.actions !== undefined) {
+      next.actions = actionsOf(changes)
+    }
+    if (changes.onClose !== undefined) entry.onClose = changes.onClose
+    if (changes.onRemove !== undefined) entry.onRemove = changes.onRemove
+    if ('duration' in changes) entry.requested = requestedOf(changes.duration)
+    if (contentChanged) {
+      next.duration = resolveDuration(next, entry.requested)
+      next.revision++
+    }
+
+    const moved = next.toaster !== entry.toast.toaster
+    set(entry, next)
+    // A visible toast that moves to another toaster meets that toaster's
+    // limit as a toast added there would; a queued one waits its turn.
+    if (moved && next.state === 'visible') set(entry, { ...next, state: initialState(entry) })
+    if (contentChanged) restartTimer(entry)
+    else if (moved) sync(entry)
+    // It leaves room for a queued toast of the toaster it left.
+    if (moved) promote()
+    emit()
+  }
+
+  function setPendingAction(id: string, index: number | null) {
+    const entry = entries.get(id)
+    if (!entry || entry.toast.state === 'closing' || entry.toast.pendingAction === index) return
+    set(entry, { ...entry.toast, pendingAction: index })
+    sync(entry)
+    emit()
+  }
+
+  // The run in progress on each toast, so an action settles only the toast
+  // it started on.
+  const actionRuns = new Map<string, object>()
+
+  function runToastAction(id: string, index: number) {
+    const toast = entries.get(id)?.toast
+    const action = toast?.actions[index]
+    if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
+
+    const run = {}
+    const finish = () => {
+      if (action.keepOpen) setPendingAction(id, null)
+      else dismiss(id, 'action')
+    }
+    // A toast that replaced this one by its id, or was added again, starts
+    // without a pending action and is not this run's to close, and neither
+    // is a toast whose next run started.
+    const settle = (succeeded: boolean) => {
+      if (actionRuns.get(id) !== run) return
+      actionRuns.delete(id)
+      if (entries.get(id)?.toast.pendingAction === index) {
+        if (succeeded) finish()
+        else setPendingAction(id, null)
+      }
+    }
+
+    const outcome = runAction(action, bindings, settle, toast)
+    if (outcome === 'pending') {
+      actionRuns.set(id, run)
+      setPendingAction(id, index)
+    } else if (outcome === 'done') {
+      finish()
+    }
+  }
+
+  const replace = (
+    id: string,
+    type: ToastType,
+    common: ToastOptions,
+    input: ToastInput
+  ): string => {
+    const { title, ...rest } = typeof input === 'string' ? { title: input } : input
+    return show(title, { ...common, type, ...rest, id })
+  }
+
+  const settleWith = <A>(
+    id: string,
+    type: ToastType,
+    common: ToastOptions,
+    input: ToastInput | ((argument: A) => ToastInput) | undefined,
+    argument: A
+  ) => {
+    if (input !== undefined) {
+      replace(id, type, common, typeof input === 'function' ? input(argument) : input)
+    } else if (entries.get(id)?.toast.type === 'loading') {
+      // A toast that already took the place of the loading toast, such as
+      // one the server flashed with its id, stays.
+      dismiss(id)
+    }
+  }
+
+  function promise<T>(
+    p: Promise<T> | (() => Promise<T>),
+    { loading, success, error, ...common }: PromiseMessages<T>
+  ): PromiseToast<T> {
+    const id = replace(common.id ?? newId(), 'loading', common, loading)
+    const result = (typeof p === 'function' ? p() : p).then(
+      (value) => {
+        // fetch() also resolves with the response of a failed request.
+        if (typeof Response !== 'undefined' && value instanceof Response && !value.ok) {
+          settleWith(id, 'error', common, error, value)
+        } else {
+          settleWith(id, 'success', common, success, value)
+        }
+        return value
+      },
+      (reason: unknown) => {
+        settleWith(id, 'error', common, error, reason)
+        throw reason
+      }
+    )
+    result.catch(() => {})
+    return { id, unwrap: () => result }
+  }
+
+  function track<V extends object>(
+    visit: V | undefined,
+    { loading, success, error, ...common }: TrackMessages
+  ): V & VisitCallbacks {
+    const own = (visit ?? {}) as Partial<VisitCallbacks>
+    const id = common.id ?? newId()
+    let settled = false
+    return {
+      ...(visit as V),
+      onStart(event: unknown) {
+        settled = false
+        if (loading !== undefined) replace(id, 'loading', common, loading)
+        own.onStart?.(event)
+      },
+      onProgress(progress: unknown) {
+        // Inertia's `percentage` is 0 while the upload size is unknown, so
+        // only `progress` (0..1, or undefined) counts.
+        const value = (progress as { progress?: number } | null | undefined)?.progress
+        if (loading !== undefined && value !== undefined) update(id, { progress: value })
+        own.onProgress?.(progress)
+      },
+      onSuccess(page: unknown) {
+        settled = true
+        settleWith(id, 'success', common, success, page)
+        own.onSuccess?.(page)
+      },
+      onError(errors: unknown) {
+        settled = true
+        settleWith(id, 'error', common, error, errors as Record<string, string>)
+        own.onError?.(errors)
+      },
+      onFinish(event: unknown) {
+        // Cancelled and interrupted visits.
+        if (!settled) dismiss(id)
+        own.onFinish?.(event)
+      },
+    }
+  }
+
+  let warned = false
+  const warn = (what: string) => {
+    if (warned) return
+    warned = true
+    console.warn(`[adonis-inertia-notifications] ignoring malformed toast payload (${what})`)
+  }
+
+  function fromHeaders(headers: Headers | Record<string, string>) {
+    let value: string | null | undefined
+    if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+      value = headers.get(TOASTS_HEADER)
+    } else {
+      const wanted = TOASTS_HEADER.toLowerCase()
+      const record = headers as Record<string, string>
+      const key = Object.keys(record).find((k) => k.toLowerCase() === wanted)
+      value = key === undefined ? undefined : record[key]
+    }
+    if (value) receiveHeader(api, value, warn)
+  }
+
+  function pause(id?: string, reason = 'manual') {
+    if (id !== undefined) {
+      const target = entries.get(id)
+      if (target && !target.holds.has(reason)) {
+        target.holds.add(reason)
+        sync(target)
+        emit()
+      }
+      return
+    }
+    const wasRunning = pauses.size === 0
+    pauses.add(reason)
+    if (wasRunning) {
+      entries.forEach(sync)
+      emit()
+    }
+  }
+
+  function resume(id?: string, reason = 'manual') {
+    if (id !== undefined) {
+      const target = entries.get(id)
+      if (target?.holds.delete(reason)) {
+        sync(target)
+        emit()
+      }
+      return
+    }
+    if (pauses.delete(reason) && pauses.size === 0) {
+      entries.forEach(sync)
+      emit()
+    }
+  }
+
+  function timer(id: string) {
+    const t = entries.get(id)?.timer
+    if (!t) return null
+    const running = t.handle !== undefined
+    return {
+      duration: t.duration,
+      remaining: running ? t.remaining - (now() - t.startedAt) : t.remaining,
+      paused: !running,
+    }
+  }
+
+  function configure(changes: Partial<ToastSettings>) {
+    const defined = Object.entries(changes).filter(
+      ([key, value]) => value !== undefined && key in DEFAULT_SETTINGS
+    )
+    settings = { ...settings, ...Object.fromEntries(defined) }
+    if (changes.limit !== undefined) {
+      promote()
+      emit()
+    }
+  }
+
+  function clear() {
+    dismiss()
+    for (const entry of [...entries.values()]) remove(entry)
+    actionRuns.clear()
+    emit()
+  }
+
+  const typed =
+    (type: ToastType): Typed =>
+    (title, o) =>
+      show(title, { ...o, type })
+
+  const api: ToastApi = {
+    store: {
+      subscribe(fn) {
+        listeners.add(fn)
+        return () => {
+          listeners.delete(fn)
+        }
+      },
+      getSnapshot: () => state,
+      getServerSnapshot: () => SERVER_STATE,
+    },
+    show,
+    default: typed('default'),
+    info: typed('info'),
+    success: typed('success'),
+    warning: typed('warning'),
+    error: typed('error'),
+    loading: typed('loading'),
+    update,
+    dismiss,
+    promise,
+    track,
+    fromHeaders,
+    pause,
+    resume,
+    timer,
+    runToastAction,
+    configure,
+    clear,
+  }
+
+  configure({ limit: opts.max, ...opts.settings })
+  return api
+}
+
+/**
+ * A toast from the server (flash or header) as `show` arguments. These
+ * payloads cross a trust boundary (apps can put anything in them), so each
+ * field is coerced. Returns null when there is no usable id and title.
+ */
+function serverToast(value: unknown): { title: string; options: ToastOptions } | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string') {
+    return null
+  }
   return {
-    id: t.id,
-    type: typeof t.type === 'string' && TYPE_PATTERN.test(t.type) ? t.type : 'info',
-    title: t.title,
-    description: stringOrNull(t.description),
-    duration,
-    icon: stringOrNull(t.icon),
-    // Same rule as the server: rooted paths and http(s) only.
-    image: typeof t.image === 'string' && isImageUrl(t.image) ? t.image : null,
-    progress,
-    dismissible: typeof t.dismissible === 'boolean' ? t.dismissible : true,
-    position: POSITIONS.includes(t.position as string) ? (t.position as ToastPosition) : null,
-    toaster: stringOrNull(t.toaster),
-    data,
-    actions: Array.isArray(t.actions)
-      ? (t.actions.filter(
-          (a) => typeof a === 'object' && a !== null && typeof (a as ActionData).label === 'string'
-        ) as ActionData[])
-      : [],
+    title: value.title,
+    options: {
+      id: value.id,
+      type: typeOf(value.type),
+      description: stringOrNull(value.description),
+      // Left out by the server to let the client pick its default; anything
+      // unusable gets it too.
+      duration: requestedOf(value.duration),
+      actions: Array.isArray(value.actions) ? (value.actions as ToastActionInput[]) : [],
+      icon: stringOrNull(value.icon),
+      image: imageOf(value.image),
+      progress: fraction(value.progress),
+      dismissible: typeof value.dismissible === 'boolean' ? value.dismissible : true,
+      position: positionOf(value.position),
+      toaster: stringOrNull(value.toaster),
+      data: isRecord(value.data) ? value.data : undefined,
+    },
+  }
+}
+
+/**
+ * Shows each server toast. The same toast (same id) arriving twice, from
+ * the flash and the header, replaces itself in place instead of stacking.
+ */
+function receive(api: ToastApi, list: unknown, what: string, warn: (what: string) => void) {
+  if (!Array.isArray(list)) return warn(what)
+  for (const item of list) {
+    const toast = serverToast(item)
+    if (toast) api.show(toast.title, toast.options)
+    else warn(what)
   }
 }
 
@@ -216,6 +1018,16 @@ function decodeHeader(value: string): unknown {
   const binary = atob(value)
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
   return JSON.parse(new TextDecoder().decode(bytes))
+}
+
+function receiveHeader(api: ToastApi, value: string, warn: (what: string) => void) {
+  let decoded: unknown
+  try {
+    decoded = decodeHeader(value)
+  } catch {
+    return warn('header')
+  }
+  receive(api, decoded, 'header', warn)
 }
 
 /**
@@ -231,15 +1043,7 @@ export function connectToastSources(
   const warn = (what: string) => {
     if (warned) return
     warned = true
-    console.warn(`[notifications] ignoring malformed toast payload (${what})`)
-  }
-  const add = (list: unknown, what: string) => {
-    if (!Array.isArray(list)) return warn(what)
-    for (const item of list) {
-      const toast = normalizeToast(item)
-      if (toast) api.show(toast)
-      else warn(what)
-    }
+    console.warn(`[adonis-inertia-notifications] ignoring malformed toast payload (${what})`)
   }
 
   const offFlash = bindings.onFlash((flash) => {
@@ -247,20 +1051,13 @@ export function connectToastSources(
     if (slot === undefined || slot === null) return
     const toasts = (slot as { toasts?: unknown }).toasts
     if (toasts === undefined) return
-    add(toasts, 'flash')
+    receive(api, toasts, 'flash', warn)
   })
 
   const header = TOASTS_HEADER.toLowerCase()
   const offHttp = bindings.onHttpResponse((res) => {
     const value = res.headers[header]
-    if (!value) return
-    let decoded: unknown
-    try {
-      decoded = decodeHeader(value)
-    } catch {
-      return warn('header')
-    }
-    add(decoded, 'header')
+    if (value) receiveHeader(api, value, warn)
   })
 
   return () => {

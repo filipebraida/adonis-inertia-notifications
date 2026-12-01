@@ -627,7 +627,8 @@ initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 | `poll`         | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                 |
 | `fallbackPoll` | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on. |
 | `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
-| `maxToasts`    | `5`               | Maximum visible toasts; the oldest leaves first.                                                                              |
+| `toasts`       | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
+| `maxToasts`    | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
 | `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
 | `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
 
@@ -670,30 +671,106 @@ across renders.
 ### `useToasts()` and `toast`
 
 ```tsx
-const { toasts, dismiss, pause, resume, runAction } = useToasts()
+const { toasts, state, update, dismiss, pause, resume, timer, runToastAction, runAction } =
+  useToasts()
 ```
 
-`toasts` holds the visible `ToastData` (`id`, `type`, `title`, `description`,
-`duration`, `actions`, `icon`, `image`, `progress`, `dismissible`, `position`,
-`toaster`, `data`). Toasts arrive from the server's `ctx.toast` (flash after
-a redirect, or the `X-Notifications-Toasts` header on JSON responses) and from
-the client:
+`toasts` holds the toasts on screen (`VisibleToast`): the `ToastData` fields
+(`id`, `type`, `title`, `description`, `duration`, `actions`, `icon`, `image`,
+`progress`, `dismissible`, `position`, `toaster`, `data`) plus `count` (the same
+toast shown again while open, "×2"), `revision` (bumped when the text changes,
+to announce it again), `politeness`, `pendingAction` (the index of the action
+running) and `state`: `visible`, or `closing` while it plays its exit animation
+(`toasts.removeDelay`, 200 ms). Toasts beyond the limit wait in a queue and are
+only counted, in `state.queued`. `duration` is already resolved: `null` means it
+stays open.
+
+Toasts arrive from the server's `ctx.toast` (flash after a redirect, or the
+`X-Notifications-Toasts` header on JSON responses) and from the client:
 
 ```ts
 import { toast } from 'adonis-inertia-notifications/react'
 
+toast('Export queued') // info; also toast.default / info / success / warning / error / loading
 const id = toast.success('Saved', { description: 'All good.', duration: 4000 })
-toast.info('Synced') // also warning / error / show({ title, type, actions })
 toast.dismiss(id) // or toast.dismiss() for all
+
+// Change an open toast; omitted fields keep their value. A new title, type,
+// description, duration or actions restarts its timer; progress does not.
+const upload = toast.loading('Uploading 1 of 3…', { progress: 0, dismissible: false })
+toast.update(upload, { title: 'Uploading 2 of 3…', progress: 0.5 })
+toast.success('3 files uploaded', { id: upload, dismissible: true }) // replaces it in place
+
+// A loading toast until the promise settles, then success or error in its place.
+const report = await toast
+  .promise(buildReport(), {
+    loading: 'Building report…',
+    success: (r) => `${r.name} is ready`,
+    error: 'Could not build the report',
+  })
+  .unwrap()
+
+// An Inertia visit: a loading toast (with the upload progress) while it runs.
+// Your own visit options and callbacks go first and keep working.
+router.post('/invoices', data, toast.track({ preserveScroll: true }, { loading: 'Saving…' }))
+
+// The toasts header of a response that did not go through Inertia.
+toast.fromHeaders((await fetch('/api/copy', { method: 'POST' })).headers)
 ```
 
-`duration: null` keeps a toast until dismissed; `pause(id)`/`resume(id)` stop
-and restart its timer (on hover, for instance). Action urls are vetted again
-on the client: `javascript:` and `data:` urls never run.
+Options (all optional): `id` (replace the toast with that id), `type`,
+`description`, `duration` (ms, `null` to keep it open, left out for the
+default), `action`/`actions`, `icon` (a name, never a url), `image` (rooted
+paths and http(s) only), `progress` (0..1), `dismissible`, `position`, `toaster`,
+`data`, `politeness`, `onClose(reason)` and `onRemove()`. Close reasons:
+`timeout`, `dismiss`, `swipe`, `escape`, `action`, `replaced`, `overflow`,
+`programmatic` (a `dismiss()` call).
 
-`runAction(action)` is also exported at the top level for code outside
-components; before `initNotifications()` it does nothing and warns once, like
-`toast`.
+Actions take the fields of `ActionData` (`url`, `method`, `data`, `external`,
+`newTab`, `event`, `payload`, `preserveScroll`, `preserveState`, `only`,
+`keepOpen`, `altText`), and in the browser also `onClick(toast)`: return a
+promise to keep the toast open, with the action pending, until it settles.
+`runToastAction(id, index)` runs one: the toast closes once it succeeded (a
+failed visit leaves it open to try again), unless `keepOpen`. An action that
+sends POST/PUT/PATCH/DELETE keeps the page's state and scroll when it lands
+back on the current page (an Undo that redirects back); GET visits start fresh;
+an explicit `preserveScroll`/`preserveState` always wins. Action urls are vetted
+again on the client: `javascript:` and `data:` urls never run, for toasts made
+in the browser too.
+
+**Durations.** Without a `duration`, a toast stays 2 s plus 60 ms per
+character, between 5 and 12 s (warnings at least 8 s). Errors, loading toasts
+and toasts with an action stay open (an action may need time to reach), unless
+every action has an `altText` telling where else to do the same.
+**Duplicates.** The same toast (type, title and description; no id, actions or
+data) shown while open is counted instead of stacked.
+**Queue.** Beyond `limit` per toaster, toasts wait; errors first, then
+warnings, then toasts with actions, then the rest.
+
+`pause(id?, reason?)`/`resume(id?, reason?)` stop and restart timers (one
+toast's, or all without an id) per reason: they run again once every reason is
+resumed, with at least a second left. `timer(id)` returns
+`{ duration, remaining, paused }`.
+
+```ts
+initNotifications({
+  toasts: {
+    limit: 3, // per toaster; default 5
+    overflow: 'queue', // or 'drop-oldest' / 'hide'
+    defaultDuration: 6000, // or (toast) => ms | null; unset = by length
+    persistentErrors: true, // errors stay open
+    durationScale: 1, // multiply every timed toast
+    autoDismiss: true, // false keeps every toast open
+    removeDelay: 200, // exit animation, ms; 0 removes at once
+    dedupe: true,
+  },
+})
+```
+
+`runAction(action)` (from the hook, or exported at the top level for code
+outside components) runs an action outside any toast; before
+`initNotifications()` it does nothing and warns once, like `toast` (whose
+`promise` and `track` still run the work and your callbacks).
 
 ### Example: a bell with shadcn/ui
 
@@ -777,7 +854,7 @@ export function SonnerBridge() {
   const shown = useRef(new Set<string>())
   useEffect(() => {
     for (const t of toasts) {
-      if (shown.current.has(t.id)) continue // each toast once, by id
+      if (t.state !== 'visible' || shown.current.has(t.id)) continue // each toast once, by id
       shown.current.add(t.id)
       const action = t.actions[0]
       sonner[t.type](t.title, {

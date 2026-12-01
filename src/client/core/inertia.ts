@@ -23,6 +23,22 @@ export interface HttpResponseLike {
  */
 export type PageSource = 'server' | 'client' | 'history' | 'cached'
 
+/** `true`/`false`, or decided per page once the visit's answer is known. */
+export type PreserveOption = boolean | ((page: { url: string }) => boolean)
+
+/** The slice of Inertia's visit options the client uses (`@inertiajs/core` 3.11 names). */
+export interface VisitOptions {
+  method?: string
+  data?: Record<string, unknown> | null
+  preserveScroll?: PreserveOption
+  preserveState?: PreserveOption
+  /** Partial reload: only these props are fetched again. */
+  only?: string[]
+  onSuccess?: (page: unknown) => void
+  /** Runs after every visit, also a failed or cancelled one. */
+  onFinish?: () => void
+}
+
 export interface InertiaBindings {
   onFlash(listener: (flash: Record<string, unknown>) => void): () => void
   /**
@@ -33,7 +49,7 @@ export interface InertiaBindings {
   onPage(listener: (props: Record<string, unknown>, source: PageSource) => void): () => void
   /** Every response that goes through Inertia's http client, errors included. */
   onHttpResponse(listener: (res: HttpResponseLike) => void): () => void
-  visit(url: string, opts: { method?: string; data?: Record<string, unknown> | null }): void
+  visit(url: string, opts: VisitOptions): void
   request(
     method: 'get' | 'post',
     url: string,
@@ -68,7 +84,18 @@ interface RouterLike {
     type: 'navigate' | 'success' | 'clientVisit',
     cb: (event: { detail: { page: PageLike; type?: string; cached?: boolean } }) => void
   ): () => void
-  visit(url: string, options: { method: VisitMethod; data?: Record<string, unknown> }): void
+  visit(
+    url: string,
+    options: {
+      method: VisitMethod
+      data?: Record<string, unknown>
+      preserveScroll?: PreserveOption
+      preserveState?: PreserveOption
+      only?: string[]
+      onSuccess?: (page: unknown) => void
+      onFinish?: () => void
+    }
+  ): void
 }
 
 interface HttpLike {
@@ -216,9 +243,13 @@ export function createInertiaBindings(
     },
 
     visit(url, opts) {
+      const { method, data, ...rest } = opts
+      // Only the options that were set: Inertia's defaults apply to the rest.
+      const extra = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))
       router.visit(url, {
-        method: (opts.method ?? 'get').toLowerCase() as VisitMethod,
-        data: opts.data ?? undefined,
+        method: (method ?? 'get').toLowerCase() as VisitMethod,
+        data: data ?? undefined,
+        ...extra,
       })
     },
 

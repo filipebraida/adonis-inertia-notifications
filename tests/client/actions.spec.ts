@@ -13,8 +13,8 @@ const base: ActionData = {
   newTab: false,
   event: null,
   payload: null,
-  preserveScroll: false,
-  preserveState: false,
+  preserveScroll: null,
+  preserveState: null,
   only: null,
   keepOpen: false,
   altText: null,
@@ -66,8 +66,100 @@ test.group('runAction', (group) => {
   test('otherwise it visits through Inertia', ({ assert }) => {
     const bindings = fakeBindings()
     runAction({ ...base, method: 'post', data: { k: 1 } }, bindings)
-    assert.deepEqual(bindings.visits, [{ url: '/x', method: 'post', data: { k: 1 } }])
+    assert.lengthOf(bindings.visits, 1)
+    assert.include(bindings.visits[0], { url: '/x', method: 'post' })
+    assert.deepEqual(bindings.visits[0].data, { k: 1 })
     assert.lengthOf(opened, 0)
+  })
+
+  test('a change that lands on the current page keeps its state and scroll by default', ({
+    assert,
+  }) => {
+    const happyDOM = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
+    const previous = window.location.href
+    happyDOM.setURL('https://app.test/dashboard')
+    try {
+      const bindings = fakeBindings()
+      runAction({ ...base, url: '/invoices/7/restore', method: 'post' }, bindings)
+      runAction({ ...base, url: '/invoices/7' }, bindings)
+      runAction(
+        {
+          ...base,
+          url: '/invoices/7/unsend',
+          method: 'patch',
+          preserveState: false,
+          preserveScroll: true,
+          only: ['invoices'],
+        },
+        bindings
+      )
+      const [undo, view, unsend] = bindings.visits as unknown as Array<Record<string, unknown>>
+      const lands = undo.preserveState as (page: { url: string }) => boolean
+      assert.isFunction(lands)
+      assert.strictEqual(undo.preserveScroll, lands)
+      assert.isTrue(lands({ url: '/dashboard' }))
+      assert.isTrue(lands({ url: 'https://app.test/dashboard#activity' }))
+      assert.isFalse(lands({ url: '/dashboard?tab=archived' }))
+      assert.isFalse(lands({ url: '/invoices' }))
+      assert.isFalse(lands({ url: 'https://admin.app.test/dashboard' }))
+
+      // The query is compared without regard to the order of its keys.
+      happyDOM.setURL('https://app.test/invoices?status=open&q=late+fee&page=2')
+      assert.isTrue(lands({ url: '/invoices?page=2&q=late%20fee&status=open' }))
+      assert.isFalse(lands({ url: '/invoices?page=2&q=late%20fee&status=paid' }))
+
+      // GET visits start fresh, like a link; an explicit flag always wins.
+      assert.notProperty(view, 'preserveState')
+      assert.notProperty(view, 'preserveScroll')
+      assert.notProperty(view, 'only')
+      assert.include(unsend, { preserveState: false, preserveScroll: true })
+      assert.deepEqual(unsend.only, ['invoices'])
+    } finally {
+      happyDOM.setURL(previous)
+    }
+  })
+
+  test('reports when a visit settles, and whether it succeeded', ({ assert }) => {
+    const bindings = fakeBindings()
+    const settled: boolean[] = []
+    assert.equal(
+      runAction({ ...base, method: 'post' }, bindings, (ok) => settled.push(ok)),
+      'pending'
+    )
+    const v = bindings.visits[0] as { onSuccess(page: unknown): void; onFinish(): void }
+    v.onSuccess({})
+    v.onFinish()
+    assert.equal(
+      runAction({ ...base, method: 'delete' }, bindings, (ok) => settled.push(ok)),
+      'pending'
+    )
+    ;(bindings.visits[1] as { onFinish(): void }).onFinish()
+    assert.deepEqual(settled, [true, false])
+    assert.equal(runAction({ ...base, url: null, event: 'x' }, bindings), 'done')
+  })
+
+  test('another method than GET is always an Inertia visit, also external or newTab', ({
+    assert,
+  }) => {
+    const bindings = fakeBindings()
+    runAction({ ...base, method: 'post', external: true }, bindings)
+    runAction({ ...base, method: 'delete', newTab: true }, bindings)
+    assert.deepEqual(
+      bindings.visits.map((v) => v.method),
+      ['post', 'delete']
+    )
+    assert.lengthOf(opened, 0)
+  })
+
+  test('an action with an event and a url dispatches the event and still runs', ({ assert }) => {
+    const bindings = fakeBindings()
+    let fired = 0
+    const listener = () => fired++
+    window.addEventListener('both:event', listener)
+    runAction({ ...base, event: 'both:event' }, bindings)
+    window.removeEventListener('both:event', listener)
+    assert.equal(fired, 1)
+    assert.lengthOf(bindings.visits, 1)
   })
 
   test('null url without event does nothing', ({ assert }) => {

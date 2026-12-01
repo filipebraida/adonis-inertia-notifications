@@ -29,8 +29,8 @@ const action = (url: string): ActionData => ({
   newTab: false,
   event: null,
   payload: null,
-  preserveScroll: false,
-  preserveState: false,
+  preserveScroll: null,
+  preserveState: null,
   only: null,
   keepOpen: false,
   altText: null,
@@ -50,7 +50,9 @@ function Toasts() {
   const { toasts, dismiss } = useToasts()
   return (
     <ul>
-      {toasts.map((t) => (
+      {toasts
+        .filter((t) => t.state === 'visible')
+        .map((t) => (
         <li key={t.id}>
           {t.title}
           <button type="button" onClick={() => dismiss(t.id)}>
@@ -159,15 +161,76 @@ test.group('React hooks', (group) => {
     )
   })
 
-  test('toast is a no-op with one warning before init', ({ assert }) => {
+  test('toast is a no-op with one warning before init', async ({ assert }) => {
     const { warnings, restore } = captureWarnings()
     try {
       assert.equal(toast.info('ignored'), '')
+      assert.equal(toast('ignored'), '')
       toast.dismiss()
+      assert.isNull(toast.timer('x'))
+      // The promise still runs and unwraps; only the toast is skipped.
+      const tracked = toast.promise(() => Promise.resolve(7), { loading: 'L' })
+      assert.equal(tracked.id, '')
+      assert.equal(await tracked.unwrap(), 7)
+      const callbacks = toast.track({ preserveScroll: true }, { loading: 'L' })
+      assert.isTrue(callbacks.preserveScroll)
+      callbacks.onStart({})
       assert.lengthOf(warnings, 1)
     } finally {
       restore()
     }
+  })
+
+  test('toast() is callable, defaults to info and reaches the active client', ({ assert }) => {
+    const { client } = boot()
+    toast('Plain')
+    toast.default('Neutral')
+    const id = toast.loading('Working')
+    toast.update(id, { title: 'Still working' })
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => [t.type, t.title]),
+      [
+        ['info', 'Plain'],
+        ['default', 'Neutral'],
+        ['loading', 'Still working'],
+      ]
+    )
+    client.destroy()
+  })
+
+  test('useToasts exposes the state and the full api with stable identities', async ({
+    assert,
+  }) => {
+    const { client } = boot()
+    const seen: Array<ReturnType<typeof useToasts>> = []
+    function Probe() {
+      seen.push(useToasts())
+      return null
+    }
+    render(<Probe />)
+    await act(async () => {
+      client.toast.info('a', { duration: null })
+    })
+    const [first, last] = [seen[0], seen[seen.length - 1]]
+    assert.equal(last.state.toasts.length, 1)
+    assert.equal(last.state.queued, 0)
+    assert.strictEqual(last.toasts, last.state.toasts)
+    for (const name of [
+      'show',
+      'update',
+      'promise',
+      'track',
+      'timer',
+      'pause',
+      'resume',
+      'dismiss',
+      'runToastAction',
+    ] as const) {
+      assert.isFunction(last[name])
+      assert.strictEqual(first[name], last[name])
+    }
+    assert.notProperty(last, 'store')
+    client.destroy()
   })
 
   test('a hook before initNotifications throws a clear error in the browser', ({ assert }) => {

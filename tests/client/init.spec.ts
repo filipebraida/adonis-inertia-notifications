@@ -99,14 +99,53 @@ test.group('initNotifications | sources', (group) => {
     )
   })
 
-  test('maxToasts caps the visible toasts', ({ assert }) => {
+  test('maxToasts caps the visible toasts; the rest wait in the queue', ({ assert }) => {
     const client = init(routedBindings(), { maxToasts: 2 })
     client.toast.info('a')
     client.toast.info('b')
     client.toast.info('c')
     assert.deepEqual(
       client.toast.store.getSnapshot().toasts.map((t) => t.title),
-      ['b', 'c']
+      ['a', 'b']
+    )
+    assert.equal(client.toast.store.getSnapshot().queued, 1)
+  })
+
+  test('toasts settings reach the store; toasts.limit wins over maxToasts', ({ assert }) => {
+    const client = init(routedBindings(), {
+      maxToasts: 5,
+      toasts: { limit: 1, overflow: 'drop-oldest', defaultDuration: 1234 },
+    })
+    client.toast.info('a')
+    client.toast.info('b')
+    const open = client.toast.store.getSnapshot().toasts.filter((t) => t.state === 'visible')
+    assert.deepEqual(
+      open.map((t) => [t.title, t.duration]),
+      [['b', 1234]]
+    )
+  })
+
+  test('a later call with equal toasts settings does not warn', ({ assert }) => {
+    const client = init(routedBindings(), { toasts: { limit: 3 } })
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.strictEqual(init(routedBindings(), { toasts: { limit: 3 } }), client)
+      assert.lengthOf(warnings, 0)
+      init(routedBindings(), { toasts: { limit: 4 } })
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+  })
+
+  test('toast actions run through the client bindings', ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    const id = client.toast.info('a', { action: { label: 'Undo', url: '/undo', method: 'post' } })
+    client.toast.runToastAction(id, 0)
+    assert.deepEqual(
+      bindings.visits.map((v) => [v.url, v.method]),
+      [['/undo', 'post']]
     )
   })
 

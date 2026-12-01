@@ -4,7 +4,12 @@ import { InboxHttp } from './http.js'
 import { createInboxApi, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
-import { connectToastSources, createToastApi, type ToastApi } from './toast_store.js'
+import {
+  connectToastSources,
+  createToastApi,
+  type ToastApi,
+  type ToastSettings,
+} from './toast_store.js'
 
 export interface InitOptions {
   /** Flash key the server puts toasts under. Defaults to 'notifications'. */
@@ -30,8 +35,10 @@ export interface InitOptions {
   fallbackPoll?: number | false | null
   /** Relays this tab's actions to the other tabs. Defaults to true. */
   crossTab?: boolean
-  /** Maximum visible toasts. Defaults to 5. */
+  /** Maximum visible toasts per toaster. Defaults to 5. Alias of `toasts.limit`, which wins. */
   maxToasts?: number
+  /** Toast durations, limit and queue; see `ToastSettings`. */
+  toasts?: Partial<ToastSettings>
 }
 
 export interface NotificationsClient {
@@ -60,10 +67,23 @@ const OPTION_KEYS: Array<keyof InitOptions> = [
   'poll',
   'crossTab',
   'maxToasts',
+  'toasts',
 ]
 
+/** `toasts` is usually an inline object: compared by its entries, not by reference. */
+function sameValue(a: unknown, b: unknown) {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  return (
+    ka.length === kb.length &&
+    ka.every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k])
+  )
+}
+
 function sameOptions(a: InitOptions, b: InitOptions) {
-  return OPTION_KEYS.every((key) => a[key] === b[key])
+  return OPTION_KEYS.every((key) => sameValue(a[key], b[key]))
 }
 
 /**
@@ -111,7 +131,10 @@ export function initNotifications(
   const poll = opts.poll
   const crossTab = opts.crossTab ?? true
 
-  const toast = createToastApi({ max: opts.maxToasts ?? 5 })
+  const toast = createToastApi({
+    settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
+    bindings,
+  })
   // The base url is read lazily from the store, which gets it from the
   // shared prop, so `inbox` is only dereferenced once a request is made.
   const http = new InboxHttp(bindings, {
@@ -196,10 +219,11 @@ export function initNotifications(
       if (destroyed) return
       destroyed = true
       for (const dispose of disposers.splice(0)) dispose()
-      // Clears the toasts and their pending timers. Mounted hooks hold on to
+      // Clears the toasts and every pending timer (exit animations included:
+      // nothing may fire after destroy). Mounted hooks hold on to
       // this client (see the React client resolver), so the change they get
       // here re-renders them against these stores rather than a missing one.
-      toast.dismiss()
+      toast.clear()
       if (active?.client === client) active = null
     },
   }

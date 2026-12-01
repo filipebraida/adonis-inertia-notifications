@@ -8,7 +8,14 @@ import {
   runAction as runActionWith,
   type InitOptions,
   type NotificationsClient,
+  type PromiseMessages,
+  type PromiseToast,
   type ToastApi,
+  type ToastCloseReason,
+  type ToastOptions,
+  type ToastUpdate,
+  type TrackMessages,
+  type VisitCallbacks,
 } from '../core/index.js'
 
 export { transmitAdapter, getNotificationsClient } from '../core/index.js'
@@ -17,10 +24,23 @@ export type {
   InboxState,
   InitOptions,
   NotificationsClient,
+  PromiseMessages,
+  PromiseToast,
   RealtimeAdapter,
+  ToastAction,
+  ToastActionInput,
   ToastApi,
+  ToastCloseReason,
+  ToastContent,
+  ToastInput,
+  ToastOptions,
+  ToastSettings,
+  ToastState,
+  ToastUpdate,
+  TrackMessages,
+  VisibleToast,
+  VisitCallbacks,
 } from '../core/index.js'
-export type { ToastOptions } from '../core/toast_store.js'
 export type { ActionData, InboxCounts, InboxItem, ToastData } from '../../wire.js'
 export { useNotifications } from './use_notifications.js'
 export type { InboxActions } from './use_notifications.js'
@@ -58,7 +78,10 @@ function viaClient<T>(fn: (api: ToastApi) => T, fallback: T): T {
  */
 export function runAction(action: ActionData): void {
   const client = getNotificationsClient()
-  if (client) return runActionWith(action, client.bindings)
+  if (client) {
+    runActionWith(action, client.bindings)
+    return
+  }
   if (!warnedAction) {
     warnedAction = true
     console.warn(
@@ -67,17 +90,69 @@ export function runAction(action: ActionData): void {
   }
 }
 
+/** The `toast` function: `toast(title, opts?)` shows an info toast; the methods are the client's. */
+export type ToastFunction = ((title: string, opts?: ToastOptions) => string) &
+  Omit<ToastApi, 'store' | 'clear' | 'configure'>
+
+const noop = () => {}
+
 /**
  * Shows toasts from anywhere (event handlers, plain modules) through the
  * active client. Before `initNotifications` there is nowhere to show them,
- * so calls are dropped and the ids returned are empty.
+ * so calls are dropped (with one warning) and the ids returned are empty;
+ * `promise` and `track` still run the work and the visit's own callbacks.
  */
-export const toast: Pick<ToastApi, 'show' | 'success' | 'info' | 'warning' | 'error' | 'dismiss'> =
+export const toast: ToastFunction = Object.assign(
+  (title: string, opts?: ToastOptions) => viaClient((api) => api.show(title, opts), ''),
   {
-    show: (t) => viaClient((api) => api.show(t), ''),
-    success: (title, opts) => viaClient((api) => api.success(title, opts), ''),
-    info: (title, opts) => viaClient((api) => api.info(title, opts), ''),
-    warning: (title, opts) => viaClient((api) => api.warning(title, opts), ''),
-    error: (title, opts) => viaClient((api) => api.error(title, opts), ''),
-    dismiss: (id) => viaClient((api) => api.dismiss(id), undefined),
+    show: (title: string, opts?: ToastOptions) => viaClient((api) => api.show(title, opts), ''),
+    default: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.default(title, opts), ''),
+    info: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.info(title, opts), ''),
+    success: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.success(title, opts), ''),
+    warning: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.warning(title, opts), ''),
+    error: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.error(title, opts), ''),
+    loading: (title: string, opts?: Omit<ToastOptions, 'type'>) =>
+      viaClient((api) => api.loading(title, opts), ''),
+    update: (id: string, patch: ToastUpdate) =>
+      viaClient((api) => api.update(id, patch), undefined),
+    dismiss: (id?: string, reason?: ToastCloseReason) =>
+      viaClient((api) => api.dismiss(id, reason), undefined),
+    promise<T>(p: Promise<T> | (() => Promise<T>), msgs: PromiseMessages<T>): PromiseToast<T> {
+      const client = getNotificationsClient()
+      if (client) return client.toast.promise(p, msgs)
+      viaClient(noop, undefined)
+      const result = typeof p === 'function' ? p() : p
+      result.catch(() => {})
+      return { id: '', unwrap: () => result }
+    },
+    track<V extends object = Record<never, never>>(
+      visit: V | undefined,
+      msgs: TrackMessages
+    ): V & VisitCallbacks {
+      const client = getNotificationsClient()
+      if (client) return client.toast.track(visit, msgs)
+      viaClient(noop, undefined)
+      const own = (visit ?? {}) as Partial<VisitCallbacks>
+      return {
+        ...(visit as V),
+        onStart: (e: unknown) => own.onStart?.(e),
+        onProgress: (e: unknown) => own.onProgress?.(e),
+        onSuccess: (e: unknown) => own.onSuccess?.(e),
+        onError: (e: unknown) => own.onError?.(e),
+        onFinish: (e: unknown) => own.onFinish?.(e),
+      }
+    },
+    fromHeaders: (headers: Headers | Record<string, string>) =>
+      viaClient((api) => api.fromHeaders(headers), undefined),
+    pause: (id?: string, reason?: string) => viaClient((api) => api.pause(id, reason), undefined),
+    resume: (id?: string, reason?: string) => viaClient((api) => api.resume(id, reason), undefined),
+    timer: (id: string) => viaClient((api) => api.timer(id), null),
+    runToastAction: (id: string, index: number) =>
+      viaClient((api) => api.runToastAction(id, index), undefined),
   }
+)
