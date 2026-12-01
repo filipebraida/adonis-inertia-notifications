@@ -1,20 +1,48 @@
+import type { HttpContext } from '@adonisjs/core/http'
+import type { Logger } from '@adonisjs/core/logger'
 import type { EmitterService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { v7 } from 'uuid'
 
 import { E_INBOX_MISSING_TYPE } from '../errors.js'
-import type { InboxBroadcaster, InboxCounts, NotifiableRef, ResolvedInboxConfig } from '../types.js'
+import type {
+  InboxBroadcaster,
+  InboxChange,
+  InboxCounts,
+  InboxData,
+  InboxResult,
+  NotifiableRef,
+  ResolvedInboxConfig,
+} from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
+import { type InboxQuery, inboxQuery, ownerScope, sqlDateTime } from './inbox_query.js'
 import { InboxNotification } from './models/inbox_notification.js'
+
+export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
+
+export type ListOptions = {
+  filter?: 'all' | 'unread' | 'archived'
+  category?: string
+  cursor?: string
+  perPage?: number
+}
+
+export type TenantResolver = (
+  ctx: HttpContext
+) => string | number | null | undefined | Promise<string | number | null | undefined>
+
+const CHUNK = 500
 
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
+  #tenantResolver: TenantResolver | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
     protected db: Database,
-    protected emitter: EmitterService
+    protected emitter: EmitterService,
+    protected logger?: Logger
   ) {}
 
   /**
@@ -37,11 +65,7 @@ export class InboxManager {
     // is one: a query outside it could miss uncommitted rows, or wait forever
     // on a single-connection pool such as SQLite's.
     const trx = message.getTransaction()
-    const scope = {
-      notifiable_type: target.type,
-      notifiable_id: target.id,
-      tenant_id: target.tenantId ?? '',
-    }
+    const scope = ownerScope(target)
 
     const unique = message.getUniqueKey()
     let row: InboxNotification | null = null
@@ -80,6 +104,15 @@ export class InboxManager {
   }
 
   /**
+   * The items of a notifiable, already scoped by type, id and tenant. Extra
+   * `where` calls only narrow it; an `orWhere` has to go inside a grouped
+   * callback, or it would reach rows of other notifiables.
+   */
+  query(target: NotifiableRef): InboxQuery {
+    return inboxQuery(target)
+  }
+
+  /**
    * Unread and unseen totals for a notifiable. Archived items never count,
    * since they are out of the user's way.
    */
@@ -87,14 +120,263 @@ export class InboxManager {
     return this.#counts(this.db.connection(), target)
   }
 
+  /**
+   * One page of items, newest first. Ids are UUID v7 and so ordered by time,
+   * which makes the last id of a page a stable cursor: items that arrive
+   * while the user scrolls never shift the next page.
+   */
+  async list(
+    target: NotifiableRef,
+    opts: ListOptions = {}
+  ): Promise<{ rows: InboxNotification[]; nextCursor: string | null }> {
+    const perPage = Math.max(
+      1,
+      Math.min(opts.perPage ?? this.config.perPage, this.config.maxPerPage)
+    )
+    const query = inboxQuery(target)
+
+    if (opts.filter === 'archived') {
+      query.whereNotNull('archived_at')
+    } else {
+      query.whereNull('archived_at')
+      if (opts.filter === 'unread') query.whereNull('read_at')
+    }
+    if (opts.category) query.where('category', opts.category)
+    if (opts.cursor) query.where('id', '<', opts.cursor)
+
+    // One extra row tells whether a next page exists without a count query.
+    const rows = await query.orderBy('id', 'desc').limit(perPage + 1)
+    const hasMore = rows.length > perPage
+    if (hasMore) rows.pop()
+    return { rows, nextCursor: hasMore ? rows[rows.length - 1].id : null }
+  }
+
+  find(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
+    return inboxQuery(target).where('id', id).first()
+  }
+
+  /**
+   * Applies a state change to the given items. Ids of other notifiables are
+   * silently left out, and so are items already in the requested state: the
+   * returned ids are the ones that actually changed.
+   */
+  async mark(
+    target: NotifiableRef,
+    ids: string[],
+    action: MarkAction,
+    exceptUid?: string
+  ): Promise<string[]> {
+    if (ids.length === 0) return []
+
+    const affected = await this.db.transaction(async (trx) => {
+      const query = this.#pending(inboxQuery(target, trx).whereIn('id', ids), action)
+      return this.#apply(trx, query, action)
+    })
+
+    await this.#changed(target, { action, ids: affected }, exceptUid)
+    return affected
+  }
+
+  /**
+   * "Mark all" for the visible (not archived) list. `before` is the newest id
+   * the client had loaded, so items that arrived after it are left alone.
+   */
+  async markAll(
+    target: NotifiableRef,
+    action: 'read' | 'seen' | 'archive',
+    opts: { before?: string; category?: string } = {},
+    exceptUid?: string
+  ): Promise<number> {
+    const affected = await this.db.transaction(async (trx) => {
+      const query = this.#pending(inboxQuery(target, trx).whereNull('archived_at'), action)
+      if (opts.before) query.where('id', '<=', opts.before)
+      if (opts.category) query.where('category', opts.category)
+      return this.#apply(trx, query, action)
+    })
+
+    await this.#changed(target, { action, ids: affected }, exceptUid)
+    return affected.length
+  }
+
+  /**
+   * Records the outcome of an actionable item. A completed item is also
+   * read, since the user clearly dealt with it.
+   */
+  async complete(
+    target: NotifiableRef,
+    ref: { id: string } | { key: string },
+    result: { action?: number | null; message?: string | null },
+    exceptUid?: string
+  ): Promise<boolean> {
+    const id = await this.db.transaction(async (trx) => {
+      const query = inboxQuery(target, trx)
+      if ('id' in ref) query.where('id', ref.id)
+      else query.where('unique_key', ref.key)
+      const row = await query.first()
+      if (!row) return null
+
+      const now = new Date()
+      const stamp = sqlDateTime(trx, now)
+      const stored: InboxResult = {
+        action: result.action ?? null,
+        message: result.message ?? null,
+        completedAt: now.toISOString(),
+      }
+      await trx
+        .from(this.config.table)
+        .where('id', row.id)
+        .update({
+          result: JSON.stringify(stored),
+          read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
+          seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
+          updated_at: stamp,
+        })
+      return row.id
+    })
+
+    if (!id) return false
+    await this.#changed(target, { action: 'complete', ids: [id] }, exceptUid)
+    return true
+  }
+
+  /**
+   * Rewrites the content of a keyed item in place, for things like progress
+   * or a changed status. Read, seen and archived are kept: an edit is not a
+   * new notification (use `key()` on a new send for that).
+   */
+  async update(
+    target: NotifiableRef,
+    key: string,
+    message: InboxMessage | ((data: InboxData) => InboxData)
+  ): Promise<boolean> {
+    const row = await inboxQuery(target).where('unique_key', key).first()
+    if (!row) return false
+
+    if (typeof message === 'function') {
+      row.data = message(row.data)
+    } else {
+      row.data = message.toData()
+      row.type = message.getType() ?? row.type
+      row.category = message.getCategory() ?? row.category
+      row.groupKey = message.getGroup() ?? row.groupKey
+    }
+    await row.save()
+
+    await this.#changed(target, { action: 'update', ids: [row.id] })
+    return true
+  }
+
+  /**
+   * Removes a keyed item, for notifications that stopped being true (an
+   * invite that was revoked, a task someone else already did).
+   */
+  async retract(target: NotifiableRef, key: string): Promise<boolean> {
+    const row = await inboxQuery(target).where('unique_key', key).first()
+    if (!row) return false
+
+    await row.delete()
+    await this.#changed(target, { action: 'retract', ids: [row.id] })
+    return true
+  }
+
+  /**
+   * Plugs in how the tenant of a request is found. The package does not know
+   * the app's tenancy model, so without a resolver every item is tenantless.
+   */
+  resolveContextUsing(resolver: TenantResolver): void {
+    this.#tenantResolver = resolver
+  }
+
+  /**
+   * The notifiable behind a request, or `null` when nobody is logged in
+   * (an error page rendered before auth ran, for example).
+   */
+  async targetFor(ctx: HttpContext): Promise<NotifiableRef | null> {
+    // Read loosely: the package does not depend on @adonisjs/auth.
+    const user = (ctx as { auth?: { user?: { id: string | number } | null } }).auth?.user
+    if (!user) return null
+
+    const tenant = this.#tenantResolver ? await this.#tenantResolver(ctx) : null
+    return {
+      type: this.config.notifiableType,
+      id: String(user.id),
+      tenantId: tenant === null || tenant === undefined ? null : String(tenant),
+    }
+  }
+
+  /**
+   * Deletes items read or archived more than `days` ago, for every
+   * notifiable. Unread items are kept no matter how old.
+   */
+  async prune(days: number = this.config.pruneAfterDays): Promise<number> {
+    const client = this.db.connection()
+    const cutoff = sqlDateTime(client, new Date(Date.now() - days * 24 * 60 * 60 * 1000))
+    const deleted: unknown = await client
+      .from(this.config.table)
+      .where((query) => query.where('read_at', '<', cutoff).orWhere('archived_at', '<', cutoff))
+      .delete()
+    return Number(Array.isArray(deleted) ? deleted[0] : deleted)
+  }
+
+  /**
+   * Narrows a query to the items the action would actually change, so the
+   * caller (and the other tabs) only hear about real changes.
+   */
+  #pending(query: InboxQuery, action: MarkAction): InboxQuery {
+    switch (action) {
+      case 'read':
+        return query.where((q) => q.whereNull('read_at').orWhereNull('seen_at'))
+      case 'unread':
+        return query.whereNotNull('read_at')
+      case 'seen':
+        return query.whereNull('seen_at')
+      case 'archive':
+        return query.whereNull('archived_at')
+      case 'unarchive':
+        return query.whereNotNull('archived_at')
+      case 'delete':
+        return query
+    }
+  }
+
+  /**
+   * Selects the ids first and then writes by id, inside the same
+   * transaction, so the ids reported are exactly the rows written.
+   */
+  async #apply(
+    trx: TransactionClientContract,
+    query: InboxQuery,
+    action: MarkAction
+  ): Promise<string[]> {
+    const rows = await query.select('id').orderBy('id', 'asc')
+    const ids = rows.map((row) => row.id)
+    const stamp = sqlDateTime(trx, new Date())
+
+    const changes: Record<MarkAction, Record<string, unknown> | null> = {
+      read: {
+        read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
+        seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
+      },
+      unread: { read_at: null },
+      seen: { seen_at: stamp },
+      archive: { archived_at: stamp },
+      unarchive: { archived_at: null },
+      delete: null,
+    }
+    const change = changes[action]
+
+    // Chunked to stay under the bound parameter limit of some databases.
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const chunk = trx.from(this.config.table).whereIn('id', ids.slice(i, i + CHUNK))
+      if (change) await chunk.update({ ...change, updated_at: stamp })
+      else await chunk.delete()
+    }
+    return ids
+  }
+
   async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
     const base = () =>
-      client
-        .from(this.config.table)
-        .where('notifiable_type', target.type)
-        .where('notifiable_id', target.id)
-        .where('tenant_id', target.tenantId ?? '')
-        .whereNull('archived_at')
+      client.from(this.config.table).where(ownerScope(target)).whereNull('archived_at')
 
     const [unread] = await base().whereNull('read_at').count('* as total')
     const [unseen] = await base().whereNull('seen_at').count('* as total')
@@ -108,14 +390,51 @@ export class InboxManager {
    * never reach the browser.
    */
   async #announce(target: NotifiableRef, id: string, trx: TransactionClientContract | null) {
+    if (!this.#broadcaster) return
+
+    let counts: InboxCounts
+    try {
+      counts = await this.#counts(trx ?? this.db.connection(), target)
+    } catch (error) {
+      return this.#report(error)
+    }
+
+    const send = () => this.#publish((b) => b.arrived(target, { id, counts }))
+    if (trx) trx.after('commit', send)
+    else await send()
+  }
+
+  /**
+   * Tells the other tabs about a change, with fresh counts. Runs after the
+   * write was committed and only when something changed.
+   */
+  async #changed(target: NotifiableRef, change: InboxChange, exceptUid?: string) {
+    if (!this.#broadcaster || change.ids.length === 0) return
+
+    let counts: InboxCounts
+    try {
+      counts = await this.counts(target)
+    } catch (error) {
+      return this.#report(error)
+    }
+    await this.#publish((b) => b.changed(target, { change, counts }, exceptUid))
+  }
+
+  /**
+   * Realtime is best effort: the data is already saved, so a transport that
+   * is down is logged and must never fail the send or the operation.
+   */
+  async #publish(send: (broadcaster: InboxBroadcaster) => unknown) {
     const broadcaster = this.#broadcaster
     if (!broadcaster) return
-
-    const counts = await this.#counts(trx ?? this.db.connection(), target)
-    if (trx) {
-      trx.after('commit', () => broadcaster.arrived(target, { id, counts }))
-    } else {
-      broadcaster.arrived(target, { id, counts })
+    try {
+      await send(broadcaster)
+    } catch (error) {
+      this.#report(error)
     }
+  }
+
+  #report(error: unknown) {
+    this.logger?.error({ err: error }, 'adonis-inertia-notifications: failed to broadcast')
   }
 }

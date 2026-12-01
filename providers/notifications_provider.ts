@@ -26,7 +26,8 @@ export default class NotificationsProvider {
       const config = defineConfig(raw as InboxConfig)
       const db = await this.app.container.make('lucid.db')
       const emitter = await this.app.container.make('emitter')
-      return new InboxManager(config, db, emitter)
+      const logger = await this.app.container.make('logger')
+      return new InboxManager(config, db, emitter, logger)
     })
   }
 }
