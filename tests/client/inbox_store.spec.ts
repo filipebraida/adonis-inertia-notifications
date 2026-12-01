@@ -145,6 +145,63 @@ test.group('Inbox store | hydrate', () => {
     assert.lengthOf(bindings.requests, 0)
   })
 
+  test('a new user with the same revision takes over channel and counts', ({ assert }) => {
+    // Both users have no notifications yet, so both revisions are null.
+    const { api, state, bindings } = setup()
+    api.hydrate(prop({ channel: 'notifications/users/1', revision: null, counts: counts(0, 0) }))
+    api.hydrate(prop({ channel: 'notifications/users/2', revision: null, counts: counts(3, 3) }))
+    assert.equal(state().channel, 'notifications/users/2')
+    assert.deepEqual(state().counts, counts(3, 3))
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('same revision still adopts the counts and allowed actions of the prop', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop({ revision: 'r1', counts: counts(1, 1) }))
+    api.hydrate(prop({ revision: 'r1', counts: counts(2, 1), allowedActions: ['read'] }))
+    assert.deepEqual(state().counts, counts(2, 1))
+    assert.deepEqual(state().allowedActions, ['read'])
+  })
+
+  test('a channel change clears the list and drops answers for the old user', async ({
+    assert,
+  }) => {
+    const { api, state, table } = await loaded()
+    const page = deferred<HttpResponseLike>()
+    const action = deferred<HttpResponseLike>()
+    table[`get ${BASE}?filter=unread`] = () => page.promise
+    table[`post ${BASE}/${ID1}/read`] = () => action.promise
+    const seen: RealtimeMessage[] = []
+    api.onChange((m) => seen.push(m))
+    const loading = api.load('unread')
+    const reading = api.read(ID1)
+
+    api.hydrate(prop({ channel: 'notifications/users/2', counts: counts(5, 5) }))
+    assert.equal(state().channel, 'notifications/users/2')
+    assert.deepEqual(state().items, [])
+    assert.isFalse(state().loaded)
+    assert.isFalse(state().loading)
+    assert.isNull(state().nextCursor)
+    assert.deepEqual(state().counts, counts(5, 5))
+
+    page.resolve(list([item(ID2)], counts(1, 1)))
+    action.resolve(change('read', [ID1], counts(0, 0)))
+    await loading
+    await reading
+    // Nothing of the previous user leaks into the new one.
+    assert.deepEqual(state().items, [])
+    assert.deepEqual(state().counts, counts(5, 5))
+    assert.deepEqual(seen, [])
+  })
+
+  test('a url change is a new inbox too', async ({ assert }) => {
+    const { api, state } = await loaded()
+    api.hydrate(prop({ url: '/other', counts: counts(3, 3) }))
+    assert.equal(state().url, '/other')
+    assert.isFalse(state().loaded)
+    assert.deepEqual(state().items, [])
+  })
+
   test('null clears the state (logout)', async ({ assert }) => {
     const { api, state } = await loaded()
     api.hydrate(null)

@@ -82,6 +82,14 @@ const SERVER_STATE: InboxState = Object.freeze(initialState())
 /** Past this many messages during one fetch, reloading beats replaying. */
 const MAX_BUFFERED = 20
 
+function sameCounts(a: InboxCounts, b: InboxCounts) {
+  return a.unread === b.unread && a.unseen === b.unseen
+}
+
+function sameList(a: string[], b: string[]) {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
@@ -102,6 +110,11 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   // Bumped by every list (re)load and by logout. A response that comes back
   // with an older number belongs to a superseded list and is dropped.
   let seq = 0
+
+  // Bumped when the inbox starts belonging to someone else (logout, another
+  // user or tenant, another endpoint). An action answer from before that
+  // describes the previous inbox and must not touch the new one.
+  let epoch = 0
 
   // Realtime messages received while a page fetch is in flight. The page
   // was read before them, so applying them right away would be undone when
@@ -210,6 +223,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   ) {
     const before = get()
     const startSeq = seq
+    const startEpoch = epoch
     const originals = before.items.filter(match)
     const after = applyChange(before, action, match, new Date().toISOString(), opts.result)
     core.set({ ...before, ...after, counts: opts.counts ?? after.counts, error: null })
@@ -217,6 +231,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
     try {
       const res = await call()
+      if (epoch !== startEpoch) return
       if (action === 'delete') {
         for (const item of originals) tombstones.add(item.id)
         for (const id of res.change.ids) tombstones.add(id)
@@ -226,6 +241,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       patch({ counts: res.counts })
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
+      if (epoch !== startEpoch) return
       const current = get()
       if (current.items === applied.items && current.counts === applied.counts) {
         patch({ items: before.items, counts: before.counts, error: toError(error) })
@@ -243,7 +259,7 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       patch({ items, error: toError(error) })
       try {
         const fresh = await http.counts()
-        patch({ counts: fresh.counts })
+        if (epoch === startEpoch) patch({ counts: fresh.counts })
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -251,6 +267,15 @@ export function createInboxApi(http: InboxHttp): InboxApi {
   }
 
   const byId = (id: string) => (item: InboxItem) => item.id === id
+
+  /** Forgets everything tied to the current inbox (logout or another one). */
+  function reset() {
+    seq++
+    epoch++
+    buffered = null
+    overflowed = false
+    tombstones.clear()
+  }
 
   function markAll(kind: 'read' | 'seen') {
     // The newest id the user could see bounds the bulk change, so whatever
@@ -340,27 +365,46 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
     hydrate(prop) {
       if (prop === null) {
-        seq++
-        buffered = null
-        overflowed = false
-        tombstones.clear()
+        reset()
         latestIds = []
         core.set(initialState())
         return
       }
       latestIds = prop.latestIds
       const s = get()
-      if (s.ready && prop.revision === s.revision) return
-      patch({
-        ready: true,
-        url: prop.url,
-        channel: prop.channel,
-        allowedActions: prop.allowedActions,
-        counts: prop.counts,
-        revision: prop.revision,
-      })
+      // The channel names the notifiable (user, tenant) and the url the
+      // endpoint: when either changes, this is someone else's inbox, even if
+      // both revisions happen to match (two users without notifications
+      // both have none). Nothing of the previous one may survive.
+      const switched = s.ready && (prop.channel !== s.channel || prop.url !== s.url)
+      if (switched) reset()
+      const stale = s.ready && !switched && prop.revision !== s.revision
+
+      // The revision only says whether the list is stale; the rest of the
+      // prop is always the server's latest word. Equal values keep their
+      // references, so a page visit that changes nothing re-renders nothing.
+      const next: Partial<InboxState> = {}
+      if (!s.ready) next.ready = true
+      if (prop.url !== s.url) next.url = prop.url
+      if (prop.channel !== s.channel) next.channel = prop.channel
+      if (prop.revision !== s.revision) next.revision = prop.revision
+      if (!sameList(prop.allowedActions, s.allowedActions)) {
+        next.allowedActions = prop.allowedActions
+      }
+      if (!sameCounts(prop.counts, s.counts)) next.counts = prop.counts
+      if (switched) {
+        Object.assign(next, {
+          items: [],
+          loaded: false,
+          nextCursor: null,
+          loading: false,
+          error: null,
+        })
+      }
+      if (Object.keys(next).length > 0) patch(next)
+
       // The list is stale: refresh it without clearing what is on screen.
-      if (s.ready && s.loaded) void fetchPage(s.filter, true)
+      if (stale && s.loaded) void fetchPage(s.filter, true)
     },
 
     load: (filter) => fetchPage(filter ?? get().filter, false),
