@@ -749,7 +749,10 @@ toasts count too, also with actions (as long as they are the same), unless
 the app gave them an id with `.id()`: that id replaces the open toast instead
 (a progress message, say). The id the server generates otherwise is only a
 delivery id (`ToastData.explicitId: false`), so one response that carries the
-same toast in the flash and the header still shows it once.
+same toast in the flash and the header still shows it once, and a toast the
+user dismissed does not come back when the same delivery id arrives again. A
+plain toast is never counted into an open toast that has an id: it shows on
+its own.
 **Queue.** Beyond `limit` per toaster, toasts wait; errors first, then
 warnings, then toasts with actions, then the rest.
 

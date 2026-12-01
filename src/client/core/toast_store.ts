@@ -607,7 +607,9 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
    * pieces of work, and data may change what a component of the type shows.
    * Browser toasts with actions are never counted (their callbacks may
    * differ); a server toast has no callbacks, so its actions only have to be
-   * the same.
+   * the same. A toast with an explicit id is never the target either: its
+   * owner may replace or dismiss it by that id, which would take the counted
+   * repeat along with it.
    */
   const findDuplicate = (title: string, o: ToastOptions, server: boolean): Entry | undefined => {
     const type = o.type === undefined ? 'info' : typeOf(o.type)
@@ -627,6 +629,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     return [...entries.values()].find(
       ({ toast, hasData }) =>
         toast.state !== 'closing' &&
+        !toast.explicitId &&
         !hasData &&
         toast.actions.every((action) => !action.onClick) &&
         JSON.stringify(toast.actions) === key &&

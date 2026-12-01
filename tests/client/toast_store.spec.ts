@@ -267,10 +267,13 @@ test.group('toast store: replacing, updating and counting', () => {
     assert.isTrue(api.store.getSnapshot().toasts.some((t) => t.id === id && t.state === 'visible'))
 
     // A toast with an id, actions or data, or of the loading type, is never
-    // counted; an open toast with an id still counts a plain one shown again.
-    const other = setup().api
+    // counted. A plain toast is never counted into one with an explicit id
+    // either: that toast belongs to whoever owns the id, who may replace or
+    // dismiss it at any moment.
+    const other = setup({ limit: 10 }).api
     other.show('Same', { id: 'x' })
     other.show('Same', { id: 'x' })
+    other.show('Same')
     other.show('Same')
     other.show('Same', { actions: [{ label: 'Go', url: '/' }] })
     other.show('Same', { data: { a: 1 } })
@@ -279,7 +282,8 @@ test.group('toast store: replacing, updating and counting', () => {
     assert.deepEqual(
       other.store.getSnapshot().toasts.map((t) => [t.id === 'x', t.count]),
       [
-        [true, 2],
+        [true, 1],
+        [false, 2],
         [false, 1],
         [false, 1],
         [false, 1],
@@ -839,6 +843,45 @@ test.group('toast store: server sources', () => {
       },
     })
     assert.lengthOf(api.store.getSnapshot().toasts, 2)
+  })
+
+  test('a server toast is not counted into an open toast with an explicit id', ({ assert }) => {
+    const { api } = setup()
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    api.success('Saved', { id: 'mine' })
+    bindings.emitFlash({
+      notifications: { toasts: [{ id: 'd1', explicitId: false, type: 'success', title: 'Saved' }] },
+    })
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => [t.id, t.count]),
+      [
+        ['mine', 1],
+        ['d1', 1],
+      ]
+    )
+  })
+
+  test('a toast the user dismissed is not shown again when the same delivery id arrives again', ({
+    assert,
+  }) => {
+    const { clock, api } = setup({ removeDelay: 200 })
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    const toast = { id: 'd1', explicitId: false, type: 'success', title: 'Saved' }
+    bindings.emitFlash({ notifications: { toasts: [toast] } })
+    api.dismiss('d1', 'dismiss')
+    // While it plays its exit animation, and once it is gone.
+    bindings.emitFlash({ notifications: { toasts: [toast] } })
+    assert.deepEqual(open(api), [])
+    clock.advance(200)
+    assert.lengthOf(api.store.getSnapshot().toasts, 0)
+    bindings.emitHttpResponse({
+      status: 200,
+      headers: { [TOASTS_HEADER.toLowerCase()]: header([toast]) },
+      data: null,
+    })
+    assert.lengthOf(api.store.getSnapshot().toasts, 0)
   })
 
   test('one delivery arriving twice (flash and header) is one toast, not counted', ({ assert }) => {

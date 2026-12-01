@@ -101,7 +101,11 @@
     app set the id (`.id()` on the server, `id` in the browser). Server toasts
     without one are counted like browser toasts ("×2", actions included when
     they match); the same delivery arriving in the flash and the header still
-    shows once. A payload without the flag counts as explicit.
+    shows once, and a dismissed toast does not come back when its delivery
+    id arrives again. A payload without the flag counts as explicit.
+  - A plain toast is never counted into an open toast with an explicit id:
+    the id's owner may replace or dismiss it, which would take the repeat
+    along with it.
 
 ### Server
 

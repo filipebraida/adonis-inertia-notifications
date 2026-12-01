@@ -56,14 +56,15 @@ test.group('Toast', (group) => {
   group.each.teardown(() => Toast.configureUsing(null))
 
   test('serializes every option to the fixture shape', ({ assert }) => {
-    const { id, ...rest } = fullToast().toJSON()
-    // `.id()` was not called: the generated id is a delivery id only.
-    const expected = { ...fixture, explicitId: false }
-    delete expected.id
-    assert.match(id, UUID_V7)
-    assert.deepEqual(rest, expected)
+    // The fixture is exactly what the server emits for this toast; the client
+    // tests read the same file.
+    assert.deepEqual(fullToast().id(fixture.id).toJSON(), fixture)
     // JSON.stringify goes through toJSON too.
     assert.deepEqual(JSON.parse(JSON.stringify(fullToast().id(fixture.id))), fixture)
+    // Without `.id()` the generated id is a delivery id only.
+    const generated = fullToast().toJSON()
+    assert.match(generated.id, UUID_V7)
+    assert.isFalse(generated.explicitId)
   })
 
   test('defaults: duration left to the client, dismissible, no extras', ({ assert }) => {
