@@ -21,6 +21,13 @@ export interface InitOptions {
    * `realtime`. Off when 0, false, null or unset (the default).
    */
   poll?: number | false | null
+  /**
+   * Counts refresh interval in ms while `realtime` reports its connection
+   * down, so the bell keeps moving through an outage the transport does not
+   * recover from. Defaults to 30000; `false` turns it off. Not used when
+   * `poll` is already on.
+   */
+  fallbackPoll?: number | false
   /** Relays this tab's actions to the other tabs. Defaults to true. */
   crossTab?: boolean
   /** Maximum visible toasts. Defaults to 5. */
@@ -151,6 +158,20 @@ export function initNotifications(
     // a negative interval.
     if (poll !== undefined && poll !== null && poll !== false && poll !== 0) {
       disposers.push(startPolling(inbox, poll))
+    }
+
+    const polling = poll !== undefined && poll !== null && poll !== false && poll !== 0
+    const fallback = opts.fallbackPoll ?? 30000
+    if (adapter?.onStatus && !polling && fallback !== false) {
+      let stop: (() => void) | null = null
+      disposers.push(
+        adapter.onStatus((up) => {
+          stop?.()
+          // Coming back is covered by the reconnect refresh.
+          stop = up ? null : startPolling(inbox, fallback)
+        })
+      )
+      disposers.push(() => stop?.())
     }
 
     // A BroadcastChannel also exists in Node; a server render must not open one.

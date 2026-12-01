@@ -386,6 +386,22 @@ test.group('transmitAdapter', () => {
     assert.equal(fired, 1)
   })
 
+  test('onStatus tells when the connection drops and when it is back', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    const adapter = transmitAdapter(async () => transmit)
+    const seen: boolean[] = []
+    const off = adapter.onStatus!((up) => seen.push(up))
+    adapter.subscribe('ch/1', () => {})
+    await tick(10)
+    transmit.fire('reconnecting')
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.deepEqual(seen, [false, true])
+    off()
+    transmit.fire('reconnecting')
+    assert.deepEqual(seen, [false, true])
+  })
+
   test('a factory that throws synchronously does not jam the channel', async ({ assert }) => {
     const transmit = fakeTransmit()
     const timers = fakeTimers()

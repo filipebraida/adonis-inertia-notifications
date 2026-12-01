@@ -301,7 +301,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | Method                                                       | Description                                                                                 |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | `list(target, { filter?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`.                                             |
-| `counts(target)`                                             | `{ unread, unseen }`, archived items excluded.                                              |
+| `counts(target)`                                             | `{ unread, unseen, at }`, archived items excluded.                                          |
 | `query(target)`                                              | Lucid query builder already scoped to the target.                                           |
 | `find(target, id)`                                           | One item or `null`.                                                                         |
 | `mark(target, ids, action)`                                  | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed. |
@@ -474,14 +474,13 @@ prop's `channel` carries that channel name (otherwise `null`).
   tabs connected to another.
 - **Restarts and outages.** `@adonisjs/transmit-client` stops reconnecting
   after 5 failed attempts (about 15 seconds), and an Inertia tab never
-  reloads: a network outage longer than that leaves open tabs without
-  realtime. Create the client with
-  `maxReconnectAttempts: Number.POSITIVE_INFINITY` so it keeps retrying; after
+  reloads: create the client with
+  `maxReconnectAttempts: Number.POSITIVE_INFINITY` so it keeps retrying. After
   it reconnects, the inbox refreshes its counts and loaded list, so whatever
-  was sent meanwhile shows up. This covers a server that is unreachable. A
-  proxy that answers the event stream with an HTTP error (a 502 or 503 during
-  a deploy) closes it for good, as browsers do not retry those: add `poll` as
-  a fallback if your deploys do that.
+  was sent meanwhile shows up. While the connection is down the counts are
+  polled every 30 s (`fallbackPoll`), which also covers the case the browser
+  does not recover from: a proxy answering the event stream with an HTTP
+  error (a 502 or 503 during a deploy) closes it for good.
 - **Modular apps.** `configure` publishes the migration to
   `database/migrations`; move it wherever your migrations live.
 
@@ -569,14 +568,15 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option       | Default           | Description                                                                                                   |
-| ------------ | ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `realtime`   | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                         |
-| `poll`       | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off. |
-| `crossTab`   | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                             |
-| `maxToasts`  | `5`               | Maximum visible toasts; the oldest leaves first.                                                              |
-| `flashKey`   | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                   |
-| `sharedProp` | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                 |
+| Option         | Default           | Description                                                                                                     |
+| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| `realtime`     | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                           |
+| `poll`         | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.   |
+| `fallbackPoll` | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `false` turns it off; unused when `poll` is on. |
+| `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                               |
+| `maxToasts`    | `5`               | Maximum visible toasts; the oldest leaves first.                                                                |
+| `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                     |
+| `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                   |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -588,17 +588,17 @@ tests or HMR). Components still mounted keep showing the last state.
 const { counts, items, loaded, loading, error, read, load } = useNotifications()
 ```
 
-| State                                          | Type                                 | Description                                                                 |
-| ---------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
-| `ready`                                        | `boolean`                            | The shared prop was seen (false on a logged-out page).                      |
-| `counts`                                       | `{ unread: number; unseen: number }` | Kept current by page visits, realtime, other tabs and polling.              |
-| `items`                                        | `InboxItem[]`                        | The loaded page(s) of the list; empty until `load()`.                       |
-| `loaded`                                       | `boolean`                            | `load()` ran at least once for the current filter.                          |
-| `loading`                                      | `boolean`                            | A list request is in flight.                                                |
-| `nextCursor`                                   | `string \| null`                     | Non-null while there is a next page (`loadMore()`).                         |
-| `filter`                                       | `'all' \| 'unread' \| 'archived'`    | The filter of the loaded list.                                              |
-| `error`                                        | `Error \| null`                      | The last failed request; optimistic changes are rolled back when one fails. |
-| `channel`, `url`, `allowedActions`, `revision` |                                      | From the shared prop.                                                       |
+| State                                          | Type                              | Description                                                                 |
+| ---------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------- |
+| `ready`                                        | `boolean`                         | The shared prop was seen (false on a logged-out page).                      |
+| `counts`                                       | `{ unread; unseen; at }`          | Kept current by page visits, realtime, other tabs and polling.              |
+| `items`                                        | `InboxItem[]`                     | The loaded page(s) of the list; empty until `load()`.                       |
+| `loaded`                                       | `boolean`                         | `load()` ran at least once for the current filter.                          |
+| `loading`                                      | `boolean`                         | A list request is in flight.                                                |
+| `nextCursor`                                   | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                         |
+| `filter`                                       | `'all' \| 'unread' \| 'archived'` | The filter of the loaded list.                                              |
+| `error`                                        | `Error \| null`                   | The last failed request; optimistic changes are rolled back when one fails. |
+| `channel`, `url`, `allowedActions`, `revision` |                                   | From the shared prop.                                                       |
 
 | Action                            | Description                                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------------------------------ |

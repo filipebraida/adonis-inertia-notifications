@@ -10,6 +10,7 @@ export function fakeAdapter(opts: { manualReady?: boolean } = {}) {
   const live = new Map<string, (msg: RealtimeMessage) => void>()
   const pendingReady = new Map<string, () => void>()
   const reconnects = new Set<() => void>()
+  const statuses = new Set<(up: boolean) => void>()
   const log: string[] = []
   const adapter: RealtimeAdapter & {
     log: string[]
@@ -17,6 +18,7 @@ export function fakeAdapter(opts: { manualReady?: boolean } = {}) {
     emit(channel: string, msg: unknown): void
     reconnect(): void
     ready(channel: string): void
+    status(up: boolean): void
   } = {
     log,
     live,
@@ -44,6 +46,15 @@ export function fakeAdapter(opts: { manualReady?: boolean } = {}) {
       return () => {
         reconnects.delete(listener)
       }
+    },
+    onStatus(listener) {
+      statuses.add(listener)
+      return () => {
+        statuses.delete(listener)
+      }
+    },
+    status(up) {
+      for (const fn of [...statuses]) fn(up)
     },
     emit(channel, msg) {
       live.get(channel)?.(msg as RealtimeMessage)

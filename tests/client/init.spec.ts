@@ -331,6 +331,62 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
   })
 })
 
+test.group('initNotifications | realtime down', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  const countsRequests = (bindings: ReturnType<typeof routedBindings>) =>
+    bindings.requests.filter((r) => r.url === `${BASE}/counts`).length
+
+  test('the counts are polled while realtime is down, and not once it is back', async ({
+    assert,
+  }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    init(bindings, { realtime: adapter, fallbackPoll: 20 })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick(5)
+    const base = countsRequests(bindings)
+    await tick(60)
+    assert.equal(countsRequests(bindings), base)
+
+    adapter.status(false)
+    await tick(70)
+    const down = countsRequests(bindings)
+    assert.isAtLeast(down - base, 2)
+
+    adapter.status(true)
+    await tick(5)
+    const up = countsRequests(bindings)
+    await tick(60)
+    assert.equal(countsRequests(bindings), up)
+  })
+
+  test('fallbackPoll: false leaves a broken connection alone', async ({ assert }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    init(bindings, { realtime: adapter, fallbackPoll: false })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick(5)
+    const base = countsRequests(bindings)
+    adapter.status(false)
+    await tick(60)
+    assert.equal(countsRequests(bindings), base)
+  })
+
+  test('destroy stops the fallback polling', async ({ assert }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    const client = init(bindings, { realtime: adapter, fallbackPoll: 20 })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    adapter.status(false)
+    await tick(30)
+    client.destroy()
+    const after = countsRequests(bindings)
+    await tick(60)
+    assert.equal(countsRequests(bindings), after)
+  })
+})
+
 test.group('initNotifications | setup errors', () => {
   test('a failing setup step leaves nothing attached', ({ assert }) => {
     const bindings = routedBindings()

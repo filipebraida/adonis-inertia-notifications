@@ -21,6 +21,13 @@ export interface RealtimeAdapter {
   uid(): string | null
   /** Called after the connection came back, when messages may have been lost. */
   onReconnect?(listener: () => void): () => void
+  /**
+   * Called with `false` when the connection drops and `true` when it is
+   * back. A transport can stay down for good (a proxy answering the stream
+   * with an error stops the browser from retrying), so the client polls
+   * the counts in the meantime.
+   */
+  onStatus?(listener: (up: boolean) => void): () => void
 }
 
 export interface TransmitSubscriptionLike {
@@ -351,6 +358,36 @@ export function transmitAdapter(
         lost = false
         listener()
       }
+      let attached: TransmitLike | null = null
+      const attach = (t: TransmitLike | null) => {
+        if (!t || !active) return
+        attached = t
+        t.on('reconnecting', onLost)
+        t.on('connected', onConnected)
+      }
+      if (transmit) attach(transmit)
+      else awaiting.add(attach)
+      return () => {
+        if (!active) return
+        active = false
+        awaiting.delete(attach)
+        attached?.off?.('reconnecting', onLost)
+        attached?.off?.('connected', onConnected)
+      }
+    },
+
+    onStatus(listener) {
+      // Transmit repeats `reconnecting` on every failed attempt; only the
+      // change of state is reported.
+      let up = true
+      let active = true
+      const report = (next: boolean) => {
+        if (!active || next === up) return
+        up = next
+        listener(next)
+      }
+      const onLost = () => report(false)
+      const onConnected = () => report(true)
       let attached: TransmitLike | null = null
       const attach = (t: TransmitLike | null) => {
         if (!t || !active) return

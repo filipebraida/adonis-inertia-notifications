@@ -20,6 +20,9 @@
   moves forward: a page rendered before a change was stored, a prefetched
   page, a late realtime message or an out-of-order answer no longer bring
   an older number back. Nothing has to be awaited before navigating.
+- While the realtime connection is down the counts are polled every 30 s
+  (`fallbackPoll`, `false` to turn it off), so the bell keeps moving through
+  an outage, including one the browser does not recover from.
 - Fixed: an action that failed could put back an item deleted elsewhere in
   the meantime.
 - Only a page that came from the server carries fresh counts. Client-side
