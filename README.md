@@ -194,6 +194,7 @@ Returned from `asInboxMessage()`. Every method is chainable.
 | `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                |
 | `.body(text, values?)`                  | Secondary text, same rules as the title.                                                              |
 | `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                   |
+| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link.            |
 | `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                  |
 | `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                      |
 | `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                             |
@@ -355,10 +356,10 @@ router
 ### Routes
 
 `router.notifications({ prefix?, middleware?, as? })` registers these routes as
-one group named `notifications.*`. If your app already names a route
-`notifications.index` (its own notifications page, for example), pass
-`as: 'inbox'` to name them `inbox.*`; otherwise the router refuses the duplicate
-name when it commits the routes (at boot). Everything is scoped to the authenticated user
+one group named `inbox.*` (`inbox.index`, `inbox.read`, ...), which leaves
+`notifications.*` to your own pages. Pass `as` to name them otherwise; a name
+your app already uses makes the router refuse the duplicate when it commits
+the routes (at boot). Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
 `counts`; the POSTs also carry the `change` they made.
 
@@ -459,6 +460,19 @@ prop's `channel` carries that channel name (otherwise `null`).
 | ----------------------------------------- | ------------------------------------------------------------------ |
 | `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.      |
 | `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept). |
+
+### Running it in production
+
+- **Short-lived senders.** Transmit publishes to its transport without
+  waiting for it. A process that sends a notification and ends right away
+  (a script, a one-off job) must shut the app down gracefully so the publish
+  goes out; an abrupt `process.exit()` can drop the realtime event. The item
+  itself is already stored, so the recipient still sees it on the next visit.
+- **More than one server.** Behind a load balancer, configure Transmit with
+  its Redis transport, or a message published on one node never reaches the
+  tabs connected to another.
+- **Modular apps.** `configure` publishes the migration to
+  `database/migrations`; move it wherever your migrations live.
 
 ## Configuration
 

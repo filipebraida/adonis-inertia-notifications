@@ -49,10 +49,15 @@
 - Transmit broadcaster set up by the provider when `@adonisjs/transmit` is
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).
-- `router.notifications({ as })` names the routes (`notifications.*` by
-  default), for apps that already have a `notifications.index` route (the
-  router refuses the duplicate name at boot). The shared prop's `url` is read
-  from the registered list route itself, not looked up by name.
+- **Breaking:** the inbox routes are named `inbox.*` by default (they were
+  `notifications.*`), which leaves `notifications.*` to the app's own pages.
+  `router.notifications({ as })` names them otherwise. The shared prop's `url`
+  is read from the registered list route itself, not looked up by name.
+- `InboxMessage.toRoute(name, params?, { qs }?)` and `ToastAction.toRoute(...)`
+  take a route name instead of a ready link; it is resolved when the message
+  is built and stored as a url.
+- The published migration uses `jsonb` columns (json or text on databases
+  without it).
 - `shareInbox()` and `flashToasts()` type their key (`inbox`, `notifications`),
   so the page props know it; with a custom `sharedProp` or `flashKey`, pass the
   key as a type argument (`shareInbox<'myInbox'>(ctx)`).
