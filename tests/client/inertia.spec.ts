@@ -110,14 +110,37 @@ test.group('createInertiaBindings', () => {
     assert.lengthOf(seen, 1)
   })
 
+  test('onPage fires on a client-side visit, which fires no navigate when it replaces', ({
+    assert,
+  }) => {
+    const { router, bindings } = setup()
+    const seen: unknown[] = []
+    bindings.onPage((props) => seen.push(props))
+
+    // router.replace({ props }) / replaceProp(): only `clientVisit` fires.
+    router.fire('clientVisit', { page: { props: { a: 1 } }, replace: true })
+    assert.deepEqual(seen, [{ a: 1 }])
+
+    // router.push({ props }) fires navigate and clientVisit with the same page.
+    const page = { props: { a: 2 } }
+    router.fire('navigate', { page, type: 'visit' })
+    router.fire('clientVisit', { page, replace: false })
+    assert.deepEqual(seen, [{ a: 1 }, { a: 2 }])
+  })
+
   test('onPage and onFlash unsubscribe from the router', ({ assert }) => {
     const { router, bindings } = setup()
     const offPage = bindings.onPage(() => {})
     const offFlash = bindings.onFlash(() => {})
-    assert.equal(router.count('navigate') + router.count('success') + router.count('flash'), 3)
+    const total = () =>
+      router.count('navigate') +
+      router.count('success') +
+      router.count('clientVisit') +
+      router.count('flash')
+    assert.equal(total(), 4)
     offPage()
     offFlash()
-    assert.equal(router.count('navigate') + router.count('success') + router.count('flash'), 0)
+    assert.equal(total(), 0)
   })
 
   test('onFlash passes the flash object', ({ assert }) => {

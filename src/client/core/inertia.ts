@@ -56,7 +56,10 @@ interface PageLike {
  */
 interface RouterLike {
   on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
-  on(type: 'navigate' | 'success', cb: (event: { detail: { page: PageLike } }) => void): () => void
+  on(
+    type: 'navigate' | 'success' | 'clientVisit',
+    cb: (event: { detail: { page: PageLike } }) => void
+  ): () => void
   visit(url: string, options: { method: VisitMethod; data?: Record<string, unknown> }): void
 }
 
@@ -162,7 +165,9 @@ export function createInertiaBindings(
 
     onPage(listener) {
       // A regular visit fires `navigate` and then `success` with the same
-      // page object; reporting it once spares listeners a duplicate.
+      // page object; reporting it once spares listeners a duplicate. A
+      // client-side visit (`router.push`/`replace`, `replaceProp`) fires
+      // `clientVisit`, and no `navigate` at all when it replaces.
       let last: PageLike | null = null
       const emit = (page: PageLike) => {
         if (page === last) return
@@ -171,9 +176,11 @@ export function createInertiaBindings(
       }
       const offNavigate = router.on('navigate', (event) => emit(event.detail.page))
       const offSuccess = router.on('success', (event) => emit(event.detail.page))
+      const offClient = router.on('clientVisit', (event) => emit(event.detail.page))
       return () => {
         offNavigate()
         offSuccess()
+        offClient()
       }
     },
 
