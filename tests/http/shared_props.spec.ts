@@ -232,6 +232,20 @@ test.group('shareInbox', (group) => {
     assert.equal(value.url, '/app/inbox')
   })
 
+  test('url follows renamed routes, not an app route with the default name', async ({ assert }) => {
+    const { app } = await setup()
+    const router = await app.container.make('router')
+    router.get('/notifications', () => 'page').as('notifications.index')
+    router
+      .group(() => {
+        router.notifications({ as: 'inbox' })
+      })
+      .as('app')
+    router.commit()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.url, '/_notifications')
+  })
+
   test('channel comes from the broadcaster when it names one', async ({ assert }) => {
     const { manager } = await setup()
     const noop = () => {}

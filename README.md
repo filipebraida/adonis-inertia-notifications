@@ -354,8 +354,11 @@ router
 
 ### Routes
 
-`router.notifications({ prefix?, middleware? })` registers these routes as one
-group named `notifications.*`. Everything is scoped to the authenticated user
+`router.notifications({ prefix?, middleware?, as? })` registers these routes as
+one group named `notifications.*`. If your app already names a route
+`notifications.index` (its own notifications page, for example), pass
+`as: 'inbox'` to name them `inbox.*`: AdonisJS does not reject duplicate route
+names, so the clash would otherwise be silent. Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
 `counts`; the POSTs also carry the `change` they made.
 
@@ -412,7 +415,8 @@ stale (timestamps have second precision on SQLite and MySQL). It is `null` when
 the inbox is empty.
 
 `url` is the real url of the list route (`notifications.index`), so it follows
-the `prefix` given to `router.notifications()` and any group the routes sit in.
+the `prefix` and `as` given to `router.notifications()` and any group the routes
+sit in.
 Before the routes are registered it falls back to `routePrefix`.
 
 ### Wire types

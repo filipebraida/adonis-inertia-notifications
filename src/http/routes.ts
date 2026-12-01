@@ -1,4 +1,4 @@
-import type { Router } from '@adonisjs/core/http'
+import type { Route, Router } from '@adonisjs/core/http'
 import type { MiddlewareFn, ParsedNamedMiddleware } from '@adonisjs/core/types/http'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
@@ -10,6 +10,12 @@ export interface InboxRoutesOptions {
   prefix?: string
   /** Usually the app's auth middleware, e.g. `[middleware.auth()]`. */
   middleware?: Array<MiddlewareFn | ParsedNamedMiddleware>
+  /**
+   * Name prefix of the routes, `notifications` by default. Change it when the
+   * app already names a route `notifications.index` (its own page, say):
+   * route names are not checked for uniqueness, so the clash would be silent.
+   */
+  as?: string
 }
 
 /**
@@ -18,7 +24,7 @@ export interface InboxRoutesOptions {
  * option and on any group the app wrapped the routes in, so it asks the
  * router instead of trusting `routePrefix` from the config.
  */
-const routers = new WeakMap<InboxManager, Router>()
+const routers = new WeakMap<InboxManager, { router: Router; index: Route }>()
 const urls = new WeakMap<InboxManager, string>()
 
 /**
@@ -30,13 +36,16 @@ export function inboxUrl(manager: InboxManager): string {
   const cached = urls.get(manager)
   if (cached !== undefined) return cached
 
-  const router = routers.get(manager)
-  if (!router) return manager.config.routePrefix
+  const registered = routers.get(manager)
+  if (!registered) return manager.config.routePrefix
+  const { router, index } = registered
   try {
     // Typed against the app's generated routes list, which a package cannot
     // see, hence the loose signature.
     const urlFor = router.urlBuilder.urlFor as unknown as (name: string) => string
-    const url = urlFor('notifications.index')
+    // The name is read now, not at registration: `as` and any enclosing
+    // group may still prefix it until the router is committed.
+    const url = urlFor(index.getName()!)
     // Routes only change until the router is committed, and makeUrl only
     // succeeds after that, so a resolved url is final.
     urls.set(manager, url)
@@ -47,15 +56,15 @@ export function inboxUrl(manager: InboxManager): string {
 }
 
 /**
- * Registers the inbox routes as one group named `notifications.*`, so the
- * app can still wrap it (another prefix, extra middleware, a domain).
+ * Registers the inbox routes as one group named `notifications.*` (or the
+ * `as` option), so the app can still wrap it (another prefix, extra
+ * middleware, a domain).
  */
 export function registerInboxRoutes(
   router: Router,
   manager: InboxManager,
   opts: InboxRoutesOptions = {}
 ) {
-  routers.set(manager, router)
   urls.delete(manager)
   // The shared prop reads the url through the registry, so the code that
   // only needs the config (the toast middleware) never imports this module.
@@ -65,8 +74,9 @@ export function registerInboxRoutes(
   // without touching the database.
   const uuid = router.matchers.uuid()
 
+  let index!: Route
   const group = router.group(() => {
-    router.get('/', controller.index).as('index')
+    index = router.get('/', controller.index).as('index')
     router.get('/counts', controller.counts).as('counts')
 
     router.post('/read', controller.markAll('read')).as('read_all')
@@ -82,7 +92,8 @@ export function registerInboxRoutes(
     router.post('/:id/complete', controller.complete).where('id', uuid).as('complete')
   })
 
-  group.prefix(opts.prefix ?? manager.config.routePrefix).as('notifications')
+  routers.set(manager, { router, index })
+  group.prefix(opts.prefix ?? manager.config.routePrefix).as(opts.as ?? 'notifications')
   if (opts.middleware?.length) group.use(opts.middleware)
   return group
 }

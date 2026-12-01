@@ -47,7 +47,7 @@ declare module '@adonisjs/core/types' {
 declare module '@adonisjs/core/http' {
   export interface Router {
     /**
-     * Registers the inbox routes (`notifications.*`) under the configured
+     * Registers the inbox routes (`notifications.*`, or `opts.as`) under the configured
      * prefix. Pass the app's auth middleware so the user is loaded.
      */
     notifications(opts?: InboxRoutesOptions): RouteGroup

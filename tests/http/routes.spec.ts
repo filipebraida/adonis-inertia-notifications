@@ -379,6 +379,18 @@ test.group('HTTP routes', (group) => {
     assert.equal(router.makeUrl('notifications.read', { id: 'abc' }), '/inbox/abc/read')
     assert.equal(router.makeUrl('notifications.read_all'), '/inbox/read')
   })
+
+  test('the route names can be changed so they do not clash with the app', async ({ assert }) => {
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.get('/notifications', () => 'page').as('notifications.index')
+    router.notifications({ as: 'inbox' })
+    router.commit()
+    assert.equal(router.makeUrl('notifications.index'), '/notifications')
+    assert.equal(router.makeUrl('inbox.index'), '/_notifications')
+    assert.equal(router.makeUrl('inbox.read', { id: 'abc' }), '/_notifications/abc/read')
+  })
 })
 
 test.group('safeUrl', () => {
