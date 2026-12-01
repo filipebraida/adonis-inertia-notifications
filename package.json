@@ -1,0 +1,161 @@
+{
+  "name": "adonis-inertia-notifications",
+  "description": "In-app notifications inbox and toasts for AdonisJS and Inertia.js, delivered through Facteur",
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "type": "module",
+  "files": [
+    "build",
+    "!build/bin",
+    "!build/tests"
+  ],
+  "main": "build/index.js",
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "default": "./build/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "quick:test": "node --import=@poppinss/ts-exec --enable-source-maps bin/test.ts",
+    "pretest": "npm run lint",
+    "test": "c8 npm run quick:test",
+    "precompile": "npm run lint",
+    "compile": "tsdown && tsc --emitDeclarationOnly --declaration",
+    "postcompile": "npm run copy:templates",
+    "copy:templates": "copyfiles \"stubs/**/*.stub\" build",
+    "build": "npm run compile",
+    "release": "release-it",
+    "version": "npm run build",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "adonisjs",
+    "inertia",
+    "inertiajs",
+    "notifications",
+    "inbox",
+    "toast",
+    "facteur"
+  ],
+  "author": "Filipe Braida",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/filipebraida/adonis-inertia-notifications.git"
+  },
+  "homepage": "https://github.com/filipebraida/adonis-inertia-notifications#readme",
+  "bugs": {
+    "url": "https://github.com/filipebraida/adonis-inertia-notifications/issues"
+  },
+  "peerDependencies": {
+    "@adonisjs/assembler": "^8.0.0",
+    "@adonisjs/core": "^7.0.0",
+    "@adonisjs/i18n": "^3.0.0",
+    "@adonisjs/inertia": "^5.0.0",
+    "@adonisjs/lucid": "^22.0.0",
+    "@adonisjs/session": "^8.0.0",
+    "@facteurjs/adonisjs": "^2.1.0",
+    "@facteurjs/core": "^2.3.0",
+    "@vinejs/vine": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@adonisjs/assembler": {
+      "optional": true
+    },
+    "@adonisjs/i18n": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "tsdown": {
+    "entry": [
+      "./index.ts"
+    ],
+    "outDir": "./build",
+    "clean": true,
+    "format": "esm",
+    "minify": "dce-only",
+    "fixedExtension": false,
+    "dts": false,
+    "treeshake": false,
+    "sourcemaps": false,
+    "target": "esnext"
+  },
+  "release-it": {
+    "git": {
+      "requireCleanWorkingDir": true,
+      "requireUpstream": true,
+      "commitMessage": "chore(release): ${version}",
+      "tagAnnotation": "v${version}",
+      "push": true,
+      "tagName": "v${version}"
+    },
+    "github": {
+      "release": true
+    },
+    "npm": {
+      "publish": true,
+      "skipChecks": true
+    },
+    "plugins": {
+      "@release-it/conventional-changelog": {
+        "preset": {
+          "name": "angular"
+        }
+      }
+    }
+  },
+  "c8": {
+    "reporter": [
+      "text",
+      "html"
+    ],
+    "exclude": [
+      "tests/**"
+    ]
+  },
+  "prettier": "@adonisjs/prettier-config",
+  "devDependencies": {
+    "@adonisjs/assembler": "^8.6.2",
+    "@adonisjs/core": "^7.7.2",
+    "@adonisjs/eslint-config": "^3.1.0",
+    "@adonisjs/i18n": "^3.0.0",
+    "@adonisjs/inertia": "^5.0.6",
+    "@adonisjs/lucid": "^22.0.0",
+    "@adonisjs/prettier-config": "^1.5.0",
+    "@adonisjs/session": "^8.4.0",
+    "@adonisjs/tsconfig": "^2.0.0",
+    "@facteurjs/adonisjs": "^2.1.0",
+    "@facteurjs/core": "^2.3.0",
+    "@japa/assert": "^4.2.0",
+    "@japa/runner": "^5.4.0",
+    "@poppinss/ts-exec": "^1.5.2",
+    "@release-it/conventional-changelog": "^10.0.6",
+    "@types/node": "~26.2.0",
+    "@types/supertest": "^7.2.1",
+    "@vinejs/vine": "^4.0.0",
+    "better-sqlite3": "^13.2.0",
+    "c8": "^11.0.0",
+    "copyfiles": "^2.4.1",
+    "cross-env": "^10.1.0",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.1",
+    "release-it": "^19.2.4",
+    "supertest": "^7.3.2",
+    "tempura": "^1.0.1",
+    "tsdown": "^0.22.14",
+    "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "uuid": "^14.0.3"
+  }
+}
