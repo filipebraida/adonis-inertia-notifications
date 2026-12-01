@@ -37,6 +37,11 @@ export function registerSharedManager(manager: InboxManager | null): void {
   current = manager
 }
 
+/** The booted manager, for other synchronous helpers (the toast flash). */
+export function sharedManager(): InboxManager | null {
+  return current
+}
+
 /**
  * Read and seen are the inbox itself; the rest follow the config. The order
  * is fixed so clients can rely on it.

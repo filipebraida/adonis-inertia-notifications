@@ -29,6 +29,10 @@
     "./services/main": {
       "types": "./build/services/main.d.ts",
       "default": "./build/services/main.js"
+    },
+    "./toast_middleware": {
+      "types": "./build/src/toast/toast_middleware.d.ts",
+      "default": "./build/src/toast/toast_middleware.js"
     }
   },
   "scripts": {
@@ -93,7 +97,8 @@
       "./index.ts",
       "./src/types.ts",
       "./providers/notifications_provider.ts",
-      "./services/main.ts"
+      "./services/main.ts",
+      "./src/toast/toast_middleware.ts"
     ],
     "outDir": "./build",
     "clean": true,

@@ -1,4 +1,4 @@
-import { Router } from '@adonisjs/core/http'
+import { HttpContext, Router } from '@adonisjs/core/http'
 import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig } from '../src/define_config.js'
@@ -6,6 +6,7 @@ import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
 import { registerSharedManager } from '../src/http/shared_props.js'
+import { ToastQueue } from '../src/toast/toast_queue.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
 
 const managers = new WeakMap<Router, InboxManager>()
@@ -33,6 +34,10 @@ export default class NotificationsProvider {
       }
       return registerInboxRoutes(this, owner, opts)
     })
+
+    // One queue per request: the getter is a singleton on each context,
+    // created the first time a toast is queued or read.
+    HttpContext.getter('toast', () => new ToastQueue(), true)
   }
 
   register() {

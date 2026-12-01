@@ -2,6 +2,7 @@ import type { RouteGroup } from '@adonisjs/core/http'
 
 import type { InboxRoutesOptions } from './http/routes.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
+import type { ToastQueue } from './toast/toast_queue.js'
 
 export interface InboxConfig {
   table?: string
@@ -71,6 +72,11 @@ declare module '@adonisjs/core/http' {
      * prefix. Pass the app's auth middleware so the user is loaded.
      */
     notifications(opts?: InboxRoutesOptions): RouteGroup
+  }
+
+  export interface HttpContext {
+    /** Toasts queued during this request, delivered by the toast middleware. */
+    toast: ToastQueue
   }
 }
 

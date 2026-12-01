@@ -15,6 +15,10 @@ export { inboxChannel, InboxChannel } from './src/inbox/inbox_channel.js'
 export type { InboxTargets } from './src/inbox/inbox_channel.js'
 export { InboxMessage } from './src/inbox/inbox_message.js'
 export { ToastAction } from './src/toast/toast_action.js'
+export { Toast } from './src/toast/toast.js'
+export type { ToastData } from './src/toast/toast.js'
+export { ToastQueue } from './src/toast/toast_queue.js'
+export { flashToasts } from './src/toast/flash.js'
 export * as errors from './src/errors.js'
 export type {
   InboxConfig,
