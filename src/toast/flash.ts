@@ -13,6 +13,25 @@ export function toastFlashKey(): string {
 }
 
 /**
+ * Requests whose flashed toasts were already handed to a page. A redirect
+ * issued after that render must not carry them a second time.
+ */
+const consumed = new WeakSet<HttpContext>()
+
+/**
+ * Toasts flashed by the previous request that no page has shown yet. Read
+ * loosely: a page rendered outside the session middleware (an early error
+ * page) has no session.
+ */
+export function previousToasts(ctx: HttpContext): ToastData[] {
+  if (consumed.has(ctx)) return []
+  const previous: unknown = (ctx as Partial<HttpContext>).session?.flashMessages.get(
+    toastFlashKey()
+  )
+  return Array.isArray(previous) ? (previous as ToastData[]) : []
+}
+
+/**
  * Toasts for the page being rendered, for the app's InertiaMiddleware:
  *
  *   flash(ctx) { return { ...flashToasts(ctx) } }
@@ -24,13 +43,10 @@ export function toastFlashKey(): string {
  */
 export function flashToasts(ctx: HttpContext): Record<string, { toasts: ToastData[] }> | {} {
   const key = toastFlashKey()
-  // Read loosely: a page rendered outside the session middleware (an early
-  // error page) has neither a session nor, in theory, the toast queue.
-  const session = (ctx as Partial<HttpContext>).session
-  const previous: unknown = session?.flashMessages.get(key)
   const toasts: ToastData[] = [
-    ...(Array.isArray(previous) ? (previous as ToastData[]) : []),
+    ...previousToasts(ctx),
     ...((ctx as Partial<HttpContext>).toast?.drain() ?? []),
   ]
+  consumed.add(ctx)
   return toasts.length > 0 ? { [key]: { toasts } } : {}
 }

@@ -17,7 +17,7 @@ const decode = (header: string) => JSON.parse(Buffer.from(header, 'base64').toSt
  * server stack. `/render` stands in for an Inertia render: it returns what
  * the app's InertiaMiddleware would spread into the page's `flash`.
  */
-async function setup(inbox?: InboxConfig) {
+async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
   const { app } = await setupApp({ inbox })
   apps.push(app)
 
@@ -46,10 +46,26 @@ async function setup(inbox?: InboxConfig) {
     return '<p>hi</p>'
   })
   router.get('/plain', () => ({ ok: true }))
+  router.get('/dto', (ctx: HttpContext) => {
+    ctx.toast.success('X')
+    return new (class Dto {
+      a = 1
+    })()
+  })
+  router.get('/a', (ctx: HttpContext) => {
+    ctx.toast.success('A')
+    return ctx.response.redirect().toPath('/b')
+  })
+  router.get('/b', (ctx: HttpContext) => ctx.response.redirect().toPath('/c'))
+  router.get('/render-then-redirect', (ctx: HttpContext) => {
+    // Rendered toasts must not ride the redirect too.
+    flashToasts(ctx)
+    return ctx.response.redirect().toPath('/render')
+  })
 
   const server = await app.container.make('server')
   server.use([
-    () => import('@adonisjs/session/session_middleware'),
+    ...(opts.session === false ? [] : [() => import('@adonisjs/session/session_middleware')]),
     () => import('../../src/toast/toast_middleware.js'),
   ])
   await server.boot()
@@ -78,7 +94,10 @@ function browser(httpServer: HttpServer) {
           req.set(name, value)
           return this
         },
-        then<T>(resolve: (res: supertest.Response) => T, reject?: (error: unknown) => unknown) {
+        then<T1 = supertest.Response, T2 = never>(
+          resolve?: ((res: supertest.Response) => T1 | PromiseLike<T1>) | null,
+          reject?: ((error: unknown) => T2 | PromiseLike<T2>) | null
+        ): Promise<T1 | T2> {
           return req
             .then((res) => {
               const cookies = res.headers['set-cookie'] as unknown as string[] | undefined
@@ -100,6 +119,11 @@ function browser(httpServer: HttpServer) {
 async function rendered(agent: ReturnType<typeof browser>) {
   const res = await agent.get('/render')
   return res.body
+}
+
+async function status(req: PromiseLike<{ status: number }>) {
+  const res = await req
+  return res.status
 }
 
 const titles = (body: any, key = 'notifications') =>
@@ -187,5 +211,38 @@ test.group('Toast flow', (group) => {
     const next = await agent.get('/render')
     assert.deepEqual(Object.keys(next.body), ['alerts'])
     assert.deepEqual(titles(next.body, 'alerts'), ['A'])
+  })
+
+  test('class instances are JSON bodies too', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/dto')
+    assert.deepEqual(res.body, { a: 1 })
+    const toasts = decode(res.headers['x-notifications-toasts'])
+    assert.deepEqual(
+      toasts.map((t: { title: string }) => t.title),
+      ['X']
+    )
+  })
+
+  test('toasts survive a redirect chain', async ({ assert }) => {
+    const { agent } = await setup()
+    assert.equal(await status(agent.get('/a')), 302)
+    assert.equal(await status(agent.get('/b')), 302)
+    assert.deepEqual(titles(await rendered(agent)), ['A'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('flashed toasts already rendered are not flashed again', async ({ assert }) => {
+    const { agent } = await setup()
+    await agent.get('/redirect')
+    assert.equal(await status(agent.get('/render-then-redirect')), 302)
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('without a session a redirect neither throws nor sets the header', async ({ assert }) => {
+    const { agent } = await setup(undefined, { session: false })
+    const res = await agent.get('/redirect')
+    assert.equal(res.status, 302)
+    assert.isUndefined(res.headers['x-notifications-toasts'])
   })
 })
