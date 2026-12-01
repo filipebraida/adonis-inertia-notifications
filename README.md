@@ -7,10 +7,11 @@ Send a notification the way you already do with Facteur, and the package owns
 the rest: the table, the JSON routes, the counts shared with every page and the
 toast plumbing across redirects.
 
-> This release ships the **server side**. The React and Vue components
-> (`<Toaster>`, `<NotificationCenter>`, `<NotificationList>` and headless hooks)
-> are **coming in the next release**. Until then the routes, the shared prop and
-> the toast flash below are a stable contract you can build a client on.
+> This release ships the **server side** and a headless **React client**
+> (`useNotifications`, `useToasts`, realtime through `@adonisjs/transmit`). The
+> ready-made components (`<Toaster>`, `<NotificationCenter>`,
+> `<NotificationList>`) and the Vue client are **coming in the next release**;
+> the hooks below are enough to build your own bell today.
 
 ## Why
 
@@ -73,6 +74,8 @@ What you get:
   (`node ace add @facteurjs/adonisjs`)
 - `@vinejs/vine` ^4
 - Optional: `@adonisjs/i18n` ^3 for translated titles
+- Optional, for the React client: `react` ^19 and `@inertiajs/react` ^3
+- Optional, for realtime: `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1
 
 ## Install
 
@@ -425,10 +428,12 @@ making a change, left out of the broadcast) and `TOASTS_HEADER`
 ### Realtime (`InboxBroadcaster`)
 
 The manager announces new items and changes through an optional
-`InboxBroadcaster` (`inbox.setBroadcaster(...)`), which the realtime transport
-of the next release implements. Its methods may be sync or async; a failure is
-logged and never fails the send. When it implements `channelFor(target)`, the
-shared prop's `channel` carries that channel name (otherwise `null`).
+`InboxBroadcaster` (`inbox.setBroadcaster(...)`). When `@adonisjs/transmit` is
+installed, the provider sets up the Transmit broadcaster and the channel
+authorization on its own (see [Realtime with Transmit](#realtime-with-transmit)).
+A custom broadcaster's methods may be sync or async; a failure is logged and
+never fails the send. When it implements `channelFor(target)`, the shared
+prop's `channel` carries that channel name (otherwise `null`).
 
 > A `.key()` send that replaces an existing item fires `arrived` again **with
 > the id the client may already hold**: clients update that item in place (and
@@ -465,8 +470,254 @@ Every option is optional; the values above are the defaults.
 
 ## Client
 
-React and Vue components, headless hooks and realtime updates through
-`@adonisjs/transmit` are **coming in the next release**.
+The React client lives in `adonis-inertia-notifications/react`. It is
+headless: two hooks over small external stores, plus a `toast` object and a
+`runAction` helper for code outside components. (The framework-agnostic core
+is exported from `adonis-inertia-notifications/client`.)
+
+### Setup (`inertia/app.tsx`)
+
+Call `initNotifications()` **once, in the browser entry, before
+`createInertiaApp`**. Inertia 3 has no getter for the current page: the first
+page's props (the inbox counts, the first toasts) only reach listeners that are
+already attached when Inertia boots. Later calls return the same client and
+ignore their options.
+
+With realtime through Transmit:
+
+```tsx
+// inertia/app.tsx
+import { createInertiaApp } from '@inertiajs/react'
+import { Transmit } from '@adonisjs/transmit-client'
+import { initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
+
+initNotifications({
+  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+})
+
+createInertiaApp({/* ... */})
+```
+
+Without Transmit, the counts follow page visits; add polling if you want them
+to move on their own:
+
+```tsx
+initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
+```
+
+| Option       | Default           | Description                                                                                      |
+| ------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| `realtime`   | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.            |
+| `poll`       | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false` is off. |
+| `crossTab`   | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                |
+| `maxToasts`  | `5`               | Maximum visible toasts; the oldest leaves first.                                                 |
+| `flashKey`   | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                      |
+| `sharedProp` | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                    |
+
+Polling pauses while the tab is hidden and catches up when it comes back.
+`initNotifications()` returns the client; `client.destroy()` detaches it (for
+tests or HMR). Components still mounted keep showing the last state.
+
+### `useNotifications()`
+
+```tsx
+const { counts, items, loaded, loading, error, read, load } = useNotifications()
+```
+
+| State                                          | Type                                 | Description                                                                 |
+| ---------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
+| `ready`                                        | `boolean`                            | The shared prop was seen (false on a logged-out page).                      |
+| `counts`                                       | `{ unread: number; unseen: number }` | Kept current by page visits, realtime, other tabs and polling.              |
+| `items`                                        | `InboxItem[]`                        | The loaded page(s) of the list; empty until `load()`.                       |
+| `loaded`                                       | `boolean`                            | `load()` ran at least once for the current filter.                          |
+| `loading`                                      | `boolean`                            | A list request is in flight.                                                |
+| `nextCursor`                                   | `string \| null`                     | Non-null while there is a next page (`loadMore()`).                         |
+| `filter`                                       | `'all' \| 'unread' \| 'archived'`    | The filter of the loaded list.                                              |
+| `error`                                        | `Error \| null`                      | The last failed request; optimistic changes are rolled back when one fails. |
+| `channel`, `url`, `allowedActions`, `revision` |                                      | From the shared prop.                                                       |
+
+| Action                            | Description                                                     |
+| --------------------------------- | --------------------------------------------------------------- |
+| `load(filter?)` / `loadMore()`    | Fetch the first / next page of the list.                        |
+| `read(id)` / `unread(id)`         | Optimistic; the counts update at once.                          |
+| `archive(id)` / `unarchive(id)`   | Optimistic.                                                     |
+| `remove(id)`                      | Deletes the item.                                               |
+| `complete(id, action?)`           | Completes an actionable item.                                   |
+| `markAllRead()` / `markAllSeen()` | Bulk actions; call `markAllSeen()` when the panel opens.        |
+| `refresh({ list? })`              | Refetch the counts (and the loaded list, unless `list: false`). |
+| `runAction(action)`               | Run an item action: Inertia visit, external link or DOM event.  |
+
+Every action is bound once per client, so the functions keep their identity
+across renders.
+
+### `useToasts()` and `toast`
+
+```tsx
+const { toasts, dismiss, pause, resume, runAction } = useToasts()
+```
+
+`toasts` holds the visible `ToastData` (`id`, `type`, `title`, `description`,
+`duration`, `actions`). Toasts arrive from the server's `ctx.toast` (flash after
+a redirect, or the `X-Notifications-Toasts` header on JSON responses) and from
+the client:
+
+```ts
+import { toast } from 'adonis-inertia-notifications/react'
+
+const id = toast.success('Saved', { description: 'All good.', duration: 4000 })
+toast.info('Synced') // also warning / error / show({ title, type, actions })
+toast.dismiss(id) // or toast.dismiss() for all
+```
+
+`duration: null` keeps a toast until dismissed; `pause(id)`/`resume(id)` stop
+and restart its timer (on hover, for instance). Action urls are vetted again
+on the client: `javascript:` and `data:` urls never run.
+
+`runAction(action)` is also exported at the top level for code outside
+components; before `initNotifications()` it does nothing and warns once, like
+`toast`.
+
+### Example: a bell with shadcn/ui
+
+```tsx
+import { Bell } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { useNotifications } from 'adonis-inertia-notifications/react'
+
+export function NotificationBell() {
+  const { counts, items, loaded, nextCursor, load, loadMore, markAllSeen, read, runAction } =
+    useNotifications()
+
+  const onOpenChange = (open: boolean) => {
+    if (!open) return
+    if (!loaded) void load()
+    if (counts.unseen > 0) void markAllSeen()
+  }
+
+  return (
+    <Popover onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative">
+          <Bell className="size-5" />
+          {counts.unread > 0 && (
+            <span className="absolute -top-1 -right-1 rounded-full bg-red-500 px-1 text-xs text-white">
+              {counts.unread}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-80 space-y-2">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className={item.readAt ? 'opacity-60' : ''}
+            onClick={() => read(item.id)}
+          >
+            <p className="font-medium">{item.title}</p>
+            {item.body && <p className="text-sm text-muted-foreground">{item.body}</p>}
+            {item.actions.map((a) => (
+              <Button key={a.label} size="sm" variant="link" onClick={() => runAction(a)}>
+                {a.label}
+              </Button>
+            ))}
+          </div>
+        ))}
+        {nextCursor && (
+          <Button variant="ghost" onClick={() => loadMore()}>
+            Load more
+          </Button>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+```
+
+### Example: showing toasts with sonner
+
+```tsx
+import { useEffect, useRef } from 'react'
+import { toast as sonner } from 'sonner'
+import { useToasts } from 'adonis-inertia-notifications/react'
+
+export function SonnerBridge() {
+  const { toasts, dismiss, runAction } = useToasts()
+  const shown = useRef(new Set<string>())
+  useEffect(() => {
+    for (const t of toasts) {
+      if (shown.current.has(t.id)) continue // each toast once, by id
+      shown.current.add(t.id)
+      const action = t.actions[0]
+      sonner[t.type](t.title, {
+        id: t.id,
+        description: t.description ?? undefined,
+        duration: t.duration ?? Infinity,
+        action: action && { label: action.label, onClick: () => runAction(action) },
+      })
+      dismiss(t.id) // sonner owns it from here
+    }
+  }, [toasts, dismiss, runAction])
+  return null
+}
+```
+
+Render `<SonnerBridge />` next to sonner's `<Toaster />`.
+
+### SSR
+
+The client modules never touch `window`, `document` or `BroadcastChannel` at
+import time. Call `initNotifications()` only in the browser entry
+(`inertia/app.tsx`), never in `inertia/ssr.tsx`. On the server the hooks render
+the empty state (no counts, no toasts) and fill in after hydration, so the
+markup always matches.
+
+### Realtime with Transmit
+
+```sh
+node ace add @adonisjs/transmit
+npm i @adonisjs/transmit-client
+```
+
+With `@adonisjs/transmit` installed the provider broadcasts every new item and
+change on the notifiable's channel (`notifications/<type>/<id>`, or
+`notifications/tenants/<tenant>/<type>/<id>` with a tenant) and **authorizes
+those channels automatically**: a user may only subscribe to their own
+channel, in their own tenant. The channel check needs to know the user on the
+subscribe request, so register Transmit's routes with authentication (an app
+that already runs a silent auth middleware in the router stack, like the
+AdonisJS starter kits, is covered by it):
+
+```ts
+// start/routes.ts
+import transmit from '@adonisjs/transmit/services/main'
+
+transmit.registerRoutes((route) => {
+  if (route.getPattern() === '__transmit/subscribe') route.middleware(middleware.auth())
+})
+```
+
+Notes:
+
+- The client subscribes to the channel named in the shared prop and
+  resubscribes when it changes (login, logout, tenant switch). After the
+  subscription is live it fetches the counts once, to catch anything sent in
+  between.
+- The `x-transmit-uid` header is handled for you: each request carries the
+  tab's Transmit uid, so the server leaves that tab out of the broadcast it
+  already applied.
+- Other tabs are updated twice over (realtime and `BroadcastChannel`); both
+  converge on the server's counts, which may **briefly lag** in another tab.
+- A refused subscription does not throw or show in the hooks: Transmit answers
+  it with an error status (400 when the channel check refuses) and only the
+  transmit-client's `onSubscribeFailed` hook sees it, so pass one to
+  `new Transmit({ ..., onSubscribeFailed })` if you want to log it.
+- `realtime: false` (or leaving it out) turns realtime off on the client.
+
+### Coming next
+
+`<Toaster>`, `<NotificationCenter>`, `<NotificationList>` and the Vue client
+are **coming in the next release**.
 
 ## Credits
 
