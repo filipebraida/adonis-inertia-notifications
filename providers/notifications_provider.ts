@@ -5,6 +5,7 @@ import { defineConfig } from '../src/define_config.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
+import { registerSharedManager } from '../src/http/shared_props.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
 
 const managers = new WeakMap<Router, InboxManager>()
@@ -19,6 +20,7 @@ export default class NotificationsProvider {
   async boot() {
     const manager = await this.app.container.make('inbox.manager')
     InboxNotification.table = manager.config.table
+    registerSharedManager(manager)
 
     // Each router remembers its own manager: the macro lives on the Router
     // class, which is shared by every app in the process (tests boot many).

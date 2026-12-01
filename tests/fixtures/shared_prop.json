@@ -1,0 +1,9 @@
+{
+  "url": "/_notifications",
+  "channel": null,
+  "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
+  "unread": 3,
+  "unseen": 3,
+  "latestIds": ["{uuid}", "{uuid}", "{uuid}"],
+  "revision": "{iso}"
+}

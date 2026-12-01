@@ -17,3 +17,14 @@ export const E_INBOX_MISSING_TARGET = createError(
   'E_INBOX_MISSING_TARGET',
   500
 )
+
+/**
+ * Raised by `page()` when nobody is logged in. A plain 401 rather than the
+ * auth package's error: the package does not depend on @adonisjs/auth, and
+ * a page route is expected to sit behind the app's auth middleware anyway.
+ */
+export const E_INBOX_UNAUTHENTICATED = createError(
+  'Unauthenticated: the inbox page needs a logged in user',
+  'E_INBOX_UNAUTHENTICATED',
+  401
+)

@@ -1,0 +1,276 @@
+import { readFileSync } from 'node:fs'
+import { test } from '@japa/runner'
+import { HttpContextFactory, RequestFactory } from '@adonisjs/core/factories/http'
+import type { HttpContext } from '@adonisjs/core/http'
+import { symbols } from '@adonisjs/inertia'
+import { InertiaFactory } from '@adonisjs/inertia/factories'
+import type { PageProps } from '@adonisjs/inertia/types'
+
+import { shareInbox } from '../../src/http/shared_props.js'
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'))
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+
+async function setup(inbox?: InboxConfig) {
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+
+  async function seed(target: NotifiableRef, n: number) {
+    const ids: string[] = []
+    for (let i = 0; i < n; i++) {
+      ids.push((await manager.store(target, InboxMessage.make(`Item ${i}`).type('test')))!.id)
+    }
+    return ids
+  }
+  return { app, db, manager, seed }
+}
+
+/**
+ * A request context with an optional fake auth and, unless turned off, an
+ * Inertia instance the way the Inertia middleware attaches it.
+ */
+function makeCtx(opts: { auth?: unknown; url?: string; inertia?: boolean } = {}): HttpContext {
+  const request = new RequestFactory().merge({ url: opts.url ?? '/' }).create()
+  const ctx = new HttpContextFactory().merge({ request }).create()
+  if ('auth' in opts) (ctx as any).auth = opts.auth
+  if (opts.inertia !== false) {
+    ;(ctx as any).inertia = new InertiaFactory().merge({ ctx }).create()
+  }
+  return ctx
+}
+
+const withUser = (id: number | string = 1) => ({ user: { id } })
+
+/** Resolves the lazy value of an always prop, as Inertia does when rendering. */
+async function resolve(prop: any) {
+  ensureAlways(prop)
+  return typeof prop.value === 'function' ? await prop.value() : prop.value
+}
+function ensureAlways(prop: any) {
+  if (!prop || prop[symbols.ALWAYS_PROP] !== true) throw new Error('not an always prop')
+}
+
+test.group('shareInbox', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('matches the shared prop shape for a user with 3 unread items', async ({ assert }) => {
+    const { seed } = await setup()
+    const ids = await seed(me, 3)
+    await seed({ type: 'users', id: '2', tenantId: null }, 2)
+
+    const shared = shareInbox(makeCtx({ auth: withUser() }))
+    assert.deepEqual(Object.keys(shared), ['inbox'])
+    const value = await resolve(shared.inbox)
+
+    const expected = fixture('shared_prop.json')
+    assert.sameMembers(Object.keys(value), Object.keys(expected))
+    for (const id of value.latestIds) assert.match(id, UUID)
+    assert.match(value.revision, ISO)
+    assert.deepEqual(value, {
+      ...expected,
+      latestIds: [...ids].reverse(),
+      revision: value.revision,
+    })
+  })
+
+  test('latestIds keeps the 5 newest visible items; revision counts archived ones', async ({
+    assert,
+  }) => {
+    const { seed, manager, db } = await setup()
+    const ids = await seed(me, 7)
+    // Archived: out of latestIds, but its change still moves the revision.
+    await manager.mark(me, [ids[6]], 'archive')
+    await db
+      .from('inbox_notifications')
+      .where('id', ids[6])
+      .update({ updated_at: sqlDateTime(db.connection(), new Date('2030-01-02T03:04:05.000Z')) })
+
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.latestIds, [ids[5], ids[4], ids[3], ids[2], ids[1]])
+    assert.equal(value.revision, '2030-01-02T03:04:05.000Z')
+    assert.equal(value.unread, 6)
+  })
+
+  test('a user with no items gets zero counts and a null revision', async ({ assert }) => {
+    await setup()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.latestIds, [])
+    assert.isNull(value.revision)
+    assert.equal(value.unread, 0)
+    assert.equal(value.unseen, 0)
+  })
+
+  test('is null without auth or without a user, and runs no query', async ({ assert }) => {
+    const { manager } = await setup()
+    // Any query would blow up here.
+    const boom = () => {
+      throw new Error('queried')
+    }
+    manager.counts = boom as any
+    manager.query = boom as any
+    manager.targetFor = boom as any
+
+    let checked = false
+    const contexts = [
+      makeCtx(),
+      makeCtx({ auth: undefined }),
+      makeCtx({ auth: { user: undefined } }),
+      makeCtx({ auth: { user: null } }),
+      // A silent check would load the user: shareInbox must not trigger it.
+      makeCtx({
+        auth: {
+          user: undefined,
+          check: async () => {
+            checked = true
+          },
+        },
+      }),
+    ]
+    for (const ctx of contexts) {
+      const shared = shareInbox(ctx)
+      assert.isNull(await resolve(shared.inbox))
+    }
+    assert.isFalse(checked)
+  })
+
+  test('works on a partial context without ctx.inertia', async ({ assert }) => {
+    const { seed } = await setup()
+    await seed(me, 1)
+
+    const guest = shareInbox(makeCtx({ inertia: false }))
+    assert.isNull(await resolve(guest.inbox))
+
+    const user = shareInbox(makeCtx({ auth: withUser(), inertia: false }))
+    const value = await resolve(user.inbox)
+    assert.equal(value.unread, 1)
+  })
+
+  test('sharedProp changes the key', async ({ assert }) => {
+    await setup({ sharedProp: 'notificationsInbox' })
+    const shared = shareInbox(makeCtx({ auth: withUser() }))
+    assert.deepEqual(Object.keys(shared), ['notificationsInbox'])
+    const value = await resolve(shared.notificationsInbox)
+    assert.equal(value.url, '/_notifications')
+  })
+
+  test('url and allowedActions follow the config', async ({ assert }) => {
+    await setup({ routePrefix: '/inbox', actions: { archive: false, complete: false } })
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.url, '/inbox')
+    assert.deepEqual(value.allowedActions, ['read', 'seen', 'unread', 'delete'])
+    assert.isNull(value.channel)
+  })
+
+  test('is rendered as an always prop by Inertia', async ({ assert }) => {
+    const { seed } = await setup()
+    await seed(me, 2)
+    const ctx = makeCtx({ auth: withUser() })
+
+    // Typed as what an InertiaMiddleware `share()` returns.
+    const shared: PageProps = { ...shareInbox(ctx) }
+    const page: any = await (ctx as any).inertia.render('home', shared)
+    assert.equal(page.props.inbox.unread, 2)
+    assert.lengthOf(page.props.inbox.latestIds, 2)
+  })
+})
+
+test.group('InboxManager.page', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('returns filter "all" and a scroll prop with the first page', async ({ assert }) => {
+    const { seed, manager } = await setup({ perPage: 2 })
+    const ids = await seed(me, 3)
+    const ctx = makeCtx({ auth: withUser() })
+
+    const props = await manager.page(ctx)
+    assert.equal(props.filter, 'all')
+    assert.equal((props.notifications as any)[symbols.SCROLL_PROP], true)
+
+    const page: any = await (ctx as any).inertia.render('notifications/index', props)
+    assert.equal(page.props.filter, 'all')
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [ids[2], ids[1]]
+    )
+    assert.equal(page.props.notifications.data[0].title, 'Item 2')
+    assert.deepEqual(page.scrollProps.notifications, {
+      pageName: 'cursor',
+      currentPage: null,
+      nextPage: ids[1],
+      previousPage: null,
+      reset: false,
+    })
+  })
+
+  test('reads cursor and per_page from the query string', async ({ assert }) => {
+    const { seed, manager } = await setup()
+    const ids = await seed(me, 4)
+    const ctx = makeCtx({ auth: withUser(), url: `/?cursor=${ids[3]}&per_page=2` })
+
+    const page: any = await (ctx as any).inertia.render('n', await manager.page(ctx))
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [ids[2], ids[1]]
+    )
+    assert.deepEqual(page.scrollProps.notifications, {
+      pageName: 'cursor',
+      currentPage: ids[3],
+      nextPage: ids[1],
+      previousPage: null,
+      reset: false,
+    })
+  })
+
+  test('ignores an invalid query string instead of failing the page', async ({ assert }) => {
+    const { seed, manager } = await setup()
+    await seed(me, 2)
+    const ctx = makeCtx({ auth: withUser(), url: '/?cursor=nope&per_page=500' })
+
+    const page: any = await (ctx as any).inertia.render('n', await manager.page(ctx))
+    assert.lengthOf(page.props.notifications.data, 2)
+    assert.isNull(page.scrollProps.notifications.currentPage)
+    assert.isNull(page.scrollProps.notifications.nextPage)
+  })
+
+  test('honours the filter option', async ({ assert }) => {
+    const { seed, manager } = await setup()
+    const ids = await seed(me, 3)
+    await manager.mark(me, [ids[0]], 'archive')
+    const ctx = makeCtx({ auth: withUser() })
+
+    const props = await manager.page(ctx, { filter: 'archived' })
+    assert.equal(props.filter, 'archived')
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [ids[0]]
+    )
+  })
+
+  test('throws a 401 without a user', async ({ assert }) => {
+    const { manager } = await setup()
+    try {
+      await manager.page(makeCtx())
+      assert.fail('should have thrown')
+    } catch (error: any) {
+      assert.equal(error.status, 401)
+      assert.equal(error.code, 'E_INBOX_UNAUTHENTICATED')
+    }
+  })
+})

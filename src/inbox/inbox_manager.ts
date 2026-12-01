@@ -1,16 +1,20 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
+import type { Inertia } from '@adonisjs/inertia'
+import type { ScrollProp } from '@adonisjs/inertia/types'
 import type { EmitterService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { v7 } from 'uuid'
 
-import { E_INBOX_MISSING_TYPE } from '../errors.js'
+import { E_INBOX_MISSING_TYPE, E_INBOX_UNAUTHENTICATED } from '../errors.js'
+import { listValidator } from '../http/validators.js'
 import type {
   InboxBroadcaster,
   InboxChange,
   InboxCounts,
   InboxData,
+  InboxItem,
   InboxResult,
   NotifiableRef,
   ResolvedInboxConfig,
@@ -18,6 +22,7 @@ import type {
 import type { InboxMessage } from './inbox_message.js'
 import { type InboxQuery, inboxQuery, ownerScope, sqlDateTime } from './inbox_query.js'
 import { InboxNotification } from './models/inbox_notification.js'
+import { serializeItem, type Translator } from './serializer.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
@@ -26,6 +31,13 @@ export type ListOptions = {
   category?: string
   cursor?: string
   perPage?: number
+}
+
+export type InboxFilter = 'all' | 'unread' | 'archived'
+
+export type InboxPageProps = {
+  filter: InboxFilter
+  notifications: ScrollProp<InboxItem>
 }
 
 export type TenantResolver = (
@@ -37,6 +49,7 @@ const CHUNK = 500
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
   #tenantResolver: TenantResolver | null = null
+  #pageValidator: ReturnType<typeof listValidator> | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -305,6 +318,46 @@ export class InboxManager {
       id: String(user.id),
       tenantId: tenant === null || tenant === undefined ? null : String(tenant),
     }
+  }
+
+  /**
+   * Props for a full notifications page, for `inertia.render()`. The list is
+   * an infinite-scroll prop fed by the same cursor as the JSON route: the
+   * client asks for the next page with `?cursor=<last id>`, and `per_page`
+   * works the same way too.
+   */
+  async page(ctx: HttpContext, opts: { filter?: InboxFilter } = {}): Promise<InboxPageProps> {
+    const target = await this.targetFor(ctx)
+    if (!target) throw new E_INBOX_UNAUTHENTICATED()
+    const inertia = (ctx as unknown as { inertia?: Inertia<any> }).inertia
+    if (!inertia) throw new Error('inbox.page() needs the Inertia middleware to run first')
+
+    // Same rules as the list route, but a bad query string (a stale or
+    // hand-edited link) falls back to the first page instead of failing:
+    // a validation error on a GET page would only redirect back to itself.
+    this.#pageValidator ??= listValidator(this.config.maxPerPage)
+    const [error, query] = await this.#pageValidator.tryValidate(ctx.request.qs())
+    const cursor = error ? undefined : query.cursor
+    const perPage = error ? undefined : query.per_page
+
+    const filter = opts.filter ?? 'all'
+    const { rows, nextCursor } = await this.list(target, { filter, cursor, perPage })
+    const translator = (ctx as { i18n?: Translator }).i18n ?? null
+
+    // `scroll()` derives the cursor on its own only from a transformer
+    // paginator with offset metadata, which a cursor page is not. So the value is a plain `{ data }`
+    // and the provider reports our cursor, under the same query string name
+    // the list route reads.
+    const notifications = inertia.scroll<InboxItem>(
+      { data: rows.map((row) => serializeItem(row, translator)) },
+      () => ({
+        pageName: 'cursor',
+        currentPage: cursor ?? null,
+        nextPage: nextCursor,
+        previousPage: null,
+      })
+    )
+    return { filter, notifications }
   }
 
   /**
