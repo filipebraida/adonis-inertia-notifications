@@ -1,52 +1,9 @@
 import { test } from '@japa/runner'
 import type { Transmit } from '@adonisjs/transmit-client'
 
-import {
-  connectRealtime,
-  startPolling,
-  transmitAdapter,
-  type RealtimeAdapter,
-} from '../../src/client/core/realtime.ts'
-import type { RealtimeMessage } from '../../src/wire.ts'
+import { connectRealtime, startPolling, transmitAdapter } from '../../src/client/core/realtime.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
-
-/** Records subscriptions; `emit` plays a message on a live channel. */
-function fakeAdapter() {
-  const live = new Map<string, (msg: RealtimeMessage) => void>()
-  const reconnects = new Set<() => void>()
-  const log: string[] = []
-  const adapter: RealtimeAdapter & {
-    log: string[]
-    live: typeof live
-    emit(channel: string, msg: unknown): void
-    reconnect(): void
-  } = {
-    log,
-    live,
-    subscribe(channel, onMessage) {
-      log.push(`+${channel}`)
-      live.set(channel, onMessage)
-      return () => {
-        log.push(`-${channel}`)
-        live.delete(channel)
-      }
-    },
-    uid: () => 'uid-1',
-    onReconnect(listener) {
-      reconnects.add(listener)
-      return () => {
-        reconnects.delete(listener)
-      }
-    },
-    emit(channel, msg) {
-      live.get(channel)?.(msg as RealtimeMessage)
-    },
-    reconnect() {
-      for (const fn of [...reconnects]) fn()
-    },
-  }
-  return adapter
-}
+import { fakeAdapter } from './fake_adapter.ts'
 
 const listOf = (ids: string[], c = counts(2, 2)) =>
   ok({ items: ids.map((id) => item(id)), nextCursor: null, counts: c })

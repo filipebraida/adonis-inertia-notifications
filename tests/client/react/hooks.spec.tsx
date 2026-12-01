@@ -1,0 +1,198 @@
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import {
+  initNotifications,
+  toast,
+  useNotifications,
+  useToasts,
+} from '../../../src/client/react/index.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings } from '../helpers.ts'
+import { BASE, ID1, counts, ok, prop, tick } from '../inbox_setup.ts'
+
+const CHANNEL = 'notifications/users/1'
+
+function Bell() {
+  const { counts: c, ready } = useNotifications()
+  return (
+    <span data-testid="bell">
+      {ready ? 'ready' : 'idle'}:{c.unread}
+    </span>
+  )
+}
+
+function Toasts() {
+  const { toasts, dismiss } = useToasts()
+  return (
+    <ul>
+      {toasts.map((t) => (
+        <li key={t.id}>
+          {t.title}
+          <button type="button" onClick={() => dismiss(t.id)}>
+            close {t.title}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function boot() {
+  const bindings = fakeBindings()
+  bindings.respond((req) =>
+    req.url === `${BASE}/counts`
+      ? ok({ counts: counts(3, 3) })
+      : { status: 404, headers: {}, data: {} }
+  )
+  const adapter = fakeAdapter()
+  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  return { bindings, adapter, client }
+}
+
+function captureWarnings() {
+  const warnings: unknown[][] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  return { warnings, restore: () => (console.warn = original) }
+}
+
+/** Server markup without React's text separators. */
+const text = (html: string) => html.replaceAll('<!-- -->', '')
+
+/** Runs `fn` as if on a server: no `window` global. */
+function withoutWindow<T>(fn: () => T): T {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')!
+  Reflect.deleteProperty(globalThis, 'window')
+  try {
+    return fn()
+  } finally {
+    Object.defineProperty(globalThis, 'window', descriptor)
+  }
+}
+
+test.group('React hooks', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('useNotifications shows the counts and follows realtime messages', async ({ assert }) => {
+    const { bindings, adapter } = boot()
+    render(<Bell />)
+    assert.equal(screen.getByTestId('bell').textContent, 'idle:0')
+
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ channel: CHANNEL, counts: counts(3, 3) }) })
+    })
+    assert.equal(screen.getByTestId('bell').textContent, 'ready:3')
+
+    await act(async () => {
+      await tick()
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: counts(4, 4) })
+      await tick()
+    })
+    assert.equal(screen.getByTestId('bell').textContent, 'ready:4')
+  })
+
+  test('useNotifications actions keep their identity across renders', async ({ assert }) => {
+    const { bindings } = boot()
+    const seen: Array<ReturnType<typeof useNotifications>> = []
+    function Probe() {
+      seen.push(useNotifications())
+      return null
+    }
+    render(<Probe />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(5, 5) }) })
+    })
+    assert.isAtLeast(seen.length, 2)
+    const [first, last] = [seen[0], seen[seen.length - 1]]
+    assert.notStrictEqual(first.counts, last.counts)
+    for (const name of ['read', 'load', 'loadMore', 'markAllRead', 'refresh'] as const) {
+      assert.strictEqual(first[name], last[name])
+    }
+    assert.notProperty(last, 'hydrate')
+    assert.notProperty(last, 'store')
+  })
+
+  test('useToasts lists the toasts and drops a dismissed one', async ({ assert }) => {
+    boot()
+    render(<Toasts />)
+    await act(async () => {
+      toast.success('Saved', { duration: null })
+      toast.error('Failed', { duration: null })
+    })
+    assert.deepEqual(
+      screen.getAllByRole('listitem').map((li) => li.firstChild?.textContent),
+      ['Saved', 'Failed']
+    )
+
+    fireEvent.click(screen.getByText('close Saved'))
+    assert.deepEqual(
+      screen.getAllByRole('listitem').map((li) => li.firstChild?.textContent),
+      ['Failed']
+    )
+  })
+
+  test('toast is a no-op with one warning before init', ({ assert }) => {
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.equal(toast.info('ignored'), '')
+      toast.dismiss()
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+  })
+
+  test('a hook before initNotifications throws a clear error in the browser', ({ assert }) => {
+    const original = console.error
+    console.error = () => {}
+    try {
+      assert.throws(() => render(<Bell />), 'call initNotifications() before createInertiaApp')
+      assert.throws(() => render(<Toasts />), 'call initNotifications() before createInertiaApp')
+    } finally {
+      console.error = original
+    }
+  })
+
+  test('renderToString without window and without init renders the empty state', ({ assert }) => {
+    const html = withoutWindow(() =>
+      renderToString(
+        <>
+          <Bell />
+          <Toasts />
+        </>
+      )
+    )
+    assert.include(text(html), 'idle:0')
+  })
+
+  test('renderToString after init still renders the server snapshot', ({ assert }) => {
+    const { bindings } = boot()
+    bindings.emitPage({ inbox: prop({ counts: counts(8, 8) }) })
+    const html = withoutWindow(() =>
+      renderToString(
+        <>
+          <Bell />
+          <Toasts />
+        </>
+      )
+    )
+    assert.include(text(html), 'idle:0')
+  })
+
+  test('initNotifications binds to the Inertia router and http client', ({ assert }) => {
+    const client = initNotifications({ crossTab: false })
+    assert.strictEqual(getNotificationsClient(), client)
+    assert.strictEqual(initNotifications({ crossTab: false }), client)
+    client.destroy()
+    assert.isNull(getNotificationsClient())
+  })
+})

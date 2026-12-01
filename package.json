@@ -42,6 +42,10 @@
     "./client": {
       "types": "./build/src/client/core/index.d.ts",
       "default": "./build/src/client/core/index.js"
+    },
+    "./react": {
+      "types": "./build/src/client/react/index.d.ts",
+      "default": "./build/src/client/react/index.js"
     }
   },
   "scripts": {
@@ -133,7 +137,8 @@
       "./commands/main.ts",
       "./commands/inbox_prune.ts",
       "./commands/make_inbox_notification.ts",
-      "./src/client/core/index.ts"
+      "./src/client/core/index.ts",
+      "./src/client/react/index.ts"
     ],
     "outDir": "./build",
     "external": [

@@ -1,0 +1,271 @@
+import { test } from '@japa/runner'
+
+import {
+  getNotificationsClient,
+  initNotifications,
+  type InitOptions,
+} from '../../src/client/core/init.ts'
+import { TOASTS_HEADER, TRANSMIT_UID_HEADER } from '../../src/wire.ts'
+import { fakeAdapter } from './fake_adapter.ts'
+import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
+import { fakeBindings } from './helpers.ts'
+import { BASE, ID1, counts, item, ok, prop, tick } from './inbox_setup.ts'
+
+const CHANNEL = 'notifications/users/1'
+
+/** Fake bindings answering the counts and item routes of the inbox. */
+function routedBindings(base = BASE) {
+  const bindings = fakeBindings()
+  bindings.respond((req) => {
+    if (req.url === `${base}/counts`) return ok({ counts: counts(7, 7) })
+    if (req.url === `${base}/${ID1}`) return ok({ item: item(ID1) })
+    if (req.url === `${base}/${ID1}/read`) {
+      return ok({ change: { action: 'read', ids: [ID1] }, counts: counts(0, 0) })
+    }
+    return { status: 404, headers: {}, data: {} }
+  })
+  return bindings
+}
+
+const toastFixture = { id: 't1', type: 'success', title: 'Saved', duration: null }
+
+/** Most tests keep the real BroadcastChannel out: happy-dom's one clashes with Node's. */
+function init(bindings = routedBindings(), opts: InitOptions = {}) {
+  return initNotifications(bindings, { crossTab: false, ...opts })
+}
+
+function captureWarnings() {
+  const warnings: unknown[][] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  return { warnings, restore: () => (console.warn = original) }
+}
+
+test.group('initNotifications | sources', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  test('the shared prop of each page hydrates the inbox', ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    const state = () => client.inbox.store.getSnapshot()
+    assert.isFalse(state().ready)
+
+    bindings.emitPage({ inbox: prop({ counts: counts(3, 2), revision: 'r1' }) })
+    assert.isTrue(state().ready)
+    assert.deepEqual(state().counts, counts(3, 2))
+    assert.equal(state().url, BASE)
+
+    // A page without the prop says nothing about the inbox.
+    bindings.emitPage({ other: 1 })
+    assert.isTrue(state().ready)
+
+    // `null` is a logged-out page: the inbox is cleared.
+    bindings.emitPage({ inbox: null })
+    assert.isFalse(state().ready)
+  })
+
+  test('sharedProp and flashKey can be renamed', ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings, { sharedProp: 'bell', flashKey: 'notes' })
+    bindings.emitPage({ inbox: prop({ counts: counts(9, 9) }) })
+    assert.isFalse(client.inbox.store.getSnapshot().ready)
+    bindings.emitPage({ bell: prop({ counts: counts(1, 1) }) })
+    assert.deepEqual(client.inbox.store.getSnapshot().counts, counts(1, 1))
+
+    bindings.emitFlash({ notifications: { toasts: [toastFixture] } })
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+    bindings.emitFlash({ notes: { toasts: [toastFixture] } })
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
+  })
+
+  test('flash toasts and header toasts land in the toast store once', ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    bindings.emitFlash({ notifications: { toasts: [toastFixture] } })
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => t.title),
+      ['Saved']
+    )
+
+    const header = Buffer.from(JSON.stringify([{ ...toastFixture, id: 't2' }])).toString('base64')
+    bindings.emitHttpResponse({
+      status: 200,
+      headers: { [TOASTS_HEADER.toLowerCase()]: header },
+      data: null,
+    })
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => t.id),
+      ['t1', 't2']
+    )
+  })
+
+  test('maxToasts caps the visible toasts', ({ assert }) => {
+    const client = init(routedBindings(), { maxToasts: 2 })
+    client.toast.info('a')
+    client.toast.info('b')
+    client.toast.info('c')
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => t.title),
+      ['b', 'c']
+    )
+  })
+
+  test('inbox requests use the url from the shared prop', async ({ assert }) => {
+    const bindings = routedBindings('/custom')
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ url: '/custom' }) })
+    await client.inbox.refresh()
+    assert.deepEqual(
+      bindings.requests.map((r) => r.url),
+      ['/custom/counts']
+    )
+    assert.deepEqual(client.inbox.store.getSnapshot().counts, counts(7, 7))
+  })
+})
+
+test.group('initNotifications | singleton', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  test('a second call returns the same client', ({ assert }) => {
+    assert.isNull(getNotificationsClient())
+    const opts: InitOptions = { crossTab: false }
+    const client = initNotifications(fakeBindings(), opts)
+    assert.strictEqual(getNotificationsClient(), client)
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.strictEqual(initNotifications(fakeBindings(), { crossTab: false }), client)
+      assert.lengthOf(warnings, 0)
+    } finally {
+      restore()
+    }
+  })
+
+  test('different options on a later call are ignored with one warning', ({ assert }) => {
+    const client = init(routedBindings(), { maxToasts: 3 })
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.strictEqual(init(routedBindings(), { maxToasts: 1 }), client)
+      assert.strictEqual(init(routedBindings(), { poll: 1000 }), client)
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+  })
+
+  test('destroy() releases every listener and allows a new init', async ({ assert }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    const client = init(bindings, { realtime: adapter, poll: 10 })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    assert.isAbove(bindings.listenerCount(), 0)
+    assert.equal(adapter.live.size, 1)
+    client.toast.info('stays?', { duration: 10 })
+
+    client.destroy()
+    assert.equal(bindings.listenerCount(), 0)
+    assert.equal(adapter.live.size, 0)
+    assert.isNull(getNotificationsClient())
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+
+    // The poll stopped too.
+    const before = bindings.requests.length
+    await tick(30)
+    assert.equal(bindings.requests.length, before)
+
+    // destroy() is idempotent and does not clear a newer client.
+    const next = init(routedBindings())
+    assert.notStrictEqual(next, client)
+    client.destroy()
+    assert.strictEqual(getNotificationsClient(), next)
+  })
+})
+
+test.group('initNotifications | realtime and fallbacks', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  test('subscribes to the channel and refreshes the counts once after the first subscription', async ({
+    assert,
+  }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    const client = init(bindings, { realtime: adapter })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL, revision: 'r1' }) })
+    assert.deepEqual(adapter.log, [`+${CHANNEL}`])
+    await tick()
+    assert.deepEqual(
+      bindings.requests.map((r) => `${r.method} ${r.url}`),
+      [`get ${BASE}/counts`]
+    )
+    assert.deepEqual(client.inbox.store.getSnapshot().counts, counts(7, 7))
+
+    // A later channel switch does not refresh again.
+    bindings.emitPage({ inbox: prop({ channel: 'notifications/users/2', revision: 'r2' }) })
+    await tick()
+    assert.lengthOf(bindings.requests, 1)
+  })
+
+  test('realtime messages reach the inbox', async ({ assert }) => {
+    const bindings = routedBindings()
+    const adapter = fakeAdapter()
+    const client = init(bindings, { realtime: adapter })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick()
+    adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: counts(42, 42) })
+    await tick()
+    assert.deepEqual(client.inbox.store.getSnapshot().counts, counts(42, 42))
+  })
+
+  test('actions carry the realtime uid so the server can skip the echo', async ({ assert }) => {
+    const bindings = routedBindings()
+    const client = init(bindings, { realtime: fakeAdapter() })
+    bindings.emitPage({ inbox: prop() })
+    await client.inbox.read(ID1)
+    const req = bindings.requests.find((r) => r.url === `${BASE}/${ID1}/read`)!
+    assert.equal(req.headers[TRANSMIT_UID_HEADER], 'uid-1')
+  })
+
+  test('poll refreshes the counts, alongside realtime too', async ({ assert }) => {
+    const bindings = routedBindings()
+    init(bindings, { realtime: fakeAdapter(), poll: 10 })
+    bindings.emitPage({ inbox: prop() })
+    await tick(35)
+    const polls = bindings.requests.filter((r) => r.url === `${BASE}/counts`)
+    assert.isAtLeast(polls.length, 2)
+  })
+
+  test('polling is off by default', async ({ assert }) => {
+    const bindings = routedBindings()
+    init(bindings)
+    bindings.emitPage({ inbox: prop() })
+    await tick(30)
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('cross-tab sync is on by default and closed by destroy()', ({ assert }) => {
+    const original = globalThis.BroadcastChannel
+    globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel
+    FakeBroadcastChannel.reset()
+    try {
+      const client = initNotifications(fakeBindings())
+      const [channel] = [...FakeBroadcastChannel.instances]
+      assert.equal(channel.name, 'adonis-inertia-notifications')
+      client.destroy()
+      assert.isTrue(channel.closed)
+
+      initNotifications(fakeBindings(), { crossTab: false })
+      assert.equal(FakeBroadcastChannel.instances.size, 0)
+    } finally {
+      globalThis.BroadcastChannel = original
+      FakeBroadcastChannel.reset()
+    }
+  })
+})
+
+test.group('initNotifications | setup errors', () => {
+  test('a failing setup step leaves nothing attached', ({ assert }) => {
+    const bindings = routedBindings()
+    assert.throws(() => init(bindings, { poll: 0 }), /polling interval must be positive/)
+    assert.equal(bindings.listenerCount(), 0)
+    assert.isNull(getNotificationsClient())
+  })
+})

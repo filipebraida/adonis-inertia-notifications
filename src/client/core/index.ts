@@ -14,3 +14,5 @@ export { connectRealtime, isRealtimeMessage, startPolling, transmitAdapter } fro
 export type { RealtimeAdapter, TransmitLike, TransmitSubscriptionLike } from './realtime.js'
 export { CROSS_TAB_CHANNEL, connectCrossTab } from './cross_tab.js'
 export type { CrossTabOptions } from './cross_tab.js'
+export { getNotificationsClient, initNotifications } from './init.js'
+export type { InitOptions, NotificationsClient } from './init.js'

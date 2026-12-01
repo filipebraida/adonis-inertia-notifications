@@ -14,6 +14,8 @@ export type FakeBindings = InertiaBindings & {
   requests: RecordedRequest[]
   visits: Array<{ url: string; method?: string; data?: Record<string, unknown> | null }>
   respond(fn: (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>): void
+  /** Live flash, page and response listeners, to check that disposers ran. */
+  listenerCount(): number
 }
 
 /**
@@ -58,6 +60,7 @@ export function fakeBindings(): FakeBindings {
     respond(fn) {
       responder = fn
     },
+    listenerCount: () => flash.size + page.size + responses.size,
   }
   return fake
 }
