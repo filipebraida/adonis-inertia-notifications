@@ -163,7 +163,15 @@ export class InboxController {
     // not authenticated, a silent check loads the user without failing.
     const auth = (ctx as { auth?: { user?: unknown; check?: () => Promise<unknown> } }).auth
     if (auth && auth.user === undefined && typeof auth.check === 'function') {
-      await auth.check()
+      try {
+        await auth.check()
+      } catch (error) {
+        // A guard that throws while checking (a store that is down, a
+        // malformed token) means "not authenticated": with no user loaded
+        // the default rule finds nobody and the route answers 401 rather
+        // than a 500. A custom notifiable resolver still gets its say.
+        ctx.logger.debug({ err: error }, 'adonis-inertia-notifications: auth check failed')
+      }
     }
     return this.manager.targetFor(ctx)
   }

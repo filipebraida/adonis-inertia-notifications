@@ -25,6 +25,16 @@ const PREFIX = '/_notifications'
 async function fakeAuth(ctx: HttpContext, next: NextFn) {
   const id = ctx.request.header('x-user-id')
   ;(ctx as any).auth = { user: id ? { id: Number(id) } : null }
+  if (ctx.request.header('x-auth-throws')) {
+    // Not loaded yet, and the silent check blows up (an expired token whose
+    // guard throws, a session store that is down).
+    ;(ctx as any).auth = {
+      user: undefined,
+      check: async () => {
+        throw new Error('guard failed')
+      },
+    }
+  }
   return next()
 }
 
@@ -155,6 +165,12 @@ test.group('HTTP routes', (group) => {
     assert.equal(await status(guest.get('/counts')), 401)
     assert.equal(await status(guest.post(`/${id}/read`)), 401)
     assert.equal(await status(guest.get(`/${id}/open`)), 401)
+  })
+
+  test('a failing silent auth check answers 401, not 500', async ({ assert }) => {
+    const { guest } = await setup()
+    assert.equal(await status(guest.get('/').set('x-auth-throws', '1')), 401)
+    assert.equal(await status(guest.get('/counts').set('x-auth-throws', '1')), 401)
   })
 
   test('items of another user answer 404', async ({ assert }) => {
