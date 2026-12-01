@@ -471,6 +471,12 @@ prop's `channel` carries that channel name (otherwise `null`).
 - **More than one server.** Behind a load balancer, configure Transmit with
   its Redis transport, or a message published on one node never reaches the
   tabs connected to another.
+- **Restarts and deploys.** `@adonisjs/transmit-client` stops reconnecting
+  after 5 failed attempts (about 15 seconds), and an Inertia tab never
+  reloads: an outage longer than that leaves open tabs without realtime.
+  Create the client with `maxReconnectAttempts: Number.POSITIVE_INFINITY` so
+  it keeps retrying; after it reconnects, the inbox refreshes its counts and
+  loaded list, so whatever was sent meanwhile shows up.
 - **Modular apps.** `configure` publishes the migration to
   `database/migrations`; move it wherever your migrations live.
 
@@ -524,7 +530,13 @@ import { Transmit } from '@adonisjs/transmit-client'
 import { initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
 
 initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  realtime: transmitAdapter(
+    new Transmit({
+      baseUrl: window.location.origin,
+      // keep reconnecting through a restart or deploy (the default gives up after ~15 s)
+      maxReconnectAttempts: Number.POSITIVE_INFINITY,
+    })
+  ),
 })
 
 createInertiaApp({/* ... */})
