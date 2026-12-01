@@ -46,6 +46,11 @@ test.group('icon resolver', (group) => {
     )
   })
 
+  test('keeps the built-in icon when the resolver answers false', ({ assert }) => {
+    setIconResolver(() => false)
+    assert.equal(resolveIcon('success', 'toast'), icons.success)
+  })
+
   test('ignores names that an icons prop only inherits, such as constructor', ({ assert }) => {
     assert.isUndefined(customIcon('constructor', 'toast', {}))
     assert.isNull(resolveIcon('constructor', 'toast'))

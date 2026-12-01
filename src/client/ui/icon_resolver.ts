@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (js/iconResolver.ts), MIT, © Protone Media B.V.
-import { icons, own } from './icons.ts'
+import { icons, own } from './icons.js'
 
 /** Where an icon renders. */
 export type IconContext = 'toast' | 'inbox'
@@ -19,7 +19,9 @@ export function setIconResolver(resolver: IconResolverFn | null): void {
  * path, else null.
  */
 export function resolveIcon(icon: string, context: IconContext): unknown {
-  return globalResolver?.(icon, context) ?? own(icons, icon) ?? null
+  const custom = globalResolver?.(icon, context)
+  // A resolver may answer false for a name it does not support; that keeps the built-in icon too.
+  return custom || (own(icons, icon) ?? null)
 }
 
 /**

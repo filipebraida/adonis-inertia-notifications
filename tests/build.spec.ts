@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -127,5 +127,20 @@ test.group('build output', (group) => {
     assert.isEmpty(
       [...packages].filter((name) => name.startsWith('node:') || name.startsWith('@adonisjs/'))
     )
+  })
+
+  /**
+   * Declarations are emitted by tsc from the sources; a `.ts` specifier
+   * there fails to resolve in consumer projects.
+   */
+  test('emitted declarations of the client import with .js specifiers', async ({ assert }) => {
+    const root = fileURLToPath(new URL('build/src/client/', BASE_URL))
+    const entries = await readdir(root, { recursive: true })
+    const declarations = entries.filter((name) => name.endsWith('.d.ts'))
+    if (declarations.length === 0) return
+    for (const name of declarations) {
+      const source = await readFile(join(root, name), 'utf8')
+      assert.notMatch(source, /from\s+['"]\.[^'"]*\.ts['"]/, name)
+    }
   })
 })
