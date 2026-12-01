@@ -31,3 +31,9 @@
 - Transmit broadcaster set up by the provider when `@adonisjs/transmit` is
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).
+- `router.notifications({ as })` names the routes (`notifications.*` by
+  default), for apps that already have a `notifications.index` route. The
+  shared prop's `url` follows the name given.
+- `shareInbox()` and `flashToasts()` type their key (`inbox`, `notifications`),
+  so the page props know it; with a custom `sharedProp` or `flashKey`, pass the
+  key as a type argument (`shareInbox<'myInbox'>(ctx)`).
