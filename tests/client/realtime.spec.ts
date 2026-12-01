@@ -309,6 +309,65 @@ test.group('transmitAdapter', () => {
     void accept
   })
 
+  test('a deferred Transmit: uid is null and nothing is created until it resolves', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    let resolve!: (t: typeof transmit) => void
+    const adapter = transmitAdapter(new Promise<typeof transmit>((r) => (resolve = r)))
+    assert.isNull(adapter.uid())
+    const got: unknown[] = []
+    let ready = 0
+    adapter.subscribe(
+      'ch/1',
+      (m) => got.push(m),
+      () => ready++
+    )
+    await tick(5)
+    assert.deepEqual(transmit.calls, [])
+    resolve(transmit)
+    await tick(10)
+    assert.equal(adapter.uid(), 'transmit-uid')
+    assert.deepEqual(transmit.calls, ['create ch/1'])
+    assert.equal(ready, 1)
+    transmit.send('ch/1', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+    assert.lengthOf(got, 1)
+  })
+
+  test('a factory is called once, and status listeners attach after it resolves', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit()
+    let calls = 0
+    const adapter = transmitAdapter(async () => {
+      calls++
+      return transmit
+    })
+    assert.equal(calls, 0)
+    let fired = 0
+    adapter.onReconnect!(() => fired++)
+    adapter.subscribe('ch/1', () => {})
+    adapter.subscribe('ch/2', () => {})
+    await tick(10)
+    assert.equal(calls, 1)
+    transmit.fire('connected')
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    assert.equal(fired, 1)
+  })
+
+  test('disposing before the instance resolves creates nothing', async ({ assert }) => {
+    const transmit = fakeTransmit()
+    let resolve!: (t: typeof transmit) => void
+    const adapter = transmitAdapter(() => new Promise<typeof transmit>((r) => (resolve = r)))
+    const off = adapter.subscribe('ch/1', () => {})
+    await tick(3)
+    off()
+    resolve(transmit)
+    await tick(10)
+    assert.deepEqual(transmit.calls, [])
+  })
+
   test('creates the subscription, forwards messages, deletes it on unsubscribe', async ({
     assert,
   }) => {

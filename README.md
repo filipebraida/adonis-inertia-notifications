@@ -510,6 +510,16 @@ initNotifications({
 createInertiaApp({/* ... */})
 ```
 
+If your app loads the Transmit client lazily, pass a promise or a factory
+instead of an instance. The factory runs once, on the first subscription;
+until it resolves nothing subscribes and the client id is `null`:
+
+```tsx
+initNotifications({
+  realtime: transmitAdapter(() => getTransmitSingleton()),
+})
+```
+
 Without Transmit, the counts follow page visits; add polling if you want them
 to move on their own:
 

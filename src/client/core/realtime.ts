@@ -121,9 +121,45 @@ interface ChannelEntry {
  * connection comes back. One the server refused (or that failed on the
  * network) would stay dead, so the adapter retries it on every
  * `connected` until it goes through.
+ *
+ * The client may come lazily (a promise, or a factory returning one, for
+ * apps that load Transmit on demand). A factory is called once, on the
+ * first `subscribe` or `onReconnect`, never by `uid()`. Until it resolves
+ * `uid()` is `null`, and listeners attach when it does. A failed load is
+ * logged and leaves the adapter inert.
  */
-export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
+export type TransmitSource = TransmitLike | Promise<TransmitLike> | (() => Promise<TransmitLike>)
+
+export function transmitAdapter(source: TransmitSource): RealtimeAdapter {
   const entries = new Map<string, ChannelEntry>()
+  let transmit: TransmitLike | null = null
+  let loading: Promise<TransmitLike | null> | null = null
+
+  // Status listeners attach here, once, whichever way the instance came.
+  function adopt(instance: TransmitLike) {
+    transmit = instance
+    // Registered once for the adapter's lifetime, like the Transmit client.
+    instance.on('connected', () => {
+      for (const [channel, entry] of entries) {
+        if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
+          schedule(channel, entry, () => ensure(channel, entry))
+        }
+      }
+    })
+    return instance
+  }
+
+  function load(): Promise<TransmitLike | null> {
+    if (loading) return loading
+    const pending = typeof source === 'function' ? source() : source
+    loading = Promise.resolve(pending).then(adopt, (error) => {
+      console.error(`${LOG_PREFIX} could not load the Transmit client`, error)
+      return null
+    })
+    return loading
+  }
+
+  if (typeof source === 'object' && !('then' in source)) adopt(source)
 
   function schedule(channel: string, entry: ChannelEntry, op: () => Promise<void>) {
     const run = entry.tail.then(op)
@@ -152,10 +188,14 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
     if (entry.handlers.size === 0) return
     if (entry.live) return flush(entry)
 
+    const t = transmit ?? (await load())
+    // Disposed while the client was loading: nothing to subscribe.
+    if (!t || entry.handlers.size === 0) return
+
     let sub = entry.sub
     let detach: (() => void) | null = null
     if (sub === null) {
-      sub = transmit.subscription(channel)
+      sub = t.subscription(channel)
       detach = sub.onMessage<unknown>((payload) => {
         for (const fn of [...entry.handlers]) fn(payload as RealtimeMessage)
       })
@@ -202,17 +242,8 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
     }
   }
 
-  // Registered once for the adapter's lifetime, like the Transmit client.
-  transmit.on('connected', () => {
-    for (const [channel, entry] of entries) {
-      if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
-        schedule(channel, entry, () => ensure(channel, entry))
-      }
-    }
-  })
-
   return {
-    uid: () => transmit.uid,
+    uid: () => transmit?.uid ?? null,
 
     subscribe(channel, onMessage, onReady) {
       let entry = entries.get(channel)
@@ -259,13 +290,20 @@ export function transmitAdapter(transmit: TransmitLike): RealtimeAdapter {
         lost = false
         listener()
       }
-      transmit.on('reconnecting', onLost)
-      transmit.on('connected', onConnected)
+      let attached: TransmitLike | null = null
+      const attach = (t: TransmitLike | null) => {
+        if (!t || !active) return
+        attached = t
+        t.on('reconnecting', onLost)
+        t.on('connected', onConnected)
+      }
+      if (transmit) attach(transmit)
+      else void load().then(attach)
       return () => {
         if (!active) return
         active = false
-        transmit.off?.('reconnecting', onLost)
-        transmit.off?.('connected', onConnected)
+        attached?.off?.('reconnecting', onLost)
+        attached?.off?.('connected', onConnected)
       }
     },
   }
