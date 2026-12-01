@@ -222,23 +222,26 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 
 Shared by inbox items and toasts.
 
-| Method                                                              | Description                                          |
-| ------------------------------------------------------------------- | ---------------------------------------------------- |
-| `ToastAction.make(label)`                                           | A button with this label.                            |
-| `.url(href)`                                                        | Inertia visit (GET).                                 |
-| `.toRoute(name, params?, { qs }?)`                                  | Like `.url()` (GET), from a route name.              |
-| `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | Inertia visit with that method and body.             |
-| `.external()`                                                       | Full browser navigation instead of an Inertia visit. |
-| `.openUrlInNewTab()`                                                | Open the URL in a new tab.                           |
-| `.event(name, payload?)`                                            | Handled on the client: dispatches an event.          |
-| `.preserveScroll(flag = true)` / `.preserveState(flag = true)`      | Options for the Inertia visit.                       |
-| `.only(['props'])`                                                  | Partial reload: the visit fetches only these props.  |
-| `.keepOpen(flag = true)`                                            | The toast stays open after the action ran.           |
-| `.altText(text)`                                                    | Where else to do the same, for screen reader users.  |
-| `.result(text)`                                                     | What an inbox item shows once this action succeeds.  |
+| Method                                                              | Description                                                                                                      |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ToastAction.make(label, values?)`                                  | A button with this label (a key or literal text) and its `{placeholder}` values.                                 |
+| `.url(href)`                                                        | Inertia visit (GET).                                                                                             |
+| `.toRoute(name, params?, { qs }?)`                                  | Like `.url()` (GET), from a route name.                                                                          |
+| `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | Inertia visit with that method and body.                                                                         |
+| `.external()`                                                       | Full browser navigation instead of an Inertia visit.                                                             |
+| `.openUrlInNewTab()`                                                | Open the URL in a new tab.                                                                                       |
+| `.event(name, payload?)`                                            | Handled on the client: dispatches an event.                                                                      |
+| `.preserveScroll(flag = true)` / `.preserveState(flag = true)`      | Options for the Inertia visit. Unset (`null`), the client uses its default for the method; `false` overrides it. |
+| `.only(['props'])`                                                  | Partial reload: the visit fetches only these props.                                                              |
+| `.keepOpen(flag = true)`                                            | The toast stays open after the action ran.                                                                       |
+| `.altText(text, values?)`                                           | Where else to do the same, for screen reader users.                                                              |
+| `.result(text, values?)`                                            | What an inbox item shows once this action succeeds.                                                              |
 
 Every action reaches the client with all these fields, `false` or `null` when
-unset (actions stored by older versions get the defaults when read).
+unset (actions stored by older versions get the defaults when read). The label,
+`altText` and `result` are translated like titles: a toast's when it is
+delivered, an inbox item's when it is read (they are stored untranslated, with
+their values, so each reader gets their own locale).
 
 > **Urls are sanitized when sent to the client.** The `url` of an item and of
 > every action (inbox or toast) is kept only if it is a same-site path (`/x`,
@@ -267,30 +270,32 @@ ctx.toast
 ctx.toast.push(Toast.make('Sophie invited you', 'invite').with({ team: 'Acme' }))
 ```
 
-| Method                                                                         | Description                                                                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `ctx.toast.default / success / info / warning / error / loading(title, opts?)` | Queue a toast; `opts.description` is optional. Returns the `Toast`.                                                |
-| `ctx.toast.push(toast)`                                                        | Queue a `Toast` built elsewhere.                                                                                   |
-| `Toast.make(title, type = 'info')`                                             | Build a toast. `type` is a built-in one or your own (`'deployment'`: lowercase letters, digits, dashes).           |
-| `Toast.default / success / info / warning / error / loading(title)`            | Build a toast of that type. `loading` is persistent unless given a duration.                                       |
-| `.values({ name })`                                                            | Values for the title's `{placeholders}`.                                                                           |
-| `.description(text, values?)`                                                  | Secondary text and its values.                                                                                     |
-| `.duration(ms)` / `.persistent()`                                              | Auto-dismiss delay, or never. Unset, the client picks its default.                                                 |
-| `.id(id)`                                                                      | Stable id, so the client replaces the open toast with the same id.                                                 |
-| `.action(ToastAction)`                                                         | A button.                                                                                                          |
-| `.progress(n)`                                                                 | A progress bar, from 0 to 1 (clamped); `null` removes it.                                                          |
-| `.icon(name)` / `.image(url)`                                                  | An icon name the client resolves, or an image (an avatar) in place of the icon.                                    |
-| `.dismissible(flag = true)`                                                    | `false`: no dismiss button, Escape or swipe.                                                                       |
-| `.position('top-center')`                                                      | Overrides the Toaster's position (`top-` or `bottom-` + `left`, `center`, `right`).                                |
-| `.toaster(name)`                                                               | Shows the toast in the Toaster with that name.                                                                     |
-| `.with(data)`                                                                  | Data for the component that renders the type (`toast.data`). Each call adds to the earlier ones.                   |
-| `Toast.configureUsing(fn)`                                                     | Defaults for every toast created afterwards (`fn` receives the toast). Process-wide; `null` removes it. See below. |
+| Method                                                                         | Description                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ctx.toast.default / success / info / warning / error / loading(title, opts?)` | Queue a toast; `opts.description` is optional. Returns the `Toast`.                                                                                                                                 |
+| `ctx.toast.push(toast)`                                                        | Queue a `Toast` built elsewhere.                                                                                                                                                                    |
+| `Toast.make(title, type = 'info')`                                             | Build a toast. `type` is a built-in one or your own (`'deployment'`: lowercase letters, digits, dashes).                                                                                            |
+| `Toast.default / success / info / warning / error / loading(title)`            | Build a toast of that type. `loading` is persistent unless given a duration.                                                                                                                        |
+| `.values({ name })`                                                            | Values for the title's `{placeholders}`.                                                                                                                                                            |
+| `.description(text, values?)`                                                  | Secondary text and its values.                                                                                                                                                                      |
+| `.duration(ms)` / `.persistent()`                                              | Auto-dismiss delay, or never. Unset, the client picks its default. Negative, NaN or infinite values are ignored.                                                                                    |
+| `.id(id)`                                                                      | Stable id, so the client replaces the open toast with the same id.                                                                                                                                  |
+| `.action(ToastAction)`                                                         | A button.                                                                                                                                                                                           |
+| `.progress(n)`                                                                 | A progress bar, from 0 to 1 (clamped); `null` removes it.                                                                                                                                           |
+| `.icon(name)` / `.image(url)`                                                  | An icon name the client resolves, or an image (an avatar) in place of the icon. Only rooted paths and `http(s)` images are kept: `data:`, `javascript:`, `//host` and relative paths become `null`. |
+| `.dismissible(flag = true)`                                                    | `false`: no dismiss button, Escape or swipe.                                                                                                                                                        |
+| `.position('top-center')`                                                      | Overrides the Toaster's position (`top-` or `bottom-` + `left`, `center`, `right`).                                                                                                                 |
+| `.toaster(name)`                                                               | Shows the toast in the Toaster with that name.                                                                                                                                                      |
+| `.with(data)`                                                                  | Data for the component that renders the type (`toast.data`). Each call adds to the earlier ones.                                                                                                    |
+| `Toast.configureUsing(fn)`                                                     | Defaults for every toast created afterwards (`fn` receives the toast). Process-wide; `null` removes it. See below.                                                                                  |
 
-**Translation.** Title and description follow the inbox rule: a translation
-key is translated, anything else is literal text whose `{placeholders}` are
-filled from the values. It happens when the toast is delivered (flashed for
-the next request, rendered by `flashToasts`, or sent in the header), with
-`ctx.i18n`, so in the locale of that request. Without `@adonisjs/i18n` the
+**Translation.** Title, description and the action texts follow the inbox
+rule: a translation key is translated, anything else is literal text whose
+`{placeholders}` are filled from the values. It happens when the toast is
+delivered (flashed for the next request, rendered by `flashToasts`, or sent in
+the header), with `ctx.i18n`, so in the locale of that request. A toast
+flashed before a redirect is translated in the locale of the request that
+flashed it, not the one that shows it. Without `@adonisjs/i18n` the
 placeholders are still filled. A malformed message never fails the request.
 
 ```ts
@@ -302,7 +307,8 @@ ctx.toast.push(Toast.error('Import failed').description('toasts.rows_failed', { 
 whole process, so call it once while the app boots (a provider's `boot()` or a
 preload file), never in a request: each call replaces the previous callback.
 It runs when a toast is created, after the type's own defaults, so options set
-on the toast itself still win:
+on the toast itself still win. An error it throws is not caught: it surfaces
+where the toast is created:
 
 ```ts
 // start/toasts.ts (preloaded)

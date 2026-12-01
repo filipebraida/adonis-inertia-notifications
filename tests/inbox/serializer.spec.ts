@@ -80,14 +80,50 @@ test.group('serializeItem', () => {
     assert.deepEqual(serializeItem(row, null).actions, [
       {
         ...old,
-        preserveScroll: false,
-        preserveState: false,
+        preserveScroll: null,
+        preserveState: null,
         only: null,
         keepOpen: false,
         altText: null,
         result: null,
       },
     ])
+  })
+
+  test('stored actions keep raw texts and values; they are translated when read', ({ assert }) => {
+    const stored = {
+      ...baseData.actions[1],
+      label: 'actions.approve',
+      altText: 'Approve from {page}',
+      result: 'actions.approved',
+      values: { label: { n: 1 }, altText: { page: 'Invoices' }, result: { by: 'Ana' } },
+    }
+    const { translator, calls } = fakeTranslator(['actions.approve', 'actions.approved'])
+    const [action] = serializeItem(makeRow({ ...baseData, actions: [stored] }), translator).actions
+    assert.equal(action.label, 'T(actions.approve)')
+    assert.equal(action.altText, 'R(Approve from {page})')
+    assert.equal(action.result, 'T(actions.approved)')
+    assert.deepInclude(calls, ['formatMessage', 'actions.approve', { n: 1 }])
+    assert.deepInclude(calls, ['formatRawMessage', 'Approve from {page}', { page: 'Invoices' }])
+    assert.deepInclude(calls, ['formatMessage', 'actions.approved', { by: 'Ana' }])
+    // The values are storage only: the client never sees them.
+    assert.notProperty(action, 'values')
+
+    // Without a translator the placeholders are interpolated.
+    const [plain] = serializeItem(makeRow({ ...baseData, actions: [stored] }), null).actions
+    assert.equal(plain.altText, 'Approve from Invoices')
+  })
+
+  test('a translator that throws on an action text falls back to the literal', ({ assert }) => {
+    const translator: Translator = {
+      hasMessage: () => true,
+      formatMessage: () => {
+        throw new Error('malformed')
+      },
+      formatRawMessage: () => '',
+    }
+    const [action] = serializeItem(makeRow(), translator).actions
+    assert.equal(action.label, 'View invoice 42')
   })
 
   test('uses formatMessage when the title is a translation key', ({ assert }) => {
@@ -155,7 +191,7 @@ test.group('serializeItem', () => {
       assert.isNull(item.url, url)
       assert.isNull(item.actions[0].url, url)
       // The rest of the action survives: only the link is dropped.
-      assert.equal(item.actions[0].label, action.label)
+      assert.equal(item.actions[0].label, 'View invoice 42')
     }
     for (const url of SAFE) {
       const item = serializeItem(makeRow({ ...baseData, url, actions: [{ ...action, url }] }), null)

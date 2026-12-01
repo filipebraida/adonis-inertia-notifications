@@ -43,9 +43,12 @@ export interface ActionData {
   newTab: boolean
   event: string | null
   payload: Record<string, unknown> | null
-  /** Options for the Inertia visit. */
-  preserveScroll: boolean
-  preserveState: boolean
+  /**
+   * Options for the Inertia visit. `null` means not set, so the client
+   * applies its own default for the method; `false` is an explicit override.
+   */
+  preserveScroll: boolean | null
+  preserveState: boolean | null
   /** Partial reload: only these props are fetched again. */
   only: string[] | null
   /** The toast stays open after the action ran. */
@@ -60,6 +63,20 @@ export interface ActionData {
 }
 
 /**
+ * An action as stored in the `data` column: texts untranslated, with the
+ * placeholder values of each. The values are resolved at read time and
+ * never sent to the client, which gets a plain `ActionData`. Rows written
+ * before the values existed lack them.
+ */
+export interface StoredActionData extends ActionData {
+  values?: {
+    label: Record<string, unknown>
+    altText: Record<string, unknown>
+    result: Record<string, unknown>
+  }
+}
+
+/**
  * What is stored in the `data` column. Titles and bodies are kept
  * untranslated, with their placeholder values, and resolved at read time.
  */
@@ -71,7 +88,7 @@ export interface InboxData {
   icon: string | null
   image: string | null
   url: string | null
-  actions: ActionData[]
+  actions: StoredActionData[]
   actor: { name: string; avatar: string | null } | null
   toast: ToastType | null
   meta: Record<string, unknown>
@@ -156,9 +173,15 @@ export interface ToastData {
    */
   duration?: number | null
   actions: ActionData[]
-  /** An icon name the client resolves; `null` uses the type's icon. */
+  /**
+   * An icon name the client resolves; `null` uses the type's icon. A name,
+   * never a url: it must not be used as an image `src`.
+   */
   icon: string | null
-  /** Image url shown in place of the icon, such as an avatar. */
+  /**
+   * Image url shown in place of the icon, such as an avatar. Only rooted
+   * paths and http(s) urls reach the client; anything else is `null`.
+   */
   image: string | null
   /** How much of the work is done, from 0 to 1; `null` shows no bar. */
   progress: number | null

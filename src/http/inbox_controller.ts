@@ -2,7 +2,8 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
-import { serializeItem, type Translator } from '../inbox/serializer.js'
+import { translatorOf } from '../i18n.js'
+import { serializeItem } from '../inbox/serializer.js'
 import type {
   ChangeResponse,
   CountsResponse,
@@ -51,7 +52,7 @@ export class InboxController {
       cursor: query.cursor,
       perPage: query.per_page,
     })
-    const translator = this.#translator(ctx)
+    const translator = translatorOf(ctx)
     return {
       items: rows.map((row) => serializeItem(row, translator)),
       nextCursor,
@@ -66,7 +67,7 @@ export class InboxController {
   show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
     const row = await this.#find(ctx, target)
     return {
-      item: serializeItem(row, this.#translator(ctx)),
+      item: serializeItem(row, translatorOf(ctx)),
       counts: await this.manager.counts(target),
     }
   })
@@ -202,13 +203,6 @@ export class InboxController {
 
   #exceptUid(ctx: HttpContext): string | undefined {
     return ctx.request.header(TRANSMIT_UID_HEADER) || undefined
-  }
-
-  /**
-   * i18n is optional, so it is read loosely from the context.
-   */
-  #translator(ctx: HttpContext): Translator {
-    return (ctx as { i18n?: Translator }).i18n ?? null
   }
 
   async #changed(target: NotifiableRef, change: InboxChange): Promise<ChangeResponse> {

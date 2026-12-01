@@ -22,7 +22,8 @@ import type {
 import type { InboxMessage } from './inbox_message.js'
 import { type InboxQuery, inboxQuery, ownerScope, sqlDateTime } from './inbox_query.js'
 import { InboxNotification } from './models/inbox_notification.js'
-import { serializeItem, type Translator } from './serializer.js'
+import { translatorOf } from '../i18n.js'
+import { serializeItem } from './serializer.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
@@ -499,7 +500,7 @@ export class InboxManager {
 
     const filter = opts.filter ?? 'all'
     const { rows, nextCursor } = await this.list(target, { filter, cursor, perPage })
-    const translator = (ctx as { i18n?: Translator }).i18n ?? null
+    const translator = translatorOf(ctx)
 
     // `scroll()` derives the cursor on its own only from a transformer
     // paginator with offset metadata, which a cursor page is not. So the value is a plain `{ data }`

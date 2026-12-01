@@ -8,7 +8,7 @@
   "url": "/invoices/42",
   "actions": [
     {
-      "label": "View",
+      "label": "View invoice {number}",
       "url": "/invoices/42",
       "method": "get",
       "data": null,
@@ -16,12 +16,13 @@
       "newTab": false,
       "event": null,
       "payload": null,
-      "preserveScroll": false,
-      "preserveState": false,
+      "preserveScroll": null,
+      "preserveState": null,
       "only": null,
       "keepOpen": false,
       "altText": null,
-      "result": null
+      "result": null,
+      "values": { "label": { "number": 42 }, "altText": {}, "result": {} }
     },
     {
       "label": "Archive",
@@ -32,12 +33,13 @@
       "newTab": true,
       "event": null,
       "payload": null,
-      "preserveScroll": false,
-      "preserveState": false,
+      "preserveScroll": null,
+      "preserveState": null,
       "only": null,
       "keepOpen": false,
       "altText": null,
-      "result": null
+      "result": null,
+      "values": { "label": {}, "altText": {}, "result": {} }
     }
   ],
   "actor": { "name": "Ana", "avatar": null },

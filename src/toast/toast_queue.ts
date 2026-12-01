@@ -1,4 +1,4 @@
-import type { Translator } from '../inbox/serializer.js'
+import type { Translator } from '../i18n.js'
 import type { ToastType } from '../types.js'
 import { Toast, type ToastData } from './toast.js'
 

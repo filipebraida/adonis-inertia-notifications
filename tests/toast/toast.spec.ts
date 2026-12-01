@@ -168,6 +168,49 @@ test.group('Toast', (group) => {
     assert.equal(Toast.info('Hi {who}').toJSON().title, 'Hi {who}')
   })
 
+  test('serialize() translates the action texts too', ({ assert }) => {
+    const t = translator({ 'actions.undo': 'Desfazer {n}', 'actions.undone': 'Desfeito' })
+    const json = Toast.success('x')
+      .action(ToastAction.make('actions.undo', { n: 1 }).post('/u').result('actions.undone'))
+      .serialize(t)
+    assert.equal(json.actions[0].label, 'Desfazer 1')
+    assert.equal(json.actions[0].result, 'Desfeito')
+    assert.notProperty(json.actions[0], 'values')
+  })
+
+  test('image keeps rooted paths and http(s) urls only', ({ assert }) => {
+    for (const src of ['/avatar.png', 'https://cdn.x/a.png', 'http://cdn.x/a.png']) {
+      assert.equal(Toast.info('x').image(src).toJSON().image, src)
+    }
+    for (const src of [
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      '//evil.com/a.png',
+      '/\\evil.com/a.png',
+      'mailto:a@b.c',
+      'avatar.png',
+      '/a b.png',
+    ]) {
+      assert.isNull(Toast.info('x').image(src).toJSON().image, src)
+    }
+    assert.isNull(Toast.info('x').image('/a.png').image(null).toJSON().image)
+  })
+
+  test('duration ignores negative, NaN and infinite values', ({ assert }) => {
+    for (const ms of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.notProperty(Toast.info('x').duration(ms).toJSON(), 'duration', String(ms))
+      assert.equal(Toast.info('x').duration(2000).duration(ms).toJSON().duration, 2000)
+    }
+    assert.equal(Toast.info('x').duration(0).toJSON().duration, 0)
+  })
+
+  test('a throwing configureUsing callback propagates', ({ assert }) => {
+    Toast.configureUsing(() => {
+      throw new Error('bad defaults')
+    })
+    assert.throws(() => Toast.info('x'), 'bad defaults')
+  })
+
   test('serialize() translates keys with the translator, else formats raw', ({ assert }) => {
     const t = translator({ 'toasts.saved': 'Salvo: {name}', 'toasts.lines': '{count} linhas' })
     const json = Toast.success('toasts.saved')

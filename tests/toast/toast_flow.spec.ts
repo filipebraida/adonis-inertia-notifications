@@ -7,6 +7,7 @@ import { HttpContextFactory } from '@adonisjs/core/factories/http'
 
 import { flashToasts } from '../../src/toast/flash.js'
 import ToastMiddleware from '../../src/toast/toast_middleware.js'
+import { ToastAction } from '../../src/toast/toast_action.js'
 import { ToastQueue } from '../../src/toast/toast_queue.js'
 import type { InboxConfig } from '../../src/types.js'
 import type { ToastData } from '../../src/wire.js'
@@ -22,6 +23,7 @@ const servers: HttpServer[] = []
 const MESSAGES: Record<string, string> = {
   'toasts.saved': 'Salvo: {name}',
   'toasts.saved_body': '{count} linhas gravadas',
+  'toasts.open': 'Abrir {name}',
 }
 const fill = (text: string, values?: object) =>
   text.replace(/\{(\w+)\}/g, (_, name: string) => String((values as any)?.[name]))
@@ -41,6 +43,7 @@ function translatedToast(ctx: HttpContext) {
     .success('toasts.saved')
     .values({ name: 'Fatura' })
     .description('toasts.saved_body', { count: 2 })
+    .action(ToastAction.make('toasts.open', { name: 'Fatura' }).url('/invoices/1'))
 }
 
 const decode = (header: string) => JSON.parse(Buffer.from(header, 'base64').toString('utf8'))
@@ -325,6 +328,7 @@ test.group('Toast flow', (group) => {
     const [toast] = body.notifications.toasts
     assert.equal(toast.title, 'Salvo: Fatura')
     assert.equal(toast.description, '2 linhas gravadas')
+    assert.equal(toast.actions[0].label, 'Abrir Fatura')
   })
 
   test('i18n keys are translated on a page rendered in the same request', async ({ assert }) => {
@@ -339,6 +343,7 @@ test.group('Toast flow', (group) => {
     const [toast] = decode(res.headers['x-notifications-toasts'])
     assert.equal(toast.title, 'Salvo: Fatura')
     assert.equal(toast.description, '2 linhas gravadas')
+    assert.equal(toast.actions[0].label, 'Abrir Fatura')
   })
 
   test('a toast queued before a validation error rides its redirect', async ({ assert }) => {

@@ -1,4 +1,5 @@
 import type { ActionData, ToastData, ToastPosition } from '../../wire.js'
+import { isImageUrl } from '../../url_rule.js'
 import { TOASTS_HEADER } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 import { createStore, type ExternalStore } from './store.js'
@@ -195,7 +196,8 @@ function normalizeToast(value: unknown): ToastData | null {
     description: stringOrNull(t.description),
     duration,
     icon: stringOrNull(t.icon),
-    image: stringOrNull(t.image),
+    // Same rule as the server: rooted paths and http(s) only.
+    image: typeof t.image === 'string' && isImageUrl(t.image) ? t.image : null,
     progress,
     dismissible: typeof t.dismissible === 'boolean' ? t.dismissible : true,
     position: POSITIONS.includes(t.position as string) ? (t.position as ToastPosition) : null,

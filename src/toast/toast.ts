@@ -2,7 +2,8 @@
 
 import { v7 } from 'uuid'
 
-import { translate, type Translator } from '../inbox/serializer.js'
+import { translate, type Translator } from '../i18n.js'
+import { isImageUrl } from '../url_rule.js'
 import type { ToastData, ToastPosition, ToastType } from '../types.js'
 import type { ToastAction } from './toast_action.js'
 
@@ -74,7 +75,9 @@ export class Toast {
    *
    * It is process-wide: call it once while the app boots (a provider's
    * `boot()` or a preload file), never per request. Each call replaces the
-   * previous callback, and `null` removes it.
+   * previous callback, and `null` removes it. An error thrown by the
+   * callback is not caught: it propagates from the `Toast` factory that
+   * created the toast.
    */
   static configureUsing(callback: ((toast: Toast) => void) | null): void {
     configure = callback
@@ -122,8 +125,13 @@ export class Toast {
     return this
   }
 
-  /** Milliseconds on screen; `null` keeps it until the user dismisses it. */
+  /**
+   * Milliseconds on screen; `null` keeps it until the user dismisses it.
+   * A negative, NaN or infinite value is ignored (the toast keeps whatever
+   * duration it had), since the client could not time it.
+   */
   duration(ms: number | null): this {
+    if (ms !== null && (!Number.isFinite(ms) || ms < 0)) return this
     this.#duration = ms
     return this
   }
@@ -146,7 +154,10 @@ export class Toast {
     return this
   }
 
-  /** An icon name the client resolves, in place of the type's icon. */
+  /**
+   * An icon name the client resolves, in place of the type's icon. It is a
+   * name, never a url: the client must not use it as an image `src`.
+   */
   icon(name: string | null): this {
     this.#icon = name
     return this
@@ -154,7 +165,10 @@ export class Toast {
 
   /** An image url shown in place of the icon, such as an avatar. */
   image(src: string | null): this {
-    this.#image = src
+    // Only rooted paths and http(s) urls (src/url_rule.ts): `data:`,
+    // `javascript:`, `//host` and relative paths become null. The client
+    // applies the same rule to whatever reaches it.
+    this.#image = isImageUrl(src) ? src : null
     return this
   }
 
@@ -203,8 +217,9 @@ export class Toast {
   }
 
   /**
-   * The wire shape, with title and description resolved by the translator
-   * (`ctx.i18n`); without one, placeholders are only interpolated.
+   * The wire shape, with title, description and the action texts resolved
+   * by the translator (`ctx.i18n`); without one, placeholders are only
+   * interpolated.
    */
   serialize(translator: Translator = null): ToastData {
     const json: ToastData = {
@@ -215,7 +230,7 @@ export class Toast {
         this.#description === null
           ? null
           : translate(this.#description, this.#descriptionValues, translator),
-      actions: this.#actions.map((action) => action.toJSON()),
+      actions: this.#actions.map((action) => action.serialize(translator)),
       icon: this.#icon,
       image: this.#image,
       progress: this.#progress,

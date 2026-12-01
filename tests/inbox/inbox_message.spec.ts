@@ -17,7 +17,7 @@ test.group('InboxMessage', () => {
       .icon('receipt')
       .image('/img/invoice.png')
       .url('/invoices/42')
-      .action(ToastAction.make('View').url('/invoices/42'))
+      .action(ToastAction.make('View invoice {number}', { number: 42 }).url('/invoices/42'))
       .actions([
         ToastAction.make('Archive')
           .post('/invoices/42/archive', { a: 1 })

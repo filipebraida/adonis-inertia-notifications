@@ -63,7 +63,9 @@ export class InboxMessage {
   }
 
   action(a: ToastAction): this {
-    this.#data.actions.push(a.toJSON())
+    // Texts stay untranslated, with their values: they are translated when
+    // the item is read, in the reader's locale.
+    this.#data.actions.push(a.toStored())
     return this
   }
 

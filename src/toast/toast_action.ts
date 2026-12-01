@@ -1,8 +1,9 @@
 // Adapted from inertiaui/notifications (src/ToastAction.php), MIT, © Protone Media B.V.
 
 import { sanitizeUrl } from '../http/safe_url.js'
+import { translate, type Translator } from '../i18n.js'
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
-import type { ActionData } from '../types.js'
+import type { ActionData, StoredActionData } from '../types.js'
 
 type Method = ActionData['method']
 
@@ -19,28 +20,34 @@ export const ACTION_DEFAULTS: Omit<ActionData, 'label'> = Object.freeze({
   newTab: false,
   event: null,
   payload: null,
-  preserveScroll: false,
-  preserveState: false,
+  preserveScroll: null,
+  preserveState: null,
   only: null,
   keepOpen: false,
   altText: null,
   result: null,
 })
 
+type Values = Record<string, unknown>
+
 /**
- * A button or link attached to an inbox item or a toast. It serializes to the
- * same `ActionData` shape the frontend receives, so both reuse `toJSON()`
- * without any conversion.
+ * A button or link attached to an inbox item or a toast. Its texts (label,
+ * altText, result) are translation keys or literals with `{placeholders}`,
+ * like titles: a toast translates them when it is delivered (`serialize`),
+ * an inbox item stores them raw with their values (`toStored`) and the
+ * serializer translates them when the item is read.
  */
 export class ToastAction {
   #data: ActionData
+  #values: { label: Values; altText: Values; result: Values }
 
-  private constructor(label: string) {
+  private constructor(label: string, values: Values) {
     this.#data = { label, ...ACTION_DEFAULTS }
+    this.#values = { label: { ...values }, altText: {}, result: {} }
   }
 
-  static make(label: string): ToastAction {
-    return new ToastAction(label)
+  static make(label: string, values: Values = {}): ToastAction {
+    return new ToastAction(label, values)
   }
 
   #request(method: Method, href: string, data?: Record<string, unknown>): this {
@@ -93,13 +100,16 @@ export class ToastAction {
     return this
   }
 
-  /** Keeps the page's scroll position after the Inertia visit. */
+  /**
+   * Keeps the page's scroll position after the Inertia visit. Unset, the
+   * client picks the default for the method; `false` overrides it.
+   */
   preserveScroll(flag = true): this {
     this.#data.preserveScroll = flag
     return this
   }
 
-  /** Keeps the page's local state (form input) after the Inertia visit. */
+  /** Keeps the page's local state (form input) after the Inertia visit; see `preserveScroll`. */
   preserveState(flag = true): this {
     this.#data.preserveState = flag
     return this
@@ -121,8 +131,9 @@ export class ToastAction {
    * Tells screen reader users how to do the same without the toast, such
    * as "Undo from the Trash page": a toast may close before they reach it.
    */
-  altText(text: string | null): this {
+  altText(text: string | null, values: Values = {}): this {
     this.#data.altText = text
+    this.#values.altText = text === null ? {} : { ...values }
     return this
   }
 
@@ -130,20 +141,50 @@ export class ToastAction {
    * What a notification shows in place of its actions once this action
    * succeeds, such as "Approved".
    */
-  result(text: string | null): this {
+  result(text: string | null, values: Values = {}): this {
     this.#data.result = text
+    this.#values.result = text === null ? {} : { ...values }
     return this
   }
 
   /**
-   * An unsafe url (`javascript:`, `//host`, ...) is dropped here, so neither
-   * a toast nor a stored inbox action can ever carry one to the client.
+   * The wire shape, with the texts resolved by the translator (`ctx.i18n`);
+   * without one, placeholders are only filled in. An unsafe url
+   * (`javascript:`, `//host`, ...) is dropped here, so neither a toast nor
+   * a stored inbox action can ever carry one to the client.
    */
-  toJSON(): ActionData {
+  serialize(translator: Translator = null): ActionData {
+    const { label, altText, result } = this.#data
+    return {
+      ...this.#data,
+      label: translate(label, this.#values.label, translator),
+      altText: altText === null ? null : translate(altText, this.#values.altText, translator),
+      result: result === null ? null : translate(result, this.#values.result, translator),
+      url: sanitizeUrl(this.#data.url),
+      only: this.#data.only ? [...this.#data.only] : null,
+    }
+  }
+
+  /**
+   * What an inbox item stores: the texts untranslated, with their values,
+   * so each reader gets them in their own locale. The url is vetted here
+   * and again when the item is read.
+   */
+  toStored(): StoredActionData {
     return {
       ...this.#data,
       url: sanitizeUrl(this.#data.url),
       only: this.#data.only ? [...this.#data.only] : null,
+      values: {
+        label: { ...this.#values.label },
+        altText: { ...this.#values.altText },
+        result: { ...this.#values.result },
+      },
     }
+  }
+
+  /** Without a translator; no argument, since `JSON.stringify` passes the key. */
+  toJSON(): ActionData {
+    return this.serialize(null)
   }
 }

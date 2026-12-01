@@ -168,6 +168,26 @@ test.group('toast store', () => {
     assert.deepEqual(c.data, {})
   })
 
+  test('flash payloads keep only rooted and http(s) images', ({ assert }) => {
+    const api = createToastApi(fakeClock())
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    const images = [
+      '/a.png',
+      'https://cdn.x/a.png',
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      '//evil.com/a.png',
+    ]
+    bindings.emitFlash({
+      notifications: { toasts: images.map((image, i) => ({ id: `t${i}`, title: 'x', image })) },
+    })
+    assert.deepEqual(
+      api.store.getSnapshot().toasts.map((t) => t.image),
+      ['/a.png', 'https://cdn.x/a.png', null, null, null]
+    )
+  })
+
   test('show fills defaults', ({ assert }) => {
     const api = createToastApi(fakeClock())
     const id = api.show({ title: 'Oi' })

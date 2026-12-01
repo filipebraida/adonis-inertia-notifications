@@ -13,8 +13,8 @@ test.group('ToastAction', () => {
       newTab: false,
       event: null,
       payload: null,
-      preserveScroll: false,
-      preserveState: false,
+      preserveScroll: null,
+      preserveState: null,
       only: null,
       keepOpen: false,
       altText: null,
@@ -49,6 +49,8 @@ test.group('ToastAction', () => {
       .altText(null)
       .result(null)
       .toJSON()
+    // An explicit false is kept apart from "not set" (null), so the client
+    // can tell an override from its per-method default.
     assert.isFalse(off.preserveScroll)
     assert.isFalse(off.preserveState)
     assert.isFalse(off.keepOpen)
@@ -95,5 +97,54 @@ test.group('ToastAction', () => {
     assert.deepEqual(json.payload, { id: 1 })
     assert.isNull(json.url)
     assert.isNull(ToastAction.make('a').event('x').toJSON().payload)
+  })
+
+  test('texts take placeholder values and are translated by serialize()', ({ assert }) => {
+    const action = ToastAction.make('actions.view', { n: 2 })
+      .url('/x')
+      .altText('Open {page}', { page: 'Invoices' })
+      .result('actions.done', { by: 'Ana' })
+    // Without a translator the placeholders are interpolated.
+    assert.containsSubset(action.toJSON(), {
+      label: 'actions.view',
+      altText: 'Open Invoices',
+      result: 'actions.done',
+    })
+    const messages: Record<string, string> = {
+      'actions.view': 'Ver {n}',
+      'actions.done': 'Feito por {by}',
+    }
+    const fill = (text: string, values?: object) =>
+      text.replace(/\{(\w+)\}/g, (_, n: string) => String((values as any)?.[n]))
+    const json = action.serialize({
+      hasMessage: (key) => Object.hasOwn(messages, key),
+      formatMessage: (key, values) => fill(messages[key], values),
+      formatRawMessage: fill,
+    })
+    assert.equal(json.label, 'Ver 2')
+    assert.equal(json.altText, 'Open Invoices')
+    assert.equal(json.result, 'Feito por Ana')
+    assert.notProperty(json, 'values')
+  })
+
+  test('toStored() keeps the raw texts and their values for the inbox', ({ assert }) => {
+    const stored = ToastAction.make('actions.view', { n: 2 })
+      .url('/x')
+      .altText('Open {page}', { page: 'Invoices' })
+      .toStored()
+    assert.equal(stored.label, 'actions.view')
+    assert.equal(stored.altText, 'Open {page}')
+    assert.isNull(stored.result)
+    assert.deepEqual(stored.values, {
+      label: { n: 2 },
+      altText: { page: 'Invoices' },
+      result: {},
+    })
+  })
+
+  test('altText(null) and result(null) clear their values too', ({ assert }) => {
+    const stored = ToastAction.make('a').altText('x {a}', { a: 1 }).altText(null).toStored()
+    assert.isNull(stored.altText)
+    assert.deepEqual(stored.values?.altText, {})
   })
 })

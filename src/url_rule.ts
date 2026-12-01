@@ -54,3 +54,12 @@ export function isSafeUrl(url: string | null | undefined): url is string {
 export function isRedirectUrl(url: string | null | undefined): url is string {
   return check(url, REDIRECT_PROTOCOLS)
 }
+
+/**
+ * For image sources (a toast's `image`): only rooted paths and http(s), the
+ * same as redirects. `data:` is refused too, since an app may put user input
+ * there and an image source has no business carrying a payload.
+ */
+export function isImageUrl(url: string | null | undefined): url is string {
+  return check(url, REDIRECT_PROTOCOLS)
+}

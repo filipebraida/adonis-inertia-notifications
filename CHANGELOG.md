@@ -72,11 +72,23 @@
 - Toast titles and descriptions are translated like inbox items (a
   translation key, or literal text with `{placeholders}`), with `ctx.i18n`
   when the toast is delivered: `.values({ ... })` for the title,
-  `.description(text, values)`.
+  `.description(text, values)`. `.duration()` ignores negative, NaN and
+  infinite values.
+- Toast `image` keeps only rooted paths and `http(s)` urls, on the server and
+  again in the client; anything else (`data:`, `javascript:`, `//host`)
+  becomes `null`.
 - **Breaking (wire):** every action (toast or inbox) carries
   `preserveScroll`, `preserveState`, `only`, `keepOpen`, `altText` and
-  `result`, set with the `ToastAction` methods of the same names; stored
-  actions written before get the defaults (`false` / `null`) when read.
+  `result`, set with the `ToastAction` methods of the same names. The two
+  preserve flags are `null` when unset, so the client can apply its default
+  for the method, and `false` only when set so. Stored actions written before
+  get the defaults (`null` / `false`) when read.
+- Action texts (label, `altText`, `result`) take placeholder values
+  (`ToastAction.make(label, values)`, `.altText(text, values)`,
+  `.result(text, values)`) and are translated like titles: a toast's when it
+  is delivered, an inbox item's when it is read. Inbox actions are stored
+  untranslated with a `values` field that never reaches the client; actions
+  stored before it are read as literals.
 - Transmit broadcaster set up by the provider when `@adonisjs/transmit` is
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).
