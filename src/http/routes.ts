@@ -13,7 +13,7 @@ export interface InboxRoutesOptions {
   /**
    * Name prefix of the routes, `notifications` by default. Change it when the
    * app already names a route `notifications.index` (its own page, say):
-   * route names are not checked for uniqueness, so the clash would be silent.
+   * the router refuses duplicate names in a domain when it commits.
    */
   as?: string
 }
@@ -37,22 +37,14 @@ export function inboxUrl(manager: InboxManager): string {
   if (cached !== undefined) return cached
 
   const registered = routers.get(manager)
-  if (!registered) return manager.config.routePrefix
-  const { router, index } = registered
-  try {
-    // Typed against the app's generated routes list, which a package cannot
-    // see, hence the loose signature.
-    const urlFor = router.urlBuilder.urlFor as unknown as (name: string) => string
-    // The name is read now, not at registration: `as` and any enclosing
-    // group may still prefix it until the router is committed.
-    const url = urlFor(index.getName()!)
-    // Routes only change until the router is committed, and makeUrl only
-    // succeeds after that, so a resolved url is final.
-    urls.set(manager, url)
-    return url
-  } catch {
-    return manager.config.routePrefix
-  }
+  // Routes only change until the router is committed: before that an
+  // enclosing group may still add a prefix, so the config is the answer.
+  if (!registered || !registered.router.commited) return manager.config.routePrefix
+  // Read from the route itself, not looked up by name: names are unique per
+  // domain only, so an app route on another domain may share it.
+  const url = registered.index.toJSON().pattern
+  urls.set(manager, url)
+  return url
 }
 
 /**

@@ -261,6 +261,24 @@ test.group('shareInbox', (group) => {
     assert.equal(value.url, '/_notifications')
   })
 
+  test('url follows the registered route even when an app route has its name', async ({
+    assert,
+  }) => {
+    const { app } = await setup()
+    const router = await app.container.make('router')
+    // Names are unique per domain only, so the default name can coexist with
+    // an app route on another domain; a lookup by name finds the app's page.
+    router.get('/notifications', () => 'page').as('notifications.index')
+    router
+      .group(() => {
+        router.notifications()
+      })
+      .domain('inbox.example.com')
+    router.commit()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(value.url, '/_notifications')
+  })
+
   test('channel comes from the broadcaster when it names one', async ({ assert }) => {
     const { manager } = await setup()
     const noop = () => {}

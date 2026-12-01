@@ -32,8 +32,9 @@
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).
 - `router.notifications({ as })` names the routes (`notifications.*` by
-  default), for apps that already have a `notifications.index` route. The
-  shared prop's `url` follows the name given.
+  default), for apps that already have a `notifications.index` route (the
+  router refuses the duplicate name at boot). The shared prop's `url` is read
+  from the registered list route itself, not looked up by name.
 - `shareInbox()` and `flashToasts()` type their key (`inbox`, `notifications`),
   so the page props know it; with a custom `sharedProp` or `flashKey`, pass the
   key as a type argument (`shareInbox<'myInbox'>(ctx)`).

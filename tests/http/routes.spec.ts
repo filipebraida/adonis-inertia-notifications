@@ -380,6 +380,15 @@ test.group('HTTP routes', (group) => {
     assert.equal(router.makeUrl('notifications.read_all'), '/inbox/read')
   })
 
+  test('a default name clash with an app route fails at commit', async ({ assert }) => {
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.get('/notifications', () => 'page').as('notifications.index')
+    router.notifications()
+    assert.throws(() => router.commit(), /already exists/)
+  })
+
   test('the route names can be changed so they do not clash with the app', async ({ assert }) => {
     const { app } = await setupApp()
     apps.push(app)
