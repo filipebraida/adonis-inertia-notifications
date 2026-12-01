@@ -29,6 +29,12 @@ const action = (url: string): ActionData => ({
   newTab: false,
   event: null,
   payload: null,
+  preserveScroll: false,
+  preserveState: false,
+  only: null,
+  keepOpen: false,
+  altText: null,
+  result: null,
 })
 
 function Bell() {

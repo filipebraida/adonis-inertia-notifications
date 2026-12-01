@@ -2,7 +2,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 
 import { TOASTS_HEADER } from '../wire.js'
-import { previousToasts, toastFlashKey } from './flash.js'
+import { previousToasts, toastFlashKey, toastTranslator } from './flash.js'
 
 // Kept here too, where it was first exported.
 export { TOASTS_HEADER }
@@ -52,7 +52,9 @@ export default class ToastMiddleware {
 
   /** Carries the undelivered toasts to the next request through the session flash. */
   #flash(ctx: HttpContext) {
-    const toasts = [...previousToasts(ctx), ...ctx.toast.drain()]
+    // Translated now, in this request's locale: the next request only
+    // passes the flashed data along.
+    const toasts = [...previousToasts(ctx), ...ctx.toast.drain(toastTranslator(ctx))]
     if (toasts.length === 0) return
     const session = (ctx as Partial<HttpContext>).session
     if (!session) {
@@ -75,7 +77,7 @@ export default class ToastMiddleware {
     if (queue.isEmpty()) return
 
     if (!request.header('X-Inertia') && this.#isJson(ctx)) {
-      const json = JSON.stringify(queue.drain())
+      const json = JSON.stringify(queue.drain(toastTranslator(ctx)))
       response.header(TOASTS_HEADER, Buffer.from(json, 'utf8').toString('base64'))
       return
     }

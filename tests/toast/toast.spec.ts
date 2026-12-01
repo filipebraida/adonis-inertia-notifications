@@ -21,18 +21,71 @@ const SAFE = ['/x', 'https://x.y']
 
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/toast.json', import.meta.url), 'utf8'))
 
-test.group('Toast', () => {
-  test('serializes to the fixture shape', ({ assert }) => {
-    const { id, ...rest } = Toast.success('Salvo').description('ok').toJSON()
+const fullToast = () =>
+  Toast.success('Salvo')
+    .description('ok')
+    .duration(8000)
+    .action(
+      ToastAction.make('Desfazer')
+        .post('/undo', { id: 1 })
+        .preserveScroll()
+        .preserveState()
+        .only(['items'])
+        .keepOpen()
+        .altText('Desfaça pela lixeira')
+        .result('Desfeito')
+    )
+    .icon('check')
+    .image('/avatar.png')
+    .progress(0.5)
+    .dismissible(false)
+    .position('top-center')
+    .toaster('sidebar')
+    .with({ team: 'Acme' })
+
+/** A fake `ctx.i18n`: only the listed keys exist, as in the ICU formatter. */
+const translator = (messages: Record<string, string>) => ({
+  hasMessage: (key: string) => Object.hasOwn(messages, key),
+  formatMessage: (key: string, values?: object) =>
+    messages[key].replace(/\{(\w+)\}/g, (_, n) => String((values as any)?.[n])),
+  formatRawMessage: (msg: string, values?: object) =>
+    msg.replace(/\{(\w+)\}/g, (_, n) => String((values as any)?.[n])),
+})
+
+test.group('Toast', (group) => {
+  group.each.teardown(() => Toast.configureUsing(null))
+
+  test('serializes every option to the fixture shape', ({ assert }) => {
+    const { id, ...rest } = fullToast().toJSON()
     const expected = { ...fixture }
     delete expected.id
     assert.match(id, UUID_V7)
     assert.deepEqual(rest, expected)
+    // JSON.stringify goes through toJSON too.
+    assert.deepEqual(JSON.parse(JSON.stringify(fullToast().id(fixture.id))), fixture)
+  })
+
+  test('defaults: duration left to the client, dismissible, no extras', ({ assert }) => {
+    const json = Toast.success('x').toJSON()
+    assert.notProperty(json, 'duration')
+    assert.notProperty(JSON.parse(JSON.stringify(Toast.success('x'))), 'duration')
+    assert.containsSubset(json, {
+      description: null,
+      actions: [],
+      icon: null,
+      image: null,
+      progress: null,
+      dismissible: true,
+      position: null,
+      toaster: null,
+      data: {},
+    })
   })
 
   test('persistent() clears the duration', ({ assert }) => {
     assert.isNull(Toast.info('x').persistent().toJSON().duration)
     assert.equal(Toast.info('x').duration(1000).toJSON().duration, 1000)
+    assert.equal(Toast.info('x').persistent().duration(1000).toJSON().duration, 1000)
   })
 
   test('make defaults to info, typed factories, id and actions', ({ assert }) => {
@@ -40,10 +93,100 @@ test.group('Toast', () => {
     assert.equal(Toast.make('x', 'error').toJSON().type, 'error')
     assert.equal(Toast.warning('x').toJSON().type, 'warning')
     assert.equal(Toast.error('x').toJSON().type, 'error')
+    assert.equal(Toast.default('x').toJSON().type, 'default')
     assert.equal(Toast.info('x').id('fixed').toJSON().id, 'fixed')
     assert.notEqual(Toast.info('x').toJSON().id, Toast.info('x').toJSON().id)
     const json = Toast.info('x').action(ToastAction.make('Ver').url('/a')).toJSON()
     assert.deepEqual(json.actions, [ToastAction.make('Ver').url('/a').toJSON()])
+  })
+
+  test('loading is persistent unless given a duration', ({ assert }) => {
+    const json = Toast.loading('Importing').toJSON()
+    assert.equal(json.type, 'loading')
+    assert.property(json, 'duration')
+    assert.isNull(json.duration)
+    assert.isNull(Toast.make('x', 'loading').toJSON().duration)
+    assert.equal(Toast.loading('x').duration(3000).toJSON().duration, 3000)
+  })
+
+  test('accepts custom types and refuses malformed ones', ({ assert }) => {
+    assert.equal(Toast.make('x', 'deployment').toJSON().type, 'deployment')
+    assert.equal(Toast.make('x', 'team-invite2').toJSON().type, 'team-invite2')
+    for (const bad of ['', 'Deploy', '1x', 'a b', 'a"b']) {
+      assert.throws(() => Toast.make('x', bad), /not a valid toast type/, bad)
+    }
+  })
+
+  test('position is validated', ({ assert }) => {
+    assert.equal(Toast.info('x').position('bottom-left').toJSON().position, 'bottom-left')
+    assert.throws(() => Toast.info('x').position('middle' as any), /not a valid toast position/)
+  })
+
+  test('progress is clamped to 0..1 and null clears it', ({ assert }) => {
+    assert.equal(Toast.info('x').progress(1.5).toJSON().progress, 1)
+    assert.equal(Toast.info('x').progress(-0.2).toJSON().progress, 0)
+    assert.equal(Toast.info('x').progress(0.25).toJSON().progress, 0.25)
+    assert.isNull(Toast.info('x').progress(Number.NaN).toJSON().progress)
+    assert.isNull(Toast.info('x').progress(0.5).progress(null).toJSON().progress)
+  })
+
+  test('with() merges data across calls', ({ assert }) => {
+    const json = Toast.info('x').with({ a: 1, b: 1 }).with({ b: 2 }).toJSON()
+    assert.deepEqual(json.data, { a: 1, b: 2 })
+  })
+
+  test('dismissible() defaults to true when called without a flag', ({ assert }) => {
+    assert.isTrue(Toast.info('x').dismissible(false).dismissible().toJSON().dismissible)
+  })
+
+  test('configureUsing applies defaults to new toasts, null removes them', ({ assert }) => {
+    Toast.configureUsing((toast) => toast.position('top-right').toaster('main'))
+    const configured = Toast.success('x').toJSON()
+    assert.equal(configured.position, 'top-right')
+    assert.equal(configured.toaster, 'main')
+    // A toast's own options still win over the defaults.
+    assert.equal(Toast.success('x').position('bottom-left').toJSON().position, 'bottom-left')
+    // The defaults run after the type's own: a loading toast can get a duration.
+    Toast.configureUsing((toast) => toast.duration(9000))
+    assert.equal(Toast.loading('x').toJSON().duration, 9000)
+    assert.equal(new ToastQueue().info('x').toJSON().duration, 9000)
+
+    Toast.configureUsing(null)
+    const plain = Toast.success('x').toJSON()
+    assert.isNull(plain.position)
+    assert.notProperty(plain, 'duration')
+  })
+
+  test('title and description interpolate their values', ({ assert }) => {
+    const json = Toast.success('Saved {name}')
+      .values({ name: 'Invoice' })
+      .description('{count} lines', { count: 3 })
+      .toJSON()
+    assert.equal(json.title, 'Saved Invoice')
+    assert.equal(json.description, '3 lines')
+    // Placeholders without a value stay as they are.
+    assert.equal(Toast.info('Hi {who}').toJSON().title, 'Hi {who}')
+  })
+
+  test('serialize() translates keys with the translator, else formats raw', ({ assert }) => {
+    const t = translator({ 'toasts.saved': 'Salvo: {name}', 'toasts.lines': '{count} linhas' })
+    const json = Toast.success('toasts.saved')
+      .values({ name: 'Fatura' })
+      .description('toasts.lines', { count: 2 })
+      .serialize(t)
+    assert.equal(json.title, 'Salvo: Fatura')
+    assert.equal(json.description, '2 linhas')
+    assert.equal(Toast.info('Literal {x}').values({ x: 1 }).serialize(t).title, 'Literal 1')
+
+    // A translator that throws never breaks the toast.
+    const broken = {
+      hasMessage: () => true,
+      formatMessage: () => {
+        throw new Error('bad message')
+      },
+      formatRawMessage: () => '',
+    }
+    assert.equal(Toast.info('Hi {n}').values({ n: 'x' }).serialize(broken).title, 'Hi x')
   })
 })
 
@@ -56,6 +199,8 @@ test.group('ToastQueue', () => {
     queue.warning('C')
     queue.error('D').persistent()
     queue.push(Toast.make('E'))
+    queue.default('F')
+    queue.loading('G', { description: 'g' })
     assert.isFalse(queue.isEmpty())
 
     const drained = queue.drain()
@@ -67,12 +212,23 @@ test.group('ToastQueue', () => {
         ['C', 'warning'],
         ['D', 'error'],
         ['E', 'info'],
+        ['F', 'default'],
+        ['G', 'loading'],
       ]
     )
     assert.equal(drained[0].description, 'd')
     assert.isNull(drained[3].duration)
+    assert.isNull(drained[6].duration)
+    assert.equal(drained[6].description, 'g')
     assert.isTrue(queue.isEmpty())
     assert.deepEqual(queue.drain(), [])
+  })
+
+  test('drain() translates with the translator it is given', ({ assert }) => {
+    const queue = new ToastQueue()
+    queue.success('toasts.saved')
+    const [toast] = queue.drain(translator({ 'toasts.saved': 'Salvo' }))
+    assert.equal(toast.title, 'Salvo')
   })
 })
 

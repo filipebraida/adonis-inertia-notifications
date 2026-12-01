@@ -17,7 +17,13 @@
       "external": false,
       "newTab": false,
       "event": null,
-      "payload": null
+      "payload": null,
+      "preserveScroll": false,
+      "preserveState": false,
+      "only": null,
+      "keepOpen": false,
+      "altText": null,
+      "result": null
     },
     {
       "label": "Archive",
@@ -27,7 +33,13 @@
       "external": true,
       "newTab": true,
       "event": null,
-      "payload": null
+      "payload": null,
+      "preserveScroll": false,
+      "preserveState": false,
+      "only": null,
+      "keepOpen": false,
+      "altText": null,
+      "result": null
     }
   ],
   "actor": { "name": "Ana", "avatar": null },

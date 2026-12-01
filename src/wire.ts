@@ -18,7 +18,17 @@ export const TRANSMIT_UID_HEADER = 'x-transmit-uid'
 /** Response header with the toasts of a JSON response, base64 of a `ToastData[]`. */
 export const TOASTS_HEADER = 'X-Notifications-Toasts'
 
-export type ToastType = 'success' | 'info' | 'warning' | 'error'
+/**
+ * The built-in types, plus any other the app renders itself, such as
+ * `'deployment'` (lowercase letters, digits and dashes, a letter first).
+ * `(string & {})` keeps the built-in names in autocompletion.
+ */
+export type ToastType =
+  'default' | 'info' | 'success' | 'warning' | 'error' | 'loading' | (string & {})
+
+/** Where a toast shows, overriding the Toaster's own position. */
+export type ToastPosition =
+  'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right'
 
 /**
  * A button or link attached to an item or a toast. `url` is `null` for
@@ -33,6 +43,20 @@ export interface ActionData {
   newTab: boolean
   event: string | null
   payload: Record<string, unknown> | null
+  /** Options for the Inertia visit. */
+  preserveScroll: boolean
+  preserveState: boolean
+  /** Partial reload: only these props are fetched again. */
+  only: string[] | null
+  /** The toast stays open after the action ran. */
+  keepOpen: boolean
+  /**
+   * Tells screen reader users where else to do the same, such as "Undo from
+   * the Trash page", since the toast may close before they reach it.
+   */
+  altText: string | null
+  /** What a notification shows in place of its actions once this one succeeds. */
+  result: string | null
 }
 
 /**
@@ -115,14 +139,36 @@ export interface InboxChange {
   ids: string[]
 }
 
-/** What the client receives for each toast, from the flash or the header. */
+/**
+ * What the client receives for each toast, from the flash or the header.
+ * Title and description arrive translated, in the locale of the request
+ * that delivered the toast.
+ */
 export interface ToastData {
   id: string
   type: ToastType
   title: string
   description: string | null
-  duration: number | null
+  /**
+   * Milliseconds on screen. Left out (the key is absent from the JSON) to
+   * let the client pick its default; `null` keeps the toast open until the
+   * user dismisses it.
+   */
+  duration?: number | null
   actions: ActionData[]
+  /** An icon name the client resolves; `null` uses the type's icon. */
+  icon: string | null
+  /** Image url shown in place of the icon, such as an avatar. */
+  image: string | null
+  /** How much of the work is done, from 0 to 1; `null` shows no bar. */
+  progress: number | null
+  /** `false` hides the dismiss button and ignores Escape and swipes. */
+  dismissible: boolean
+  position: ToastPosition | null
+  /** The name of the Toaster that shows it; `null` is the default one. */
+  toaster: string | null
+  /** Free-form data for the component that renders the toast's type. */
+  data: Record<string, unknown>
 }
 
 /**

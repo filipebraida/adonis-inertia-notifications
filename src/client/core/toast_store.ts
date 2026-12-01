@@ -1,4 +1,4 @@
-import type { ActionData, ToastData } from '../../wire.js'
+import type { ActionData, ToastData, ToastPosition } from '../../wire.js'
 import { TOASTS_HEADER } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 import { createStore, type ExternalStore } from './store.js'
@@ -90,13 +90,21 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   function show(input: Partial<ToastData> & { title: string }): string {
+    const duration = input.duration === undefined ? DEFAULT_DURATION : input.duration
     const toast: ToastData = {
       id: input.id ?? newId(),
       type: input.type ?? 'info',
       title: input.title,
       description: input.description ?? null,
-      duration: input.duration === undefined ? DEFAULT_DURATION : input.duration,
+      duration,
       actions: input.actions ?? [],
+      icon: input.icon ?? null,
+      image: input.image ?? null,
+      progress: input.progress ?? null,
+      dismissible: input.dismissible ?? true,
+      position: input.position ?? null,
+      toaster: input.toaster ?? null,
+      data: input.data ?? {},
     }
     forget(toast.id)
     let toasts = [...core.get().toasts.filter((t) => t.id !== toast.id), toast]
@@ -105,7 +113,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       toasts = toasts.slice(1)
     }
     core.set({ toasts })
-    if (toast.duration !== null) startTimer(toast.id, toast.duration)
+    if (duration !== null) startTimer(toast.id, duration)
     return toast.id
   }
 
@@ -141,7 +149,19 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 }
 
-const TYPES = ['success', 'info', 'warning', 'error']
+/** Same rule as the server: built-in or custom, a plain identifier. */
+const TYPE_PATTERN = /^[a-z][a-z0-9-]*$/
+
+const POSITIONS: readonly string[] = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+]
+
+const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 
 /**
  * Flash and header payloads cross a trust boundary (apps can put anything
@@ -152,18 +172,35 @@ function normalizeToast(value: unknown): ToastData | null {
   if (typeof value !== 'object' || value === null) return null
   const t = value as Record<string, unknown>
   if (typeof t.id !== 'string' || typeof t.title !== 'string') return null
+  // The server leaves the duration out when the toast did not set one, to
+  // let the client pick its default; anything unusable gets it too.
   const duration =
     t.duration === null
       ? null
       : typeof t.duration === 'number' && Number.isFinite(t.duration) && t.duration >= 0
         ? t.duration
         : DEFAULT_DURATION
+  const progress =
+    typeof t.progress === 'number' && Number.isFinite(t.progress)
+      ? Math.min(1, Math.max(0, t.progress))
+      : null
+  const data =
+    typeof t.data === 'object' && t.data !== null && !Array.isArray(t.data)
+      ? (t.data as Record<string, unknown>)
+      : {}
   return {
     id: t.id,
-    type: TYPES.includes(t.type as string) ? (t.type as ToastData['type']) : 'info',
+    type: typeof t.type === 'string' && TYPE_PATTERN.test(t.type) ? t.type : 'info',
     title: t.title,
-    description: typeof t.description === 'string' ? t.description : null,
+    description: stringOrNull(t.description),
     duration,
+    icon: stringOrNull(t.icon),
+    image: stringOrNull(t.image),
+    progress,
+    dismissible: typeof t.dismissible === 'boolean' ? t.dismissible : true,
+    position: POSITIONS.includes(t.position as string) ? (t.position as ToastPosition) : null,
+    toaster: stringOrNull(t.toaster),
+    data,
     actions: Array.isArray(t.actions)
       ? (t.actions.filter(
           (a) => typeof a === 'object' && a !== null && typeof (a as ActionData).label === 'string'

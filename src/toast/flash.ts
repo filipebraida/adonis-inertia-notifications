@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 
+import type { Translator } from '../inbox/serializer.js'
 import { activeConfig } from '../registry.js'
 import type { ToastData } from './toast.js'
 
@@ -11,6 +12,14 @@ import type { ToastData } from './toast.js'
  */
 export function toastFlashKey(): string {
   return activeConfig().flashKey
+}
+
+/**
+ * The request's `ctx.i18n`, which only exists when the app installed
+ * @adonisjs/i18n, so it is read loosely like the inbox does.
+ */
+export function toastTranslator(ctx: HttpContext): Translator {
+  return (ctx as { i18n?: Translator }).i18n ?? null
 }
 
 /**
@@ -38,7 +47,8 @@ export function previousToasts(ctx: HttpContext): ToastData[] {
  *   flash(ctx) { return { ...flashToasts(ctx) } }
  *
  * Merges, in this order, the toasts flashed by the previous request (a
- * redirect) and the ones queued in this one. Draining the queue here is
+ * redirect, already translated when they were flashed) and the ones queued
+ * in this one, translated now with `ctx.i18n`. Draining the queue here is
  * what keeps the middleware from flashing them again after the render, so
  * a toast shows exactly once.
  *
@@ -51,7 +61,7 @@ export function flashToasts<Key extends string = 'notifications'>(
   const key = toastFlashKey()
   const toasts: ToastData[] = [
     ...previousToasts(ctx),
-    ...((ctx as Partial<HttpContext>).toast?.drain() ?? []),
+    ...((ctx as Partial<HttpContext>).toast?.drain(toastTranslator(ctx)) ?? []),
   ]
   consumed.add(ctx)
   return (toasts.length > 0 ? { [key]: { toasts } } : {}) as {

@@ -13,6 +13,12 @@ const base: ActionData = {
   newTab: false,
   event: null,
   payload: null,
+  preserveScroll: false,
+  preserveState: false,
+  only: null,
+  keepOpen: false,
+  altText: null,
+  result: null,
 }
 
 test.group('runAction', (group) => {

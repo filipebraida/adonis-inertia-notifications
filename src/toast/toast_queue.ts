@@ -1,3 +1,4 @@
+import type { Translator } from '../inbox/serializer.js'
 import type { ToastType } from '../types.js'
 import { Toast, type ToastData } from './toast.js'
 
@@ -17,6 +18,10 @@ export class ToastQueue {
     return this.push(toast)
   }
 
+  default(title: string, opts?: ToastOptions): Toast {
+    return this.#add('default', title, opts)
+  }
+
   success(title: string, opts?: ToastOptions): Toast {
     return this.#add('success', title, opts)
   }
@@ -33,6 +38,11 @@ export class ToastQueue {
     return this.#add('error', title, opts)
   }
 
+  /** Persistent by default, like `Toast.loading`. */
+  loading(title: string, opts?: ToastOptions): Toast {
+    return this.#add('loading', title, opts)
+  }
+
   push(toast: Toast): Toast {
     this.#toasts.push(toast)
     return toast
@@ -40,10 +50,12 @@ export class ToastQueue {
 
   /**
    * Hands the toasts over and empties the queue, so whoever delivers them
-   * (the page render or the middleware) is the only one that does.
+   * (the page render or the middleware) is the only one that does. The
+   * translator is the request's `ctx.i18n`, so titles and descriptions are
+   * resolved in the locale of the request that delivers them.
    */
-  drain(): ToastData[] {
-    const toasts = this.#toasts.map((toast) => toast.toJSON())
+  drain(translator: Translator = null): ToastData[] {
+    const toasts = this.#toasts.map((toast) => toast.serialize(translator))
     this.#toasts = []
     return toasts
   }

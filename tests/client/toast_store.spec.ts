@@ -98,7 +98,7 @@ test.group('toast store', () => {
           {
             id: 'a',
             title: 'a',
-            type: 'weird',
+            type: 'Not a type!',
             description: 5,
             duration: -1,
             actions: [{ x: 1 }, { label: 'ok' }],
@@ -119,6 +119,55 @@ test.group('toast store', () => {
     assert.deepEqual(b.actions, [])
   })
 
+  test('flash payloads: omitted duration, custom types and the newer options', ({ assert }) => {
+    const api = createToastApi(fakeClock())
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    bindings.emitFlash({
+      notifications: {
+        toasts: [
+          { id: 'a', title: 'a', type: 'deployment' },
+          {
+            id: 'b',
+            title: 'b',
+            icon: 3,
+            image: false,
+            progress: 7,
+            dismissible: 'no',
+            position: 'middle',
+            toaster: {},
+            data: [1],
+          },
+          { id: 'c', title: 'c', progress: -1, data: null },
+        ],
+      },
+    })
+    const [a, b, c] = api.store.getSnapshot().toasts
+    assert.equal(a.type, 'deployment')
+    // The server leaves the duration out to let the client pick its default.
+    assert.equal(a.duration, 5000)
+    assert.deepEqual(
+      { ...b, id: undefined, title: undefined },
+      {
+        id: undefined,
+        title: undefined,
+        type: 'info',
+        description: null,
+        duration: 5000,
+        actions: [],
+        icon: null,
+        image: null,
+        progress: 1,
+        dismissible: true,
+        position: null,
+        toaster: null,
+        data: {},
+      }
+    )
+    assert.equal(c.progress, 0)
+    assert.deepEqual(c.data, {})
+  })
+
   test('show fills defaults', ({ assert }) => {
     const api = createToastApi(fakeClock())
     const id = api.show({ title: 'Oi' })
@@ -129,6 +178,13 @@ test.group('toast store', () => {
       description: null,
       duration: 5000,
       actions: [],
+      icon: null,
+      image: null,
+      progress: null,
+      dismissible: true,
+      position: null,
+      toaster: null,
+      data: {},
     })
   })
 

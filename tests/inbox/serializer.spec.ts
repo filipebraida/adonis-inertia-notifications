@@ -65,6 +65,31 @@ test.group('serializeItem', () => {
     assert.deepEqual(serializeItem(makeRow(), null), fixture('inbox_item.json'))
   })
 
+  test('actions stored before the newer fields existed get their defaults', ({ assert }) => {
+    const old = {
+      label: 'View',
+      url: '/x',
+      method: 'get',
+      data: null,
+      external: false,
+      newTab: false,
+      event: null,
+      payload: null,
+    }
+    const row = makeRow({ ...baseData, actions: [old as InboxData['actions'][number]] })
+    assert.deepEqual(serializeItem(row, null).actions, [
+      {
+        ...old,
+        preserveScroll: false,
+        preserveState: false,
+        only: null,
+        keepOpen: false,
+        altText: null,
+        result: null,
+      },
+    ])
+  })
+
   test('uses formatMessage when the title is a translation key', ({ assert }) => {
     const { translator, calls } = fakeTranslator(['invoices.paid'])
     const item = serializeItem(makeRow({ ...baseData, title: 'invoices.paid' }), translator)

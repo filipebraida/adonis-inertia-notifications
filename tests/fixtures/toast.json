@@ -3,6 +3,30 @@
   "type": "success",
   "title": "Salvo",
   "description": "ok",
-  "duration": 5000,
-  "actions": []
+  "duration": 8000,
+  "actions": [
+    {
+      "label": "Desfazer",
+      "url": "/undo",
+      "method": "post",
+      "data": { "id": 1 },
+      "external": false,
+      "newTab": false,
+      "event": null,
+      "payload": null,
+      "preserveScroll": true,
+      "preserveState": true,
+      "only": ["items"],
+      "keepOpen": true,
+      "altText": "Desfaça pela lixeira",
+      "result": "Desfeito"
+    }
+  ],
+  "icon": "check",
+  "image": "/avatar.png",
+  "progress": 0.5,
+  "dismissible": false,
+  "position": "top-center",
+  "toaster": "sidebar",
+  "data": { "team": "Acme" }
 }

@@ -59,6 +59,24 @@
 
 ### Server
 
+- **Breaking (wire):** toasts carry `icon`, `image`, `progress` (0..1,
+  clamped), `dismissible` (default `true`), `position`, `toaster` and `data`,
+  always present in the JSON. `duration` is left out unless the toast set one
+  (`.duration()`, `.persistent()`), so the client picks its default; `null`
+  still means persistent. `ToastType` adds `default` and `loading` and accepts
+  the app's own types (`Toast.make(title, 'deployment')`).
+- `Toast.default()`, `Toast.loading()` (persistent by default) and the same on
+  `ctx.toast`; `.icon()`, `.image()`, `.progress()`, `.dismissible()`,
+  `.position()`, `.toaster()`, `.with(data)`; `Toast.configureUsing(fn)` for
+  defaults applied to every new toast (process-wide, `null` removes it).
+- Toast titles and descriptions are translated like inbox items (a
+  translation key, or literal text with `{placeholders}`), with `ctx.i18n`
+  when the toast is delivered: `.values({ ... })` for the title,
+  `.description(text, values)`.
+- **Breaking (wire):** every action (toast or inbox) carries
+  `preserveScroll`, `preserveState`, `only`, `keepOpen`, `altText` and
+  `result`, set with the `ToastAction` methods of the same names; stored
+  actions written before get the defaults (`false` / `null`) when read.
 - Transmit broadcaster set up by the provider when `@adonisjs/transmit` is
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).

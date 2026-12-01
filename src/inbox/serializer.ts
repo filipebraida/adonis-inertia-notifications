@@ -1,6 +1,7 @@
 import type { DateTime } from 'luxon'
 
 import { sanitizeUrl } from '../http/safe_url.js'
+import { ACTION_DEFAULTS } from '../toast/toast_action.js'
 import type { ActionData, InboxCounts, InboxItem } from '../types.js'
 import type { InboxNotification } from './models/inbox_notification.js'
 
@@ -29,9 +30,10 @@ export function interpolate(text: string, values: Record<string, unknown>): stri
 /**
  * Titles and bodies are stored untranslated and resolved at read time, so each
  * viewer gets their own locale. A stored string is either a translation key or
- * a literal message that may carry placeholders.
+ * a literal message that may carry placeholders. Toasts use the same rule
+ * when they are delivered.
  */
-function translate(text: string, values: Record<string, unknown>, translator: Translator) {
+export function translate(text: string, values: Record<string, unknown>, translator: Translator) {
   if (!translator) return interpolate(text, values)
   // intl-messageformat throws on malformed messages (unbalanced braces, missing
   // values); one bad row must not turn the whole list into a 500.
@@ -50,10 +52,12 @@ function iso(date: DateTime | null): string | null {
 
 /**
  * Stored urls are sanitized on the way out rather than on the way in, so
- * rows written before (or by hand) get the same treatment.
+ * rows written before (or by hand) get the same treatment. Rows written
+ * before an action field existed get its default, so every action reaches
+ * the client with the same shape.
  */
 function serializeAction(action: ActionData): ActionData {
-  return { ...action, url: sanitizeUrl(action.url) }
+  return { ...ACTION_DEFAULTS, ...action, url: sanitizeUrl(action.url) }
 }
 
 export function serializeItem(row: InboxNotification, translator: Translator): InboxItem {

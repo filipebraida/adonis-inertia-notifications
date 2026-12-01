@@ -15,6 +15,34 @@ import { setupApp, teardownApp } from '../helpers.js'
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 const servers: HttpServer[] = []
 
+/**
+ * Stands in for `ctx.i18n` of an app with @adonisjs/i18n and its locale
+ * middleware: only the keys below exist.
+ */
+const MESSAGES: Record<string, string> = {
+  'toasts.saved': 'Salvo: {name}',
+  'toasts.saved_body': '{count} linhas gravadas',
+}
+const fill = (text: string, values?: object) =>
+  text.replace(/\{(\w+)\}/g, (_, name: string) => String((values as any)?.[name]))
+function withI18n(ctx: HttpContext) {
+  Object.defineProperty(ctx, 'i18n', {
+    configurable: true,
+    value: {
+      hasMessage: (key: string) => Object.hasOwn(MESSAGES, key),
+      formatMessage: (key: string, values?: object) => fill(MESSAGES[key], values),
+      formatRawMessage: (text: string, values?: object) => fill(text, values),
+    },
+  })
+}
+function translatedToast(ctx: HttpContext) {
+  withI18n(ctx)
+  ctx.toast
+    .success('toasts.saved')
+    .values({ name: 'Fatura' })
+    .description('toasts.saved_body', { count: 2 })
+}
+
 const decode = (header: string) => JSON.parse(Buffer.from(header, 'base64').toString('utf8'))
 
 /**
@@ -38,6 +66,18 @@ async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
     return ''
   })
   router.get('/render', (ctx: HttpContext) => flashToasts(ctx))
+  router.get('/i18n/redirect', (ctx: HttpContext) => {
+    translatedToast(ctx)
+    return ctx.response.redirect().toPath('/render')
+  })
+  router.get('/i18n/render', (ctx: HttpContext) => {
+    translatedToast(ctx)
+    return flashToasts(ctx)
+  })
+  router.get('/i18n/json', (ctx: HttpContext) => {
+    translatedToast(ctx)
+    return { ok: true }
+  })
   router.get('/render-with-toast', (ctx: HttpContext) => {
     ctx.toast.success('B')
     return flashToasts(ctx)
@@ -190,9 +230,10 @@ test.group('Toast flow', (group) => {
       type: 'success',
       title: 'Ação concluída',
       description: 'Configuração salva',
-      duration: 5000,
       actions: [],
     })
+    // No duration set, so the client picks its own default.
+    assert.notProperty(toasts[0], 'duration')
 
     // Delivered in the header, so nothing is left for the next page.
     assert.deepEqual(await rendered(agent), {})
@@ -275,6 +316,29 @@ test.group('Toast flow', (group) => {
     const res = await agent.get('/redirect')
     assert.equal(res.status, 302)
     assert.isUndefined(res.headers['x-notifications-toasts'])
+  })
+
+  test('i18n keys are translated when flashed for the next request', async ({ assert }) => {
+    const { agent } = await setup()
+    assert.equal(await status(agent.get('/i18n/redirect')), 302)
+    const body = await rendered(agent)
+    const [toast] = body.notifications.toasts
+    assert.equal(toast.title, 'Salvo: Fatura')
+    assert.equal(toast.description, '2 linhas gravadas')
+  })
+
+  test('i18n keys are translated on a page rendered in the same request', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/i18n/render')
+    assert.equal(res.body.notifications.toasts[0].title, 'Salvo: Fatura')
+  })
+
+  test('i18n keys are translated in the JSON header', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/i18n/json')
+    const [toast] = decode(res.headers['x-notifications-toasts'])
+    assert.equal(toast.title, 'Salvo: Fatura')
+    assert.equal(toast.description, '2 linhas gravadas')
   })
 
   test('a toast queued before a validation error rides its redirect', async ({ assert }) => {

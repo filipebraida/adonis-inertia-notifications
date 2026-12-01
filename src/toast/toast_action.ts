@@ -1,8 +1,31 @@
+// Adapted from inertiaui/notifications (src/ToastAction.php), MIT, © Protone Media B.V.
+
 import { sanitizeUrl } from '../http/safe_url.js'
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import type { ActionData } from '../types.js'
 
 type Method = ActionData['method']
+
+/**
+ * Every field of an action with its default. Actions stored by older
+ * versions lack the newer fields, so the inbox serializer fills them from
+ * here and the client always receives the same shape.
+ */
+export const ACTION_DEFAULTS: Omit<ActionData, 'label'> = Object.freeze({
+  url: null,
+  method: 'get',
+  data: null,
+  external: false,
+  newTab: false,
+  event: null,
+  payload: null,
+  preserveScroll: false,
+  preserveState: false,
+  only: null,
+  keepOpen: false,
+  altText: null,
+  result: null,
+})
 
 /**
  * A button or link attached to an inbox item or a toast. It serializes to the
@@ -13,16 +36,7 @@ export class ToastAction {
   #data: ActionData
 
   private constructor(label: string) {
-    this.#data = {
-      label,
-      url: null,
-      method: 'get',
-      data: null,
-      external: false,
-      newTab: false,
-      event: null,
-      payload: null,
-    }
+    this.#data = { label, ...ACTION_DEFAULTS }
   }
 
   static make(label: string): ToastAction {
@@ -79,11 +93,57 @@ export class ToastAction {
     return this
   }
 
+  /** Keeps the page's scroll position after the Inertia visit. */
+  preserveScroll(flag = true): this {
+    this.#data.preserveScroll = flag
+    return this
+  }
+
+  /** Keeps the page's local state (form input) after the Inertia visit. */
+  preserveState(flag = true): this {
+    this.#data.preserveState = flag
+    return this
+  }
+
+  /** A partial reload: the visit fetches only these props. */
+  only(props: string[]): this {
+    this.#data.only = [...props]
+    return this
+  }
+
+  /** The toast stays open after the action ran, instead of closing. */
+  keepOpen(flag = true): this {
+    this.#data.keepOpen = flag
+    return this
+  }
+
+  /**
+   * Tells screen reader users how to do the same without the toast, such
+   * as "Undo from the Trash page": a toast may close before they reach it.
+   */
+  altText(text: string | null): this {
+    this.#data.altText = text
+    return this
+  }
+
+  /**
+   * What a notification shows in place of its actions once this action
+   * succeeds, such as "Approved".
+   */
+  result(text: string | null): this {
+    this.#data.result = text
+    return this
+  }
+
   /**
    * An unsafe url (`javascript:`, `//host`, ...) is dropped here, so neither
    * a toast nor a stored inbox action can ever carry one to the client.
    */
   toJSON(): ActionData {
-    return { ...this.#data, url: sanitizeUrl(this.#data.url) }
+    return {
+      ...this.#data,
+      url: sanitizeUrl(this.#data.url),
+      only: this.#data.only ? [...this.#data.only] : null,
+    }
   }
 }

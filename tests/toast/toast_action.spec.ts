@@ -13,7 +13,54 @@ test.group('ToastAction', () => {
       newTab: false,
       event: null,
       payload: null,
+      preserveScroll: false,
+      preserveState: false,
+      only: null,
+      keepOpen: false,
+      altText: null,
+      result: null,
     })
+  })
+
+  test('visit options, keepOpen, altText and result', ({ assert }) => {
+    const json = ToastAction.make('Undo')
+      .post('/undo')
+      .preserveScroll()
+      .preserveState()
+      .only(['items', 'counts'])
+      .keepOpen()
+      .altText('Undo from the Trash page')
+      .result('Undone')
+      .toJSON()
+    assert.containsSubset(json, {
+      preserveScroll: true,
+      preserveState: true,
+      only: ['items', 'counts'],
+      keepOpen: true,
+      altText: 'Undo from the Trash page',
+      result: 'Undone',
+    })
+
+    const off = ToastAction.make('a')
+      .preserveScroll()
+      .preserveScroll(false)
+      .preserveState(false)
+      .keepOpen(false)
+      .altText(null)
+      .result(null)
+      .toJSON()
+    assert.isFalse(off.preserveScroll)
+    assert.isFalse(off.preserveState)
+    assert.isFalse(off.keepOpen)
+    assert.isNull(off.altText)
+    assert.isNull(off.result)
+  })
+
+  test('only() copies the list it is given', ({ assert }) => {
+    const keys = ['a']
+    const action = ToastAction.make('a').only(keys)
+    keys.push('b')
+    assert.deepEqual(action.toJSON().only, ['a'])
   })
 
   test('post with data', ({ assert }) => {
