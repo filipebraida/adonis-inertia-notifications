@@ -1,1 +1,5 @@
 export { stubsRoot } from './stubs/main.js'
+export { defineConfig } from './src/define_config.js'
+export { InboxManager } from './src/inbox/inbox_manager.js'
+export * as errors from './src/errors.js'
+export type { InboxConfig, ResolvedInboxConfig, ToastType, NotifiableRef } from './src/types.js'

@@ -17,6 +17,18 @@
     ".": {
       "types": "./build/index.d.ts",
       "default": "./build/index.js"
+    },
+    "./types": {
+      "types": "./build/src/types.d.ts",
+      "default": "./build/src/types.js"
+    },
+    "./notifications_provider": {
+      "types": "./build/providers/notifications_provider.d.ts",
+      "default": "./build/providers/notifications_provider.js"
+    },
+    "./services/main": {
+      "types": "./build/services/main.d.ts",
+      "default": "./build/services/main.js"
     }
   },
   "scripts": {
@@ -78,7 +90,10 @@
   },
   "tsdown": {
     "entry": [
-      "./index.ts"
+      "./index.ts",
+      "./src/types.ts",
+      "./providers/notifications_provider.ts",
+      "./services/main.ts"
     ],
     "outDir": "./build",
     "clean": true,
