@@ -165,3 +165,28 @@ Ficam em aberto, com motivo:
 - Fakes do Inertia sem `clientVisit` nem o timing da página inicial: continua no 2b.
 - Um fluxo real com `ctx.toast` no kit: continua para um PR separado.
 
+## Revisão independente da rodada de correções (2026-12-01)
+
+Suítes: pacote com 419 testes em SQLite e 419 em Postgres; kit com 309/310 (a falha é o health check de disco, do ambiente); 55 histórias.
+
+Corrigido depois da revisão:
+
+- **Contagens de um envio dentro de transação** (pacote `803fcfc`). Elas eram lidas e carimbadas antes do commit. Em Postgres, uma leitura feita entre o carimbo e o commit ganhava delas e escondia a chegada no sino. Agora são lidas depois do commit. Num savepoint continuam lidas dentro da transação, e isso está documentado.
+- **As duas contagens saem de uma única consulta**, do mesmo instante do banco.
+- **Mensagem guardada durante um carregamento** não desfaz mais um palpite otimista feito depois dela.
+- **`fallbackPoll`** segue as regras do `poll`: `0`, `false` e `null` desligam, e um valor inválido falha na inicialização.
+- **Cliente do Transmit que nunca carrega** passa a ser reportado como "caído", e o polling de reserva entra.
+- **Reset do Postgres nos testes** se recusa a rodar num banco cujo nome não termine em `_test`.
+- **Kit: um único "Tentar de novo"**, que repete o que falhou. Depois de um "carregar mais" que falhou ele pede a página seguinte de novo, sem descartar as páginas já mostradas.
+
+Em aberto, por decisão registrada:
+
+- Lista por tela (sino × página): reestrutura o store; desenho próprio no Plano 2b. O contorno do kit continua.
+- Componentes prontos: funcionalidade, Plano 2b.
+- Histórico entre tenants: depende de o app limpar o histórico ao trocar de tenant.
+- Relógios dessincronizados entre servidores: limitado ao tamanho do desvio e documentado (NTP). Usar o relógio do banco fica como melhoria.
+- Página renderizada antes de o servidor gravar uma leitura pode mostrar a contagem anterior por um instante, até a resposta da leitura (cerca de 370 ms no teste com atraso forçado). Documentado.
+- Durante uma queda, o contador pode atrasar até 30 s (o intervalo do polling de reserva).
+- Os testes de polling usam timers reais com intervalos curtos; podem oscilar no CI do Windows.
+- Cada visita agora re-renderiza quem usa `useNotifications`, porque o carimbo muda. É custo, não defeito.
+
