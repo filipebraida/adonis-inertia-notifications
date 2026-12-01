@@ -1,10 +1,385 @@
 # adonis-inertia-notifications
 
-In-app notifications inbox and toasts for AdonisJS and Inertia.js, delivered through Facteur.
+In-app notifications for [Inertia.js](https://inertiajs.com) on
+[AdonisJS](https://adonisjs.com): an inbox stored in your database and
+server-side toasts, delivered through [Facteur](https://facteur.julr.dev).
+Send a notification the way you already do with Facteur, and the package owns
+the rest: the table, the JSON routes, the counts shared with every page and the
+toast plumbing across redirects.
+
+> This release ships the **server side**. The React and Vue components
+> (`<Toaster>`, `<NotificationCenter>`, `<NotificationList>` and headless hooks)
+> are **coming in the next release**. Until then the routes, the shared prop and
+> the toast flash below are a stable contract you can build a client on.
+
+## Why
+
+A notification declares an inbox message next to its other channels:
+
+```ts
+// app/notifications/invoice_paid_notification.ts
+import { Notification } from '@facteurjs/adonisjs/types'
+import { InboxMessage, ToastAction } from 'adonis-inertia-notifications'
+
+export default class InvoicePaidNotification extends Notification<User, { invoice: Invoice }> {
+  static options = {
+    name: 'Invoice paid',
+    category: 'billing',
+    deliverBy: { inbox: true, mail: true },
+  }
+
+  asInboxMessage() {
+    const { invoice } = this.params
+    return InboxMessage.make('Invoice {number} was paid', { number: invoice.number })
+      .body('Paid by card.')
+      .url(`/invoices/${invoice.id}`)
+      .action(ToastAction.make('Send receipt').post(`/invoices/${invoice.id}/receipt`))
+      .icon('receipt')
+      .from(this)
+  }
+}
+
+await facteur.notification(InvoicePaidNotification).params({ invoice }).to(user).send()
+```
+
+And a controller can toast the user, even across a redirect:
+
+```ts
+async update({ toast, response }: HttpContext) {
+  // ...
+  toast.success('Saved', { description: 'Your changes were stored.' })
+  return response.redirect().back()
+}
+```
+
+What you get:
+
+- **Inbox** — list with cursor pagination, unread / unseen counts, read, unread,
+  archive, delete, completion of actionable items, upserts (`key`) and
+  idempotent sends (`once`), all scoped to the user (and tenant).
+- **Shared prop** — every Inertia page receives the counts and the newest ids;
+  the list itself is fetched as JSON when the panel opens.
+- **Toasts** — `ctx.toast` survives redirects (session flash), shows on the
+  page rendered in the same request, and rides a header on JSON responses.
+- **i18n** — titles and bodies are stored as keys plus values and translated at
+  read time, in the reader's locale, when `@adonisjs/i18n` is installed.
+
+## Requirements
+
+- Node.js >= 24
+- `@adonisjs/core` ^7, `@adonisjs/lucid` ^22, `@adonisjs/session` ^8
+- `@adonisjs/inertia` ^5 (Inertia v3 client)
+- `@facteurjs/adonisjs` ^2.1 and `@facteurjs/core` ^2.3, configured
+  (`node ace add @facteurjs/adonisjs`)
+- `@vinejs/vine` ^4
+- Optional: `@adonisjs/i18n` ^3 for translated titles
+
+## Install
+
+```sh
+node ace add adonis-inertia-notifications
+```
+
+`add` installs the package and runs its `configure` hook, which:
+
+- publishes `config/inbox.ts` and the `create_inbox_notifications_table` migration;
+- registers the provider and the commands in `adonisrc.ts`;
+- adds the toast middleware to the **router** stack in `start/kernel.ts`;
+- prints the wiring steps below.
+
+> Prefer doing it manually? `npm i adonis-inertia-notifications && node ace configure adonis-inertia-notifications`.
+> This is also the way to install a local tarball (`npm i ./adonis-inertia-notifications-x.y.z.tgz`),
+> since `node ace add` expects a package name.
+
+Then run the migration:
+
+```sh
+node ace migration:run
+```
+
+## Setup
+
+### 1. Add the channel to Facteur
+
+```ts
+// config/notifications.ts
+import { inboxChannel } from 'adonis-inertia-notifications'
+
+const config = defineConfig({
+  // ...
+  channels: {
+    inbox: inboxChannel(),
+    // mail: channels.mail(), ...
+  },
+})
+```
+
+### 2. Make your User model a recipient
+
+```ts
+// app/models/user.ts
+import { compose } from '@adonisjs/core/helpers'
+import { withInbox } from 'adonis-inertia-notifications'
+
+export default class User extends compose(BaseModel, withAuthFinder(hash), withInbox()) {
+  notificationTargets() {
+    return { inbox: { notifiableId: String(this.id) } }
+  }
+}
+```
+
+> Facteur **silently skips** the `inbox` channel for a recipient whose
+> `notificationTargets()` has no `inbox` entry. If nothing is stored, check this first.
+
+### 3. Register the routes
+
+```ts
+// start/routes.ts
+router.notifications({ middleware: [middleware.auth()] })
+```
+
+### 4. Share the inbox and the toasts
+
+```ts
+// app/middleware/inertia_middleware.ts
+import { shareInbox, flashToasts } from 'adonis-inertia-notifications'
+
+export default class InertiaMiddleware extends BaseInertiaMiddleware {
+  share(ctx: HttpContext) {
+    return {
+      // ...
+      ...shareInbox(ctx),
+    }
+  }
+
+  flash(ctx: HttpContext) {
+    return { ...flashToasts(ctx) }
+  }
+}
+```
+
+`shareInbox` is safe on pages rendered before auth runs (a 404, for example):
+the prop is `null` when nobody is logged in.
+
+### 5. Keep the toast middleware after the session middleware
+
+`configure` adds `adonis-inertia-notifications/toast_middleware` at the end of
+the `router.use([...])` stack, after `@adonisjs/session/session_middleware`.
+Keep it there: toasts that ride a redirect are written to the session flash,
+which is only committed when the middleware runs inside the session middleware.
+
+### 6. Create a notification
+
+```sh
+node ace make:inbox-notification InvoicePaid
+```
+
+Creates `app/notifications/invoice_paid_notification.ts` with `deliverBy: { inbox: true }`
+and an `asInboxMessage()` that already calls `.from(this)`.
+
+## Server API
+
+### `InboxMessage`
+
+Returned from `asInboxMessage()`. Every method is chainable.
+
+| Method                                  | Description                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                |
+| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                              |
+| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                   |
+| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                  |
+| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                      |
+| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                             |
+| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                |
+| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread.                     |
+| `.once(key)`                            | Idempotent: skips the send when an item with this key exists.                                         |
+| `.with(meta)`                           | Free-form metadata for the client.                                                                    |
+| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                      |
+| `.quiet()`                              | Store without announcing it in realtime.                                                              |
+| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification. |
+| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                              |
+| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                              |
+
+**`.from(this)` (or `.type()`) is required.** Facteur does not pass the
+notification to the channel, so the message has to carry its type. Without
+either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
+
+> With a **nested** transaction (a savepoint) passed to `.useTransaction()`,
+> the realtime "arrived" event fires when the savepoint is released, not when
+> the outer transaction commits.
+
+### `ToastAction`
+
+Shared by inbox items and toasts.
+
+| Method                                                              | Description                                          |
+| ------------------------------------------------------------------- | ---------------------------------------------------- |
+| `ToastAction.make(label)`                                           | A button with this label.                            |
+| `.url(href)`                                                        | Inertia visit (GET).                                 |
+| `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | Inertia visit with that method and body.             |
+| `.external()`                                                       | Full browser navigation instead of an Inertia visit. |
+| `.openUrlInNewTab()`                                                | Open the URL in a new tab.                           |
+| `.event(name, payload?)`                                            | Handled on the client: dispatches an event.          |
+
+### Toasts: `ctx.toast` and `Toast`
+
+```ts
+ctx.toast.success('Saved', { description: 'Your changes were stored.' })
+ctx.toast.error('Payment failed').persistent().action(ToastAction.make('Retry').post('/pay'))
+ctx.toast.push(Toast.warning('Low balance').duration(10_000))
+```
+
+| Method                                                     | Description                                                         |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- |
+| `ctx.toast.success / info / warning / error(title, opts?)` | Queue a toast; `opts.description` is optional. Returns the `Toast`. |
+| `ctx.toast.push(toast)`                                    | Queue a `Toast` built elsewhere.                                    |
+| `Toast.make(title, type?)`, `Toast.success(title)`, ...    | Build a toast.                                                      |
+| `.description(text)`                                       | Secondary text.                                                     |
+| `.duration(ms)` / `.persistent()`                          | Auto-dismiss delay (default 5000 ms), or never.                     |
+| `.id(id)`                                                  | Stable id, so the client can replace a toast.                       |
+| `.action(ToastAction)`                                     | A button.                                                           |
+
+How the queued toasts reach the browser:
+
+| Response                              | Delivery                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------- |
+| Inertia page rendered in this request | The page's top-level `flash`, under `notifications.toasts` (via `flashToasts`). |
+| Redirect (or Inertia 409 location)    | Session flash, then the next page's `flash`. Survives redirect chains.          |
+| JSON to a non-Inertia request         | `X-Notifications-Toasts` header: base64 of the JSON array.                      |
+| Anything else                         | Dropped, so they never pop up on an unrelated later page.                       |
+
+> `X-Notifications-Toasts` is a response **header**. Keep toasts on JSON
+> responses small: proxies and load balancers often cap headers at 4–8 KB.
+
+### Inbox manager (`services/main`)
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+
+const target = await inbox.targetFor(ctx) // { type, id, tenantId } of the logged-in user
+```
+
+Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
+
+| Method                                                       | Description                                                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `list(target, { filter?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`.                                             |
+| `counts(target)`                                             | `{ unread, unseen }`, archived items excluded.                                              |
+| `query(target)`                                              | Lucid query builder already scoped to the target.                                           |
+| `find(target, id)`                                           | One item or `null`.                                                                         |
+| `mark(target, ids, action)`                                  | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed. |
+| `markAll(target, action, { before?, category? })`            | `read`, `seen` or `archive` over the visible list, up to the `before` id.                   |
+| `complete(target, { id } \| { key }, { action?, message? })` | Record the outcome of an actionable item (also marks it read).                              |
+| `update(target, key, message \| (data) => data)`             | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.              |
+| `retract(target, key)`                                       | Delete a keyed item that stopped being true.                                                |
+| `resolveContextUsing((ctx) => tenantId)`                     | How the tenant of a request is found. Without it, items are tenantless.                     |
+| `targetFor(ctx)`                                             | The target of the logged-in user, or `null`.                                                |
+| `page(ctx, { filter? })`                                     | Props for a full notifications page: `{ filter, notifications }` (an Inertia scroll prop).  |
+| `prune(days?)`                                               | Delete items read or archived more than `days` ago (default `pruneAfterDays`).              |
+
+The model mixin gives the same reads to code that already holds the user:
+
+```ts
+await user.inbox().whereNull('read_at').orderBy('id', 'desc').limit(10)
+await user.inboxCounts() // { unread, unseen }
+```
+
+> `manager.query()` and `user.inbox()` return **scoped** builders. Extra `where`
+> calls only narrow them, but an `orWhere` must go inside a grouped
+> `where((q) => q.where(...).orWhere(...))`, or it would reach rows of other users.
+
+A full notifications page:
+
+```ts
+router
+  .get('/notifications', async (ctx) => {
+    return ctx.inertia.render('notifications', await inbox.page(ctx))
+  })
+  .use(middleware.auth())
+```
+
+### Routes
+
+`router.notifications({ prefix?, middleware? })` registers these routes as one
+group named `notifications.*`. Everything is scoped to the authenticated user
+(and tenant): an id of someone else answers 404. Every JSON response carries
+`counts`; the POSTs also carry the `change` they made.
+
+| Route                               | Description                                                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`. |
+| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                    |
+| `GET /_notifications/:id`           | One item.                                                                                                                                        |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                    |
+| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                 |
+| `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                   |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category? }`.                                                                           |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored).                                                                              |
+
+> `GET /:id/open` marks the item read **on a GET**, by design: it is the link
+> you put in emails and push notifications.
+
+Actions turned off in the config answer 404.
+
+### Shared prop
+
+`shareInbox(ctx)` adds `inbox` (configurable) to every page, always included in
+partial reloads:
+
+```json
+{
+  "url": "/_notifications",
+  "channel": null,
+  "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
+  "unread": 1,
+  "unseen": 1,
+  "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
+  "revision": "2026-12-01T13:22:42.000Z"
+}
+```
+
+`revision` changes whenever any item changes, so a client can tell whether its
+cached list is stale.
+
+### Commands
+
+| Command                                   | Description                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.      |
+| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept). |
+
+## Configuration
+
+`config/inbox.ts` (the key is `inbox`; `notifications` belongs to Facteur):
+
+```ts
+import { defineConfig } from 'adonis-inertia-notifications'
+
+export default defineConfig({
+  table: 'inbox_notifications',
+  notifiableType: 'users',
+  routePrefix: '/_notifications',
+  sharedProp: 'inbox',
+  flashKey: 'notifications',
+  perPage: 20,
+  maxPerPage: 100,
+  pruneAfterDays: 90,
+  actions: { unread: true, archive: true, delete: true, complete: true },
+})
+```
+
+Every option is optional; the values above are the defaults.
+
+## Client
+
+React and Vue components, headless hooks and realtime updates through
+`@adonisjs/transmit` are **coming in the next release**.
 
 ## Credits
 
-Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications).
+Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)
+(Laravel), adapted to AdonisJS, Facteur and the AdonisJS Inertia adapter.
 
 ## License
 
