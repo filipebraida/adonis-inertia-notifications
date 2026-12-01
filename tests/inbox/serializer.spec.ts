@@ -1,0 +1,111 @@
+import { readFileSync } from 'node:fs'
+import { test } from '@japa/runner'
+import { DateTime } from 'luxon'
+
+import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
+import { interpolate, serializeItem, type Translator } from '../../src/inbox/serializer.js'
+import type { InboxCounts, InboxData } from '../../src/types.js'
+
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'))
+
+const baseData: InboxData = {
+  ...fixture('inbox_data.json'),
+  title: 'Invoice {number} paid',
+}
+
+function makeRow(data: InboxData = baseData) {
+  const row = new InboxNotification()
+  row.id = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
+  row.notifiableType = 'users'
+  row.notifiableId = '1'
+  row.tenantId = ''
+  row.type = 'invoice.paid'
+  row.category = 'billing'
+  row.groupKey = 'invoice-42'
+  row.data = data
+  row.readAt = DateTime.fromISO('2026-12-01T10:05:00.000Z', { zone: 'utc' })
+  row.seenAt = DateTime.fromISO('2026-12-01T10:01:00.000Z', { zone: 'utc' })
+  row.archivedAt = null
+  row.result = { action: 1, message: 'ok', completedAt: '2026-12-01T10:06:00.000Z' }
+  row.createdAt = DateTime.fromISO('2026-12-01T10:00:00.000Z', { zone: 'utc' })
+  return row
+}
+
+function fakeTranslator(known: string[]) {
+  const calls: Array<[string, string, object | undefined]> = []
+  const translator: NonNullable<Translator> = {
+    hasMessage: (key) => known.includes(key),
+    formatMessage: (key, values) => {
+      calls.push(['formatMessage', key, values])
+      return `T(${key})`
+    },
+    formatRawMessage: (msg, values) => {
+      calls.push(['formatRawMessage', msg, values])
+      return `R(${msg})`
+    },
+  }
+  return { translator, calls }
+}
+
+test.group('serializeItem', () => {
+  test('serializes a known row exactly to the fixture', ({ assert }) => {
+    assert.deepEqual(serializeItem(makeRow(), null), fixture('inbox_item.json'))
+  })
+
+  test('uses formatMessage when the title is a translation key', ({ assert }) => {
+    const { translator, calls } = fakeTranslator(['invoices.paid'])
+    const item = serializeItem(makeRow({ ...baseData, title: 'invoices.paid' }), translator)
+    assert.equal(item.title, 'T(invoices.paid)')
+    assert.deepEqual(calls[0], ['formatMessage', 'invoices.paid', { number: 42 }])
+  })
+
+  test('uses formatRawMessage when the title is not a key', ({ assert }) => {
+    const { translator, calls } = fakeTranslator([])
+    const item = serializeItem(makeRow(), translator)
+    assert.equal(item.title, 'R(Invoice {number} paid)')
+    assert.deepEqual(calls[0], ['formatRawMessage', 'Invoice {number} paid', { number: 42 }])
+  })
+
+  test('translates the body with the same rule', ({ assert }) => {
+    const { translator, calls } = fakeTranslator(['invoices.body'])
+    const item = serializeItem(makeRow({ ...baseData, body: 'invoices.body' }), translator)
+    assert.equal(item.body, 'T(invoices.body)')
+    assert.deepEqual(calls[1], ['formatMessage', 'invoices.body', { name: 'Ana' }])
+  })
+
+  test('keeps a null body null', ({ assert }) => {
+    const { translator } = fakeTranslator([])
+    assert.isNull(serializeItem(makeRow({ ...baseData, body: null }), translator).body)
+    assert.isNull(serializeItem(makeRow({ ...baseData, body: null }), null).body)
+  })
+
+  test('returns null for unset dates', ({ assert }) => {
+    const row = makeRow()
+    row.readAt = null
+    row.seenAt = null
+    const item = serializeItem(row, null)
+    assert.isNull(item.readAt)
+    assert.isNull(item.seenAt)
+  })
+})
+
+test.group('interpolate', () => {
+  test('replaces known placeholders', ({ assert }) => {
+    assert.equal(interpolate('Fatura {number} paga', { number: 7 }), 'Fatura 7 paga')
+  })
+
+  test('leaves placeholders without a value intact', ({ assert }) => {
+    assert.equal(interpolate('Olá {x}', {}), 'Olá {x}')
+    assert.equal(interpolate('{toString}', {}), '{toString}')
+  })
+})
+
+test.group('InboxCounts fixture', () => {
+  test('matches the InboxCounts shape', ({ assert }) => {
+    const counts: InboxCounts = fixture('inbox_counts.json')
+    assert.deepEqual(Object.keys(counts).sort(), ['unread', 'unseen'])
+    assert.isNumber(counts.unread)
+    assert.isNumber(counts.unseen)
+  })
+})

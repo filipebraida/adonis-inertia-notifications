@@ -1,0 +1,66 @@
+import type { DateTime } from 'luxon'
+
+import type { InboxCounts, InboxItem } from '../types.js'
+import type { InboxNotification } from './models/inbox_notification.js'
+
+export type { InboxCounts, InboxItem }
+
+/**
+ * Same shape as the `I18n` instance from `@adonisjs/i18n`, so HTTP code can
+ * hand `ctx.i18n` over directly. Null means the app has no i18n installed.
+ */
+export type Translator = {
+  hasMessage(key: string): boolean
+  formatMessage(key: string, values?: object): string
+  formatRawMessage(msg: string, values?: object): string
+} | null
+
+/**
+ * Replaces `{name}` with the matching value. Only own keys count, so
+ * placeholders without a value (or names like `toString`) stay intact.
+ */
+export function interpolate(text: string, values: Record<string, unknown>): string {
+  return text.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : match
+  )
+}
+
+/**
+ * Titles and bodies are stored untranslated and resolved at read time, so each
+ * viewer gets their own locale. A stored string is either a translation key or
+ * a literal message that may carry placeholders.
+ */
+function translate(text: string, values: Record<string, unknown>, translator: Translator) {
+  if (!translator) return interpolate(text, values)
+  return translator.hasMessage(text)
+    ? translator.formatMessage(text, values)
+    : translator.formatRawMessage(text, values)
+}
+
+function iso(date: DateTime | null): string | null {
+  return date ? (date.toUTC().toISO() as string) : null
+}
+
+export function serializeItem(row: InboxNotification, translator: Translator): InboxItem {
+  const data = row.data
+  return {
+    id: row.id,
+    type: row.type,
+    category: row.category,
+    group: row.groupKey,
+    title: translate(data.title, data.titleValues, translator),
+    body: data.body === null ? null : translate(data.body, data.bodyValues, translator),
+    icon: data.icon,
+    image: data.image,
+    url: data.url,
+    actions: data.actions,
+    actor: data.actor,
+    toast: data.toast,
+    meta: data.meta,
+    readAt: iso(row.readAt),
+    seenAt: iso(row.seenAt),
+    archivedAt: iso(row.archivedAt),
+    result: row.result,
+    createdAt: iso(row.createdAt) as string,
+  }
+}

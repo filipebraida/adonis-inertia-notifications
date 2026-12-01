@@ -60,3 +60,29 @@ declare module '@adonisjs/core/types' {
     'inbox.manager': InboxManager
   }
 }
+
+export interface InboxItem {
+  id: string
+  type: string
+  category: string | null
+  group: string | null
+  title: string
+  body: string | null
+  icon: string | null
+  image: string | null
+  url: string | null
+  actions: ActionData[]
+  actor: { name: string; avatar: string | null } | null
+  toast: ToastType | null
+  meta: Record<string, unknown>
+  readAt: string | null
+  seenAt: string | null
+  archivedAt: string | null
+  result: InboxResult | null
+  createdAt: string
+}
+
+export interface InboxCounts {
+  unread: number
+  unseen: number
+}

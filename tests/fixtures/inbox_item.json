@@ -1,0 +1,41 @@
+{
+  "id": "0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f",
+  "type": "invoice.paid",
+  "category": "billing",
+  "group": "invoice-42",
+  "title": "Invoice 42 paid",
+  "body": "Paid by Ana",
+  "icon": "receipt",
+  "image": "/img/invoice.png",
+  "url": "/invoices/42",
+  "actions": [
+    {
+      "label": "View",
+      "url": "/invoices/42",
+      "method": "get",
+      "data": null,
+      "external": false,
+      "newTab": false,
+      "event": null,
+      "payload": null
+    },
+    {
+      "label": "Archive",
+      "url": "/invoices/42/archive",
+      "method": "post",
+      "data": { "a": 1 },
+      "external": true,
+      "newTab": true,
+      "event": null,
+      "payload": null
+    }
+  ],
+  "actor": { "name": "Ana", "avatar": null },
+  "toast": "success",
+  "meta": { "invoiceId": 42 },
+  "readAt": "2026-12-01T10:05:00.000Z",
+  "seenAt": "2026-12-01T10:01:00.000Z",
+  "archivedAt": null,
+  "result": { "action": 1, "message": "ok", "completedAt": "2026-12-01T10:06:00.000Z" },
+  "createdAt": "2026-12-01T10:00:00.000Z"
+}
