@@ -37,6 +37,10 @@ test.group('stubs', () => {
     )
     assert.include(output, 'inbox_notifications')
     assert.include(output, 'BaseSchema')
+    // Postgres apps want jsonb (indexable, and what their lint rules ask
+    // for); knex maps it to json or text elsewhere.
+    assert.include(output, "table.jsonb('data')")
+    assert.notInclude(output, 'table.json(')
   })
 
   test('notification stub renders an inbox-aware notification class', async ({ assert }) => {

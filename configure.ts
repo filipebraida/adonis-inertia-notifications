@@ -63,4 +63,7 @@ export async function configure(command: Configure) {
   log()
   log('  The toast middleware was added to the router stack in start/kernel.ts. It must')
   log('  stay after the session middleware, or the flash is not committed.')
+  log()
+  log('  Run your formatter on the files changed above: they follow the defaults of')
+  log('  the AdonisJS codemods, not your project style.')
 }
