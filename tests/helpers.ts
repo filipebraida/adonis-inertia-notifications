@@ -12,6 +12,37 @@ import type { InboxConfig } from '../src/types.ts'
 export const BASE_URL = new URL('../', import.meta.url)
 
 /**
+ * The suite runs on SQLite in memory by default. `DB=pg` points it at a
+ * Postgres instead (PG_HOST, PG_PORT, PG_USER, PG_PASSWORD, PG_DATABASE),
+ * because that is what most apps run and the package writes some SQL by
+ * hand: the upserts, the date formats, the JSON columns.
+ */
+const usePg = process.env.DB === 'pg'
+
+const connections = usePg
+  ? {
+      primary: {
+        client: 'pg' as const,
+        connection: {
+          host: process.env.PG_HOST ?? '127.0.0.1',
+          port: Number(process.env.PG_PORT ?? 5432),
+          user: process.env.PG_USER ?? 'root',
+          password: process.env.PG_PASSWORD ?? 'root',
+          database: process.env.PG_DATABASE ?? 'inbox_pkg_test',
+        },
+        migrations: { paths: ['tests/migrations'] },
+      },
+    }
+  : {
+      primary: {
+        client: 'better-sqlite3' as const,
+        connection: { filename: ':memory:' },
+        useNullAsDefault: true,
+        migrations: { paths: ['tests/migrations'] },
+      },
+    }
+
+/**
  * Boots a real app with SQLite in memory, session, i18n and inertia, then
  * runs every migration found in tests/migrations.
  */
@@ -34,15 +65,8 @@ export async function setupApp(
       },
       config: {
         database: defineLucidConfig({
-          connection: 'sqlite',
-          connections: {
-            sqlite: {
-              client: 'better-sqlite3',
-              connection: { filename: ':memory:' },
-              useNullAsDefault: true,
-              migrations: { paths: ['tests/migrations'] },
-            },
-          },
+          connection: 'primary',
+          connections,
         }),
         session: defineSessionConfig({
           enabled: true,
@@ -69,7 +93,14 @@ export async function setupApp(
 
   const db = await app.container.make('lucid.db')
   const { MigrationRunner } = await import('@adonisjs/lucid/migration')
-  const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'sqlite' })
+  if (usePg) {
+    // Every app of the suite expects an empty database, which SQLite in
+    // memory gives for free.
+    await db.rawQuery(
+      'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions CASCADE'
+    )
+  }
+  const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'primary' })
   await migrator.run()
 
   return { app, db }

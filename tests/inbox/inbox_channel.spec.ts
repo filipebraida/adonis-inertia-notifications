@@ -7,6 +7,9 @@ import type { InboxBroadcaster, InboxCounts, NotifiableRef } from '../../src/typ
 import InvoicePaidNotification from '../fixtures/notifications/invoice_paid_notification.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
+/** A raw json column comes back as text from SQLite and parsed from Postgres. */
+const json = (value: unknown) => (typeof value === 'string' ? JSON.parse(value) : (value as any))
+
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 
 const user = { id: 1, notificationTargets: () => ({ inbox: { notifiableId: '1' } }) }
@@ -48,7 +51,7 @@ test.group('Inbox channel', (group) => {
     assert.equal(row.notifiable_type, 'users')
     assert.equal(row.notifiable_id, '1')
     assert.equal(row.tenant_id, '')
-    assert.equal(JSON.parse(row.data).title, 'Invoice paid')
+    assert.equal(json(row.data).title, 'Invoice paid')
     assert.match(row.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7/)
   })
 
@@ -106,7 +109,7 @@ test.group('Inbox channel', (group) => {
       .send()
     const all = await rows()
     assert.lengthOf(all, 1)
-    assert.equal(JSON.parse(all[0].data).title, 'Invoice paid')
+    assert.equal(json(all[0].data).title, 'Invoice paid')
     assert.lengthOf(arrived, 1)
   })
 
@@ -178,7 +181,7 @@ test.group('Inbox channel', (group) => {
     const all = await rows()
     assert.lengthOf(all, 1)
     assert.equal(all[0].id, first.id)
-    assert.equal(JSON.parse(all[0].data).title, 'Second')
+    assert.equal(json(all[0].data).title, 'Second')
     assert.isNull(all[0].read_at)
     assert.isNull(all[0].seen_at)
     assert.isNull(all[0].archived_at)
@@ -196,7 +199,7 @@ test.group('Inbox channel', (group) => {
     )
     const all = await rows()
     assert.lengthOf(all, 1)
-    assert.include(['First', 'Second'], JSON.parse(all[0].data).title)
+    assert.include(['First', 'Second'], json(all[0].data).title)
   })
 
   test('publishes arrived with counts, but not for quiet messages', async ({ assert }) => {

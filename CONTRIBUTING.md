@@ -4,6 +4,7 @@
 
 ```sh
 pnpm test        # lint + the whole suite (SQLite, happy-dom)
+pnpm test:pg     # the same suite on Postgres (PG_HOST, PG_PORT, PG_USER, PG_PASSWORD, PG_DATABASE)
 pnpm typecheck
 pnpm build
 ```

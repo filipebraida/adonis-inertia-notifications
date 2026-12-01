@@ -351,7 +351,7 @@ test.group('InboxManager | operations', (group) => {
     assert.isTrue(await manager.update(me, 'k', (data) => ({ ...data, title: 'Changed' })))
     const current = await manager.find(me, id)
     assert.equal(current!.data.title, 'Changed')
-    assert.equal(await col(id, 'read_at'), readAt)
+    assert.deepEqual(await col(id, 'read_at'), readAt)
     assert.deepEqual(changed[1].change, { action: 'update', ids: [id] })
 
     assert.isFalse(await manager.update(me, 'missing', (data) => data))

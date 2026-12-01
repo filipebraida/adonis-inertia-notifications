@@ -46,3 +46,31 @@ jobs:
         run: npm install
       - name: Run tests
         run: npm test
+
+  # The package writes some SQL by hand (upserts, date formats, json
+  # columns), so the same suite also runs on the database most apps use.
+  tests-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: root
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: inbox_pkg_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U root"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install
+        run: npm install
+      - name: Run tests on Postgres
+        run: npm run test:pg
