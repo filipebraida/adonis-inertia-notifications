@@ -80,6 +80,37 @@ test.group('serializeItem', () => {
     assert.isNull(serializeItem(makeRow({ ...baseData, body: null }), null).body)
   })
 
+  test('falls back to interpolate when formatRawMessage throws', ({ assert }) => {
+    const { translator } = fakeTranslator([])
+    translator.formatRawMessage = () => {
+      throw new Error('bad message')
+    }
+    assert.equal(serializeItem(makeRow(), translator).title, 'Invoice 42 paid')
+  })
+
+  test('falls back to interpolate when formatMessage throws', ({ assert }) => {
+    const { translator } = fakeTranslator(['Invoice {number} paid'])
+    translator.formatMessage = () => {
+      throw new Error('bad message')
+    }
+    assert.equal(serializeItem(makeRow(), translator).title, 'Invoice 42 paid')
+  })
+
+  test('tolerates rows without titleValues and bodyValues', ({ assert }) => {
+    const legacy = { ...baseData, body: 'Paid by {name}' } as Partial<InboxData>
+    delete legacy.titleValues
+    delete legacy.bodyValues
+    const item = serializeItem(makeRow(legacy as InboxData), null)
+    assert.equal(item.title, 'Invoice {number} paid')
+    assert.equal(item.body, 'Paid by {name}')
+  })
+
+  test('emits dates as UTC ISO strings', ({ assert }) => {
+    const row = makeRow()
+    row.createdAt = DateTime.fromISO('2026-12-01T07:00:00', { zone: 'America/Sao_Paulo' })
+    assert.equal(serializeItem(row, null).createdAt, '2026-12-01T10:00:00.000Z')
+  })
+
   test('returns null for unset dates', ({ assert }) => {
     const row = makeRow()
     row.readAt = null

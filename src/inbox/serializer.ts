@@ -32,9 +32,15 @@ export function interpolate(text: string, values: Record<string, unknown>): stri
  */
 function translate(text: string, values: Record<string, unknown>, translator: Translator) {
   if (!translator) return interpolate(text, values)
-  return translator.hasMessage(text)
-    ? translator.formatMessage(text, values)
-    : translator.formatRawMessage(text, values)
+  // intl-messageformat throws on malformed messages (unbalanced braces, missing
+  // values); one bad row must not turn the whole list into a 500.
+  try {
+    return translator.hasMessage(text)
+      ? translator.formatMessage(text, values)
+      : translator.formatRawMessage(text, values)
+  } catch {
+    return interpolate(text, values)
+  }
 }
 
 function iso(date: DateTime | null): string | null {
@@ -43,13 +49,16 @@ function iso(date: DateTime | null): string | null {
 
 export function serializeItem(row: InboxNotification, translator: Translator): InboxItem {
   const data = row.data
+  // Rows written by older versions may lack the values objects.
+  const titleValues = data.titleValues ?? {}
+  const bodyValues = data.bodyValues ?? {}
   return {
     id: row.id,
     type: row.type,
     category: row.category,
     group: row.groupKey,
-    title: translate(data.title, data.titleValues, translator),
-    body: data.body === null ? null : translate(data.body, data.bodyValues, translator),
+    title: translate(data.title, titleValues, translator),
+    body: data.body === null ? null : translate(data.body, bodyValues, translator),
     icon: data.icon,
     image: data.image,
     url: data.url,
