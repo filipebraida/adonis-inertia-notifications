@@ -47,7 +47,12 @@ const connections = usePg
  * runs every migration found in tests/migrations.
  */
 export async function setupApp(
-  opts: { inbox?: InboxConfig; providers?: ProviderNode['file'][] } = {}
+  opts: {
+    inbox?: InboxConfig
+    providers?: ProviderNode['file'][]
+    /** `memory` stores sessions where a test can read them, as the Japa session plugin does. */
+    sessionStore?: 'cookie' | 'memory'
+  } = {}
 ) {
   const ignitor = new IgnitorFactory()
     .withCoreConfig()
@@ -72,7 +77,7 @@ export async function setupApp(
           enabled: true,
           age: '2h',
           cookie: {},
-          store: 'cookie',
+          store: opts.sessionStore ?? 'cookie',
           stores: { cookie: stores.cookie() },
         }),
         i18n: defineI18nConfig({

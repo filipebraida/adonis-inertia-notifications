@@ -9,6 +9,12 @@ import { TOASTS_HEADER, type ToastData } from '../wire.js'
 export interface ToastResponse {
   headers: (() => Record<string, unknown>) | Record<string, unknown>
   body?: (() => unknown) | unknown
+  /**
+   * The session flash the response wrote, as the `@adonisjs/session` Japa
+   * plugin exposes it on api-client responses (`sessionApiClient(app)`).
+   * That is where a redirect leaves its toasts.
+   */
+  flashMessages?: () => unknown
 }
 
 /** The only part of `@japa/assert` the helpers use: `assert.fail(message)`. */
@@ -93,19 +99,45 @@ function fromBody(body: unknown, key: string): ToastData[] {
 }
 
 /**
- * Every toast a response delivered: the `X-Notifications-Toasts` header of a
- * JSON response, plus the flash of an Inertia page (request it with
- * `X-Inertia: true` so the body is the page object). A toast that was
- * flashed by a redirect shows on the response of the next rendered page.
+ * The toasts the response flashed to the session (a redirect), when the
+ * response carries the Japa session plugin's `flashMessages()`. The
+ * middleware flashes the list itself; `{ toasts }` is accepted too. A
+ * response without the plugin's session data has none.
+ */
+function fromSession(response: ToastResponse, key: string): ToastData[] {
+  if (typeof response.flashMessages !== 'function') return []
+  let flash: unknown
+  try {
+    flash = response.flashMessages()
+  } catch {
+    // The macro exists once the plugin is registered, but the session bag
+    // is only set on responses of requests that went through it.
+    return []
+  }
+  if (!isRecord(flash)) return []
+  const found = flash[key]
+  if (Array.isArray(found)) return found as ToastData[]
+  if (isRecord(found) && Array.isArray(found.toasts)) return found.toasts as ToastData[]
+  return []
+}
+
+/**
+ * Every toast a response delivered: the `X-Notifications-Toasts` header
+ * (any non-Inertia response), the flash of an Inertia page (request it with
+ * `X-Inertia: true` so the body is the page object), and, with the Japa
+ * session plugin, the toasts a redirect flashed to the session. The same
+ * toast found in several places counts once, by id.
  */
 export function readToasts(response: ToastResponse, options: ReadToastsOptions = {}): ToastData[] {
   const headers =
     (typeof response.headers === 'function' ? response.headers() : response.headers) ?? {}
   const body = typeof response.body === 'function' ? response.body() : response.body
   const header = lookup(headers, TOASTS_HEADER)
+  const key = options.flashKey ?? 'notifications'
   const all = [
     ...(header ? fromHeader(header) : []),
-    ...fromBody(body, options.flashKey ?? 'notifications'),
+    ...fromBody(body, key),
+    ...fromSession(response, key),
   ]
   // A hand-built response can carry the same toast in both places.
   const seen = new Set<string>()

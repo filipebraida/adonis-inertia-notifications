@@ -2,6 +2,9 @@ import { createServer, type Server as HttpServer } from 'node:http'
 import { test } from '@japa/runner'
 import { ExceptionHandler, type HttpContext } from '@adonisjs/core/http'
 import supertest from 'supertest'
+import { configProvider } from '@adonisjs/core'
+import { CookieClient } from '@adonisjs/core/http'
+import { SessionClient } from '@adonisjs/session/client'
 
 import { ToastAction } from '../../src/toast/toast_action.js'
 import { flashToasts } from '../../src/toast/flash.js'
@@ -11,8 +14,8 @@ import { setupApp, teardownApp } from '../helpers.js'
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 const servers: HttpServer[] = []
 
-async function setup() {
-  const { app } = await setupApp({})
+async function setup(opts: { sessionStore?: 'cookie' | 'memory' } = {}) {
+  const { app } = await setupApp(opts)
   apps.push(app)
   const router = await app.container.make('router')
   router.get('/json', (ctx: HttpContext) => {
@@ -55,7 +58,28 @@ async function setup() {
     }
     return res
   }
-  return { get }
+  /**
+   * What the Japa session plugin attaches to an api-client response: the
+   * session the response wrote, read back from the store, so
+   * `response.flashMessages()` returns what the request flashed.
+   */
+  const withSessionBag = async (res: Awaited<ReturnType<typeof get>>) => {
+    const config = await configProvider.resolve<any>(app, app.config.get('session'))
+    const cookie = ((res.headers['set-cookie'] as unknown as string[] | undefined) ?? []).find(
+      (c) => c.startsWith(`${config.cookieName}=`)
+    )
+    const raw = decodeURIComponent(cookie!.split(';')[0].split('=').slice(1).join('='))
+    const encryption = await app.container.make('encryption')
+    const sessionId = new CookieClient(encryption as any).parse(config.cookieName, raw)
+    const bag = await new SessionClient(config.stores.memory()).load(sessionId)
+    return {
+      headers: () => res.headers as Record<string, unknown>,
+      body: () => res.body,
+      flashMessages: () => bag.flashMessages,
+      flashMessage: (key: string) => bag.flashMessages[key],
+    }
+  }
+  return { get, withSessionBag }
 }
 
 /** Fails like @japa/assert does, so a failing helper can be observed. */
@@ -106,6 +130,32 @@ test.group('testing helpers', (group) => {
     assert.equal(redirect.status, 302)
     assertNoToasts(assert, redirect)
     assertToast(assert, await get('/page'), { title: 'After redirect', type: 'warning' })
+  })
+
+  test('reads the toasts a redirect flashed, from the Japa session plugin', async ({ assert }) => {
+    const { get, withSessionBag } = await setup({ sessionStore: 'memory' })
+    const redirect = await withSessionBag(await get('/redirect'))
+    assert.equal(redirect.headers().location, '/page')
+    assertToast(assert, redirect, { title: 'After redirect', type: 'warning' })
+    assert.lengthOf(readToasts(redirect), 1)
+    // A custom flash key is honoured, and other keys are not toasts.
+    assert.deepEqual(readToasts(redirect, { flashKey: 'other' }), [])
+    // Read once by id, also when the flash shape is `{ toasts }`.
+    const [toast] = readToasts(redirect)
+    const doubled = {
+      headers: {},
+      body: { flash: { notifications: { toasts: [toast] } } },
+      flashMessages: () => ({ notifications: { toasts: [toast] } }),
+    }
+    assert.lengthOf(readToasts(doubled), 1)
+    // A response without the plugin's session bag is read as before.
+    const broken = {
+      headers: {},
+      flashMessages: () => {
+        throw new TypeError('no sessionBag')
+      },
+    }
+    assert.deepEqual(readToasts(broken), [])
   })
 
   test('assertNoToasts passes without toasts', async ({ assert }) => {
