@@ -4,7 +4,7 @@
  * stay internal so they can change without a breaking release.
  */
 export { getNotificationsClient, initNotifications } from './init.js'
-export type { InitOptions, NotificationsClient } from './init.js'
+export type { InitOptions, NotificationsClient, RuntimeOptions } from './init.js'
 export type {
   ErrorToastContent,
   ErrorToastEntry,
@@ -18,7 +18,17 @@ export { transmitAdapter } from './realtime.js'
 export type { RealtimeAdapter } from './realtime.js'
 export { runAction } from './actions.js'
 export { InboxHttpError } from './http.js'
-export type { InboxApi, InboxState } from './inbox_store.js'
+export { unreadCount } from './inbox_store.js'
+export type {
+  InboxApi,
+  InboxBatchAction,
+  InboxSharedState,
+  InboxState,
+  InboxView,
+  InboxViewState,
+  LoadOptions,
+  OpenClick,
+} from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
 export type {
   ActionClick,

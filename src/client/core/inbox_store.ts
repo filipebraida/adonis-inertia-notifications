@@ -1,40 +1,117 @@
 import type {
+  ActionData,
   ChangeResponse,
+  InboxCategory,
+  InboxChange,
   InboxCounts,
   InboxItem,
   InboxResult,
   InboxSharedProp,
+  InboxTab,
   RealtimeMessage,
 } from '../../wire.js'
-import type { InboxHttp, InboxHttpError } from './http.js'
-import type { PageSource } from './inertia.js'
+import { runAction } from './actions.js'
+import type { BatchRouteAction, InboxHttp, InboxHttpError } from './http.js'
+import type { InertiaBindings, PageSource } from './inertia.js'
 import {
-  applyChange,
-  belongsTo,
+  adjustCounts,
+  applyToList,
+  entersView,
   replaceItem,
   restoreItem,
+  transitionItem,
   type InboxFilter,
 } from './inbox_reducers.js'
 import { createStore, type ExternalStore } from './store.js'
+import { isModifiedClick, type ActionClick } from './toast_store.js'
 
-export interface InboxState {
+/** What every list of the page shares: one per client. */
+export interface InboxSharedState {
   /** The shared prop was seen at least once. */
   ready: boolean
   url: string
   channel: string | null
   allowedActions: string[]
+  /** The server's latest counts, kept by their `at` stamp (never older ones). */
   counts: InboxCounts
   revision: string | null
+  /** The configured categories, in order; `[]` when none. */
+  categories: InboxCategory[]
+  /** The configured tabs, in order; `[]` when none. */
+  tabs: InboxTab[]
+  /** Whether the panel shows category chips. */
+  categoryFilter: boolean
+  /** Whether items can be selected for batch actions (`batch()` 404s otherwise, `'seen'` aside). */
+  selectable: boolean
+  /**
+   * The last action that failed (read, archive, batch...), whichever list
+   * it was made from. Actions touch every list at once, so their failure is
+   * one too; the next action, or `clearError()`, clears it. Load failures
+   * stay in each view's own `error`.
+   */
+  actionError: InboxHttpError | Error | null
+}
+
+/** One list of the page (the panel, a full page, a widget), by name. */
+export interface InboxViewState {
+  filter: InboxFilter
+  category: string | null
+  /** A configured tab key, or `null` for the built-in filters alone. */
+  tab: string | null
   items: InboxItem[]
   loaded: boolean
   nextCursor: string | null
-  filter: InboxFilter
   loading: boolean
+  /** The last load of this list that failed. */
   error: InboxHttpError | Error | null
+  /** Arrivals held behind the "N new" pill while `holdArrivals(true)`, newest first. */
+  pending: InboxItem[]
 }
 
+/** The shared state and the default view, merged (what `useNotifications()` returns). */
+export type InboxState = InboxSharedState & InboxViewState
+
+/** What a list shows. Omitted fields keep their current value; `null` clears. */
+export interface LoadOptions {
+  filter?: InboxFilter
+  category?: string | null
+  tab?: string | null
+}
+
+export interface InboxView {
+  readonly name: string
+  store: ExternalStore<InboxViewState>
+  /**
+   * Loads the first page, replacing the items. A filter alone is accepted
+   * for compatibility (`load('unread')`). Changing the filter, category or
+   * tab clears the list while it loads; a new load supersedes a `load` or
+   * `loadMore` of this view still in flight.
+   */
+  load(opts?: InboxFilter | LoadOptions): Promise<void>
+  loadMore(): Promise<void>
+  /** Clears this view's load error. */
+  clearError(): void
+  /**
+   * While on, new arrivals wait in `pending` instead of entering the list,
+   * so rows do not move under the reader; turning it off shows them.
+   * Counts move regardless.
+   */
+  holdArrivals(hold: boolean): void
+  /** Moves `pending` to the top of the list. */
+  showPending(): void
+}
+
+/** What `batch()` does. `'delete'` is `remove()` in bulk. */
+export type InboxBatchAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
+
+/** A click as `open()` reads it: a DOM `MouseEvent` or React's fits. */
+export type OpenClick = ActionClick & { defaultPrevented?: boolean }
+
 export interface InboxApi {
-  store: ExternalStore<InboxState>
+  /** What every view shares; each view has its own store (`view(name).store`). */
+  store: ExternalStore<InboxSharedState>
+  /** The view of that name, created on first use. `'default'` when omitted. */
+  view(name?: string): InboxView
   /**
    * Feeds the store from the shared prop; `null` clears it (logout). Only a
    * page that came from the server (the default) carries fresh counts: from
@@ -46,30 +123,58 @@ export interface InboxApi {
    * ends there, since nothing says one will ever come.
    */
   hydrate(prop: InboxSharedProp | null | undefined, opts?: { source?: PageSource }): void
-  /** Loads the first page of a filter, replacing the items. */
-  load(filter?: InboxFilter): Promise<void>
-  loadMore(): Promise<void>
   read(id: string): Promise<void>
   unread(id: string): Promise<void>
   archive(id: string): Promise<void>
   unarchive(id: string): Promise<void>
   remove(id: string): Promise<void>
   complete(id: string, action?: number): Promise<void>
-  markAllRead(): Promise<void>
+  /** Marks every item read, or those of one category, up to the newest one shown. */
+  markAllRead(scope?: { category?: string | null }): Promise<void>
   markAllSeen(): Promise<void>
+  /** Archives every item, or those of one category, up to the newest one shown. */
+  archiveAll(scope?: { category?: string | null }): Promise<void>
+  /**
+   * Applies an action to the given items, in requests of 100. `'seen'` uses
+   * its own route, always available; the others answer 404 when the app
+   * turned `selectable` off, which lands in `actionError` like any failure.
+   */
+  batch(action: InboxBatchAction, ids: string[]): Promise<void>
+  /**
+   * Marks the item read (not awaited) and visits its url through the same
+   * rules as an action (`runAction`): Inertia for this origin, a plain
+   * navigation otherwise, unsafe urls refused. A click with a modifier key
+   * is left to the browser (the row is a link); a prevented one does nothing.
+   */
+  open(item: InboxItem, event?: OpenClick): void
+  /**
+   * Called once per item that arrives in real time, with the item (fetched
+   * once and shared with every view). Not for items a page or `loadMore`
+   * brings, nor for replays. Returns a function that stops it.
+   */
+  onArrival(listener: (item: InboxItem) => void): () => void
+  /** Clears `actionError`. */
+  clearError(): void
   /** Applies a change that happened elsewhere (realtime channel or another tab). */
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
   onChange(listener: (msg: RealtimeMessage) => void): () => void
   /**
    * Catches up after messages may have been missed (reconnect, polling):
-   * fetches the counts and, unless `list` is false, reloads the loaded page
-   * in the background. Does nothing before the shared prop is seen.
+   * fetches the counts and, unless `list` is false, reloads every loaded
+   * view in the background. Does nothing before the shared prop is seen.
    */
   refresh(opts?: { list?: boolean }): Promise<void>
 }
 
-function initialState(): InboxState {
+export interface InboxApiOptions {
+  /** What `open()` visits through; without it, urls load as plain navigations. */
+  bindings?: InertiaBindings | null
+}
+
+export const DEFAULT_VIEW = 'default'
+
+function initialShared(): InboxSharedState {
   return {
     ready: false,
     url: '',
@@ -77,20 +182,63 @@ function initialState(): InboxState {
     allowedActions: [],
     counts: { unread: 0, unseen: 0, at: 0 },
     revision: null,
-    items: [],
-    loaded: false,
-    nextCursor: null,
-    filter: 'all',
-    loading: false,
-    error: null,
+    categories: [],
+    tabs: [],
+    categoryFilter: false,
+    selectable: true,
+    actionError: null,
   }
 }
 
-/** Stable reference: `getServerSnapshot` must not return a new object each call. */
-const SERVER_STATE: InboxState = Object.freeze(initialState())
+function initialView(): InboxViewState {
+  return {
+    filter: 'all',
+    category: null,
+    tab: null,
+    items: [],
+    loaded: false,
+    nextCursor: null,
+    loading: false,
+    error: null,
+    pending: [],
+  }
+}
+
+/** Stable references: `getServerSnapshot` must not return a new object each call. */
+const SERVER_SHARED: InboxSharedState = Object.freeze(initialShared())
+const SERVER_VIEW: InboxViewState = Object.freeze(initialView())
 
 /** Past this many messages during one fetch, reloading beats replaying. */
 const MAX_BUFFERED = 20
+/** The server's limit of ids per batch request. */
+const BATCH_SIZE = 100
+/** Items fetched for arrivals and edits, kept so every view and listener shares one request. */
+const MAX_CACHED = 100
+/** Arrival ids remembered so a repeated message does not announce an item twice. */
+const MAX_ANNOUNCED = 500
+
+/**
+ * The unread count for a chip or a tab: the live map of the counts when the
+ * server sends one, else the number the prop came with. Without a scope,
+ * the inbox's.
+ */
+export function unreadCount(
+  state: Pick<InboxSharedState, 'counts' | 'categories' | 'tabs'>,
+  scope: { category?: string | null; tab?: string | null } = {}
+): number {
+  if (scope.tab !== undefined && scope.tab !== null) {
+    return (
+      state.counts.tabs?.[scope.tab] ?? state.tabs.find((t) => t.key === scope.tab)?.unread ?? 0
+    )
+  }
+  if (scope.category !== undefined && scope.category !== null) {
+    const key = scope.category
+    return (
+      state.counts.categories?.[key] ?? state.categories.find((c) => c.key === key)?.unread ?? 0
+    )
+  }
+  return state.counts.unread
+}
 
 /** Two optional per-key count maps (`categories`, `tabs`) hold the same numbers. */
 function sameMap(a?: Record<string, number>, b?: Record<string, number>) {
@@ -126,197 +274,484 @@ function sameList(a: string[], b: string[]) {
   return a.length === b.length && a.every((v, i) => v === b[i])
 }
 
+/** Small JSON-shaped prop entries (categories, tabs), compared by value. */
+function sameEntries(a: unknown[], b: unknown[]) {
+  return a.length === b.length && JSON.stringify(a) === JSON.stringify(b)
+}
+
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
 
+/** The newest (largest) id of a list; ids are UUIDv7, so they sort by time. */
+function newestId(items: InboxItem[]): string | undefined {
+  let max: string | undefined
+  for (const item of items) if (max === undefined || item.id > max) max = item.id
+  return max
+}
+
+/** A plain link action, so `open()` follows the url rule and visit logic of every action. */
+function linkTo(url: string): ActionData {
+  return {
+    label: '',
+    url,
+    method: 'get',
+    data: null,
+    external: false,
+    newTab: false,
+    event: null,
+    payload: null,
+    preserveScroll: null,
+    preserveState: null,
+    only: null,
+    keepOpen: false,
+    altText: null,
+    result: null,
+  }
+}
+
+type Scope = Pick<InboxViewState, 'filter' | 'category' | 'tab'>
+
 /**
- * The inbox as the browser sees it. Every change produces a new state and
- * a new items array, while untouched items keep their identity.
- *
- * Errors never reject the returned promises: they land in `state.error`,
- * which the UI reads, and the next action or load clears it.
+ * A message held for a view whose page is in flight, with the items the
+ * other views listed when it came (an item archived in one list may enter
+ * this one when the replay runs, after the other list dropped it).
  */
-export function createInboxApi(http: InboxHttp): InboxApi {
-  const core = createStore<InboxState>(initialState(), SERVER_STATE)
-  const listeners = new Set<(msg: RealtimeMessage) => void>()
-  const get = core.get
-  const patch = (next: Partial<InboxState>) => core.set({ ...get(), ...next })
+interface Held {
+  msg: RealtimeMessage
+  known: Map<string, InboxItem>
+}
 
-  // Bumped by every list (re)load and by logout. A response that comes back
-  // with an older number belongs to a superseded list and is dropped.
-  let seq = 0
-
-  // Bumped when the inbox starts belonging to someone else (logout, another
-  // user or tenant, another endpoint). An action answer from before that
-  // describes the previous inbox and must not touch the new one.
-  let epoch = 0
-
+/** A view's state and the bookkeeping of its fetches. */
+interface ViewCtl {
+  core: ReturnType<typeof createStore<InboxViewState>>
+  api: InboxView
+  // Bumped by every list (re)load of this view and by a reset. A response
+  // that comes back with an older number belongs to a superseded list.
+  seq: number
   // Realtime messages (and this tab's own confirmed changes) received while
-  // a page fetch is in flight. The page was read before them, so applying
-  // them right away would be undone when it lands: they are replayed on top
-  // of it instead. `null` when no fetch is pending; past MAX_BUFFERED the
-  // replay gives way to one more reload.
-  let buffered: RealtimeMessage[] | null = null
-  let overflowed = false
-
+  // a page fetch of this view is in flight. The page was read before them,
+  // so applying them right away would be undone when it lands: they are
+  // replayed on top of it instead. `null` when no fetch is pending; past
+  // MAX_BUFFERED the replay gives way to one more reload.
+  buffered: Held[] | null
+  overflowed: boolean
   // The fetches the buffer waits for (a full page and/or a loadMore). The
   // replay runs once the last one lands. A full page supersedes every
   // fetch before it, so it takes the buffer over alone.
-  const owners = new Set<number>()
-  let nextOwner = 0
+  owners: Set<number>
+  nextOwner: number
+  // Ids removed by delete/retract since this view's last full page. A late
+  // item fetch or a failed action's restore must not bring them back.
+  tombstones: Set<string>
+  holding: boolean
+  // A load asked for before the shared prop names the url: a page's mount
+  // effect can run before Inertia reports the first page. It runs once the
+  // prop arrives (the last scope asked wins), or ends with a logout prop.
+  waiting: { scope: Scope; done: Array<() => void> } | null
+  // A refetch of a tab view, scheduled so a burst of messages costs one.
+  stale: ReturnType<typeof setTimeout> | null
+}
 
-  // Ids removed by delete/retract since the last full page. A late item
-  // fetch or a failed action's restore must not bring them back.
-  const tombstones = new Set<string>()
+/**
+ * The inbox as the browser sees it: one shared state (counts, config) and
+ * any number of named lists ("views"), each with its own filter, category,
+ * tab, pages and fetch bookkeeping. An action, a realtime message and a
+ * reload reach every view; each decides whether an item enters it.
+ *
+ * Every change produces a new state and a new items array, while untouched
+ * items keep their identity. Errors never reject the returned promises:
+ * they land in `actionError` (actions) or the view's `error` (loads).
+ */
+export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): InboxApi {
+  const shared = createStore<InboxSharedState>(initialShared(), SERVER_SHARED)
+  const listeners = new Set<(msg: RealtimeMessage) => void>()
+  const arrivalListeners = new Set<(item: InboxItem) => void>()
+  const views = new Map<string, ViewCtl>()
+  const get = shared.get
+  const patch = (next: Partial<InboxSharedState>) => shared.set({ ...get(), ...next })
+  const setCounts = (next: InboxCounts) => {
+    const counts = latest(get().counts, next)
+    if (counts !== get().counts) patch({ counts })
+  }
+
+  // Bumped when the inbox starts belonging to someone else (logout, another
+  // user or tenant, another endpoint). An answer from before that describes
+  // the previous inbox and must not touch the new one.
+  let epoch = 0
+
+  // Bumped by every page fetch of any view and by a reset: counts read
+  // before one of them are not the latest word.
+  let pageSeq = 0
 
   // The newest ids of the shared prop, the bound of "mark all" when no list
   // is loaded yet. Not part of the state: nothing renders it.
   let latestIds: string[] = []
 
-  function openBuffer(supersedes: boolean): number {
-    const owner = ++nextOwner
-    if (supersedes) owners.clear()
-    owners.add(owner)
-    if (buffered === null) buffered = []
+  // One fetch per item, shared by every view and arrival listener. A change
+  // to the item drops its entry, so a later reader asks again.
+  const itemCache = new Map<string, Promise<InboxItem | null>>()
+
+  // Arrivals already announced to `onArrival`, and those whose item is
+  // still being fetched (a delete meanwhile cancels the announcement).
+  const announced = new Set<string>()
+  const announcing = new Map<string, { cancelled: boolean }>()
+
+  const vget = (v: ViewCtl) => v.core.get()
+  const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
+  const scopeOf = (v: ViewCtl): Scope => {
+    const { filter, category, tab } = vget(v)
+    return { filter, category, tab }
+  }
+  const sameScope = (a: Scope, b: Scope) =>
+    a.filter === b.filter && a.category === b.category && a.tab === b.tab
+
+  /** Every listed item (pending ones too), by id, as the views show it now. */
+  function collectKnown(): Map<string, InboxItem> {
+    const known = new Map<string, InboxItem>()
+    for (const v of views.values()) {
+      const s = vget(v)
+      for (const item of s.items) if (!known.has(item.id)) known.set(item.id, item)
+      for (const item of s.pending) if (!known.has(item.id)) known.set(item.id, item)
+    }
+    return known
+  }
+
+  function fetchItem(id: string): Promise<InboxItem | null> {
+    let entry = itemCache.get(id)
+    if (!entry) {
+      const startEpoch = epoch
+      const fetched: Promise<InboxItem | null> = http.item(id).then(
+        (res) => (epoch === startEpoch ? res.item : null),
+        () => {
+          // Gone or unreachable: the next reader may ask again.
+          if (itemCache.get(id) === fetched) itemCache.delete(id)
+          return null
+        }
+      )
+      entry = fetched
+      itemCache.set(id, entry)
+      if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
+    }
+    return entry
+  }
+
+  /** Forgets what is known about these items: they changed. */
+  function touched(ids: Iterable<string>, removed: boolean) {
+    for (const id of ids) {
+      itemCache.delete(id)
+      if (removed) {
+        const pending = announcing.get(id)
+        if (pending) pending.cancelled = true
+      }
+    }
+  }
+
+  // ---- buffering --------------------------------------------------------
+
+  function openBuffer(v: ViewCtl, supersedes: boolean): number {
+    const owner = ++v.nextOwner
+    if (supersedes) v.owners.clear()
+    v.owners.add(owner)
+    if (v.buffered === null) v.buffered = []
     return owner
   }
 
   /** Replays the buffer once no fetch it waits for is left. */
-  async function closeBuffer(owner: number) {
+  async function closeBuffer(v: ViewCtl, owner: number) {
     // A superseded fetch (or one from before a reset) leaves the buffer to
     // whoever owns it now.
-    if (!owners.delete(owner) || owners.size > 0) return
-    const messages = buffered ?? []
-    const reload = overflowed
-    buffered = null
-    overflowed = false
-    // The reload brings fresh counts along with the list.
-    if (reload) return fetchPage(get().filter, true)
-    // `hold` already took their counts: taking them again here would undo
-    // an optimistic guess made since.
-    for (const msg of messages) await apply(msg, false)
+    if (!v.owners.delete(owner) || v.owners.size > 0) return
+    const held = v.buffered ?? []
+    const reload = v.overflowed
+    v.buffered = null
+    v.overflowed = false
+    if (reload) return fetchPage(v, scopeOf(v), true)
+    // The counts were taken when each message came: taking them again here
+    // would undo an optimistic guess made since.
+    for (const entry of held) await applyToView(v, entry)
   }
 
-  /** Holds a message for the replay; the bell shows its counts right away. */
-  function hold(msg: RealtimeMessage) {
-    patch({ counts: latest(get().counts, msg.counts) })
-    if (overflowed || buffered === null) return
-    buffered.push(msg)
-    if (buffered.length > MAX_BUFFERED) {
-      overflowed = true
-      buffered = []
+  function hold(v: ViewCtl, entry: Held) {
+    if (v.overflowed || v.buffered === null) return
+    v.buffered.push(entry)
+    if (v.buffered.length > MAX_BUFFERED) {
+      v.overflowed = true
+      v.buffered = []
     }
   }
 
-  async function fetchPage(filter: InboxFilter, background: boolean) {
-    const mine = ++seq
-    const owner = openBuffer(true)
+  // ---- loading ----------------------------------------------------------
+
+  async function fetchPage(v: ViewCtl, scope: Scope, background: boolean) {
+    const mine = ++v.seq
+    pageSeq++
+    const owner = openBuffer(v, true)
     if (!background) {
-      // Another filter's rows must not show under this one while it loads.
-      const switching = filter !== get().filter
-      patch({
+      // Another list's rows must not show under this one while it loads.
+      const switching = !sameScope(scope, scopeOf(v))
+      vpatch(v, {
         loading: true,
         error: null,
-        filter,
-        ...(switching ? { items: [], loaded: false, nextCursor: null } : {}),
+        ...scope,
+        ...(switching ? { items: [], loaded: false, nextCursor: null, pending: [] } : {}),
       })
     }
     try {
-      const res = await http.list({ filter: filter === 'all' ? undefined : filter })
-      if (mine === seq) {
-        patch({
-          items: res.items,
+      const res = await http.list({
+        filter: scope.filter === 'all' ? undefined : scope.filter,
+        tab: scope.tab,
+        category: scope.category,
+      })
+      if (mine === v.seq) {
+        const s = vget(v)
+        let items = res.items
+        let pending: InboxItem[] = []
+        if (background && v.holding && s.loaded) {
+          // A held list keeps its rows still: what the reload brings above
+          // the newest row shown waits behind the pill with the rest.
+          const shown = new Set(s.items.map((i) => i.id))
+          const top = newestId(s.items)
+          const held = new Set(s.pending.map((i) => i.id))
+          pending = s.pending.slice()
+          for (const item of items) {
+            if (shown.has(item.id) || held.has(item.id)) continue
+            if (top === undefined || item.id > top) pending = restoreItem(pending, item)
+          }
+          const waiting = new Set(pending.map((i) => i.id))
+          items = items.filter((i) => !waiting.has(i.id))
+          pending = pending.map((p) => res.items.find((i) => i.id === p.id) ?? p)
+        }
+        vpatch(v, {
+          items,
+          pending,
           nextCursor: res.nextCursor,
-          counts: latest(get().counts, res.counts),
           loaded: true,
           loading: false,
-          filter,
+          ...scope,
         })
-        tombstones.clear()
+        setCounts(res.counts)
+        v.tombstones.clear()
       }
     } catch (error) {
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
-      if (mine === seq) {
-        patch(background ? { loading: false } : { loading: false, error: toError(error) })
+      if (mine === v.seq) {
+        vpatch(v, background ? { loading: false } : { loading: false, error: toError(error) })
       }
     }
-    await closeBuffer(owner)
+    await closeBuffer(v, owner)
   }
 
-  // A load asked for before the shared prop names the url: a page's mount
-  // effect can run before Inertia reports the first page. It runs once the
-  // prop arrives (the last filter asked wins), or ends with a logout prop.
-  let waiting: { filter: InboxFilter; done: Array<() => void> } | null = null
-
-  function load(filter: InboxFilter = get().filter): Promise<void> {
-    if (get().ready) return fetchPage(filter, false)
-    const switching = filter !== get().filter
-    patch({
+  function load(v: ViewCtl, opts: InboxFilter | LoadOptions = {}): Promise<void> {
+    const given = typeof opts === 'string' ? { filter: opts } : opts
+    const current = scopeOf(v)
+    const scope: Scope = {
+      filter: given.filter ?? current.filter,
+      category: given.category === undefined ? current.category : given.category,
+      tab: given.tab === undefined ? current.tab : given.tab,
+    }
+    if (get().ready) return fetchPage(v, scope, false)
+    const switching = !sameScope(scope, current)
+    vpatch(v, {
       loading: true,
       error: null,
-      filter,
-      ...(switching ? { items: [], loaded: false, nextCursor: null } : {}),
+      ...scope,
+      ...(switching ? { items: [], loaded: false, nextCursor: null, pending: [] } : {}),
     })
     return new Promise((resolve) => {
-      waiting = { filter, done: [...(waiting?.done ?? []), resolve] }
+      v.waiting = { scope, done: [...(v.waiting?.done ?? []), resolve] }
     })
   }
 
   function releaseWaiting(run: boolean) {
-    if (!waiting) return
-    const { filter, done } = waiting
-    waiting = null
-    const settle = () => done.forEach((resolve) => resolve())
-    if (run) void fetchPage(filter, false).then(settle)
-    else settle()
+    for (const v of views.values()) {
+      if (!v.waiting) continue
+      const { scope, done } = v.waiting
+      v.waiting = null
+      const settle = () => done.forEach((resolve) => resolve())
+      if (run) void fetchPage(v, scope, false).then(settle)
+      else settle()
+    }
   }
 
-  async function loadMore() {
-    const s = get()
+  async function loadMore(v: ViewCtl) {
+    const s = vget(v)
     if (!s.loaded || s.nextCursor === null || s.loading) return
-    const mine = seq
+    const mine = v.seq
     // The next page is read before whatever arrives meanwhile, exactly
     // like a full page: messages wait for it and are replayed on top.
-    const owner = openBuffer(false)
-    patch({ loading: true, error: null })
+    const owner = openBuffer(v, false)
+    vpatch(v, { loading: true, error: null })
     try {
       const res = await http.list({
         filter: s.filter === 'all' ? undefined : s.filter,
+        tab: s.tab,
+        category: s.category,
         cursor: s.nextCursor,
       })
       // Superseded by a load, which owns the loading flag from then on.
-      if (mine === seq) {
-        const current = get().items
-        const known = new Set(current.map((i) => i.id))
+      if (mine === v.seq) {
+        const current = vget(v)
+        const known = new Set([...current.items, ...current.pending].map((i) => i.id))
         // A page read before a delete reached the server may still hold it.
-        const fresh = res.items.filter((i) => !known.has(i.id) && !tombstones.has(i.id))
-        patch({
-          items: [...current, ...fresh],
+        const fresh = res.items.filter((i) => !known.has(i.id) && !v.tombstones.has(i.id))
+        vpatch(v, {
+          items: [...current.items, ...fresh],
           nextCursor: res.nextCursor,
-          counts: latest(get().counts, res.counts),
           loading: false,
         })
+        setCounts(res.counts)
       }
     } catch (error) {
-      if (mine === seq) patch({ loading: false, error: toError(error) })
+      if (mine === v.seq) vpatch(v, { loading: false, error: toError(error) })
     }
-    await closeBuffer(owner)
+    await closeBuffer(v, owner)
   }
+
+  /**
+   * A tab matches on `meta` the server keeps to itself, so whether an item
+   * enters a tab view cannot be judged here: its first page is fetched
+   * again instead, once for a burst of messages.
+   */
+  function markStale(v: ViewCtl) {
+    if (v.stale !== null) return
+    const startEpoch = epoch
+    v.stale = setTimeout(() => {
+      v.stale = null
+      if (epoch === startEpoch && vget(v).loaded) void fetchPage(v, scopeOf(v), true)
+    }, 0)
+  }
+
+  /** Whether a change may bring an item the tab view does not list into it. */
+  function mayEnterTab(action: InboxChange['action'], filter: InboxFilter) {
+    if (action === 'update' || action === 'unarchive') return true
+    if (action === 'archive') return filter === 'archived'
+    return action === 'unread' && filter === 'unread'
+  }
+
+  // ---- applying changes -------------------------------------------------
+
+  /**
+   * Applies a change to one view: the items it lists (and holds) change in
+   * place or leave; an item listed elsewhere that now belongs here enters
+   * where it sorts, unless it is older than the pages loaded so far (the
+   * next page brings it).
+   */
+  function changeView(
+    v: ViewCtl,
+    action: InboxChange['action'],
+    ids: Set<string>,
+    known: Map<string, InboxItem>,
+    now: string,
+    result?: InboxResult
+  ) {
+    if (action === 'delete' || action === 'retract') for (const id of ids) v.tombstones.add(id)
+    const s = vget(v)
+    const match = (i: InboxItem) => ids.has(i.id)
+    let items = applyToList(s.items, s.filter, action, match, now, result)
+    const pending = applyToList(s.pending, s.filter, action, match, now, result)
+    if (s.loaded && s.tab !== null && mayEnterTab(action, s.filter)) markStale(v)
+    if (s.loaded && s.tab === null && action !== 'delete' && action !== 'retract') {
+      const listed = new Set([...items, ...pending].map((i) => i.id))
+      const oldest = s.nextCursor === null ? undefined : items[items.length - 1]?.id
+      for (const id of ids) {
+        const original = known.get(id)
+        if (!original || listed.has(id) || v.tombstones.has(id)) continue
+        const candidate =
+          action === 'update' ? original : transitionItem(original, action, now, result)
+        if (!entersView(candidate, s)) continue
+        if (oldest !== undefined && candidate.id < oldest) continue
+        items = restoreItem(items, candidate)
+      }
+    }
+    if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
+  }
+
+  /** Fetches items again and swaps them in place in every view that lists them. */
+  async function refetch(v: ViewCtl, ids: string[]) {
+    const mine = v.seq
+    await Promise.all(
+      ids.map(async (id) => {
+        const item = await fetchItem(id)
+        if (!item || mine !== v.seq) return
+        const s = vget(v)
+        const items = replaceItem(s.items, item)
+        const pending = replaceItem(s.pending, item)
+        if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
+      })
+    )
+  }
+
+  async function arrivedInView(v: ViewCtl, id: string) {
+    const s = vget(v)
+    // Before the list is loaded only the bell matters; the first load
+    // brings the full list anyway.
+    if (!s.loaded || v.tombstones.has(id)) return
+    if (s.tab !== null) return markStale(v)
+    // New items are never archived.
+    if (s.filter === 'archived') return
+    const mine = v.seq
+    const item = await fetchItem(id)
+    if (!item || mine !== v.seq || v.tombstones.has(item.id)) return
+    const current = vget(v)
+    // A `key()` send reuses the id: update the row instead of duplicating it.
+    const items = replaceItem(current.items, item)
+    const pending = replaceItem(current.pending, item)
+    if (items !== current.items || pending !== current.pending) {
+      return vpatch(v, { items, pending })
+    }
+    if (!entersView(item, current)) return
+    if (v.holding) vpatch(v, { pending: restoreItem(current.pending, item) })
+    else vpatch(v, { items: [item, ...current.items] })
+  }
+
+  async function applyToView(v: ViewCtl, { msg, known }: Held) {
+    if (msg.event === 'arrived') return arrivedInView(v, msg.id)
+    const { change } = msg
+    const ids = new Set(change.ids)
+    changeView(v, change.action, ids, known, new Date().toISOString())
+    // The local guess of a completed or edited item misses its new
+    // content (result, title...): ask the server for it.
+    if (change.action === 'update' || change.action === 'complete') {
+      const s = vget(v)
+      await refetch(
+        v,
+        [...s.items, ...s.pending].filter((i) => ids.has(i.id)).map((i) => i.id)
+      )
+    }
+  }
+
+  /** Tells the arrival listeners about a new item, once, after the views show it. */
+  async function announce(id: string) {
+    if (announced.has(id) || !get().ready) return
+    announced.add(id)
+    // Only recent ids can come again (a duplicated or replayed message).
+    if (announced.size > MAX_ANNOUNCED) announced.delete(announced.values().next().value!)
+    if (arrivalListeners.size === 0) return
+    const token = { cancelled: false }
+    announcing.set(id, token)
+    const item = await fetchItem(id)
+    if (announcing.get(id) === token) announcing.delete(id)
+    if (!item || token.cancelled) return
+    for (const fn of [...arrivalListeners]) fn(item)
+  }
+
+  // ---- actions ----------------------------------------------------------
 
   function emit(msg: RealtimeMessage) {
     for (const fn of [...listeners]) fn(msg)
   }
 
   /**
-   * Applies a change locally, then asks the server. On success the server
-   * counts win. On failure:
-   * - when nothing else touched the state meanwhile, the exact previous
-   *   items and counts come back;
+   * Applies a change to every view, then asks the server. On success the
+   * server counts win. On failure:
+   * - when nothing else touched any list or the counts meanwhile, the exact
+   *   previous lists and counts come back;
    * - otherwise (overlapping actions, realtime messages) only the items of
-   *   this action are put back, and the counts are fetched again, since
-   *   undoing a delta over someone else's change could drift.
+   *   this action are put back (and taken out of the lists they entered),
+   *   and the counts are fetched again, since undoing a delta over someone
+   *   else's change could drift.
    */
   async function optimistic(
     action: ChangeResponse['change']['action'],
@@ -324,63 +759,96 @@ export function createInboxApi(http: InboxHttp): InboxApi {
     call: () => Promise<ChangeResponse>,
     opts: { result?: InboxResult; counts?: InboxCounts } = {}
   ) {
-    const before = get()
-    const startSeq = seq
     const startEpoch = epoch
-    const originals = before.items.filter(match)
-    const after = applyChange(before, action, match, new Date().toISOString(), opts.result)
-    core.set({ ...before, ...after, counts: opts.counts ?? after.counts, error: null })
-    const applied = get()
+    const all = [...views.values()]
+    const before = new Map(all.map((v) => [v, vget(v)]))
+    const startSeq = new Map(all.map((v) => [v, v.seq]))
+    const beforeCounts = get().counts
+    const known = collectKnown()
+    const originals = [...known.values()].filter(match)
+    const ids = new Set(originals.map((i) => i.id))
+    const now = new Date().toISOString()
+    touched(ids, false)
+
+    for (const v of all) changeView(v, action, ids, known, now, opts.result)
+    patch({
+      counts: opts.counts ?? adjustCounts(beforeCounts, originals, action, now, opts.result),
+      actionError: null,
+    })
+    const applied = new Map(all.map((v) => [v, vget(v)]))
+    const appliedCounts = get().counts
 
     try {
       const res = await call()
       if (epoch !== startEpoch) return
-      if (action === 'delete') {
-        for (const item of originals) tombstones.add(item.id)
-        for (const id of res.change.ids) tombstones.add(id)
+      const removed = action === 'delete'
+      if (removed) {
+        for (const v of views.values()) {
+          for (const id of ids) v.tombstones.add(id)
+          for (const id of res.change.ids) v.tombstones.add(id)
+        }
       }
+      touched(res.change.ids, removed)
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
-      if (buffered !== null) {
-        // A page is in flight and may have been read before this change:
-        // replay it on top of the page, like a message from elsewhere.
-        hold(msg)
-      } else if (seq !== startSeq) {
-        // A page landed since the optimistic step and may have been read
-        // before the server applied the change: apply it again.
-        const s = get()
-        const ids = new Set(res.change.ids)
-        const now = new Date().toISOString()
-        const { items } = applyChange(s, action, (i) => ids.has(i.id), now, opts.result)
-        core.set({ ...s, items, counts: latest(s.counts, res.counts) })
-      } else {
-        // Last writer wins: with overlapping actions, each answer's counts
-        // replace the previous ones, and the final answer is the freshest.
-        patch({ counts: latest(get().counts, res.counts) })
+      // Last writer wins: with overlapping actions, each answer's counts
+      // replace the previous ones, and the final answer is the freshest.
+      setCounts(res.counts)
+      for (const v of views.values()) {
+        if (v.buffered !== null) {
+          // A page is in flight and may have been read before this change:
+          // replay it on top of the page, like a message from elsewhere.
+          hold(v, { msg, known })
+        } else if (v.seq !== startSeq.get(v)) {
+          // A page landed since the optimistic step and may have been read
+          // before the server applied the change: apply it again.
+          changeView(v, action, new Set(res.change.ids), known, now, opts.result)
+        }
       }
       emit(msg)
     } catch (error) {
       if (epoch !== startEpoch) return
-      const current = get()
       // An item deleted elsewhere meanwhile is gone for good, even when
-      // that left the list and the counts looking untouched.
-      const deleted = originals.some((item) => tombstones.has(item.id))
-      if (!deleted && current.items === applied.items && current.counts === applied.counts) {
-        patch({ items: before.items, counts: before.counts, error: toError(error) })
+      // that left the lists and the counts looking untouched.
+      const deleted = originals.some((o) => all.some((v) => v.tombstones.has(o.id)))
+      const untouched =
+        get().counts === appliedCounts &&
+        all.every((v) => {
+          const s = vget(v)
+          const a = applied.get(v)!
+          return s.items === a.items && s.pending === a.pending
+        })
+      if (!deleted && untouched) {
+        for (const v of all) {
+          const b = before.get(v)!
+          vpatch(v, { items: b.items, pending: b.pending })
+        }
+        patch({ counts: beforeCounts, actionError: toError(error) })
         return
       }
-      // A reload since the action already shows the server's truth.
-      let items = current.items
-      if (seq === startSeq) {
+      for (const v of all) {
+        // A reload since the action already shows the server's truth.
+        if (v.seq !== startSeq.get(v)) continue
+        const b = before.get(v)!
+        const s = vget(v)
+        let items = s.items
+        let pending = s.pending
         for (const original of originals) {
-          if (belongsTo(original, current.filter) && !tombstones.has(original.id)) {
+          if (v.tombstones.has(original.id)) continue
+          if (b.items.some((i) => i.id === original.id)) {
             items = restoreItem(items, original)
+          } else if (b.pending.some((i) => i.id === original.id)) {
+            pending = restoreItem(pending, original)
+          } else {
+            // It entered this list with the action: it leaves with it.
+            items = items.filter((i) => i.id !== original.id)
           }
         }
+        if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
       }
-      patch({ items, error: toError(error) })
+      patch({ actionError: toError(error) })
       try {
         const fresh = await http.counts()
-        if (epoch === startEpoch) patch({ counts: latest(get().counts, fresh.counts) })
+        if (epoch === startEpoch) setCounts(fresh.counts)
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -391,131 +859,152 @@ export function createInboxApi(http: InboxHttp): InboxApi {
 
   /** Forgets everything tied to the current inbox (logout or another one). */
   function reset() {
-    seq++
     epoch++
-    buffered = null
-    overflowed = false
-    owners.clear()
-    tombstones.clear()
+    pageSeq++
+    for (const v of views.values()) {
+      v.seq++
+      v.buffered = null
+      v.overflowed = false
+      v.owners.clear()
+      v.tombstones.clear()
+      if (v.stale !== null) clearTimeout(v.stale)
+      v.stale = null
+    }
+    itemCache.clear()
+    announced.clear()
+    for (const token of announcing.values()) token.cancelled = true
+    announcing.clear()
   }
 
-  function markAll(kind: 'read' | 'seen') {
+  function markAll(kind: 'read' | 'seen' | 'archive', scope: { category?: string | null } = {}) {
+    const category = scope.category ?? null
     // The newest id the user could see bounds the bulk change, so whatever
-    // arrived after that is left alone: the newest loaded item, or the
-    // newest id of the shared prop when no list is loaded.
-    const s = get()
-    const before =
-      s.filter !== 'archived' && s.items.length > 0
-        ? s.items.reduce((max, i) => (i.id > max ? i.id : max), s.items[0].id)
-        : latestIds[0]
+    // arrived after that is left alone: the newest row of the lists outside
+    // the archive, or the newest id of the shared prop when none is loaded.
+    // Held arrivals were not seen, so they do not count.
+    const lists = [...views.values()].map(vget).filter((s) => s.loaded)
+    const shown = lists.filter((s) => s.filter !== 'archived')
+    const before = newestId(shown.flatMap((s) => s.items)) ?? latestIds[0]
     // The bound covers every counted item (they all sort at or below the
     // newest one the user could see), including those on pages not loaded
     // yet: counting down only the loaded rows would leave the bell showing
-    // the rest until the server answers. In the archived filter the loaded
-    // rows are not counted and the bound is a guess, so the counts wait.
-    const counts =
-      s.loaded && s.filter === 'archived'
-        ? undefined
-        : kind === 'read'
-          ? { ...s.counts, unread: 0, unseen: 0 }
-          : { ...s.counts, unseen: 0 }
+    // the rest until the server answers. When only archived lists are
+    // loaded, the bound is a guess and the counts wait for the server.
+    const c = get().counts
+    let counts: InboxCounts | undefined
+    if (lists.length === 0 || shown.length > 0) {
+      if (kind === 'seen') {
+        counts = { ...c, unseen: 0 }
+      } else if (category === null) {
+        const zero = (m?: Record<string, number>) =>
+          m && Object.fromEntries(Object.keys(m).map((k) => [k, 0]))
+        counts = { ...c, unread: 0, unseen: 0 }
+        if (c.categories) counts.categories = zero(c.categories)
+        if (c.tabs) counts.tabs = zero(c.tabs)
+      } else {
+        // How many of the category are unseen is not known: the server says.
+        const own = c.categories?.[category] ?? 0
+        counts = { ...c, unread: Math.max(0, c.unread - own) }
+        if (c.categories) counts.categories = { ...c.categories, [category]: 0 }
+      }
+    }
+    const body: { before?: string; category?: string } = {}
+    if (before !== undefined) body.before = before
+    if (category !== null) body.category = category
     return optimistic(
       kind,
-      (i) => i.archivedAt === null && (before === undefined || i.id <= before),
-      () => http.bulk(kind, before === undefined ? undefined : { before }),
+      (i) =>
+        i.archivedAt === null &&
+        (before === undefined || i.id <= before) &&
+        (category === null || i.category === category),
+      () => http.bulk(kind, Object.keys(body).length > 0 ? body : undefined),
       { counts }
     )
   }
 
-  /** Fetches items again and swaps them in place, if still listed. */
-  async function refetch(ids: string[]) {
-    const mine = seq
-    await Promise.all(
-      ids.map(async (id) => {
-        try {
-          const { item } = await http.item(id)
-          if (mine !== seq) return
-          const items = replaceItem(get().items, item)
-          if (items !== get().items) patch({ items })
-        } catch {
-          // Gone or unreachable: the next load settles it.
-        }
-      })
-    )
-  }
-
-  async function arrived(id: string, counts: InboxCounts | null) {
-    if (counts) patch({ counts: latest(get().counts, counts) })
-    // Before the list is loaded only the bell matters; the first load
-    // brings the full list anyway. New items are never archived.
-    const s = get()
-    if (!s.loaded || s.filter === 'archived' || tombstones.has(id)) return
-    const mine = seq
-    let item: InboxItem
-    try {
-      const res = await http.item(id)
-      item = res.item
-    } catch {
-      return
-    }
-    if (mine !== seq || tombstones.has(item.id)) return
-    const current = get().items
-    if (!belongsTo(item, get().filter)) return
-    // A `key()` send reuses the id: update the row instead of duplicating it.
-    const replaced = replaceItem(current, item)
-    patch({ items: replaced !== current ? replaced : [item, ...current] })
-  }
-
-  async function changed(change: ChangeResponse['change'], counts: InboxCounts | null) {
-    const ids = new Set(change.ids)
-    if (change.action === 'delete' || change.action === 'retract') {
-      for (const id of ids) tombstones.add(id)
-    }
-    const s = get()
-    const { items } = applyChange(s, change.action, (i) => ids.has(i.id), new Date().toISOString())
-    core.set({ ...s, items, counts: counts ? latest(s.counts, counts) : s.counts })
-    // The local guess of a completed or edited item misses its new
-    // content (result, title...): ask the server for it.
-    if (change.action === 'update' || change.action === 'complete') {
-      await refetch(items.filter((i) => ids.has(i.id)).map((i) => i.id))
-    }
-  }
-
-  function apply(msg: RealtimeMessage, withCounts = true) {
-    const counts = withCounts ? msg.counts : null
-    if (msg.event === 'arrived') return arrived(msg.id, counts)
-    return changed(msg.change, counts)
-  }
-
   async function refresh(opts: { list?: boolean } = {}) {
-    const s = get()
-    if (!s.ready) return
-    const reload = opts.list !== false && s.loaded ? fetchPage(s.filter, true) : undefined
-    // Taken after the reload starts, so only a later load or a logout
+    if (!get().ready) return
+    const reloads =
+      opts.list === false
+        ? []
+        : [...views.values()]
+            .filter((v) => vget(v).loaded)
+            .map((v) => fetchPage(v, scopeOf(v), true))
+    // Taken after the reloads start, so only a later load or a logout
     // makes this answer stale.
-    const mine = seq
+    const mine = pageSeq
     try {
       const res = await http.counts()
       // A logout or a newer load since then already decided the counts.
-      if (mine === seq) patch({ counts: latest(get().counts, res.counts) })
+      if (mine === pageSeq) setCounts(res.counts)
     } catch {
       // The next poll, reconnect or server answer tries again.
     }
-    await reload
+    await Promise.all(reloads)
   }
 
-  return {
-    store: core.store,
+  function createView(name: string): ViewCtl {
+    const core = createStore<InboxViewState>(initialView(), SERVER_VIEW)
+    const v: ViewCtl = {
+      core,
+      api: null as unknown as InboxView,
+      seq: 0,
+      buffered: null,
+      overflowed: false,
+      owners: new Set(),
+      nextOwner: 0,
+      tombstones: new Set(),
+      holding: false,
+      waiting: null,
+      stale: null,
+    }
+    const showPending = () => {
+      const s = vget(v)
+      if (s.pending.length === 0) return
+      const held = new Set(s.pending.map((i) => i.id))
+      vpatch(v, { items: [...s.pending, ...s.items.filter((i) => !held.has(i.id))], pending: [] })
+    }
+    v.api = {
+      name,
+      store: core.store,
+      load: (opts) => load(v, opts),
+      loadMore: () => loadMore(v),
+      clearError: () => {
+        if (vget(v).error !== null) vpatch(v, { error: null })
+      },
+      holdArrivals(on) {
+        v.holding = on
+        if (!on) showPending()
+      },
+      showPending,
+    }
+    return v
+  }
+
+  function view(name = DEFAULT_VIEW): InboxView {
+    let v = views.get(name)
+    if (!v) {
+      v = createView(name)
+      views.set(name, v)
+    }
+    return v.api
+  }
+
+  const api: InboxApi = {
+    store: shared.store,
+    view,
 
     hydrate(prop, opts = {}) {
       if (prop === undefined) {
-        if (waiting) patch({ loading: false })
+        for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
         return releaseWaiting(false)
       }
       if (prop === null) {
         reset()
         latestIds = []
-        core.set(initialState())
+        shared.set(initialShared())
+        // A list keeps what it shows (filter, tab...), not whose it was.
+        for (const v of views.values()) v.core.set({ ...initialView(), ...scopeOf(v) })
         releaseWaiting(false)
         return
       }
@@ -542,10 +1031,15 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
 
-      // The revision only says whether the list is stale; the rest of the
+      // The revision only says whether the lists are stale; the rest of the
       // prop is always the server's latest word. Equal values keep their
       // references, so a page visit that changes nothing re-renders nothing.
-      const next: Partial<InboxState> = {}
+      // Fields a server from before categories and tabs leaves out default.
+      const categories = prop.categories ?? []
+      const tabs = prop.tabs ?? []
+      const categoryFilter = prop.categoryFilter ?? false
+      const selectable = prop.selectable ?? true
+      const next: Partial<InboxSharedState> = {}
       if (!s.ready) next.ready = true
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
@@ -553,30 +1047,39 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       if (!sameList(prop.allowedActions, s.allowedActions)) {
         next.allowedActions = prop.allowedActions
       }
+      if (!sameEntries(categories, s.categories)) next.categories = categories
+      if (!sameEntries(tabs, s.tabs)) next.tabs = tabs
+      if (categoryFilter !== s.categoryFilter) next.categoryFilter = categoryFilter
+      if (selectable !== s.selectable) next.selectable = selectable
       // Another inbox starts from its own counts; the same one only moves
       // forward in time.
       const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
       if (!sameCounts(counts, s.counts)) next.counts = counts
-      if (switched) {
-        Object.assign(next, {
-          items: [],
-          loaded: false,
-          nextCursor: null,
-          loading: false,
-          error: null,
-        })
-      }
+      if (switched) next.actionError = null
       if (Object.keys(next).length > 0) patch(next)
+      if (switched) {
+        for (const v of views.values()) {
+          vpatch(v, {
+            items: [],
+            pending: [],
+            loaded: false,
+            nextCursor: null,
+            loading: false,
+            error: null,
+          })
+        }
+      }
 
-      // The list is stale: refresh it without clearing what is on screen.
-      if (stale && s.loaded) void fetchPage(s.filter, true)
+      // The lists are stale: refresh them without clearing what is on screen.
+      if (stale) {
+        for (const v of views.values()) {
+          if (vget(v).loaded) void fetchPage(v, scopeOf(v), true)
+        }
+      }
       releaseWaiting(true)
       // Adopted for lack of anything better, but old: ask for the counts.
       if (old) void refresh({ list: false })
     },
-
-    load,
-    loadMore,
 
     read: (id) => optimistic('read', byId(id), () => http.act(id, 'read')),
     unread: (id) => optimistic('unread', byId(id), () => http.act(id, 'unread')),
@@ -596,15 +1099,73 @@ export function createInboxApi(http: InboxHttp): InboxApi {
         { result }
       )
     },
-    markAllRead: () => markAll('read'),
+    markAllRead: (scope) => markAll('read', scope),
     markAllSeen: () => markAll('seen'),
+    archiveAll: (scope) => markAll('archive', scope),
+
+    async batch(action, ids) {
+      const unique = [...new Set(ids)]
+      const chunks: string[][] = []
+      for (let i = 0; i < unique.length; i += BATCH_SIZE) {
+        chunks.push(unique.slice(i, i + BATCH_SIZE))
+      }
+      // Each request is its own optimistic step: a failed one rolls back
+      // only its items.
+      await Promise.all(
+        chunks.map((chunk) => {
+          const set = new Set(chunk)
+          return optimistic(
+            action,
+            (i) => set.has(i.id),
+            () =>
+              action === 'seen'
+                ? http.seenItems(chunk)
+                : http.batch(action as BatchRouteAction, chunk)
+          )
+        })
+      )
+    },
+
+    open(item, event) {
+      if (event?.defaultPrevented) return
+      // The copy a list shows may be newer than the one the caller holds.
+      const current = collectKnown().get(item.id) ?? item
+      if (current.readAt === null) void api.read(item.id)
+      if (!item.url) return
+      // A modified click opens the row's link the browser's way (new tab...).
+      if (event && isModifiedClick(event)) return
+      event?.preventDefault()
+      runAction(linkTo(item.url), options.bindings ?? null)
+    },
+
+    onArrival(listener) {
+      arrivalListeners.add(listener)
+      return () => {
+        arrivalListeners.delete(listener)
+      }
+    },
+
+    clearError() {
+      if (get().actionError !== null) patch({ actionError: null })
+    },
 
     // Both origins are handled the same way; the parameter lets the
     // caller tell them apart without this store caring.
     async receive(msg) {
-      // The bell shows the new counts now; the list waits for the page.
-      if (buffered !== null) return hold(msg)
-      return apply(msg)
+      // The bell shows the new counts now; lists in flight wait for their page.
+      setCounts(msg.counts)
+      const known = collectKnown()
+      if (msg.event === 'changed') {
+        const removed = msg.change.action === 'delete' || msg.change.action === 'retract'
+        touched(msg.change.ids, removed)
+      }
+      const work: Array<Promise<void>> = []
+      for (const v of views.values()) {
+        if (v.buffered !== null) hold(v, { msg, known })
+        else work.push(applyToView(v, { msg, known }))
+      }
+      if (msg.event === 'arrived') work.push(announce(msg.id))
+      await Promise.all(work)
     },
 
     refresh,
@@ -616,4 +1177,5 @@ export function createInboxApi(http: InboxHttp): InboxApi {
       }
     },
   }
+  return api
 }

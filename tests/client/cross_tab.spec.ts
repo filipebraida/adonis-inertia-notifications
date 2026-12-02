@@ -20,7 +20,7 @@ async function tab(over: Parameters<typeof prop>[0] = {}) {
     }),
   })
   ctx.api.hydrate(prop({ counts: counts(2, 2), ...over }))
-  await ctx.api.load()
+  await ctx.api.view().load()
   ctx.bindings.requests.length = 0
   return ctx
 }

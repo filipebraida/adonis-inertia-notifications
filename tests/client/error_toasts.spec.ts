@@ -134,12 +134,13 @@ test.group('error toasts', (group) => {
     bindings.respond(() => ({ status, headers: {}, data: {} }))
     bindings.emitPage({ inbox: prop() })
 
-    await client.inbox.load()
+    await client.inbox.view().load()
     status = 419
     await client.inbox.read('x')
     await tick()
     assert.deepEqual(shown(), [])
-    assert.isNotNull(client.inbox.store.getSnapshot().error)
+    assert.isNotNull(client.inbox.view().store.getSnapshot().error)
+    assert.isNotNull(client.inbox.store.getSnapshot().actionError)
     assert.isTrue(bindings.requests.every((r) => r.url.startsWith(BASE)))
   })
 
@@ -277,5 +278,45 @@ test.group('error toasts', (group) => {
     client.destroy()
     assert.equal(bindings.listenerCount(), 0)
     assert.isTrue(bindings.emitHttpException(failure(500)))
+  })
+
+  test('configure() turns error toasts on and off at runtime, never twice', ({ assert }) => {
+    const { bindings, client, shown } = init({ errorToasts: false })
+    const base = bindings.listenerCount()
+    visit(bindings, failure(500))
+    assert.deepEqual(shown(), [])
+
+    client.configure({ errorToasts: true })
+    client.configure({ errorToasts: true })
+    assert.equal(bindings.listenerCount(), base + 2)
+    assert.isFalse(visit(bindings, failure(500)))
+    assert.lengthOf(shown(), 1)
+
+    client.configure({ errorToasts: { 500: 'Custom' } })
+    assert.equal(bindings.listenerCount(), base + 2)
+    client.toast.dismiss()
+    visit(bindings, failure(500))
+    assert.include(
+      shown().map((t) => t.title),
+      'Custom'
+    )
+
+    client.configure({ errorToasts: false })
+    assert.equal(bindings.listenerCount(), base)
+    assert.isTrue(visit(bindings, failure(500)))
+
+    client.configure({ errorToasts: true })
+    client.destroy()
+    assert.equal(bindings.listenerCount(), 0)
+  })
+
+  test('configure() leaves other options alone and is a no-op after destroy', ({ assert }) => {
+    const { bindings, client } = init({ errorToasts: false })
+    client.configure({})
+    const base = bindings.listenerCount()
+    client.destroy()
+    client.configure({ errorToasts: true })
+    assert.isBelow(bindings.listenerCount(), base)
+    assert.equal(bindings.listenerCount(), 0)
   })
 })

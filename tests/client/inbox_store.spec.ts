@@ -3,7 +3,7 @@ import { test } from '@japa/runner'
 
 import { InboxHttp, InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { createInboxApi } from '../../src/client/core/inbox_store.ts'
+import { createInboxApi, type InboxState } from '../../src/client/core/inbox_store.ts'
 import type {
   InboxCounts,
   InboxItem,
@@ -64,8 +64,16 @@ function setup(routes: Record<string, Route | HttpResponseLike> = {}) {
     return typeof route === 'function' ? route(req) : route
   })
   const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
-  const api = createInboxApi(http)
-  const state = () => api.store.getSnapshot()
+  const api = createInboxApi(http, { bindings })
+  // The shared state and the default view, as `useNotifications()` merges
+  // them; the same object while neither changes, so identity checks hold.
+  let memo: { s: object; v: object; merged: InboxState } | null = null
+  const state = (): InboxState => {
+    const s = api.store.getSnapshot()
+    const v = api.view().store.getSnapshot()
+    if (memo?.s !== s || memo.v !== v) memo = { s, v, merged: { ...s, ...v } }
+    return memo.merged
+  }
   const urls = () => bindings.requests.map((r) => `${r.method} ${r.url}`)
   return { bindings, api, state, table, urls }
 }
@@ -88,7 +96,7 @@ async function loaded(routes: Record<string, Route | HttpResponseLike> = {}) {
     ...routes,
   })
   ctx.api.hydrate(prop({ counts: counts(3, 3) }))
-  await ctx.api.load()
+  await ctx.api.view().load()
   ctx.bindings.requests.length = 0
   return ctx
 }
@@ -181,7 +189,7 @@ test.group('Inbox store | hydrate', () => {
     table[`post ${BASE}/${ID1}/read`] = () => action.promise
     const seen: RealtimeMessage[] = []
     api.onChange((m) => seen.push(m))
-    const loading = api.load('unread')
+    const loading = api.view().load('unread')
     const reading = api.read(ID1)
 
     api.hydrate(prop({ channel: 'notifications/users/2', counts: counts(5, 5) }))
@@ -228,7 +236,10 @@ test.group('Inbox store | load', () => {
       [`get ${BASE}?filter=unread`]: list([item(ID1)], counts(1, 1)),
     })
     let done = false
-    const loading = api.load('unread').then(() => (done = true))
+    const loading = api
+      .view()
+      .load('unread')
+      .then(() => (done = true))
     await new Promise((r) => setTimeout(r, 0))
     assert.deepEqual(urls(), [])
     assert.isFalse(done)
@@ -249,8 +260,8 @@ test.group('Inbox store | load', () => {
 
   test('two loads before the shared prop fetch once, the last filter', async ({ assert }) => {
     const { api, state, urls } = setup({ [`get ${BASE}`]: list([item(ID2)]) })
-    const first = api.load('unread')
-    const second = api.load('all')
+    const first = api.view().load('unread')
+    const second = api.view().load('all')
     api.hydrate(prop())
     await Promise.all([first, second])
     assert.deepEqual(urls(), [`get ${BASE}`])
@@ -260,7 +271,7 @@ test.group('Inbox store | load', () => {
 
   test('a logged-out prop ends a load that was waiting, without a request', async ({ assert }) => {
     const { api, state, urls } = setup()
-    const loading = api.load()
+    const loading = api.view().load()
     api.hydrate(null)
     await loading
     assert.deepEqual(urls(), [])
@@ -270,7 +281,7 @@ test.group('Inbox store | load', () => {
 
   test('a page that says nothing about the inbox ends a waiting load', async ({ assert }) => {
     const { api, state, urls } = setup()
-    const loading = api.load()
+    const loading = api.view().load()
     api.hydrate(undefined)
     await loading
     assert.deepEqual(urls(), [])
@@ -282,7 +293,7 @@ test.group('Inbox store | load', () => {
   test('load replaces items, cursor and counts', async ({ assert }) => {
     const { api, state, urls } = setup({ [`get ${BASE}`]: ok(listFixture) })
     api.hydrate(prop())
-    const pending = api.load()
+    const pending = api.view().load()
     assert.isTrue(state().loading)
     await pending
     assert.isFalse(state().loading)
@@ -296,7 +307,7 @@ test.group('Inbox store | load', () => {
   test('load with a filter sends it and switches the filter', async ({ assert }) => {
     const { api, state, urls } = setup({ [`get ${BASE}?filter=archived`]: list([]) })
     api.hydrate(prop())
-    await api.load('archived')
+    await api.view().load('archived')
     assert.equal(state().filter, 'archived')
     assert.deepEqual(urls(), [`get ${BASE}?filter=archived`])
   })
@@ -307,14 +318,14 @@ test.group('Inbox store | load', () => {
       [`get ${BASE}?cursor=${ID1}`]: list([item(ID2), item(ID3)], counts(3, 3), null),
     })
     api.hydrate(prop())
-    await api.load()
-    await api.loadMore()
+    await api.view().load()
+    await api.view().loadMore()
     assert.deepEqual(
       state().items.map((i) => i.id),
       [ID1, ID2, ID3]
     )
     assert.isNull(state().nextCursor)
-    await api.loadMore()
+    await api.view().loadMore()
     assert.lengthOf(urls(), 2)
   })
 
@@ -325,8 +336,8 @@ test.group('Inbox store | load', () => {
       [`get ${BASE}?filter=archived`]: list([item(ID3, { archivedAt: 'x' })]),
     })
     api.hydrate(prop())
-    const a = api.load('unread')
-    const b = api.load('archived')
+    const a = api.view().load('unread')
+    const b = api.view().load('archived')
     await b
     first.resolve(list([item(ID1)]))
     await a
@@ -341,12 +352,12 @@ test.group('Inbox store | load', () => {
   test('a failed load exposes the error without throwing', async ({ assert }) => {
     const { api, state, table } = setup({ [`get ${BASE}`]: fail(500) })
     api.hydrate(prop())
-    await api.load()
+    await api.view().load()
     assert.instanceOf(state().error, InboxHttpError)
     assert.isFalse(state().loading)
 
     table[`get ${BASE}`] = list([])
-    await api.load()
+    await api.view().load()
     assert.isNull(state().error)
   })
 })
@@ -379,7 +390,7 @@ test.group('Inbox store | optimistic actions', () => {
       [`post ${BASE}/${ID1}/unread`]: change('unread', [ID1], counts(1, 0)),
     })
     ctx.api.hydrate(prop())
-    await ctx.api.load()
+    await ctx.api.view().load()
     const pending = ctx.api.unread(ID1)
     assert.isNull(ctx.state().items[0].readAt)
     assert.equal(ctx.state().items[0].seenAt, 'b')
@@ -408,7 +419,7 @@ test.group('Inbox store | optimistic actions', () => {
       [`post ${BASE}/${ID1}/unarchive`]: change('unarchive', [ID1], counts(1, 1)),
     })
     ctx.api.hydrate(prop())
-    await ctx.api.load('archived')
+    await ctx.api.view().load('archived')
     const pending = ctx.api.unarchive(ID1)
     assert.deepEqual(ctx.state().items, [])
     assert.deepEqual(ctx.state().counts, counts(1, 1))
@@ -447,8 +458,8 @@ test.group('Inbox store | optimistic actions', () => {
     assert.strictEqual(state().items, before.items)
     assert.strictEqual(state().counts, before.counts)
     assert.isNull(state().items[0].readAt)
-    assert.instanceOf(state().error, InboxHttpError)
-    assert.equal((state().error as InboxHttpError).status, 500)
+    assert.instanceOf(state().actionError, InboxHttpError)
+    assert.equal((state().actionError as InboxHttpError).status, 500)
   })
 
   test('a failed archive puts the item back in place', async ({ assert }) => {
@@ -461,7 +472,7 @@ test.group('Inbox store | optimistic actions', () => {
       [ID1, ID2, ID3]
     )
     assert.deepEqual(state().counts, counts(3, 3))
-    assert.equal((state().error as Error).message, 'network down')
+    assert.equal((state().actionError as Error).message, 'network down')
   })
 
   test('the next action clears the error', async ({ assert }) => {
@@ -470,9 +481,9 @@ test.group('Inbox store | optimistic actions', () => {
       [`post ${BASE}/${ID2}/read`]: change('read', [ID2], counts(2, 2)),
     })
     await api.read(ID1)
-    assert.isNotNull(state().error)
+    assert.isNotNull(state().actionError)
     await api.read(ID2)
-    assert.isNull(state().error)
+    assert.isNull(state().actionError)
   })
 
   test('overlapping actions: only the failed one is undone and counts resync', async ({
@@ -496,7 +507,7 @@ test.group('Inbox store | optimistic actions', () => {
     assert.isString(state().items[1].readAt)
     assert.deepEqual(state().counts, counts(2, 2))
     assert.include(urls(), `get ${BASE}/counts`)
-    assert.isNotNull(state().error)
+    assert.isNotNull(state().actionError)
 
     b.resolve(change('read', [ID2], counts(2, 2)))
     await pb
@@ -595,7 +606,7 @@ test.group('Inbox store | receive', () => {
   test('arrived in the archived filter updates counts only', async ({ assert }) => {
     const ctx = setup({ [`get ${BASE}?filter=archived`]: list([]) })
     ctx.api.hydrate(prop())
-    await ctx.api.load('archived')
+    await ctx.api.view().load('archived')
     ctx.bindings.requests.length = 0
     await ctx.api.receive({ event: 'arrived', id: ID1, counts: counts(8, 8) })
     assert.deepEqual(ctx.state().counts, counts(8, 8))
@@ -650,7 +661,7 @@ test.group('Inbox store | receive', () => {
   test('changed read keeps the item in the unread filter', async ({ assert }) => {
     const ctx = setup({ [`get ${BASE}?filter=unread`]: list([item(ID1)]) })
     ctx.api.hydrate(prop())
-    await ctx.api.load('unread')
+    await ctx.api.view().load('unread')
     await ctx.api.receive({
       event: 'changed',
       change: { action: 'read', ids: [ID1] },
@@ -706,7 +717,7 @@ test.group('Inbox store | messages during loads', () => {
       [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(4, 4) }),
     })
     api.hydrate(prop({ counts: counts(3, 3) }))
-    const pending = api.load()
+    const pending = api.view().load()
     await api.receive({ event: 'arrived', id: NEW, counts: counts(4, 4, 1) })
     // The bell updates at once; the item waits for the page.
     assert.deepEqual(state().counts, counts(4, 4, 1))
@@ -725,7 +736,7 @@ test.group('Inbox store | messages during loads', () => {
     const page = deferred<HttpResponseLike>()
     const { api, state } = setup({ [`get ${BASE}`]: () => page.promise })
     api.hydrate(prop())
-    const pending = api.load()
+    const pending = api.view().load()
     await api.receive({
       event: 'changed',
       change: { action: 'delete', ids: [ID2] },
@@ -760,7 +771,7 @@ test.group('Inbox store | messages during loads', () => {
     const page = deferred<HttpResponseLike>()
     const { api, state, table, urls } = setup({ [`get ${BASE}`]: () => page.promise })
     api.hydrate(prop())
-    const pending = api.load()
+    const pending = api.view().load()
     for (let i = 0; i < 25; i++) {
       await api.receive({ event: 'arrived', id: `${NEW}${i}`, counts: counts(3 + i, 3 + i) })
     }
@@ -810,7 +821,7 @@ test.group('Inbox store | messages during loads', () => {
       state().items.map((i) => i.id),
       [ID1, ID3]
     )
-    assert.isNotNull(state().error)
+    assert.isNotNull(state().actionError)
   })
 })
 
@@ -823,14 +834,14 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
       [`get ${BASE}?cursor=${ID2}`]: () => page2.promise,
     })
     ctx.api.hydrate(prop({ counts: counts(3, 3) }))
-    await ctx.api.load()
+    await ctx.api.view().load()
     ctx.bindings.requests.length = 0
     return { ...ctx, page2 }
   }
 
   test('a change to a page-2 item during loadMore is applied on top of it', async ({ assert }) => {
     const { api, state, page2 } = await paged()
-    const pending = api.loadMore()
+    const pending = api.view().loadMore()
     await api.receive({
       event: 'changed',
       change: { action: 'read', ids: [ID3] },
@@ -848,7 +859,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
 
   test('loadMore does not regress counts set by a message meanwhile', async ({ assert }) => {
     const { api, state, page2 } = await paged()
-    const pending = api.loadMore()
+    const pending = api.view().loadMore()
     await api.receive({
       event: 'changed',
       change: { action: 'archive', ids: ['elsewhere'] },
@@ -866,7 +877,7 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
       change: { action: 'delete', ids: [ID3] },
       counts: counts(2, 2, 1),
     })
-    const pending = api.loadMore()
+    const pending = api.view().loadMore()
     // The page was read before the delete reached the server.
     page2.resolve(list([item(ID3)], counts(3, 3), null))
     await pending
@@ -937,7 +948,7 @@ test.group('Inbox store | mark all without a list', () => {
     answer.resolve(fail(500))
     await pending
     assert.deepEqual(state().counts, counts(3, 2))
-    assert.isNotNull(state().error)
+    assert.isNotNull(state().actionError)
   })
 
   test('markAllSeen zeroes only unseen', async ({ assert }) => {
@@ -967,7 +978,7 @@ test.group('Inbox store | mark all with a list', () => {
       [`post ${BASE}/${route}`]: () => answer.promise,
     })
     ctx.api.hydrate(prop({ latestIds: [ID1], counts: counts(10, 8) }))
-    await ctx.api.load(filter)
+    await ctx.api.view().load(filter)
     return { ...ctx, answer }
   }
 
@@ -1016,7 +1027,7 @@ test.group('Inbox store | refresh', () => {
     api.hydrate(prop({ counts: counts(3, 3) }))
     await api.refresh()
     assert.deepEqual(state().counts, counts(3, 3))
-    assert.isNull(state().error)
+    assert.isNull(state().actionError)
   })
 })
 
@@ -1094,7 +1105,7 @@ test.group('Inbox store | counts carry the server time they were read at', () =>
       [`post ${BASE}/${ID1}/read`]: change('read', [ID1], counts(0, 0, 100)),
     })
     api.hydrate(prop({ counts: counts(1, 1, 90) }))
-    await api.load()
+    await api.view().load()
     // The list was read at 60, the prop at 90.
     assert.deepEqual(state().counts, counts(1, 1, 90))
     await api.read(ID1)
@@ -1129,7 +1140,7 @@ test.group('Inbox store | counts carry the server time they were read at', () =>
       [`post ${BASE}/${ID1}/read`]: () => answer.promise,
     })
     api.hydrate(prop({ counts: counts(1, 1, 90) }))
-    await api.load()
+    await api.view().load()
     const pending = api.read(ID1)
     assert.deepEqual(state().counts, counts(0, 0, 90))
     answer.resolve(change('read', [ID1], counts(0, 0, 100)))
@@ -1157,7 +1168,7 @@ test.group('Inbox store | replayed messages and optimistic guesses', () => {
       [`post ${BASE}/${ID1}/read`]: () => answer.promise,
     })
     api.hydrate(prop({ counts: counts(1, 1, 50) }))
-    await api.load()
+    await api.view().load()
     // A background reload is in flight when a new item arrives.
     table[`get ${BASE}`] = () => page.promise
     const reload = api.refresh()

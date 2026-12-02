@@ -1,26 +1,56 @@
 import { useRef, useSyncExternalStore } from 'react'
 
 import type { ActionData } from '../../wire.js'
-import { runAction, type InboxApi, type InboxState } from '../core/index.js'
+import { runAction, type InboxApi, type InboxState, type InboxView } from '../core/index.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 
-export type InboxActions = Omit<InboxApi, 'store' | 'hydrate' | 'receive' | 'onChange'> & {
+/** The actions every view shares (they apply to all of them). */
+export type InboxSharedActions = Pick<
+  InboxApi,
+  | 'read'
+  | 'unread'
+  | 'archive'
+  | 'unarchive'
+  | 'remove'
+  | 'complete'
+  | 'markAllRead'
+  | 'markAllSeen'
+  | 'archiveAll'
+  | 'batch'
+  | 'open'
+  | 'refresh'
+> & {
   /** Runs a notification action (visit, external link or DOM event) through this client. */
   runAction(action: ActionData): void
+  /** Clears `actionError`, the last failed action. */
+  clearActionError(): void
+}
+
+/** The actions of one view: its loads, its error and its arrivals pill. */
+export type InboxViewActions = Pick<
+  InboxView,
+  'load' | 'loadMore' | 'clearError' | 'holdArrivals' | 'showPending'
+>
+
+export type InboxActions = InboxSharedActions & InboxViewActions
+
+export interface UseNotificationsOptions {
+  /** Which list to read; created on first use. Defaults to `'default'`. */
+  view?: string
 }
 
 /**
- * Bound once per inbox, so the functions handed to components keep their
- * identity across renders and are safe in effect dependency lists.
+ * Bound once per inbox (and per view), so the functions handed to
+ * components keep their identity across renders and are safe in effect
+ * dependency lists.
  */
-const actionsCache = new WeakMap<InboxApi, InboxActions>()
+const sharedCache = new WeakMap<InboxApi, InboxSharedActions>()
+const viewCache = new WeakMap<InboxView, InboxViewActions>()
 
-function actionsOf({ inbox, bindings }: ClientStores): InboxActions {
-  let actions = actionsCache.get(inbox)
+function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions {
+  let actions = sharedCache.get(inbox)
   if (!actions) {
     actions = {
-      load: inbox.load,
-      loadMore: inbox.loadMore,
       read: inbox.read,
       unread: inbox.unread,
       archive: inbox.archive,
@@ -29,23 +59,53 @@ function actionsOf({ inbox, bindings }: ClientStores): InboxActions {
       complete: inbox.complete,
       markAllRead: inbox.markAllRead,
       markAllSeen: inbox.markAllSeen,
+      archiveAll: inbox.archiveAll,
+      batch: inbox.batch,
+      open: inbox.open,
       refresh: inbox.refresh,
+      clearActionError: inbox.clearError,
       runAction: (action) => runAction(action, bindings),
     }
-    actionsCache.set(inbox, actions)
+    sharedCache.set(inbox, actions)
   }
   return actions
 }
 
-/** The inbox state and its actions. */
-export function useNotifications(): InboxState & InboxActions {
+function viewActionsOf(view: InboxView): InboxViewActions {
+  let actions = viewCache.get(view)
+  if (!actions) {
+    actions = {
+      load: view.load,
+      loadMore: view.loadMore,
+      clearError: view.clearError,
+      holdArrivals: view.holdArrivals,
+      showPending: view.showPending,
+    }
+    viewCache.set(view, actions)
+  }
+  return actions
+}
+
+/**
+ * The inbox state and its actions: what every list shares (counts, config,
+ * `actionError`) merged with one list (`'default'` unless `view` names
+ * another). `error` is that list's load error.
+ */
+export function useNotifications(opts: UseNotificationsOptions = {}): InboxState & InboxActions {
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
   const { inbox } = stores
-  const state = useSyncExternalStore(
+  // Idempotent: the view is created on first use and kept by name.
+  const view = inbox.view(opts.view)
+  const shared = useSyncExternalStore(
     inbox.store.subscribe,
     inbox.store.getSnapshot,
     inbox.store.getServerSnapshot
   )
-  return { ...state, ...actionsOf(stores) }
+  const list = useSyncExternalStore(
+    view.store.subscribe,
+    view.store.getSnapshot,
+    view.store.getServerSnapshot
+  )
+  return { ...shared, ...list, ...sharedActionsOf(stores), ...viewActionsOf(view) }
 }

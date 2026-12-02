@@ -48,8 +48,45 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   by default) instead of every toast (`state` still has them all), and the
   same functions as `toast`: no `configure`, and no `runAction(action)` for
   arbitrary actions (use the top-level `runAction(action)`).
+- **Client inbox store (views):** the inbox is one shared state
+  (`InboxSharedState`: `ready`, `url`, `channel`, `allowedActions`, `counts`,
+  `revision`, `categories`, `tabs`, `categoryFilter`, `selectable`,
+  `actionError`) plus named lists (`inbox.view(name?)`, `InboxViewState`:
+  `filter`, `category`, `tab`, `items`, `pending`, `loaded`, `nextCursor`,
+  `loading`, `error`). `InboxApi.load` / `loadMore` moved to the view
+  (`inbox.view().load(...)`); `inbox.store` holds only the shared state.
+  Action failures land in the shared `actionError` instead of `error`, which
+  is now the view's load error. `useNotifications()` keeps returning the
+  same fields and functions (the default view merged with the shared
+  state); `error` only reports loads, `actionError` actions.
 - **`errorToasts`:** off by default; `500` and `503` are no longer keys of
   their own by default but covered by `default`.
+
+### Client inbox: views, batch, archive all, open, arrivals
+
+- `useNotifications({ view })` and `inbox.view(name)`: independent lists on
+  one page (a panel and a full page, say), each with its own filter,
+  category, tab and pages, with the request ordering, the buffer of
+  messages received during a load and the tombstones of deleted items kept
+  per view. Actions, realtime messages, other tabs and reloads reach every
+  view; an item archived in one list enters a loaded archived list (and
+  leaves it again if the action fails). Views on a configured tab fetch
+  their first page again when an arrival or a change may concern them.
+- `load({ filter?, category?, tab? })` (`load('unread')` still works).
+- `batch(action, ids)` (`read`, `unread`, `seen`, `archive`, `unarchive`,
+  `delete`) in requests of 100, optimistic with a rollback per request;
+  `seen` goes to `POST /seen/items`.
+- `archiveAll({ category? })`, `markAllRead({ category? })`: bounded by the
+  newest item shown (`before`), with the category's count guessed at once.
+- `open(item, event?)`: marks read and visits the url through `runAction`.
+- `holdArrivals(hold)` / `showPending()` and `pending`: arrivals wait behind
+  a "N new" pill while held.
+- `inbox.onArrival(listener)`: once per item that arrives in real time,
+  with the item, fetched once for every view and listener.
+- `unreadCount(state, { category } | { tab })` from `./client` and `./react`.
+- `client.configure({ errorToasts })` switches error toasts at runtime
+  without re-creating the client.
+- Read and archive guesses also move `counts.categories`.
 
 ### UI foundation
 

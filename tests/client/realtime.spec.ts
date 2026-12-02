@@ -116,7 +116,7 @@ test.group('connectRealtime | messages', () => {
       [`get ${BASE}/${ID1}`]: ok({ item: item(ID1) }),
     })
     api.hydrate(prop({ channel: 'notifications/users/1' }))
-    await api.load()
+    await api.view().load()
     const adapter = fakeAdapter()
     const dispose = connectRealtime(api, adapter)
 
@@ -187,7 +187,7 @@ test.group('isRealtimeMessage', () => {
     // A newer server build may send actions this client does not know.
     const { api, state } = inboxWith({ [`get ${BASE}`]: listOf([ID1], counts(1, 1)) })
     api.hydrate(prop({ channel: 'notifications/users/1' }))
-    await api.load()
+    await api.view().load()
     const adapter = fakeAdapter()
     const dispose = connectRealtime(api, adapter)
     const before = state()
@@ -217,7 +217,7 @@ test.group('connectRealtime | reconnect', () => {
     assert.deepEqual(urls(), [`get ${BASE}/counts`])
     assert.deepEqual(state().counts, counts(7, 5))
 
-    await api.load()
+    await api.view().load()
     bindings.requests.length = 0
     adapter.reconnect()
     await tick()
@@ -843,7 +843,7 @@ test.group('startPolling', (group) => {
     assert.deepEqual(urls(), [])
 
     api.hydrate(prop())
-    await api.load()
+    await api.view().load()
     bindings.requests.length = 0
     await tick(40)
     assert.isTrue(urls().length > 0)

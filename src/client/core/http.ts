@@ -9,10 +9,13 @@ import type { InertiaBindings } from './inertia.js'
 
 export type ItemAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'delete' | 'complete'
 export type BulkAction = 'read' | 'seen' | 'archive'
+/** What `POST {url}/batch` takes; `'seen'` has its own route (`seenItems`). */
+export type BatchRouteAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'delete'
 
 export interface ListQuery {
   filter?: string
-  category?: string
+  tab?: string | null
+  category?: string | null
   cursor?: string | null
   perPage?: number
 }
@@ -42,6 +45,7 @@ export class InboxHttp {
     const params = new URLSearchParams()
     const entries: Array<[string, unknown]> = [
       ['filter', q.filter],
+      ['tab', q.tab],
       ['category', q.category],
       ['cursor', q.cursor],
       ['per_page', q.perPage],
@@ -69,8 +73,14 @@ export class InboxHttp {
     return this.send('post', this.path(action), body)
   }
 
-  batch(action: string, ids: string[]): Promise<ChangeResponse> {
+  /** At most 100 ids per call (the server's limit). 404 when the app turned `selectable` off. */
+  batch(action: BatchRouteAction, ids: string[]): Promise<ChangeResponse> {
     return this.send('post', this.path('batch'), { action, ids })
+  }
+
+  /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */
+  seenItems(ids: string[]): Promise<ChangeResponse> {
+    return this.send('post', this.path('seen/items'), { ids })
   }
 
   private base() {

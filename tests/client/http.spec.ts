@@ -72,12 +72,18 @@ test.group('InboxHttp', () => {
     await http.bulk('read', { before: ID })
     await http.bulk('seen')
     await http.batch('archive', [ID])
+    await http.seenItems([ID])
+    await http.bulk('archive', { before: ID, category: 'billing' })
+    await http.list({ filter: 'unread', tab: 'urgent', category: 'billing' })
     assert.deepEqual(
       bindings.requests.map((r) => [r.method, r.url, r.data]),
       [
         ['post', '/notifications/read', { before: ID }],
         ['post', '/notifications/seen', undefined],
         ['post', '/notifications/batch', { action: 'archive', ids: [ID] }],
+        ['post', '/notifications/seen/items', { ids: [ID] }],
+        ['post', '/notifications/archive', { before: ID, category: 'billing' }],
+        ['get', '/notifications?filter=unread&tab=urgent&category=billing', undefined],
       ]
     )
   })

@@ -54,17 +54,118 @@ export function belongsTo(item: InboxItem, filter: InboxFilter): boolean {
   return filter === 'archived' ? item.archivedAt !== null : item.archivedAt === null
 }
 
+/** What decides whether a new item enters a list, for the lists the client can judge alone. */
+export interface ViewScope {
+  filter: InboxFilter
+  category: string | null
+}
+
+/**
+ * Whether an item that is not listed yet (an arrival, or one changed in
+ * another list) enters a list. Stricter than `belongsTo` for `unread`: a
+ * read item stays in the unread list once listed, but never enters it.
+ * Lists of a configured tab cannot be judged here (tabs match on `meta`
+ * the server keeps to itself), so the store refetches them instead.
+ */
+export function entersView(item: InboxItem, scope: ViewScope): boolean {
+  if (scope.category !== null && item.category !== scope.category) return false
+  if (scope.filter === 'archived') return item.archivedAt !== null
+  if (item.archivedAt !== null) return false
+  return scope.filter !== 'unread' || item.readAt === null
+}
+
 export interface ListState {
   items: InboxItem[]
   counts: InboxCounts
   filter: InboxFilter
 }
 
+/** What a change makes of one item: `null` when it removes it. */
+function nextOf(
+  item: InboxItem,
+  action: InboxChange['action'],
+  now: string,
+  result?: InboxResult
+): InboxItem | null {
+  if (action === 'delete' || action === 'retract') return null
+  if (action === 'update') return item
+  return transitionItem(item, action, now, result)
+}
+
 /**
- * Applies a change to the matching items of a list and adjusts the counts
- * by what those items contributed before and after. Items that leave the
- * filter (or are deleted) are dropped from the list. Reading an item in
- * the `unread` filter keeps it, so rows do not jump out under the cursor.
+ * Applies a change to the matching items of one list. Items that leave the
+ * filter (or are deleted) are dropped. Reading an item in the `unread`
+ * filter keeps it, so rows do not jump out under the cursor.
+ */
+export function applyToList(
+  items: InboxItem[],
+  filter: InboxFilter,
+  action: InboxChange['action'],
+  match: (item: InboxItem) => boolean,
+  now: string,
+  result?: InboxResult
+): InboxItem[] {
+  let changed = false
+  const out: InboxItem[] = []
+  for (const item of items) {
+    if (!match(item)) {
+      out.push(item)
+      continue
+    }
+    const next = nextOf(item, action, now, result)
+    if (next !== item) changed = true
+    if (next !== null && belongsTo(next, filter)) out.push(next)
+    else changed = true
+  }
+  return changed ? out : items
+}
+
+/**
+ * The counts after a change of the given items (each one once, however
+ * many lists show it): what they contributed before and after. The map of
+ * each category follows `unread`; the tab map cannot, since which items a
+ * tab holds is the server's to say, so it waits for the server's answer.
+ * A local guess, not a newer reading: it keeps the stamp.
+ */
+export function adjustCounts(
+  counts: InboxCounts,
+  originals: InboxItem[],
+  action: InboxChange['action'],
+  now: string,
+  result?: InboxResult
+): InboxCounts {
+  let unread = 0
+  let unseen = 0
+  const byCategory = new Map<string, number>()
+  for (const item of originals) {
+    const before = weight(item)
+    const after = weight(nextOf(item, action, now, result))
+    const delta = after.unread - before.unread
+    unread += delta
+    unseen += after.unseen - before.unseen
+    if (delta !== 0 && item.category !== null) {
+      byCategory.set(item.category, (byCategory.get(item.category) ?? 0) + delta)
+    }
+  }
+  if (unread === 0 && unseen === 0) return counts
+  const next: InboxCounts = {
+    ...counts,
+    unread: Math.max(0, counts.unread + unread),
+    unseen: Math.max(0, counts.unseen + unseen),
+  }
+  if (counts.categories && byCategory.size > 0) {
+    const categories = { ...counts.categories }
+    for (const [key, delta] of byCategory) {
+      if (key in categories) categories[key] = Math.max(0, categories[key] + delta)
+    }
+    next.categories = categories
+  }
+  return next
+}
+
+/**
+ * Applies a change to one list and adjusts the counts by what the matching
+ * items of that list contributed before and after.
  */
 export function applyChange(
   state: ListState,
@@ -73,41 +174,10 @@ export function applyChange(
   now: string,
   result?: InboxResult
 ): { items: InboxItem[]; counts: InboxCounts } {
-  let unread = 0
-  let unseen = 0
-  let changed = false
-  const items: InboxItem[] = []
-
-  for (const item of state.items) {
-    if (!match(item)) {
-      items.push(item)
-      continue
-    }
-    let next: InboxItem | null
-    if (action === 'delete' || action === 'retract') next = null
-    else if (action === 'update') next = item
-    else next = transitionItem(item, action, now, result)
-
-    const before = weight(item)
-    const after = weight(next)
-    unread += after.unread - before.unread
-    unseen += after.unseen - before.unseen
-    if (next !== item) changed = true
-
-    if (next !== null && belongsTo(next, state.filter)) items.push(next)
-    else changed = true
+  return {
+    items: applyToList(state.items, state.filter, action, match, now, result),
+    counts: adjustCounts(state.counts, state.items.filter(match), action, now, result),
   }
-
-  const counts =
-    unread === 0 && unseen === 0
-      ? state.counts
-      : {
-          // A local guess, not a newer reading: it keeps the stamp.
-          ...state.counts,
-          unread: Math.max(0, state.counts.unread + unread),
-          unseen: Math.max(0, state.counts.unseen + unseen),
-        }
-  return { items: changed ? items : state.items, counts }
 }
 
 /** Replaces an item in place by id; returns the same array when the id is absent. */

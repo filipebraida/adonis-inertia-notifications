@@ -23,6 +23,7 @@ import {
 export {
   DEFAULT_TRANSLATIONS,
   getNotificationsClient,
+  unreadCount,
   resolveIcon,
   setIconResolver,
   setTranslations,
@@ -41,9 +42,15 @@ export type {
   TranslationOverrideKey,
   TranslationParams,
   TranslationValue,
+  InboxBatchAction,
   InboxFilter,
+  InboxSharedState,
   InboxState,
+  InboxViewState,
+  LoadOptions,
+  OpenClick,
   InitOptions,
+  RuntimeOptions,
   NotificationsClient,
   PromiseMessages,
   PromiseToast,
@@ -63,10 +70,23 @@ export type {
   VisibleToast,
   VisitCallbacks,
 } from '../core/index.js'
-export type { ActionData, InboxCounts, InboxItem, ToastData, ToastType } from '../../wire.js'
+export type {
+  ActionData,
+  InboxCategory,
+  InboxCounts,
+  InboxItem,
+  InboxTab,
+  ToastData,
+  ToastType,
+} from '../../wire.js'
 export type { ActionClick } from '../core/toast_store.js'
 export { useNotifications } from './use_notifications.js'
-export type { InboxActions } from './use_notifications.js'
+export type {
+  InboxActions,
+  InboxSharedActions,
+  InboxViewActions,
+  UseNotificationsOptions,
+} from './use_notifications.js'
 export { useToasts } from './use_toasts.js'
 export type { ToastActions } from './use_toasts.js'
 export { Toaster } from './toaster.js'

@@ -591,10 +591,10 @@ test.group('createInertiaBindings', () => {
 
     // The inbox's own requests fail: the store has the error, no toast.
     router.fire('navigate', { page: { props: { inbox: { ...inboxProp, url: '/n' } } } })
-    await client.inbox.load()
+    await client.inbox.view().load()
     await tick()
     assert.deepEqual(titles(), [])
-    assert.isNotNull(client.inbox.store.getSnapshot().error)
+    assert.isNotNull(client.inbox.view().store.getSnapshot().error)
 
     // A visit: the http client fails, then the router decides on the dialog.
     await assert.rejects(() => http.getClient().request({ method: 'get', url: '/reports' }))

@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 
-import { applyChange, restoreItem, transitionItem } from '../../src/client/core/inbox_reducers.ts'
+import {
+  adjustCounts,
+  applyChange,
+  entersView,
+  restoreItem,
+  transitionItem,
+} from '../../src/client/core/inbox_reducers.ts'
 import type { InboxItem } from '../../src/wire.ts'
 
 const fixture: InboxItem = JSON.parse(readFileSync('tests/fixtures/inbox_item.json', 'utf8'))
@@ -73,5 +79,36 @@ test.group('Inbox reducers', () => {
       restoreItem(items, item('0')).map((i) => i.id),
       ['c', 'a', '0']
     )
+  })
+
+  test('entersView decides membership by filter and category', ({ assert }) => {
+    const all = { filter: 'all' as const, category: null }
+    assert.isTrue(entersView(item('a'), all))
+    assert.isFalse(entersView(item('a', { archivedAt: 'x' }), all))
+    assert.isTrue(
+      entersView(item('a', { archivedAt: 'x' }), { filter: 'archived', category: null })
+    )
+    assert.isFalse(entersView(item('a', { readAt: 'x' }), { filter: 'unread', category: null }))
+    assert.isTrue(entersView(item('a'), { filter: 'all', category: 'billing' }))
+    assert.isFalse(entersView(item('a'), { filter: 'all', category: 'security' }))
+  })
+
+  test('adjustCounts moves the category map along with unread', ({ assert }) => {
+    const c = {
+      unread: 2,
+      unseen: 2,
+      at: 4,
+      categories: { billing: 2, security: 0 },
+      tabs: { x: 1 },
+    }
+    const out = adjustCounts(c, [item('a'), item('b', { readAt: 'r', seenAt: 's' })], 'read', NOW)
+    assert.deepEqual(out, {
+      unread: 1,
+      unseen: 1,
+      at: 4,
+      categories: { billing: 1, security: 0 },
+      tabs: { x: 1 },
+    })
+    assert.strictEqual(adjustCounts(c, [], 'read', NOW), c)
   })
 })

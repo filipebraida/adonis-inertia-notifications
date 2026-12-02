@@ -53,9 +53,21 @@ export interface InitOptions {
   errorToasts?: ErrorToastsOption
 }
 
+/** Options that can change while the client runs. */
+export interface RuntimeOptions {
+  /** See `InitOptions.errorToasts`; `undefined` leaves the current setting. */
+  errorToasts?: ErrorToastsOption
+}
+
 export interface NotificationsClient {
   inbox: InboxApi
   toast: ToastApi
+  /**
+   * Changes options without re-creating the client (a Storybook story
+   * switching error toasts on, say). The previous listeners are removed
+   * first, so nothing is registered twice. Ignored after `destroy()`.
+   */
+  configure(opts: RuntimeOptions): void
   /**
    * The Inertia bindings the client runs on, used by the bound `runAction`.
    * @internal
@@ -155,15 +167,18 @@ export function initNotifications(
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
   })
-  const inbox = createInboxApi(http)
+  const inbox = createInboxApi(http, { bindings })
 
   let lastProp: InboxSharedProp | null = null
   const disposers: Array<() => void> = []
+  let offErrorToasts: () => void = () => {}
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.
   try {
     disposers.push(connectToastSources(toast, bindings, flashKey))
-    disposers.push(connectErrorToasts(toast, bindings, opts.errorToasts))
+    offErrorToasts = connectErrorToasts(toast, bindings, opts.errorToasts)
+    // Read at dispose time: `configure()` may have swapped it.
+    disposers.push(() => offErrorToasts())
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)
@@ -230,6 +245,14 @@ export function initNotifications(
     inbox,
     toast,
     bindings,
+    configure(changes) {
+      if (destroyed) return
+      if (changes.errorToasts !== undefined) {
+        offErrorToasts()
+        offErrorToasts = connectErrorToasts(toast, bindings, changes.errorToasts)
+        if (active?.client === client) active.opts.errorToasts = changes.errorToasts
+      }
+    },
     destroy() {
       if (destroyed) return
       destroyed = true

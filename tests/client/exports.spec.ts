@@ -109,6 +109,7 @@ test.group('public exports', () => {
       'setTranslations',
       'trans',
       'transmitAdapter',
+      'unreadCount',
     ])
   })
 
@@ -125,6 +126,7 @@ test.group('public exports', () => {
       'toast',
       'trans',
       'transmitAdapter',
+      'unreadCount',
       'useNotifications',
       'useToasts',
     ])

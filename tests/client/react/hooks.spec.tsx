@@ -16,7 +16,7 @@ import {
 import type { ActionData } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, ID1, counts, ok, prop, tick } from '../inbox_setup.ts'
+import { BASE, ID1, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
 
@@ -140,6 +140,54 @@ test.group('React hooks', (group) => {
     }
     assert.notProperty(last, 'hydrate')
     assert.notProperty(last, 'store')
+  })
+
+  test('useNotifications({ view }) reads another view; the default one stays apart', async ({
+    assert,
+  }) => {
+    const { bindings } = boot()
+    bindings.respond((req) =>
+      req.url === `${BASE}?filter=unread`
+        ? ok({ items: [item(ID1)], nextCursor: null, counts: counts(1, 1) })
+        : { status: 404, headers: {}, data: {} }
+    )
+    const seen: Record<string, ReturnType<typeof useNotifications>> = {}
+    function Panel() {
+      seen.panel = useNotifications({ view: 'panel' })
+      seen.main = useNotifications()
+      return null
+    }
+    render(<Panel />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    })
+    await act(async () => {
+      await seen.panel.load({ filter: 'unread' })
+    })
+    assert.equal(seen.panel.filter, 'unread')
+    assert.deepEqual(
+      seen.panel.items.map((i) => i.id),
+      [ID1]
+    )
+    assert.equal(seen.main.filter, 'all')
+    assert.deepEqual(seen.main.items, [])
+    // Shared fields come along with every view.
+    assert.isTrue(seen.panel.ready)
+    assert.deepEqual(seen.panel.counts, counts(1, 1))
+    for (const name of [
+      'batch',
+      'archiveAll',
+      'open',
+      'holdArrivals',
+      'showPending',
+      'clearError',
+      'clearActionError',
+    ] as const) {
+      assert.isFunction(seen.panel[name])
+    }
+    // Shared actions are the same functions in every view; view ones are not.
+    assert.strictEqual(seen.panel.read, seen.main.read)
+    assert.notStrictEqual(seen.panel.load, seen.main.load)
   })
 
   test('useToasts lists the toasts and drops a dismissed one', async ({ assert }) => {

@@ -202,10 +202,10 @@ test.group('initNotifications | pages without the prop', (group) => {
   test('a load waiting for the prop ends on a page that does not carry it', async ({ assert }) => {
     const bindings = routedBindings()
     const client = init(bindings)
-    const loading = client.inbox.load()
+    const loading = client.inbox.view().load()
     bindings.emitPage({ other: 1 })
     await loading
-    assert.isFalse(client.inbox.store.getSnapshot().loading)
+    assert.isFalse(client.inbox.view().store.getSnapshot().loading)
     assert.lengthOf(bindings.requests, 0)
   })
 })
@@ -343,7 +343,7 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
     const req = bindings.requests.find((r) => r.url === `${BASE}/${ID1}/read`)!
     assert.notProperty(req.headers, TRANSMIT_UID_HEADER)
     assert.equal(client.inbox.store.getSnapshot().counts.unread, 0)
-    assert.isNull(client.inbox.store.getSnapshot().error)
+    assert.isNull(client.inbox.store.getSnapshot().actionError)
   })
 
   test('poll refreshes the counts, alongside realtime too', async ({ assert }) => {
