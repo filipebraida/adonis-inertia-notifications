@@ -473,6 +473,44 @@ test.group('InboxManager | snooze', (group) => {
     assert.equal(await manager.wake(me), 0)
   })
 
+  // Fails if wakeAt only covers future snoozes: with rows still due after a capped wake, the
+  // counts must carry the earliest due snooze (a stable past instant) so an open tab reads again.
+  test('while rows are still due after a read, wakeAt is the earliest due snooze', async ({
+    assert,
+  }) => {
+    const { manager, db, seed, arrived } = await setup()
+    await seed(me, 25)
+    const past = from(-MINUTE)
+    await db
+      .from('inbox_notifications')
+      .update({ snoozed_until: sqlDateTime(db.connection(), past) })
+
+    const first = await manager.counts(me)
+    assert.lengthOf(arrived, 20)
+    assert.equal(first.wakeAt, past.toISOString())
+    // The realtime payloads carry it too: the last arrival still had 5 due.
+    assert.equal(arrived[19].counts.wakeAt, past.toISOString())
+
+    const second = await manager.counts(me)
+    assert.lengthOf(arrived, 25)
+    assert.notProperty(second, 'wakeAt')
+    assert.notProperty(arrived[24].counts, 'wakeAt')
+  })
+
+  // Fails if a due snooze is left out of wakeAt (only future ones), or a later one wins.
+  test('without a wake, a due snooze is wakeAt before a future one', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const [a, b] = await seed(me, 2)
+    const later = from(HOUR)
+    await manager.snooze(me, [a], later)
+    const before = await manager.counts(me, { wake: false })
+    assert.equal(before.wakeAt, later.toISOString())
+    const ended = from(-MINUTE)
+    await manager.snooze(me, [b], ended)
+    const counts = await manager.counts(me, { wake: false })
+    assert.equal(counts.wakeAt, ended.toISOString())
+  })
+
   // Fails if a row whose wake keeps failing is logged on every read.
   test('a row that fails to wake is logged once per process', async ({ assert }) => {
     const { manager, seed } = await setup()

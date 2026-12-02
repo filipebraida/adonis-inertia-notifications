@@ -3,9 +3,10 @@ import type { ApplicationService } from '@adonisjs/core/types'
 import { createHash } from 'node:crypto'
 import { v7, validate, version } from 'uuid'
 
-import { E_INBOX_FIELD_TOO_LONG } from '../../src/errors.js'
+import { E_INBOX_FIELD_TOO_LONG, E_INBOX_IMPORT_ID_TAKEN } from '../../src/errors.js'
 import { importId } from '../../src/inbox/inbox_manager.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -99,14 +100,20 @@ test.group('importId', () => {
     assert.equal(version(first), 7)
   })
 
-  // Fails if the id is not the v7 of (sentAt, sha256(sourceId)), or not stable.
-  test('is a v7 of sentAt and the first 16 bytes of sha256(sourceId)', ({ assert }) => {
+  // Fails if the id is not the v7 of (sentAt, sha256([type, id, tenant, sourceId])), or not stable.
+  test('is a v7 of sentAt and the first 16 bytes of the owner and source hash', ({ assert }) => {
     const sentAt = new Date(Date.UTC(2024, 4, 1, 12, 30, 15, 250))
-    const id = importId('source-1', sentAt)
-    const random = createHash('sha256').update('source-1').digest().subarray(0, 16)
+    const id = importId(me, 'source-1', sentAt)
+    const random = createHash('sha256')
+      .update(JSON.stringify(['users', '1', '', 'source-1']))
+      .digest()
+      .subarray(0, 16)
     assert.equal(id, v7({ msecs: sentAt.getTime(), random }))
-    assert.equal(importId('source-1', new Date(sentAt)), id)
-    assert.notEqual(importId('source-2', sentAt), id)
+    assert.equal(importId({ ...me }, 'source-1', new Date(sentAt)), id)
+    assert.notEqual(importId(me, 'source-2', sentAt), id)
+    // Another recipient, or the same one in another tenant, gets another id.
+    assert.notEqual(importId({ ...me, id: '2' }, 'source-1', sentAt), id)
+    assert.notEqual(importId({ ...me, tenantId: 'org-9' }, 'source-1', sentAt), id)
     assert.equal(version(id), 7)
   })
 
@@ -118,7 +125,7 @@ test.group('importId', () => {
       new Date(Date.UTC(2024, 4, 1, 12, 30, 15, 2)),
       new Date(Date.UTC(2026, 10, 30)),
     ]
-    const ids = dates.map((date, i) => importId(`z-${dates.length - i}`, date))
+    const ids = dates.map((date, i) => importId(me, `z-${dates.length - i}`, date))
     assert.deepEqual([...ids].sort(), ids)
     // Ids made now sort after every past import.
     assert.isTrue(v7() > ids[ids.length - 1])
@@ -147,7 +154,7 @@ test.group('InboxManager | import', (group) => {
       sentAt: daysAgo(10),
     })
 
-    assert.equal(paid!.id, importId('paid', daysAgo(20)))
+    assert.equal(paid!.id, importId(me, 'paid', daysAgo(20)))
     assert.equal(paid!.createdAt.toMillis(), daysAgo(20).getTime())
     assert.equal(paid!.seenAt!.toMillis(), daysAgo(20).getTime())
     assert.equal(paid!.readAt!.toMillis(), daysAgo(19).getTime())
@@ -200,6 +207,68 @@ test.group('InboxManager | import', (group) => {
     assert.isNotNull(row.readAt)
     assert.equal(row.data.title, 'Invoice INV-7 paid')
     assert.equal(await unread(manager), 0)
+  })
+
+  // Fails if the id ignores the owner: a broadcast copied per user shares one sourceId and date.
+  test('two owners, or two tenants, importing the same source and date are both stored', async ({
+    assert,
+  }) => {
+    const { manager, db } = await setup()
+    const sophie: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+    const inOrg: NotifiableRef = { ...me, tenantId: 'org-9' }
+    const source = { sourceId: 'broadcast-1', sentAt: daysAgo(5) }
+
+    const mine = await manager.import(me, invoice(), source)
+    const hers = await manager.import(sophie, invoice(), source)
+    const inTenant = await manager.import(inOrg, invoice(), source)
+    assert.isNotNull(mine)
+    assert.isNotNull(hers)
+    assert.isNotNull(inTenant)
+    assert.lengthOf(new Set([mine!.id, hers!.id, inTenant!.id]), 3)
+    assert.equal(
+      await manager.importMany({ type: 'users', id: '3', tenantId: null }, [
+        { message: invoice(), ...source },
+      ]),
+      1
+    )
+
+    // A re-import is still skipped per owner, leaving each row as it was.
+    await manager.mark(sophie, [hers!.id], 'read')
+    assert.isNull(await manager.import(sophie, invoice('Changed'), source))
+    assert.isNull(await manager.import(inOrg, invoice('Changed'), source))
+    const row = (await manager.find(sophie, hers!.id))!
+    assert.isNotNull(row.readAt)
+    assert.equal(row.data.title, 'Invoice INV-7 paid')
+    const total = await db.from('inbox_notifications').count('* as n')
+    assert.equal(Number(total[0].n), 4)
+  })
+
+  // Fails if an id held by another owner is taken for "already imported" (the import lost in silence).
+  test('an id held by another owner is an error, not a skip', async ({ assert }) => {
+    const { manager, db } = await setup()
+    const sentAt = daysAgo(5)
+    const id = importId(me, 'x', sentAt)
+    const stamp = sqlDateTime(db.connection(), sentAt)
+    // Written by other means under another owner (or a hash collision).
+    await db.table('inbox_notifications').insert({
+      id,
+      notifiable_type: 'users',
+      notifiable_id: '99',
+      tenant_id: '',
+      type: 'other',
+      data: JSON.stringify({ title: 'Not mine' }),
+      created_at: stamp,
+      updated_at: stamp,
+    })
+    await assert.rejects(
+      () => manager.import(me, invoice(), { sourceId: 'x', sentAt }),
+      E_INBOX_IMPORT_ID_TAKEN
+    )
+    await assert.rejects(
+      () => manager.importMany(me, [{ message: invoice(), sourceId: 'x', sentAt }]),
+      /E_INBOX_IMPORT_ID_TAKEN|already used by another/
+    )
+    assert.lengthOf(await listed(manager, me), 0)
   })
 
   // Fails if an import replaces or duplicates a once()/key() row the user already has.

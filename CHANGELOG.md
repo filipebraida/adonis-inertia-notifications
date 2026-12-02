@@ -145,6 +145,10 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   with no count, and a fetch read around it does not undo it.
 - `isSnoozed(item, now)` (client entries): the browser's clock, for drawing.
   List membership follows `snoozedUntil` as the server sent it.
+- `counts.wakeAt` is the earliest snooze, ended or not: while snoozes that
+  ended are still waiting to be brought back (a read brings back at most
+  20), it is that past instant, so an open tab reads again (backing off
+  while it stays the same) instead of waiting for the next visit.
 - The store refreshes at the next snooze end (`counts.wakeAt`), immediately
   when it already passed, in steps of at most 24 days; a snooze still due
   after the refresh waits 5 s, doubling up to 5 minutes. A failure says
@@ -206,9 +210,12 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
 - `inbox.import(target, message, { sourceId, sentAt, readAt? })` stores a
   past notification as it happened (`created_at` and `seen_at` = `sentAt`,
   `read_at` = `readAt`): not announced, not throttled, not muted, never
-  collapsed. Its id is a UUID v7 of `sentAt` with `sha256(sourceId)` as
-  its random part, so imports sort by their original date and a re-import
-  is skipped, keeping the user's changes. A `key()` / `once()` the target
+  collapsed. Its id is a UUID v7 of `sentAt` whose random part is a
+  SHA-256 of the recipient, its tenant and `sourceId`, so imports sort by
+  their original date, a re-import for the same recipient is skipped,
+  keeping the user's changes, and recipients sharing one `sourceId` (a
+  broadcast copied per user) each get their row. An id held by another
+  recipient's row throws `E_INBOX_IMPORT_ID_TAKEN`. A `key()` / `once()` the target
   already has is not imported. Returns the row, or `null` when skipped.
   `inbox.importMany(target, rows)` does it 200 per insert and returns how
   many it stored. A `sentAt` / `readAt` in the future or before 1970 is a
@@ -217,6 +224,10 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   `completeAll(key, result)` and `revertResultAll(key)` act on every row
   with the key, **across all owners and tenants**, 200 at a time, each
   owner told with its own counts; they return how many rows changed.
+  They walk the new index `inbox_notifications_key` (`unique_key, id`),
+  added to the create stub and to the `inbox_lifecycle` alter stub: apps
+  that already published `inbox_lifecycle` add it in a migration of their
+  own (`table.index(['unique_key', 'id'], 'inbox_notifications_key')`).
 - `inbox.revertResult(target, { id } | { key })` removes an item's result
   (announced as an `update`).
 

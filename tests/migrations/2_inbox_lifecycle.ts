@@ -26,6 +26,10 @@ export default class extends BaseSchema {
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'collapses_until'],
         'inbox_notifications_collapse'
       )
+      // The by-key actions for every recipient (updateAll, retractAll...):
+      // every row with a key, in id order. 255 + 255 characters, at most
+      // 2040 bytes on MySQL's utf8mb4.
+      table.index(['unique_key', 'id'], 'inbox_notifications_key')
     })
 
     // The groups each notifiable muted, per tenant like every inbox read.
@@ -54,6 +58,7 @@ export default class extends BaseSchema {
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until'],
         'inbox_notifications_snoozed'
       )
+      table.dropIndex(['unique_key', 'id'], 'inbox_notifications_key')
       table.dropIndex(['snoozed_until'], 'inbox_notifications_snoozed_until')
       table.dropColumn('throttled')
     })

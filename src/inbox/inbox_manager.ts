@@ -9,6 +9,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { v7 } from 'uuid'
 
 import {
+  E_INBOX_IMPORT_ID_TAKEN,
   E_INBOX_INVALID_MESSAGE,
   E_INBOX_MISSING_TYPE,
   E_INBOX_UNAUTHENTICATED,
@@ -196,25 +197,30 @@ function refusesReplacement(
 }
 
 /**
- * The id of an imported notification (decision 8 of the stage): a UUID v7
- * of `sentAt`, with the first 16 bytes of `sha256(sourceId)` as its random
- * part. The list is ordered by id, so an import lands where its original
- * date puts it, and the same source always gives the same id: a re-import
- * is skipped by the primary key. `uuid`'s `v7()` with `msecs` and `random`
- * keeps no state (its sequence comes from `random`), so the id is stable.
+ * The id of an imported notification: a UUID v7 of `sentAt`, with the
+ * first 16 bytes of `sha256(JSON.stringify([type, id, tenant, sourceId]))`
+ * of its recipient as its random part. The list is ordered by id, so an
+ * import lands where its original date puts it. The same recipient,
+ * tenant and source always give the same id, so a re-import is skipped by
+ * the primary key; another recipient (or tenant) gets another id, so a
+ * broadcast copied to each user may share one source id. `uuid`'s `v7()`
+ * with `msecs` and `random` keeps no state (its sequence comes from
+ * `random`), so the id is stable.
  */
-export function importId(sourceId: string, sentAt: Date): string {
-  const random = createHash('sha256').update(sourceId).digest().subarray(0, 16)
+export function importId(target: NotifiableRef, sourceId: string, sentAt: Date): string {
+  const owner = [target.type, target.id, target.tenantId ?? '', sourceId]
+  const random = createHash('sha256').update(JSON.stringify(owner)).digest().subarray(0, 16)
   return v7({ msecs: sentAt.getTime(), random })
 }
 
 /** Where an imported notification comes from, and when it was sent and read. */
 export type InboxImportSource = {
   /**
-   * The notification's id in the source (say, the row's id in Facteur's
-   * `notifications` table). It must be unique across the source: the
-   * imported id is derived from it, so two sources with the same id and
-   * date would be one row.
+   * The notification's id within a source for that recipient (say, the
+   * row's id in Facteur's `notifications` table). The imported id is
+   * derived from the recipient, its tenant, `sourceId` and `sentAt`, so a
+   * broadcast copied to each user may share one `sourceId`. Prefix it
+   * (`facteur:`) when importing from more than one source.
    */
   sourceId: string
   /** When it was sent: its date in the list. Not in the future. */
@@ -1080,9 +1086,10 @@ export class InboxManager {
    * inertiaui/notifications): for moving an app's old notifications (say,
    * Facteur's `notifications` table) into the inbox.
    *
-   * - Its id is {@link importId}`(sourceId, sentAt)`: it sorts by `sentAt`,
-   *   and importing the same source again is skipped by the primary key,
-   *   leaving the row as the user left it (read, archived...).
+   * - Its id is {@link importId}`(target, sourceId, sentAt)`: it sorts by
+   *   `sentAt`, and importing the same source again for the same target is
+   *   skipped by the primary key, leaving the row as the user left it
+   *   (read, archived...).
    * - `created_at` and `seen_at` are `sentAt`, `read_at` is `readAt`
    *   (unread without one), `updated_at` is `readAt ?? sentAt`.
    * - Nothing is announced, the throttle is not counted, mutes are not
@@ -1097,7 +1104,9 @@ export class InboxManager {
    * - The message's transaction (`useTransaction`) is used when it has one.
    *
    * Returns the row when this call stored it, `null` when it was skipped
-   * (the id or the key was there). Throws `E_INBOX_MISSING_TYPE`,
+   * (the id or the key was there). Throws `E_INBOX_IMPORT_ID_TAKEN` when
+   * the id is held by another owner's row (never taken for "imported
+   * before"), and, before anything is written, `E_INBOX_MISSING_TYPE`,
    * `E_INBOX_FIELD_TOO_LONG`, a `TypeError` for an empty `sourceId` and a
    * `RangeError` for a `sentAt` or `readAt` that is not a date, is in the
    * future or before 1970, before anything is written.
@@ -1120,7 +1129,8 @@ export class InboxManager {
    * none (a `TypeError` otherwise). Returns how many rows were stored: the
    * ones skipped (imported before, or a key the target has, or a key or
    * source repeated in `rows`, where the first wins) are not counted, so a
-   * re-run returns 0.
+   * re-run returns 0. `E_INBOX_IMPORT_ID_TAKEN` stops it at the chunk that
+   * met it; the chunks before stay stored (a re-run skips them).
    */
   async importMany(target: NotifiableRef, rows: InboxImportRow[]): Promise<number> {
     const records = rows.map((row) => this.#importRecord(target, row))
@@ -1162,7 +1172,7 @@ export class InboxManager {
     // replaceable by a later key(), a once-only row holds its key.
     const collapsed = key !== null ? keyedState(message) : once !== null ? ONCE_STATE : null
     return {
-      id: importId(sourceId, sentAt),
+      id: importId(target, sourceId, sentAt),
       ...ownerScope(target),
       unique_key: key ?? once,
       type,
@@ -1193,8 +1203,10 @@ export class InboxManager {
   ): Promise<string[]> {
     if (records.length === 0) return []
     const ids = records.map((record) => record.id)
-    const before = await client.from(this.config.table).whereIn('id', ids).select('id')
-    const taken = new Set(before.map((row: { id: string }) => row.id))
+    // Only the target's rows: an id held by another owner is not "imported
+    // before" (see below).
+    const before = await inboxQuery(target, client).whereIn('id', ids).select('id')
+    const taken = new Set(before.map((row) => row.id))
     // A source repeated in the chunk is inserted once: the first wins.
     const fresh: ImportRecord[] = []
     for (const record of records) {
@@ -1225,6 +1237,14 @@ export class InboxManager {
       )
       .select('id')
     const stored = new Set(after.map((row) => row.id))
+    const skipped = fresh.map((record) => record.id).filter((id) => !stored.has(id))
+    // A skipped row met the target's key (fine), or an id another owner
+    // holds: a hash collision or a row written by other means. That one is
+    // no "already imported", and is never dropped in silence.
+    if (skipped.length > 0) {
+      const held = await client.from(this.config.table).whereIn('id', skipped).select('id').first()
+      if (held) throw new E_INBOX_IMPORT_ID_TAKEN([held.id])
+    }
     return fresh.map((record) => record.id).filter((id) => stored.has(id))
   }
 
@@ -1889,29 +1909,31 @@ export class InboxManager {
   }
 
   /**
-   * The one cross-owner read of the manager, for the four `*All` methods
-   * above and nothing else: the rows of every owner and tenant with
-   * `unique_key = key`, by {@link BY_KEY_BATCH} in id order (a keyset, so
-   * rows are never skipped as others are deleted). `act` writes a batch in
-   * a transaction and returns the rows it changed; each is then announced
-   * to its own owner, after the commit, with that owner's counts. A key
-   * held by one row per owner and tenant (the unique index), so one
-   * announcement per owner.
+   * The one cross-owner read by key, for the four `*All` methods above and
+   * nothing else: the rows of every owner and tenant with
+   * `unique_key = key`, by {@link BY_KEY_BATCH} in id order, as
+   * `unique_key = ? AND id > ? ORDER BY id`, which walks the
+   * `inbox_notifications_key` index (`unique_key, id`) instead of the whole
+   * table (a keyset, so rows are never skipped as others are deleted).
+   * `act` writes a batch in a transaction and returns the rows it changed;
+   * each is then announced to its own owner, after the commit, with that
+   * owner's counts. A key is held by one row per owner and tenant (the
+   * unique index), so one announcement per owner.
    */
   async #forEveryOwner(
     key: string,
     action: 'update' | 'retract' | 'complete',
     act: (trx: TransactionClientContract, rows: InboxNotification[]) => Promise<InboxNotification[]>
   ): Promise<number> {
-    let after: string | null = null
+    // Every id sorts after '': the first batch has the same shape as the others.
+    let after = ''
     let total = 0
     for (;;) {
-      const query = InboxNotification.query()
+      const rows = await InboxNotification.query()
         .where('unique_key', key)
+        .where('id', '>', after)
         .orderBy('id', 'asc')
         .limit(BY_KEY_BATCH)
-      if (after !== null) query.where('id', '>', after)
-      const rows = await query
       if (rows.length === 0) return total
       after = rows[rows.length - 1].id
       const done = await this.db.transaction((trx) => act(trx, rows))
@@ -2259,7 +2281,7 @@ export class InboxManager {
         activeWhere('read_at IS NULL', [], 'unread'),
         activeWhere('seen_at IS NULL', [], 'unseen'),
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
-        client.raw('MIN(CASE WHEN snoozed_until > ? THEN snoozed_until END) AS wake_at', [stamp]),
+        client.raw('MIN(snoozed_until) AS wake_at'),
         ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
         ...tabs.map((tab, i) => {
           const { sql, bindings } = tabCondition(client, tab)
@@ -2272,6 +2294,12 @@ export class InboxManager {
     const counts: InboxCounts = { unread: num(row?.unread), unseen: num(row?.unseen), at }
     // Only when a snooze is running: the client sets one timer for it and
     // refreshes, which brings the item back (the wake runs on that read).
+    // It is the earliest snooze, due or not: while snoozes that already
+    // ended wait to be brought back (a read wakes at most WAKE_PER_READ
+    // rows; a write never wakes), it is a past instant, so the client reads
+    // again; one that stays the same (a row that cannot be woken) makes it
+    // back off, which a changing "now" would not.
+    const due = num(row?.due)
     const wakeAt = parseSqlDateTime(client, row?.wake_at)
     if (wakeAt) counts.wakeAt = wakeAt.toISOString()
     // Left out when not configured, so an app without them sends the same
@@ -2284,7 +2312,7 @@ export class InboxManager {
     if (tabs.length > 0) {
       counts.tabs = Object.fromEntries(tabs.map((tab, i) => [tab.key, num(row?.[`t${i}`])]))
     }
-    return { counts, due: num(row?.due) }
+    return { counts, due }
   }
 
   /**

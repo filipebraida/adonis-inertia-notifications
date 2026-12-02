@@ -756,12 +756,16 @@ for (;;) {
 
 Running it again is safe:
 
-- The id is derived from `sourceId` and `sentAt` (a UUID v7 of `sentAt`
-  whose random part is `sha256(sourceId)`), so the list sorts imports by
-  their original date, and a second import of the same source is skipped:
-  the row stays as the user left it (read, archived, completed...).
-  `sourceId` must be unique across the source; prefix it (`facteur:`) if
-  you import from more than one.
+- `sourceId` identifies the notification within a source for that
+  recipient: the id is derived from the recipient, its tenant, `sourceId`
+  and `sentAt` (a UUID v7 of `sentAt` whose random part is a SHA-256 of
+  the other three), so a broadcast copied to each user may share one
+  `sourceId`. Prefix it (`facteur:`) when importing from more than one
+  source. The list sorts imports by their original date, and a second
+  import of the same source for the same recipient is skipped: the row
+  stays as the user left it (read, archived, completed...). An id held by
+  another recipient's row (written by other means) throws
+  `E_INBOX_IMPORT_ID_TAKEN` instead of being skipped.
 - A `key()` or `once()` the target already has is not imported, and the
   row that holds it is left alone. An imported `key()` row is replaced by
   a later `key()` send, an imported `once()` row holds its key, as if they

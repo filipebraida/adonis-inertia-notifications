@@ -184,6 +184,8 @@ test.group('lifecycle migration', (group) => {
       'inbox_notifications_snoozed',
       'inbox_notifications_snoozed_until',
       'inbox_notifications_collapse',
+      // The by-key actions for every recipient (updateAll...) walk it.
+      'inbox_notifications_key',
     ])
     assert.includeMembers(
       upgraded.inbox_mutes.columns.map((c) => c.name),

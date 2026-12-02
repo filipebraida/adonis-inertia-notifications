@@ -90,3 +90,14 @@ export const E_INBOX_INVALID_MESSAGE = createError<[string]>(
   'E_INBOX_INVALID_MESSAGE',
   500
 )
+
+/**
+ * An import whose id is already used by a row of another owner: a hash
+ * collision, or a row written by other means. Raised instead of skipping
+ * the import as "already imported", which would lose it in silence.
+ */
+export const E_INBOX_IMPORT_ID_TAKEN = createError<[string]>(
+  'Cannot import: the id "%s" is already used by another recipient\'s notification',
+  'E_INBOX_IMPORT_ID_TAKEN',
+  500
+)

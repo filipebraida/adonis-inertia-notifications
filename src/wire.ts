@@ -198,7 +198,10 @@ export type InboxCounts = {
   /**
    * The earliest time a snoozed item comes back (ISO), so the client can
    * set one timer and reload then, without the snoozed items loaded. Only
-   * present while something is snoozed.
+   * present while something is snoozed. It is the earliest snooze, ended
+   * or not: while snoozes that already ended are still waiting to be
+   * brought back (a read brings back at most 20), it is in the past, and
+   * the client reads again.
    */
   wakeAt?: string
 }

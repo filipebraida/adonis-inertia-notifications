@@ -221,6 +221,26 @@ test.group('InboxManager | by key, for every recipient', (group) => {
     assert.equal(await manager.retractAll('invoice-7-overdue'), 3)
   })
 
+  // Fails without the (unique_key, id) index, or if the batch read stops using it (a whole-table scan).
+  test('the batch read walks the key index', async ({ assert }) => {
+    const { db } = await setup()
+    const { DIALECT } = await import('../helpers.js')
+    const sql =
+      'SELECT * FROM inbox_notifications WHERE unique_key = ? AND id > ? ORDER BY id ASC LIMIT 200'
+    if (DIALECT === 'sqlite') {
+      const plan = await db.rawQuery(`EXPLAIN QUERY PLAN ${sql}`, ['k', ''])
+      assert.match(JSON.stringify(plan), /inbox_notifications_key/)
+    } else if (DIALECT === 'mysql') {
+      const [rows] = await db.rawQuery(`EXPLAIN ${sql}`, ['k', ''])
+      assert.include(String(rows[0].possible_keys), 'inbox_notifications_key')
+    } else {
+      const indexes = await db.rawQuery(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'inbox_notifications_key'"
+      )
+      assert.match(indexes.rows[0].indexdef, /\(unique_key, id\)/)
+    }
+  })
+
   // Fails if a large fan-out is read in one go, or stops after the first batch.
   test('goes through more owners than one batch holds', async ({ assert }) => {
     const { manager, db, changed } = await setup()
