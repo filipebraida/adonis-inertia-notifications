@@ -69,6 +69,38 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.deepEqual(state().counts, counts(2, 2, 10))
   })
 
+  // Fails if the old row leaves before the new one is fetched: an open list shows neither
+  // for the length of that request (a row that vanishes and comes back, seen in a browser).
+  test('the old row stays until the new one is placed: no state shows neither', async ({
+    assert,
+  }) => {
+    const fetched = deferred<HttpResponseLike>()
+    const { api, state } = await loaded({ [`get ${BASE}/${NEW}`]: () => fetched.promise })
+    const seen: string[][] = []
+    const stop = api.view().store.subscribe(() => seen.push(idsOf(state().items)))
+
+    const arrival = api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    await tick()
+    assert.deepEqual(idsOf(state().items), [ID1, ID2])
+    fetched.resolve(one(NEW))
+    await arrival
+    stop()
+
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    assert.isTrue(seen.every((ids) => ids.includes(ID2) || ids.includes(NEW)))
+  })
+
+  // Fails if the old row outlives a fetch of the new one that fails.
+  test('the old row leaves when the new one cannot be fetched', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`get ${BASE}/${NEW}`]: { status: 500, headers: {}, data: {} },
+    })
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+
+    assert.notInclude(idsOf(state().items), ID2)
+  })
+
   // Fails if `replaces` of an id no list holds stops the new one from arriving.
   test('an item no list holds arrives on top as any arrival does', async ({ assert }) => {
     const { api, state } = await loaded()

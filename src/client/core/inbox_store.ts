@@ -1780,30 +1780,42 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * the pages loaded so far stays out (a `key()` re-send keeps its old id):
    * the page it belongs to brings it, in order.
    */
-  function placeItem(v: ViewCtl, item: InboxItem) {
-    const s = vget(v)
-    if (!s.loaded || gone(v, item.id)) return
-    // The very copy is already there (two fetches ended on one answer).
-    if (s.items.includes(item) || s.pending.includes(item)) return
-    const inItems = s.items.some((i) => i.id === item.id)
-    const inPending = s.pending.some((i) => i.id === item.id)
-    if (inItems || inPending) {
-      const listed =
-        s.items.find((i) => i.id === item.id) ?? s.pending.find((i) => i.id === item.id)
-      if (staysInView(item, s, listed)) {
-        vpatch(v, { items: replaceItem(s.items, item), pending: replaceItem(s.pending, item) })
-      } else {
-        vpatch(v, {
-          items: inItems ? s.items.filter((i) => i.id !== item.id) : s.items,
-          pending: inPending ? s.pending.filter((i) => i.id !== item.id) : s.pending,
-        })
+  function placeItem(v: ViewCtl, item: InboxItem, drop?: string) {
+    const current = vget(v)
+    // `drop`: a row that leaves in the same change (the old id of a row
+    // that moved to the top), so no state shows the notification twice or
+    // not at all.
+    const without = (list: InboxItem[]) =>
+      drop !== undefined && list.some((i) => i.id === drop)
+        ? list.filter((i) => i.id !== drop)
+        : list
+    const s = { ...current, items: without(current.items), pending: without(current.pending) }
+    let { items, pending } = s
+    const place = () => {
+      if (!s.loaded || gone(v, item.id)) return
+      // The very copy is already there (two fetches ended on one answer).
+      if (s.items.includes(item) || s.pending.includes(item)) return
+      const inItems = s.items.some((i) => i.id === item.id)
+      const inPending = s.pending.some((i) => i.id === item.id)
+      if (inItems || inPending) {
+        const listed =
+          s.items.find((i) => i.id === item.id) ?? s.pending.find((i) => i.id === item.id)
+        if (staysInView(item, s, listed)) {
+          items = replaceItem(s.items, item)
+          pending = replaceItem(s.pending, item)
+        } else {
+          if (inItems) items = s.items.filter((i) => i.id !== item.id)
+          if (inPending) pending = s.pending.filter((i) => i.id !== item.id)
+        }
+      } else if (entersView(item, s) && withinLoaded(s, item.id)) {
+        // Where it sorts (on top when it is the newest). A held list keeps its
+        // rows still: whatever enters waits behind the pill.
+        if (s.holding) pending = restoreItem(s.pending, item)
+        else items = restoreItem(s.items, item)
       }
-    } else if (entersView(item, s) && withinLoaded(s, item.id)) {
-      // Where it sorts (on top when it is the newest). A held list keeps its
-      // rows still: whatever enters waits behind the pill.
-      if (s.holding) vpatch(v, { pending: restoreItem(s.pending, item) })
-      else vpatch(v, { items: restoreItem(s.items, item) })
     }
+    place()
+    if (items !== current.items || pending !== current.pending) vpatch(v, { items, pending })
   }
 
   /** Fetches items again (one request each, shared by every view) and places them. */
@@ -1818,7 +1830,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   async function arrivedInView(v: ViewCtl, id: string, replaces?: string) {
-    let s = vget(v)
+    const s = vget(v)
     // The row moved to the top under `id`: its old id leaves this view the
     // way a retracted item does, and stays out (a late fetch, a restore).
     // The counts came with the message, absolute, so nothing is counted
@@ -1827,14 +1839,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (replaces !== undefined) {
       held = s.items.some((i) => i.id === replaces) || s.pending.some((i) => i.id === replaces)
       v.tombstones.add(replaces)
-      if (held) {
-        changeView(v, 'retract', new Set([replaces]), new Map(), new Date().toISOString())
-        s = vget(v)
-      }
+    }
+    // The old row leaves in the change that places the new one (after its
+    // fetch), or alone when there is nothing to place: an open list never
+    // shows the notification gone for the length of a request.
+    const dropOld = () => {
+      if (held) changeView(v, 'retract', new Set([replaces!]), new Map(), new Date().toISOString())
     }
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway.
-    if (!s.loaded || v.tombstones.has(id)) return
+    if (!s.loaded || v.tombstones.has(id)) return dropOld()
     // New items are never archived, but a `key()` re-send of a listed one
     // (the same id; the server resets its state and may change its
     // category or meta) may have to leave an archived list, and a row this
@@ -1843,10 +1857,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (!listed && s.filter === 'archived') return
     const mine = v.seq
     const item = await fetchToPlace(id)
-    if (!item || mine !== v.seq) return
+    if (!item || mine !== v.seq) return dropOld()
     // In place when it still belongs, out when it no longer does, on top
-    // (or behind the pill) when it enters.
-    placeItem(v, item)
+    // (or behind the pill) when it enters; the old row leaves with it.
+    placeItem(v, item, held ? replaces : undefined)
   }
 
   /** Sets `muted` on the view's items of a group (a thread). */
