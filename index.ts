@@ -13,6 +13,7 @@ export type {
 export { shareInbox } from './src/http/shared_props.js'
 export { withInbox } from './src/inbox/mixins/with_inbox.js'
 export { inboxChannel, InboxChannel } from './src/inbox/inbox_channel.js'
+export { withInboxRules } from './src/inbox/with_inbox_rules.js'
 export type { InboxTargets } from './src/inbox/inbox_channel.js'
 export { InboxMessage } from './src/inbox/inbox_message.js'
 export { ToastAction } from './src/toast/toast_action.js'

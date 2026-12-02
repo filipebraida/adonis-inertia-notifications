@@ -85,6 +85,8 @@ export function registerInboxRoutes(
     router.post('/:id/complete', controller.complete).where('id', uuid).as('complete')
     router.post('/:id/snooze', controller.snooze).where('id', uuid).as('snooze')
     router.post('/:id/unsnooze', controller.unsnooze).where('id', uuid).as('unsnooze')
+    router.post('/:id/mute', controller.mute).where('id', uuid).as('mute')
+    router.post('/:id/unmute', controller.unmute).where('id', uuid).as('unmute')
   })
 
   routers.set(manager, { router, index })

@@ -178,6 +178,11 @@ test.group('isRealtimeMessage', () => {
         action
       )
     }
+    // The shape the server sends for a group (no ids, the group) is dropped too, for now.
+    for (const action of ['mute', 'unmute']) {
+      const change = { action, ids: [], group: 'thread:7' }
+      assert.isFalse(isRealtimeMessage({ event: 'changed', change, counts: c }), action)
+    }
   })
 
   test('refuses unknown actions and ids that are not strings', ({ assert }) => {

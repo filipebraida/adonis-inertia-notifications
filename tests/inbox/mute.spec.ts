@@ -1,0 +1,244 @@
+import { test } from '@japa/runner'
+
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+/**
+ * Muting a thread on the server, after the reference's `REF/tests/MuteTest.php`.
+ * Here a mute is per tenant (decision 4 of the stage): every other read is.
+ */
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+const sophie: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+const meInOrg: NotifiableRef = { type: 'users', id: '1', tenantId: 'org-9' }
+
+class Breach {
+  static options = { name: 'Breach', critical: true }
+}
+
+const reply = (thread = 7) =>
+  InboxMessage.make(`Sophie replied in thread #${thread}`).type('reply').group(`thread:${thread}`)
+
+async function setup(inbox?: InboxConfig) {
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+  const arrived: string[] = []
+  const changed: Array<{ change: unknown; counts: unknown; exceptUid?: string }> = []
+  const broadcaster: InboxBroadcaster = {
+    arrived: (_t, payload) => {
+      arrived.push(payload.id)
+    },
+    changed: (_t, payload, exceptUid) => {
+      changed.push({ ...payload, exceptUid })
+    },
+  }
+  manager.setBroadcaster(broadcaster)
+  const groups = async (target: NotifiableRef) => {
+    const { rows } = await manager.list(target)
+    return rows.map((row) => row.groupKey).sort()
+  }
+  const mutes = () => db.from('inbox_mutes').select('*')
+
+  /** The SQL of the queries `fn` runs on the default connection. */
+  async function sqlOf(fn: () => Promise<unknown>) {
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return queries
+  }
+  return { app, db, manager, arrived, changed, groups, mutes, sqlOf }
+}
+
+test.group('InboxManager | mute', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a second mute inserts again (a unique violation) or unmute leaves a copy behind.
+  test('muting twice mutes once, and one unmute ends it', async ({ assert }) => {
+    const { manager, mutes } = await setup()
+    await manager.mute(me, 'thread:7')
+    await manager.mute(me, 'thread:7')
+    assert.lengthOf(await mutes(), 1)
+    assert.isTrue(await manager.isMuted(me, 'thread:7'))
+
+    await manager.unmute(me, 'thread:7')
+    assert.isFalse(await manager.isMuted(me, 'thread:7'))
+    assert.lengthOf(await mutes(), 0)
+  })
+
+  // Fails if the insert does not ignore the unique conflict: the loser of the race throws.
+  test('concurrent mutes of the same thread keep one row and never fail', async ({ assert }) => {
+    const { manager, mutes } = await setup()
+    await Promise.all([
+      manager.mute(me, 'thread:7'),
+      manager.mute(me, 'thread:7'),
+      manager.mute(me, 'thread:7'),
+    ])
+    assert.lengthOf(await mutes(), 1)
+  })
+
+  // Fails if muting hides or changes what the user already has.
+  test('the items the user already has stay as they were', async ({ assert }) => {
+    const { manager } = await setup()
+    const row = (await manager.store(me, reply()))!
+    await manager.mute(me, 'thread:7')
+
+    const found = await manager.find(me, row.id)
+    assert.isNotNull(found)
+    assert.isNull(found!.readAt)
+    assert.isNull(found!.archivedAt)
+  })
+
+  // Fails if store() skips the mute check, or skips more than the muted thread.
+  test('a new send in a muted thread is not stored; another thread is', async ({ assert }) => {
+    const { manager, arrived, groups } = await setup()
+    await manager.store(me, reply())
+    await manager.mute(me, 'thread:7')
+    arrived.length = 0
+
+    assert.isNull(await manager.store(me, reply()))
+    assert.isNotNull(await manager.store(me, reply(8)))
+    assert.isNotNull(await manager.store(me, InboxMessage.make('Password changed').type('pw')))
+
+    assert.deepEqual(await groups(me), [null, 'thread:7', 'thread:8'] as any)
+    assert.lengthOf(arrived, 2)
+  })
+
+  // Fails if the mute check runs after the keyed or once paths: they would store anyway.
+  test('keyed and once sends in a muted thread are skipped too', async ({ assert }) => {
+    const { manager, groups } = await setup()
+    await manager.mute(me, 'thread:7')
+    assert.isNull(await manager.store(me, reply().key('build')))
+    assert.isNull(await manager.store(me, reply().once('build')))
+    assert.deepEqual(await groups(me), [])
+  })
+
+  // Fails if mention() or Facteur's `critical` stop going through a mute.
+  test('a mention and a critical send reach a muted thread', async ({ assert }) => {
+    const { manager, groups } = await setup()
+    await manager.mute(me, 'thread:7')
+
+    assert.isNotNull(await manager.store(me, reply().mention()))
+    assert.isNotNull(await manager.store(me, reply().from(new Breach())))
+    assert.deepEqual(await groups(me), ['thread:7', 'thread:7'])
+    assert.isTrue(await manager.isMuted(me, 'thread:7'))
+  })
+
+  // Fails if mutes are not scoped by owner and tenant (decision 4: per tenant).
+  test("a mute is the owner's, in its tenant only", async ({ assert }) => {
+    const { manager, groups } = await setup()
+    await manager.mute(me, 'thread:7')
+
+    assert.isFalse(await manager.isMuted(sophie, 'thread:7'))
+    assert.isFalse(await manager.isMuted(meInOrg, 'thread:7'))
+    assert.isNotNull(await manager.store(sophie, reply()))
+    assert.isNotNull(await manager.store(meInOrg, reply()))
+    assert.deepEqual(await groups(meInOrg), ['thread:7'])
+
+    await manager.mute(meInOrg, 'thread:8')
+    assert.isFalse(await manager.isMuted(me, 'thread:8'))
+    await manager.unmute(meInOrg, 'thread:7')
+    assert.isTrue(await manager.isMuted(me, 'thread:7'))
+  })
+
+  // Fails if the mute check ignores `actions.mute`, or turning it off deletes the mutes.
+  test('with muting off, sends are stored and the mutes are kept for later', async ({ assert }) => {
+    const { manager, mutes, groups } = await setup({ actions: { mute: false } })
+    await manager.mute(me, 'thread:7')
+
+    assert.isNotNull(await manager.store(me, reply()))
+    assert.deepEqual(await groups(me), ['thread:7'])
+    assert.lengthOf(await mutes(), 1)
+    assert.isTrue(await manager.isMuted(me, 'thread:7'))
+  })
+
+  // Fails if mutedGroups reads per group (or at all for no groups), or leaks another tenant's mutes.
+  test('mutedGroups answers a page of groups with one query', async ({ assert }) => {
+    const { manager, sqlOf } = await setup()
+    await manager.mute(me, 'thread:7')
+    await manager.mute(me, 'thread:9')
+    await manager.mute(meInOrg, 'thread:8')
+
+    let result!: Set<string>
+    const queries = await sqlOf(async () => {
+      result = await manager.mutedGroups(me, ['thread:7', 'thread:8', 'thread:9', 'thread:7'])
+    })
+    assert.deepEqual([...result].sort(), ['thread:7', 'thread:9'])
+    assert.lengthOf(queries, 1)
+
+    const none = await sqlOf(async () => {
+      const empty = await manager.mutedGroups(me, [])
+      assert.equal(empty.size, 0)
+    })
+    assert.lengthOf(none, 0)
+  })
+
+  // Fails if `#changed` still drops a change with no ids, or the change lacks its group.
+  test('mute and unmute announce a change of the group with no ids', async ({ assert }) => {
+    const { manager, changed } = await setup()
+    await manager.store(me, reply())
+
+    await manager.mute(me, 'thread:7', 'uid-1')
+    await manager.unmute(me, 'thread:7')
+
+    assert.deepEqual(
+      changed.map((c) => c.change),
+      [
+        { action: 'mute', ids: [], group: 'thread:7' },
+        { action: 'unmute', ids: [], group: 'thread:7' },
+      ]
+    )
+    assert.equal(changed[0].exceptUid, 'uid-1')
+    assert.containsSubset(changed[0].counts, { unread: 1 })
+  })
+
+  // Fails if the mute reads skip the owner check of the inbox (the 100-character columns).
+  test('an owner too long for the columns is refused', async ({ assert }) => {
+    const { manager } = await setup()
+    const long: NotifiableRef = { type: 'users', id: 'x'.repeat(101), tenantId: null }
+    await assert.rejects(() => manager.mute(long, 'thread:7'), /stores at most 100/)
+    await assert.rejects(() => manager.isMuted(long, 'thread:7'), /stores at most 100/)
+  })
+
+  // Fails if the mute check reads outside the send's transaction: it would miss
+  // a mute made in it (or, on SQLite's one connection, wait forever).
+  test("a send in a transaction sees the transaction's mute", async ({ assert }) => {
+    const { manager, db } = await setup()
+    const stored = await db.transaction(async (trx) => {
+      await trx
+        .insertQuery()
+        .table('inbox_mutes')
+        .insert({
+          notifiable_type: 'users',
+          notifiable_id: '1',
+          tenant_id: '',
+          group_key: 'thread:7',
+          created_at: sqlDateTime(trx, new Date()),
+        })
+      return manager.store(me, reply().useTransaction(trx))
+    })
+    assert.isNull(stored)
+  })
+
+  // Fails if wouldStore() disagrees with store() on a mute.
+  test('wouldStore() says whether store() would skip the send for a mute', async ({ assert }) => {
+    const { manager } = await setup()
+    await manager.mute(me, 'thread:7')
+    assert.isFalse(await manager.wouldStore(me, reply()))
+    assert.isTrue(await manager.wouldStore(me, reply().mention()))
+    assert.isTrue(await manager.wouldStore(me, reply(8)))
+    assert.isTrue(await manager.wouldStore(me, InboxMessage.make('No group').type('t')))
+  })
+})

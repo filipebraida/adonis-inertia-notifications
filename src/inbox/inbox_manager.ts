@@ -204,7 +204,8 @@ export class InboxManager {
 
   /**
    * Persists a message for the target and announces it. Returns `null` when
-   * a `once()` key already exists, since nothing new was stored.
+   * nothing new was stored: a `once()` key that already exists, or a group
+   * the target muted (see `wouldStore`).
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
     const type = message.getType()
@@ -215,6 +216,10 @@ export class InboxManager {
     // on a single-connection pool such as SQLite's.
     const trx = message.getTransaction()
     const scope = ownerScope(target)
+
+    // A muted thread takes nothing new, whatever path the send would take
+    // (plain, keyed, once): skipped like a repeated `once()`.
+    if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
 
     const unique = message.getUniqueKey()
     if (unique?.mode === 'once') {
@@ -561,6 +566,112 @@ export class InboxManager {
       )
       return null
     }
+  }
+
+  /**
+   * Whether `store()` would keep this message for the target, by the rules
+   * that skip a send before anything is written: today a muted thread
+   * (`once()` keys are checked by `store()` itself). `withInboxRules()`
+   * asks it from a notification's `shouldSend()`, so the other channels
+   * are skipped with the inbox. Reads in the message's transaction when it
+   * has one.
+   */
+  async wouldStore(target: NotifiableRef, message: InboxMessage): Promise<boolean> {
+    const client = message.getTransaction() ?? this.db.connection()
+    return !(await this.#skipsAsMuted(client, target, message))
+  }
+
+  /**
+   * The reference's `threadIsMuted` (`src/Listeners/ApplyDeliveryRules.php`
+   * of inertiaui/notifications): a message is skipped when it has a group,
+   * muting is on, it is neither a mention nor critical, and the target
+   * muted the group in this tenant. Only the last needs a query.
+   */
+  async #skipsAsMuted(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    message: InboxMessage
+  ): Promise<boolean> {
+    const group = message.getGroup()
+    if (group === null || !this.config.actions.mute) return false
+    if (message.isMention() || message.isCritical()) return false
+    return this.#isMuted(client, target, group)
+  }
+
+  /**
+   * Mutes a group (a thread) for the target, in its tenant: new
+   * notifications of the group are no longer stored for it, except
+   * mentions and critical ones. What the target already has stays.
+   * Muting twice is muting once: the insert ignores the unique conflict,
+   * so concurrent mutes never fail (and never abort a Postgres
+   * transaction). Announced as a change of the group, with no ids.
+   */
+  async mute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
+    const client = this.db.connection()
+    await client
+      .knexQuery()
+      .table(this.config.mutesTable)
+      .insert({
+        ...ownerScope(target),
+        group_key: group,
+        created_at: sqlDateTime(client, new Date()),
+      })
+      .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key'])
+      .ignore()
+    await this.#changed(target, { action: 'mute', ids: [], group }, exceptUid)
+  }
+
+  /** Ends the target's mute of a group, in its tenant. */
+  async unmute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
+    await this.#mutes(this.db.connection(), target).where('group_key', group).delete()
+    await this.#changed(target, { action: 'unmute', ids: [], group }, exceptUid)
+  }
+
+  /**
+   * Whether the target muted the group in its tenant, as stored: it does
+   * not look at `actions.mute` (turning muting off keeps the mutes).
+   */
+  isMuted(target: NotifiableRef, group: string): Promise<boolean> {
+    return this.#isMuted(this.db.connection(), target, group)
+  }
+
+  async #isMuted(client: QueryClientContract, target: NotifiableRef, group: string) {
+    const row = await this.#mutes(client, target).where('group_key', group).select('id').first()
+    return Boolean(row)
+  }
+
+  /**
+   * Which of `groups` the target muted in its tenant, with one query (none
+   * for an empty list), as stored like `isMuted`.
+   */
+  async mutedGroups(target: NotifiableRef, groups: string[]): Promise<Set<string>> {
+    const unique = [...new Set(groups)]
+    if (unique.length === 0) return new Set()
+    const rows: Array<{ group_key: string }> = await this.#mutes(this.db.connection(), target)
+      .whereIn('group_key', unique)
+      .select('group_key')
+    return new Set(rows.map((row) => row.group_key))
+  }
+
+  /**
+   * The groups among `rows` the reader sees as muted, for serializing a
+   * page: none while muting is off (`actions.mute`), so the mutes are kept
+   * but nothing shows as muted.
+   *
+   * @internal
+   */
+  async mutedFor(
+    target: NotifiableRef,
+    rows: Array<Pick<InboxNotification, 'groupKey'>>
+  ): Promise<Set<string>> {
+    if (!this.config.actions.mute) return new Set()
+    const groups = rows.map((row) => row.groupKey).filter((g): g is string => g !== null)
+    return this.mutedGroups(target, groups)
+  }
+
+  /** The target's mutes, scoped like every inbox read (owner, tenant, column widths). */
+  #mutes(client: QueryClientContract, target: NotifiableRef) {
+    return client.from(this.config.mutesTable).where(ownerScope(target))
   }
 
   /**
@@ -926,13 +1037,20 @@ export class InboxManager {
       perPage,
     })
     const translator = translatorOf(ctx)
+    const muted = await this.mutedFor(target, rows)
 
     // `scroll()` derives the cursor on its own only from a transformer
     // paginator with offset metadata, which a cursor page is not. So the value is a plain `{ data }`
     // and the provider reports our cursor, under the same query string name
     // the list route reads.
     const notifications = inertia.scroll<InboxItem>(
-      { data: rows.map((row) => serializeItem(row, translator, this.config.tabs)) },
+      {
+        data: rows.map((row) =>
+          serializeItem(row, translator, this.config.tabs, {
+            muted: row.groupKey !== null && muted.has(row.groupKey),
+          })
+        ),
+      },
       () => ({
         pageName: 'cursor',
         currentPage: cursor ?? null,
@@ -1194,10 +1312,12 @@ export class InboxManager {
 
   /**
    * Tells the other tabs about a change, with fresh counts. Runs after the
-   * write was committed and only when something changed.
+   * write was committed and only when something changed: some ids, or a
+   * group.
    */
   async #changed(target: NotifiableRef, change: InboxChange, exceptUid?: string) {
-    if (!this.#broadcaster || change.ids.length === 0) return
+    // A change of a group (mute, unmute) names no items, and still happened.
+    if (!this.#broadcaster || (change.ids.length === 0 && change.group === undefined)) return
 
     let counts: InboxCounts
     try {

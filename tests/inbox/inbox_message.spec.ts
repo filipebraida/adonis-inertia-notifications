@@ -112,6 +112,29 @@ test.group('InboxMessage', () => {
     assert.strictEqual(m.getTransaction(), trx)
   })
 
+  // Fails if mention() does not record the flag, or ignores `false`.
+  test('mention() marks the message, mention(false) clears it', ({ assert }) => {
+    assert.isFalse(InboxMessage.make('T').isMention())
+    assert.isTrue(InboxMessage.make('T').mention().isMention())
+    assert.isFalse(InboxMessage.make('T').mention().mention(false).isMention())
+  })
+
+  // Fails if from() stops reading Facteur's `options.critical` (a critical
+  // send would then be skipped in a muted thread).
+  test('from() reads critical from the class options', ({ assert }) => {
+    class Breach {
+      static options = { name: 'Breach', critical: true }
+    }
+    class Plain {
+      static options = { name: 'Plain' }
+    }
+    class Bare {}
+    assert.isTrue(InboxMessage.make('T').from(new Breach()).isCritical())
+    assert.isFalse(InboxMessage.make('T').from(new Plain()).isCritical())
+    assert.isFalse(InboxMessage.make('T').from(new Bare()).isCritical())
+    assert.isFalse(InboxMessage.make('T').isCritical())
+  })
+
   test('toData serializes values like JSON (DateTime to ISO)', ({ assert }) => {
     const data = InboxMessage.make('Vence {date}', {
       date: DateTime.fromISO('2026-12-01T10:00:00Z', { zone: 'utc' }),

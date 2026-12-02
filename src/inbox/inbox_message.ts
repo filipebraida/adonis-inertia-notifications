@@ -20,6 +20,8 @@ export class InboxMessage {
   #group: string | null = null
   #unique: { key: string; mode: 'key' | 'once' } | null = null
   #quiet = false
+  #mention = false
+  #critical = false
   #trx: TransactionClientContract | null = null
 
   private constructor(title: string, values: Record<string, unknown>) {
@@ -127,6 +129,15 @@ export class InboxMessage {
     return this
   }
 
+  /**
+   * The notification is about the recipient themselves (someone mentioned
+   * them, replied to them): it reaches them in a thread they muted.
+   */
+  mention(flag: boolean = true): this {
+    this.#mention = flag
+    return this
+  }
+
   type(id: string): this {
     this.#type = id
     return this
@@ -135,13 +146,16 @@ export class InboxMessage {
   /**
    * Derives type and category from the Facteur notification class. Whatever
    * `.type()` or `.category()` already set is not overwritten, so the
-   * explicit call always wins, in any order.
+   * explicit call always wins, in any order. Facteur's `critical` (which
+   * bypasses the user's channel preferences) is read too: a critical
+   * notification also goes through a muted thread.
    */
   from(notification: object): this {
     const ctor = notification.constructor as { name: string; options?: Record<string, any> }
     const options = ctor.options
     this.#type ??= options?.identifier ?? ctor.name
     this.#category ??= options?.category ?? null
+    this.#critical ||= options?.critical === true
     return this
   }
 
@@ -168,6 +182,15 @@ export class InboxMessage {
 
   isQuiet(): boolean {
     return this.#quiet
+  }
+
+  isMention(): boolean {
+    return this.#mention
+  }
+
+  /** Read from Facteur's `static options.critical` by `from()`. */
+  isCritical(): boolean {
+    return this.#critical
   }
 
   getTransaction(): TransactionClientContract | null {

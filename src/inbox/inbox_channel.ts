@@ -41,16 +41,30 @@ export class InboxChannel implements Channel<
     params: ChannelSendParams<InboxMessage, InboxTargets>
   ): Promise<InboxNotification | null> {
     const { targets, tenantId, message } = params
-    if (!targets || targets.notifiableId === undefined || targets.notifiableId === null) {
-      throw new E_INBOX_MISSING_TARGET()
-    }
-
-    const target: NotifiableRef = {
-      type: targets.notifiableType ?? this.manager.config.notifiableType,
-      id: String(targets.notifiableId),
-      tenantId: tenantId === undefined || tenantId === null ? null : String(tenantId),
-    }
+    const target = inboxTargetOf(this.manager, targets, tenantId)
+    if (!target) throw new E_INBOX_MISSING_TARGET()
     return this.manager.store(target, message)
+  }
+}
+
+/**
+ * The notifiable a send goes to, from Facteur's `inbox` targets and tenant:
+ * the type defaults to the configured `notifiableType`, and the id and the
+ * tenant are stored as strings. `null` when the targets name no id. Shared
+ * by the channel and `withInboxRules()`, so both check the same inbox.
+ *
+ * @internal
+ */
+export function inboxTargetOf(
+  manager: Pick<InboxManager, 'config'>,
+  targets: Partial<InboxTargets> | null | undefined,
+  tenantId: unknown
+): NotifiableRef | null {
+  if (!targets || targets.notifiableId === undefined || targets.notifiableId === null) return null
+  return {
+    type: targets.notifiableType ?? manager.config.notifiableType,
+    id: String(targets.notifiableId),
+    tenantId: tenantId === undefined || tenantId === null ? null : String(tenantId),
   }
 }
 

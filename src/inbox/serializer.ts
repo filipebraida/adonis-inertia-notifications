@@ -48,11 +48,13 @@ function serializeAction(stored: StoredActionData, translator: Translator): Acti
 /**
  * `tabs` is the config's: each item names the tabs it matches, so the
  * browser can place it in a tab's list without knowing the tab's meta.
+ * `extras` carries what is read per page rather than per row (`muted`).
  */
 export function serializeItem(
   row: InboxNotification,
   translator: Translator,
-  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = []
+  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = [],
+  extras: { muted?: boolean } = {}
 ): InboxItem {
   const data = row.data
   // Rows written by older versions may lack the values objects.
@@ -93,9 +95,11 @@ export function serializeItem(
     result,
     createdAt: iso(row.createdAt) as string,
     snoozedUntil: iso(row.snoozedUntil),
-    // Neutral until mutes and collapsing are read: a plain row stands for
-    // one notification, by its own actor.
-    muted: false,
+    // Whether the reader muted the item's thread: read for a whole page at
+    // once by the caller (`InboxManager.mutedFor`), so it comes in apart.
+    muted: extras.muted === true,
+    // Neutral until collapsing is read: a plain row stands for one
+    // notification, by its own actor.
     actors: data.actor ? [data.actor] : [],
     actorCount: data.actor ? 1 : 0,
     total: 1,

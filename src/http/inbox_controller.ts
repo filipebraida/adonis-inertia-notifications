@@ -42,7 +42,7 @@ class HttpStop extends Error {
 type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
 
 /** Every action a config switch can turn off, besides `complete`. */
-type SwitchedAction = MarkAction | 'snooze' | 'unsnooze'
+type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 
 /**
  * HTTP side of the inbox. Every handler works on the notifiable of the
@@ -74,8 +74,13 @@ export class InboxController {
       perPage: query.per_page,
     })
     const translator = translatorOf(ctx)
+    const muted = await this.manager.mutedFor(target, rows)
     return {
-      items: rows.map((row) => serializeItem(row, translator, this.manager.config.tabs)),
+      items: rows.map((row) =>
+        serializeItem(row, translator, this.manager.config.tabs, {
+          muted: row.groupKey !== null && muted.has(row.groupKey),
+        })
+      ),
       nextCursor,
       counts,
     }
@@ -90,7 +95,11 @@ export class InboxController {
     // for any item gone, and the arrival names the new one.
     const counts = await this.manager.counts(target)
     const row = await this.#find(ctx, target)
-    return { item: serializeItem(row, translatorOf(ctx), this.manager.config.tabs), counts }
+    const muted = await this.manager.mutedFor(target, [row])
+    const item = serializeItem(row, translatorOf(ctx), this.manager.config.tabs, {
+      muted: row.groupKey !== null && muted.has(row.groupKey),
+    })
+    return { item, counts }
   })
 
   /**
@@ -125,6 +134,27 @@ export class InboxController {
     const ids = await this.manager.unsnooze(target, [row.id], this.#exceptUid(ctx))
     return this.#changed(target, { action: 'unsnooze', ids })
   })
+
+  /**
+   * Mutes or unmutes the thread (the group) of the item, for the user in
+   * the current tenant. An item without a group has no thread: 404, as
+   * for a disabled action (the reference answers 422). The change names
+   * the group and no ids; the counts do not move.
+   */
+  mute = this.#muting('mute')
+  unmute = this.#muting('unmute')
+
+  #muting(action: 'mute' | 'unmute') {
+    return this.#handle(async (ctx, target) => {
+      this.#ensureEnabled(action)
+      const row = await this.#find(ctx, target)
+      const group = row.groupKey
+      if (group === null) throw new HttpStop(404, 'Not found')
+      if (action === 'mute') await this.manager.mute(target, group, this.#exceptUid(ctx))
+      else await this.manager.unmute(target, group, this.#exceptUid(ctx))
+      return this.#changed(target, { action, ids: [], group })
+    })
+  }
 
   async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
     const stored = wholeSeconds(until)
@@ -292,7 +322,9 @@ export class InboxController {
             ? actions.delete
             : action === 'snooze' || action === 'unsnooze'
               ? actions.snooze
-              : true
+              : action === 'mute' || action === 'unmute'
+                ? actions.mute
+                : true
     if (!enabled) throw new HttpStop(404, 'Not found')
   }
 
