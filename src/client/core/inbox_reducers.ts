@@ -48,6 +48,48 @@ export function isAppliedAction(action: string): action is AppliedAction {
   return Object.hasOwn(ACTIONS, action) && ACTIONS[action as keyof typeof ACTIONS]
 }
 
+/**
+ * An item as this client reads it: one from a server that predates a field
+ * (a page restored from history after a deploy, a mixed-version deploy) gets
+ * a neutral value for it, so nothing that renders a row reads `undefined`
+ * where the wire promises a value. A complete item is returned as it is, so
+ * rows keep their identity. The store calls it once, where items enter it.
+ */
+export function normalizeItem(item: InboxItem): InboxItem {
+  const raw = item as Partial<InboxItem>
+  if (
+    Array.isArray(raw.actors) &&
+    typeof raw.actorCount === 'number' &&
+    typeof raw.total === 'number' &&
+    typeof raw.muted === 'boolean' &&
+    raw.snoozedUntil !== undefined &&
+    Array.isArray(raw.tabs)
+  ) {
+    return item
+  }
+  const actors = Array.isArray(raw.actors) ? raw.actors : item.actor ? [item.actor] : []
+  return {
+    ...item,
+    actors,
+    actorCount: typeof raw.actorCount === 'number' ? raw.actorCount : actors.length,
+    total: typeof raw.total === 'number' ? raw.total : 1,
+    muted: typeof raw.muted === 'boolean' ? raw.muted : false,
+    snoozedUntil: raw.snoozedUntil ?? null,
+    tabs: Array.isArray(raw.tabs) ? raw.tabs : [],
+  }
+}
+
+/** `normalizeItem` over a list; the same array when every item is complete. */
+export function normalizeItems(items: InboxItem[]): InboxItem[] {
+  let changed = false
+  const out = items.map((item) => {
+    const next = normalizeItem(item)
+    if (next !== item) changed = true
+    return next
+  })
+  return changed ? out : items
+}
+
 /** Item state changes, without the ones that remove the item or need a refetch. */
 export type ItemTransition =
   'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete' | 'snooze' | 'unsnooze'

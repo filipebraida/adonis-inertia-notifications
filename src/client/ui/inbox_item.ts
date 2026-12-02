@@ -476,7 +476,8 @@ export function snoozeTime(
 
 /** The avatars an item that later ones collapsed into stacks: its three newest actors. */
 export const stackedActors = (item: Pick<InboxItem, 'actors'>): InboxActor[] =>
-  item.actors.slice(0, 3)
+  // `?? []`: an item from a server before collapsing has no `actors`.
+  (item.actors ?? []).slice(0, 3)
 
 /**
  * The actors of an item that later ones collapsed into, such as "Sophie
@@ -488,13 +489,13 @@ export function actorsText(
   labels: InboxItemLabels | undefined,
   item: Pick<InboxItem, 'actors' | 'actorCount'>
 ): string | undefined {
-  const [newest, other] = item.actors
-  if (item.actorCount < 2 || !newest?.name) return undefined
-  if (item.actorCount > 2) {
-    return itemLabel(labels, 'actorsAndOthers', {
-      name: newest.name,
-      count: item.actorCount - 1,
-    })
+  // Defaults: an item from a server before collapsing has neither field.
+  const actors = item.actors ?? []
+  const count = item.actorCount ?? actors.length
+  const [newest, other] = actors
+  if (count < 2 || !newest?.name) return undefined
+  if (count > 2) {
+    return itemLabel(labels, 'actorsAndOthers', { name: newest.name, count: count - 1 })
   }
   return other?.name
     ? itemLabel(labels, 'actorsAndOther', { name: newest.name, other: other.name })

@@ -458,3 +458,15 @@ test.group('snooze times, in the local time of the browser', (group) => {
     assert.equal(text(), '3:00 AM')
   })
 })
+
+test.group('inbox item helpers | an item from a server before stage 3', () => {
+  // Fails if `actorsText` or `stackedActors` read `actors` without a default: an item from
+  // an older server (no `actors`, no `actorCount`) would throw while every row renders.
+  test('the actor helpers do not throw on an item without actors', ({ assert }) => {
+    const old = { ...fixture('x') } as Partial<InboxItem>
+    delete old.actors
+    delete old.actorCount
+    assert.isUndefined(actorsText(undefined, old as InboxItem))
+    assert.deepEqual(stackedActors(old as InboxItem), [])
+  })
+})

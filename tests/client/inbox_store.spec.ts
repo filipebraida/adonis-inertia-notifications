@@ -3,7 +3,11 @@ import { test } from '@japa/runner'
 
 import { InboxHttp, InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { createInboxApi, type InboxState } from '../../src/client/core/inbox_store.ts'
+import {
+  createInboxApi,
+  serverViewState,
+  type InboxState,
+} from '../../src/client/core/inbox_store.ts'
 import type {
   InboxCounts,
   InboxItem,
@@ -1186,5 +1190,51 @@ test.group('Inbox store | replayed messages and optimistic guesses', () => {
 
     answer.resolve(change('read', [ID1], counts(1, 1, 120)))
     await reading
+  })
+})
+
+test.group('Inbox store | items from a server before stage 3', () => {
+  /** An item as a server before snooze, mute and collapse sends it. */
+  const stage2 = (id: string, over: Partial<InboxItem> = {}) => {
+    const old: Partial<InboxItem> = { ...item(id), ...over }
+    for (const key of ['actors', 'actorCount', 'total', 'muted', 'snoozedUntil', 'tabs'] as const) {
+      delete old[key]
+    }
+    return old as InboxItem
+  }
+  const NEUTRAL = { actorCount: 1, total: 1, muted: false, snoozedUntil: null, tabs: [] }
+
+  // Fails if a page, a primed page or a fetched item keeps an item without the stage 3
+  // fields: the rows read `item.actors` and the like as they render.
+  test('pages, primed rows and fetched items get neutral values', async ({ assert }) => {
+    const { api, state } = setup({
+      [`get ${BASE}`]: ok({ items: [stage2(ID1)], nextCursor: null, counts: counts(1, 1) }),
+      [`get ${BASE}/${ID2}`]: ok({ item: stage2(ID2, { actor: null }), counts: counts(2, 2) }),
+    })
+    api.hydrate(prop({ counts: counts(1, 1) }))
+    await api.view().load()
+    assert.deepInclude(state().items[0], { ...NEUTRAL, actors: [item(ID1).actor!] })
+
+    await api.receive({ event: 'arrived', id: ID2, counts: counts(2, 2, 5) })
+    const arrived = state().items.find((i) => i.id === ID2)
+    assert.deepInclude(arrived, { ...NEUTRAL, actorCount: 0, actors: [] })
+
+    const primed = api.view('primed')
+    primed.prime({ items: [stage2(ID1)], nextCursor: null })
+    assert.deepInclude(primed.store.getSnapshot().items[0], NEUTRAL)
+    assert.deepInclude(serverViewState({ items: [stage2(ID1)] }).items[0], NEUTRAL)
+  })
+
+  // Fails if a complete item is copied anyway (every row would re-render on each page).
+  test('a complete item is kept as it is', async ({ assert }) => {
+    const full = item(ID1)
+    const { api, state } = setup({
+      [`get ${BASE}`]: ok({ items: [full], nextCursor: null, counts: counts(1, 1) }),
+    })
+    api.hydrate(prop({ counts: counts(1, 1) }))
+    await api.view().load()
+    assert.deepEqual(state().items[0], full)
+    assert.deepEqual(serverViewState({ items: [full] }).items[0], full)
+    assert.strictEqual(serverViewState({ items: [full] }).items[0], full)
   })
 })

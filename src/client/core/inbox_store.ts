@@ -30,6 +30,8 @@ import {
   staysInView,
   transitionItem,
   isAppliedAction,
+  normalizeItem,
+  normalizeItems,
   type ChangeDetail,
   type IdAction,
   type InboxFilter,
@@ -552,7 +554,8 @@ function primed(initial: InboxViewInitial): Partial<InboxViewState> {
   if (initial.tab !== undefined) next.tab = initial.tab
   if (initial.category !== undefined) next.category = initial.category
   if (initial.items !== undefined) {
-    next.items = initial.items
+    // Rows a page rendered may come from an older server (a history entry).
+    next.items = normalizeItems(initial.items)
     next.nextCursor = initial.nextCursor ?? null
     next.loaded = true
   }
@@ -1051,7 +1054,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const fetched: Promise<InboxItem | null> = http.item(id).then(
         (res) => {
           notFound.delete(id)
-          return epoch === startEpoch ? res.item : null
+          return epoch === startEpoch ? normalizeItem(res.item) : null
         },
         (error) => {
           // Gone or unreachable: the next reader may ask again.
@@ -1389,7 +1392,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         tab: scope.tab,
         category: scope.category,
       })
-      const listed = withMutes(endPageRead(read, res.items, scope.filter), muteStart)
+      const listed = withMutes(
+        endPageRead(read, normalizeItems(res.items), scope.filter),
+        muteStart
+      )
       if (mine === v.seq) {
         const s = vget(v)
         // A page read before an own delete reached the server may still
@@ -1582,7 +1588,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         category: s.category,
         cursor,
       })
-      const listed = withMutes(endPageRead(read, res.items, s.filter), muteStart)
+      const listed = withMutes(endPageRead(read, normalizeItems(res.items), s.filter), muteStart)
       // Superseded by a load, which owns the loading flag from then on.
       if (mine === v.seq && vget(v).nextCursor !== cursor) {
         // A background reload that started before this page replaced the
@@ -1662,7 +1668,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         cursor: from,
         perPage,
       })
-      const listed = withMutes(endPageRead(read, res.items, s.filter), muteStart)
+      const listed = withMutes(endPageRead(read, normalizeItems(res.items), s.filter), muteStart)
       const current = vget(v)
       // A load or a reload since then decided what is to verify.
       if (mine === v.seq && current.verifyFrom === from) {

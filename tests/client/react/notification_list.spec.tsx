@@ -666,6 +666,33 @@ test.group('NotificationList', (group) => {
     assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
   })
 
+  // Fails if an item from a server before stage 3 (no `actors`, `actorCount`, `total`,
+  // `muted`, `snoozedUntil`) reaches the rows as it is: rendering it threw, and took every
+  // row down (a history entry from before a deploy, a mixed-version deploy).
+  test('rows from a server before stage 3 render, primed or fetched', async ({ assert }) => {
+    const stage2 = (id: string, title: string) => {
+      const old: Partial<InboxItem> = row(id, { title })
+      for (const field of ['actors', 'actorCount', 'total', 'muted', 'snoozedUntil'] as const) {
+        delete old[field]
+      }
+      return old as InboxItem
+    }
+    await boot({ pages: [{ items: [stage2(ID1, 'Fetched')], nextCursor: null }] })
+    const m = mount({
+      initial: {
+        filter: 'all',
+        tab: null,
+        category: null,
+        notifications: { data: [stage2(ID1, 'One'), stage2(ID2, 'Two')] },
+        nextCursor: null,
+      },
+    })
+    assert.deepEqual(m.titles(), ['One', 'Two'])
+    await settle()
+    await settle()
+    assert.deepEqual(m.titles(), ['Fetched'])
+  })
+
   test('Escape does nothing special on the page', async ({ assert }) => {
     await boot()
     const m = mount()
