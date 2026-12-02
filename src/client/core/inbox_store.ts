@@ -73,6 +73,12 @@ export interface InboxSharedState {
    * only while the revision matches and this is 0.
    */
   changes: number
+  /**
+   * Where the last page with the inbox prop came from (`server`, `client`,
+   * `history`, `cached`), `null` before any. A list page restored by the
+   * browser (`history`, `cached`) refreshes the rows it was given.
+   */
+  pageSource: PageSource | null
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -293,6 +299,7 @@ function initialShared(): InboxSharedState {
     pendingActions: {},
     inboxAbsent: false,
     changes: 0,
+    pageSource: null,
   }
 }
 
@@ -340,6 +347,7 @@ export function serverSharedState(prop: InboxSharedProp | null | undefined): Inb
     tabs: prop.tabs ?? [],
     categoryFilter: prop.categoryFilter ?? false,
     selectable: prop.selectable ?? true,
+    pageSource: 'server',
   }
 }
 
@@ -1597,6 +1605,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // when they name another inbox.
       const same = s.ready && prop.channel === s.channel && prop.url === s.url
       if (source !== 'server' && same) {
+        if (s.pageSource !== source) patch({ pageSource: source })
         releaseWaiting(true)
         if (old) void refresh({ list: false })
         return
@@ -1623,6 +1632,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (s.inboxAbsent) next.inboxAbsent = false
       // The server's page is the inbox as it is now: count from here.
       if (source === 'server' && s.changes !== 0) next.changes = 0
+      if (s.pageSource !== source) next.pageSource = source
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
       if (prop.revision !== s.revision) next.revision = prop.revision

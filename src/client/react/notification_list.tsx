@@ -344,7 +344,12 @@ export function NotificationList({
       // server's last page: a page the server just sent for this visit
       // resets `changes`, one restored from history does not.
       if (!store.ready) return
-      if (store.revision === givenRevision && store.changes === 0) return
+      // Restored by the browser or Inertia (back, forward, a prefetch): the
+      // rows may predate changes this tab never heard of. Refreshed always.
+      const restored = store.pageSource === 'history' || store.pageSource === 'cached'
+      // The server's page for this visit is current as it is.
+      if (!restored && store.pageSource === 'server') return
+      if (!restored && store.revision === givenRevision && store.changes === 0) return
     } else if (mountedHydrating) {
       return
     }

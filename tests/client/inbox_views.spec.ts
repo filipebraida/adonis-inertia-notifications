@@ -2256,9 +2256,11 @@ test.group('Inbox views | server snapshots and prime', () => {
     table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 10) })
     await api.refresh({ list: false })
     assert.equal(changes(), 3)
+    assert.equal(api.store.getSnapshot().pageSource, 'history')
     // A page from the server starts over, whatever its revision.
     api.hydrate(prop({ revision: 'r1' }))
     assert.equal(changes(), 0)
+    assert.equal(api.store.getSnapshot().pageSource, 'server')
     assert.equal(serverSharedState(prop()).changes, 0)
   })
 })

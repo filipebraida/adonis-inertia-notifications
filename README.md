@@ -1993,10 +1993,11 @@ and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
 The list takes the rows when their scope is the url's and the url has no
 cursor (`?cursor=` points into the list, not at its top: the list loads its
 first page and drops the cursor from the url). It shows them without a
-request and continues from `nextCursor`. When the store knows a newer
-`revision` than the page's (Inertia restored the page from history after
-the list left), the rows show at once and reload in the background, once;
-rows given without a `revision` reload whenever the list mounts after the
+request and continues from `nextCursor`. A page the server sent for this visit is trusted as it is. A page restored
+by the browser or Inertia (back, forward, a prefetch) shows its rows at once
+and always reloads them in the background, once; a client-side visit
+reloads them when the store knows another `revision` or saw changes since
+the server's last page (`changes`); rows given without a `revision` reload whenever the list mounts after the
 app hydrated. Without `initial`, the server renders the header and the
 loading state. Server-rendered rows and relative times need the provider
 (its `now`); without it the list falls back to the store's counts.

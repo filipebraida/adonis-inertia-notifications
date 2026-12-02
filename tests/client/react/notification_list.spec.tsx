@@ -592,11 +592,13 @@ test.group('NotificationList', (group) => {
   test('rows from a page restored from history: shown at once, reloaded once when the store is newer', async ({
     assert,
   }) => {
-    const { gets, inboxProp } = await boot({
+    const { gets, inboxProp, bindings } = await boot({
       shared: { revision: 'r2' },
       pages: [{ items: [row(ID2, { title: 'Still here' })], nextCursor: null }],
     })
     assert.equal(inboxProp.revision, 'r2')
+    // Inertia restored this page from history.
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
     const initial = {
       filter: 'all' as const,
       tab: null,
@@ -654,7 +656,7 @@ test.group('NotificationList', (group) => {
     assert.deepEqual(m.titles(), ['Kept'])
   })
 
-  test('back to the page after a realtime arrival: reloaded; after nothing: no request', async ({
+  test('back to the page: reloaded once after nothing, and after a realtime arrival', async ({
     assert,
   }) => {
     const { gets, adapter, inboxProp, bindings } = await boot({
@@ -674,11 +676,12 @@ test.group('NotificationList', (group) => {
     await settle()
     m.view.unmount()
     await settle()
-    // Nothing happened while away: the restored rows are current.
+    // Nothing happened here while away: a restored page still refreshes
+    // its rows once (another browser may have changed them).
     await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
     m = mount({ initial })
     await settle()
-    assert.deepEqual(gets(), [])
+    assert.deepEqual(gets(), [''])
     m.view.unmount()
     await settle()
     await act(async () =>
@@ -688,8 +691,35 @@ test.group('NotificationList', (group) => {
     await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
     m = mount({ initial })
     await settle()
-    assert.include(gets(), '')
+    assert.deepEqual(gets(), ['', ''])
     assert.include(m.titles(), 'Arrived')
+  })
+
+  test('a cached page refreshes too; a client visit with nothing changed does not', async ({
+    assert,
+  }) => {
+    const { gets, inboxProp, bindings } = await boot({ shared: { revision: 'r1' } })
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: [row(ID1)],
+      nextCursor: null,
+      revision: 'r1',
+    }
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'client'))
+    let m = mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [])
+    m.view.unmount()
+    await settle()
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'cached'))
+    m = mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [''])
+    // Once per mount.
+    await settle()
+    assert.deepEqual(gets(), [''])
   })
 
   test('a page the server sends for this visit is trusted, whatever happened before', async ({
