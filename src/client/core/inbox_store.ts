@@ -17,6 +17,7 @@ import type { InertiaBindings, PageSource } from './inertia.js'
 import {
   adjustCounts,
   applyToList,
+  belongsTo,
   entersView,
   replaceItem,
   restoreItem,
@@ -33,6 +34,11 @@ export interface InboxSharedState {
   ready: boolean
   url: string
   channel: string | null
+  /**
+   * Whose inbox this is, as the server's opaque key (`InboxSharedProp.identity`);
+   * `null` before the prop is seen, and with a server that sends none.
+   */
+  identity: string | null
   allowedActions: string[]
   /** The server's latest counts, kept by their `at` stamp (never older ones). */
   counts: InboxCounts
@@ -43,6 +49,11 @@ export interface InboxSharedState {
   tabs: InboxTab[]
   /** Whether the panel shows category chips. */
   categoryFilter: boolean
+  /**
+   * The chips, in order: every configured category, or the subset (with
+   * its own labels) the app's config chose; `[]` without chips.
+   */
+  filterCategories: InboxCategory[]
   /** Whether items can be selected for batch actions (`batch()` 404s otherwise, `'seen'` aside). */
   selectable: boolean
   /**
@@ -65,6 +76,12 @@ export interface InboxSharedState {
    * logged out (`null`). A list then has nothing to wait for.
    */
   inboxAbsent: boolean
+  /**
+   * The page's inbox prop is `null`: nobody is signed in. Tells a page that
+   * says so from one that says nothing (`inboxAbsent` alone: the prop is
+   * missing, which is usually `shareInbox` not wired).
+   */
+  signedOut: boolean
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -139,8 +156,14 @@ export interface InboxView {
   prime(initial: InboxViewInitial, opts?: { hydrating?: boolean }): void
   /**
    * Loads the view's scope again in the background: the rows stay on
-   * screen until the fresh page replaces them (rows that went away leave).
-   * For rows that may be old, such as a first page restored from history.
+   * screen until the fresh first page lands. With one page loaded it
+   * replaces the list (rows that went away leave). With several, it is
+   * merged: its rows replace their copies, a listed id within its range
+   * that it lacks leaves, new ones enter (behind the pill while holding),
+   * and the rows below it stay with their cursor, so a reader deep in the
+   * list keeps the place. For rows that may be old, such as a first page
+   * restored from history. Every background reload works this way (a
+   * moved revision, `refresh()`); `load()` always replaces.
    */
   reload(): Promise<void>
 }
@@ -225,8 +248,12 @@ export interface InboxApi {
    * the rows changed until the server answers).
    */
   markAllSeen(scope?: Pick<MarkAllScope, 'view'>): Promise<void>
-  /** Archives every item, or those of one category; bounded like `markAllRead`. */
-  archiveAll(scope?: MarkAllScope): Promise<void>
+  /**
+   * Archives every item, or those of one category; bounded like
+   * `markAllRead`. With `onlyRead`, only the items already read (the
+   * unread ones stay, and so do the counts).
+   */
+  archiveAll(scope?: MarkAllScope & { onlyRead?: boolean }): Promise<void>
   /**
    * Applies an action to the given items, in requests of 100. `'seen'` uses
    * its own route, always available; the others answer 404 when the app
@@ -301,16 +328,19 @@ function initialShared(): InboxSharedState {
     ready: false,
     url: '',
     channel: null,
+    identity: null,
     allowedActions: [],
     counts: { unread: 0, unseen: 0, at: 0 },
     revision: null,
     categories: [],
     tabs: [],
     categoryFilter: false,
+    filterCategories: [],
     selectable: true,
     actionError: null,
     pendingActions: {},
     inboxAbsent: false,
+    signedOut: false,
   }
 }
 
@@ -334,6 +364,7 @@ function initialView(): InboxViewState {
 const SERVER_SHARED: InboxSharedState = Object.freeze(initialShared())
 const SERVER_VIEW: InboxViewState = Object.freeze(initialView())
 const SERVER_ABSENT: InboxSharedState = Object.freeze({ ...initialShared(), inboxAbsent: true })
+const SERVER_SIGNED_OUT: InboxSharedState = Object.freeze({ ...SERVER_ABSENT, signedOut: true })
 
 /**
  * The shared state a store reaches when `hydrate()` takes this prop first:
@@ -344,21 +375,53 @@ const SERVER_ABSENT: InboxSharedState = Object.freeze({ ...initialShared(), inbo
  * state with `inboxAbsent`, as a store that hydrated such a page.
  */
 export function serverSharedState(prop: InboxSharedProp | null | undefined): InboxSharedState {
-  if (prop === null || prop === undefined) return SERVER_ABSENT
+  if (prop === null) return SERVER_SIGNED_OUT
+  if (prop === undefined) return SERVER_ABSENT
   return {
     ...initialShared(),
     ready: true,
     url: prop.url,
     channel: prop.channel,
+    identity: prop.identity ?? null,
     allowedActions: prop.allowedActions,
     counts: prop.counts,
     revision: prop.revision,
     // Fields a server from before categories and tabs leaves out default.
     categories: prop.categories ?? [],
     tabs: prop.tabs ?? [],
-    categoryFilter: prop.categoryFilter ?? false,
+    categoryFilter: chipsOf(prop).length > 0,
+    filterCategories: chipsOf(prop),
     selectable: prop.selectable ?? true,
   }
+}
+
+const NO_CHIPS: InboxCategory[] = []
+
+/**
+ * The category chips a prop asks for: its `filterCategories`, or, from a
+ * server that predates the list, every category when `categoryFilter` is on.
+ */
+function chipsOf(prop: InboxSharedProp): InboxCategory[] {
+  if (Array.isArray(prop.filterCategories)) return prop.filterCategories
+  return prop.categoryFilter ? (prop.categories ?? NO_CHIPS) : NO_CHIPS
+}
+
+/**
+ * Whether a prop names the inbox the store holds. The identity key says it
+ * outright when both sides have one: without realtime the channel is `null`
+ * for everyone and the url is the app's, so an impersonation or a tenant
+ * switch with no guest page in between would otherwise pass for the same
+ * inbox. The channel (it names the notifiable and the tenant) and the url
+ * (the endpoint) still count, and are all there is with a server that sends
+ * no identity.
+ */
+function sameInbox(
+  prop: Pick<InboxSharedProp, 'url' | 'channel' | 'identity'>,
+  held: Pick<InboxSharedState, 'url' | 'channel' | 'identity'>
+): boolean {
+  const identity = prop.identity ?? null
+  if (identity !== null && held.identity !== null && identity !== held.identity) return false
+  return prop.channel === held.channel && prop.url === held.url
 }
 
 /** The state a view starts in from `initial` (what `prime()` sets): its server snapshot. */
@@ -392,7 +455,8 @@ const MAX_CACHED = 100
  * the inbox's.
  */
 export function unreadCount(
-  state: Pick<InboxSharedState, 'counts' | 'categories' | 'tabs'>,
+  state: Pick<InboxSharedState, 'counts' | 'categories' | 'tabs'> &
+    Partial<Pick<InboxSharedState, 'filterCategories'>>,
   scope: { category?: string | null; tab?: string | null } = {}
 ): number {
   if (scope.tab !== undefined && scope.tab !== null) {
@@ -403,7 +467,10 @@ export function unreadCount(
   if (scope.category !== undefined && scope.category !== null) {
     const key = scope.category
     return (
-      state.counts.categories?.[key] ?? state.categories.find((c) => c.key === key)?.unread ?? 0
+      state.counts.categories?.[key] ??
+      state.categories.find((c) => c.key === key)?.unread ??
+      state.filterCategories?.find((c) => c.key === key)?.unread ??
+      0
     )
   }
   return state.counts.unread
@@ -577,6 +644,11 @@ interface ViewCtl {
   everSubscribed: boolean
   released: boolean
   name: string
+  // How many pages the list on screen was built from: 1 after a first page
+  // (loaded or primed), one more for each `loadMore` that landed. Past one,
+  // a background reload merges its first page instead of replacing the
+  // list (see `fetchPage`).
+  pages: number
   // Rows `prime()` put in (a page's server-rendered first page) that
   // nothing has judged or replaced yet: see `judge`. Cleared by the page
   // event that follows the render, by the deferred check when none came,
@@ -769,8 +841,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return read
   }
 
-  /** The page's items with the steps they may lack; lets go of the steps it held. */
-  function endPageRead(read: Map<string, number>, items: InboxItem[] | null): InboxItem[] {
+  /**
+   * The page's items with the steps they may lack; lets go of the steps it
+   * held. A copy that a step takes out of the list (`filter`: archived by
+   * an own action the server had not stored yet, say) is left out, so the
+   * page does not show again what the user just sent away; should the
+   * action fail, the step is noted as shown and the item is fetched again.
+   */
+  function endPageRead(
+    read: Map<string, number>,
+    items: InboxItem[] | null,
+    filter: InboxFilter
+  ): InboxItem[] {
     pageReads.delete(read)
     const byId = new Map<string, Step[]>()
     for (const [id, from] of read) {
@@ -780,10 +862,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       entry.froms.splice(entry.froms.indexOf(from), 1)
       prune(id)
     }
-    return (items ?? []).map((item) => {
+    const out: InboxItem[] = []
+    for (const item of items ?? []) {
       const steps = byId.get(item.id)
-      return steps ? replaySteps(item, steps) : item
-    })
+      if (!steps) {
+        out.push(item)
+        continue
+      }
+      const copy = replaySteps(item, steps)
+      if (copy === item || belongsTo(copy, filter)) out.push(copy)
+    }
+    return out
   }
 
   /** A copy read from the server with local steps it may not have had applied on top. */
@@ -972,13 +1061,34 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         tab: scope.tab,
         category: scope.category,
       })
-      const listed = endPageRead(read, res.items)
+      const listed = endPageRead(read, res.items, scope.filter)
       if (mine === v.seq) {
         const s = vget(v)
         // A page read before an own delete reached the server may still
         // hold the item: it stays out until the answer (and comes back,
         // fetched again, if the delete fails).
         const page = listed.filter((i) => !deleting(i.id))
+        // A background reload of a list several pages deep only knows the
+        // first page again. Replacing the list with it would cut the rows
+        // below from under the reader (and their scroll position with
+        // them), so the fresh page is merged instead: it stands for every
+        // id down to its last one (`bottom`), and the rows below that, with
+        // the cursor that follows them, stay as they are. Not when the
+        // fresh page is the whole list (no next page: what it lacks is
+        // gone), nor when it ends above everything listed (rows may hide
+        // in the gap, which no cursor would ever load).
+        const bottom = res.nextCursor
+        const top = newestId([...s.items, ...s.pending])
+        const merging =
+          background &&
+          s.loaded &&
+          v.pages > 1 &&
+          bottom !== null &&
+          top !== undefined &&
+          bottom <= top &&
+          sameScope(scope, s)
+        const below = (i: InboxItem) => merging && i.id < bottom!
+        const tail = s.items.filter(below)
         let items = page
         let pending: InboxItem[] = []
         if (background && s.holding && s.loaded) {
@@ -987,22 +1097,22 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           // item the fresh page lacks was deleted while its message was
           // missed: it must not come back with `showPending()`.
           const shown = new Set(s.items.map((i) => i.id))
-          const top = newestId(s.items)
+          const newest = newestId(s.items)
           const onPage = new Set(items.map((i) => i.id))
-          pending = s.pending.filter((p) => onPage.has(p.id))
+          pending = s.pending.filter((p) => onPage.has(p.id) || below(p))
           const held = new Set(pending.map((i) => i.id))
           for (const item of items) {
             if (shown.has(item.id) || held.has(item.id)) continue
-            if (top === undefined || item.id > top) pending = restoreItem(pending, item)
+            if (newest === undefined || item.id > newest) pending = restoreItem(pending, item)
           }
           const waiting = new Set(pending.map((i) => i.id))
           items = items.filter((i) => !waiting.has(i.id))
           pending = pending.map((p) => page.find((i) => i.id === p.id) ?? p)
         }
         vpatch(v, {
-          items,
+          items: merging ? [...items, ...tail] : items,
           pending,
-          nextCursor: res.nextCursor,
+          nextCursor: merging ? s.nextCursor : res.nextCursor,
           loaded: true,
           loading: false,
           // A background reload that lands supersedes an earlier failure.
@@ -1011,10 +1121,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ...scope,
         })
         setCounts(res.counts)
-        v.tombstones.clear()
+        if (!merging) {
+          v.pages = 1
+          // The rows below were not read again: what was deleted from them
+          // stays deleted for a late fetch or a failed action's restore.
+          v.tombstones.clear()
+        }
       }
     } catch (error) {
-      endPageRead(read, null)
+      endPageRead(read, null, scope.filter)
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
       if (mine === v.seq) {
@@ -1042,6 +1157,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function unload(v: ViewCtl) {
     v.seq++
     v.primed = null
+    v.pages = 0
     v.buffered = null
     v.overflowed = false
     v.owners.clear()
@@ -1110,7 +1226,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         category: s.category,
         cursor,
       })
-      const listed = endPageRead(read, res.items)
+      const listed = endPageRead(read, res.items, s.filter)
       // Superseded by a load, which owns the loading flag from then on.
       if (mine === v.seq && vget(v).nextCursor !== cursor) {
         // A background reload that started before this page replaced the
@@ -1127,10 +1243,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           nextCursor: res.nextCursor,
           loading: false,
         })
+        v.pages++
         setCounts(res.counts)
       }
     } catch (error) {
-      endPageRead(read, null)
+      endPageRead(read, null, s.filter)
       if (mine === v.seq) vpatch(v, { loading: false, error: toError(error), moreFailed: true })
     }
     await closeBuffer(v, owner)
@@ -1459,6 +1576,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     pageSeq++
     for (const v of views.values()) {
       v.seq++
+      v.pages = 0
       v.buffered = null
       v.overflowed = false
       v.owners.clear()
@@ -1471,7 +1589,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
 
-  function markAll(kind: 'read' | 'seen' | 'archive', scope: MarkAllScope = {}) {
+  function markAll(
+    kind: 'read' | 'seen' | 'archive',
+    scope: MarkAllScope & { onlyRead?: boolean } = {}
+  ) {
+    // Only an archive can leave the unread items out.
+    const onlyRead = kind === 'archive' && scope.onlyRead === true
     const actingView = scope.view === undefined ? undefined : views.get(scope.view)
     const acting = actingView ? vget(actingView) : undefined
     const category = scope.category !== undefined ? scope.category : (acting?.category ?? null)
@@ -1508,7 +1631,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // items of other tabs and categories it reaches is the server's to
     // say): only the rows it changes move them, and the answer settles it.
     // The same goes for the unseen of one category, which no count tells.
-    if (tab === null && (lists.length === 0 || shown.length > 0)) {
+    // Archiving read items moves no count that the rows changed do not.
+    if (!onlyRead && tab === null && (lists.length === 0 || shown.length > 0)) {
       if (kind === 'seen') {
         if (category === null) counts = { ...c, unseen: 0 }
       } else if (category === null) {
@@ -1524,14 +1648,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (c.categories) counts.categories = { ...c.categories, [category]: 0 }
       }
     }
-    const body: { before?: string; category?: string; tab?: string } = {}
+    const body: { before?: string; category?: string; tab?: string; onlyRead?: true } = {}
     if (before !== undefined) body.before = before
     if (category !== null) body.category = category
     if (tab !== null) body.tab = tab
+    if (onlyRead) body.onlyRead = true
     return optimistic(
       kind,
       (i) =>
         i.archivedAt === null &&
+        (!onlyRead || i.readAt !== null) &&
         (before === undefined || i.id <= before) &&
         (category === null || i.category === category) &&
         (tab === null || (i.tabs ?? []).includes(tab)),
@@ -1612,6 +1738,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       everSubscribed: false,
       released: false,
       name,
+      pages: 0,
       primed: null,
     }
     // Counts who renders the view (see `reloadInBackground`).
@@ -1669,6 +1796,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (s.loaded || s.loading) return
         vpatch(v, primed(initial))
         if (initial.items === undefined) return
+        v.pages = 1
         // A hydration after the first page event is a mount like any other.
         const rows = { revision: initial.revision, hydrating: opts.hydrating === true && !pageSeen }
         v.primed = rows
@@ -1722,6 +1850,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ...initialShared(),
           pendingActions: get().pendingActions,
           inboxAbsent: true,
+          signedOut: true,
         })
         // A list keeps what it shows (filter, tab...), not whose it was.
         for (const v of views.values()) {
@@ -1739,7 +1868,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // already confirmed: taking their counts would undo it on screen.
       // They still count when they are all there is (the first page) or
       // when they name another inbox.
-      const same = s.ready && prop.channel === s.channel && prop.url === s.url
+      const same = s.ready && sameInbox(prop, s)
       if (source !== 'server' && same) {
         judge(source, prop.revision, false)
         releaseWaiting(true)
@@ -1747,11 +1876,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         return
       }
       latestIds = prop.latestIds
-      // The channel names the notifiable (user, tenant) and the url the
-      // endpoint: when either changes, this is someone else's inbox, even if
-      // both revisions happen to match (two users without notifications
-      // both have none). Nothing of the previous one may survive.
-      const switched = s.ready && (prop.channel !== s.channel || prop.url !== s.url)
+      // The identity key, the channel (it names the notifiable and the
+      // tenant) and the url (the endpoint): when any changes, this is
+      // someone else's inbox, even if both revisions happen to match (two
+      // users without notifications both have none). Nothing of the
+      // previous one may survive.
+      const switched = s.ready && !same
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
 
@@ -1761,14 +1891,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Fields a server from before categories and tabs leaves out default.
       const categories = prop.categories ?? []
       const tabs = prop.tabs ?? []
-      const categoryFilter = prop.categoryFilter ?? false
+      const filterCategories = chipsOf(prop)
+      const categoryFilter = filterCategories.length > 0
       const selectable = prop.selectable ?? true
+      const identity = prop.identity ?? null
       const next: Partial<InboxSharedState> = {}
       if (!s.ready) next.ready = true
       if (s.inboxAbsent) next.inboxAbsent = false
+      if (s.signedOut) next.signedOut = false
       // The server's page is the inbox as it is now: count from here.
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
+      if (identity !== s.identity) next.identity = identity
       if (prop.revision !== s.revision) next.revision = prop.revision
       if (!sameList(prop.allowedActions, s.allowedActions)) {
         next.allowedActions = prop.allowedActions
@@ -1776,6 +1910,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (!sameEntries(categories, s.categories)) next.categories = categories
       if (!sameEntries(tabs, s.tabs)) next.tabs = tabs
       if (categoryFilter !== s.categoryFilter) next.categoryFilter = categoryFilter
+      if (!sameEntries(filterCategories, s.filterCategories)) {
+        next.filterCategories = filterCategories
+      }
       if (selectable !== s.selectable) next.selectable = selectable
       // Another inbox starts from its own counts; the same one only moves
       // forward in time.

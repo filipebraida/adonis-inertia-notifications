@@ -294,6 +294,11 @@ export function transmitAdapter(
       entry.sub = sub
       entry.detach = detach
     }
+    // The last subscriber left while the request was out (the user changed
+    // behind an open stream, say, and the server refuses the previous
+    // user's channel, as it should): nobody wants the channel, so a refusal
+    // is nothing to report. The release queued behind this lets go of it.
+    if (entry.handlers.size === 0) return
     if (sub.isCreated === false) {
       // Kept (with its listener) for the retry on the next connection.
       if (!entry.warned) {

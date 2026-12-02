@@ -20,13 +20,18 @@ interface Envelope {
 /**
  * Every tab of the browser shares one BroadcastChannel, but not always one
  * inbox: two tenants side by side, or a stale tab of the previous user.
- * The realtime channel names the notifiable; without realtime the inbox
- * url is the best available tell. `null` until the shared prop is seen.
+ * The server's identity key names the notifiable and the tenant, on the
+ * inbox's url (two apps on one origin); with a server that sends none, the
+ * realtime channel does, and without realtime the url is the best
+ * available tell. `null` until the shared prop is seen.
  */
 function scopeOf(inbox: InboxApi): string | null {
   const s = inbox.store.getSnapshot()
   if (!s.ready) return null
-  return s.channel ?? s.url
+  if (s.identity === null) return s.channel ?? s.url
+  // The channel still counts: it may tell apart what an older server's
+  // (or a custom) identity does not.
+  return `${s.identity}|${s.channel ?? ''}|${s.url}`
 }
 
 function randomId() {

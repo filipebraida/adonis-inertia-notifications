@@ -24,6 +24,9 @@ export { runAction, runItemAction } from './actions.js'
 export { createSeenTracker } from '../ui/seen_tracker.js'
 export type { SeenTracker, SeenTrackerOptions, VisibilitySource } from '../ui/seen_tracker.js'
 export { InboxHttpError } from './http.js'
+// A custom list that shows `actionError` itself says so, and the failed
+// action's toast stays away while it is on screen.
+export { claimActionErrors } from './action_error_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
 export type {
   InboxApi,
@@ -31,6 +34,7 @@ export type {
   InboxSharedState,
   InboxState,
   InboxView,
+  InboxViewInitial,
   InboxViewState,
   LoadOptions,
   MarkAllScope,
@@ -62,6 +66,7 @@ export { DEFAULT_TRANSLATIONS, setTranslations, trans } from '../ui/translations
 export type {
   TranslationKey,
   TranslationOverrideKey,
+  TranslationOverrides,
   TranslationParams,
   TranslationValue,
 } from '../ui/translations.js'

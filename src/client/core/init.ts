@@ -1,5 +1,6 @@
 import type { InboxSharedProp } from '../../wire.js'
 import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
+import { connectActionErrorToasts } from './action_error_toasts.js'
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
 import { InboxHttp } from './http.js'
@@ -195,6 +196,9 @@ export function initNotifications(
     disposers.push(() => offErrorToasts())
     // The mode is read at each arrival, so `configure()` changes it in place.
     disposers.push(connectArrivalToasts(inbox, toast, () => arrivalToasts))
+    // A failed action with no list on screen to say so (a toast's action
+    // with the panel closed) is told by a toast.
+    disposers.push(connectActionErrorToasts(inbox, toast))
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)

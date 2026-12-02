@@ -298,6 +298,101 @@ test.group('Inbox views | identity and revisions', () => {
   })
 })
 
+test.group('Inbox views | identity without realtime', () => {
+  // Without Transmit the channel is null for everyone and the url is the
+  // app's: only the identity key says the inbox became someone else's.
+  // `twoViews()` starts on the fixture's prop: no channel, its own identity.
+  const mine = { channel: null }
+  const theirs = { channel: null, identity: 'user-2' }
+
+  test('another identity on the same url and channel is another inbox: nothing survives', async ({
+    assert,
+  }) => {
+    const { api, all, unread, snap, shared } = await twoViews()
+    api.hydrate(prop({ ...mine, counts: counts(2, 2) }))
+    assert.deepEqual(ids(snap(all).items), [A, B, C], 'the same identity keeps the lists')
+    api.hydrate(prop({ ...theirs, counts: counts(0, 0), revision: null }))
+    assert.equal(shared().identity, 'user-2')
+    for (const v of [all, unread]) {
+      assert.deepEqual(snap(v).items, [])
+      assert.isFalse(snap(v).loaded)
+    }
+    assert.deepEqual(shared().counts, counts(0, 0))
+  })
+
+  test('an impersonation through a client-side page (not the server’s) is still a switch', async ({
+    assert,
+  }) => {
+    const { api, all, snap, shared } = await twoViews()
+    api.hydrate(prop({ ...mine, counts: counts(2, 2, 5) }))
+    // A history or cached page of the same inbox would be ignored; another
+    // identity never is, older stamp or not.
+    api.hydrate(prop({ ...theirs, counts: counts(7, 7, 1) }), { source: 'history' })
+    assert.deepEqual(snap(all).items, [])
+    assert.deepInclude(shared().counts, { unread: 7, unseen: 7 })
+  })
+
+  test('an answer in flight from the previous identity cannot set the counts or the rows', async ({
+    assert,
+  }) => {
+    const page = deferred<HttpResponseLike>()
+    const acting = deferred<HttpResponseLike>()
+    const count = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, shared, table } = await twoViews()
+    table[`get ${BASE}?filter=unread`] = () => page.promise
+    table[`post ${BASE}/${A}/read`] = () => acting.promise
+    table[`get ${BASE}/counts`] = () => count.promise
+    const loading = unread.load()
+    const reading = api.read(A)
+    const refreshing = api.refresh({ list: false })
+
+    api.hydrate(prop({ ...theirs, counts: counts(0, 0, 1), revision: null }))
+    // The previous tenant's answers land late, with newer stamps.
+    page.resolve(list([item(A)], counts(9, 9, 50)))
+    acting.resolve(change('read', [A], counts(8, 8, 60)))
+    count.resolve(ok({ counts: counts(7, 7, 70) }))
+    await Promise.all([loading, reading, refreshing])
+    await tick()
+
+    assert.deepEqual(shared().counts, counts(0, 0, 1))
+    assert.deepEqual(snap(unread).items, [])
+    assert.deepEqual(snap(all).items, [])
+  })
+
+  test('the same identity is the same inbox, whatever the page', async ({ assert }) => {
+    const { api, all, snap, urls } = await twoViews()
+    api.hydrate(prop({ ...mine, counts: counts(2, 2) }))
+    api.hydrate(prop({ ...mine, counts: counts(2, 2) }), { source: 'client' })
+    await tick()
+    assert.deepEqual(ids(snap(all).items), [A, B, C])
+    assert.deepEqual(urls(), [])
+  })
+
+  test('a server that sends no identity is told apart by channel and url, as before', async ({
+    assert,
+  }) => {
+    const legacy = (over = {}) => {
+      const p: Record<string, unknown> = prop({ counts: counts(2, 2), ...over })
+      delete p.identity
+      return p as unknown as ReturnType<typeof prop>
+    }
+    const ctx = inboxWith({ [`get ${BASE}`]: list([item(A)], counts(2, 2)) })
+    ctx.api.hydrate(legacy())
+    const v = ctx.api.view()
+    await v.load()
+    assert.isNull(ctx.api.store.getSnapshot().identity)
+    ctx.api.hydrate(legacy())
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A])
+    ctx.api.hydrate(legacy({ channel: 'notifications/users/2' }))
+    assert.deepEqual(v.store.getSnapshot().items, [])
+  })
+
+  test('the server snapshot carries the identity', ({ assert }) => {
+    assert.equal(serverSharedState(prop(theirs)).identity, 'user-2')
+    assert.isNull(serverSharedState(null).identity)
+  })
+})
+
 test.group('Inbox views | shared prop', () => {
   test('copies categories, tabs, categoryFilter and selectable, with defaults', ({ assert }) => {
     const { api } = inboxWith()
@@ -307,6 +402,7 @@ test.group('Inbox views | shared prop', () => {
     assert.deepEqual(s.categories, full.categories)
     assert.deepEqual(s.tabs, full.tabs)
     assert.equal(s.categoryFilter, full.categoryFilter)
+    assert.deepEqual(s.filterCategories, full.filterCategories)
     assert.equal(s.selectable, full.selectable)
 
     const { api: bare } = inboxWith()
@@ -314,13 +410,43 @@ test.group('Inbox views | shared prop', () => {
     delete legacy.categories
     delete legacy.tabs
     delete legacy.categoryFilter
+    delete legacy.filterCategories
     delete legacy.selectable
     bare.hydrate(legacy as ReturnType<typeof prop>)
     const b = bare.store.getSnapshot()
     assert.deepEqual(b.categories, [])
     assert.deepEqual(b.tabs, [])
     assert.isFalse(b.categoryFilter)
+    assert.deepEqual(b.filterCategories, [])
     assert.isTrue(b.selectable)
+  })
+
+  test('the chips: the server’s list, or every category from a server that predates it', ({
+    assert,
+  }) => {
+    const chosen = [{ key: 'security', label: 'Alerts', unread: 1 }]
+    const { api } = inboxWith()
+    api.hydrate(prop({ filterCategories: chosen }))
+    assert.deepEqual(api.store.getSnapshot().filterCategories, chosen)
+    assert.isTrue(api.store.getSnapshot().categoryFilter)
+    assert.deepEqual(serverSharedState(prop({ filterCategories: chosen })).filterCategories, chosen)
+    // An empty list is no chips, whatever the flag says.
+    api.hydrate(prop({ filterCategories: [], revision: 'r2' }))
+    assert.isFalse(api.store.getSnapshot().categoryFilter)
+
+    const { api: old } = inboxWith()
+    const before = prop() as Partial<ReturnType<typeof prop>>
+    delete before.filterCategories
+    old.hydrate(before as ReturnType<typeof prop>)
+    assert.deepEqual(old.store.getSnapshot().filterCategories, before.categories)
+    // A chip's own count is the fallback when no live map has the key.
+    assert.equal(
+      unreadCount(
+        { counts: counts(0, 0), categories: [], tabs: [], filterCategories: chosen },
+        { category: 'security' }
+      ),
+      1
+    )
   })
 
   test('unreadCount reads the live maps and falls back to the prop entry', ({ assert }) => {
@@ -960,6 +1086,65 @@ test.group('Inbox views | mark all and archive all', () => {
     assert.deepEqual(shared().counts, counts(0, 0))
     await archiving
     assert.deepEqual(bindings.requests[0].data, { before: A })
+  })
+
+  test('archiveAll({ onlyRead }) archives the read rows alone and leaves the counts', async ({
+    assert,
+  }) => {
+    const { api, all, unread, snap, table, bindings, shared } = await twoViews()
+    table[`post ${BASE}/archive`] = change('archive', [B], counts(2, 2, 9))
+    const archiving = api.archiveAll({ onlyRead: true })
+    // Optimistic: B (the read one) leaves, the unread rows and the bell stay.
+    assert.deepEqual(ids(snap(all).items), [A, C])
+    assert.deepEqual(ids(snap(unread).items), [A, C])
+    assert.deepEqual(shared().counts, counts(2, 2))
+    await archiving
+    assert.deepEqual(bindings.requests[0].data, { before: A, onlyRead: true })
+    assert.deepEqual(shared().counts, counts(2, 2, 9))
+    assert.isNull(shared().actionError)
+  })
+
+  test('archiveAll({ onlyRead }) keeps the scope of the acting view: its tab and category', async ({
+    assert,
+  }) => {
+    const urgent = { tabs: ['urgent'], category: 'security' }
+    const { api, table, bindings } = inboxWith({
+      [`get ${BASE}?tab=urgent&category=security`]: list([
+        item(A, { ...urgent, readAt: 'x', seenAt: 'x' }),
+        item(B, urgent),
+      ]),
+      [`get ${BASE}`]: list([
+        item(A, { ...urgent, readAt: 'x', seenAt: 'x' }),
+        item(B, urgent),
+        item(C, { readAt: 'x', seenAt: 'x' }),
+      ]),
+    })
+    api.hydrate(prop())
+    const all = api.view()
+    const tab = api.view('tab')
+    await all.load()
+    await tab.load({ tab: 'urgent', category: 'security' })
+    bindings.requests.length = 0
+    table[`post ${BASE}/archive`] = change('archive', [A], counts(1, 1, 9))
+    await api.archiveAll({ onlyRead: true, view: 'tab' })
+    assert.deepEqual(bindings.requests[0].data, {
+      before: A,
+      category: 'security',
+      tab: 'urgent',
+      onlyRead: true,
+    })
+    // Another list's read row outside the tab is left alone.
+    assert.deepEqual(ids(all.store.getSnapshot().items), [B, C])
+    assert.deepEqual(ids(tab.store.getSnapshot().items), [B])
+  })
+
+  test('a failed archiveAll({ onlyRead }) puts the rows back', async ({ assert }) => {
+    const { api, all, snap, shared } = await twoViews({
+      [`post ${BASE}/archive`]: fail(),
+    })
+    await api.archiveAll({ onlyRead: true })
+    assert.deepEqual(ids(snap(all).items), [A, B, C])
+    assert.isNotNull(shared().actionError)
   })
 
   test('a category scope sends the category and only touches its items', async ({ assert }) => {
@@ -2167,7 +2352,13 @@ test.group('Inbox views | server snapshots and prime', () => {
     assert.isFalse(serverSharedState(null).ready)
     assert.isFalse(serverSharedState(undefined).ready)
     assert.isTrue(serverSharedState(undefined).inboxAbsent)
-    assert.strictEqual(serverSharedState(null), serverSharedState(undefined))
+    // Signed out (`null`) is told apart from a page that says nothing; both
+    // are one frozen object each (a server snapshot must keep its identity).
+    assert.isTrue(serverSharedState(null).inboxAbsent)
+    assert.isTrue(serverSharedState(null).signedOut)
+    assert.isFalse(serverSharedState(undefined).signedOut)
+    assert.strictEqual(serverSharedState(null), serverSharedState(null))
+    assert.strictEqual(serverSharedState(undefined), serverSharedState(undefined))
   })
 
   test('serverViewState: the scope, and the first page when given (loaded, no request)', ({
@@ -2546,5 +2737,361 @@ test.group('Inbox views | server snapshots and prime', () => {
     offAll()
     offUnread()
     offIdle()
+  })
+})
+
+test.group('Inbox views | a background reload keeps the pages loaded', () => {
+  // Nine items in three pages of three; a fourth page exists (`cursor=1`).
+  const P1 = [id(9), id(8), id(7)]
+  const P2 = [id(6), id(5), id(4)]
+  const P3 = [id(3), id(2), id(1)]
+  const ALL = [...P1, ...P2, ...P3]
+  const TOP = id(12)
+  const rows = (list_: string[], over: Partial<InboxItem> = {}) => list_.map((i) => item(i, over))
+
+  /** A view with three pages loaded and a subscriber; `first` answers the next first page. */
+  async function deep(routes: Parameters<typeof inboxWith>[0] = {}) {
+    const ctx = inboxWith({
+      [`get ${BASE}`]: list(rows(P1), counts(9, 9), id(7)),
+      [`get ${BASE}?cursor=${id(7)}`]: list(rows(P2), counts(9, 9), id(4)),
+      [`get ${BASE}?cursor=${id(4)}`]: list(rows(P3), counts(9, 9), id(1)),
+      ...routes,
+    })
+    ctx.api.hydrate(prop({ counts: counts(9, 9), revision: 'r1' }))
+    const view = ctx.api.view()
+    const off = view.store.subscribe(() => {})
+    await view.load()
+    await view.loadMore()
+    await view.loadMore()
+    ctx.bindings.requests.length = 0
+    const snap = () => view.store.getSnapshot()
+    const shown = () => ids(snap().items)
+    const first = (page: InboxItem[], next: string | null = page[page.length - 1].id) => {
+      ctx.table[`get ${BASE}`] = list(page, counts(9, 9, 5), next)
+    }
+    return { ...ctx, view, off, snap, shown, first }
+  }
+
+  test('the setup: three pages, nine rows, a cursor for the fourth', async ({ assert }) => {
+    const { shown, snap, off } = await deep()
+    assert.deepEqual(shown(), ALL)
+    assert.equal(snap().nextCursor, id(1))
+    off()
+  })
+
+  const triggers: Array<[string, (d: Awaited<ReturnType<typeof deep>>) => Promise<unknown>]> = [
+    [
+      'a server page whose revision moved',
+      async (d) => d.api.hydrate(prop({ counts: counts(9, 9, 1), revision: 'r2' })),
+    ],
+    ['a realtime reconnect (refresh)', (d) => d.api.refresh()],
+    ['the restored-page reload (view.reload)', (d) => d.view.reload()],
+  ]
+  for (const [name, run] of triggers) {
+    test(`${name}: the fresh first page is merged, rows 4 to 9 and the cursor stay`, async ({
+      assert,
+    }) => {
+      const d = await deep()
+      // 8 was read elsewhere, 9 deleted, a new one came on top.
+      d.first([item(TOP), item(id(8), { readAt: 'x', seenAt: 'x' }), item(id(7))], id(7))
+      const kept = d.snap().items.filter((i) => i.id < id(7))
+      await run(d)
+      await tick()
+      // One list request, for the first page (no cursor).
+      assert.lengthOf(
+        d.urls().filter((u) => u === `get ${BASE}`),
+        1
+      )
+      assert.isFalse(d.urls().some((u) => u.includes('cursor=')))
+      assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3])
+      assert.equal(d.snap().items[1].readAt, 'x')
+      assert.equal(d.snap().nextCursor, id(1))
+      assert.deepInclude(d.snap(), { loaded: true, loading: false, error: null })
+      // The rows beyond the fresh page are the very objects that were listed.
+      assert.lengthOf(kept, 6)
+      for (const row of kept) assert.include(d.snap().items, row)
+      // The next page still follows the tail.
+      d.table[`get ${BASE}?cursor=${id(1)}`] = list([item(id(0))], counts(9, 9, 6))
+      await d.view.loadMore()
+      assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3, id(0)])
+      assert.isNull(d.snap().nextCursor)
+      d.off()
+    })
+  }
+
+  test('a buffer overflow during a next page: the reload it asks for keeps the pages', async ({
+    assert,
+  }) => {
+    const more = deferred<HttpResponseLike>()
+    const d = await deep({ [`get ${BASE}?cursor=${id(1)}`]: () => more.promise })
+    d.first(rows(P1))
+    const paging = d.view.loadMore()
+    // More messages than the buffer replays: it gives way to a reload.
+    for (let n = 0; n < 25; n++) {
+      void d.api.receive({
+        event: 'changed',
+        change: { action: 'read', ids: [id(9)] },
+        counts: counts(8, 8, n + 1),
+      })
+    }
+    more.resolve(list([item(id(0))], counts(8, 8, 30)))
+    await paging
+    await tick()
+    assert.include(d.urls(), `get ${BASE}`)
+    assert.deepEqual(d.shown(), [...ALL, id(0)])
+    assert.isNull(d.snap().nextCursor)
+    d.off()
+  })
+
+  test('an id inside the fresh page’s range that the page lacks leaves; the tail is not judged', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    // 8 and 7 are gone from the server; 3 too, but page one says nothing of it.
+    d.first([item(id(9)), item(id(6)), item(id(5))], id(5))
+    await d.view.reload()
+    assert.deepEqual(d.shown(), [id(9), id(6), id(5), id(4), ...P3])
+    assert.equal(d.snap().nextCursor, id(1))
+    d.off()
+  })
+
+  test('a fresh page that is the whole list (no next page) replaces: the rest is gone', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    d.first([item(id(9)), item(id(2))], null)
+    await d.view.reload()
+    assert.deepEqual(d.shown(), [id(9), id(2)])
+    assert.isNull(d.snap().nextCursor)
+    d.off()
+  })
+
+  test('a fresh page wholly above what is listed (a gap may hide rows) replaces', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    const fresh = [id(30), id(29), id(28)]
+    d.first(rows(fresh))
+    await d.view.reload()
+    assert.deepEqual(d.shown(), fresh)
+    assert.equal(d.snap().nextCursor, id(28))
+    // One page again: the next reload replaces, as a single page always did.
+    d.first(rows([id(31), id(30), id(29)]))
+    await d.view.reload()
+    assert.deepEqual(d.shown(), [id(31), id(30), id(29)])
+    d.off()
+  })
+
+  test('a next page that fails keeps every page loaded; the retry appends it', async ({
+    assert,
+  }) => {
+    const d = await deep({ [`get ${BASE}?cursor=${id(1)}`]: fail() })
+    await d.view.loadMore()
+    assert.deepInclude(d.snap(), { moreFailed: true, loading: false, loaded: true })
+    assert.instanceOf(d.snap().error, InboxHttpError)
+    assert.deepEqual(d.shown(), ALL)
+    assert.equal(d.snap().nextCursor, id(1), 'the cursor of the failed page is still the next one')
+
+    // Failing again changes nothing.
+    await d.view.loadMore()
+    assert.deepEqual(d.shown(), ALL)
+    assert.isTrue(d.snap().moreFailed)
+
+    d.table[`get ${BASE}?cursor=${id(1)}`] = list([item(id(0))], counts(9, 9, 6))
+    const retry = d.view.loadMore()
+    // While it retries, the message is gone and the rows are still there.
+    assert.deepInclude(d.snap(), { moreFailed: false, error: null, loading: true })
+    assert.deepEqual(d.shown(), ALL)
+    await retry
+    assert.deepEqual(d.shown(), [...ALL, id(0)])
+    assert.deepInclude(d.snap(), { moreFailed: false, error: null, loading: false })
+    assert.isNull(d.snap().nextCursor)
+    assert.deepEqual(d.urls(), [
+      `get ${BASE}?cursor=${id(1)}`,
+      `get ${BASE}?cursor=${id(1)}`,
+      `get ${BASE}?cursor=${id(1)}`,
+    ])
+    d.off()
+  })
+
+  test('a background reload while a next page failed keeps the pages (and lets it retry)', async ({
+    assert,
+  }) => {
+    const d = await deep({ [`get ${BASE}?cursor=${id(1)}`]: fail() })
+    await d.view.loadMore()
+    d.first(rows(P1))
+    await d.view.reload()
+    assert.deepEqual(d.shown(), ALL)
+    assert.equal(d.snap().nextCursor, id(1))
+    assert.deepInclude(d.snap(), { moreFailed: false, error: null })
+    d.off()
+  })
+
+  test('an explicit load() and a change of scope still replace', async ({ assert }) => {
+    const d = await deep({
+      [`get ${BASE}?filter=unread`]: list(rows([id(9)]), counts(9, 9, 7)),
+    })
+    d.first(rows(P1))
+    await d.view.load()
+    assert.deepEqual(d.shown(), P1)
+    assert.equal(d.snap().nextCursor, id(7))
+    await d.view.loadMore()
+    await d.view.load('unread')
+    assert.deepEqual(d.shown(), [id(9)])
+    d.off()
+  })
+
+  test('held arrivals: a merged reload leaves the rows still, the new one behind the pill', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    d.view.holdArrivals(true)
+    d.first([item(TOP), item(id(9)), item(id(8))], id(8))
+    await d.view.reload()
+    assert.deepEqual(d.shown(), ALL)
+    assert.deepEqual(ids(d.snap().pending), [TOP])
+    assert.equal(d.snap().nextCursor, id(1))
+    d.view.showPending()
+    assert.deepEqual(d.shown(), [TOP, ...ALL])
+    d.off()
+  })
+
+  // A reload read before the server stored an own action must not undo it:
+  // the fresh copies take the unanswered steps, whichever part they land in.
+  const reply = (action: string, changed: string[]) => change(action, changed, counts(8, 8, 9))
+  const own: Array<{
+    name: string
+    route: string
+    act: (d: Awaited<ReturnType<typeof deep>>) => Promise<unknown>
+    answer: HttpResponseLike
+    during: (assert: any, d: Awaited<ReturnType<typeof deep>>) => void
+  }> = [
+    {
+      name: 'read',
+      route: `post ${BASE}/${id(8)}/read`,
+      act: (d) => d.api.read(id(8)),
+      answer: reply('read', [id(8)]),
+      during: (assert, d) => assert.isNotNull(d.snap().items.find((i) => i.id === id(8))!.readAt),
+    },
+    {
+      name: 'archive',
+      route: `post ${BASE}/${id(8)}/archive`,
+      act: (d) => d.api.archive(id(8)),
+      answer: reply('archive', [id(8)]),
+      during: (assert, d) => assert.notInclude(d.shown(), id(8)),
+    },
+    {
+      name: 'delete',
+      route: `post ${BASE}/${id(8)}/delete`,
+      act: (d) => d.api.remove(id(8)),
+      answer: reply('delete', [id(8)]),
+      during: (assert, d) => assert.notInclude(d.shown(), id(8)),
+    },
+    {
+      name: 'complete',
+      route: `post ${BASE}/${id(8)}/complete`,
+      act: (d) => d.api.complete(id(8), 0),
+      answer: reply('complete', [id(8)]),
+      during: (assert, d) => assert.isNotNull(d.snap().items.find((i) => i.id === id(8))!.result),
+    },
+    {
+      name: 'a bulk read',
+      route: `post ${BASE}/read`,
+      act: (d) => d.api.markAllRead(),
+      answer: reply('read', ALL),
+      during: (assert, d) => assert.isTrue(d.snap().items.every((i) => i.readAt !== null)),
+    },
+    {
+      name: 'a batch archive',
+      route: `post ${BASE}/batch`,
+      act: (d) => d.api.batch('archive', [id(8), id(5)]),
+      answer: reply('archive', [id(8), id(5)]),
+      during: (assert, d) => {
+        assert.notInclude(d.shown(), id(8))
+        assert.notInclude(d.shown(), id(5))
+      },
+    },
+  ]
+  for (const { name, route, act, answer, during } of own) {
+    test(`a merged reload read before an own ${name} reached the server does not undo it`, async ({
+      assert,
+    }) => {
+      const sent = deferred<HttpResponseLike>()
+      const d = await deep({ [route]: () => sent.promise })
+      // What the server read before the action: every row untouched.
+      d.first(rows(P1))
+      const acting = act(d)
+      await d.view.reload()
+      during(assert, d)
+      assert.lengthOf(
+        d.snap().items.filter((i) => i.id < id(7)),
+        name === 'a batch archive' ? 5 : 6,
+        'the tail is still loaded'
+      )
+      assert.equal(d.snap().nextCursor, id(1))
+      sent.resolve(answer)
+      await acting
+      await tick()
+      during(assert, d)
+      assert.equal(d.snap().nextCursor, id(1))
+      assert.equal(inboxStats(d.api).tracked, 0)
+      d.off()
+    })
+  }
+
+  test('a single-page reload read before an own archive does not show the row again either', async ({
+    assert,
+  }) => {
+    const sent = deferred<HttpResponseLike>()
+    const { api, all, snap } = await twoViews({ [`post ${BASE}/${A}/archive`]: () => sent.promise })
+    const off = all.store.subscribe(() => {})
+    const acting = api.archive(A)
+    await all.reload()
+    assert.notInclude(ids(snap(all).items), A)
+    sent.resolve(change('archive', [A], counts(1, 1, 9)))
+    await acting
+    assert.notInclude(ids(snap(all).items), A)
+    off()
+  })
+
+  test('an own archive that fails after a merged reload brings the row back', async ({
+    assert,
+  }) => {
+    const sent = deferred<HttpResponseLike>()
+    const d = await deep({
+      [`post ${BASE}/${id(8)}/archive`]: () => sent.promise,
+      [`get ${BASE}/${id(8)}`]: ok({ item: item(id(8)), counts: counts(9, 9, 9) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(9, 9, 9) }),
+    })
+    d.first(rows(P1))
+    const acting = d.api.archive(id(8))
+    await d.view.reload()
+    assert.notInclude(d.shown(), id(8))
+    sent.resolve(fail())
+    await acting
+    await tick()
+    assert.deepEqual(d.shown(), ALL)
+    assert.isNotNull(d.api.store.getSnapshot().actionError)
+    d.off()
+  })
+
+  test('a held item the merged page still has stays behind the pill; one it lacks goes', async ({
+    assert,
+  }) => {
+    const N2 = id(13)
+    const d = await deep({
+      [`get ${BASE}/${TOP}`]: ok({ item: item(TOP), counts: counts(10, 10, 2) }),
+      [`get ${BASE}/${N2}`]: ok({ item: item(N2), counts: counts(11, 11, 3) }),
+    })
+    d.view.holdArrivals(true)
+    await d.api.receive(arrived(TOP, counts(10, 10, 2)))
+    await d.api.receive(arrived(N2, counts(11, 11, 3)))
+    assert.deepEqual(ids(d.snap().pending), [N2, TOP])
+    // TOP was deleted while its message was missed.
+    d.first([item(N2), item(id(9)), item(id(8))], id(8))
+    await d.view.reload()
+    assert.deepEqual(ids(d.snap().pending), [N2])
+    assert.deepEqual(d.shown(), ALL)
+    d.off()
   })
 })

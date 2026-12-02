@@ -126,7 +126,9 @@ test.group('error toasts', (group) => {
     ])
   })
 
-  test('failures of the inbox routes show no toast: the store exposes them', async ({ assert }) => {
+  test('failures of the inbox routes show no error toast: the store exposes them', async ({
+    assert,
+  }) => {
     // The bindings leave the inbox requests out of onRequestFailure (see
     // inertia.spec); here the store side: the failure lands in `error`.
     const { bindings, client, shown } = init()
@@ -135,11 +137,16 @@ test.group('error toasts', (group) => {
     bindings.emitPage({ inbox: prop() })
 
     await client.inbox.view().load()
+    assert.deepEqual(shown(), [])
+    assert.isNotNull(client.inbox.view().store.getSnapshot().error)
     status = 419
     await client.inbox.read('x')
     await tick()
-    assert.deepEqual(shown(), [])
-    assert.isNotNull(client.inbox.view().store.getSnapshot().error)
+    // Not "This page has expired." (the error toast of a 419): the failed
+    // action is the inbox's to tell, once, with no list on screen to do it.
+    assert.deepEqual(shown(), [
+      { type: 'error', title: 'The notification could not be updated.', description: null },
+    ])
     assert.isNotNull(client.inbox.store.getSnapshot().actionError)
     assert.isTrue(bindings.requests.every((r) => r.url.startsWith(BASE)))
   })

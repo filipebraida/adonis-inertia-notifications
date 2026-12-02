@@ -739,6 +739,39 @@ test.group('transmitAdapter', () => {
     }
   })
 
+  test('a refusal that answers after the last subscriber left is not logged, and nothing is kept', async ({
+    assert,
+  }) => {
+    // The user changed behind an open stream: the previous channel is let go
+    // while its subscription is still out, and the server refuses it (it
+    // belongs to someone else now). Nobody wants it: nothing to report.
+    const transmit = fakeTransmit({ refuse: true })
+    const adapter = transmitAdapter(transmit)
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      const off = adapter.subscribe('ch/1', () => {})
+      // `create` is on its way.
+      await Promise.resolve()
+      await Promise.resolve()
+      assert.deepEqual(transmit.calls, ['create ch/1'])
+      off()
+      await tick(5)
+      assert.deepEqual(errors, [])
+      // The subscription it made is let go, listener included.
+      assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
+      assert.isFalse(transmit.subs.has('ch/1'))
+      // And not retried on the next connection.
+      transmit.fire('connected')
+      await tick(5)
+      assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
+      assert.deepEqual(errors, [])
+    } finally {
+      console.error = original
+    }
+  })
+
   test('onReconnect fires on connected after reconnecting, not on the first connect', ({
     assert,
   }) => {

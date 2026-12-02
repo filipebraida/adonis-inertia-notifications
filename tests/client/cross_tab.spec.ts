@@ -150,6 +150,25 @@ test.group('connectCrossTab', (group) => {
     disposeB()
   })
 
+  test('without a channel and on one url, the identity tells two users (or tenants) apart', async ({
+    assert,
+  }) => {
+    // No realtime: the channel is null for everyone, and the url is the app's.
+    const a = await tab({ channel: null, identity: 'user-1' })
+    const stale = await tab({ channel: null, identity: 'user-2' })
+    const same = await tab({ channel: null, identity: 'user-1' })
+    assert.equal(a.state().url, stale.state().url)
+    const disposers = [a, stale, same].map((t) => connectCrossTab(t.api, { BroadcastChannel: BC }))
+
+    await a.api.read(ID1)
+    await tick()
+
+    assert.deepEqual(stale.state().counts, counts(2, 2))
+    assert.isNull(stale.state().items.find((i) => i.id === ID1)!.readAt)
+    assert.deepEqual(same.state().counts, counts(1, 2))
+    disposers.forEach((dispose) => dispose())
+  })
+
   test('a tab that has not seen the shared prop ignores messages', async ({ assert }) => {
     const a = await tab()
     const b = inboxWith()

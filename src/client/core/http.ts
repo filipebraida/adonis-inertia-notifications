@@ -71,7 +71,7 @@ export class InboxHttp {
 
   bulk(
     action: BulkAction,
-    body?: { before?: string; category?: string; tab?: string }
+    body?: { before?: string; category?: string; tab?: string; onlyRead?: true }
   ): Promise<ChangeResponse> {
     return this.send('post', this.path(action), body)
   }

@@ -6,6 +6,11 @@ import {
   type InitOptions,
 } from '../../src/client/core/init.ts'
 import { runItemAction } from '../../src/client/core/actions.ts'
+import {
+  actionErrorAnnounced,
+  claimActionErrors,
+} from '../../src/client/core/action_error_toasts.ts'
+import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import { openPanel } from '../../src/client/core/arrival_toasts.ts'
 import { TOASTS_HEADER, TRANSMIT_UID_HEADER, type InboxItem } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
@@ -1122,5 +1127,121 @@ test.group('initNotifications | arrival toasts', (group) => {
     const inbox = client.inbox
     client.destroy()
     assert.doesNotThrow(() => openPanel(inbox)())
+  })
+})
+
+// Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
+test.group('initNotifications | a failed inbox action with no list on screen', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    setTranslations({ inbox_update_failed: DEFAULT_TRANSLATIONS.inbox_update_failed })
+  })
+
+  /** A client whose every action fails with a 500. */
+  function failing() {
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.method === 'get') return ok({ counts: counts(1, 1) })
+      return { status: 500, headers: {}, data: {} }
+    })
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    const toasts = () =>
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing')
+        .map((t) => ({ type: t.type, title: t.title, count: t.count }))
+    return { client, toasts, error: () => client.inbox.store.getSnapshot().actionError }
+  }
+
+  test('an error toast says so (an action run from an arrival toast, the panel closed)', async ({
+    assert,
+  }) => {
+    const { client, toasts, error } = failing()
+    await client.inbox.read(ID1)
+    assert.isNotNull(error())
+    assert.deepEqual(toasts(), [
+      { type: 'error', title: 'The notification could not be updated.', count: 1 },
+    ])
+    assert.isTrue(actionErrorAnnounced(error()))
+  })
+
+  test('the text is the translation at the time of the failure', async ({ assert }) => {
+    const { client, toasts } = failing()
+    setTranslations({ inbox_update_failed: 'Não foi possível atualizar a notificação.' })
+    await client.inbox.archive(ID1)
+    assert.equal(toasts()[0].title, 'Não foi possível atualizar a notificação.')
+  })
+
+  test('failures in a row share one toast: it is replaced, not stacked nor counted', async ({
+    assert,
+  }) => {
+    const { client, toasts } = failing()
+    await client.inbox.read(ID1)
+    await client.inbox.archive(ID1)
+    await Promise.all([client.inbox.read(ID1), client.inbox.unread(ID1)])
+    assert.deepEqual(toasts(), [
+      { type: 'error', title: 'The notification could not be updated.', count: 1 },
+    ])
+  })
+
+  test('while a list claims the failures (its banner shows them) no toast is raised', async ({
+    assert,
+  }) => {
+    const { client, toasts, error } = failing()
+    const release = claimActionErrors(client.inbox)
+    const second = claimActionErrors(client.inbox)
+    await client.inbox.read(ID1)
+    assert.isNotNull(error())
+    assert.deepEqual(toasts(), [])
+    assert.isFalse(actionErrorAnnounced(error()))
+
+    // Every claim must be released (two lists, one left): still no toast.
+    release()
+    release()
+    await client.inbox.read(ID1)
+    assert.deepEqual(toasts(), [])
+
+    second()
+    await client.inbox.read(ID1)
+    assert.lengthOf(toasts(), 1)
+    assert.isTrue(actionErrorAnnounced(error()))
+  })
+
+  test('a load failure and a cleared error raise nothing; a success neither', async ({
+    assert,
+  }) => {
+    const bindings = routedBindings()
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    // `GET /` answers 404 here: a load error, which is the view's.
+    await client.inbox.view().load()
+    assert.isNotNull(client.inbox.view().store.getSnapshot().error)
+    await client.inbox.read(ID1)
+    client.inbox.clearError()
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+  })
+
+  test('no toast for the previous user’s failure once the inbox is someone else’s', async ({
+    assert,
+  }) => {
+    const { client, toasts } = failing()
+    await client.inbox.read(ID1)
+    client.toast.dismiss()
+    await tick()
+    // The switch clears `actionError`; nothing is raised for that.
+    client.inbox.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
+    assert.isNull(client.inbox.store.getSnapshot().actionError)
+    assert.deepEqual(toasts(), [])
+  })
+
+  test('destroy() stops it', async ({ assert }) => {
+    const { client } = failing()
+    const inbox = client.inbox
+    client.destroy()
+    await inbox.read(ID1)
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+    // A claim on an inbox nobody listens to is harmless.
+    assert.doesNotThrow(() => claimActionErrors(inbox)())
   })
 })
