@@ -234,8 +234,12 @@ export function relativeTime(
 export function absoluteTime(iso: string, locale: string | undefined): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
+  // A formatter keeps the zone it was made in: kept by the offset the zone
+  // in effect now has at that date, so a zone that changed (the OS's, a
+  // server render then the browser's) gets a formatter of its own. Two
+  // zones with the same offset at that date format it alike.
   return formatter(
-    'absolute',
+    `absolute@${date.getTimezoneOffset()}`,
     locale,
     (tag) => new Intl.DateTimeFormat(tag, { dateStyle: 'medium', timeStyle: 'short' })
   ).format(date)

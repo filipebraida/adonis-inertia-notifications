@@ -561,6 +561,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
           </p>
         ) : (
           <time
+            // Rendered again once hydrated: React keeps an attribute that
+            // hydrated as it was, so the title would stay in the server's
+            // zone for the whole mount.
+            key={hydrated ? 'browser' : 'server'}
             dateTime={item.createdAt}
             title={absoluteTime(item.createdAt, locale)}
             // The server's clock, time zone and locale may differ from the browser's.

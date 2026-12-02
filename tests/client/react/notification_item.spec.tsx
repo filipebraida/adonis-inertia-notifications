@@ -1220,6 +1220,42 @@ test.group('NotificationItem', (group) => {
     }
   })
 
+  // Fails if the time's title (its absolute date) keeps the server's zone for the whole
+  // mount after hydration: React never patches an attribute that hydrated as is.
+  test("the time's title is the browser's zone right after hydration", async ({ assert }) => {
+    await boot()
+    const zone = process.env.TZ
+    const row = <NotificationItem item={unread()} now={NOW} locale="en" />
+    process.env.TZ = 'UTC'
+    const html = withoutWindow(() => renderToString(row))
+    assert.include(html, '10:00')
+    process.env.TZ = 'Asia/Tokyo'
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.append(container)
+    const errors: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '))
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, row, {
+          onRecoverableError: (error) => errors.push(String(error)),
+        })
+      })
+      assert.deepEqual(errors, [])
+      // 10:00 UTC is 19:00 in Tokyo.
+      const title = container.querySelector('time')!.getAttribute('title')!
+      assert.include(title.replace(/\s/g, ' '), '7:00 PM')
+    } finally {
+      console.error = original
+      await act(async () => root?.unmount())
+      container.remove()
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   test('renders on the server without a window', ({ assert }) => {
     const html = withoutWindow(() =>
       renderToString(<NotificationItem item={unread()} now={NOW} locale="en" />)
