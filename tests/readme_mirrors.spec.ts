@@ -8,15 +8,16 @@ import { BASE_URL } from './helpers.js'
  * The README's examples compile (`pnpm typecheck`) through their mirrors in
  * tests/types/readme. Each mirrored block is tagged in the README with
  * `<!-- mirror: tests/types/readme/<file> -->`, and the mirror holds the
- * same code between `// #region readme` and `// #endregion`. Whitespace is
- * ignored (a block nested in a list, or a method inside a class, is
- * indented differently); every other character must match, so a README
- * example cannot drift from the code that compiles.
+ * same code between `// #region readme` and `// #endregion`. Runs of
+ * whitespace count as one space (a block nested in a list, or a method
+ * inside a class, is indented differently); every other character must
+ * match, a space inside a string included, so a README example cannot
+ * drift from the code that compiles.
  */
 
 const MIRRORS = 'tests/types/readme/'
 
-const squash = (code: string) => code.replace(/\s+/g, '')
+const squash = (code: string) => code.replace(/\s+/g, ' ').trim()
 
 async function taggedBlocks() {
   const readme = await readFile(new URL('README.md', BASE_URL), 'utf8')

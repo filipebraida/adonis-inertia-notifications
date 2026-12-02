@@ -185,7 +185,7 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `inbox.revertResult(target, { id } | { key })` removes one item's result
   (announced as an `update`).
 - `inbox.findByAnyId(target, id)`: an item also by one of its 20 previous
-  ids. `inbox.counts(target, { wake: false })` reads without bringing
+  ids, while the item is among the user's 200 newest. `inbox.counts(target, { wake: false })` reads without bringing
   snoozes back.
 - **Errors.** `E_INBOX_INVALID_MESSAGE` (`collapse()` without `group()`, or
   with `key()` or `once()`), `E_INBOX_FIELD_TOO_LONG` (a key, once key,
