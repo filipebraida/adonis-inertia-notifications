@@ -75,7 +75,8 @@ export interface SelectionBarLabels {
   clearSelection?: TranslationValue
 }
 
-const LABEL_KEYS = {
+/** The translation key of each header and selection bar label. */
+export const HEADER_LABEL_KEYS = {
   title: 'inbox_title',
   all: 'inbox_all',
   unread: 'inbox_unread',
@@ -96,7 +97,7 @@ const LABEL_KEYS = {
   clearSelection: 'inbox_clear_selection',
 } as const satisfies Record<keyof InboxHeaderLabels | keyof SelectionBarLabels, TranslationKey>
 
-type LabelName = keyof typeof LABEL_KEYS
+type LabelName = keyof typeof HEADER_LABEL_KEYS
 
 /** The text of a header or selection label: the one given, else the translation. */
 export function headerLabel(
@@ -105,7 +106,9 @@ export function headerLabel(
   params: TranslationParams = {}
 ): string {
   const given = labels?.[name]
-  return given === undefined ? trans(LABEL_KEYS[name], params) : formatTranslation(given, params)
+  return given === undefined
+    ? trans(HEADER_LABEL_KEYS[name], params)
+    : formatTranslation(given, params)
 }
 
 type TabState = Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'counts'>

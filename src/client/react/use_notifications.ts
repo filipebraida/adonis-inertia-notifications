@@ -42,11 +42,12 @@ export type InboxSharedActions = Pick<
  */
 export type InboxViewActions = Pick<
   InboxView,
-  'load' | 'loadMore' | 'clearError' | 'holdArrivals' | 'showPending'
+  'load' | 'loadMore' | 'reload' | 'clearError' | 'holdArrivals' | 'showPending'
 > & {
   markAllRead(scope?: { category?: string | null }): Promise<void>
   markAllSeen(): Promise<void>
-  archiveAll(scope?: { category?: string | null }): Promise<void>
+  /** With `onlyRead`, archives only what was read (the reference's "archive read"). */
+  archiveAll(scope?: { category?: string | null; onlyRead?: boolean }): Promise<void>
 }
 
 export type InboxActions = InboxSharedActions & InboxViewActions
@@ -118,6 +119,7 @@ function viewActionsOf(inbox: InboxApi, view: InboxView): InboxViewActions {
       archiveAll: (scope) => inbox.archiveAll({ ...scope, ...scoped }),
       load: view.load,
       loadMore: view.loadMore,
+      reload: view.reload,
       clearError: view.clearError,
       holdArrivals: view.holdArrivals,
       showPending: view.showPending,

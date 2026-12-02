@@ -9,6 +9,7 @@ import {
   hasTranslation,
   formatTranslation,
   trans,
+  type Translate,
   type TranslationKey,
   type TranslationValue,
 } from './translations.js'
@@ -100,21 +101,29 @@ function hotkeyKeys(hotkey: ToasterSettings['hotkey']): readonly string[] {
 }
 
 /** The shortcut as people read it, such as "Alt+T". */
-export function hotkeyLabel(hotkey: ToasterSettings['hotkey']): string {
+export function hotkeyLabel(hotkey: ToasterSettings['hotkey'], t: Translate = trans): string {
   return hotkeyKeys(hotkey)
     .map((key) =>
       Object.hasOwn(modifierKeys, key)
-        ? trans(modifierKeys[key as Modifier])
+        ? t(modifierKeys[key as Modifier])
         : key.replace(/^(Key|Digit)/, '')
     )
-    .join(trans('toaster_hotkey_separator'))
+    .join(t('toaster_hotkey_separator'))
 }
 
-/** The accessible name of the toast region: the given label, or the translation, with the shortcut. */
-export function regionLabel(label: string | undefined, hotkey: ToasterSettings['hotkey']): string {
-  const name = label ?? trans('toaster_label')
+/**
+ * The accessible name of the toast region: the given label, or the
+ * translation, with the shortcut. `t` resolves the translations (`trans`
+ * by default; a provider's table first with `translatorFor`).
+ */
+export function regionLabel(
+  label: string | undefined,
+  hotkey: ToasterSettings['hotkey'],
+  t: Translate = trans
+): string {
+  const name = label ?? t('toaster_label')
   return hotkeyKeys(hotkey).length > 0
-    ? trans('toaster_label_with_hotkey', { label: name, hotkey: hotkeyLabel(hotkey) })
+    ? t('toaster_label_with_hotkey', { label: name, hotkey: hotkeyLabel(hotkey, t) })
     : name
 }
 

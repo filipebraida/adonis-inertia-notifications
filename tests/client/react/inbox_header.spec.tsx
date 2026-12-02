@@ -378,9 +378,44 @@ test.group('InboxHeader', (group) => {
   })
 
   test('without categoryFilter there are no chips', async ({ assert }) => {
-    await boot({ categoryFilter: false })
+    await boot({ categoryFilter: false, filterCategories: [] })
     const { root } = mount()
     assert.isNull(root.querySelector('[data-inbox-category]'))
+  })
+
+  test('the chips are the subset the config chose, in its order, with its labels and their counts', async ({
+    assert,
+  }) => {
+    await boot({
+      categories: [
+        { key: 'billing', label: 'Billing', unread: 2 },
+        { key: 'security', label: 'Security', unread: 1 },
+        { key: 'deploys', label: 'Deploys', unread: 4 },
+      ],
+      filterCategories: [
+        { key: 'security', label: 'Alerts', unread: 1 },
+        { key: 'billing', label: 'Billing', unread: 2 },
+      ],
+      counts: { ...fullCounts(5), categories: { billing: 2, security: 1, deploys: 4 } },
+    })
+    const { root, chip } = mount()
+    assert.deepEqual(
+      [...root.querySelectorAll('[data-inbox-category]')].map((el) =>
+        el.getAttribute('data-inbox-category')
+      ),
+      ['', 'security', 'billing']
+    )
+    assert.equal(chip('security').textContent, 'Alerts 1')
+    assert.equal(chip('billing').textContent, 'Billing 2')
+    assert.isNull(chip('deploys'))
+  })
+
+  test('a server from before the chip list: categoryFilter shows every category', async ({
+    assert,
+  }) => {
+    await boot({ categoryFilter: true, filterCategories: undefined })
+    const { root } = mount()
+    assert.isAbove(root.querySelectorAll('[data-inbox-category]').length, 1)
   })
 
   test('labels, classes and renderTab replace the defaults', async ({ assert }) => {

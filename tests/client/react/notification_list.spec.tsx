@@ -87,6 +87,12 @@ function stubObserver() {
   }
 }
 
+/** Makes an element a real scroll box for the list: happy-dom lays nothing out. */
+function scrollable(el: HTMLElement, scrollHeight: number, clientHeight: number) {
+  Object.defineProperty(el, 'scrollHeight', { value: scrollHeight, configurable: true })
+  Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true })
+}
+
 /** The page's address (happy-dom starts on about:blank, where the history cannot change it). */
 function visitUrl(url: string) {
   const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
@@ -558,8 +564,33 @@ test.group('NotificationList', (group) => {
     await key(m.itemEl(ID1), 'u')
     await settle()
     assert.isNotNull(banner())
+    // The page's banner is the feedback: no toast doubles it.
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
     m.view.unmount()
     assert.isNull(client.inbox.store.getSnapshot().actionError)
+    // Gone with the page: the next failure has no list to show it, so a toast does.
+    await act(async () => client.inbox.read(ID1))
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => [t.type, t.title]),
+      [['error', 'The notification could not be updated.']]
+    )
+  })
+
+  test('a failure a toast already told is not repeated by the page that mounts after it', async ({
+    assert,
+  }) => {
+    const { client } = await boot({ failPosts: true })
+    await act(async () => client.inbox.read(ID1))
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
+    const m = mount()
+    await settle()
+    assert.isNull(m.page().querySelector('[data-inbox-action-error]'))
+    // A new failure, with the page on screen, is the banner's.
+    m.itemEl(ID1).focus()
+    await key(m.itemEl(ID1), 'u')
+    await settle()
+    assert.isNotNull(m.page().querySelector('[data-inbox-action-error]'))
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
   })
 
   test('Escape does nothing special on the page', async ({ assert }) => {
@@ -945,7 +976,40 @@ test.group('NotificationList', (group) => {
       assert.isNull(m.page().querySelector('[role="status"]'))
       assert.deepEqual(gets(), [])
       const ours = warnings.filter((w) => String(w[0]).includes('inbox prop missing'))
-      assert.isAtMost(ours.length, 1)
+      assert.lengthOf(ours, 1)
+      // Once per client, however many pages lack it.
+      await act(async () => bindings.emitPage({ other: true }))
+      m.view.rerender(<NotificationList />)
+      await settle()
+      assert.lengthOf(
+        warnings.filter((w) => String(w[0]).includes('inbox prop missing')),
+        1
+      )
+    } finally {
+      console.warn = original
+    }
+  })
+
+  test('a null inbox prop (signed out) is the empty state without the wiring warning', async ({
+    assert,
+  }) => {
+    const { gets, bindings } = await boot({ hydrate: false })
+    const warnings: unknown[][] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => warnings.push(args)
+    try {
+      const m = mount()
+      // The page says it outright: nobody is signed in. Nothing is miswired.
+      await act(async () => bindings.emitPage({ inbox: null }))
+      await settle()
+      assert.isNotNull(m.page().querySelector('[data-inbox-empty]'))
+      assert.isNull(m.page().querySelector('[role="status"]'))
+      assert.deepEqual(gets(), [])
+      assert.deepEqual(
+        warnings.filter((w) => String(w[0]).includes('inbox prop')),
+        []
+      )
+      assert.isTrue(getNotificationsClient()!.inbox.store.getSnapshot().signedOut)
     } finally {
       console.warn = original
     }
@@ -963,6 +1027,7 @@ test.group('NotificationList', (group) => {
       </div>
     ))
     await settle()
+    scrollable(box, 2000, 500)
     box.getBoundingClientRect = () => ({ top: 64 }) as DOMRect
     let top = 64
     m.page().getBoundingClientRect = () => ({ top }) as DOMRect
@@ -1012,7 +1077,13 @@ test.group('NotificationList', (group) => {
     })
     let box!: HTMLDivElement
     const m = mount({ buffer: 400 }, (node) => (
-      <div ref={(el) => void (el && (box = el))} style={{ overflowY: 'scroll' }}>
+      <div
+        ref={(el) => {
+          // Before the list's effects: the box already overflows.
+          if (el) scrollable((box = el), 2000, 500)
+        }}
+        style={{ overflowY: 'scroll' }}
+      >
         {node}
       </div>
     ))
@@ -1022,6 +1093,259 @@ test.group('NotificationList', (group) => {
     assert.lengthOf(watching, 1)
     assert.strictEqual(watching[0].options.root, box)
     assert.equal(watching[0].options.rootMargin, '0px 0px 400px 0px')
+  })
+
+  test('a wrapper that only hides horizontal overflow does not scroll: the window is used, the sentinel does not storm', async ({
+    assert,
+  }) => {
+    // `overflow-x: hidden` computes `overflow-y: auto` (CSS), yet the wrapper
+    // grows with its content: nothing scrolls inside it.
+    const { gets, adapter } = await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        { items: [row(ID2)], nextCursor: 'c3' },
+      ],
+      items: { [ID0]: row(ID0, { title: 'Fresh' }) },
+    })
+    let wrapper!: HTMLDivElement
+    const m = mount({}, (node) => (
+      <div
+        ref={(el) => {
+          if (el) scrollable((wrapper = el), 3000, 3000)
+        }}
+        style={{ overflowX: 'hidden', overflowY: 'auto' }}
+      >
+        {node}
+      </div>
+    ))
+    await settle()
+    const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
+    assert.lengthOf(watching, 1)
+    // The window, not the full-height wrapper (inside which the sentinel
+    // would always intersect, loading every page).
+    assert.isUndefined(watching[0].options.root)
+    assert.deepEqual(gets(), [''])
+
+    // The hold follows the window's scroll, and "N new" scrolls the window.
+    let top = -300
+    m.page().getBoundingClientRect = () => ({ top }) as DOMRect
+    wrapper.getBoundingClientRect = () => ({ top: -280 }) as DOMRect
+    const windowScrolls: number[] = []
+    const wrapperScrolls: number[] = []
+    const original = window.scrollBy
+    window.scrollBy = ((opts: ScrollToOptions) => {
+      windowScrolls.push(opts.top!)
+      top = 0
+    }) as typeof window.scrollBy
+    restore.push(() => (window.scrollBy = original))
+    wrapper.scrollBy = ((opts: ScrollToOptions) => {
+      wrapperScrolls.push(opts.top!)
+    }) as typeof wrapper.scrollBy
+    await act(async () => fireEvent.scroll(document))
+    assert.isTrue(view().holding)
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () =>
+      fireEvent.click(m.page().querySelector<HTMLElement>('[data-inbox-show-new]')!)
+    )
+    assert.deepEqual(windowScrolls, [-300])
+    assert.deepEqual(wrapperScrolls, [])
+  })
+
+  test('the scroller is found again when the layout changes: a box that starts to overflow takes over', async ({
+    assert,
+  }) => {
+    await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        { items: [row(ID2)], nextCursor: 'c3' },
+      ],
+    })
+    let box!: HTMLDivElement
+    const m = mount({}, (node) => (
+      <div
+        ref={(el) => {
+          // One short page: the box does not overflow yet.
+          if (el && !box) scrollable((box = el), 300, 500)
+        }}
+        style={{ overflowY: 'auto' }}
+      >
+        {node}
+      </div>
+    ))
+    await settle()
+    const sentinel = () => m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const watching = () => FakeObserver.instances.filter((o) => o.observed.has(sentinel()))
+    assert.isUndefined(watching()[0].options.root)
+    // The next page makes it overflow: from then on the box is the root...
+    scrollable(box, 900, 500)
+    await act(async () => watching()[0].show(sentinel()))
+    await settle()
+    assert.lengthOf(watching(), 1)
+    assert.strictEqual(watching()[0].options.root, box)
+    // ...and its scroll (which never reaches the window) moves the hold.
+    box.getBoundingClientRect = () => ({ top: 0 }) as DOMRect
+    m.page().getBoundingClientRect = () => ({ top: -120 }) as DOMRect
+    await act(async () => fireEvent.scroll(box))
+    assert.isTrue(view().holding)
+  })
+
+  test('scrollRoot names the scroller and wins over what the list would find', async ({
+    assert,
+  }) => {
+    const { adapter } = await boot({
+      pages: [{ items: [row(ID1)], nextCursor: 'c2' }],
+      items: { [ID0]: row(ID0, { title: 'Fresh' }) },
+    })
+    let outer!: HTMLDivElement
+    let inner!: HTMLDivElement
+    const m = mount({ scrollRoot: () => outer }, (node) => (
+      <div ref={(el) => void (el && (outer = el))} id="shell">
+        <div
+          ref={(el) => {
+            if (el) scrollable((inner = el), 2000, 500)
+          }}
+          style={{ overflowY: 'auto' }}
+        >
+          {node}
+        </div>
+      </div>
+    ))
+    await settle()
+    const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
+    assert.strictEqual(watching[0].options.root, outer)
+
+    outer.getBoundingClientRect = () => ({ top: 10 }) as DOMRect
+    inner.getBoundingClientRect = () => ({ top: -500 }) as DOMRect
+    let top = -90
+    m.page().getBoundingClientRect = () => ({ top }) as DOMRect
+    const scrolls: number[] = []
+    outer.scrollBy = ((opts: ScrollToOptions) => {
+      scrolls.push(opts.top!)
+      top = 10
+    }) as typeof outer.scrollBy
+    await act(async () => fireEvent.scroll(outer))
+    assert.isTrue(view().holding)
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () =>
+      fireEvent.click(m.page().querySelector<HTMLElement>('[data-inbox-show-new]')!)
+    )
+    // Measured from the named scroller's top edge.
+    assert.deepEqual(scrolls, [-100])
+  })
+
+  test('scrollRoot returning null means the window, even inside a scrolling box', async ({
+    assert,
+  }) => {
+    await boot({ pages: [{ items: [row(ID1)], nextCursor: 'c2' }] })
+    const m = mount({ scrollRoot: () => null }, (node) => (
+      <div
+        ref={(el) => {
+          if (el) scrollable(el, 2000, 500)
+        }}
+        style={{ overflowY: 'auto' }}
+      >
+        {node}
+      </div>
+    ))
+    await settle()
+    const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
+    assert.isUndefined(watching[0].options.root)
+  })
+
+  test('a background reload while three pages are loaded keeps the rows, the cursor and the sentinel', async ({
+    assert,
+  }) => {
+    const id = (n: number) => `0192f1c0-7a3b-7c1e-9d4f-${String(n).padStart(12, '0')}`
+    const page = (from: number) => ({
+      items: [row(id(from)), row(id(from - 1)), row(id(from - 2))],
+      nextCursor: id(from - 2),
+    })
+    const { gets, adapter, posts } = await boot({
+      pages: [page(29), page(26), page(23), page(29)],
+    })
+    const m = mount()
+    await settle()
+    const sentinel = () => m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const show = async () => {
+      const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel()))
+      await act(async () => watching[0].show(sentinel()))
+      await settle()
+    }
+    await show()
+    await show()
+    assert.lengthOf(m.items(), 9)
+    const before = m.items()
+    // The reader is deep in the list.
+    m.page().getBoundingClientRect = () => ({ top: -900 }) as DOMRect
+    await act(async () => fireEvent.scroll(document))
+
+    // An own action moves the revision, a reconnect refreshes: both reload in the background.
+    await act(async () =>
+      fireEvent.click(m.itemEl(id(22)).querySelector('[data-inbox-toggle-read]')!)
+    )
+    await settle()
+    assert.lengthOf(posts(), 1)
+    await act(async () => adapter.reconnect())
+    await settle()
+    assert.deepEqual(gets().slice(0, 3), ['', `?cursor=${id(27)}`, `?cursor=${id(24)}`])
+    assert.isAbove(gets().length, 3, 'a background reload ran')
+    assert.isTrue(
+      gets()
+        .slice(3)
+        .every((url) => url === '')
+    )
+
+    assert.lengthOf(m.items(), 9)
+    assert.equal(view().nextCursor, id(21))
+    assert.isNotNull(sentinel())
+    // The rows the reader is at are the same elements: nothing remounted under them.
+    for (const index of [3, 4, 5, 6, 7, 8]) assert.strictEqual(m.items()[index], before[index])
+    assert.equal(m.itemEl(id(22)).getAttribute('data-read'), 'true')
+  })
+
+  test('infinite scroll: a next page that fails keeps every page; retry appends it', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({
+      pages: [
+        { items: [row(ID0)], nextCursor: 'c2' },
+        { items: [row(ID1)], nextCursor: 'c3' },
+        'fail',
+        { items: [row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await settle()
+    const sentinel = () => m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')
+    const show = async () => {
+      const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel()!))
+      await act(async () => watching[0].show(sentinel()!))
+      await settle()
+    }
+    await show()
+    await show()
+    assert.deepEqual(gets(), ['', '?cursor=c2', '?cursor=c3'])
+    // Both loaded pages are still listed, with the failure below them...
+    assert.lengthOf(m.items(), 2)
+    const failed = m.page().querySelector<HTMLElement>('[data-inbox-more-failed]')!
+    assert.isNotNull(failed)
+    // ...and no sentinel: the page is not asked for again until the user says so.
+    assert.isNull(sentinel())
+    assert.equal(view().nextCursor, 'c3')
+    await act(async () => fireEvent.click(failed.querySelector('[data-inbox-retry]')!))
+    await settle()
+    assert.deepEqual(gets(), ['', '?cursor=c2', '?cursor=c3', '?cursor=c3'])
+    assert.lengthOf(m.items(), 3)
+    assert.isNull(m.page().querySelector('[data-inbox-more-failed]'))
   })
 
   test('a resize that moves the list off the top holds arrivals too', async ({ assert }) => {

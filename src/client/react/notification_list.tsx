@@ -16,9 +16,10 @@ import {
 import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
+import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_toasts.js'
 import { cn } from '../ui/cn.js'
 import { listHref, listScope, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
-import { handleListKeydown, keepFocus } from '../ui/notification_center.js'
+import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
 import * as styles from './classes.js'
 import type { NotificationListClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
@@ -35,7 +36,12 @@ import {
 } from './inbox_list.js'
 import type { NotificationCenterLabels } from './notification_center.js'
 import type { NotificationItemProps } from './notification_item.js'
-import { InboxSnapshotContext, ViewInitialContext } from './notifications_provider.js'
+import {
+  InboxSnapshotContext,
+  ViewInitialContext,
+  useLabels,
+  useLocale,
+} from './notifications_provider.js'
 import type { IconValue, ReactIconResolver } from './parts.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications, useSharedState } from './use_notifications.js'
@@ -88,8 +94,18 @@ export interface NotificationListProps extends InboxListRenderProps {
   pageName?: string
   /** Load the next page when the end of the list scrolls into view (the default), or with a "Load more" button. */
   loadMore?: 'scroll' | 'button'
-  /** How far below the window, in pixels, the end of the list starts the next page. Defaults to 250. */
+  /** How far below the window (or the scroller), in pixels, the end of the list starts the next page. Defaults to 250. */
   buffer?: number
+  /**
+   * What scrolls the list, when the list should not find it by itself:
+   * a function that returns the element (`() => ref.current`,
+   * `() => document.querySelector('#content')`), or `null` for the window.
+   * Asked each time it matters, so it may answer `null` until the element
+   * exists. Without it the list uses its nearest ancestor that really
+   * scrolls (it clips and its content overflows it), else the window. Keep
+   * it stable (a module function or `useCallback`).
+   */
+  scrollRoot?: () => HTMLElement | null
   /** Headings by day: Today, Yesterday, then the date. Defaults to true. */
   groupByDay?: boolean
   /**
@@ -141,8 +157,8 @@ const NOT_READY = { ready: false, tabs: [], allowedActions: [], categories: [] }
 const hasCursor = (url: string, pageName: string) =>
   new URL(url, 'http://localhost').searchParams.has(pageName)
 
-/** The missing inbox prop is reported once per page load. */
-let warnedAbsent = false
+/** The clients whose missing inbox prop was reported: once per client (a page load). */
+const warnedAbsent = new WeakSet<object>()
 
 const sameScope = (
   a: { filter: InboxFilter; tab: string | null; category: string | null },
@@ -152,35 +168,49 @@ const sameScope = (
 const locationUrl = () => `${window.location.pathname}${window.location.search}`
 const pathOf = (url: string) => new URL(url, 'http://localhost').pathname
 
-/** The browser's time zone, read after hydration. */
+type ScrollRoot = (() => HTMLElement | null) | undefined
+
 /**
- * What scrolls the list: the nearest ancestor that scrolls on its own
- * (`overflow-y: auto | scroll`), as in an app shell with a fixed header and
- * its content in a box, or else the window.
+ * What scrolls the list right now: the element `scrollRoot` names (`null`
+ * from it is the window), or the nearest ancestor that is a real scroll
+ * box, or `null` for the window.
+ *
+ * A real scroll box clips its content (`overflow-y: auto | scroll`) and has
+ * more content than height. The second half matters: `overflow-x: hidden`
+ * alone makes the computed `overflow-y` `auto` (CSS), so a wrapper that
+ * only hides horizontal overflow would pass for a scroller while it grows
+ * with its content and never scrolls. Taken for one, the end of the list
+ * would always be "in view" inside it (every page loads at once), its
+ * scroll events would never come, and scrolling it back would do nothing.
+ * Asked each time (never cached): a box starts to scroll when the list
+ * outgrows it, and a layout may change.
  */
-function scrollerOf(element: HTMLElement): HTMLElement | null {
+function scrollerOf(element: HTMLElement, scrollRoot: ScrollRoot): HTMLElement | null {
+  if (scrollRoot) return scrollRoot()
   for (let el = element.parentElement; el; el = el.parentElement) {
     if (el === document.body || el === document.documentElement) break
+    if (el.scrollHeight <= el.clientHeight) continue
     if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) return el
   }
   return null
 }
 
 /** How far the list's top is below the top of what scrolls it (negative once scrolled past). */
-function offsetInScroller(element: HTMLElement): number {
-  const scroller = scrollerOf(element)
+function offsetInScroller(element: HTMLElement, scrollRoot: ScrollRoot): number {
+  const scroller = scrollerOf(element, scrollRoot)
   const top = scroller ? scroller.getBoundingClientRect().top : 0
   return element.getBoundingClientRect().top - top
 }
 
 /** Scrolls what scrolls the list so its top is at the top again. */
-function scrollToList(element: HTMLElement) {
-  const by = { top: offsetInScroller(element) }
-  const scroller = scrollerOf(element)
+function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot) {
+  const by = { top: offsetInScroller(element, scrollRoot) }
+  const scroller = scrollerOf(element, scrollRoot)
   if (scroller) scroller.scrollBy(by)
   else window.scrollBy(by)
 }
 
+/** The browser's time zone, read after hydration. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
 /**
@@ -202,11 +232,12 @@ export function NotificationList({
   pageName = 'cursor',
   loadMore = 'scroll',
   buffer = 250,
+  scrollRoot,
   groupByDay = true,
   timeZone,
   group = true,
   maxCount = 99,
-  locale,
+  locale: localeProp,
   initial: initialProp,
   labels: labelsProp,
   classes: classesProp,
@@ -300,7 +331,9 @@ export function NotificationList({
   const view = inbox.view(viewName)
 
   // Items are memoized: inline objects and handlers keep their identity.
-  const labels = useShallowStable(labelsProp)
+  // The texts: this list's own, then the provider's, then the global ones.
+  const labels = useLabels(useShallowStable(labelsProp), CENTER_LABEL_KEYS)
+  const locale = useLocale(localeProp)
   const classes = useShallowStable(classesProp) ?? NO_CLASSES
   const icons = useShallowStable(iconsProp)
   const itemClick = useEventHandler(onItemClick)
@@ -321,13 +354,17 @@ export function NotificationList({
   // The page has no inbox (its prop is missing, or the user logged out):
   // nothing will load, so the list is empty rather than loading forever.
   const absent = state.inboxAbsent && !state.ready
+  // Worth a warning only when the page says nothing at all (the prop is
+  // missing: `shareInbox` not wired, a page outside the middleware). A
+  // `null` prop is the server saying nobody is signed in: nothing to fix.
+  const missing = absent && !state.signedOut
   useEffect(() => {
-    if (!absent || warnedAbsent) return
-    warnedAbsent = true
+    if (!missing || warnedAbsent.has(inbox)) return
+    warnedAbsent.add(inbox)
     console.warn(
       '[adonis-inertia-notifications] inbox prop missing: wire shareInbox(ctx) or check auth'
     )
-  }, [absent])
+  }, [missing, inbox])
   const shown = useMemo(
     () => (absent ? { ...state, loaded: true, loading: false, error: null } : state),
     [absent, state]
@@ -336,9 +373,9 @@ export function NotificationList({
   const root = useRef<HTMLDivElement | null>(null)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
-  const latest = useRef({ state, selection, syncUrl, pageName })
+  const latest = useRef({ state, selection, syncUrl, pageName, scrollRoot })
   useLayoutEffect(() => {
-    latest.current = { state, selection, syncUrl, pageName }
+    latest.current = { state, selection, syncUrl, pageName, scrollRoot }
   })
 
   // ---- loading --------------------------------------------------------------
@@ -410,29 +447,33 @@ export function NotificationList({
     pushNext.current = true
     // Another tab starts at its top, as a visit to its link would.
     const element = root.current
-    if (element && offsetInScroller(element) < 0) scrollToList(element)
+    const { scrollRoot: named } = latest.current
+    if (element && offsetInScroller(element, named) < 0) scrollToList(element, named)
   }, [])
 
   // ---- the window (or the app's scrolling box): arrivals, infinite scroll, seen
 
   // Arrivals wait behind the "N new" button while the top of the list is
-  // scrolled out of view, so rows do not move under the reader.
+  // scrolled out of view, so rows do not move under the reader. Which
+  // element scrolls is asked at each check, and the scroll is heard in the
+  // capture phase at the window: it sees the window's own scroll and the
+  // scroll of any element (which does not bubble), whichever ancestor turns
+  // out to scroll the list, now or after the layout changed.
   useEffect(() => {
     let holding = false
     const check = () => {
       const element = root.current
-      const scrolled = element !== null && offsetInScroller(element) < 0
+      const scrolled = element !== null && offsetInScroller(element, latest.current.scrollRoot) < 0
       if (scrolled === holding) return
       holding = scrolled
       view.holdArrivals(scrolled)
     }
     check()
-    const scroller = root.current ? scrollerOf(root.current) : null
-    const scrolling: HTMLElement | Window = scroller ?? window
-    scrolling.addEventListener('scroll', check, { passive: true })
+    const options = { capture: true, passive: true }
+    window.addEventListener('scroll', check, options)
     window.addEventListener('resize', check, { passive: true })
     return () => {
-      scrolling.removeEventListener('scroll', check)
+      window.removeEventListener('scroll', check, options)
       window.removeEventListener('resize', check)
       if (holding) view.holdArrivals(false)
     }
@@ -440,19 +481,23 @@ export function NotificationList({
 
   // The end of the list in view (or `buffer` pixels below it) loads the
   // next page. Watched again after each change, so a page that does not
-  // fill the window loads the next one too; `loadMore` ignores a call while
-  // a page loads.
+  // fill the window loads the next one too, and so the root follows the
+  // scroller (a box starts to scroll once the rows outgrow it); `loadMore`
+  // ignores a call while a page loads.
   useLayoutEffect(() => {
     if (loadMore !== 'scroll' || !sentinel || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void view.loadMore()
       },
-      { root: scrollerOf(sentinel) ?? undefined, rootMargin: `0px 0px ${buffer}px 0px` }
+      {
+        root: scrollerOf(sentinel, scrollRoot) ?? undefined,
+        rootMargin: `0px 0px ${buffer}px 0px`,
+      }
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [sentinel, loadMore, buffer, view, state.items, state.nextCursor, state.loading])
+  }, [sentinel, loadMore, buffer, scrollRoot, view, state.items, state.nextCursor, state.loading])
 
   // A notification counts as seen once it was in the window for a second.
   const itemRef = useSeenTracking(inbox, () => null, hydrated)
@@ -477,18 +522,20 @@ export function NotificationList({
   const showPending = useCallback(() => {
     view.showPending()
     const element = root.current
-    if (element) scrollToList(element)
+    if (element) scrollToList(element, latest.current.scrollRoot)
     requestAnimationFrame(focusFirst)
   }, [view, focusFirst])
 
   // A failed action's message is the store's (every list shows it): dealt
-  // with once the page that showed it leaves.
-  useEffect(
-    () => () => {
+  // with once the page that showed it leaves. While the page is on screen
+  // its banner tells a failure, so the failed action's toast stays away.
+  useEffect(() => {
+    const release = claimActionErrors(inbox)
+    return () => {
+      release()
       if (inbox.store.getSnapshot().actionError !== null) inbox.clearError()
-    },
-    [inbox]
-  )
+    }
+  }, [inbox])
 
   return (
     <ViewInitialContext.Provider value={scoped}>
@@ -517,7 +564,8 @@ export function NotificationList({
           renderHeader={renderHeader}
         />
         <ActionErrorBanner
-          error={state.actionError}
+          // A failure a toast already told (before the page mounted) is not told again.
+          error={actionErrorAnnounced(state.actionError) ? null : state.actionError}
           onDismiss={state.clearActionError}
           labels={labels}
         />

@@ -121,6 +121,13 @@ export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS
  */
 export type TranslationOverrideKey = TranslationKey | `toast_type_${string}`
 
+/**
+ * Texts by translation key: what `setTranslations` takes for the whole app,
+ * and what `NotificationsProvider`'s `labels` takes for one render (one
+ * request, on a server).
+ */
+export type TranslationOverrides = Partial<Record<TranslationOverrideKey, TranslationValue>>
+
 // Without a prototype, so a key such as __proto__ from a JSON file is stored like any other key.
 const translations: Record<string, TranslationValue> = Object.assign(
   Object.create(null),
@@ -128,9 +135,7 @@ const translations: Record<string, TranslationValue> = Object.assign(
 )
 
 /** Changes built-in strings for the whole app. Keys left out keep their current text. */
-export function setTranslations(
-  overrides: Partial<Record<TranslationOverrideKey, TranslationValue>>
-): void {
+export function setTranslations(overrides: TranslationOverrides): void {
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) translations[key] = value
   }
@@ -158,4 +163,55 @@ export function trans(key: TranslationOverrideKey, values: TranslationParams = {
   const value = Object.hasOwn(translations, key) ? translations[key] : undefined
   if (value === undefined) return key
   return formatTranslation(value, values)
+}
+
+/** A table's own entry for a key: never something inherited (`constructor`, `__proto__`). */
+function ownEntry(
+  table: TranslationOverrides | undefined,
+  key: string
+): TranslationValue | undefined {
+  if (table === undefined || !Object.hasOwn(table, key)) return undefined
+  return (table as Record<string, TranslationValue | undefined>)[key]
+}
+
+/** Resolves a key to its text, like `trans`. */
+export type Translate = (key: TranslationOverrideKey, values?: TranslationParams) => string
+
+/**
+ * `trans` with a table in front of the global one: a key the table has is
+ * formatted from it, any other falls through to `setTranslations` and the
+ * defaults. For the texts that have no label prop of their own (the
+ * Toaster's shortcut words).
+ */
+export function translatorFor(table: TranslationOverrides | undefined): Translate {
+  if (table === undefined) return trans
+  return (key, values = {}) => {
+    const value = ownEntry(table, key)
+    return value === undefined ? trans(key, values) : formatTranslation(value, values)
+  }
+}
+
+/**
+ * A component's `labels` with the gaps filled from a table of translations
+ * (`keys` maps each label name to its translation key): the label given
+ * wins, then the table's text; what neither has is left out, for the
+ * global translations to answer. Returns `labels` itself when the table
+ * adds nothing, so a memoized child sees no new object.
+ */
+export function labelsFrom<Labels extends object>(
+  labels: Labels | undefined,
+  table: TranslationOverrides | undefined,
+  keys: Readonly<Record<string, TranslationOverrideKey>>
+): Labels | undefined {
+  if (table === undefined) return labels
+  let filled: Record<string, unknown> | undefined
+  const given = labels as Record<string, unknown> | undefined
+  for (const name of Object.keys(keys)) {
+    if (given?.[name] !== undefined) continue
+    const value = ownEntry(table, keys[name])
+    if (value === undefined) continue
+    filled ??= { ...given }
+    filled[name] = value
+  }
+  return filled === undefined ? labels : (filled as Labels)
 }

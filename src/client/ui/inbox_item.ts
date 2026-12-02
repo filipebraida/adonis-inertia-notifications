@@ -209,7 +209,8 @@ export interface InboxItemLabels {
   showLess?: TranslationValue
 }
 
-const ITEM_LABEL_KEYS = {
+/** The translation key of each item label. */
+export const ITEM_LABEL_KEYS = {
   itemControl: 'inbox_item_control',
   markAsRead: 'inbox_mark_as_read',
   markAsUnread: 'inbox_mark_as_unread',

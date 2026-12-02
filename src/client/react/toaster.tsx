@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/Toaster.tsx), MIT, © Protone Media B.V.
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -27,10 +28,16 @@ import {
   typeLabel,
   type ToasterSettings,
 } from '../ui/toaster.js'
-import { formatTranslation, trans, type TranslationValue } from '../ui/translations.js'
+import {
+  formatTranslation,
+  labelsFrom,
+  type TranslationOverrides,
+  type TranslationValue,
+} from '../ui/translations.js'
 import * as styles from './classes.js'
 import type { ToastClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
+import { useNotificationLabels, useTranslate } from './notifications_provider.js'
 import {
   ActionControl,
   Icon,
@@ -69,6 +76,33 @@ export interface ToasterLabels {
   count?: TranslationValue
   /** The words announced before a toast's title, by type, in place of the `toast_type_` translations. */
   types?: Readonly<Partial<Record<string, string>>>
+}
+
+const NO_LABELS: ToasterLabels = {}
+
+/** The translation key of each label a Toaster takes (its type words aside). */
+const TOASTER_LABEL_KEYS = {
+  region: 'toaster_label',
+  dismiss: 'toast_dismiss',
+  count: 'toast_count',
+} as const
+
+const TYPE_PREFIX = 'toast_type_'
+
+/** The type words of a table of translations (`toast_type_<type>`), by type. */
+function providedTypes(
+  table: TranslationOverrides | undefined
+): Record<string, string> | undefined {
+  if (table === undefined) return undefined
+  let types: Record<string, string> | undefined
+  for (const key of Object.keys(table)) {
+    if (!key.startsWith(TYPE_PREFIX)) continue
+    const value = (table as Record<string, TranslationValue | undefined>)[key]
+    if (value === undefined) continue
+    types ??= {}
+    types[key.slice(TYPE_PREFIX.length)] = formatTranslation(value)
+  }
+  return types
 }
 
 export interface ToasterProps {
@@ -189,7 +223,7 @@ export function Toaster({
   progress = false,
   offset,
   gap,
-  labels = {},
+  labels: labelsProp = NO_LABELS,
   icons = {},
   iconResolver,
   classes = {},
@@ -200,6 +234,23 @@ export function Toaster({
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
   const api = stores.toast
+  // This Toaster's own texts, then the provider's (`NotificationsProvider`
+  // `labels`), then the global translations.
+  const provided = useNotificationLabels().labels
+  const translate = useTranslate()
+  const labels = useMemo<ToasterLabels>(() => {
+    const filled = labelsFrom(labelsProp, provided, TOASTER_LABEL_KEYS) ?? labelsProp
+    const types = providedTypes(provided)
+    return {
+      ...filled,
+      // The region's name is plain text: a translation value is resolved here.
+      region:
+        typeof filled.region === 'string' || filled.region === undefined
+          ? filled.region
+          : formatTranslation(filled.region),
+      types: types === undefined ? filled.types : { ...types, ...filled.types },
+    }
+  }, [labelsProp, provided])
   const { toasts } = useSyncExternalStore(
     api.store.subscribe,
     api.store.getSnapshot,
@@ -306,7 +357,7 @@ export function Toaster({
     const typeName = typeLabel(toast.type, labels.types)
     const count =
       labels.count === undefined
-        ? trans('toast_count', { count: toast.count })
+        ? translate('toast_count', { count: toast.count })
         : formatTranslation(labels.count, { count: toast.count })
 
     return (
@@ -401,7 +452,7 @@ export function Toaster({
 
   return createPortal(
     <section
-      aria-label={regionLabel(labels.region, hotkey)}
+      aria-label={regionLabel(labels.region, hotkey, translate)}
       tabIndex={-1}
       className={styles.toasterClass}
       data-toaster={name || ''}

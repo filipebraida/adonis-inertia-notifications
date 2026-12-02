@@ -136,7 +136,7 @@ test.group('React hooks', (group) => {
     assert.isAtLeast(seen.length, 2)
     const [first, last] = [seen[0], seen[seen.length - 1]]
     assert.notStrictEqual(first.counts, last.counts)
-    for (const name of ['read', 'load', 'loadMore', 'markAllRead', 'refresh'] as const) {
+    for (const name of ['read', 'load', 'loadMore', 'reload', 'markAllRead', 'refresh'] as const) {
       assert.strictEqual(first[name], last[name])
     }
     assert.notProperty(last, 'hydrate')
@@ -181,11 +181,14 @@ test.group('React hooks', (group) => {
       'open',
       'holdArrivals',
       'showPending',
+      'reload',
       'clearError',
       'clearActionError',
     ] as const) {
       assert.isFunction(seen.panel[name])
     }
+    // `reload` is the view's background reload, bound to that view.
+    assert.notStrictEqual(seen.panel.reload, seen.main.reload)
     // Shared actions are the same functions in every view; view ones are not.
     assert.strictEqual(seen.panel.read, seen.main.read)
     assert.notStrictEqual(seen.panel.load, seen.main.load)

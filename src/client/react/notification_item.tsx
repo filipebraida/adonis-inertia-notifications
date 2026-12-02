@@ -16,6 +16,7 @@ import {
   absoluteTime,
   controlLabel,
   initials,
+  ITEM_LABEL_KEYS,
   itemControls,
   itemLabel,
   relativeTime,
@@ -26,6 +27,7 @@ import {
 import * as styles from './classes.js'
 import type { InboxClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
+import { useLabels, useLocale } from './notifications_provider.js'
 import {
   ActionControl,
   Icon,
@@ -112,19 +114,22 @@ const NO_CLASSES: InboxClasses = {}
 export const NotificationItem = memo(function NotificationItemComponent({
   item,
   now,
-  locale,
+  locale: localeProp,
   allowedActions,
   selectable = false,
   selected = false,
   onSelect,
   onItemClick,
   onAction,
-  labels,
+  labels: labelsProp,
   classes = NO_CLASSES,
   icons,
   iconResolver,
 }: NotificationItemProps) {
   const stores = useStores()
+  // Its own texts, then the provider's, then the global translations.
+  const labels = useLabels(labelsProp, ITEM_LABEL_KEYS)
+  const locale = useLocale(localeProp)
   const { inbox } = stores
   const actions = sharedActionsOf(stores)
   const id = item.id
@@ -218,6 +223,9 @@ export const NotificationItem = memo(function NotificationItemComponent({
     // The click handler is a convenience for pointer users: keyboard users
     // reach the title link, or the list's Enter shortcut.
     <div
+      // Marks the built-in item, which handles its own clicks: the list's
+      // handling of custom items (`ItemGroup`) leaves it alone.
+      data-inbox-builtin=""
       data-read={String(!unread)}
       data-archived={String(item.archivedAt !== null)}
       data-selected={selectable ? String(selected) : undefined}

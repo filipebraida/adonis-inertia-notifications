@@ -162,9 +162,17 @@ export type {
   NotificationListProps,
 } from './notification_list.js'
 export type { NotificationListClasses } from './classes.js'
-export { NotificationsProvider } from './notifications_provider.js'
-export type { NotificationsPage, NotificationsProviderProps } from './notifications_provider.js'
+export { NotificationsProvider, useNotificationLabels } from './notifications_provider.js'
+export type {
+  NotificationLabels,
+  NotificationsPage,
+  NotificationsProviderProps,
+  ProvidedLabels,
+} from './notifications_provider.js'
 export type { InboxViewInitial } from '../core/inbox_store.js'
+export type { NotificationListPageProps } from '../../wire.js'
+export { InboxHttpError, claimActionErrors } from '../core/index.js'
+export type { TranslationOverrides } from '../core/index.js'
 export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'
 

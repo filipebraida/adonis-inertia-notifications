@@ -77,7 +77,15 @@ import type {
   NotificationsProviderProps,
   NotificationsPage,
   InboxViewInitial,
+  NotificationLabels,
+  NotificationListPageProps,
+  ProvidedLabels,
+  TranslationOverrides,
 } from '../../src/client/react/index.ts'
+import type {
+  InboxViewInitial as ClientInboxViewInitial,
+  TranslationOverrides as ClientTranslationOverrides,
+} from '../../src/client/core/index.ts'
 
 // Compile-time only: the public types must stay importable.
 export type PublicTypes = [
@@ -153,6 +161,12 @@ export type PublicTypes = [
   NotificationsProviderProps,
   NotificationsPage,
   InboxViewInitial,
+  NotificationLabels,
+  NotificationListPageProps,
+  ProvidedLabels,
+  TranslationOverrides,
+  ClientInboxViewInitial,
+  ClientTranslationOverrides,
 ]
 
 /** Compile-time: the store's internal hooks are not part of the public `ToastApi`. */
@@ -171,6 +185,7 @@ test.group('public exports', () => {
       'DEFAULT_TRANSLATIONS',
       'InboxHttpError',
       'batchControls',
+      'claimActionErrors',
       'createInertiaBindings',
       'createSeenTracker',
       'getNotificationsClient',
@@ -200,6 +215,7 @@ test.group('public exports', () => {
     assert.deepEqual(Object.keys(react).sort(), [
       'DEFAULT_TRANSLATIONS',
       'InboxHeader',
+      'InboxHttpError',
       'ItemGroup',
       'NotificationCenter',
       'NotificationItem',
@@ -209,6 +225,7 @@ test.group('public exports', () => {
       'Toaster',
       'Tooltip',
       'batchControls',
+      'claimActionErrors',
       'createSeenTracker',
       'getNotificationsClient',
       'groupItems',
@@ -231,6 +248,7 @@ test.group('public exports', () => {
       'trans',
       'transmitAdapter',
       'unreadCount',
+      'useNotificationLabels',
       'useNotifications',
       'useSelection',
       'useToasts',
@@ -245,5 +263,13 @@ test.group('public exports', () => {
     assert.strictEqual(react.setIconResolver, client.setIconResolver)
     assert.strictEqual(react.resolveIcon, client.resolveIcon)
     assert.strictEqual(react.DEFAULT_TRANSLATIONS, client.DEFAULT_TRANSLATIONS)
+  })
+
+  test('./react hands out the error class and the claim of the same client module', ({
+    assert,
+  }) => {
+    // `error instanceof InboxHttpError` must hold whichever entry the app imports from.
+    assert.strictEqual(react.InboxHttpError, client.InboxHttpError)
+    assert.strictEqual(react.claimActionErrors, client.claimActionErrors)
   })
 })

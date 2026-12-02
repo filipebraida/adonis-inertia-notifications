@@ -2,10 +2,11 @@
 import type { ReactNode } from 'react'
 
 import { cn } from '../ui/cn.js'
-import { headerLabel, type SelectionBarLabels } from '../ui/inbox_header.js'
+import { HEADER_LABEL_KEYS, headerLabel, type SelectionBarLabels } from '../ui/inbox_header.js'
 import { batchControls, type ItemControl } from '../ui/inbox_item.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
+import { useLabels } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { useNotifications } from './use_notifications.js'
 
@@ -52,12 +53,14 @@ export function SelectionBar({
   selected,
   onChange,
   onDone,
-  labels,
+  labels: labelsProp,
   classes = {},
   icons,
   iconResolver,
 }: SelectionBarProps): ReactNode {
   const state = useNotifications({ view })
+  // Its own texts, then the provider's, then the global translations.
+  const labels = useLabels(labelsProp, HEADER_LABEL_KEYS)
   const t = (name: keyof SelectionBarLabels, params?: Record<string, unknown>): string =>
     headerLabel(labels, name, params)
   const listed = new Set(state.items.map((item) => item.id))

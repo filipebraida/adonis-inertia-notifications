@@ -1,10 +1,25 @@
-// Adapted from inertiaui/notifications (react/src/ItemGroup.tsx), MIT, © Protone Media B.V.
-import { memo, useCallback, useId, useState, type ReactNode, type Ref } from 'react'
+// Adapted from inertiaui/notifications (react/src/ItemGroup.tsx, js/notificationCenter.ts clickTarget), MIT, © Protone Media B.V.
+import {
+  memo,
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
 
 import type { InboxItem } from '../../wire.js'
-import { itemLabel, type InboxGroup } from '../ui/inbox_item.js'
+import { ITEM_LABEL_KEYS, itemLabel, type InboxGroup } from '../ui/inbox_item.js'
 import * as styles from './classes.js'
+import { resolveClientStores, type ClientStores } from './client.js'
 import { NotificationItem, type NotificationItemProps } from './notification_item.js'
+import { useLabels, useLocale } from './notifications_provider.js'
+import { sharedActionsOf } from './use_notifications.js'
+
+/** A link or an action of a custom item (`renderItem`), which the list handles. */
+const CUSTOM_CONTROL = '[data-inbox-link], [data-inbox-action]'
 
 export interface ItemGroupProps extends Omit<
   NotificationItemProps,
@@ -31,6 +46,15 @@ export interface ItemGroupProps extends Omit<
    * Receives the item, the current time and
    * the props of the built-in item, so it may fall back to
    * `<NotificationItem {...props} />`.
+   *
+   * Custom markup needs no click handlers of its own for the two things an
+   * item does: mark its link `data-inbox-link` (an `<a href>`; a click opens
+   * the item: marks it read and visits its url through Inertia, modified
+   * clicks left to the browser) and each action `data-inbox-action="<index>"`
+   * (a click runs that action of `item.actions`, with its lock and its
+   * result). `onItemClick` and `onAction` hear those clicks first and may
+   * `preventDefault()` them. A handler of yours that already handled the
+   * click (`open(item, event)` prevents the default) is not doubled.
    */
   renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
   /**
@@ -56,10 +80,64 @@ export const ItemGroup = memo(function ItemGroupComponent({
   onSelect,
   renderItem,
   itemRef,
-  ...shared
+  ...given
 }: ItemGroupProps) {
   const [expanded, setExpanded] = useState(false)
   const id = useId()
+  // The group's own texts, then the provider's, then the global translations.
+  const labels = useLabels(given.labels, ITEM_LABEL_KEYS)
+  const locale = useLocale(given.locale)
+  const shared =
+    labels === given.labels && locale === given.locale ? given : { ...given, labels, locale }
+  const held = useRef<ClientStores | null>(null)
+  const stores = (held.current = resolveClientStores(held.current))
+
+  // The reference handles the clicks of custom items in one place, by
+  // attribute (js/notificationCenter.ts `clickTarget`): here, on the row,
+  // for the panel and the list page alike. The app's listeners hear the
+  // click on its way down (capture), before the item's own handlers...
+  const { onItemClick, onAction } = given
+  const customControl = (event: MouseEvent<HTMLLIElement>) => {
+    const target = event.target instanceof Element ? event.target : null
+    const control = target?.closest(CUSTOM_CONTROL) ?? null
+    // Not a control, one of another row (a group's inner rows are rows
+    // too), or the built-in item's, which handles its own clicks.
+    if (!control || control.closest('[data-inbox-item]') !== event.currentTarget) return null
+    if (control.closest('[data-inbox-builtin]')) return null
+    return control
+  }
+  const actionIndex = (control: Element, item: InboxItem): number | null => {
+    const value = control.getAttribute('data-inbox-action')
+    if (value === null || value === '') return null
+    const index = Number(value)
+    return Number.isInteger(index) && item.actions[index] !== undefined ? index : null
+  }
+  const onCustomClickCapture = (item: InboxItem) => (event: MouseEvent<HTMLLIElement>) => {
+    const control = customControl(event)
+    if (!control) return
+    if (!control.hasAttribute('data-inbox-action')) return onItemClick?.(item, event)
+    const index = actionIndex(control, item)
+    if (index === null) return
+    // While an action of the item runs, the click is swallowed before the
+    // app's handler hears of it, as on the built-in item.
+    if (item.id in stores.inbox.store.getSnapshot().pendingActions) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    onAction?.(item, index, event)
+  }
+  // ...and what is left unprevented on its way back up is opened or run.
+  const onCustomClick = (item: InboxItem) => (event: MouseEvent<HTMLLIElement>) => {
+    const control = customControl(event)
+    if (!control || event.defaultPrevented) return
+    const actions = sharedActionsOf(stores)
+    if (!control.hasAttribute('data-inbox-action')) return actions.open(item, event.nativeEvent)
+    const index = actionIndex(control, item)
+    // Synchronously, within the click: a new tab opened later would be blocked.
+    if (index !== null) void actions.runItemAction(item, index, event)
+  }
+
   // One callback for every item (the item says which one), so the memoized
   // items keep their props while the selection changes elsewhere.
   const select = useCallback(
@@ -89,6 +167,8 @@ export const ItemGroup = memo(function ItemGroupComponent({
         data-seen={String(item.seenAt !== null)}
         data-archived={String(item.archivedAt !== null)}
         className={styles.listItemClass}
+        onClickCapture={renderItem ? onCustomClickCapture(item) : undefined}
+        onClick={renderItem ? onCustomClick(item) : undefined}
       >
         {renderItem ? renderItem(item, shared.now, props) : <NotificationItem {...props} />}
         {children}

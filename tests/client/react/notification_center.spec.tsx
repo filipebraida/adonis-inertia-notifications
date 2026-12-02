@@ -12,6 +12,7 @@ import {
 } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
+  NotificationItem,
   NotificationsProvider,
   inboxTabId,
   type NotificationCenterProps,
@@ -1088,6 +1089,246 @@ test.group('NotificationCenter', (group) => {
     m.view.rerender(<NotificationCenter {...bare()} />)
     await settle()
     assert.equal(renders, after)
+  })
+})
+
+test.group('NotificationCenter | views, failures with the panel closed, custom items', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [emulatePopover(), stubObserver()]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.reverse().forEach((fn) => fn())
+  })
+
+  const store = (name: string) => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+  const panels = () => [...document.querySelectorAll<HTMLElement>('[data-inbox-panel]')]
+
+  test('two bells with a view each keep their own tab, list and held arrivals', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    render(
+      <>
+        <NotificationCenter view="mobile" />
+        <NotificationCenter />
+      </>
+    )
+    const [mobile, desktop] = panels()
+    await act(async () => mobile.showPopover())
+    await settle()
+    assert.isTrue(store('mobile').loaded)
+    // The other bell did not load, and does not follow the first one's tab.
+    assert.isFalse(store('center').loaded)
+    await act(async () => fireEvent.click(mobile.querySelector('[data-inbox-tab="unread"]')!))
+    await settle()
+    assert.equal(store('mobile').filter, 'unread')
+    assert.equal(store('center').filter, 'all')
+    assert.equal(
+      desktop.querySelector('[aria-selected="true"]')!.getAttribute('data-inbox-tab'),
+      'all'
+    )
+    assert.deepEqual(
+      gets().map((r) => r.url),
+      [BASE, `${BASE}?filter=unread`]
+    )
+    getNotificationsClient()!.inbox.view('mobile').holdArrivals(true)
+    assert.isFalse(store('center').holding)
+  })
+
+  test('two bells on the same view share the list on purpose: one load, one tab', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    render(
+      <>
+        <NotificationCenter />
+        <NotificationCenter />
+      </>
+    )
+    const [first, second] = panels()
+    await act(async () => first.showPopover())
+    await settle()
+    await act(async () => fireEvent.click(first.querySelector('[data-inbox-tab="unread"]')!))
+    await settle()
+    assert.equal(
+      second.querySelector('[aria-selected="true"]')!.getAttribute('data-inbox-tab'),
+      'unread'
+    )
+    await act(async () => second.showPopover())
+    await settle()
+    assert.lengthOf(gets(), 2)
+  })
+
+  test('an action that fails with the panel closed raises a toast; the banner does not repeat it later', async ({
+    assert,
+  }) => {
+    const { client, bindings } = await boot()
+    const m = mount()
+    const toasts = () =>
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing')
+        .map((t) => [t.type, t.title])
+    bindings.respond(() => ({ status: 500, headers: {}, data: {} }))
+    // As an arrival toast's action does: no list on screen.
+    await act(async () => client.inbox.read(ID1))
+    assert.deepEqual(toasts(), [['error', 'The notification could not be updated.']])
+    await openPanel(m)
+    assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
+  })
+
+  test('an action that fails while the panel is open shows the banner and no toast', async ({
+    assert,
+  }) => {
+    const { client, bindings } = await boot()
+    const m = mount()
+    await openPanel(m)
+    bindings.respond(() => ({ status: 500, headers: {}, data: {} }))
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-delete]')!))
+    await settle()
+    assert.isNotNull(m.panel().querySelector('[data-inbox-action-error]'))
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+    // Closed again, the next failure is a toast's to tell.
+    await act(async () => m.panel().hidePopover())
+    await act(async () => client.inbox.read(ID1))
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
+  })
+
+  const customItem = (it: InboxItem) => (
+    <div data-custom-item="">
+      <a data-inbox-link="" href={it.url ?? undefined}>
+        {it.title}
+      </a>
+      <p data-plain="">{it.body}</p>
+      {it.actions.map((action, index) => (
+        <button key={index} type="button" data-inbox-action={index}>
+          {action.label}
+        </button>
+      ))}
+    </div>
+  )
+
+  test('custom items: a click on data-inbox-link opens the item, one on data-inbox-action runs it', async ({
+    assert,
+  }) => {
+    const approve = {
+      ...item(ID1).actions[0],
+      label: 'Approve',
+      url: '/approve',
+      method: 'post' as const,
+      result: 'Approved',
+    }
+    const { bindings, posts } = await boot({
+      pages: [{ items: [row(ID1, { url: '/invoices/1', actions: [approve] })], nextCursor: null }],
+    })
+    const m = mount({ renderItem: customItem })
+    await openPanel(m)
+    const li = m.itemEl(ID1)
+
+    // Text that is neither: nothing happens.
+    await act(async () => fireEvent.click(li.querySelector('[data-plain]')!))
+    assert.deepEqual(posts(), [])
+    assert.lengthOf(bindings.visits, 0)
+
+    // The action: its Inertia visit, by the item's own rules (lock, result).
+    await act(async () => fireEvent.click(li.querySelector('[data-inbox-action="0"]')!))
+    assert.equal(bindings.visits.at(-1)!.url, '/approve')
+    assert.equal(bindings.visits.at(-1)!.method, 'post')
+    // A second click while it runs is swallowed.
+    await act(async () => fireEvent.click(li.querySelector('[data-inbox-action="0"]')!))
+    assert.lengthOf(bindings.visits, 1)
+    await act(async () => {
+      bindings.visits[0].onSuccess?.({ url: '/approve' } as never)
+      bindings.visits[0].onFinish?.()
+    })
+    await settle()
+    assert.include(posts(), `${BASE}/${ID1}/complete`)
+
+    // The link: read, then an Inertia visit to its url (the default is prevented).
+    const link = li.querySelector<HTMLElement>('[data-inbox-link]')!
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    await act(async () => void link.dispatchEvent(click))
+    assert.isTrue(click.defaultPrevented)
+    assert.equal(bindings.visits.at(-1)!.url, '/invoices/1')
+
+    // A modified click is the browser's.
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+    await act(async () => void link.dispatchEvent(modified))
+    assert.isFalse(modified.defaultPrevented)
+    assert.lengthOf(bindings.visits, 2)
+  })
+
+  test('custom items: onItemClick and onAction hear the click first and may prevent it', async ({
+    assert,
+  }) => {
+    const { bindings, posts } = await boot()
+    const heard: string[] = []
+    const m = mount({
+      renderItem: customItem,
+      onItemClick: (it, event) => {
+        heard.push(`item ${it.id}`)
+        event.preventDefault()
+      },
+      onAction: (it, index, event) => {
+        heard.push(`action ${it.id} ${index}`)
+        event.preventDefault()
+      },
+    })
+    await openPanel(m)
+    const li = m.itemEl(ID1)
+    await act(async () => fireEvent.click(li.querySelector('[data-inbox-link]')!))
+    await act(async () => fireEvent.click(li.querySelector('[data-inbox-action="1"]')!))
+    assert.deepEqual(heard, [`item ${ID1}`, `action ${ID1} 1`])
+    assert.lengthOf(bindings.visits, 0)
+    assert.deepEqual(posts(), [])
+  })
+
+  test('custom items: a handler of the markup that already opened the item is not doubled', async ({
+    assert,
+  }) => {
+    const { bindings, posts, client } = await boot()
+    const m = mount({
+      renderItem: (it) => (
+        <a
+          data-inbox-link=""
+          href={it.url ?? undefined}
+          onClick={(event) => client.inbox.open(it, event.nativeEvent)}
+        >
+          {it.title}
+        </a>
+      ),
+    })
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-link]')!))
+    await settle()
+    assert.lengthOf(bindings.visits, 1)
+    assert.lengthOf(
+      posts().filter((url) => url.endsWith('/read')),
+      1
+    )
+  })
+
+  test('a custom renderItem that falls back to the built-in item is handled once', async ({
+    assert,
+  }) => {
+    const { bindings, posts } = await boot()
+    const heard: string[] = []
+    const m = mount({
+      renderItem: (_it, _now, props) => <NotificationItem {...props} />,
+      onItemClick: (it) => void heard.push(it.id),
+    })
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-link]')!))
+    await settle()
+    assert.deepEqual(heard, [ID1])
+    assert.lengthOf(bindings.visits, 1)
+    assert.lengthOf(
+      posts().filter((url) => url.endsWith('/read')),
+      1
+    )
   })
 })
 

@@ -1,4 +1,4 @@
-import { createContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { InboxSharedProp } from '../../wire.js'
 import {
@@ -7,6 +7,13 @@ import {
   type InboxViewInitial,
 } from '../core/inbox_store.js'
 import { getNotificationsClient } from '../core/init.js'
+import {
+  labelsFrom,
+  translatorFor,
+  type Translate,
+  type TranslationOverrideKey,
+  type TranslationOverrides,
+} from '../ui/translations.js'
 
 /** What the server render and the browser's hydration both start from. */
 export interface InboxSnapshot {
@@ -35,6 +42,79 @@ export const ViewInitialContext = createContext<{
   initial: InboxViewInitial
 } | null>(null)
 
+/**
+ * Texts by translation key (`inbox_title`, `toast_dismiss`...): the shape
+ * `setTranslations` takes, given to `NotificationsProvider` for one render.
+ */
+export type NotificationLabels = TranslationOverrides
+
+/** The provider's texts and locale, for every component below it. */
+export interface ProvidedLabels {
+  /** The provider's `labels`; `undefined` without a provider (or without the prop). */
+  labels: NotificationLabels | undefined
+  /** The provider's `locale`; `undefined` without one. */
+  locale: string | undefined
+}
+
+const NO_LABELS: ProvidedLabels = Object.freeze({ labels: undefined, locale: undefined })
+
+/** Internal: the provider's texts and locale. */
+export const LabelsContext = createContext<ProvidedLabels>(NO_LABELS)
+
+/**
+ * The texts and the locale the nearest `NotificationsProvider` was given,
+ * for a custom component that renders the package's strings itself: pass
+ * `labels` to `bellLabel(counts, { translations })`, `locale` to `Intl`.
+ * Both `undefined` without a provider. The object keeps its identity while
+ * neither changes.
+ */
+export function useNotificationLabels(): ProvidedLabels {
+  return useContext(LabelsContext)
+}
+
+/**
+ * Internal: a component's `labels` prop with the gaps filled from the
+ * provider's (see `labelsFrom`). Stable while both are: the same object
+ * comes back, so memoized items do not render again. Keep `labels` stable
+ * (`useShallowStable`) and `keys` a module constant.
+ */
+export function useLabels<Labels extends object>(
+  labels: Labels | undefined,
+  keys: Readonly<Record<string, TranslationOverrideKey>>
+): Labels | undefined {
+  const table = useContext(LabelsContext).labels
+  return useMemo(() => labelsFrom(labels, table, keys), [labels, table, keys])
+}
+
+/** Internal: a component's `locale` prop, else the provider's. */
+export function useLocale(locale: string | undefined): string | undefined {
+  const provided = useContext(LabelsContext).locale
+  return locale ?? provided
+}
+
+/** Internal: `trans` with the provider's texts in front of the global ones. */
+export function useTranslate(): Translate {
+  const table = useContext(LabelsContext).labels
+  return useMemo(() => translatorFor(table), [table])
+}
+
+/** The same object while its entries are the same (an inline `labels={{ ... }}`). */
+function useStableEntries<T extends object | undefined>(value: T): T {
+  const held = useRef(value)
+  const a = held.current as Record<string, unknown> | undefined
+  const b = value as Record<string, unknown> | undefined
+  const same =
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every((key) => Object.is(a[key], b[key])))
+  // Written while rendering on purpose: the result depends only on the
+  // entries of `value`, so a render React throws away leaves nothing wrong.
+  if (!same) held.current = value
+  return held.current
+}
+
 /** The page a provider renders with: Inertia's page object, or its `url` and `props`. */
 export interface NotificationsPage {
   url: string
@@ -62,6 +142,27 @@ export interface NotificationsProviderProps {
    * browser writes, say), the server groups the days as the browser will.
    */
   timeZone?: string
+  /**
+   * The package's texts for everything below, by translation key (the
+   * shape `setTranslations` takes): `<Toaster>`, `<NotificationCenter>`,
+   * `<NotificationList>` and every part of them read it. Unlike the global
+   * table it belongs to this render alone, so a server can render each
+   * request in its own language (the global one is shared by every request
+   * of the process), and the browser hydrates the same strings when both
+   * entries build it from the same input (the page's locale and messages).
+   * A component's own `labels` prop wins; keys left out fall through to
+   * `setTranslations`, then to the English defaults. A new object with the
+   * same entries re-renders nothing; function values (plurals) must keep
+   * their identity for that (define them once, outside the render).
+   */
+  labels?: NotificationLabels
+  /**
+   * The locale of the numbers, dates and relative times of everything
+   * below (`Intl`), such as `pt-BR`; a component's own `locale` wins.
+   * Without it each side uses its default locale, which a server and a
+   * browser rarely share.
+   */
+  locale?: string
   children?: ReactNode
 }
 
@@ -102,6 +203,8 @@ export function NotificationsProvider({
   sharedProp = 'inbox',
   now,
   timeZone,
+  labels: labelsProp,
+  locale,
   children,
 }: NotificationsProviderProps) {
   const prop = readProp(page?.props, sharedProp)
@@ -124,5 +227,16 @@ export function NotificationsProvider({
     const at = shared?.counts.at ?? 0
     return { shared, url, now: now ?? (at > 0 ? at : undefined), timeZone }
   }, [known, prop, url, now, timeZone])
-  return <InboxSnapshotContext.Provider value={value}>{children}</InboxSnapshotContext.Provider>
+  // One object while the texts and the locale are the same: every
+  // component below reads it, and the items are memoized.
+  const labels = useStableEntries(labelsProp)
+  const provided = useMemo<ProvidedLabels>(
+    () => (labels === undefined && locale === undefined ? NO_LABELS : { labels, locale }),
+    [labels, locale]
+  )
+  return (
+    <InboxSnapshotContext.Provider value={value}>
+      <LabelsContext.Provider value={provided}>{children}</LabelsContext.Provider>
+    </InboxSnapshotContext.Provider>
+  )
 }

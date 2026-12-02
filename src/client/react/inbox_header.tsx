@@ -18,6 +18,7 @@ import {
   canArchiveAll,
   canMarkAllRead,
   fallbackScope,
+  HEADER_LABEL_KEYS,
   headerLabel,
   inboxTabId,
   inboxTabs,
@@ -32,6 +33,7 @@ import { badgeText } from '../ui/notification_center.js'
 import { supportsPopover } from '../ui/overlay.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
+import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { Tooltip } from './tooltip.js'
 import { useNotifications } from './use_notifications.js'
@@ -128,7 +130,7 @@ export interface InboxHeaderRenderProps {
  * share: the panel's title, "Mark all as read", the "More actions" menu
  * with "Archive all", the tabs (All, Unread, Archived and the configured
  * ones, with their counts) and, when `categoryFilter` is on, the category
- * chips. Every change loads the view with the new scope.
+ * chips (every category, or the subset the config chose). Every change loads the view with the new scope.
  */
 export function InboxHeader({
   variant,
@@ -142,8 +144,8 @@ export function InboxHeader({
   onNavigate,
   open = true,
   maxCount = 99,
-  locale,
-  labels,
+  locale: localeProp,
+  labels: labelsProp,
   classes = {},
   icons,
   iconResolver,
@@ -151,6 +153,9 @@ export function InboxHeader({
   renderHeader,
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
+  // Its own texts, then the provider's, then the global translations.
+  const labels = useLabels(labelsProp, HEADER_LABEL_KEYS)
+  const locale = useLocale(localeProp)
   const ownTitleId = useId()
   const ownIdPrefix = useId()
   const tabIdPrefix = idPrefix ?? ownIdPrefix
@@ -161,12 +166,14 @@ export function InboxHeader({
 
   const scope: InboxScope = { filter: state.filter, tab: state.tab, category: state.category }
   const tabs = inboxTabs(state, scope, labels)
-  const categories: Array<[string | null, string]> = state.categoryFilter
-    ? [
-        [null, t('allCategories')],
-        ...state.categories.map((c) => [c.key, c.label] as [string, string]),
-      ]
-    : []
+  // The chips the server chose: every category, or a subset with its own labels.
+  const categories: Array<[string | null, string]> =
+    state.filterCategories.length > 0
+      ? [
+          [null, t('allCategories')],
+          ...state.filterCategories.map((c) => [c.key, c.label] as [string, string]),
+        ]
+      : []
   const unread = scopeUnread(state, scope)
   const readable = canMarkAllRead(scope)
   const archivable = canArchiveAll(scope, state.allowedActions)

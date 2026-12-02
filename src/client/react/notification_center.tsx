@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom'
 
 import type { InboxCounts } from '../../wire.js'
+import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_toasts.js'
 import { openPanel } from '../core/arrival_toasts.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
@@ -27,6 +28,7 @@ import type { InboxItemLabels } from '../ui/inbox_item.js'
 import {
   badgeText,
   bellLabel,
+  CENTER_LABEL_KEYS,
   createNotificationCenterController,
   handleListKeydown,
   keepFocus,
@@ -50,6 +52,7 @@ import {
   type InboxListRenderProps,
 } from './inbox_list.js'
 import type { NotificationItemProps } from './notification_item.js'
+import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications } from './use_notifications.js'
@@ -60,8 +63,8 @@ export type {
   InboxListErrorProps as NotificationCenterErrorProps,
 } from './inbox_list.js'
 
-/** The view the panel reads: its own list, paged apart from a list page's. */
-const VIEW = 'center'
+/** The view a panel reads unless told otherwise: its own list, paged apart from a list page's. */
+const DEFAULT_CENTER_VIEW = 'center'
 
 /**
  * Texts of the notification center, in place of the `inbox_*`
@@ -93,9 +96,9 @@ export interface NotificationCenterBadgeProps {
 
 /**
  * What `renderHeader` receives: everything the header row (the title, "Mark
- * all as read" and the "More actions" menu) needs, plus `close()`. The tabs
- * and the category chips stay below it. Give your heading `id={titleId}`:
- * it names the panel and its tab list.
+ * all as read" and the "More actions" menu) needs, plus `close()`. Only
+ * that row is replaced: the tabs and the category chips stay below it.
+ * Give your heading `id={titleId}`: it names the panel and its tab list.
  */
 export interface NotificationCenterHeaderProps extends InboxHeaderRenderProps {
   close(): void
@@ -108,6 +111,15 @@ export interface NotificationCenterFooterProps {
 }
 
 export interface NotificationCenterProps extends InboxListRenderProps {
+  /**
+   * The view the panel reads (its list, tab, pages, held arrivals and seen
+   * tracking). Defaults to `center`. Two bells on the same view share all
+   * of that on purpose: the same component rendered twice (a header and a
+   * sidebar) shows one list, loaded once. Give each its own view when they
+   * must not follow each other, such as a mobile and a desktop header
+   * mounted together: `<NotificationCenter view="mobile" />`.
+   */
+  view?: string
   /** The url of the page with every notification: the panel's footer links to it. */
   href?: string
   /** What the bell shows when there are notifications: the number, a dot, or nothing. Defaults to `count`. */
@@ -146,7 +158,10 @@ export interface NotificationCenterProps extends InboxListRenderProps {
   renderTrigger?: (props: NotificationCenterTriggerProps) => ReactNode
   /** Replaces the badge. */
   renderBadge?: (props: NotificationCenterBadgeProps) => ReactNode
-  /** Replaces the header: title, bulk actions, tabs and category chips. */
+  /**
+   * Replaces the header row: the title, "Mark all as read" and the "More
+   * actions" menu. The tabs and the category chips stay below it.
+   */
   renderHeader?: (props: NotificationCenterHeaderProps) => ReactNode
   /** Replaces the content of each tab of the built-in header. */
   renderTab?: (tab: InboxTabProps) => ReactNode
@@ -175,6 +190,7 @@ const NO_CLASSES: NotificationCenterClasses = {}
  * modal dialog. Without the Popover API the bell is a link to `href`.
  */
 export function NotificationCenter({
+  view: viewName = DEFAULT_CENTER_VIEW,
   href,
   badge = 'count',
   count = 'unseen',
@@ -187,7 +203,7 @@ export function NotificationCenter({
   classes: classesProp,
   icons: iconsProp,
   iconResolver,
-  locale,
+  locale: localeProp,
   onItemClick,
   onAction,
   renderItem,
@@ -202,8 +218,8 @@ export function NotificationCenter({
 }: NotificationCenterProps) {
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
-  const state = useNotifications({ view: VIEW })
-  const selection = useSelection(VIEW)
+  const state = useNotifications({ view: viewName })
+  const selection = useSelection(viewName)
 
   const hydrated = useSyncExternalStore(
     subscribeNothing,
@@ -232,7 +248,9 @@ export function NotificationCenter({
   const now = useMinuteClock(open)
 
   // Items are memoized: inline objects and handlers keep their identity.
-  const labels = useShallowStable(labelsProp)
+  // The texts: this bell's own, then the provider's, then the global ones.
+  const labels = useLabels(useShallowStable(labelsProp), CENTER_LABEL_KEYS)
+  const locale = useLocale(localeProp)
   const classes = useShallowStable(classesProp) ?? NO_CLASSES
   const icons = useShallowStable(iconsProp)
   // Called while rendering, so passed as given (keep it stable): a wrapper
@@ -256,19 +274,24 @@ export function NotificationCenter({
     latest.current = { state, selection, onOpenChange, placement, stores }
   })
 
-  // The arrival toasts' hold while this panel is open.
+  // The arrival toasts' hold while this panel is open, and its claim on
+  // failed actions: the open panel's banner tells them, so no toast does.
   const releasePanel = useRef<(() => void) | null>(null)
+  const releaseErrors = useRef<(() => void) | null>(null)
   // Reads only refs and state setters, so one function serves every render.
   const changeOpen = useCallback((next: boolean) => {
     const current = latest.current
     setOpen(next)
     if (next) {
       releasePanel.current ??= openPanel(current.stores.inbox)
+      releaseErrors.current ??= claimActionErrors(current.stores.inbox)
       // The panel keeps what it loaded: arrivals and changes reach it while closed.
       if (!current.state.loaded && !current.state.loading) void current.state.load()
     } else {
       releasePanel.current?.()
       releasePanel.current = null
+      releaseErrors.current?.()
+      releaseErrors.current = null
       // The selection lasts while the panel shows (as the reference).
       current.selection.clear()
       // A failed action's message is the store's (every list shows the same
@@ -303,6 +326,8 @@ export function NotificationCenter({
       host.remove()
       releasePanel.current?.()
       releasePanel.current = null
+      releaseErrors.current?.()
+      releaseErrors.current = null
     }
   }, [host, hydrated, controller])
 
@@ -445,7 +470,7 @@ export function NotificationCenter({
   const header = (
     <InboxHeader
       variant="panel"
-      view={VIEW}
+      view={viewName}
       titleId={ids.title}
       idPrefix={ids.tabs}
       listId={ids.list}
@@ -494,7 +519,8 @@ export function NotificationCenter({
       <div className={styles.panelBodyClass}>
         {header}
         <ActionErrorBanner
-          error={state.actionError}
+          // A failure a toast already told (the panel was closed) is not told again.
+          error={actionErrorAnnounced(state.actionError) ? null : state.actionError}
           onDismiss={state.clearActionError}
           labels={labels}
         />
@@ -530,7 +556,7 @@ export function NotificationCenter({
           />
         </div>
         <SelectionBar
-          view={VIEW}
+          view={viewName}
           selected={selection.selected}
           onChange={selection.onChange}
           onDone={focusList}

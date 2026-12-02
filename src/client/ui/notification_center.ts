@@ -9,10 +9,14 @@ import type { InboxCounts } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxViewState } from '../core/inbox_store.js'
 import { matchesSafely } from './dom.js'
+import { HEADER_LABEL_KEYS } from './inbox_header.js'
+import { ITEM_LABEL_KEYS } from './inbox_item.js'
 import {
   formatTranslation,
+  labelsFrom,
   trans,
   type TranslationKey,
+  type TranslationOverrides,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
@@ -35,7 +39,15 @@ export interface BellLabelOptions {
   locale?: string
   /** Text in place of the `inbox_bell` and `inbox_bell_new` translations. */
   labels?: { bell?: TranslationValue; bellNew?: TranslationValue }
+  /**
+   * A table of translations asked before the global one, such as the
+   * provider's (`useNotificationLabels().labels`); `labels` still wins.
+   */
+  translations?: TranslationOverrides
 }
+
+/** The translation key of each bell label. */
+export const BELL_LABEL_KEYS = { bell: 'inbox_bell', bellNew: 'inbox_bell_new' } as const
 
 /**
  * The accessible name of the bell, with the count when there are new
@@ -47,7 +59,8 @@ export function bellLabel(
   counts: Pick<InboxCounts, 'unread' | 'unseen'>,
   options: BellLabelOptions = {}
 ): string {
-  const { count = 'unseen', max = 99, locale, labels = {} } = options
+  const { count = 'unseen', max = 99, locale } = options
+  const labels = labelsFrom(options.labels, options.translations, BELL_LABEL_KEYS) ?? {}
   const value = counts[count]
   if (value <= 0) {
     return labels.bell === undefined ? trans('inbox_bell') : formatTranslation(labels.bell)
@@ -856,7 +869,8 @@ export interface InboxListLabels {
   yesterday?: TranslationValue
 }
 
-const LIST_LABEL_KEYS = {
+/** The translation key of each list label. */
+export const LIST_LABEL_KEYS = {
   loading: 'inbox_loading',
   empty: 'inbox_empty',
   emptyUnread: 'inbox_empty_unread',
@@ -871,6 +885,17 @@ const LIST_LABEL_KEYS = {
   today: 'inbox_today',
   yesterday: 'inbox_yesterday',
 } as const satisfies Record<keyof InboxListLabels, TranslationKey>
+
+/**
+ * The translation key of every label the notification center and the list
+ * page take: the bell, the header, the selection bar, the list, the items.
+ */
+export const CENTER_LABEL_KEYS = {
+  ...BELL_LABEL_KEYS,
+  ...HEADER_LABEL_KEYS,
+  ...ITEM_LABEL_KEYS,
+  ...LIST_LABEL_KEYS,
+} as const
 
 /** The text of a list label: the one given, else the translation. */
 export function listLabel(
