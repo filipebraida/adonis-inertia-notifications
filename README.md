@@ -2705,8 +2705,8 @@ actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined
   `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
   `resultDone`, `showMore`, `showLess`, `snooze`, `unsnooze`,
   `snoozeUntil`, `snoozedUntil`, `snoozeLaterToday`, `snoozeTomorrow`,
-  `snoozeNextWeek`, `mute`, `unmute`, `muted`, `actorsAndOther`,
-  `actorsAndOthers`) replace the translations; `classes` (`InboxClasses`:
+  `snoozeNextWeek`, `snoozeTimesUpdated`, `mute`, `unmute`, `muted`,
+  `actorsAndOther`, `actorsAndOthers`) replace the translations; `classes` (`InboxClasses`:
   `item`, `media`, `title`, `body`, `actors`, `time`, `action`, `result`,
   `control`) are merged over the built-in classes.
 - Both components are memoized: an item renders again only when its props
@@ -2866,7 +2866,8 @@ canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
   `unreadSelected`, `snoozeSelected`, `unsnoozeSelected`,
   `archiveSelected`, `unarchiveSelected`, `deleteSelected`,
   `clearSelection`, and the snooze times' `snoozeUntil`,
-  `snoozeLaterToday`, `snoozeTomorrow`, `snoozeNextWeek`), `locale` (the
+  `snoozeLaterToday`, `snoozeTomorrow`, `snoozeNextWeek`,
+  `snoozeTimesUpdated`), `locale` (the
   times' format) and `classes` (plus `action`, the snooze time buttons).
 - `useSelection(view?)` keeps the selection of one view: `selected` (ids in
   the order chosen), `selectedIds` (a set, new only when the selection

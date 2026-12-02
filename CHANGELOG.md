@@ -248,10 +248,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `actorsText(labels, item)`; types `SnoozeOption`, `BatchControl`,
   `BatchControlActions`, `ItemControlsOptions`. `inboxTabs()` offers the
   Snoozed tab while snoozing is allowed. Icons `snooze`, `unsnooze`, `mute`,
-  `unmute`, and 16 translation keys (`inbox_snoozed`, `inbox_snooze`,
+  `unmute`, and 17 translation keys (`inbox_snoozed`, `inbox_snooze`,
   `inbox_unsnooze`, `inbox_snooze_selected`, `inbox_unsnooze_selected`,
   `inbox_snooze_until`, `inbox_snoozed_until`, `inbox_snooze_later_today`,
   `inbox_snooze_tomorrow`, `inbox_snooze_next_week`,
+  `inbox_snooze_times_updated`,
   `inbox_empty_snoozed`, `inbox_mute`, `inbox_unmute`, `inbox_muted`,
   `inbox_actors_and_other`, `inbox_actors_and_others`).
 - **Components.** `NotificationItem`: a snooze button (H) that opens the
@@ -382,7 +383,14 @@ every send with a `group()` (with `actions.mute` on, the default) reads
 5. Optional: schedule `node ace inbox:unsnooze` every minute, and
    `node ace add @adonisjs/limiter` before configuring a `throttle` (use a
    shared store, redis or database, with more than one process).
-6. Apps that build `InboxItem` fixtures, mock the inbox store or switch
+6. Apps with their own locale files: add the 17 new client texts listed
+   under "UI helpers" above (`inbox_snoozed` ... `inbox_actors_and_others`,
+   `inbox_snooze_times_updated` included) in every locale, or the English
+   defaults show; and on the server, the keys `inbox.actors_one`,
+   `inbox.actors_two` and `inbox.actors_many` that fill `{actors}` in
+   titles and bodies (`@adonisjs/i18n`; without them the English
+   fallbacks are used).
+7. Apps that build `InboxItem` fixtures, mock the inbox store or switch
    over its unions: see "May break an app's typecheck" above.
 
 ### Identity, per-request texts, deep lists, MySQL
