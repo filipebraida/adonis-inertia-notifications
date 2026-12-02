@@ -137,6 +137,7 @@ test.group('HTTP routes', (group) => {
     assert.deepEqual(res.body.counts.categories, { billing: 2, deploys: 0 })
     assert.deepEqual(res.body.counts.tabs, { production: 0 })
 
+    assert.deepEqual(res.body.items[0].tabs, [])
     const next = await api.get(`/?per_page=1&cursor=${res.body.nextCursor}`)
     assert.lengthOf(next.body.items, 1)
     assert.isNull(next.body.nextCursor)
@@ -174,6 +175,15 @@ test.group('HTTP routes', (group) => {
 
     const res = await api.get('/?tab=production')
     assert.deepEqual(res.body.counts.tabs, { production: 1 })
+    // Every item names the tabs it matches, on the list and on show.
+    const all = await api.get('/')
+    const tabsById = Object.fromEntries(
+      all.body.items.map((item: { id: string; tabs: string[] }) => [item.id, item.tabs])
+    )
+    assert.deepEqual(tabsById[prod], ['production'])
+    assert.deepEqual(tabsById[bill], [])
+    const shown = await api.get(`/${prod}`)
+    assert.deepEqual(shown.body.item.tabs, ['production'])
     assert.deepEqual(res.body.counts.categories, { billing: 1, deploys: 2 })
   })
 

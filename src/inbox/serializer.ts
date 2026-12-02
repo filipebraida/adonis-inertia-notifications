@@ -3,8 +3,15 @@ import type { DateTime } from 'luxon'
 import { sanitizeUrl } from '../http/safe_url.js'
 import { interpolate, translate, type Translator } from '../i18n.js'
 import { ACTION_DEFAULTS } from '../toast/toast_action.js'
-import type { ActionData, InboxCounts, InboxItem, StoredActionData } from '../types.js'
+import type {
+  ActionData,
+  InboxCounts,
+  InboxItem,
+  InboxTabConfig,
+  StoredActionData,
+} from '../types.js'
 import type { InboxNotification } from './models/inbox_notification.js'
+import { matchingTabs } from './tab_match.js'
 
 export type { InboxCounts, InboxItem }
 
@@ -37,7 +44,15 @@ function serializeAction(stored: StoredActionData, translator: Translator): Acti
   }
 }
 
-export function serializeItem(row: InboxNotification, translator: Translator): InboxItem {
+/**
+ * `tabs` is the config's: each item names the tabs it matches, so the
+ * browser can place it in a tab's list without knowing the tab's meta.
+ */
+export function serializeItem(
+  row: InboxNotification,
+  translator: Translator,
+  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = []
+): InboxItem {
   const data = row.data
   // Rows written by older versions may lack the values objects.
   const titleValues = data.titleValues ?? {}
@@ -56,6 +71,7 @@ export function serializeItem(row: InboxNotification, translator: Translator): I
     actor: data.actor,
     toast: data.toast,
     meta: data.meta,
+    tabs: matchingTabs({ category: row.category, meta: data.meta }, tabs),
     readAt: iso(row.readAt),
     seenAt: iso(row.seenAt),
     archivedAt: iso(row.archivedAt),

@@ -63,7 +63,7 @@ export class InboxController {
     })
     const translator = translatorOf(ctx)
     return {
-      items: rows.map((row) => serializeItem(row, translator)),
+      items: rows.map((row) => serializeItem(row, translator, this.manager.config.tabs)),
       nextCursor,
       counts: await this.manager.counts(target),
     }
@@ -76,7 +76,7 @@ export class InboxController {
   show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
     const row = await this.#find(ctx, target)
     return {
-      item: serializeItem(row, translatorOf(ctx)),
+      item: serializeItem(row, translatorOf(ctx), this.manager.config.tabs),
       counts: await this.manager.counts(target),
     }
   })

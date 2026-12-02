@@ -4,6 +4,7 @@ import { DateTime } from 'luxon'
 
 import { InboxManager, type ListOptions } from '../../src/inbox/inbox_manager.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { matchingTabs } from '../../src/inbox/tab_match.js'
 import type {
   InboxBroadcaster,
   InboxChange,
@@ -247,6 +248,39 @@ test.group('InboxManager | categories and tabs', (group) => {
 
     const counts = await manager.counts(me)
     assert.deepEqual(counts.tabs, { production: 1, money: 3, big: 1 })
+  })
+
+  test('matchingTabs agrees with the SQL of every tab', async ({ assert }) => {
+    const { seed, listRows } = await setup(CENTER)
+    await seed(me, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    await seed(me, 1, (m) => m.category('deploys').with({ env: 'staging' }))
+    await seed(me, 1, (m) => m.category('deploys'))
+    await seed(me, 1, (m) => m.category('billing').with({ env: 'prod' }))
+    await seed(me, 1, (m) => m.category('security'))
+    await seed(me, 1, (m) => m.with({ size: 3, urgent: true, other: 'x' }))
+    await seed(me, 1, (m) => m.with({ size: 3.0, urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: '3', urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: 3, urgent: 1 }))
+    await seed(me, 1, (m) => m.with({ size: 3, urgent: 'true' }))
+    await seed(me, 1, (m) => m.with({ size: [3], urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: { n: 3 }, urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: null, urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: 3 }))
+    await seed(me, 1)
+
+    const all = await listRows(me, { perPage: 100 })
+    assert.lengthOf(all, 15)
+    for (const tab of CENTER.tabs!) {
+      const listed = await listRows(me, { tab: tab.key, perPage: 100 })
+      const bySql = listed.map((r) => r.id).sort()
+      const byJs = all
+        .filter((r) => matchingTabs(r, CENTER.tabs!).includes(tab.key))
+        .map((r) => r.id)
+        .sort()
+      assert.deepEqual(byJs, bySql, `tab ${tab.key}`)
+      assert.isAbove(bySql.length, 0)
+    }
+    assert.deepEqual(matchingTabs(all[0], []), [])
   })
 
   test('tab, category and filter compose', async ({ assert }) => {

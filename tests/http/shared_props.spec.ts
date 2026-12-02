@@ -488,6 +488,8 @@ test.group('InboxManager.page', (group) => {
       page.props.notifications.data.map((item: any) => item.id),
       [urgent!.id]
     )
+    // Page items name the tabs they match, like the list route's.
+    assert.deepEqual(page.props.notifications.data[0].tabs, ['urgent'])
 
     const byCategory = makeCtx({ auth: withUser(), url: '/?category=billing' })
     const categoryPage: any = await (byCategory as any).inertia.render(

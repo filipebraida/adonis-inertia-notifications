@@ -48,6 +48,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   by default) instead of every toast (`state` still has them all), and the
   same functions as `toast`: no `configure`, and no `runAction(action)` for
   arbitrary actions (use the top-level `runAction(action)`).
+- **Wire (`InboxItem`):** gains `tabs: string[]`, the keys of the
+  configured tabs the item matches (`[]` when none), on the list, show and
+  `inbox.page()` items. `serializeItem(row, translator, tabs?)` takes the
+  configured tabs.
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `allowedActions`, `counts`,
   `revision`, `categories`, `tabs`, `categoryFilter`, `selectable`,

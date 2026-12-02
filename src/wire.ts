@@ -115,6 +115,12 @@ export interface InboxItem {
   actor: { name: string; avatar: string | null } | null
   toast: ToastType | null
   meta: Record<string, unknown>
+  /**
+   * The keys of the configured tabs this item matches (category and meta),
+   * in config order; `[]` when it matches none or no tabs are configured.
+   * The browser cannot tell on its own: a tab's meta stays on the server.
+   */
+  tabs: string[]
   readAt: string | null
   seenAt: string | null
   archivedAt: string | null

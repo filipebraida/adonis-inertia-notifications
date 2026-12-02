@@ -572,7 +572,7 @@ export class InboxManager {
     // and the provider reports our cursor, under the same query string name
     // the list route reads.
     const notifications = inertia.scroll<InboxItem>(
-      { data: rows.map((row) => serializeItem(row, translator)) },
+      { data: rows.map((row) => serializeItem(row, translator, this.config.tabs)) },
       () => ({
         pageName: 'cursor',
         currentPage: cursor ?? null,

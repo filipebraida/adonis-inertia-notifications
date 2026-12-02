@@ -670,6 +670,12 @@ export default defineConfig({
   `?filter=archived` switches it to its archived items.
 - Tab `meta` requires PostgreSQL, MySQL or SQLite (the app fails at boot
   otherwise); tabs with only a `category` work on any database.
+- Every serialized item (list, show, `inbox.page()`) carries `tabs`: the keys
+  of the tabs it matches, computed with the same rules in JS, so the browser
+  places arrivals and changes in a tab's list without knowing its meta. An
+  array or object stored under a meta key never matches a scalar (MySQL's
+  `JSON_CONTAINS` would match an array member in SQL; avoid arrays under tab
+  keys there).
 - `defineConfig` fails at boot on:
   - a category or tab key that does not start with a letter, or uses
     anything but letters, digits, `-` and `_`;
