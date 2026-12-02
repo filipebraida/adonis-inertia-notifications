@@ -159,7 +159,9 @@ test.group('Inbox channel', (group) => {
     assert.lengthOf(await rows(), 2)
   })
 
-  test('key(k) twice replaces the row and keeps its id', async ({ assert }) => {
+  // Fails if a keyed re-send keeps the row in place (the upsert of the
+  // first release): it now comes back on top, under a new id.
+  test('key(k) twice replaces the row under a new id, as new', async ({ assert }) => {
     const { db, facteur, rows } = await setup()
     await facteur
       .notification(InvoicePaidNotification)
@@ -180,7 +182,7 @@ test.group('Inbox channel', (group) => {
       .send()
     const all = await rows()
     assert.lengthOf(all, 1)
-    assert.equal(all[0].id, first.id)
+    assert.notEqual(all[0].id, first.id)
     assert.equal(json(all[0].data).title, 'Second')
     assert.isNull(all[0].read_at)
     assert.isNull(all[0].seen_at)

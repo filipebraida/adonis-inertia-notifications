@@ -74,6 +74,17 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
   or write, instead of a raw database error at insert time.
 - **Requirements:** Inertia `^3.11.0`.
+- **`key()` re-sends:** a send with the key of an existing item replaces it
+  as a new notification: it moves to the top under a **new id**, unread,
+  unseen, unarchived, unsnoozed and without a result, and `arrived`
+  carries `replaces: <old id>` (it used to keep the id and its place). Use
+  `inbox.update(key, ...)` for an edit in place. `key()` and `once()` are
+  separate fields (the last call no longer wins) and can be combined: a
+  keyed item remembers the once keys that replaced it and skips them
+  later. An item stored with `once()` alone is never replaced by a `key()`
+  of the same string. `InboxMessage.getUniqueKey()` is deprecated in favour
+  of `getKey()` and `getOnce()`. `withInboxRules()` skips every channel of a
+  send the once rules skip (a check before the write; see the README).
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
   `allowedActions`, `counts`, `revision`, `categories`, `tabs`,

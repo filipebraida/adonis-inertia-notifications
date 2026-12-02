@@ -26,6 +26,9 @@ export interface StoredActor {
  *   (a short hash of every actor key seen in the window) and `total`.
  * - A keyed row (`key()`): `keyed: true` and `once`, the `once()` keys it
  *   was already sent with.
+ * - A row stored with `once()` alone: `{ v: 1 }`, not keyed, so a `key()`
+ *   of the same string never replaces it. A keyed row stored before the
+ *   state existed has `null`, and counts as keyed.
  * - Either: `ids`, the ids the row had before it moved to the top under a
  *   new one (the newest few).
  *

@@ -202,24 +202,24 @@ and an `asInboxMessage()` that already calls `.from(this)`.
 
 Returned from `asInboxMessage()`. Every method is chainable.
 
-| Method                                  | Description                                                                                                                   |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                                        |
-| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                                                      |
-| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                                           |
-| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link. Works in commands and workers too. |
-| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                                          |
-| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                              |
-| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                                                     |
-| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                        |
-| `.key(key)`                             | Upsert: replaces the recipient's item with the same key, which comes back unread (same id).                                   |
-| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends.                                    |
-| `.with(meta)`                           | Free-form metadata for the client.                                                                                            |
-| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                              |
-| `.quiet()`                              | Store without announcing it in realtime.                                                                                      |
-| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                         |
-| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                      |
-| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                      |
+| Method                                  | Description                                                                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                                                                |
+| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                                                                              |
+| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                                                                   |
+| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link. Works in commands and workers too.                         |
+| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                                                                  |
+| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                                                      |
+| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                                                                             |
+| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                                                |
+| `.key(key)`                             | Replaces the recipient's item with the same key: it comes back on top, unread, under a new id. See [below](#replacing-and-sending-once-key-and-once). |
+| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends. Combines with `.key()`.                                    |
+| `.with(meta)`                           | Free-form metadata for the client.                                                                                                                    |
+| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                                                      |
+| `.quiet()`                              | Store without announcing it in realtime.                                                                                                              |
+| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                                                 |
+| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                                              |
+| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                                              |
 
 **`.from(this)` (or `.type()`) is required.** Facteur does not pass the
 notification to the channel, so the message has to carry its type. Without
@@ -230,6 +230,53 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 > the outer transaction commits, and its counts are read inside the
 > transaction (they can miss what others commit before it does). Pass the
 > outer transaction when the event must wait for the real commit.
+
+#### Replacing and sending once (`key` and `once`)
+
+`key()` and `once()` are separate and can be combined:
+
+- **`.key('export-7')`**: the first send stores the item; each later send
+  with that key **replaces** it. The replacement is a new notification:
+  it comes back **on top of the list, unread and unseen**, unarchived,
+  unsnoozed and without a result, with the new type, category, group and
+  data, under a **new id**. The realtime `arrived` event names the id it
+  `replaces`, and the old id still opens through `GET /:id/open`. A
+  `.quiet()` replacement is stored without being announced.
+- **`.once('invoice-7-overdue')`** alone: the send is skipped when the
+  recipient has any item with that key (stored with `key()` or `once()`).
+- **`.key('export-7').once('export-7:ready')`**: replaces the keyed item,
+  unless a send with that once key already replaced it. Each once key is
+  remembered on the item, so a webhook that arrives twice, or a job that
+  runs again, never brings an older status back:
+
+  ```ts
+  InboxMessage.make('Exporting your files…').key('export-7').once('export-7:started')
+  InboxMessage.make('Your files are ready').key('export-7').once('export-7:ready')
+  // Sent again: skipped, the item keeps "Your files are ready".
+  InboxMessage.make('Exporting your files…').key('export-7').once('export-7:started')
+  ```
+
+- An item stored with `once()` alone holds its key: a `key()` send with the
+  same string is skipped, it never replaces that item.
+
+To change an item **in place** (progress, a status), keeping its id, its
+position and its read/seen state, use `inbox.update(key, ...)` instead of a
+new send with the key (see [Inbox manager](#inbox-manager-servicesmain)).
+
+The rules above decide what the inbox stores. To skip the notification's
+other channels (mail, push...) by the same rules, extend the class with
+`withInboxRules()` (exported from the package root):
+
+```ts
+export default class ExportStatus extends withInboxRules(Notification<User, Params>) {
+  asInboxMessage() { ... }
+  asMailMessage() { ... }
+}
+```
+
+Its `shouldSend()` asks the inbox before anything is sent. That is a check
+before the write: two sends of the same once key racing can both pass it,
+and while the inbox keeps only one, the other channels may send twice.
 
 ### `ToastAction`
 
@@ -642,9 +689,9 @@ A custom broadcaster's methods may be sync or async; a failure is logged and
 never fails the send. When it implements `channelFor(target)`, the shared
 prop's `channel` carries that channel name (otherwise `null`).
 
-> A `.key()` send that replaces an existing item fires `arrived` again **with
-> the id the client may already hold**: clients update that item in place (and
-> move it to "unread") instead of adding a duplicate.
+> A `.key()` send that replaces an existing item fires `arrived` with the
+> item's **new id** and `replaces: <old id>`: clients drop the old id and put
+> the new one on top, instead of adding a duplicate.
 
 ### Commands
 

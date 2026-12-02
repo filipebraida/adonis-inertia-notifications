@@ -18,7 +18,8 @@ export class InboxMessage {
   #type: string | null = null
   #category: string | null = null
   #group: string | null = null
-  #unique: { key: string; mode: 'key' | 'once' } | null = null
+  #key: string | null = null
+  #once: string | null = null
   #quiet = false
   #mention = false
   #critical = false
@@ -102,15 +103,25 @@ export class InboxMessage {
     return this
   }
 
-  /** Replaces the recipient's existing notification with the same key. */
+  /**
+   * Replaces the recipient's notification with the same key: it comes back
+   * on top, unread, under a new id. A row stored with `once()` alone under
+   * the same string is never replaced (the send is skipped). For an edit
+   * in place (progress, status), use `inbox.update(key, ...)`.
+   */
   key(k: string): this {
-    this.#unique = { key: k, mode: 'key' }
+    this.#key = k
     return this
   }
 
-  /** Skips the send when a notification with the same key already exists. */
+  /**
+   * Sends this only once per recipient. Alone: skipped when any of the
+   * recipient's notifications has this key. With `key()`: skipped when the
+   * keyed notification was already replaced by a send with this once key,
+   * so a replayed event never brings an older state back.
+   */
   once(k: string): this {
-    this.#unique = { key: k, mode: 'once' }
+    this.#once = k
     return this
   }
 
@@ -176,8 +187,23 @@ export class InboxMessage {
     return this.#group
   }
 
+  getKey(): string | null {
+    return this.#key
+  }
+
+  getOnce(): string | null {
+    return this.#once
+  }
+
+  /**
+   * The key the row is stored under: the `key()`, else the `once()` one.
+   *
+   * @deprecated Read `getKey()` and `getOnce()`: a message can have both.
+   */
   getUniqueKey(): { key: string; mode: 'key' | 'once' } | null {
-    return this.#unique
+    if (this.#key !== null) return { key: this.#key, mode: 'key' }
+    if (this.#once !== null) return { key: this.#once, mode: 'once' }
+    return null
   }
 
   isQuiet(): boolean {

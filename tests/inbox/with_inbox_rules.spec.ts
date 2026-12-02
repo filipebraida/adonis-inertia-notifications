@@ -27,6 +27,8 @@ interface ReplyParams {
   thread?: number
   mention?: boolean
   blocked?: boolean
+  key?: string
+  once?: string
 }
 
 /** How many times each instance built its inbox message, over the whole test. */
@@ -50,6 +52,8 @@ class ReplyPosted extends withInboxRules(AppNotification<ReplyParams>) {
     const thread = this.params.thread ?? 7
     const message = InboxMessage.make(`Reply in #${thread}`).from(this).group(`thread:${thread}`)
     if (this.params.mention) message.mention()
+    if (this.params.key) message.key(this.params.key)
+    if (this.params.once) message.once(this.params.once)
     return message
   }
 
@@ -176,6 +180,25 @@ test.group('withInboxRules', (group) => {
     await facteur.notification(Plain).params({}).to(user).send()
 
     assert.sameMembers(sent, ['inbox', 'fake'])
+  })
+
+  // Fails if shouldSend() does not check the once() rules (wouldStore):
+  // a replayed send, or a key() held by a once() row, would still mail.
+  test('a once() key already sent, or a key() held by a once() row, sends no channel', async ({
+    assert,
+  }) => {
+    const { facteur, sent, rows } = await setup()
+    const send = (params: ReplyParams) =>
+      facteur.notification(ReplyPosted).params(params).to(user).send()
+
+    await send({ once: 'reply-1' })
+    await send({ once: 'reply-1' })
+    await send({ key: 'reply-1' })
+    await send({ key: 'status', once: 'started' })
+    await send({ key: 'status', once: 'started' })
+    // Only the first send of each key reached the channels.
+    assert.deepEqual([...sent].sort(), ['fake', 'fake', 'inbox', 'inbox'])
+    assert.lengthOf(await rows(), 2)
   })
 
   // Fails if each send does not build its own message (a cache shared across instances).

@@ -136,6 +136,43 @@ const WAKE_FAILURES_KEPT = 1000
 /** A row as the wake read it: its id and the snooze time it was due by. */
 type DueRow = Pick<InboxNotification, 'id' | 'snoozedUntil'>
 
+/**
+ * The state of a row stored with `once()` alone: not null and not keyed,
+ * which is how the replace path tells it from a keyed row (see
+ * {@link refusesReplacement}).
+ */
+const ONCE_STATE: CollapsedState = { v: 1 }
+
+/** The state of a row a `key()` send stores first: keyed, with its `once()` key if any. */
+function keyedState(message: InboxMessage): CollapsedState {
+  const once = message.getOnce()
+  return { v: 1, keyed: true, once: once === null ? [] : [once] }
+}
+
+/**
+ * Whether a `key()` send must leave the row with its key alone, after the
+ * reference's `acceptsReplacement` (`src/Models/InboxNotification.php` of
+ * inertiaui/notifications):
+ *
+ * - a row stored with `once()` alone holds its key: a non-null state that
+ *   is not keyed;
+ * - a `once()` key that already replaced the row is not sent again.
+ *
+ * A row with no state at all (`collapsed` null) counts as keyed. Rows
+ * stored before this rule, by the first release, have none: its `key()`
+ * rows must stay replaceable, and its `once()` rows had no way to be told
+ * apart from them. Such a `once()` row can be taken over by a `key()` of
+ * the same string; a `once()` send is still skipped by it.
+ */
+function refusesReplacement(
+  row: Pick<InboxNotification, 'collapsed'>,
+  once: string | null
+): boolean {
+  const state = row.collapsed
+  if (state !== null && state.keyed !== true) return true
+  return once !== null && (state?.once ?? []).includes(once)
+}
+
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
   #tenantResolver: TenantResolver | null = null
@@ -215,8 +252,18 @@ export class InboxManager {
 
   /**
    * Persists a message for the target and announces it. Returns `null` when
-   * nothing new was stored: a `once()` key that already exists, or a group
-   * the target muted (see `wouldStore`).
+   * nothing was stored: a group the target muted, a `once()` key already
+   * sent, or a `key()` held by a row stored with `once()` alone (see
+   * `wouldStore`).
+   *
+   * - No key: a new row.
+   * - `once()` alone: a new row, unless any row of the target has that key.
+   * - `key()` (with or without `once()`): the first send inserts the row;
+   *   a later one replaces it, which brings it back on top as new (a new
+   *   id, unread, unseen, unarchived, unsnoozed, no result), announced as
+   *   an arrival that `replaces` the old id. The `once()` keys of the sends
+   *   that replaced it are kept on the row (`collapsed.once`), so a send
+   *   with one of them again is skipped.
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
     const type = message.getType()
@@ -232,16 +279,19 @@ export class InboxManager {
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
 
-    const unique = message.getUniqueKey()
-    if (unique?.mode === 'once') {
+    const key = message.getKey()
+    if (key !== null) return this.#storeKeyed(target, message, type, key, trx)
+    const once = message.getOnce()
+    if (once !== null) {
+      // Any row with the key holds it, keyed or not: a once() send never
+      // replaces anything.
       const existing = await InboxNotification.query(trx ? { client: trx } : undefined)
         .where(scope)
-        .where('unique_key', unique.key)
+        .where('unique_key', once)
         .first()
       if (existing) return null
-      return this.#insertOnce(target, message, type, unique.key, trx)
+      return this.#insertOnce(target, message, type, once, trx)
     }
-    if (unique?.mode === 'key') return this.#upsertKey(target, message, type, unique.key, trx)
 
     const row = new InboxNotification()
     row.id = v7()
@@ -331,77 +381,143 @@ export class InboxManager {
   }
 
   /**
-   * A `key()` send: replaces the recipient's notification with that key, or
-   * stores the first one. A lookup followed by an insert would let two
-   * concurrent sends both miss the row and the loser fail on the unique
-   * index, so the insert itself is an upsert (`ON CONFLICT ... DO UPDATE`,
-   * or `ON DUPLICATE KEY UPDATE` on MySQL). The id and created_at are left
-   * out of the update: a replaced notification keeps its id (and so its
-   * place in the list, which is ordered by id) but comes back as brand new
-   * for the user, so its state is reset. The row is read back by key, since
-   * the id it ends up with may not be the one generated here.
+   * A `key()` send: stores the first row with the key, or replaces it.
+   *
+   * Outside a transaction of the caller, the insert comes first, on its own
+   * (`#insertIgnore`): two first sends racing settle on the unique index,
+   * and the row read back says which one won. The loser, and every later
+   * send, then goes through `#replaceKeyed` in a transaction of its own.
+   * The insert is not part of that transaction on purpose: on MySQL a
+   * skipped insert keeps a shared lock on the row until commit, and two
+   * re-sends each holding one while asking for the row lock would deadlock.
+   *
+   * In the caller's transaction everything runs in it, row lock first.
    */
-  async #upsertKey(
+  async #storeKeyed(
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
     key: string,
     trx: TransactionClientContract | null
-  ): Promise<InboxNotification> {
-    const client = trx ?? this.db.connection()
-    const scope = ownerScope(target)
-    const stamp = sqlDateTime(client, new Date())
+  ): Promise<InboxNotification | null> {
+    if (trx) return this.#replaceKeyed(trx, target, message, type, key)
 
+    const client = this.db.connection()
+    const id = await this.#insertIgnore(client, target, message, type, key, keyedState(message))
+    const row = await inboxQuery(target, client).where('unique_key', key).first()
+    if (row?.id === id) {
+      if (!message.isQuiet()) await this.#announce(target, row.id, null)
+      return row
+    }
+    return this.db.transaction((t) => this.#replaceKeyed(t, target, message, type, key))
+  }
+
+  /**
+   * The replace path of a `key()` send, after the reference's
+   * `ReplacesNotifications` (`src/Concerns/ReplacesNotifications.php` of
+   * inertiaui/notifications): the row is read locked (outside SQLite), which
+   * on MySQL also reads past an older snapshot of the transaction, and the
+   * decision is taken in JS from its `collapsed` state (no JSON SQL). A row
+   * gone meanwhile is stored anew, as a first send.
+   */
+  async #replaceKeyed(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    key: string
+  ): Promise<InboxNotification | null> {
+    const locked = () => {
+      const query = inboxQuery(target, trx).where('unique_key', key)
+      if (!isSqlite(trx)) query.forUpdate()
+      return query.first()
+    }
+
+    let row = await locked()
+    if (!row) {
+      const id = await this.#insertIgnore(trx, target, message, type, key, keyedState(message))
+      row = await locked()
+      // The insert either stored the row or met one: either way it is there.
+      if (!row)
+        throw new Error(`adonis-inertia-notifications: no row with key "${key}" after insert`)
+      if (row.id === id) {
+        if (!message.isQuiet()) await this.#announce(target, row.id, trx)
+        return row
+      }
+    }
+
+    const once = message.getOnce()
+    if (refusesReplacement(row, once)) return null
+
+    const state = row.collapsed
+    const sent = state?.once ?? []
+    const moved = await this.#bump(trx, row, {
+      type,
+      category: message.getCategory(),
+      group_key: message.getGroup(),
+      data: JSON.stringify(message.toData()),
+      quiet: message.isQuiet(),
+      read_at: null,
+      seen_at: null,
+      archived_at: null,
+      snoozed_until: null,
+      result: null,
+      collapsed: {
+        ...(state ?? { v: 1 }),
+        keyed: true,
+        once: once === null ? sent : [...sent, once],
+      },
+    })
+    // As a keyed re-send always was: a quiet one is not announced.
+    if (!message.isQuiet())
+      await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
+    return inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+  }
+
+  /**
+   * Inserts a row under `key` unless the target already has one (`ON
+   * CONFLICT DO NOTHING`, or `INSERT IGNORE` on MySQL): a failed insert
+   * would abort the caller's Postgres transaction, a skipped one does not.
+   * Returns the id it tried; the caller reads the row back by key to know
+   * whether it was this one.
+   */
+  async #insertIgnore(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    key: string,
+    collapsed: CollapsedState
+  ): Promise<string> {
+    const id = v7()
+    const stamp = sqlDateTime(client, new Date())
     await client
       .knexQuery()
       .table(this.config.table)
       .insert({
-        id: v7(),
-        ...scope,
+        id,
+        ...ownerScope(target),
         unique_key: key,
         type,
         category: message.getCategory(),
         group_key: message.getGroup(),
         data: JSON.stringify(message.toData()),
         quiet: message.isQuiet(),
-        read_at: null,
-        seen_at: null,
-        archived_at: null,
-        result: null,
+        collapsed: JSON.stringify(collapsed),
         created_at: stamp,
         updated_at: stamp,
       })
       .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'])
-      .merge([
-        'type',
-        'category',
-        'group_key',
-        'data',
-        'quiet',
-        'read_at',
-        'seen_at',
-        'archived_at',
-        'result',
-        'updated_at',
-      ])
-
-    const row = await InboxNotification.query({ client })
-      .where(scope)
-      .where('unique_key', key)
-      .firstOrFail()
-
-    if (!message.isQuiet()) await this.#announce(target, row.id, trx)
-    return row
+      .ignore()
+    return id
   }
 
   /**
    * The first send of a `once()` key. Two concurrent sends can both miss the
-   * lookup in `store()`, so the insert itself settles who wins: the unique
-   * index makes the loser's insert a no-op (`ON CONFLICT DO NOTHING`, or
-   * `INSERT IGNORE` on MySQL). A failed insert would also abort the caller's
-   * Postgres transaction, which a skipped one does not. The row is read back
-   * by key: if its id is not ours, another send got there first, and this
-   * one is "already sent" like any other repeated `once()`.
+   * lookup in `store()`, so the insert itself settles who wins
+   * (`#insertIgnore`). The row is read back by key: if its id is not ours,
+   * another send got there first, and this one is "already sent" like any
+   * other repeated `once()`.
    */
   async #insertOnce(
     target: NotifiableRef,
@@ -411,32 +527,8 @@ export class InboxManager {
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
     const client = trx ?? this.db.connection()
-    const scope = ownerScope(target)
-    const id = v7()
-    const stamp = sqlDateTime(client, new Date())
-
-    await client
-      .knexQuery()
-      .table(this.config.table)
-      .insert({
-        id,
-        ...scope,
-        unique_key: key,
-        type,
-        category: message.getCategory(),
-        group_key: message.getGroup(),
-        data: JSON.stringify(message.toData()),
-        quiet: message.isQuiet(),
-        created_at: stamp,
-        updated_at: stamp,
-      })
-      .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'])
-      .ignore()
-
-    const row = await InboxNotification.query({ client })
-      .where(scope)
-      .where('unique_key', key)
-      .first()
+    const id = await this.#insertIgnore(client, target, message, type, key, ONCE_STATE)
+    const row = await inboxQuery(target, client).where('unique_key', key).first()
     if (!row || row.id !== id) return null
 
     if (!message.isQuiet()) await this.#announce(target, row.id, trx)
@@ -600,15 +692,30 @@ export class InboxManager {
 
   /**
    * Whether `store()` would keep this message for the target, by the rules
-   * that skip a send before anything is written: today a muted thread
-   * (`once()` keys are checked by `store()` itself). `withInboxRules()`
-   * asks it from a notification's `shouldSend()`, so the other channels
-   * are skipped with the inbox. Reads in the message's transaction when it
-   * has one.
+   * that skip a send before anything is written: a muted thread, a `once()`
+   * key already sent (a row with that key, or in the list of the keyed row
+   * of the message's `key()`), and a `key()` held by a row stored with
+   * `once()` alone. `withInboxRules()` asks it from a notification's
+   * `shouldSend()`, so the other channels are skipped with the inbox.
+   * Reads in the message's transaction when it has one.
+   *
+   * A check before the write: two sends racing can both pass it while
+   * `store()` keeps only one, so the other channels may still send twice.
    */
   async wouldStore(target: NotifiableRef, message: InboxMessage): Promise<boolean> {
     const client = message.getTransaction() ?? this.db.connection()
-    return !(await this.#skipsAsMuted(client, target, message))
+    if (await this.#skipsAsMuted(client, target, message)) return false
+    const key = message.getKey()
+    const unique = key ?? message.getOnce()
+    if (unique === null) return true
+    const row = await inboxQuery(target, client)
+      .where('unique_key', unique)
+      .select('id', 'collapsed')
+      .first()
+    if (!row) return true
+    // `once()` alone: any row with the key holds it.
+    if (key === null) return false
+    return !refusesReplacement(row, message.getOnce())
   }
 
   /**

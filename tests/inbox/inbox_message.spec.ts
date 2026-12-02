@@ -86,15 +86,23 @@ test.group('InboxMessage', () => {
     assert.equal(m.getCategory(), 'c')
   })
 
-  test('last of key/once wins', ({ assert }) => {
-    assert.deepEqual(InboxMessage.make('T').once('a').key('b').getUniqueKey(), {
-      key: 'b',
-      mode: 'key',
-    })
-    assert.deepEqual(InboxMessage.make('T').key('a').once('b').getUniqueKey(), {
-      key: 'b',
-      mode: 'once',
-    })
+  // Fails if key() and once() share one slot again (the last call winning).
+  test('key and once are kept apart, in any order', ({ assert }) => {
+    for (const m of [
+      InboxMessage.make('T').once('a').key('b'),
+      InboxMessage.make('T').key('b').once('a'),
+    ]) {
+      assert.equal(m.getKey(), 'b')
+      assert.equal(m.getOnce(), 'a')
+      // The deprecated view: the key first.
+      assert.deepEqual(m.getUniqueKey(), { key: 'b', mode: 'key' })
+    }
+    const onceOnly = InboxMessage.make('T').once('a')
+    assert.isNull(onceOnly.getKey())
+    assert.deepEqual(onceOnly.getUniqueKey(), { key: 'a', mode: 'once' })
+    const plain = InboxMessage.make('T')
+    assert.isNull(plain.getKey())
+    assert.isNull(plain.getOnce())
   })
 
   test('actor from toInboxActor()', ({ assert }) => {

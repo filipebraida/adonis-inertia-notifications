@@ -22,6 +22,9 @@ copyright (c) Protone Media B.V.:
 - muting a thread on the server: the delivery rule that skips a send in a
   muted thread (the reference's `ApplyDeliveryRules`, in `withInboxRules()`
   and the inbox manager), and its tests;
+- `key()` and `once()` together: the replacement rules of a keyed row
+  (the reference's `acceptsReplacement`, `fillReplacement` and
+  `ReplacesNotifications`, in the inbox manager), and their tests;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

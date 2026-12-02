@@ -19,8 +19,9 @@ interface SendContext {
 
 /**
  * Makes a Facteur notification follow the inbox's rules on every channel:
- * a send the `inbox` channel would skip (a muted thread, and in time a
- * repeated `once()`) is skipped whole, mail and the others included. The
+ * a send the `inbox` channel would skip (a muted thread, a `once()` key
+ * already sent, a `key()` held by a row stored with `once()` alone) is
+ * skipped whole, mail and the others included. The
  * reference does this with a global listener on Laravel's
  * `NotificationSending`; Facteur has no such hook, so it goes through each
  * class's `shouldSend()`. Without the mixin only the inbox channel skips.
@@ -38,6 +39,9 @@ interface SendContext {
  *   kept on the instance (Facteur makes one per recipient and send) and
  *   handed to the `inbox` channel, so the builder must not depend on being
  *   called again.
+ * - It is a check before the write (`manager.wouldStore()`): two sends
+ *   racing can both pass it while the inbox keeps one, so the other
+ *   channels may then send twice.
  * - The recipient is the one the channel would store for (the notifiable's
  *   `inbox` targets and the send's tenant); a notifiable without one, or a
  *   class without `asInboxMessage()`, is sent as usual.
