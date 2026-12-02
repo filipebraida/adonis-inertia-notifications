@@ -2091,7 +2091,8 @@ screen-reader-only "Unread:"), and the parts by `[data-inbox-bell]`,
 `[data-inbox-action-error]` and `[data-inbox-view-all]`; an item's snooze
 parts by `[data-inbox-snooze]` (the button), `[data-inbox-snooze-options]`
 and `[data-inbox-snooze-option="tomorrow"]` (its times),
-`[data-inbox-snoozed-until]`, the mute parts by `[data-inbox-mute]` and
+`[data-inbox-snoozed-until]`, the live region of the times by
+`[data-inbox-snooze-status]`, the mute parts by `[data-inbox-mute]` and
 `[data-inbox-muted]`, the actors by `[data-inbox-actors]`, and the
 selection bar's times by `[data-inbox-batch-snooze-options]` and
 `[data-inbox-batch-snooze-option="<key>"]`.
@@ -2374,6 +2375,25 @@ usual meaning on the buttons and links inside an item. On the list page
 - **The list page** renders its tabs and chips as links with
   `aria-current="page"`, and each day as an `h2` that names the list of that
   day.
+- **Snooze times**: the snooze button (<kbd>H</kbd>) is a disclosure, with
+  `aria-expanded` and `aria-controls`; it opens a `role="group"` of buttons,
+  named by `inbox_snooze_until`, whose first one takes the focus.
+  <kbd>Tab</kbd> moves between the times (the arrow keys are not part of
+  this pattern), <kbd>Escape</kbd> closes only the group and puts the focus
+  back on the button, and one group is open on the page at a time (the
+  selection bar's batch times follow the same rules). When a time chosen
+  after the group sat open has gone by, fresh times replace the stale ones
+  and a polite live region in the group (`[data-inbox-snooze-status]`)
+  says so (`inbox_snooze_times_updated`).
+- **Busy rows**: a change waiting for the server marks its row, and the
+  control that was pressed, `aria-busy` only after 300 ms, so a quick
+  answer never makes a screen reader announce a busy state.
+- **Muted threads**: the mute button is named after the action and the
+  item ("Mute thread: …", "Unmute thread: …"), and a muted item shows a
+  text note ("Thread muted", `inbox_muted`) with a decorative icon.
+- **Actors**: the stacked avatars are `aria-hidden`; their text
+  alternative is the actors line next to them ("Sophie and 3 others",
+  `inbox_actors_and_others`).
 - **Live regions**: the selection count is polite; toasts are announced as
   plain text, errors assertively (see the Toaster above). A failed action
   shows a `role="alert"` message above the list.
