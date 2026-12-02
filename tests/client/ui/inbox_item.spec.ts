@@ -445,6 +445,22 @@ test.group('snooze times, in the local time of the browser', (group) => {
     assert.equal(snoozeTime('nope', Date.parse('2026-11-16T15:00:00Z'), 'en'), '')
   })
 
+  // Fails if a snooze a week or more ahead shows only its weekday ("Tue 9:00 AM" would read
+  // as this week's), or one in another year leaves the year out.
+  test('a snooze time a week or more ahead adds the day and month, and the year when other', ({
+    assert,
+  }) => {
+    const now = Date.parse('2026-11-16T15:00:00Z')
+    const text = (until: string, locale: string) =>
+      snoozeTime(until, now, locale).replace(/\s/g, ' ')
+    // Six days and 23 hours ahead: still the weekday alone.
+    assert.equal(text('2026-11-23T14:00:00Z', 'en'), 'Mon 9:00 AM')
+    assert.equal(text('2026-11-24T14:00:00Z', 'en'), 'Tue, Nov 24, 9:00 AM')
+    assert.equal(text('2026-11-24T14:00:00Z', 'pt-BR'), 'ter., 24 de nov., 9:00')
+    assert.equal(text('2027-01-05T14:00:00Z', 'en'), 'Tue, Jan 5, 2027, 9:00 AM')
+    assert.equal(text('2027-01-05T14:00:00Z', 'pt-BR'), 'ter., 5 de jan. de 2027, 9:00')
+  })
+
   // Fails if the formatter of a snooze time is kept from another zone: the time would be
   // the old zone's while "today" follows the new one (test order, or the OS zone changing).
   test('a snooze time follows the zone in effect when it is formatted', ({ assert }) => {

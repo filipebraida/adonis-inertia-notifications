@@ -445,9 +445,10 @@ export function snoozeOptions(labels: InboxItemLabels | undefined, now: Date): S
 
 /**
  * When a snooze ends, for "Snoozed until …": the time alone when it is
- * today, else the weekday and the time, such as "Tue 9:00 AM", in the
- * locale (the browser's when undefined) and the browser's zone. An
- * unreadable time is `''`.
+ * today, else the weekday and the time, such as "Tue 9:00 AM"; a week or
+ * more ahead, the day and month too ("Tue, Nov 24, 9:00 AM"), and the year
+ * when it is not this one. In the locale (the browser's when undefined) and
+ * the browser's zone. An unreadable time is `''`.
  */
 export function snoozeTime(
   until: string | Date,
@@ -456,10 +457,22 @@ export function snoozeTime(
 ): string {
   const date = new Date(until)
   if (Number.isNaN(date.getTime())) return ''
-  const today = new Date(now).toDateString() === date.toDateString()
+  const from = new Date(now)
+  const today = from.toDateString() === date.toDateString()
+  // A weekday alone would read as this week's past six days ahead.
+  const far = date.getTime() - from.getTime() >= 7 * 86_400_000
   const options: Intl.DateTimeFormatOptions = today
     ? { hour: 'numeric', minute: '2-digit' }
-    : { weekday: 'short', hour: 'numeric', minute: '2-digit' }
+    : far
+      ? {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          ...(date.getFullYear() === from.getFullYear() ? {} : { year: 'numeric' }),
+          hour: 'numeric',
+          minute: '2-digit',
+        }
+      : { weekday: 'short', hour: 'numeric', minute: '2-digit' }
   // Not cached: a formatter keeps the zone it was made in, while "today"
   // above follows the zone in effect now (the OS zone may change while the
   // page is open). Only snoozed rows call this, once a minute.
