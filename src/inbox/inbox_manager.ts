@@ -295,6 +295,14 @@ const RELOOKUP_ATTEMPTS = 5
 /** What a write on a locked row returns when it changed nothing: the row moved or went. */
 const MOVED: unique symbol = Symbol('moved')
 
+/**
+ * Whether a transaction is nested (a savepoint): its `after('commit')`
+ * hooks run when it is released, with the outer transaction still open.
+ */
+function isNested(trx: TransactionClientContract): boolean {
+  return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
+}
+
 /** The owner of a row, as a target (no tenant is stored as ''). */
 function ownerOf(row: Pick<InboxNotification, 'notifiableType' | 'notifiableId' | 'tenantId'>) {
   return {
@@ -599,14 +607,25 @@ export class InboxManager {
    *
    * Called once per `store()`, after the write and only by the send that
    * wrote: never for a skipped send (muted, `once()` repeated, the loser of
-   * a race) nor for anything but `store()` (wake, import). Without a
-   * caller's transaction, after the manager's own one committed: the
-   * limiter is never asked while a row lock is held, and on SQLite's
-   * one-connection pool its database store could not be. The flag is
-   * written only when over the limit (the rare case): the row was stored
-   * with `throttled = false`, and a bump resets it, so a row keeps the flag
-   * of its latest delivery, as in the reference. A limiter that fails is
-   * logged once and the delivery goes through unthrottled.
+   * a race) nor for anything but `store()` (wake, import). The limiter is
+   * never asked while a row lock is held, and on SQLite's one-connection
+   * pool its database store could not be:
+   *
+   * - without a caller's transaction, after the manager's own one committed;
+   * - in a caller's transaction, once it commits (its `after('commit')`
+   *   hook, which `commit()` awaits): a delivery rolled back never counts,
+   *   so it cannot make later real sends arrive quietly. The flag is then
+   *   written on the manager's connection, and the row `store()` returned
+   *   reads `throttled: false` until then;
+   * - in a nested transaction (a savepoint) as before, in it: its commit
+   *   hook runs when the savepoint is released, with the outer transaction
+   *   still open (on SQLite holding the one connection), so a rollback of
+   *   the outer transaction after that still counts.
+   *
+   * The flag is written only when over the limit (the rare case): the row
+   * was stored with `throttled = false`, and a bump resets it, so a row
+   * keeps the flag of its latest delivery, as in the reference. A limiter
+   * that fails is logged once and the delivery goes through unthrottled.
    */
   async #deliver(
     target: NotifiableRef,
@@ -614,21 +633,49 @@ export class InboxManager {
     { row, replaces }: Written,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification> {
-    const throttled = await this.#throttled(target, message.getCategory())
-    if (throttled) {
-      await (trx ?? this.db.connection())
-        .from(this.config.table)
-        .where('id', row.id)
-        .where(ownerScope(target))
-        .update({ throttled: true })
-      row.throttled = true
-      row.$hydrateOriginals()
-    }
     const opts: AnnounceOptions = {}
     if (replaces !== undefined) opts.replaces = replaces
+    if (trx && !isNested(trx)) {
+      trx.after('commit', async () => {
+        let throttled = false
+        try {
+          throttled = await this.#countAndFlag(this.db.connection(), target, message, row)
+        } catch (error) {
+          // The send committed: a failed flag write must not cost its arrival.
+          throttled = true
+          this.#report(error)
+        }
+        if (throttled || message.isQuiet()) opts.quiet = true
+        await this.#announce(target, row.id, null, opts)
+      })
+      return row
+    }
+    const throttled = await this.#countAndFlag(trx ?? this.db.connection(), target, message, row)
     if (throttled || message.isQuiet()) opts.quiet = true
     await this.#announce(target, row.id, trx, opts)
     return row
+  }
+
+  /**
+   * Counts a delivery against its category's throttle and, when it is
+   * over, flags its row (on `client`, by id and owner). Whether it was over.
+   */
+  async #countAndFlag(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    message: InboxMessage,
+    row: InboxNotification
+  ): Promise<boolean> {
+    const throttled = await this.#throttled(target, message.getCategory())
+    if (!throttled) return false
+    await client
+      .from(this.config.table)
+      .where('id', row.id)
+      .where(ownerScope(target))
+      .update({ throttled: true })
+    row.throttled = true
+    row.$hydrateOriginals()
+    return true
   }
 
   /**
@@ -2573,8 +2620,7 @@ export class InboxManager {
 
     if (!trx) return send(this.db.connection())
 
-    const nested = Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
-    if (!nested) {
+    if (!isNested(trx)) {
       trx.after('commit', () => send(this.db.connection()))
       return
     }

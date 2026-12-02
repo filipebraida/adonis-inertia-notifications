@@ -166,7 +166,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (`arrived { quiet: true }`: counted and listed, no toast, no
   `onArrival`). Each stored delivery counts (a new item, a `key()`
   replacement, a collapsed send); skipped sends and imports do not. A
-  limiter that fails, or does not answer within 2 seconds, stores
+  send inside your transaction is counted when it commits, so one rolled
+  back never counts (in a nested transaction, when the savepoint is
+  released). A limiter that fails, or does not answer within 2 seconds, stores
   unthrottled and logs once, and is left alone for 30 seconds. Type
   `InboxThrottleConfig`.
 - **Import.** `inbox.import(target, message, { sourceId, sentAt, readAt? })`

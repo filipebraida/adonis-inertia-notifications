@@ -459,8 +459,9 @@ export default defineConfig({
 - **Use a shared store** (redis or database) when the app runs more than
   one process (several web servers, queue workers): the memory store
   counts per process, so each one lets `limit` through. On SQLite, whose
-  pool has one connection, prefer redis or memory for sends inside your
-  transaction: the database store would wait for that connection.
+  pool has one connection, prefer redis or memory for sends inside a
+  **nested** transaction of yours (see below): the database store would
+  wait for that connection.
 - Each owner and tenant counts apart, per category, under the limiter key
   `inbox:<type>:<id>:<tenant>:<category>` (a SHA-256 of it when it is
   long or a part holds a colon).
@@ -470,9 +471,16 @@ export default defineConfig({
   race) does not count, nor does `inbox.import()`. The item keeps the flag
   of its **latest** delivery: a replacement or collapse under the limit
   clears it.
-- Counted after the write. Inside your transaction (`.useTransaction()`)
-  it is counted, and the flag written, in it; a rollback afterwards still
-  counts. Outside one, after the inbox's own transaction commits.
+- Counted after the write, once it is committed. Outside a transaction
+  of yours, after the inbox's own transaction commits. Inside yours
+  (`.useTransaction()`), when it commits (an `after('commit')` hook, which
+  `trx.commit()` waits for, at most the limiter's 2 seconds): a send whose
+  transaction rolls back is never counted. The flag is then written after
+  your commit, so the row `store()` returned reads `throttled: false`
+  until then. Inside a **nested** transaction (a savepoint) it is counted
+  and flagged in it, when the send is stored: a rollback of the outer
+  transaction afterwards still counts (pass the outer transaction to
+  avoid it).
 - A limiter that fails (its store is down), or takes more than 2 seconds
   to answer, never loses a notification: it is stored and announced as not
   throttled, and the failure is logged once until the limiter counts again.

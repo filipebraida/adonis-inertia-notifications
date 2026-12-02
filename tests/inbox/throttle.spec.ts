@@ -261,19 +261,67 @@ test.group('InboxManager | throttle', (group) => {
     assert.deepEqual(await flags(), [false])
   })
 
-  // Fails if a send in the caller's transaction is not flagged in it, or announced before commit.
-  test("in the caller's transaction the flag is written in it, the arrival after commit", async ({
+  // Fails if a send in the caller's transaction is counted before it
+  // commits, or not flagged and announced quietly once it has.
+  test("in the caller's transaction it is counted, flagged and announced after commit", async ({
     assert,
   }) => {
-    const { manager, db, arrived, flags } = await setup({
+    const { manager, db, arrived, flags, limiter } = await setup({
       throttle: { comments: { limit: 1, seconds: 60 } },
     })
     await manager.store(me, comment())
     await db.transaction(async (trx) => {
       const row = await manager.store(me, comment().useTransaction(trx))
-      assert.isTrue(row!.throttled)
+      // Not counted yet: the flag is unknown until the commit.
+      assert.isFalse(row!.throttled)
+      assert.lengthOf(limiter.calls, 1)
       assert.lengthOf(arrived, 1)
     })
+    assert.lengthOf(limiter.calls, 2)
+    assert.deepEqual(await flags(), [false, true])
+    assert.isTrue(arrived[1].quiet)
+  })
+
+  // Fails if a delivery in a transaction that rolls back still counts: the
+  // next real send would arrive quietly, throttled by a notification nobody got.
+  test("a delivery in the caller's transaction that rolls back is not counted", async ({
+    assert,
+  }) => {
+    const { manager, db, arrived, flags, limiter } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+    await assert.rejects(() =>
+      db.transaction(async (trx) => {
+        await manager.store(me, comment().useTransaction(trx))
+        throw new Error('the app gave up')
+      })
+    )
+    assert.lengthOf(limiter.calls, 0)
+
+    const row = await manager.store(me, comment())
+
+    assert.isFalse(row!.throttled)
+    assert.deepEqual(await flags(), [false])
+    assert.isUndefined(arrived[0].quiet)
+  })
+
+  // A savepoint's commit hook runs when it is released, with the outer
+  // transaction still open: counted there, before the outer commit (and
+  // so still counted if the outer one rolls back, as documented). Fails
+  // if the nested case waits for a commit that never comes to it, or
+  // reads on another connection while the outer one holds it (SQLite).
+  test('in a nested transaction it is counted and flagged in it', async ({ assert }) => {
+    const { manager, db, arrived, flags, limiter } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+    await manager.store(me, comment())
+    await db.transaction(async (outer) => {
+      await outer.transaction(async (inner) => {
+        const row = await manager.store(me, comment().useTransaction(inner))
+        assert.isTrue(row!.throttled)
+      })
+    })
+    assert.lengthOf(limiter.calls, 2)
     assert.deepEqual(await flags(), [false, true])
     assert.isTrue(arrived[1].quiet)
   })
