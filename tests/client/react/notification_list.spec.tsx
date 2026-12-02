@@ -1734,11 +1734,12 @@ test.group('NotificationList | server render and hydration', (group) => {
       assert.include(html, 'aria-label="Tirar da soneca: Server row"')
       const h = await hydrateWith(html, tree)
       assert.deepEqual(h.errors, [])
-      // Right after hydration the time is the browser's (Tokyo, the next day at 00:00),
-      // not the server's text kept by suppressHydrationWarning until the next change.
+      // Right after hydration the time is the browser's (Tokyo, the next day at 00:00,
+      // which pt-BR writes "0:00" next to a date), not the server's text kept by
+      // suppressHydrationWarning until the next change.
       const until = h.container.querySelector('[data-inbox-snoozed-until]')
       assert.isNotNull(until)
-      assert.match(until!.textContent!, /Adiada até .*00:00/)
+      assert.match(until!.textContent!, /Adiada até .*3 de dez\. de 2099, 0?0:00/)
       assert.notMatch(until!.textContent!, /15:00/)
       await h.unmount()
     } finally {
