@@ -18,7 +18,7 @@ export { transmitAdapter } from './realtime.js'
 export type { RealtimeAdapter } from './realtime.js'
 export { runAction } from './actions.js'
 export { InboxHttpError } from './http.js'
-export { unreadCount } from './inbox_store.js'
+export { itemHref, unreadCount } from './inbox_store.js'
 export type {
   InboxApi,
   InboxBatchAction,
@@ -27,6 +27,7 @@ export type {
   InboxView,
   InboxViewState,
   LoadOptions,
+  MarkAllScope,
   OpenClick,
 } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'

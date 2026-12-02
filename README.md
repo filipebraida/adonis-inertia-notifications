@@ -907,8 +907,8 @@ View state:
 | `archive(id)` / `unarchive(id)`        | Optimistic; the item leaves one list and enters a loaded archived (or inbox) list where it belongs.                                                                                                                                                                     |
 | `remove(id)`                           | Deletes the item (`'delete'` in `allowedActions`).                                                                                                                                                                                                                      |
 | `complete(id, action?)`                | Completes an actionable item.                                                                                                                                                                                                                                           |
-| `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest one shown.                                                                                                                                                                                                   |
-| `archiveAll({ category? })`            | Archives every item, or one category's, up to the newest one shown.                                                                                                                                                                                                     |
+| `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest row this view shows.                                                                                                                                                                                         |
+| `archiveAll({ category? })`            | Archives every item, or one category's, up to the newest row this view shows.                                                                                                                                                                                           |
 | `markAllSeen()`                        | Call when the panel opens.                                                                                                                                                                                                                                              |
 | `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                           |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                              |
@@ -925,12 +925,36 @@ How a view decides membership:
   item read while listed stays until the next load, so rows do not jump), and
   a category matches `item.category`. An item older than the pages loaded so
   far is left for `loadMore()` to bring.
-- A view on a configured tab cannot be judged in the browser (tabs match on
-  `meta` the server keeps to itself), so an arrival, or a change that may
-  bring an item in (`unarchive`, `update`, `archive` into an archived tab,
-  `unread` into an unread tab), fetches its first page again, once per burst
-  of messages. A held tab view puts the new rows of that refetch in
-  `pending`.
+- A view on a configured tab uses the item's `tabs` (the keys of the tabs
+  it matches, which the server computes, since a tab's meta stays there),
+  with the same filter and category rules. Pages already loaded stay: an
+  arrival or an unarchive is inserted, an edit (`update`) that moves an item
+  to another category or tab takes it out of one view and into another.
+- A message received while a view loads a page is replayed on top of that
+  page; past 20 of them, the view reloads its first page instead.
+
+Views live as long as something renders them:
+
+- A view nobody subscribes to (no mounted `useNotifications({ view })`) is not
+  reloaded in the background (revision change, reconnect, overflow): it
+  unloads (`loaded: false`, no items), and its next `load()` fetches it
+  fresh. The `'default'` view is always kept, for code that reads
+  `client.inbox.view().store.getSnapshot()` without subscribing.
+- `inbox.releaseView(name)` forgets a view at once: answers in flight are
+  ignored and its functions do nothing; `view(name)` then creates a new one.
+- `client.destroy()` also stops the inbox: answers in flight are ignored and
+  later calls do nothing.
+
+The bulk changes of the hook (`markAllRead`, `archiveAll`, `markAllSeen`)
+are bound to its view: the `before` bound is the newest row that view shows.
+Called on the core API without `view`, the bound is the newest row of every
+loaded list outside the archive. Either way, an item a view holds in
+`pending` was not seen and never sets the bound.
+
+`itemHref(item)` returns the url a row may render as `<a href>`, or
+`undefined` when there is none or the url rule refuses it. Render the row as
+a link only then: `open(item, event)` leaves modified clicks (new tab...) to
+the browser.
 
 `unreadCount(state, { category } | { tab })` reads the number for a chip or
 a tab: the live `counts.categories` / `counts.tabs`, falling back to the
@@ -946,12 +970,16 @@ inbox.categories.map((c) => `${c.label} (${unreadCount(inbox, { category: c.key 
 #### Arrivals
 
 `getNotificationsClient().inbox.onArrival(listener)` calls the listener once
-per item that arrives in real time, with the item (fetched once and shared
-with every view), after the views show it. Not for items a page or
-`loadMore()` brings, not for a replayed or repeated message, and not for an
-item deleted before it could be fetched. It returns a function that stops
-it. Each tab gets the realtime message itself; another tab's actions are
-never announced as arrivals.
+per arrival message, with the item (fetched once and shared with every
+view and listener). It runs once the views that are not loading a page
+show the item; a view that is loading one shows it when that page lands.
+The same message seen twice (a duplicate delivery) is announced once; a
+`key()` re-send (the same id, a new message) is announced again, and its
+new content replaces the old row in every view. An edit (`update`) is never
+announced, nor are items a page or `loadMore()` brings, replays, or an item
+deleted before it could be fetched. It returns a function that stops it.
+Each tab gets the realtime message itself; another tab's actions are never
+announced as arrivals.
 
 ```ts
 const stop = getNotificationsClient()!.inbox.onArrival((item) => playSound(item))

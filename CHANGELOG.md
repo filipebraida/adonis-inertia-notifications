@@ -91,6 +91,18 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - `client.configure({ errorToasts })` switches error toasts at runtime
   without re-creating the client.
 - Read and archive guesses also move `counts.categories`.
+- Tab views place items by the `tabs` each item carries (no refetch, the
+  loaded pages stay); an `update` moves an item between views.
+- Views nobody renders are not reloaded in the background (they unload);
+  `inbox.releaseView(name)` forgets one; `client.destroy()` also stops the
+  inbox. The `'default'` view is always kept.
+- `holding` in the view state; `itemHref(item)` (url rule) from `./client`
+  and `./react`.
+- `onArrival` is per message (`id@at`): a `key()` re-send is announced again
+  and shows its new content; a duplicate is announced once; `update` never.
+- `markAllRead` / `archiveAll` / `markAllSeen` take `view` (the hook passes
+  its own): the bound is that view's newest row; held items never count.
+- `loadMore` drops a page whose cursor a background reload replaced.
 
 ### UI foundation
 

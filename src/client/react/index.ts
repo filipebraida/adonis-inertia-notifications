@@ -23,6 +23,7 @@ import {
 export {
   DEFAULT_TRANSLATIONS,
   getNotificationsClient,
+  itemHref,
   unreadCount,
   resolveIcon,
   setIconResolver,
@@ -48,6 +49,7 @@ export type {
   InboxState,
   InboxViewState,
   LoadOptions,
+  MarkAllScope,
   OpenClick,
   InitOptions,
   RuntimeOptions,

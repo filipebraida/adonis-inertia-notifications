@@ -250,6 +250,9 @@ export function initNotifications(
       if (changes.errorToasts !== undefined) {
         offErrorToasts()
         offErrorToasts = connectErrorToasts(toast, bindings, changes.errorToasts)
+        // The stored options are what a repeated `initNotifications()` (HMR)
+        // compares against: keeping them current avoids a spurious
+        // "options ignored" warning after a runtime change.
         if (active?.client === client) active.opts.errorToasts = changes.errorToasts
       }
     },
@@ -262,6 +265,8 @@ export function initNotifications(
       // this client (see the React client resolver), so the change they get
       // here re-renders them against these stores rather than a missing one.
       toast.destroy()
+      // Answers in flight land nowhere, and later inbox calls do nothing.
+      inbox.destroy()
       if (active?.client === client) active = null
     },
   }

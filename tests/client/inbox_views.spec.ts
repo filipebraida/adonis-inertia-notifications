@@ -3,7 +3,7 @@ import { test } from '@japa/runner'
 
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { unreadCount } from '../../src/client/core/inbox_store.ts'
+import { itemHref, unreadCount } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -69,6 +69,7 @@ test.group('Inbox views | independent lists', () => {
         loading: false,
         error: null,
         pending: [],
+        holding: false,
       }
     )
     assert.isTrue(Object.isFrozen(api.view('panel').store.getServerSnapshot()))
@@ -186,13 +187,15 @@ test.group('Inbox views | independent lists', () => {
 })
 
 test.group('Inbox views | identity and revisions', () => {
-  test('a new revision reloads every loaded view in the background', async ({ assert }) => {
+  test('a new revision reloads every subscribed view in the background', async ({ assert }) => {
     const { api, all, unread, snap, urls } = await twoViews()
+    const offs = [all, unread].map((v) => v.store.subscribe(() => {}))
     api.hydrate(prop({ revision: 'r2', counts: counts(2, 2) }))
     assert.isFalse(snap(all).loading)
     await tick()
     assert.sameMembers(urls(), [`get ${BASE}`, `get ${BASE}?filter=unread`])
     assert.isTrue(snap(unread).loaded)
+    offs.forEach((off) => off())
   })
 
   test('a logout clears every view but keeps what each one shows', async ({ assert }) => {
@@ -488,43 +491,305 @@ test.group('Inbox views | arrivals', () => {
 })
 
 test.group('Inbox views | tab views', () => {
-  test('a tab view refetches its first page on an arrival instead of guessing', async ({
+  /** A tab view on 'urgent' with one item, paged (more to load). */
+  async function tabView(routes: Parameters<typeof inboxWith>[0] = {}) {
+    const ctx = inboxWith({
+      [`get ${BASE}?tab=urgent`]: list([item(A, { tabs: ['urgent'] })], counts(1, 1), A),
+      [`get ${BASE}?tab=urgent&cursor=${A}`]: list([item(C, { tabs: ['urgent'] })], counts(1, 1)),
+      ...routes,
+    })
+    ctx.api.hydrate(prop())
+    const urgent = ctx.api.view('urgent')
+    const off = urgent.store.subscribe(() => {})
+    await urgent.load({ tab: 'urgent' })
+    await urgent.loadMore()
+    ctx.bindings.requests.length = 0
+    return { ...ctx, urgent, off, snap: () => urgent.store.getSnapshot() }
+  }
+
+  test('an arrival enters a tab view when its tabs name it, without a refetch', async ({
     assert,
   }) => {
-    const { api, urls, table } = inboxWith({
-      [`get ${BASE}?tab=urgent`]: list([item(A)], counts(1, 1)),
-      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(2, 2) }),
+    const OTHER = id(11)
+    const { api, snap, urls } = await tabView({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW, { tabs: ['urgent'] }), counts: counts(2, 2) }),
+      [`get ${BASE}/${OTHER}`]: ok({ item: item(OTHER, { tabs: [] }), counts: counts(3, 3) }),
     })
-    api.hydrate(prop())
-    const urgent = api.view('urgent')
-    await urgent.load({ tab: 'urgent' })
-    table[`get ${BASE}?tab=urgent`] = list([item(NEW), item(A)], counts(2, 2))
     await api.receive(arrived(NEW, counts(2, 2)))
-    await api.receive(arrived(id(11), counts(3, 3)))
-    await tick(5)
-    await tick(5)
-    assert.deepEqual(ids(urgent.store.getSnapshot().items), [NEW, A])
-    // Two arrivals in a row coalesce into one refetch.
-    assert.lengthOf(
-      urls().filter((u) => u === `get ${BASE}?tab=urgent`),
-      2
-    )
+    await api.receive(arrived(OTHER, counts(3, 3)))
+    await tick()
+    // The scrolled pages stay; only the matching arrival is added.
+    assert.deepEqual(ids(snap().items), [NEW, A, C])
+    assert.deepEqual(urls(), [`get ${BASE}/${NEW}`, `get ${BASE}/${OTHER}`])
   })
 
-  test('a holding tab view puts the new rows of its refetch in pending', async ({ assert }) => {
-    const { api, table } = inboxWith({
-      [`get ${BASE}?tab=urgent`]: list([item(A)], counts(1, 1)),
+  test('a holding tab view keeps a matching arrival in pending', async ({ assert }) => {
+    const { api, urgent, snap } = await tabView({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW, { tabs: ['urgent'] }), counts: counts(2, 2) }),
     })
-    api.hydrate(prop())
-    const urgent = api.view('urgent')
-    await urgent.load({ tab: 'urgent' })
     urgent.holdArrivals(true)
-    table[`get ${BASE}?tab=urgent`] = list([item(NEW), item(A)], counts(2, 2))
     await api.receive(arrived(NEW, counts(2, 2)))
-    await tick(5)
-    await tick(5)
-    assert.deepEqual(ids(urgent.store.getSnapshot().items), [A])
-    assert.deepEqual(ids(urgent.store.getSnapshot().pending), [NEW])
+    await tick()
+    assert.deepEqual(ids(snap().items), [A, C])
+    assert.deepEqual(ids(snap().pending), [NEW])
+  })
+
+  test('an update that changes the tabs moves the item between views', async ({ assert }) => {
+    const { api, snap, table, bindings } = await tabView({
+      [`get ${BASE}`]: list([item(B, { tabs: [] }), item(A, { tabs: ['urgent'] })], counts(2, 2)),
+    })
+    const all = api.view()
+    await all.load()
+    bindings.requests.length = 0
+    // B now matches the tab, A no longer does.
+    table[`get ${BASE}/${B}`] = ok({ item: item(B, { tabs: ['urgent'] }), counts: counts(2, 2) })
+    table[`get ${BASE}/${A}`] = ok({ item: item(A, { tabs: [] }), counts: counts(2, 2) })
+    await api.receive({
+      event: 'changed',
+      change: { action: 'update', ids: [A, B] },
+      counts: counts(2, 2),
+    })
+    await tick()
+    assert.deepEqual(ids(snap().items), [B, C])
+    assert.deepEqual(ids(all.store.getSnapshot().items), [B, A])
+    assert.lengthOf(bindings.requests, 2)
+  })
+
+  test('unarchiving elsewhere puts a matching item back in the tab view', async ({ assert }) => {
+    const { api, snap, table } = await tabView({
+      [`get ${BASE}?filter=archived`]: list([item(B, { tabs: ['urgent'], archivedAt: 'x' })]),
+    })
+    const archived = api.view('archived')
+    await archived.load({ filter: 'archived' })
+    table[`post ${BASE}/${B}/unarchive`] = change('unarchive', [B], counts(2, 2))
+    await api.unarchive(B)
+    assert.deepEqual(ids(snap().items), [A, B, C])
+  })
+})
+
+test.group('Inbox views | fix round', () => {
+  test('a key() re-send shows the new content in every view', async ({ assert }) => {
+    let title = 'First'
+    const { api, all, unread, snap } = await twoViews({
+      [`get ${BASE}/${NEW}`]: () => ok({ item: item(NEW, { title }), counts: counts(3, 3) }),
+    })
+    await api.receive(arrived(NEW, counts(3, 3, 1)))
+    await tick()
+    title = 'Second'
+    await api.receive(arrived(NEW, counts(3, 3, 2)))
+    await tick()
+    assert.equal(snap(all).items[0].title, 'Second')
+    assert.equal(snap(unread).items[0].title, 'Second')
+  })
+
+  test('onArrival: a re-send is announced again, the same message once, an update never', async ({
+    assert,
+  }) => {
+    const { api } = await twoViews({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(3, 3) }),
+    })
+    const seen: string[] = []
+    api.onArrival((i) => seen.push(i.id))
+    const first = arrived(NEW, counts(3, 3, 1))
+    await api.receive(first)
+    // The same message again (another path, or a duplicate delivery).
+    await api.receive({ ...first })
+    await tick()
+    assert.lengthOf(seen, 1)
+    await api.receive(arrived(NEW, counts(3, 3, 2)))
+    await tick()
+    assert.lengthOf(seen, 2)
+    await api.receive({
+      event: 'changed',
+      change: { action: 'update', ids: [NEW] },
+      counts: counts(3, 3, 3),
+    })
+    await tick()
+    assert.lengthOf(seen, 2)
+  })
+
+  test('loadMore appends only while the cursor it started from still holds', async ({ assert }) => {
+    const more = deferred<HttpResponseLike>()
+    const page = deferred<HttpResponseLike>()
+    let first = true
+    const { api, table } = inboxWith({
+      [`get ${BASE}?cursor=${A}`]: () => more.promise,
+    })
+    table[`get ${BASE}`] = () => {
+      if (first) {
+        first = false
+        return list([item(A)], counts(1, 1), A)
+      }
+      return page.promise
+    }
+    api.hydrate(prop())
+    const v = api.view()
+    await v.load()
+    api.hydrate(prop({ revision: 'r2' }))
+    const paging = v.loadMore()
+    page.resolve(list([item(NEW), item(A)], counts(2, 2), NEW))
+    await tick()
+    more.resolve(list([item(B)], counts(2, 2)))
+    await paging
+    assert.deepEqual(ids(v.store.getSnapshot().items), [NEW, A])
+    assert.equal(v.store.getSnapshot().nextCursor, NEW)
+    assert.isFalse(v.store.getSnapshot().loading)
+  })
+
+  test('a held view’s background reload keeps only pending ids still on page one', async ({
+    assert,
+  }) => {
+    const N2 = id(10)
+    const { api, all, snap, table } = await twoViews({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(3, 3) }),
+      [`get ${BASE}/${N2}`]: ok({ item: item(N2), counts: counts(4, 4) }),
+    })
+    const off = all.store.subscribe(() => {})
+    all.holdArrivals(true)
+    await api.receive(arrived(NEW, counts(3, 3)))
+    await api.receive(arrived(N2, counts(4, 4)))
+    await tick()
+    assert.deepEqual(ids(snap(all).pending), [N2, NEW])
+    // NEW was deleted while its message was missed: the reload lacks it.
+    table[`get ${BASE}`] = list([item(N2), item(A), item(C)], counts(3, 3, 9))
+    await api.refresh()
+    assert.deepEqual(ids(snap(all).pending), [N2])
+    all.showPending()
+    assert.notInclude(ids(snap(all).items), NEW)
+    off()
+  })
+
+  test('a partial rollback leaves a view without the item untouched', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, table } = await twoViews()
+    const archivedView = api.view('archived')
+    await archivedView.load({ filter: 'archived' })
+    const before = snap(archivedView)
+    table[`post ${BASE}/${B}/unread`] = () => answer.promise
+    // B (read) is not in the unread view, but enters it with the action.
+    const unreading = api.unread(B)
+    assert.include(ids(snap(unread).items), B)
+    // Another message touches the counts, so the rollback is partial.
+    await api.receive({
+      event: 'changed',
+      change: { action: 'seen', ids: [C] },
+      counts: counts(5, 5, 7),
+    })
+    answer.resolve(fail(500))
+    await unreading
+    assert.strictEqual(snap(archivedView), before)
+    assert.isNotNull(snap(all).items.find((i) => i.id === B)!.readAt)
+    assert.notInclude(ids(snap(unread).items), B)
+  })
+
+  test('markAllRead bounds by the acting view, leaving what it holds out', async ({ assert }) => {
+    const { api, all, unread, table, bindings } = await twoViews({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(3, 3) }),
+    })
+    table[`post ${BASE}/read`] = change('read', [], counts(0, 0, 9))
+    all.holdArrivals(true)
+    await api.receive(arrived(NEW, counts(3, 3)))
+    await tick()
+    // The unread view shows NEW, the default one holds it.
+    assert.equal(unread.store.getSnapshot().items[0].id, NEW)
+    bindings.requests.length = 0
+    await api.markAllRead({ view: 'default' })
+    assert.deepEqual(bindings.requests[0].data, { before: A })
+    // Without a view, an id any view holds is not taken as seen either.
+    bindings.requests.length = 0
+    await api.markAllRead()
+    assert.deepEqual(bindings.requests[0].data, { before: A })
+  })
+
+  test('the view state says whether it holds arrivals', ({ assert }) => {
+    const { api } = inboxWith()
+    const v = api.view('p')
+    assert.isFalse(v.store.getSnapshot().holding)
+    v.holdArrivals(true)
+    assert.isTrue(v.store.getSnapshot().holding)
+    v.holdArrivals(false)
+    assert.isFalse(v.store.getSnapshot().holding)
+  })
+
+  test('itemHref gives the url only when it passes the url rule', ({ assert }) => {
+    assert.equal(itemHref(item(A, { url: '/invoices/1' })), '/invoices/1')
+    assert.isUndefined(itemHref(item(A, { url: null })))
+    assert.isUndefined(itemHref(item(A, { url: 'javascript:alert(1)' })))
+  })
+})
+
+test.group('Inbox views | lifetime', () => {
+  test('an unsubscribed view is not reloaded; it unloads, and a new load fetches', async ({
+    assert,
+  }) => {
+    const { api, unread, snap, urls, bindings } = await twoViews()
+    // The default view stays as it always was; 'unread' has no subscriber.
+    api.hydrate(prop({ revision: 'r2', counts: counts(2, 2) }))
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}`])
+    assert.isFalse(snap(unread).loaded)
+    assert.deepEqual(snap(unread).items, [])
+    bindings.requests.length = 0
+    const off = unread.store.subscribe(() => {})
+    await unread.load()
+    assert.deepEqual(urls(), [`get ${BASE}?filter=unread`])
+    // Subscribed now: the next revision reloads it.
+    bindings.requests.length = 0
+    api.hydrate(prop({ revision: 'r3', counts: counts(2, 2) }))
+    await tick()
+    assert.sameMembers(urls(), [`get ${BASE}`, `get ${BASE}?filter=unread`])
+    off()
+  })
+
+  test('random view names do not pile up requests', async ({ assert }) => {
+    const { api, urls, bindings } = inboxWith({ [`get ${BASE}`]: list([item(A)]) })
+    api.hydrate(prop())
+    for (let n = 0; n < 5; n++) {
+      const v = api.view(`w${n}`)
+      const off = v.store.subscribe(() => {})
+      await v.load()
+      off()
+    }
+    bindings.requests.length = 0
+    api.hydrate(prop({ revision: 'r2' }))
+    await api.refresh()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+  })
+
+  test('releaseView forgets a view; its late answers are ignored', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, bindings } = inboxWith({ [`get ${BASE}?filter=unread`]: () => page.promise })
+    api.hydrate(prop())
+    const v = api.view('panel')
+    const loading = v.load({ filter: 'unread' })
+    api.releaseView('panel')
+    page.resolve(list([item(A)]))
+    await loading
+    assert.deepEqual(v.store.getSnapshot().items, [])
+    assert.notStrictEqual(api.view('panel'), v)
+    bindings.requests.length = 0
+    await v.load()
+    assert.lengthOf(bindings.requests, 0)
+  })
+
+  test('destroy() ignores answers in flight and makes later calls no-ops', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, bindings } = inboxWith({ [`get ${BASE}`]: () => page.promise })
+    api.hydrate(prop())
+    const v = api.view()
+    const loading = v.load()
+    api.destroy()
+    page.resolve(list([item(A)], counts(9, 9, 9)))
+    await loading
+    assert.deepEqual(v.store.getSnapshot().items, [])
+    bindings.requests.length = 0
+    await api.receive(arrived(NEW, counts(5, 5, 10)))
+    await api.read(A)
+    await v.load()
+    await api.refresh()
+    api.hydrate(prop({ revision: 'r9', counts: counts(7, 7, 11) }))
+    assert.lengthOf(bindings.requests, 0)
+    assert.notDeepEqual(api.store.getSnapshot().counts, counts(7, 7, 11))
   })
 })
 

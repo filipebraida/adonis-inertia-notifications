@@ -7,18 +7,7 @@ import { resolveClientStores, type ClientStores } from './client.js'
 /** The actions every view shares (they apply to all of them). */
 export type InboxSharedActions = Pick<
   InboxApi,
-  | 'read'
-  | 'unread'
-  | 'archive'
-  | 'unarchive'
-  | 'remove'
-  | 'complete'
-  | 'markAllRead'
-  | 'markAllSeen'
-  | 'archiveAll'
-  | 'batch'
-  | 'open'
-  | 'refresh'
+  'read' | 'unread' | 'archive' | 'unarchive' | 'remove' | 'complete' | 'batch' | 'open' | 'refresh'
 > & {
   /** Runs a notification action (visit, external link or DOM event) through this client. */
   runAction(action: ActionData): void
@@ -26,11 +15,18 @@ export type InboxSharedActions = Pick<
   clearActionError(): void
 }
 
-/** The actions of one view: its loads, its error and its arrivals pill. */
+/**
+ * The actions of one view: its loads, its error, its arrivals pill, and the
+ * bulk changes, bounded by what this view shows.
+ */
 export type InboxViewActions = Pick<
   InboxView,
   'load' | 'loadMore' | 'clearError' | 'holdArrivals' | 'showPending'
->
+> & {
+  markAllRead(scope?: { category?: string | null }): Promise<void>
+  markAllSeen(): Promise<void>
+  archiveAll(scope?: { category?: string | null }): Promise<void>
+}
 
 export type InboxActions = InboxSharedActions & InboxViewActions
 
@@ -57,9 +53,6 @@ function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions 
       unarchive: inbox.unarchive,
       remove: inbox.remove,
       complete: inbox.complete,
-      markAllRead: inbox.markAllRead,
-      markAllSeen: inbox.markAllSeen,
-      archiveAll: inbox.archiveAll,
       batch: inbox.batch,
       open: inbox.open,
       refresh: inbox.refresh,
@@ -71,10 +64,14 @@ function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions 
   return actions
 }
 
-function viewActionsOf(view: InboxView): InboxViewActions {
+function viewActionsOf(inbox: InboxApi, view: InboxView): InboxViewActions {
   let actions = viewCache.get(view)
   if (!actions) {
+    const scoped = { view: view.name }
     actions = {
+      markAllRead: (scope) => inbox.markAllRead({ ...scope, ...scoped }),
+      markAllSeen: () => inbox.markAllSeen(scoped),
+      archiveAll: (scope) => inbox.archiveAll({ ...scope, ...scoped }),
       load: view.load,
       loadMore: view.loadMore,
       clearError: view.clearError,
@@ -107,5 +104,5 @@ export function useNotifications(opts: UseNotificationsOptions = {}): InboxState
     view.store.getSnapshot,
     view.store.getServerSnapshot
   )
-  return { ...shared, ...list, ...sharedActionsOf(stores), ...viewActionsOf(view) }
+  return { ...shared, ...list, ...sharedActionsOf(stores), ...viewActionsOf(inbox, view) }
 }

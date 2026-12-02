@@ -58,17 +58,35 @@ export function belongsTo(item: InboxItem, filter: InboxFilter): boolean {
 export interface ViewScope {
   filter: InboxFilter
   category: string | null
+  /** A configured tab key; the item's `tabs` (from the server) must name it. */
+  tab?: string | null
+}
+
+/** The category and tab of a list, which every item in it must match. */
+function inScope(item: InboxItem, scope: ViewScope): boolean {
+  if (scope.category !== null && item.category !== scope.category) return false
+  // `?? []`: items from a server that predates `tabs` match no tab.
+  return !scope.tab || (item.tabs ?? []).includes(scope.tab)
+}
+
+/**
+ * Whether an item already listed stays after it changed (an edit can move
+ * it to another category or tab). Like `belongsTo`, `unread` keeps a read
+ * item, so rows do not jump out under the cursor.
+ */
+export function staysInView(item: InboxItem, scope: ViewScope): boolean {
+  return inScope(item, scope) && belongsTo(item, scope.filter)
 }
 
 /**
  * Whether an item that is not listed yet (an arrival, or one changed in
  * another list) enters a list. Stricter than `belongsTo` for `unread`: a
  * read item stays in the unread list once listed, but never enters it.
- * Lists of a configured tab cannot be judged here (tabs match on `meta`
- * the server keeps to itself), so the store refetches them instead.
+ * A tab is judged by the item's `tabs`, which the server computes (a tab's
+ * meta stays on the server).
  */
 export function entersView(item: InboxItem, scope: ViewScope): boolean {
-  if (scope.category !== null && item.category !== scope.category) return false
+  if (!inScope(item, scope)) return false
   if (scope.filter === 'archived') return item.archivedAt !== null
   if (item.archivedAt !== null) return false
   return scope.filter !== 'unread' || item.readAt === null
