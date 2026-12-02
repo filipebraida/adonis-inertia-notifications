@@ -161,6 +161,44 @@ test.group('HTTP | snooze', (group) => {
     assert.equal(await status(api.post(`/${item}/snooze`, { until: tooFar })), 422)
   })
 
+  // Fails if the validator checks `until` before it is cut to the second:
+  // a time just inside the minute of skew whose whole second is outside it
+  // passes, and the manager's own check throws (a 500).
+  test('an `until` whose whole second is past the minute of skew is a 422, never a 500', async ({
+    assert,
+  }) => {
+    const { api, seed } = await setup()
+    const [item] = await seed(me, 2)
+    for (const route of ['single', 'batch'] as const) {
+      // Wait for a moment where now - 59.7 s falls late in its second
+      // (.700 to .900): the time is 300 ms inside the bound, its whole
+      // second 400 ms or more outside it.
+      while ((Date.now() + 300) % 1000 < 700 || (Date.now() + 300) % 1000 > 900) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      const until = new Date(Date.now() - 59_700).toISOString()
+      const res =
+        route === 'single'
+          ? await api.post(`/${item}/snooze`, { until })
+          : await api.post('/batch', { action: 'snooze', ids: [item], until })
+      assert.equal(res.status, 422, route)
+      assert.equal(res.body.errors?.[0]?.field, 'until', route)
+    }
+  })
+
+  // Fails without the controller's safety net: a RangeError of the manager
+  // (its clock read a moment after the validator's) would be a 500.
+  test('a RangeError of the manager about `until` is a 422', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [item] = await seed(me, 1)
+    ;(manager as any).snooze = async () => {
+      throw new RangeError('snooze: `until` is in the past')
+    }
+    const res = await api.post(`/${item}/snooze`, { until: from(HOUR).toISOString() })
+    assert.equal(res.status, 422)
+    assert.equal(res.body.errors[0].field, 'until')
+  })
+
   // Fails if an id of someone else can be snoozed.
   test('another user item answers 404', async ({ assert }) => {
     const { api, seed } = await setup()

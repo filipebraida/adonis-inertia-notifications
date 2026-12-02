@@ -48,7 +48,10 @@ const snoozeWindow = vine.createRule((value, _options, field) => {
   }
   // Read at validation time, not when the validator was compiled.
   const now = Date.now()
-  if (time < now - SNOOZE_CLOCK_SKEW_MS) {
+  // Checked as it will be stored, cut to the second (`wholeSeconds`): the
+  // manager checks that value again, and a time inside the bound whose
+  // whole second is not would pass here and fail there.
+  if (Math.floor(time / 1000) * 1000 < now - SNOOZE_CLOCK_SKEW_MS) {
     field.report('The {{ field }} field must be in the future', 'after', field)
   } else if (time > now + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
     field.report(

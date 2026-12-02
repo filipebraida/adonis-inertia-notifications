@@ -162,7 +162,18 @@ export class InboxController {
 
   async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
     const stored = wholeSeconds(until)
-    const changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx))
+    let changed: string[]
+    try {
+      changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx))
+    } catch (error) {
+      // The validator applies the manager's bounds to the same value, but
+      // reads the clock a moment earlier: a time at the very edge can pass
+      // it and be refused here. The client's input, so a 422, never a 500.
+      if (!(error instanceof RangeError)) throw error
+      throw new vineErrors.E_VALIDATION_ERROR([
+        { field: 'until', message: error.message, rule: 'after' },
+      ])
+    }
     return this.#changed(target, {
       action: 'snooze',
       ids: changed,
