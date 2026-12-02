@@ -251,11 +251,13 @@ export class Toast {
       dismissible: this.#dismissible,
       position: this.#position,
       toaster: this.#toaster,
-      data: { ...this.#data },
     }
     // Left out rather than sent as undefined, so the shape is the same
     // before and after a JSON round trip.
     if (this.#duration !== undefined) json.duration = this.#duration
+    // Only sent when set, like `duration`: an always-present `{}` made every
+    // server toast look like one with data, which is never deduplicated.
+    if (Object.keys(this.#data).length > 0) json.data = { ...this.#data }
     return json
   }
 

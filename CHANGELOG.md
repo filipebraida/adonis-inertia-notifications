@@ -8,8 +8,9 @@ Each is described in its section below; listed here once.
 
 - **Wire (`ToastData`):** gains `explicitId`, `icon` (`string | false |
 null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
-  `toaster` and `data`; `duration` is left out unless the toast set one.
-  `ToastType` accepts custom types.
+  `toaster` and an optional `data`; `duration` and `data` are left out unless
+  the toast set them (the client reads a missing `data` as `{}`, and so do
+  the testing helpers). `ToastType` accepts custom types.
 - **Wire (`ActionData`, toasts and inbox):** gains `preserveScroll`,
   `preserveState` (`null` when unset), `only`, `keepOpen`, `altText` and
   `result`.
@@ -221,8 +222,10 @@ event?)` (a modified click on a link action is left to the browser).
   `JSON_CONTAINS` on MySQL for tab meta). Labels are translated per request.
 
 - **Breaking (wire):** toasts carry `icon`, `image`, `progress` (0..1,
-  clamped), `dismissible` (default `true`), `position`, `toaster` and `data`,
-  always present in the JSON. `duration` is left out unless the toast set one
+  clamped), `dismissible` (default `true`), `position` and `toaster`, always
+  present in the JSON, and `data`, sent only when `.with()` set any (an
+  always-present `{}` defeated the client's "×2" dedupe). `duration` is left
+  out unless the toast set one
   (`.duration()`, `.persistent()`), so the client picks its default; `null`
   still means persistent. `ToastType` adds `default` and `loading` and accepts
   the app's own types (`Toast.make(title, 'deployment')`).

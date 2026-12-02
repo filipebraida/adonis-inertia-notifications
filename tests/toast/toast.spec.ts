@@ -71,6 +71,10 @@ test.group('Toast', (group) => {
     const json = Toast.success('x').toJSON()
     assert.notProperty(json, 'duration')
     assert.notProperty(JSON.parse(JSON.stringify(Toast.success('x'))), 'duration')
+    // No data, no key: an always-present empty object made every server
+    // toast look like one with data, which defeated the "×2" dedupe.
+    assert.notProperty(json, 'data')
+    assert.notProperty(Toast.success('x').with({}).toJSON(), 'data')
     assert.containsSubset(json, {
       description: null,
       actions: [],
@@ -80,7 +84,6 @@ test.group('Toast', (group) => {
       dismissible: true,
       position: null,
       toaster: null,
-      data: {},
     })
   })
 

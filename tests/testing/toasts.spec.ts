@@ -257,4 +257,15 @@ test.group('testing helpers', (group) => {
     assertToast(assert, response, { description: undefined })
     assert.throws(() => assertToast(failing().assert, response, { title: undefined }))
   })
+
+  test('a toast sent without data reads as data {}, as the client sees it', async ({ assert }) => {
+    const response = {
+      headers: {},
+      body: { flash: { notifications: { toasts: [{ id: 'a', title: 'T' }] } } },
+    }
+    const [toast] = readToasts(response)
+    assert.deepEqual(toast.data, {})
+    assertToast(assert, response, { title: 'T', data: {} })
+    assert.throws(() => assertToast(failing().assert, response, { data: { a: 1 } }))
+  })
 })

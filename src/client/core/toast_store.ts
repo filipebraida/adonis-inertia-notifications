@@ -94,9 +94,11 @@ export interface ToastOptions {
 export type ToastUpdate = Omit<ToastOptions, 'id'> & { title?: string }
 
 /** A toast on screen, or playing its exit animation (`closing`). */
-export interface VisibleToast extends Omit<ToastData, 'actions' | 'duration'> {
+export interface VisibleToast extends Omit<ToastData, 'actions' | 'duration' | 'data'> {
   /** The resolved duration: the client default already applied, `null` for persistent. */
   duration: number | null
+  /** Always an object here: a toast the server sent without data gets `{}`. */
+  data: Record<string, unknown>
   actions: ToastAction[]
   politeness: 'polite' | 'assertive' | null
   /** How often the same toast was shown while it was open ("×2"). */
@@ -356,9 +358,9 @@ const imageOf = (value: unknown): string | null =>
   typeof value === 'string' && isImageUrl(value) ? value : null
 
 /**
- * Whether a toast carries data a component may render. The server always
- * sends an object (`{}` when the app set none), so an empty one is no data:
- * otherwise no server toast would ever be counted as a repeat.
+ * Whether a toast carries data a component may render. The server leaves
+ * `data` out when the app set none; an empty object (a hand-made payload,
+ * an older server) is no data either, or it would never count as a repeat.
  */
 const hasDataIn = (value: unknown): boolean => isRecord(value) && Object.keys(value).length > 0
 

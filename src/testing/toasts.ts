@@ -141,12 +141,18 @@ export function readToasts(response: ToastResponse, options: ReadToastsOptions =
   ]
   // A hand-built response can carry the same toast in both places.
   const seen = new Set<string>()
-  return all.filter((toast) => {
-    if (typeof toast?.id !== 'string') return true
-    if (seen.has(toast.id)) return false
-    seen.add(toast.id)
-    return true
-  })
+  return (
+    all
+      .filter((toast) => {
+        if (typeof toast?.id !== 'string') return true
+        if (seen.has(toast.id)) return false
+        seen.add(toast.id)
+        return true
+      })
+      // The server leaves `data` out when a toast has none; the client reads
+      // that as `{}`, and so do the helpers, so a test sees what it renders.
+      .map((toast) => (isRecord(toast) && !('data' in toast) ? { ...toast, data: {} } : toast))
+  )
 }
 
 function matches(actual: unknown, expected: unknown): boolean {

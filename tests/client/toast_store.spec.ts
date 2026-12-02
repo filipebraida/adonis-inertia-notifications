@@ -837,6 +837,8 @@ test.group('toast store: server sources', () => {
     const toasts = api.store.getSnapshot().toasts
     assert.lengthOf(toasts, 1)
     assert.include(toasts[0], { id: 'd1', count: 2, explicitId: false })
+    // The server leaves `data` out when empty; the client still renders `{}`.
+    assert.deepEqual(toasts[0].data, {})
 
     // Different actions are another toast.
     bindings.emitFlash({

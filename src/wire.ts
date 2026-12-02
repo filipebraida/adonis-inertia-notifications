@@ -231,8 +231,12 @@ export interface ToastData {
   position: ToastPosition | null
   /** The name of the Toaster that shows it; `null` is the default one. */
   toaster: string | null
-  /** Free-form data for the component that renders the toast's type. */
-  data: Record<string, unknown>
+  /**
+   * Free-form data for the component that renders the toast's type. Left
+   * out when the toast has none (the client then uses `{}`), so a toast
+   * with data can be told from one without.
+   */
+  data?: Record<string, unknown>
 }
 
 /**
