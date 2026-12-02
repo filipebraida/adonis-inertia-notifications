@@ -247,3 +247,63 @@ test.group('InboxHttp | request timeout', () => {
     assert.lengthOf(view.store.getSnapshot().items, 1)
   })
 })
+
+test.group('InboxHttp | requests in flight when the store lets go', () => {
+  function live() {
+    const clock = fakeClock()
+    const { bindings, signals, answers } = hangingBindings()
+    const http = new InboxHttp(bindings, {
+      baseUrl: () => BASE,
+      uid: () => null,
+      timeout: 1000,
+      timers: clock,
+    })
+    const api = createInboxApi(http, { bindings })
+    api.hydrate(prop({ counts: counts(1, 1) }))
+    return { clock, signals, answers, api }
+  }
+
+  // Fails if destroy() leaves its requests running, or their timeout timers alive (up to
+  // 30 s each), or an aborted request lands in the state as an error.
+  test('destroy aborts every request in flight and clears its timer', async ({ assert }) => {
+    const { clock, signals, api } = live()
+    const view = api.view()
+    const loading = view.load()
+    const counting = api.refresh({ list: false })
+    assert.equal(clock.pending(), 2)
+    const before = view.store.getSnapshot()
+
+    api.destroy()
+    assert.isTrue(signals.every((signal) => signal!.aborted))
+    assert.equal(clock.pending(), 0)
+    await loading
+    await counting
+    await tick()
+    assert.strictEqual(view.store.getSnapshot(), before)
+    assert.isNull(api.store.getSnapshot().actionError)
+  })
+
+  // Fails if an identity switch leaves the previous inbox's requests running, or their
+  // abort shows as the new inbox's error.
+  test("an identity switch aborts the previous inbox's requests, silently", async ({ assert }) => {
+    const { clock, signals, answers, api } = live()
+    const view = api.view()
+    const off = view.store.subscribe(() => {})
+    const loading = view.load()
+    api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
+    assert.isTrue(signals[0]!.aborted)
+    await loading
+    // The new inbox's own load is not aborted, and its answer lands.
+    assert.isFalse(signals.at(-1)!.aborted)
+    answers.at(-1)!({
+      status: 200,
+      headers: {},
+      data: { items: [item(ID1)], nextCursor: null, counts: counts(1, 1) },
+    })
+    await tick()
+    assert.isNull(view.store.getSnapshot().error)
+    assert.lengthOf(view.store.getSnapshot().items, 1)
+    assert.equal(clock.pending(), 0)
+    off()
+  })
+})

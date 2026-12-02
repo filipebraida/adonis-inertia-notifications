@@ -58,6 +58,17 @@ const realTimers: HttpTimers = {
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
+/**
+ * A request the store let go of (`abortAll()`: a destroy, another inbox):
+ * whoever made it no longer wants its answer. The store ignores it.
+ */
+export class InboxAbortedError extends Error {
+  constructor() {
+    super('Inbox request aborted')
+    this.name = 'InboxAbortedError'
+  }
+}
+
 /** A response outside 2xx from the inbox routes. */
 export class InboxHttpError extends Error {
   constructor(
@@ -74,6 +85,9 @@ export class InboxHttpError extends Error {
  * because it comes from a shared prop that may change between pages.
  */
 export class InboxHttp {
+  // The requests in flight, each by the function that aborts it.
+  #inflight = new Set<() => void>()
+
   constructor(
     private bindings: InertiaBindings,
     private opts: {
@@ -133,6 +147,15 @@ export class InboxHttp {
     return this.send('post', this.path('seen/items'), { ids })
   }
 
+  /**
+   * Aborts every request in flight and clears its timeout timer: the store
+   * that made them was destroyed, or holds another inbox now. Each one
+   * rejects with an {@link InboxAbortedError}, which the store ignores.
+   */
+  abortAll(): void {
+    for (const abort of [...this.#inflight]) abort()
+  }
+
   private base() {
     return this.opts.baseUrl().replace(/\/+$/, '')
   }
@@ -155,13 +178,21 @@ export class InboxHttp {
     const timers = this.opts.timers ?? realTimers
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     let timer: unknown = null
+    let abort = () => {}
     const expired = new Promise<never>((_, reject) => {
       timer = timers.setTimer(() => {
         timer = null
         reject(new InboxTimeoutError(timeout))
         controller?.abort()
       }, timeout)
+      abort = () => {
+        if (timer !== null) timers.clearTimer(timer)
+        timer = null
+        reject(new InboxAbortedError())
+        controller?.abort()
+      }
     })
+    this.#inflight.add(abort)
     let res: Awaited<ReturnType<InertiaBindings['request']>>
     try {
       res = await Promise.race([
@@ -175,6 +206,7 @@ export class InboxHttp {
         expired,
       ])
     } finally {
+      this.#inflight.delete(abort)
       if (timer !== null) timers.clearTimer(timer)
     }
     if (res.status < 200 || res.status >= 300) throw new InboxHttpError(res.status, res.data)

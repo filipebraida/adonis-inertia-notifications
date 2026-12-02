@@ -2521,6 +2521,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function reset() {
     epoch++
     pageSeq++
+    // The previous inbox's requests (or a destroyed store's) are not wanted:
+    // aborted, so none runs on (or keeps its timer) for up to the timeout.
+    // Their answers would be ignored anyway (`epoch`, each view's `seq`).
+    http.abortAll()
     for (const v of views.values()) {
       v.seq++
       v.superseded.clear()
