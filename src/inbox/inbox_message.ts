@@ -1,6 +1,7 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
+import { MARK_CRITICAL } from './internal.js'
 import type { InboxData, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
@@ -214,9 +215,15 @@ export class InboxMessage {
     return this.#mention
   }
 
-  /** Read from Facteur's `static options.critical` by `from()`. */
+  /** Read from Facteur's `static options.critical` by `from()` (and by `withInboxRules()`). */
   isCritical(): boolean {
     return this.#critical
+  }
+
+  /** @internal `withInboxRules()` marks a critical class's message (never unsets). */
+  [MARK_CRITICAL](): this {
+    this.#critical = true
+    return this
   }
 
   getTransaction(): TransactionClientContract | null {

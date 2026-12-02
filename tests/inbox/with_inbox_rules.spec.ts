@@ -79,6 +79,41 @@ class Plain extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** Critical in Facteur's options, with a builder that never calls `.from(this)`. */
+class Breach extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'Breach',
+    critical: true,
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    built++
+    return InboxMessage.make('Breach').type('breach').group('thread:7')
+  }
+
+  asFakeMessage() {
+    return { text: 'breach' }
+  }
+}
+
+/** A builder that fails. */
+class Broken extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'Broken',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage(): InboxMessage {
+    built++
+    throw new Error('builder down')
+  }
+
+  asFakeMessage() {
+    return { text: 'broken' }
+  }
+}
+
 async function setup(inbox?: InboxConfig) {
   const { app, db } = await setupApp({ inbox })
   apps.push(app)
@@ -214,5 +249,76 @@ test.group('withInboxRules', (group) => {
       stored.map((r: { group_key: string }) => r.group_key),
       ['thread:8', 'thread:9']
     )
+  })
+
+  // Fails if a check that throws is not caught: the whole send would fail,
+  // mail included (the ruling: the mixin fails open and logs).
+  test('a check that throws is logged and every channel still sends', async ({ assert }) => {
+    const { app, facteur, manager, sent, rows } = await setup()
+    const logged: unknown[] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.wouldStore = async () => {
+      throw new Error('database down')
+    }
+
+    await facteur.notification(ReplyPosted).params({}).to(user).send()
+
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(logged, 1)
+  })
+
+  // Fails if a throwing builder fails the check instead of letting the send
+  // go on: the inbox channel then fails on its own, the others send.
+  test('a builder that throws fails the inbox channel alone', async ({ assert }) => {
+    const { app, facteur, sent } = await setup()
+    const logger = await app.container.make('logger')
+    let logged = 0
+    logger.error = (() => {
+      logged++
+    }) as typeof logger.error
+
+    const result = await facteur.notification(Broken).params({}).to(user).throwOnError(false).send()
+
+    assert.deepEqual(sent, ['fake'])
+    assert.equal(result.failed, 1)
+    assert.equal(logged, 1)
+  })
+
+  // Fails if the critical bypass depends on the builder calling `.from(this)`:
+  // the class's own `critical` must reach both the mixin and the inbox.
+  test('a critical class goes through a muted thread without calling .from(this)', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, rows } = await setup()
+    await manager.mute(me, 'thread:7')
+
+    await facteur.notification(Breach).params({}).to(user).send()
+
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.lengthOf(await rows(), 1)
+    assert.equal(built, 1)
+  })
+
+  // Pins a limit of Facteur 2.3: `shouldSend()` runs before the channels are
+  // resolved and never sees `.via()`, so the mixin checks the notifiable's own
+  // inbox target, the one the channel takes without `.via()` (shared code:
+  // `inboxTargetOf`). A via target that names the same inbox is honoured.
+  test('a via send to the same muted inbox calls no channel', async ({ assert }) => {
+    const { facteur, manager, sent, rows } = await setup()
+    await manager.mute(me, 'thread:7')
+
+    await facteur
+      .notification(ReplyPosted)
+      .params({})
+      .to(user)
+      .via({ inbox: { notifiableId: '1' }, fake: true } as any)
+      .send()
+
+    assert.deepEqual(sent, [])
+    assert.lengthOf(await rows(), 0)
   })
 })

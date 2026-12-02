@@ -121,6 +121,22 @@ export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState 
 /** What `#announce` adds to an arrival. */
 type AnnounceOptions = { replaces?: string; quiet?: true }
 
+/** The width of `group_key` in the mutes table. */
+const MAX_GROUP_LENGTH = 255
+
+/**
+ * The writes of a mute refuse a group longer than its column: MySQL's
+ * `INSERT IGNORE` would store it cut short, a mute nothing ever matches.
+ * The reads (`isMuted`, `mutedGroups`) answer "not muted" instead.
+ */
+function checkMuteGroup(method: 'mute' | 'unmute', group: string) {
+  if (group.length > MAX_GROUP_LENGTH) {
+    throw new RangeError(
+      `${method}: the group is ${group.length} characters long; at most ${MAX_GROUP_LENGTH} can be muted`
+    )
+  }
+}
+
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
 
@@ -744,6 +760,7 @@ export class InboxManager {
    * transaction). Announced as a change of the group, with no ids.
    */
   async mute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
+    checkMuteGroup('mute', group)
     const client = this.db.connection()
     await client
       .knexQuery()
@@ -758,8 +775,9 @@ export class InboxManager {
     await this.#changed(target, { action: 'mute', ids: [], group }, exceptUid)
   }
 
-  /** Ends the target's mute of a group, in its tenant. */
+  /** Ends the target's mute of a group, in its tenant. Refuses a group `mute()` refuses. */
   async unmute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
+    checkMuteGroup('unmute', group)
     await this.#mutes(this.db.connection(), target).where('group_key', group).delete()
     await this.#changed(target, { action: 'unmute', ids: [], group }, exceptUid)
   }
@@ -773,6 +791,9 @@ export class InboxManager {
   }
 
   async #isMuted(client: QueryClientContract, target: NotifiableRef, group: string) {
+    // A group longer than the column can never have been muted: answered
+    // without a query (a read never throws, `store()` asks with any group).
+    if (group.length > MAX_GROUP_LENGTH) return false
     const row = await this.#mutes(client, target).where('group_key', group).select('id').first()
     return Boolean(row)
   }
@@ -782,7 +803,7 @@ export class InboxManager {
    * for an empty list), as stored like `isMuted`.
    */
   async mutedGroups(target: NotifiableRef, groups: string[]): Promise<Set<string>> {
-    const unique = [...new Set(groups)]
+    const unique = [...new Set(groups)].filter((group) => group.length <= MAX_GROUP_LENGTH)
     if (unique.length === 0) return new Set()
     const rows: Array<{ group_key: string }> = await this.#mutes(this.db.connection(), target)
       .whereIn('group_key', unique)

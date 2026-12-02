@@ -955,6 +955,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // asked for a row that had already moved to the top. Only a 404 whose
     // items are all replaced now is that (a disabled action answers 404
     // too, and stays an error).
+    // The user's intent (read, archive...) is not applied to the new id:
+    // acceptable, because the item visibly comes back on top as new, so
+    // the user sees it and can act again.
     const failed = get().actionError
     if (failed !== null && isNotFound(failed)) {
       const of = failedIds.get(failed)

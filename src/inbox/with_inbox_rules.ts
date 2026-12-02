@@ -4,6 +4,7 @@ import type { Notification } from '@facteurjs/core/types'
 
 import type { InboxTargets } from './inbox_channel.js'
 import { inboxTargetOf } from './inbox_channel.js'
+import { MARK_CRITICAL } from './internal.js'
 import type { InboxMessage } from './inbox_message.js'
 
 /** Any Facteur notification class, abstract ones included (an app's own base). */
@@ -43,42 +44,83 @@ interface SendContext {
  *   racing can both pass it while the inbox keeps one, so the other
  *   channels may then send twice.
  * - The recipient is the one the channel would store for (the notifiable's
- *   `inbox` targets and the send's tenant); a notifiable without one, or a
- *   class without `asInboxMessage()`, is sent as usual.
+ *   `inbox` targets and the send's tenant, through the channel's own
+ *   `inboxTargetOf`); a notifiable without one, or a class without
+ *   `asInboxMessage()`, is sent as usual. Facteur calls `shouldSend()`
+ *   before it resolves the channels, so a target given only through
+ *   `.via({ inbox: {...} })` is not seen: such a send goes out on every
+ *   channel, and only the inbox channel applies the rules.
+ * - A class with Facteur's `critical` goes through a muted thread, whether
+ *   or not its builder calls `.from(this)`.
+ * - It fails open: if the check throws (database down, the builder
+ *   throws), the error is logged through the app's logger and the send
+ *   goes on, on every channel; the inbox channel then fails on its own.
  */
 export function withInboxRules<T extends NotificationBase>(Base: T): T {
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
       if ((await super.shouldSend()) === false) return false
-
-      const self = this as unknown as SendContext
-      const build = self.asInboxMessage
-      if (typeof build !== 'function') return true
-      // Read lazily: tests boot several apps, and the manager comes with
-      // the app's inbox config.
-      const manager = await app.container.make('inbox.manager')
-      const target = inboxTargetOf(
-        manager,
-        self.notifiable?.notificationTargets?.()?.inbox,
-        self.tenantId
-      )
-      if (!target) return true
-
-      const message = await build.call(this, {
-        to: self.notifiable,
-        params: self.params,
-        tenantId: self.tenantId,
-      })
-      // The channel gets this same message: Facteur calls
-      // `asInboxMessage()` on the instance, which now answers with it.
-      Object.defineProperty(this, 'asInboxMessage', {
-        value: () => message,
-        configurable: true,
-        writable: true,
-      })
-      if (!message) return true
-      return manager.wouldStore(target, message)
+      try {
+        return await inboxAllows(this)
+      } catch (error) {
+        // Fail open (the stage's ruling): losing a critical notification to
+        // a database hiccup is worse than one mail too many in a muted
+        // thread. The inbox channel then runs, and fails, on its own.
+        await report(error)
+        return true
+      }
     }
   }
   return WithInboxRules
+}
+
+/** The inbox's verdict for one send: false when `store()` would skip it. */
+async function inboxAllows(notification: object): Promise<boolean> {
+  const self = notification as unknown as SendContext
+  const build = self.asInboxMessage
+  if (typeof build !== 'function') return true
+  // Read lazily: tests boot several apps, and the manager comes with the
+  // app's inbox config.
+  const manager = await app.container.make('inbox.manager')
+  // The target the channel takes when the send has no `.via()`: Facteur
+  // calls `shouldSend()` before it resolves the channels and never hands
+  // `.via()` to the notification, so a via target is out of sight here.
+  const target = inboxTargetOf(
+    manager,
+    self.notifiable?.notificationTargets?.()?.inbox,
+    self.tenantId
+  )
+  if (!target) return true
+
+  const message = await build.call(notification, {
+    to: self.notifiable,
+    params: self.params,
+    tenantId: self.tenantId,
+  })
+  // Facteur's `critical` read off the class itself, so the bypass holds
+  // whether or not the builder called `.from(this)`; the inbox channel
+  // gets the marked message too.
+  const ctor = notification.constructor as { options?: { critical?: unknown } }
+  if (message && ctor.options?.critical === true) message[MARK_CRITICAL]()
+  // The channel gets this same message: Facteur calls `asInboxMessage()`
+  // on the instance, which now answers with it.
+  Object.defineProperty(notification, 'asInboxMessage', {
+    value: () => message,
+    configurable: true,
+    writable: true,
+  })
+  if (!message) return true
+  return manager.wouldStore(target, message)
+}
+
+async function report(error: unknown) {
+  try {
+    const logger = await app.container.make('logger')
+    logger.error(
+      { err: error },
+      'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
+    )
+  } catch {
+    // No logger either: nothing more to do, the send goes on.
+  }
 }

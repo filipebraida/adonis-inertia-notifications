@@ -84,7 +84,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   later. An item stored with `once()` alone is never replaced by a `key()`
   of the same string. `InboxMessage.getUniqueKey()` is deprecated in favour
   of `getKey()` and `getOnce()`. `withInboxRules()` skips every channel of a
-  send the once rules skip (a check before the write; see the README).
+  send the once rules skip (a check before the write; see the README). It
+  fails open: a check that throws is logged and the send goes on. A class
+  with Facteur's `critical` goes through a muted thread even when its
+  builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw a
+  `RangeError` for a group over 255 characters (MySQL would have stored it
+  cut short).
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
   `allowedActions`, `counts`, `revision`, `categories`, `tabs`,

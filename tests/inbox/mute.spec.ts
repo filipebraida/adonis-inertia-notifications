@@ -241,4 +241,23 @@ test.group('InboxManager | mute', (group) => {
     assert.isTrue(await manager.wouldStore(me, reply(8)))
     assert.isTrue(await manager.wouldStore(me, InboxMessage.make('No group').type('t')))
   })
+
+  // Fails if mute() lets a group longer than the column through: MySQL's
+  // INSERT IGNORE would store it cut to 255 characters, a mute nothing matches.
+  test('a group longer than 255 characters is refused by mute and unmute, and is never muted', async ({
+    assert,
+  }) => {
+    const { manager, mutes, changed } = await setup()
+    const long = 'g'.repeat(256)
+    await assert.rejects(() => manager.mute(me, long), /255/)
+    await assert.rejects(() => manager.unmute(me, long), /255/)
+    assert.lengthOf(await mutes(), 0)
+    assert.lengthOf(changed, 0)
+    // A read answers: it can never be muted.
+    assert.isFalse(await manager.isMuted(me, long))
+    assert.deepEqual([...(await manager.mutedGroups(me, [long]))], [])
+    // 255 is still fine.
+    await manager.mute(me, 'g'.repeat(255))
+    assert.isTrue(await manager.isMuted(me, 'g'.repeat(255)))
+  })
 })

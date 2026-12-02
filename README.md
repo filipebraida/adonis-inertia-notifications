@@ -278,6 +278,18 @@ Its `shouldSend()` asks the inbox before anything is sent. That is a check
 before the write: two sends of the same once key racing can both pass it,
 and while the inbox keeps only one, the other channels may send twice.
 
+- It **fails open**: if the check throws (the database is down, the builder
+  throws), the error is logged through the app's logger and the send goes
+  on, on every channel. The inbox channel then fails on its own. Losing a
+  critical notification is worse than one mail too many in a muted thread.
+- A class with Facteur's `critical` goes through a muted thread, whether or
+  not its `asInboxMessage()` calls `.from(this)`.
+- The inbox it checks is the notifiable's own (`notificationTargets().inbox`)
+  in the send's tenant. Facteur calls `shouldSend()` before it resolves the
+  channels, so a target given only through `.via({ inbox: {...} })` is not
+  seen: such a send goes out on every channel, and only the inbox channel
+  skips.
+
 ### `ToastAction`
 
 Shared by inbox items and toasts.
