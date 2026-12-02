@@ -23,9 +23,11 @@ export interface StoredActor {
  * locked select), never with JSON SQL functions, which differ per dialect.
  *
  * - A collapsing row: `actors` (the newest few, newest first), `actorKeys`
- *   (a short hash of every actor key seen in the window) and `total`.
- * - A keyed row (`key()`): `keyed: true` and `once`, the `once()` keys it
- *   was already sent with.
+ *   (a short hash of the newest 200 actor keys seen in the window, the
+ *   newest last), `actorTotal` (how many distinct actors were counted; a
+ *   row from before it has every key in `actorKeys`) and `total`.
+ * - A keyed row (`key()`): `keyed: true` and `once`, the newest 200
+ *   `once()` keys it was already sent with.
  * - A row stored with `once()` alone: `{ v: 1 }`, not keyed, so a `key()`
  *   of the same string never replaces it. A keyed row stored before the
  *   state existed has `null`, and counts as keyed.
@@ -38,6 +40,7 @@ export type CollapsedState = {
   v: 1
   actors?: StoredActor[]
   actorKeys?: string[]
+  actorTotal?: number
   total?: number
   keyed?: true
   once?: string[]

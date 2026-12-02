@@ -338,6 +338,9 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
   InboxMessage.make('Exporting your files…').key('export-7').once('export-7:started')
   ```
 
+  The item remembers its **newest 200** once keys: a once key older than
+  that is forgotten, and a send with it replaces the item again.
+
 - An item stored with `once()` alone holds its key: a `key()` send with the
   same string is skipped, it never replaces that item.
 - An item stored with `once()` **before this version** carries nothing that
@@ -399,7 +402,9 @@ asInboxMessage() {
   with its newest name and avatar. Items carry `actors` (those, `{ name,
 avatar }`), `actorCount` (every distinct actor of the window) and
   `total` (how many sends it took). A send without an actor still counts
-  in `total`. A plain item has `actors: [actor]` (or `[]`), `actorCount`
+  in `total`. To stay small the item remembers who was counted for its
+  **newest 200** actors only: `actorCount` stays exact, but an actor older
+  than those 200 who sends again is counted once more. A plain item has `actors: [actor]` (or `[]`), `actorCount`
   1 (or 0) and `total` 1.
 - **`{actors}`** in the title or body names them in the reader's locale:
   "Sophie", "Sophie and Maria", "Sophie and 2 others" (the count is

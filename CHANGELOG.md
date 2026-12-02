@@ -155,10 +155,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `inbox.actors_many`, with English ICU fallbacks. Known limits: a retried
   job counts twice; two first sends racing can open two items; inside a
   transaction of yours, on MySQL, concurrent sends can split into a second
-  item.
+  item; an item remembers who was counted for its newest 200 actors only,
+  so `actorCount` stays exact but an older actor sending again counts once
+  more.
 - **`key()` and `once()` together.** `.key(k).once(o)` replaces the keyed
-  item unless a send with that once key already replaced it (each once
-  key is remembered on the item). `InboxMessage.getKey()` and `getOnce()`.
+  item unless a send with that once key already replaced it (the newest
+  200 once keys are remembered on the item; an older one replaces again). `InboxMessage.getKey()` and `getOnce()`.
 - **Throttle per category.** `throttle: { [category]: { limit, seconds } }`
   and `throttleStore` in `config/inbox.ts`, counted per owner and tenant
   with `@adonisjs/limiter` (a new optional peer, `^3.1`). Deliveries past

@@ -123,7 +123,8 @@ export function serializeItem(
 
 /**
  * Who is behind a row: a collapsed one (its state has a `total`) keeps the
- * newest few actors, every actor's key and how many deliveries it took; a
+ * newest few actors, how many distinct actors it counted and how many
+ * deliveries it took; a
  * plain row stands for one notification, by its own actor if any.
  */
 function actorsOf(row: InboxNotification): {
@@ -137,7 +138,10 @@ function actorsOf(row: InboxNotification): {
       name,
       avatar: avatar ?? null,
     }))
-    return { actors, actorCount: state.actorKeys?.length ?? actors.length, total: state.total }
+    // `actorTotal` stays exact past the 200 keys a row keeps; a row from
+    // before it kept every key.
+    const actorCount = state.actorTotal ?? state.actorKeys?.length ?? actors.length
+    return { actors, actorCount, total: state.total }
   }
   const actor = row.data.actor
   return { actors: actor ? [actor] : [], actorCount: actor ? 1 : 0, total: 1 }

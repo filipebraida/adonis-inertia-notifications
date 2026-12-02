@@ -338,8 +338,22 @@ function completedResult(
   }
 }
 
-/** How many actors a collapsed row keeps by name (newest first); `actorKeys` keeps them all. */
+/** How many actors a collapsed row keeps by name (newest first). */
 const MAX_ACTORS = 5
+
+/**
+ * How many actor keys a collapsed row keeps (`actorKeys`, the newest by
+ * last delivery), so its JSON stays bounded (`findByAnyId` reads it for
+ * 200 rows). `actorTotal` keeps the count exact; an actor whose key fell
+ * out of the newest 200 is counted again when it comes back.
+ */
+const MAX_ACTOR_KEYS = 200
+
+/**
+ * How many `once()` keys a keyed row keeps (`collapsed.once`, the newest):
+ * a key older than that is forgotten and replaces the row again.
+ */
+const MAX_ONCE_KEYS = 200
 
 /**
  * How many times a collapsing send looks for the open window again, without
@@ -374,14 +388,24 @@ function actorHash(key: string): string {
  * reference's `fillCollapsed` (`src/Models/InboxNotification.php` of
  * inertiaui/notifications): the delivery's actor goes to the front (an
  * actor already there moves, with its newest name and avatar), `actors`
- * keeps the newest {@link MAX_ACTORS}, `actorKeys` every distinct actor and
- * `total` counts the deliveries. A delivery without an actor only counts.
+ * keeps the newest {@link MAX_ACTORS}, `actorKeys` the newest
+ * {@link MAX_ACTOR_KEYS} distinct actors, `actorTotal` how many distinct
+ * actors were counted and `total` counts the deliveries. A delivery without an actor only counts.
  * `null` is the state before the first delivery.
  */
 function collapsedState(state: CollapsedState, message: InboxMessage): CollapsedState {
   const actors: StoredActor[] = state?.actors ?? []
   const keys = state?.actorKeys ?? []
-  const next = { ...state, v: 1 as const, actors, actorKeys: keys, total: (state?.total ?? 0) + 1 }
+  // A row from before `actorTotal` kept every key: their number is the count.
+  const actorTotal = state?.actorTotal ?? keys.length
+  const next = {
+    ...state,
+    v: 1 as const,
+    actors,
+    actorKeys: keys,
+    actorTotal,
+    total: (state?.total ?? 0) + 1,
+  }
   const actor = message.toData().actor
   const key = message.getActorKey()
   if (actor === null || key === null) return next
@@ -391,7 +415,9 @@ function collapsedState(state: CollapsedState, message: InboxMessage): Collapsed
     0,
     MAX_ACTORS
   )
-  next.actorKeys = keys.includes(hash) ? keys : [...keys, hash]
+  // The newest last: an actor seen again moves to the end, the oldest go first.
+  next.actorKeys = [...keys.filter((stored) => stored !== hash), hash].slice(-MAX_ACTOR_KEYS)
+  if (!keys.includes(hash)) next.actorTotal = actorTotal + 1
   return next
 }
 
@@ -931,7 +957,8 @@ export class InboxManager {
       collapsed: {
         ...(state ?? { v: 1 }),
         keyed: true,
-        once: once === null ? sent : [...sent, once],
+        // The newest MAX_ONCE_KEYS: an older key is forgotten, and replaces again.
+        once: once === null ? sent : [...sent, once].slice(-MAX_ONCE_KEYS),
       },
     })
     const replaced = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
