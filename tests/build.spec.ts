@@ -1,13 +1,19 @@
+import { execFile } from 'node:child_process'
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 import { test } from '@japa/runner'
 import { build } from 'tsdown'
 
+import config from '../tsdown.config.ts'
 import { BASE_URL } from './helpers.ts'
 
 const OUT_DIR = fileURLToPath(new URL('./tests/tmp/build-output/', BASE_URL))
+/** Where the README tells the app's Tailwind to look (`@source`). */
+const CLIENT_DIR = join(OUT_DIR, 'src', 'client') + sep
 
 /**
  * Every built file reachable from `entry` through relative imports, with
@@ -43,9 +49,8 @@ async function reachable(entry: string) {
 test.group('build output', (group) => {
   group.each.timeout(30_000)
   group.setup(async () => {
-    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
     await build({
-      ...pkg.tsdown,
+      ...(config as object),
       cwd: fileURLToPath(BASE_URL),
       outDir: OUT_DIR,
       config: false,
@@ -156,9 +161,11 @@ test.group('build output', (group) => {
   })
 
   /**
-   * The app's Tailwind scans the built client directory (`@source`), so the
-   * Toaster's classes must be there as complete literals, on our tokens,
-   * and the React entry must keep React itself external.
+   * The app's Tailwind scans the built client directory (`@source`
+   * `build/src/client`), so the Toaster's classes must be there as complete
+   * literals, on our tokens, and the React entry must keep React itself
+   * external. Only files under that directory count: a class that moved to
+   * a chunk elsewhere (`build/core-*.js`) would never be generated.
    */
   test('the react entry exports the Toaster with its Tailwind classes', async ({ assert }) => {
     // react-dom (createPortal) is the app's own copy: a peer, never bundled.
@@ -168,7 +175,13 @@ test.group('build output', (group) => {
     const built = await import(pathToFileURL(entry).href)
     assert.isFunction(built.Toaster)
     const { files, packages } = await reachable(entry)
-    const source = [...files.values()].join('\n')
+    const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
+    const source = scanned.map(([, code]) => code).join('\n')
+    // Every client module the entry reaches is where Tailwind looks.
+    for (const [file, code] of files) {
+      if (file.startsWith(CLIENT_DIR)) continue
+      assert.notMatch(code, /^\/\/ src\/client\//m, `client code outside the @source: ${file}`)
+    }
     for (const name of [
       'notifications-toast rounded-toast border-toast-border bg-toast-surface',
       'text-toast-error',
@@ -192,13 +205,24 @@ test.group('build output', (group) => {
 
   /**
    * Declarations are emitted by tsc from the sources; a `.ts` specifier
-   * there fails to resolve in consumer projects.
+   * there fails to resolve in consumer projects. Emitted here, as
+   * `pnpm compile` does, so the check never depends on an earlier build.
    */
   test('emitted declarations of the client import with .js specifiers', async ({ assert }) => {
-    const root = fileURLToPath(new URL('build/src/client/', BASE_URL))
+    const dts = join(OUT_DIR, 'dts')
+    const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc')
+    await promisify(execFile)(
+      process.execPath,
+      [tsc, '--emitDeclarationOnly', '--declaration', '--outDir', dts],
+      { cwd: fileURLToPath(BASE_URL) }
+    )
+    const root = join(dts, 'src', 'client')
     const entries = await readdir(root, { recursive: true })
     const declarations = entries.filter((name) => name.endsWith('.d.ts'))
-    if (declarations.length === 0) return
+    assert.includeMembers(
+      declarations.map((name) => relative(root, join(root, name)).replaceAll('\\', '/')),
+      ['core/index.d.ts', 'react/index.d.ts']
+    )
     for (const name of declarations) {
       const source = await readFile(join(root, name), 'utf8')
       assert.notMatch(source, /from\s+['"]\.[^'"]*\.ts['"]/, name)

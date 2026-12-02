@@ -4,6 +4,7 @@ import { test } from '@japa/runner'
 import type * as root from '../index.js'
 import type * as types from '../src/types.js'
 import type * as wire from '../src/wire.js'
+import config from '../tsdown.config.js'
 import { BASE_URL } from './helpers.js'
 
 /**
@@ -34,6 +35,6 @@ test.group('wire module', () => {
       types: './build/src/wire.d.ts',
       default: './build/src/wire.js',
     })
-    assert.include(pkg.tsdown.entry, './src/wire.ts')
+    assert.include(config.entry as string[], './src/wire.ts')
   })
 })
