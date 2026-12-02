@@ -1650,7 +1650,8 @@ test.group('NotificationList | server render and hydration', (group) => {
   })
 
   // Fails if the server renders "Snoozed until" (or the snooze and mute controls) from
-  // anything but the provider's labels and locale, or hydration in another zone complains.
+  // anything but the provider's labels and locale, or hydration in another zone complains,
+  // or the hydrated row keeps the server's time instead of the browser's.
   test('a snoozed, muted row: the provider’s texts on the server, hydrated in another zone', async ({
     assert,
   }) => {
@@ -1706,7 +1707,12 @@ test.group('NotificationList | server render and hydration', (group) => {
       assert.include(html, 'aria-label="Tirar da soneca: Server row"')
       const h = await hydrateWith(html, tree)
       assert.deepEqual(h.errors, [])
-      assert.isNotNull(h.container.querySelector('[data-inbox-snoozed-until]'))
+      // Right after hydration the time is the browser's (Tokyo, the next day at 00:00),
+      // not the server's text kept by suppressHydrationWarning until the next change.
+      const until = h.container.querySelector('[data-inbox-snoozed-until]')
+      assert.isNotNull(until)
+      assert.match(until!.textContent!, /Adiada até .*00:00/)
+      assert.notMatch(until!.textContent!, /15:00/)
       await h.unmount()
     } finally {
       if (zone === undefined) delete process.env.TZ

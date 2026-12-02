@@ -121,6 +121,22 @@ export interface NotificationItemProps {
 /** What a click inside the item that is not the title (a control, an action, the checkbox) leaves alone. */
 const INTERACTIVE = 'a, button, input, label, select, textarea, [role="button"]'
 
+const subscribeNothing = () => () => {}
+
+/**
+ * `false` on the server and while hydrating, `true` right after. Texts that
+ * depend on the browser's time zone are keyed by it: hydration keeps the
+ * server's text (`suppressHydrationWarning` does not patch it), and only a
+ * new node shows the browser's at once instead of at the text's next change.
+ */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeNothing,
+    () => true,
+    () => false
+  )
+}
+
 /**
  * How long a change of an item waits for the server before the row (and the
  * control pressed) shows it is busy: a fast answer marks nothing, so the
@@ -345,6 +361,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     return () => clearTimeout(timer)
   }, [inFlight])
   const busy = inFlight !== undefined && lateFor === inFlight
+  const hydrated = useHydrated()
   const busyControl = busy ? CONTROL_OF[inFlight] : undefined
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =
@@ -533,9 +550,11 @@ export const NotificationItem = memo(function NotificationItemComponent({
               resolver={iconResolver}
               className={styles.noteIconClass}
             />
-            {itemLabel(labels, 'snoozedUntil', {
-              time: snoozeTime(snoozedUntil, now, locale),
-            })}
+            <span key={hydrated ? 'browser' : 'server'} suppressHydrationWarning>
+              {itemLabel(labels, 'snoozedUntil', {
+                time: snoozeTime(snoozedUntil, now, locale),
+              })}
+            </span>
           </p>
         ) : (
           <time
