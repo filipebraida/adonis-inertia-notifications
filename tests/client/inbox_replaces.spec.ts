@@ -169,6 +169,31 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.deepEqual(idsOf(state().items), [NEW, ID1])
   })
 
+  // Fails if a held list drops the old row from under the reader when the new one cannot be
+  // fetched (it must stay, superseded, as when the fetch succeeds), or the background reload
+  // that follows drops it or shows the new one before the pill is used.
+  test('held, and the new one cannot be fetched: the old row stays until the pill', async ({
+    assert,
+  }) => {
+    const { api, state, urls, table } = await loaded({
+      [`get ${BASE}/${NEW}`]: { status: 500, headers: {}, data: {} },
+    })
+    table[`get ${BASE}`] = list([item(NEW), item(ID1)], counts(2, 2, 11))
+    api.view().holdArrivals(true)
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    await tick()
+
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}`),
+      1
+    )
+    assert.deepEqual(idsOf(state().items), [ID1, ID2])
+    assert.deepEqual(idsOf(state().pending), [NEW])
+    api.view().showPending()
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+  })
+
   // Fails if the old id's open step makes its failed action roll back, or raise actionError.
   test('an action in flight on the old id ends as gone: no actionError, nothing restored', async ({
     assert,

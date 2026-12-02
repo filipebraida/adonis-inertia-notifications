@@ -1508,6 +1508,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           }
           const waiting = new Set(pending.map((i) => i.id))
           items = items.filter((i) => !waiting.has(i.id))
+          // A superseded row (it moved to the top, its new one waits behind
+          // the pill) is gone from the fresh page, but stays under the
+          // reader until `showPending()`.
+          for (const old of s.items) {
+            if (v.superseded.has(old.id) && !below(old) && !items.some((i) => i.id === old.id)) {
+              items = restoreItem(items, old)
+            }
+          }
           pending = pending.map((p) => page.find((i) => i.id === p.id) ?? p)
         }
         vpatch(v, {
@@ -1945,14 +1953,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const startEpoch = epoch
     const item = await fetchToPlace(id)
     if (!item || mine !== v.seq) {
-      dropOld()
       // The new row could not be fetched (no answer, a 5xx): nothing else
       // would bring it, so the view reloads once in the background. Not
       // when it is gone (404: its own message says why) or moved again.
       const failed = held && !item && !notFound.has(id) && !replaced.has(id)
-      if (failed && mine === v.seq && epoch === startEpoch && !destroyed) {
-        void reloadInBackground(v)
-      }
+      const reloading = failed && mine === v.seq && epoch === startEpoch && !destroyed
+      // A held list keeps the old row where the reader sees it, superseded,
+      // as when the fetch succeeds: the reload puts the new one behind the
+      // pill, and `showPending()` swaps them.
+      const now = vget(v)
+      if (reloading && now.holding && now.items.some((i) => i.id === replaces)) {
+        v.superseded.add(replaces!)
+      } else dropOld()
+      if (reloading) void reloadInBackground(v)
       return
     }
     // In place when it still belongs, out when it no longer does, on top
