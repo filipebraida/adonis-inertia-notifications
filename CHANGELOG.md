@@ -373,6 +373,9 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   after the render (a list mounted later on its page). Another user's
   page keeps the rows it rendered on the same condition, and every other
   list on screen loads again instead of staying empty.
+  A part that hydrates after Inertia's first page event (a lazy boundary)
+  counts as a later mount; a list whose load had failed loads again too
+  when another user's page arrives.
   `InboxView.prime(initial, { hydrating })`;
   `InboxViewInitial.revision`; `InboxView.reload()`. `inbox.page()` and
   the browser read a url's scope with one rule (`src/inbox_scope.ts`: a

@@ -192,8 +192,15 @@ export interface InboxApi {
    * `undefined` is a page that says nothing about the inbox (its props lack
    * the key): the store is left alone, but a `load()` waiting for the prop
    * ends there, since nothing says one will ever come.
+   *
+   * `rendered` marks a prop taken from the page being rendered (the
+   * provider's first render), not from a page event: rows hydrated after
+   * the first page event are no longer the page load's own (see `prime`).
    */
-  hydrate(prop: InboxSharedProp | null | undefined, opts?: { source?: PageSource }): void
+  hydrate(
+    prop: InboxSharedProp | null | undefined,
+    opts?: { source?: PageSource; rendered?: boolean }
+  ): void
   read(id: string): Promise<void>
   unread(id: string): Promise<void>
   archive(id: string): Promise<void>
@@ -624,6 +631,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   const defer = options.defer ?? ((fn: () => void) => void setTimeout(fn, 0))
+
+  // Whether a page event reached the store yet (the provider's own feed
+  // aside). The app's hydration renders before Inertia's first one; a part
+  // that hydrates after it (a Suspense boundary, a lazy chunk) missed
+  // whatever happened since the page loaded.
+  let pageSeen = false
 
   // Bumped when the inbox starts belonging to someone else (logout, another
   // user or tenant, another endpoint). An answer from before that describes
@@ -1599,7 +1612,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (s.loaded || s.loading) return
         vpatch(v, primed(initial))
         if (initial.items === undefined) return
-        const rows = { revision: initial.revision, hydrating: opts.hydrating === true }
+        // A hydration after the first page event is a mount like any other.
+        const rows = { revision: initial.revision, hydrating: opts.hydrating === true && !pageSeen }
         v.primed = rows
         // The first page load's own event may be late (history encryption)
         // and its rows need none: no deadline.
@@ -1635,6 +1649,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
     hydrate(prop, opts = {}) {
       if (destroyed) return
+      if (!opts.rendered) pageSeen = true
       if (prop === undefined) {
         for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
         if (!get().ready && !get().inboxAbsent) patch({ inboxAbsent: true })
@@ -1731,7 +1746,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           const shown = vget(v)
           // A list on screen is not left empty: nothing else would load it
           // (its component saw neither the scope nor `ready` change).
-          const again = v.subscribers > 0 && (shown.loaded || shown.loading)
+          // One whose load failed counts: its error goes with the old inbox.
+          const again = v.subscribers > 0 && (shown.loaded || shown.loading || shown.error !== null)
           vpatch(v, { ...wiped, loading: again })
           if (again) void fetchPage(v, scopeOf(v), false)
         }

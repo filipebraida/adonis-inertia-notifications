@@ -2235,9 +2235,11 @@ test.group('Inbox views | server snapshots and prime', () => {
   ) {
     const queued: Array<() => void> = []
     const ctx = inboxWith({ [`get ${BASE}`]: list([item(B)]) }, { defer: (fn) => queued.push(fn) })
-    ctx.api.hydrate(prop({ revision: 'r1' }))
-    const view = ctx.api.view('page')
     const { hydrating, ...page } = rows
+    // A hydration render comes before Inertia's first page event: only the
+    // provider has fed the store by then.
+    ctx.api.hydrate(prop({ revision: 'r1' }), { rendered: hydrating })
+    const view = ctx.api.view('page')
     view.prime(
       { filter: 'all', items: [item(A), item(B)], nextCursor: null, ...page },
       { hydrating }
@@ -2366,6 +2368,47 @@ test.group('Inbox views | server snapshots and prime', () => {
       await v.late()
       assert.lengthOf(v.gets(), 0)
     }
+  })
+
+  test('a late hydration (after Inertia’s first page event) gets the deadline like any mount', async ({
+    assert,
+  }) => {
+    const queued: Array<() => void> = []
+    const { api, urls } = inboxWith(
+      { [`get ${BASE}`]: list([item(B)]) },
+      { defer: (fn) => queued.push(fn) }
+    )
+    // The provider, then the `initial` page event; a lazy boundary hydrates after.
+    api.hydrate(prop({ revision: 'r1' }), { rendered: true })
+    api.hydrate(prop({ revision: 'r1' }))
+    const view = api.view('page')
+    view.prime(
+      { filter: 'all', items: [item(A), item(B)], nextCursor: null, revision: 'r1' },
+      { hydrating: true }
+    )
+    const off = view.store.subscribe(() => {})
+    assert.lengthOf(queued, 1)
+    for (const fn of queued.splice(0)) fn()
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}`])
+    assert.deepEqual(ids(view.store.getSnapshot().items), [B])
+    off()
+  })
+
+  test('another inbox: a rendered list whose first load failed loads again', async ({ assert }) => {
+    const { api, urls, table } = inboxWith({ [`get ${BASE}`]: fail() })
+    api.hydrate(prop({ revision: 'r1' }))
+    const view = api.view('page')
+    const off = view.store.subscribe(() => {})
+    await view.load()
+    assert.isNotNull(view.store.getSnapshot().error)
+    table[`get ${BASE}`] = list([item(B)])
+    api.hydrate(prop({ channel: 'notifications/users/2', revision: 'u2' }))
+    assert.isTrue(view.store.getSnapshot().loading)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}`, `get ${BASE}`])
+    assert.deepInclude(view.store.getSnapshot(), { loaded: true, error: null })
+    off()
   })
 
   test('rows the hydration rendered reload when the page was a restored one or the revision moved', async ({

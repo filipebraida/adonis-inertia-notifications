@@ -116,7 +116,7 @@ export function NotificationsProvider({
   useState(() => {
     if (typeof window === 'undefined' || !prop) return null
     const inbox = getNotificationsClient()?.inbox
-    if (inbox && !inbox.store.getSnapshot().ready) inbox.hydrate(prop)
+    if (inbox && !inbox.store.getSnapshot().ready) inbox.hydrate(prop, { rendered: true })
     return null
   })
   const value = useMemo<InboxSnapshot>(() => {

@@ -1113,7 +1113,9 @@ test.group('NotificationList | server render and hydration', (group) => {
   }) => {
     const url = '/notifications?filter=unread'
     restore.push(visitUrl(url))
+    // The hydration comes before Inertia's first page event: the provider feeds the store.
     const { inboxProp, gets } = await boot({
+      hydrate: false,
       shared: { counts: countsOf(2, 2, NOON) },
       pages: [{ items: [row(ID2)], nextCursor: 'c3' }],
     })
@@ -1144,11 +1146,12 @@ test.group('NotificationList | server render and hydration', (group) => {
   })
 
   /** A list page as the server rendered it for the first page load, hydrated in the browser. */
-  async function firstLoad(revision?: string) {
+  async function firstLoad(revision?: string, late = false) {
     const url = '/notifications'
     restore.push(visitUrl(url))
     const ctx = await boot({
-      hydrate: false,
+      // `late`: Inertia's first page event came before this part hydrated.
+      hydrate: late,
       shared: { revision: 'r1', counts: countsOf(2, 2, NOON) },
       pages: [{ items: [row(ID2, { title: 'Fresh' })], nextCursor: null }],
     })
@@ -1186,6 +1189,18 @@ test.group('NotificationList | server render and hydration', (group) => {
       await ctx.h.unmount()
       getNotificationsClient()?.destroy()
     }
+  })
+
+  test('a list that hydrates after Inertia’s first page event (a lazy boundary): one reload', async ({
+    assert,
+  }) => {
+    const ctx = await firstLoad('r1', true)
+    assert.deepEqual(ctx.h.errors, [])
+    assert.deepEqual(ctx.gets(), [''])
+    assert.deepEqual(ctx.titles(), ['Fresh'])
+    await settle()
+    assert.deepEqual(ctx.gets(), [''])
+    await ctx.h.unmount()
   })
 
   test('a back/forward full load (Inertia reports the hydrated page as history): one reload', async ({
