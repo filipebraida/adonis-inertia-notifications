@@ -90,15 +90,36 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.isTrue(seen.every((ids) => ids.includes(ID2) || ids.includes(NEW)))
   })
 
-  // Fails if the old row outlives a fetch of the new one that fails.
-  test('the old row leaves when the new one cannot be fetched', async ({ assert }) => {
-    const { api, state } = await loaded({
+  // Fails if the old row outlives a fetch of the new one that fails, or if nothing brings
+  // the new one afterwards (the notification would be missing until the next reload).
+  test('the new one cannot be fetched: the old row leaves and the view reloads once', async ({
+    assert,
+  }) => {
+    const { api, state, urls, table } = await loaded({
       [`get ${BASE}/${NEW}`]: { status: 500, headers: {}, data: {} },
     })
+    table[`get ${BASE}`] = list([item(NEW), item(ID1)], counts(2, 2, 11))
 
     await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    await tick()
 
-    assert.notInclude(idsOf(state().items), ID2)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}`),
+      1
+    )
+  })
+
+  // Fails if a 404 for the new one reloads the view: it is gone already (moved again, or
+  // deleted), and its own message says so.
+  test('the new one is gone (404): no reload', async ({ assert }) => {
+    const { api, state, urls } = await loaded({
+      [`get ${BASE}/${NEW}`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.receive(moved(NEW, ID2, counts(1, 1, 10)), 'realtime')
+    await tick()
+    assert.deepEqual(idsOf(state().items), [ID1])
+    assert.notInclude(urls(), `get ${BASE}`)
   })
 
   // Fails if `replaces` of an id no list holds stops the new one from arriving.
@@ -111,20 +132,41 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.deepEqual(state().counts, counts(3, 3, 10))
   })
 
-  // Fails if the old id is kept in a held list, or the new one skips the pill.
-  test('with holdArrivals the old row leaves and the new one waits behind the pill', async ({
+  // Fails if a held list loses the old row under the reader before the pill is used (it
+  // must stay, dead, until showPending swaps it), or the new one skips the pill, or the
+  // swap leaves two rows for one notification.
+  test('with holdArrivals the old row stays until showPending swaps it for the new one', async ({
     assert,
   }) => {
-    const { api, state } = await loaded()
+    const { api, state, urls } = await loaded()
     api.view().holdArrivals(true)
 
     await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
-    assert.deepEqual(idsOf(state().items), [ID1])
+    // Kept, though gone on the server: the reader's rows do not move.
+    assert.deepEqual(idsOf(state().items), [ID1, ID2])
     assert.deepEqual(idsOf(state().pending), [NEW])
+    // The old row is superseded: an action on it sends nothing and fails in silence.
+    await api.read(ID2)
+    assert.isFalse(urls().some((u) => u.startsWith('post')))
+    assert.isNull(state().actionError)
 
     // A held arrival that moves again is replaced behind the pill too.
     await api.receive(moved(NEWER, NEW, counts(2, 2, 11)), 'realtime')
+    assert.deepEqual(idsOf(state().items), [ID1, ID2])
     assert.deepEqual(idsOf(state().pending), [NEWER])
+
+    api.view().showPending()
+    assert.deepEqual(idsOf(state().items), [NEWER, ID1])
+    assert.deepEqual(idsOf(state().pending), [])
+  })
+
+  // Fails if letting go of the hold (holdArrivals(false)) keeps the superseded row.
+  test('turning the hold off swaps the superseded row too', async ({ assert }) => {
+    const { api, state } = await loaded()
+    api.view().holdArrivals(true)
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    api.view().holdArrivals(false)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
   })
 
   // Fails if the old id's open step makes its failed action roll back, or raise actionError.

@@ -873,6 +873,11 @@ interface ViewCtl {
   // (`InboxViewState.filter`): with snoozing off, a `snoozed` list fetches
   // `all` (see `fetchPage`), and goes back to `snoozed` once it is on.
   requested: InboxFilter | null
+  // Old ids of rows that moved to the top while this view held arrivals:
+  // the row stays where the reader sees it (dead: its id is retired, so an
+  // action on it does nothing) until `showPending()` swaps it for the new
+  // one waiting behind the pill.
+  superseded: Set<string>
 }
 
 /** The revision primed rows came with, and whether the app's hydration rendered them. */
@@ -1544,6 +1549,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /** Forgets a view's list and fetch bookkeeping (on release). */
   function unload(v: ViewCtl) {
     v.seq++
+    v.superseded.clear()
     v.primed = null
     v.pages = 0
     v.buffered = null
@@ -1836,7 +1842,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       drop !== undefined && list.some((i) => i.id === drop)
         ? list.filter((i) => i.id !== drop)
         : list
-    const s = { ...current, items: without(current.items), pending: without(current.pending) }
+    // A held list keeps the old row where the reader sees it while the new
+    // one waits behind the pill (see `superseded`); decided once placed.
+    const keepOld = drop !== undefined && current.holding
+    const s = {
+      ...current,
+      items: keepOld ? current.items : without(current.items),
+      pending: without(current.pending),
+    }
     let { items, pending } = s
     const place = () => {
       if (!s.loaded || gone(v, item.id)) return
@@ -1862,6 +1875,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     }
     place()
+    if (keepOld) {
+      const waits = pending.some((i) => i.id === item.id) && !items.some((i) => i.id === item.id)
+      if (waits && items.some((i) => i.id === drop)) v.superseded.add(drop!)
+      else items = without(items)
+    }
     if (items !== current.items || pending !== current.pending) vpatch(v, { items, pending })
   }
 
@@ -1903,8 +1921,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const listed = held || s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
     if (!listed && s.filter === 'archived') return
     const mine = v.seq
+    const startEpoch = epoch
     const item = await fetchToPlace(id)
-    if (!item || mine !== v.seq) return dropOld()
+    if (!item || mine !== v.seq) {
+      dropOld()
+      // The new row could not be fetched (no answer, a 5xx): nothing else
+      // would bring it, so the view reloads once in the background. Not
+      // when it is gone (404: its own message says why) or moved again.
+      const failed = held && !item && !notFound.has(id) && !replaced.has(id)
+      if (failed && mine === v.seq && epoch === startEpoch && !destroyed) {
+        void reloadInBackground(v)
+      }
+      return
+    }
     // In place when it still belongs, out when it no longer does, on top
     // (or behind the pill) when it enters; the old row leaves with it.
     placeItem(v, item, held ? replaces : undefined)
@@ -2434,6 +2463,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     pageSeq++
     for (const v of views.values()) {
       v.seq++
+      v.superseded.clear()
       v.pages = 0
       v.buffered = null
       v.overflowed = false
@@ -2823,6 +2853,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       verifyChunk: MAX_VERIFY_PAGE,
       verifying: null,
       requested: null,
+      superseded: new Set(),
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
@@ -2855,9 +2886,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
     const showPending = () => {
       const s = vget(v)
-      if (s.pending.length === 0) return
+      const old = v.superseded
+      v.superseded = new Set()
+      if (s.pending.length === 0 && old.size === 0) return
+      // The rows that moved to the top leave with their old ids now.
+      const items = old.size === 0 ? s.items : s.items.filter((i) => !old.has(i.id))
       // Each held item goes where it sorts (newest on top).
-      vpatch(v, { items: s.pending.reduce(restoreItem, s.items), pending: [] })
+      vpatch(v, { items: s.pending.reduce(restoreItem, items), pending: [] })
     }
     v.api = {
       name,
