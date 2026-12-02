@@ -242,8 +242,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `snoozeOptions(labels, now)` (later today, while now + 3 h is still
   today; tomorrow at 9:00; next Monday at 9:00, left out when Monday is
   tomorrow), `snoozeTime(until, now, locale)` (the time today, else the
-  weekday and time, with the day and month a week or more ahead and the
-  year when not this one), `stackedActors(item)` and
+  weekday and time, with the day and month on a later day with today's
+  weekday or six or more calendar days ahead, and the year when not this
+  one), `stackedActors(item)` and
   `actorsText(labels, item)`; types `SnoozeOption`, `BatchControl`,
   `BatchControlActions`, `ItemControlsOptions`. `inboxTabs()` offers the
   Snoozed tab while snoozing is allowed. Icons `snooze`, `unsnooze`, `mute`,

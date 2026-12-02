@@ -463,8 +463,13 @@ export function snoozeTime(
   if (Number.isNaN(date.getTime())) return ''
   const from = new Date(now)
   const today = from.toDateString() === date.toDateString()
-  // A weekday alone would read as this week's past six days ahead.
-  const far = date.getTime() - from.getTime() >= 7 * 86_400_000
+  // A weekday alone reads as this week's: wrong from six calendar days
+  // ahead, and on a later day with today's weekday ("Mon 9:00 AM" on a
+  // Monday reads as today). Local calendar days, not hours (rounded: a
+  // day across a DST change is 23 or 25 hours).
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(date) - midnight(from)) / 86_400_000)
+  const far = days >= 6 || (days > 0 && date.getDay() === from.getDay())
   const options: Intl.DateTimeFormatOptions = today
     ? { hour: 'numeric', minute: '2-digit' }
     : far

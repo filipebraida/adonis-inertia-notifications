@@ -445,16 +445,26 @@ test.group('snooze times, in the local time of the browser', (group) => {
     assert.equal(snoozeTime('nope', Date.parse('2026-11-16T15:00:00Z'), 'en'), '')
   })
 
-  // Fails if a snooze a week or more ahead shows only its weekday ("Tue 9:00 AM" would read
-  // as this week's), or one in another year leaves the year out.
-  test('a snooze time a week or more ahead adds the day and month, and the year when other', ({
+  // Fails if a snooze on a later day with today's weekday, or six or more calendar days ahead,
+  // shows only its weekday ("Mon 9:00 AM" on a Monday reads as today; "Tue 9:00 AM" as this
+  // week's), or one in another year leaves the year out. Calendar days, not hours: next Monday
+  // 9:00 is 6 days and 23 hours from Monday 10:00.
+  test('a snooze time on a later day with this weekday, or 6+ days ahead, adds the date', ({
     assert,
   }) => {
+    // Monday 16 Nov 2026, 10:00 in New York.
     const now = Date.parse('2026-11-16T15:00:00Z')
     const text = (until: string, locale: string) =>
       snoozeTime(until, now, locale).replace(/\s/g, ' ')
-    // Six days and 23 hours ahead: still the weekday alone.
-    assert.equal(text('2026-11-23T14:00:00Z', 'en'), 'Mon 9:00 AM')
+    // "Next week": next Monday 9:00.
+    assert.equal(text('2026-11-23T14:00:00Z', 'en'), 'Mon, Nov 23, 9:00 AM')
+    assert.equal(text('2026-11-23T14:00:00Z', 'pt-BR'), 'seg., 23 de nov., 9:00')
+    // Sunday, six calendar days ahead: the date; Saturday, five: the weekday alone.
+    assert.equal(text('2026-11-22T14:00:00Z', 'en'), 'Sun, Nov 22, 9:00 AM')
+    assert.equal(text('2026-11-21T14:00:00Z', 'en'), 'Sat 9:00 AM')
+    assert.equal(text('2026-11-21T14:00:00Z', 'pt-BR'), 'sáb., 09:00')
+    // Tomorrow: the weekday alone.
+    assert.equal(text('2026-11-17T14:00:00Z', 'en'), 'Tue 9:00 AM')
     assert.equal(text('2026-11-24T14:00:00Z', 'en'), 'Tue, Nov 24, 9:00 AM')
     assert.equal(text('2026-11-24T14:00:00Z', 'pt-BR'), 'ter., 24 de nov., 9:00')
     assert.equal(text('2027-01-05T14:00:00Z', 'en'), 'Tue, Jan 5, 2027, 9:00 AM')

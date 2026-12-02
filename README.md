@@ -2552,8 +2552,9 @@ The keys and their English defaults:
 | `inbox_toast_view_alt`            | `Also in your notifications.`            |
 
 `{time}` in `inbox_snoozed_until` is `snoozeTime()`'s text ("9:00 AM"
-today, "Tue 9:00 AM" otherwise, "Tue, Nov 24, 9:00 AM" a week or more
-ahead, with the year when it is not this one). `{count}` in `inbox_actors_and_others` is
+today, "Tue 9:00 AM" within the week, "Mon, Nov 23, 9:00 AM" on a later
+day with today's weekday or six or more calendar days ahead, with the year
+when it is not this one). `{count}` in `inbox_actors_and_others` is
 the number of the other actors (`actorCount - 1`); give it a function for
 plurals.
 
@@ -2651,7 +2652,7 @@ itemControls(item, allowedActions, { filter?, now }): {
 runItemControl(inbox, control, idOrItem, until?): Promise<void> // 'delete' runs remove(); snooze needs until, mute the item
 runItemAction(inbox, item, index, bindings, event?): Promise<void>
 snoozeOptions(labels, now): SnoozeOption[] // { key, label, until }: later today (if now + 3 h is still today), tomorrow at 9:00, next Monday at 9:00 (not when Monday is tomorrow)
-snoozeTime(until, now, locale): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, "Tue, Nov 24, 9:00 AM" a week or more ahead (and the year when not this one), in the browser's zone
+snoozeTime(until, now, locale): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, "Mon, Nov 23, 9:00 AM" on a later day with today's weekday or 6+ calendar days ahead (and the year when not this one), in the browser's zone
 stackedActors(item): InboxActor[] // the 3 newest actors, for stacked avatars
 actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined for fewer than 2 actors
 ```
