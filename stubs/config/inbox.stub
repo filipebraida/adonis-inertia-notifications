@@ -45,7 +45,8 @@ export default defineConfig({
   //   deploys: { label: 'Deploys' },
   // },
 
-  // Show the categories as filter chips in the panel.
+  // Show the categories as filter chips in the panel: true for every category,
+  // or a chosen subset in order, such as ['billing', { key: 'deploys', label: 'Releases' }].
   // categoryFilter: false,
 
   // Extra tabs after All, Unread and Archived: the items of a category, with

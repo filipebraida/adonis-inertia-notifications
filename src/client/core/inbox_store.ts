@@ -1524,12 +1524,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           const a = applied.get(v)!
           return s.items === a.items && s.pending === a.pending
         })
+      const failure = toError(error)
+      // Nobody asked for a "seen" report (the tracker sends it as rows come
+      // into view): its failure is not worth a toast (see `isUnpromptedFailure`).
+      if (action === 'seen') unprompted.add(failure)
       if (!deleted && untouched) {
         for (const v of all) {
           const b = before.get(v)!
           vpatch(v, { items: b.items, pending: b.pending })
         }
-        patch({ counts: beforeCounts, actionError: toError(error) })
+        patch({ counts: beforeCounts, actionError: failure })
         await again()
         return
       }
@@ -1556,7 +1560,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
       }
-      patch({ actionError: toError(error) })
+      patch({ actionError: failure })
       const refetched = again()
       try {
         const fresh = await http.counts()
@@ -2147,6 +2151,19 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+}
+
+/** The `actionError`s of changes the user did not ask for (the "seen" reports). */
+const unprompted = new WeakSet<object>()
+
+/**
+ * Whether an `actionError` came from a change nobody asked for: marking
+ * items seen, which the seen tracker does as rows come into view. It is an
+ * action error like any other for a list that shows them, but nothing a
+ * toast should interrupt the user with. Internal: not exported from the entries.
+ */
+export function isUnpromptedFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && unprompted.has(error)
 }
 
 /** Each store's setter of `pendingActions`, for `runItemAction` only. */

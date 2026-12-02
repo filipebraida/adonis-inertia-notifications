@@ -1235,6 +1235,20 @@ test.group('initNotifications | a failed inbox action with no list on screen', (
     assert.deepEqual(toasts(), [])
   })
 
+  test('a failed "seen" report (the tracker sends it; nobody asked) raises no toast', async ({
+    assert,
+  }) => {
+    const { client, toasts, error } = failing()
+    await client.inbox.batch('seen', [ID1])
+    await client.inbox.markAllSeen()
+    // Still an action error for whoever shows them, but not worth interrupting anyone.
+    assert.isNotNull(error())
+    assert.deepEqual(toasts(), [])
+    // A change the user did ask for, right after, does raise it.
+    await client.inbox.batch('read', [ID1])
+    assert.lengthOf(toasts(), 1)
+  })
+
   test('destroy() stops it', async ({ assert }) => {
     const { client } = failing()
     const inbox = client.inbox
