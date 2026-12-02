@@ -85,6 +85,16 @@ export interface ToastAction extends ActionData {
    * with the action pending, until it settles.
    */
   onClick?: (toast: VisibleToast) => unknown
+  /**
+   * Saves the outcome once the action succeeded (`runAction`'s `save`): an
+   * arrival toast completes its notification this way, as the panel does.
+   */
+  save?: () => Promise<unknown>
+  /**
+   * Runs when a modified or middle click on a link action is left to the
+   * browser (which opens it in a new tab): nothing else runs then.
+   */
+  onFollow?: () => void
 }
 
 /** An action as code may pass it: a label and whichever fields it needs. */
@@ -436,6 +446,10 @@ function normalizeAction(value: unknown, onDrop?: (label: string) => void): Toas
     result: stringOrNull(value.result),
   }
   if (onClick) action.onClick = onClick as ToastAction['onClick']
+  if (typeof value.save === 'function') action.save = value.save as ToastAction['save']
+  if (typeof value.onFollow === 'function') {
+    action.onFollow = value.onFollow as ToastAction['onFollow']
+  }
   return action
 }
 
@@ -945,7 +959,10 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     const action = toast?.actions[index]
     // As the reference: the browser opens a link its own way (new tab, new
     // window…), and the toast stays as it is.
-    if (claimActionClick(action, event, !!toast && toast.pendingAction !== null) !== 'run') return
+    const claim = claimActionClick(action, event, !!toast && toast.pendingAction !== null)
+    // The browser opens the link its own way; the toast's owner still hears of it.
+    if (claim === 'browser') action?.onFollow?.()
+    if (claim !== 'run') return
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
 
     const run = {}
@@ -965,7 +982,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       }
     }
 
-    const outcome = runAction(action, bindings, settle, toast)
+    const outcome = runAction(action, bindings, settle, toast, action.save)
     if (outcome === 'pending') {
       actionRuns.set(id, run)
       setPendingAction(id, index)

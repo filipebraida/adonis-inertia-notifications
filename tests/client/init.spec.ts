@@ -497,13 +497,28 @@ test.group('initNotifications | arrival toasts', (group) => {
     let current = item(ID1, over)
     bindings.respond((req) => {
       if (req.method === 'get' && req.url === `${BASE}/${ID1}`) return ok({ item: current })
-      if (req.method === 'post' && req.url === `${BASE}/${ID1}/read`) {
-        return ok({ change: { action: 'read', ids: [ID1] }, counts: counts(0, 0) })
+      const action = req.url.startsWith(`${BASE}/${ID1}/`) ? req.url.split('/').at(-1) : null
+      if (req.method === 'post' && action) {
+        return ok({ change: { action, ids: [ID1] }, counts: counts(0, 0) })
       }
       return { status: 404, headers: {}, data: {} }
     })
     const adapter = fakeAdapter()
     const client = init(bindings, { realtime: adapter, ...opts })
+    const setItem = (next: Partial<InboxItem>) => {
+      current = item(ID1, { ...over, ...next })
+    }
+    const change = async (action: string, at = 50) => {
+      adapter.emit(CHANNEL, {
+        event: 'changed',
+        change: { action, ids: [ID1] },
+        counts: counts(1, 1, at),
+      })
+      await tick()
+      await tick()
+    }
+    const posts = () =>
+      bindings.requests.filter((r) => r.method === 'post').map((r) => r.url.slice(BASE.length))
     bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
     await tick()
     let at = 1
@@ -515,8 +530,33 @@ test.group('initNotifications | arrival toasts', (group) => {
     }
     const toasts = () =>
       client.toast.store.getSnapshot().toasts.filter((t) => t.state !== 'closing')
-    return { bindings, client, send, toasts }
+    return { bindings, client, send, toasts, setItem, change, posts }
   }
+
+  const approve = {
+    label: 'Approve',
+    url: '/approve',
+    method: 'post' as const,
+    data: null,
+    external: false,
+    newTab: false,
+    event: null,
+    payload: null,
+    preserveScroll: null,
+    preserveState: null,
+    only: null,
+    keepOpen: false,
+    altText: null,
+    result: 'Approved',
+  }
+  const ctrlClick = () => ({
+    button: 0,
+    ctrlKey: true,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() {},
+  })
 
   test("'requested' (the default): an item that asked for a toast shows one, with the item's id", async ({
     assert,
@@ -662,6 +702,147 @@ test.group('initNotifications | arrival toasts', (group) => {
     client.toast.dismiss()
     await send({ toast: 'error' })
     assert.lengthOf(toasts(), 0)
+  })
+
+  test('an action with a result run from the toast completes the item once it succeeded', async ({
+    assert,
+  }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    client.toast.runAction(ID1, 0)
+    await tick()
+    // Marked read at once; completed only once the visit succeeded.
+    assert.deepEqual(posts(), [`/${ID1}/read`])
+    const visit = bindings.visits.at(-1)!
+    assert.equal(visit.url, '/approve')
+    visit.onSuccess?.({ url: '/approve' } as never)
+    visit.onFinish?.()
+    await tick()
+    assert.deepEqual(posts(), [`/${ID1}/read`, `/${ID1}/complete`])
+    const complete = bindings.requests.find((r) => r.url === `${BASE}/${ID1}/complete`)!
+    assert.deepEqual(complete.data, { action: 0 })
+  })
+
+  test('a failed visit saves no result', async ({ assert }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    client.toast.runAction(ID1, 0)
+    bindings.visits.at(-1)!.onFinish?.()
+    await tick()
+    assert.deepEqual(posts(), [`/${ID1}/read`])
+  })
+
+  test('a modified click on a link action marks the item read, and completes it with a result', async ({
+    assert,
+  }) => {
+    const link = { ...approve, label: 'Open', url: '/open', method: 'get' as const }
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [link, { ...link, result: null, label: 'Plain' }] }
+    )
+    await send()
+    client.toast.runAction(ID1, 0, ctrlClick())
+    await tick()
+    assert.deepEqual(posts(), [`/${ID1}/read`, `/${ID1}/complete`])
+    // The browser opened it: nothing visited here.
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('a modified click on the "View" link marks the item read', async ({ assert }) => {
+    const { client, send, posts } = await arrive({}, { toast: 'info', actions: [] })
+    await send()
+    client.toast.runAction(ID1, 0, ctrlClick())
+    await tick()
+    assert.deepEqual(posts(), [`/${ID1}/read`])
+  })
+
+  test('a toast not made from an arrival is left alone', async ({ assert }) => {
+    const { bindings, client } = await arrive()
+    const id = client.toast.info('Saved', { action: { label: 'Go', url: '/go' }, duration: null })
+    client.toast.runAction(id, 0, ctrlClick())
+    client.toast.runAction(id, 0)
+    await tick()
+    assert.deepEqual(
+      bindings.requests.filter((r) => r.method === 'post'),
+      []
+    )
+  })
+
+  test('a deleted or retracted notification closes its toast; reading or archiving does not', async ({
+    assert,
+  }) => {
+    const { send, toasts, change } = await arrive({}, { toast: 'success' })
+    await send()
+    await change('read', 10)
+    await change('archive', 11)
+    assert.lengthOf(toasts(), 1)
+    await change('retract', 12)
+    assert.lengthOf(toasts(), 0)
+
+    await send()
+    assert.lengthOf(toasts(), 1)
+    await change('delete', 13)
+    assert.lengthOf(toasts(), 0)
+  })
+
+  test('removing the notification here closes its toast', async ({ assert }) => {
+    const { client, send, toasts } = await arrive({}, { toast: 'success' })
+    await send()
+    await client.inbox.remove(ID1)
+    assert.lengthOf(toasts(), 0)
+  })
+
+  test('an edited notification refreshes its open toast', async ({ assert }) => {
+    const { send, toasts, change, setItem } = await arrive({}, { toast: 'success' })
+    await send()
+    setItem({ title: 'Invoice 42 refunded', body: 'Refunded to Ana' })
+    await change('update', 10)
+    await tick()
+    assert.lengthOf(toasts(), 1)
+    assert.equal(toasts()[0].title, 'Invoice 42 refunded')
+    assert.equal(toasts()[0].description, 'Refunded to Ana')
+  })
+
+  test('a toast not made from an arrival is not closed by its id', async ({ assert }) => {
+    const { client, change, toasts } = await arrive({}, { toast: null })
+    client.toast.info('Mine', { id: ID1, duration: null })
+    await change('delete', 10)
+    assert.lengthOf(toasts(), 1)
+  })
+
+  test('another user, or a logout, closes every arrival toast', async ({ assert }) => {
+    const { bindings, client, send, toasts } = await arrive({}, { toast: 'success' })
+    await send()
+    client.toast.info('Unrelated', { duration: null })
+    bindings.emitPage({ inbox: prop({ channel: 'notifications/users/2' }) })
+    assert.deepEqual(
+      toasts().map((t) => t.title),
+      ['Unrelated']
+    )
+
+    client.destroy()
+    const other = await arrive({}, { toast: 'success' })
+    await other.send()
+    other.bindings.emitPage({ inbox: null })
+    assert.lengthOf(other.toasts(), 0)
+  })
+
+  test('an open toast with other content takes the new one even while a panel is open', async ({
+    assert,
+  }) => {
+    const { client, send, toasts } = await arrive({}, { toast: 'success' })
+    client.toast.info('Old text', { id: ID1, duration: null })
+    const release = openPanel(client.inbox)
+    await send()
+    assert.lengthOf(toasts(), 1)
+    assert.equal(toasts()[0].title, 'Invoice 42 paid')
+    release()
   })
 
   test('openPanel after destroy does nothing', ({ assert }) => {

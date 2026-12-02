@@ -605,7 +605,7 @@ test.group('NotificationItem', (group) => {
             now={NOW}
             icons={icons}
             selectable
-            selectedIds={selected}
+            selectedIds={new Set(selected)}
             onSelect={onSelect}
           />
         ))}
@@ -688,7 +688,7 @@ test.group('ItemGroup', (group) => {
           group={single}
           now={NOW}
           selectable
-          selectedIds={[ID2]}
+          selectedIds={new Set([ID2])}
           onSelect={(id, value) => selected.push([id, value])}
           itemRef={(it) => (el) => {
             if (el) refs.push(it.id)

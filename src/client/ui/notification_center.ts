@@ -885,15 +885,15 @@ export function emptyText(filter: InboxFilter, labels?: InboxListLabels): string
 
 /**
  * What a list shows: the spinner until its first page (or a page of another
- * tab) landed, the error when that failed, the empty text, or its items.
- * Items already shown stay while the list reloads, and a failed next page
- * or reload keeps them (`moreFailed`).
+ * tab) landed, the error when loading the list failed (also over rows it
+ * showed, as the reference: a failed reload), the empty text, or its items.
+ * A failed next page keeps the rows (`moreFailed`), with its own retry.
  */
 export function listState(
-  view: Pick<InboxViewState, 'loaded' | 'loading' | 'error' | 'items'>
+  view: Pick<InboxViewState, 'loaded' | 'loading' | 'error' | 'moreFailed' | 'items'>
 ): 'loading' | 'error' | 'empty' | 'items' {
+  if (view.error !== null && !view.moreFailed && !view.loading) return 'error'
   if (view.items.length > 0) return 'items'
-  if (view.error !== null && !view.loading) return 'error'
   if (!view.loaded || view.loading) return 'loading'
   return 'empty'
 }

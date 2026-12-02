@@ -68,6 +68,7 @@ test.group('Inbox views | independent lists', () => {
         nextCursor: null,
         loading: false,
         error: null,
+        moreFailed: false,
         pending: [],
         holding: false,
       }
@@ -183,6 +184,56 @@ test.group('Inbox views | independent lists', () => {
     await tick()
     assert.isNotNull(snap(unread).items.find((i) => i.id === A)!.readAt)
     assert.deepEqual(shared().counts, counts(1, 1, 5))
+  })
+})
+
+test.group('Inbox views | a dropped tab', () => {
+  test('a stale load of a dropped tab, then the corrected load: no error is left, in either order', async ({
+    assert,
+  }) => {
+    for (const staleLast of [false, true]) {
+      const stale = deferred<HttpResponseLike>()
+      const fresh = deferred<HttpResponseLike>()
+      const { api } = inboxWith({
+        [`get ${BASE}?tab=gone`]: () => stale.promise,
+        [`get ${BASE}`]: () => fresh.promise,
+      })
+      api.hydrate(prop({ counts: counts(2, 2) }))
+      const view = api.view('panel')
+      const first = view.load({ tab: 'gone' })
+      const corrected = view.load({ filter: 'all', tab: null })
+      const answers = [
+        () => stale.resolve({ status: 422, headers: {}, data: {} }),
+        () => fresh.resolve(list([item(A)])),
+      ]
+      if (staleLast) answers.reverse()
+      for (const answer of answers) {
+        answer()
+        await tick()
+      }
+      await Promise.all([first, corrected])
+      const s = view.store.getSnapshot()
+      assert.isNull(s.error, `stale last: ${staleLast}`)
+      assert.isFalse(s.moreFailed)
+      assert.isFalse(s.loading)
+      assert.deepEqual(ids(s.items), [A])
+      assert.isNull(s.tab)
+    }
+  })
+
+  test('moreFailed marks a failed next page only; a new load clears it', async ({ assert }) => {
+    const { api, table } = inboxWith({ [`get ${BASE}`]: list([item(A)], counts(2, 2), 'c2') })
+    api.hydrate(prop({ counts: counts(2, 2) }))
+    const view = api.view('panel')
+    await view.load()
+    table[`get ${BASE}?cursor=c2`] = fail()
+    await view.loadMore()
+    assert.isTrue(view.store.getSnapshot().moreFailed)
+    assert.deepEqual(ids(view.store.getSnapshot().items), [A])
+    table[`get ${BASE}`] = fail()
+    await view.load()
+    assert.isFalse(view.store.getSnapshot().moreFailed)
+    assert.isNotNull(view.store.getSnapshot().error)
   })
 })
 
@@ -1887,6 +1938,44 @@ test.group('Inbox views | listeners and records', () => {
     await tick()
     assert.deepEqual(announced, [NEW])
     assert.deepEqual(caught.errors, [boom])
+  })
+
+  test('onReceive hears every received message once the views took it, isolated', async ({
+    assert,
+    cleanup,
+  }) => {
+    const caught = catchMicrotasks()
+    cleanup(caught.restore)
+    const { api, all, snap } = await twoViews({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(3, 3) }),
+    })
+    const boom = new Error('listener')
+    const heard: Array<[string, boolean]> = []
+    api.onReceive(() => {
+      throw boom
+    })
+    const stop = api.onReceive((msg) =>
+      heard.push([msg.event, snap(all).items.some((i) => i.id === NEW)])
+    )
+    await api.receive(arrived(NEW, counts(3, 3, 5)))
+    await api.receive({
+      event: 'changed',
+      change: { action: 'delete', ids: [NEW] },
+      counts: counts(2, 2, 6),
+    })
+    stop()
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [A] },
+      counts: counts(1, 1, 7),
+    })
+    await tick()
+    // The arrival was listed when the listener ran; the delete had removed it.
+    assert.deepEqual(heard, [
+      ['arrived', true],
+      ['changed', false],
+    ])
+    assert.deepEqual(caught.errors, [boom, boom, boom])
   })
 
   test('an own completion replayed on a fetched copy keeps the result the server sent', async ({

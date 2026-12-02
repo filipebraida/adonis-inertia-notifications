@@ -173,23 +173,41 @@ export function useSeenTracking(
   const refs = useRef(new Map<string, (el: HTMLLIElement | null) => void>())
   const tracker = useRef<SeenTracker | null>(null)
 
+  // Rows whose element went away in this commit; let go on the next
+  // microtask unless the same row came back (StrictMode calls each ref
+  // callback with the element, null, then the element again; a ref callback
+  // that changed identity is called with null, then the new one with it).
+  const leaving = useRef(new Set<string>())
+
   const refFor = useCallback((item: InboxItem) => {
     const id = item.id
     let ref = refs.current.get(id)
     if (!ref) {
-      ref = (el) => {
-        stops.current.get(id)?.()
-        stops.current.delete(id)
+      const own: (el: HTMLLIElement | null) => void = (el) => {
         if (el) {
+          // The callback a re-attached row keeps: later renders hand it out again.
+          refs.current.set(id, own)
+          leaving.current.delete(id)
+          // The same element, still watched: nothing to restart (its dwell runs on).
+          if (elements.current.get(id) === el && stops.current.has(id)) return
+          stops.current.get(id)?.()
+          stops.current.delete(id)
           elements.current.set(id, el)
           if (tracker.current && el.isConnected) {
             stops.current.set(id, tracker.current.observe(el, id))
           }
-        } else {
-          elements.current.delete(id)
-          refs.current.delete(id)
+          return
         }
+        if (refs.current.get(id) === own) refs.current.delete(id)
+        leaving.current.add(id)
+        queueMicrotask(() => {
+          if (!leaving.current.delete(id)) return
+          stops.current.get(id)?.()
+          stops.current.delete(id)
+          elements.current.delete(id)
+        })
       }
+      ref = own
       refs.current.set(id, ref)
     }
     return ref
@@ -391,8 +409,8 @@ export function InboxListBody({
       </div>
     )
   } else {
-    // A failed next page (or a failed reload of a shown list) keeps the rows.
-    const failed = state.error
+    // A failed next page keeps the rows, with its own retry of that page.
+    const failed = state.moreFailed && !state.loading ? state.error : null
     content = (
       <>
         <ul
@@ -408,7 +426,7 @@ export function InboxListBody({
               now={now}
               locale={locale}
               selectable={state.selectable}
-              selectedIds={selection.selected}
+              selectedIds={selection.selectedIds}
               onSelect={state.selectable ? selection.toggle : undefined}
               labels={labels}
               classes={classes}
@@ -421,9 +439,9 @@ export function InboxListBody({
             />
           ))}
         </ul>
-        {failed !== null && !state.loading ? (
+        {failed !== null ? (
           <div data-inbox-more-failed="" className={styles.stateClass}>
-            {errorBlock(true, failed, () => void (state.nextCursor !== null ? loadMore() : load()))}
+            {errorBlock(true, failed, () => void loadMore())}
           </div>
         ) : (
           state.nextCursor !== null && (

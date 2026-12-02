@@ -73,6 +73,11 @@ export interface InboxViewState {
   loading: boolean
   /** The last load of this list that failed. */
   error: InboxHttpError | Error | null
+  /**
+   * Whether `error` came from `loadMore()` (the next page): the rows loaded
+   * so far are still the list. `false` for a failed first page or reload.
+   */
+  moreFailed: boolean
   /** Arrivals held behind the "N new" pill while `holdArrivals(true)`, newest first. */
   pending: InboxItem[]
   /** Whether `holdArrivals(true)` is on. */
@@ -203,6 +208,12 @@ export interface InboxApi {
   /** Local changes that succeeded, for the cross-tab relay. */
   onChange(listener: (msg: RealtimeMessage) => void): () => void
   /**
+   * Every message `receive()` applied (realtime or another tab), once the
+   * views took it: a remote delete, an edit, an arrival. A listener that
+   * throws does not stop the others. Returns a function that stops it.
+   */
+  onReceive(listener: (msg: RealtimeMessage) => void): () => void
+  /**
    * Catches up after messages may have been missed (reconnect, polling):
    * fetches the counts and, unless `list` is false, reloads every loaded
    * view in the background. Does nothing before the shared prop is seen.
@@ -251,6 +262,7 @@ function initialView(): InboxViewState {
     nextCursor: null,
     loading: false,
     error: null,
+    moreFailed: false,
     pending: [],
     holding: false,
   }
@@ -490,6 +502,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const shared = createStore<InboxSharedState>(initialShared(), SERVER_SHARED)
   const listeners = new Set<(msg: RealtimeMessage) => void>()
   const arrivalListeners = new Set<(item: InboxItem) => void>()
+  const receiveListeners = new Set<(msg: RealtimeMessage) => void>()
+  const resetListeners = new Set<() => void>()
   const views = new Map<string, ViewCtl>()
   const get = shared.get
   const patch = (next: Partial<InboxSharedState>) => shared.set({ ...get(), ...next })
@@ -767,6 +781,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       vpatch(v, {
         loading: true,
         error: null,
+        moreFailed: false,
         ...scope,
         ...(switching ? { items: [], loaded: false, nextCursor: null, pending: [] } : {}),
       })
@@ -818,7 +833,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
       if (mine === v.seq) {
-        vpatch(v, background ? { loading: false } : { loading: false, error: toError(error) })
+        vpatch(
+          v,
+          background
+            ? { loading: false }
+            : { loading: false, error: toError(error), moreFailed: false }
+        )
       }
     }
     await closeBuffer(v, owner)
@@ -865,6 +885,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     vpatch(v, {
       loading: true,
       error: null,
+      moreFailed: false,
       ...scope,
       ...(switching ? { items: [], loaded: false, nextCursor: null, pending: [] } : {}),
     })
@@ -893,7 +914,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // The next page is read before whatever arrives meanwhile, exactly
     // like a full page: messages wait for it and are replayed on top.
     const owner = openBuffer(v, false)
-    vpatch(v, { loading: true, error: null })
+    vpatch(v, { loading: true, error: null, moreFailed: false })
     try {
       const res = await http.list({
         filter: s.filter === 'all' ? undefined : s.filter,
@@ -920,7 +941,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         setCounts(res.counts)
       }
     } catch (error) {
-      if (mine === v.seq) vpatch(v, { loading: false, error: toError(error) })
+      if (mine === v.seq) vpatch(v, { loading: false, error: toError(error), moreFailed: true })
     }
     await closeBuffer(v, owner)
   }
@@ -1257,6 +1278,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
     tracked.clear()
+    for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
 
   function markAll(kind: 'read' | 'seen' | 'archive', scope: MarkAllScope = {}) {
@@ -1405,7 +1427,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       load: (opts) => load(v, opts),
       loadMore: () => loadMore(v),
       clearError: () => {
-        if (vget(v).error !== null) vpatch(v, { error: null })
+        if (vget(v).error !== null) vpatch(v, { error: null, moreFailed: false })
       },
       holdArrivals(on) {
         if (vget(v).holding !== on) vpatch(v, { holding: on })
@@ -1507,6 +1529,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             nextCursor: null,
             loading: false,
             error: null,
+            moreFailed: false,
           })
         }
       }
@@ -1622,6 +1645,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       listeners.clear()
       arrivalListeners.clear()
+      receiveListeners.clear()
+      resetListeners.clear()
     },
 
     // Both origins are handled the same way; the parameter lets the
@@ -1656,6 +1681,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Replays never come through here, so they are never announced.
       if (msg.event === 'arrived') work.push(announce(msg.id))
       await Promise.all(work)
+      if (destroyed) return
+      for (const fn of [...receiveListeners]) callListener(fn, msg)
     },
 
     refresh,
@@ -1666,8 +1693,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         listeners.delete(listener)
       }
     },
+
+    onReceive(listener) {
+      receiveListeners.add(listener)
+      return () => {
+        receiveListeners.delete(listener)
+      }
+    },
   }
   listed.set(api, findListed)
+  internals.set(api, {
+    fetchItem: (id) => (destroyed ? Promise.resolve(null) : fetchItem(id)),
+    onReset(listener) {
+      resetListeners.add(listener)
+      return () => {
+        resetListeners.delete(listener)
+      }
+    },
+  })
   pendingSetters.set(api, (id, index) => {
     if (destroyed) return
     const current = get().pendingActions
@@ -1710,6 +1753,28 @@ export function setPendingAction(api: InboxApi, id: string, index: number | null
 
 /** Each store's lookup of a listed item, kept off `InboxApi` like `probes`. */
 const listed = new WeakMap<InboxApi, (id: string) => InboxItem | undefined>()
+
+interface Internals {
+  fetchItem(id: string): Promise<InboxItem | null>
+  onReset(listener: () => void): () => void
+}
+const internals = new WeakMap<InboxApi, Internals>()
+
+/**
+ * The item, fetched through the store's shared cache (one request per id,
+ * the same the views use). Internal: not exported from the entries.
+ */
+export function fetchInboxItem(api: InboxApi, id: string): Promise<InboxItem | null> {
+  return internals.get(api)?.fetchItem(id) ?? Promise.resolve(null)
+}
+
+/**
+ * Calls `listener` each time the store forgets whose inbox it held (logout,
+ * another user or tenant). Internal: not exported from the entries.
+ */
+export function onInboxReset(api: InboxApi, listener: () => void): () => void {
+  return internals.get(api)?.onReset(listener) ?? (() => {})
+}
 
 /**
  * The copy of an item some view lists (or holds), as it shows now; for the

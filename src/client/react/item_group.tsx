@@ -16,8 +16,11 @@ export interface ItemGroupProps extends Omit<
    * builds new groups, which would render every group again.
    */
   group: InboxGroup
-  /** The ids of the selected items (with `selectable`). */
-  selectedIds?: readonly string[]
+  /**
+   * The ids of the selected items (with `selectable`): `useSelection().selectedIds`,
+   * a set whose identity changes only with the selection.
+   */
+  selectedIds?: ReadonlySet<string>
   /**
    * Called when the user checks or unchecks one of the group's items. Keep
    * it stable (`useCallback`): the items are memoized.
@@ -72,7 +75,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
     const props: NotificationItemProps = {
       ...shared,
       item,
-      selected: selectedIds?.includes(item.id) ?? false,
+      selected: selectedIds?.has(item.id) ?? false,
       onSelect: onSelect ? select : undefined,
     }
     return (
