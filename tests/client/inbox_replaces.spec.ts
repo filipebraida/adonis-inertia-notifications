@@ -263,6 +263,52 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     await api.view().loadMore()
     assert.deepEqual(idsOf(state().items), [ID1, ID2, OLDEST])
   })
+
+  // Fails if a fetch by an old id that the server answers under the new one (GET /:id
+  // follows previous ids) places the new row while the old one stays: two rows.
+  test('a fetch by an old id answered under the new one retires the old id', async ({ assert }) => {
+    const { api, state } = await loaded({ [`get ${BASE}/${ID2}`]: one(NEW) })
+    const closed: string[] = []
+    api.onArrival(() => closed.push('announced'))
+
+    // An edit of the old id, whose message came before the move was known.
+    await api.receive(
+      { event: 'changed', change: { action: 'update', ids: [ID2] }, counts: counts(2, 2, 5) },
+      'realtime'
+    )
+    await tick()
+
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    // The old id is gone: an action on it sends nothing.
+    await api.read(ID2)
+    assert.isNull(state().actionError)
+    assert.deepEqual(closed, [])
+  })
+
+  // Fails if a plain item GET that answers 404 leaves the row listed: the item is gone on
+  // the server, and every action on that row would answer 404 with the error banner.
+  test('a 404 on a plain item fetch drops the row it was for', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`get ${BASE}/${ID2}`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.receive(
+      { event: 'changed', change: { action: 'update', ids: [ID2] }, counts: counts(2, 2, 5) },
+      'realtime'
+    )
+    await tick()
+    assert.deepEqual(idsOf(state().items), [ID1])
+  })
+
+  // Fails if an action's 404 drops the row: a disabled action answers 404 too, and the row
+  // is still there on the server.
+  test("an action's 404 keeps the row", async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/archive`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.archive(ID2)
+    await tick()
+    assert.deepEqual(idsOf(state().items), [ID1, ID2])
+  })
 })
 
 test.group('Inbox store | replaces from another tab', (group) => {

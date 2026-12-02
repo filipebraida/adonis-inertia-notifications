@@ -2252,6 +2252,12 @@ test.group('Inbox views | listeners and records', () => {
     table[`get ${BASE}`] = () => page.promise
     const reloading = all.reload()
     table[`post ${BASE}/${A}/complete`] = change('complete', [A], counts(1, 1, 6))
+    // The completion's replay asks for A again (a 404 there would mean it is gone).
+    const done = { action: 0, message: null, completedAt: '2026-12-01T10:00:00Z' }
+    table[`get ${BASE}/${A}`] = ok({
+      item: item(A, { readAt: 'x', seenAt: 'x', result: done }),
+      counts: counts(1, 1, 6),
+    })
     await api.complete(A, 0)
     table[`post ${BASE}/${C}/read`] = change('read', [C], counts(0, 0, 7))
     await api.read(C)

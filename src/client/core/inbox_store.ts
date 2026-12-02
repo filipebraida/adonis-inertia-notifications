@@ -1054,7 +1054,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const fetched: Promise<InboxItem | null> = http.item(id).then(
         (res) => {
           notFound.delete(id)
-          return epoch === startEpoch ? normalizeItem(res.item) : null
+          if (epoch !== startEpoch || destroyed) return null
+          const copy = normalizeItem(res.item)
+          // The server follows an old id to the row's new one (`GET /:id`):
+          // the row moved to the top meanwhile, and this is how the client
+          // learns it (its arrival was missed, or is still on its way).
+          if (copy.id !== id) movedTo(id, copy, fetchStarts.get(fetched) ?? muteSeq)
+          return copy
         },
         (error) => {
           // Gone or unreachable: the next reader may ask again.
@@ -1063,6 +1069,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             notFound.delete(id)
             notFound.add(id)
             if (notFound.size > MAX_CACHED) notFound.delete(notFound.values().next().value!)
+            // A plain item GET (never an action, whose 404 may only mean
+            // the action is off): the item is gone on the server.
+            if (epoch === startEpoch && !destroyed) dropEverywhere(id)
           }
           return null
         }
@@ -1073,6 +1082,36 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
     }
     return entry
+  }
+
+  /**
+   * A fetch by `old` brought the row under a new id: `old` is retired as an
+   * arrival with `replaces` retires it, and the copy takes its place in
+   * every view (in the same change, so no state shows both or neither).
+   */
+  function movedTo(old: string, copy: InboxItem, start: number) {
+    retire(old)
+    for (const fn of [...replaceListeners]) callListener(fn, { id: copy.id, replaces: old })
+    const placed = withMute(copy, start)
+    for (const v of liveViews()) {
+      v.tombstones.add(old)
+      placeItem(v, placed, old)
+    }
+  }
+
+  /** An item the server no longer has: out of every view, and kept out. */
+  function dropEverywhere(id: string) {
+    unannounce([id])
+    for (const v of views.values()) {
+      v.tombstones.add(id)
+      const s = vget(v)
+      if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
+        vpatch(v, {
+          items: s.items.filter((i) => i.id !== id),
+          pending: s.pending.filter((i) => i.id !== id),
+        })
+      }
+    }
   }
 
   /**
@@ -1318,7 +1357,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       entry.froms.splice(entry.froms.indexOf(from), 1)
       if (tracked.get(id) === entry) prune(id)
     }
-    if (!item || destroyed) return null
+    // A copy under another id (the row moved) was placed by `movedTo`; the
+    // old id's steps are not the new row's.
+    if (!item || destroyed || item.id !== id) return null
     return replaySteps(withMute(item, start), replay)
   }
 
@@ -2296,17 +2337,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     await Promise.all(
       [...truth.copies].map(async ([id, copy]) => {
         if (copy === null) {
-          unannounce([id])
-          for (const v of views.values()) {
-            v.tombstones.add(id)
-            const s = vget(v)
-            if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
-              vpatch(v, {
-                items: s.items.filter((i) => i.id !== id),
-                pending: s.pending.filter((i) => i.id !== id),
-              })
-            }
-          }
+          dropEverywhere(id)
           return
         }
         const item = await fetchToPlace(id)
