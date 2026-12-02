@@ -213,3 +213,86 @@ test.group('Inbox store | mute', (group) => {
     assert.deepEqual(state().pendingChanges, {})
   })
 })
+
+test.group('Inbox store | the muted threads (a muted-threads screen)', (group) => {
+  group.each.setup(() => FakeBroadcastChannel.reset())
+
+  /** The thread muted: the replies come muted. */
+  const mutedThread = (routes: Parameters<typeof inboxWith>[0] = {}) => {
+    const page = [reply(R1, { muted: true }), reply(R2, { muted: true }), item(P, { group: null })]
+    return loaded({
+      [`get ${BASE}`]: list(page, counts(3, 3)),
+      [`get ${BASE}?filter=unread`]: list(page, counts(3, 3)),
+      ...routes,
+    })
+  }
+
+  // Fails if mutes() does not ask GET /mutes, or does not resolve with its entries.
+  test('mutes() lists the muted threads and takes the counts', async ({ assert }) => {
+    const entries = [{ group: THREAD, mutedAt: '2026-12-01T10:00:00.000Z' }]
+    const { api, state, urls } = await loaded({
+      [`get ${BASE}/mutes`]: ok({ mutes: entries, counts: counts(3, 3, 9) }),
+    })
+    assert.deepEqual(await api.mutes(), entries)
+    assert.deepEqual(urls(), [`get ${BASE}/mutes`])
+    assert.deepEqual(state().counts, counts(3, 3, 9))
+  })
+
+  // Fails if mutes() swallows a failure: the screen must be able to say so.
+  test('mutes() rejects when the list cannot be read', async ({ assert }) => {
+    const { api } = await loaded({ [`get ${BASE}/mutes`]: failed })
+    await assert.rejects(() => api.mutes())
+  })
+
+  // Fails if unmuteGroup() sends another route or body, waits for the answer to unmute the
+  // loaded items of the thread (every list), or tells no other tab.
+  test('unmuteGroup() unmutes the loaded items of the thread at once', async ({ assert }) => {
+    const gate = deferred<HttpResponseLike>()
+    const { api, bindings, muted, mutedUnread, state } = await mutedThread({
+      [`delete ${BASE}/mutes`]: () => gate.promise,
+    })
+    const relayed: unknown[] = []
+    api.onChange((msg) => relayed.push(msg))
+
+    const unmuting = api.unmuteGroup(THREAD)
+    assert.deepEqual(
+      bindings.requests.map((r) => [r.method, r.url, r.data]),
+      [['delete', `${BASE}/mutes`, { group: THREAD }]]
+    )
+    assert.deepEqual(muted(), { [R1]: false, [R2]: false, [P]: false })
+    assert.deepEqual(mutedUnread(), { [R1]: false, [R2]: false, [P]: false })
+    gate.resolve(muteAnswer('unmute', counts(3, 3, 10)))
+    await unmuting
+    assert.deepEqual(muted(), { [R1]: false, [R2]: false, [P]: false })
+    assert.isNull(state().actionError)
+    assert.lengthOf(relayed, 1)
+  })
+
+  // Fails if a failed unmuteGroup() leaves the thread unmuted on screen, or says nothing.
+  test('a failed unmuteGroup() mutes the thread again and sets actionError', async ({ assert }) => {
+    const { api, muted, state } = await mutedThread({ [`delete ${BASE}/mutes`]: failed })
+    await api.unmuteGroup(THREAD)
+    assert.deepEqual(muted(), { [R1]: true, [R2]: true, [P]: false })
+    assert.isNotNull(state().actionError)
+  })
+
+  // Fails if a page read before unmuteGroup() reached the server undoes it when it lands
+  // (the per-group record of a mute must cover it, as for `unmute(item)`).
+  test('a page read before unmuteGroup() does not undo it', async ({ assert }) => {
+    const page = deferred<HttpResponseLike>()
+    const { api, table, muted } = await mutedThread({
+      [`delete ${BASE}/mutes`]: muteAnswer('unmute', counts(3, 3, 10)),
+    })
+    table[`get ${BASE}`] = () => page.promise
+    const reloading = api.view().reload()
+    await api.unmuteGroup(THREAD)
+    page.resolve(
+      list(
+        [reply(R1, { muted: true }), reply(R2, { muted: true }), item(P, { group: null })],
+        counts(3, 3, 5)
+      )
+    )
+    await reloading
+    assert.deepEqual(muted(), { [R1]: false, [R2]: false, [P]: false })
+  })
+})

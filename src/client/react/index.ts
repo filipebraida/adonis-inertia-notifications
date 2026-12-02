@@ -100,6 +100,7 @@ export type {
   InboxCategory,
   InboxCounts,
   InboxItem,
+  InboxMuteEntry,
   InboxTab,
   ToastData,
   ToastType,

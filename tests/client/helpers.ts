@@ -6,7 +6,7 @@ import type {
 } from '../../src/client/core/inertia.ts'
 
 export interface RecordedRequest {
-  method: 'get' | 'post'
+  method: 'get' | 'post' | 'delete'
   url: string
   data: Record<string, unknown> | undefined
   headers: Record<string, string>

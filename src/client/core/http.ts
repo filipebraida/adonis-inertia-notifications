@@ -4,6 +4,7 @@ import {
   type CountsResponse,
   type ItemResponse,
   type ListResponse,
+  type MutesResponse,
 } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 
@@ -142,6 +143,16 @@ export class InboxHttp {
     return this.send('post', this.path('batch'), until ? { action, ids, until } : { action, ids })
   }
 
+  /** The muted threads (`GET /mutes`); 404 with `actions.mute` off. */
+  mutes(): Promise<MutesResponse> {
+    return this.send('get', this.path('mutes'))
+  }
+
+  /** Ends the mute of a thread by its group (`DELETE /mutes`); idempotent. */
+  unmuteGroup(group: string): Promise<ChangeResponse> {
+    return this.send('delete', this.path('mutes'), { group })
+  }
+
   /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */
   seenItems(ids: string[]): Promise<ChangeResponse> {
     return this.send('post', this.path('seen/items'), { ids })
@@ -164,7 +175,7 @@ export class InboxHttp {
     return `${this.base()}/${suffix}`
   }
 
-  private async send<T>(method: 'get' | 'post', url: string, body?: object): Promise<T> {
+  private async send<T>(method: 'get' | 'post' | 'delete', url: string, body?: object): Promise<T> {
     // The uid lets the server leave this tab out of the realtime echo of
     // its own action.
     const headers: Record<string, string> = {}

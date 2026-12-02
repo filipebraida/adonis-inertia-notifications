@@ -4,6 +4,7 @@ import type {
   InboxCategory,
   InboxCounts,
   InboxItem,
+  InboxMuteEntry,
   InboxResult,
   InboxSharedProp,
   InboxTab,
@@ -304,6 +305,19 @@ export interface InboxApi {
   mute(item: InboxItem): Promise<void>
   /** Unmutes the thread of the item, as `mute` does. */
   unmute(item: InboxItem): Promise<void>
+  /**
+   * The threads the user muted (`GET /mutes`), newest first, at most 500:
+   * for a muted-threads screen, where a thread may have no item loaded.
+   * Rejects when they cannot be read (the server answers 404 with muting
+   * off), so the screen can say so.
+   */
+  mutes(): Promise<InboxMuteEntry[]>
+  /**
+   * Unmutes a thread by its group, as `unmute(item)` does (the loaded items
+   * of the group, in every list, at once; a failure puts them back and sets
+   * `actionError`), with or without an item of it loaded.
+   */
+  unmuteGroup(group: string): Promise<void>
   /**
    * Marks every item read, or those of one category, up to the newest one
    * shown: by the view named in `view` (what the user acts from), else by
@@ -2434,37 +2448,57 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   async function muteGroup(item: InboxItem, muted: boolean) {
     if (destroyed || item.group === null || replaced.has(item.id)) return
-    const group = item.group
     // The copy a list shows may be newer than the caller's.
     const current = findListed(item.id) ?? item
     if (current.muted === muted) return
-    const startEpoch = epoch
-    const entry = recordMute(group, muted, true)
-    for (const v of liveViews()) muteView(v, group, muted)
-    patch({ actionError: null })
     beginChange([item.id], muted ? 'mute' : 'unmute')
     try {
-      const res = await http.act(item.id, muted ? 'mute' : 'unmute')
-      if (epoch !== startEpoch) return
-      // Copies read from now on are the server's word.
+      await setGroupMute(
+        item.group,
+        muted,
+        () => http.act(item.id, muted ? 'mute' : 'unmute'),
+        (startEpoch) => muteApplied(item.id, muted, startEpoch)
+      )
+    } finally {
+      endChange([item.id])
+    }
+  }
+
+  /**
+   * Mutes or unmutes a group in every list at once, then asks the server
+   * (`call`). A timeout asks `applied` whether the server took it all the
+   * same; a failure otherwise puts the group back and sets `actionError`.
+   */
+  async function setGroupMute(
+    group: string,
+    muted: boolean,
+    call: () => Promise<ChangeResponse>,
+    applied: (startEpoch: number) => Promise<boolean>
+  ) {
+    const startEpoch = epoch
+    const entry = recordMute(group, muted, true)
+    // Copies read from now on are the server's word.
+    const settle = () => {
       if (entry.open) {
         entry.open = false
         entry.closedAt = ++muteSeq
       }
+    }
+    for (const v of liveViews()) muteView(v, group, muted)
+    patch({ actionError: null })
+    try {
+      const res = await call()
+      if (epoch !== startEpoch) return
+      settle()
       setCounts(res.counts)
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
       if (epoch !== startEpoch) return
       // No answer in time: the server may have muted all the same, and this
-      // tab gets no echo of its own change. The item is read again (once
-      // more a little later when it says "not applied": the slow request
-      // may still commit), and the error stays only if it was not applied.
-      if (error instanceof InboxTimeoutError && (await muteApplied(item.id, muted, startEpoch))) {
-        if (epoch !== startEpoch) return
-        if (entry.open) {
-          entry.open = false
-          entry.closedAt = ++muteSeq
-        }
+      // tab gets no echo of its own change. It is read again, and the error
+      // stays only if it was not applied.
+      if (error instanceof InboxTimeoutError && (await applied(startEpoch))) {
+        if (epoch === startEpoch) settle()
         return
       }
       if (epoch !== startEpoch || destroyed) return
@@ -2475,8 +2509,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         for (const v of liveViews()) muteView(v, group, !muted)
       }
       patch({ actionError: toError(error) })
-    } finally {
-      endChange([item.id])
+    }
+  }
+
+  /** Whether a timed-out `unmuteGroup` was applied: the group is off the server's list. */
+  async function groupUnmuted(group: string, startEpoch: number): Promise<boolean> {
+    try {
+      const res = await http.mutes()
+      return epoch === startEpoch && !res.mutes.some((m) => m.group === group)
+    } catch {
+      return false
     }
   }
 
@@ -3208,6 +3250,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
     mute: (item) => muteGroup(item, true),
     unmute: (item) => muteGroup(item, false),
+    async mutes() {
+      if (destroyed) return []
+      const startEpoch = epoch
+      const res = await http.mutes()
+      if (epoch !== startEpoch || destroyed) return []
+      setCounts(res.counts)
+      return res.mutes
+    },
+    async unmuteGroup(group) {
+      if (destroyed || typeof group !== 'string' || group === '') return
+      await setGroupMute(
+        group,
+        false,
+        () => http.unmuteGroup(group),
+        (startEpoch) => groupUnmuted(group, startEpoch)
+      )
+    },
     markAllRead: (scope) => act(markAll('read', scope)),
     markAllSeen: (scope) => act(markAll('seen', { view: scope?.view })),
     archiveAll: (scope) => act(markAll('archive', scope)),

@@ -204,7 +204,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `{ name, avatar }`, at most 5), `actorCount` and `total`;
   `InboxCounts.wakeAt`; `InboxChange` actions `snooze` (with `until`),
   `unsnooze`, `mute` and `unmute` (with `group` and `ids: []`); the
-  `arrived` message's `replaces` and `quiet: true`;
+  `arrived` message's `replaces` and `quiet` (any boolean; only `true` is
+  quiet);
   `NotificationListPageProps.filter` takes `snoozed`. `isRealtimeMessage`
   and the cross-tab reader accept them, and `ids: []` for the bulk and
   batch actions (a "mark all" that found no row).
@@ -223,6 +224,17 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `view.verify()` and `verifyFrom`: after realtime messages may have been
   lost, the rows below a merged first page are read again in one request.
   `batch()` resolves with the ids of the requests the server took.
+  `mutes()` and `unmuteGroup(group)` (also on `useNotifications()`; type
+  `InboxMuteEntry` from `./react`) list the muted threads and end one by
+  its group, for a muted-threads screen. A timed-out mute or unmute reads
+  the item (or the muted threads) again before it rolls back. Without
+  realtime, a poll or a snooze wake marks the rows below the reloaded first
+  page to verify. In a held view, a row that moved to the top keeps its old
+  row (inert) until `showPending()`. A fetch by an old id that answers the
+  new one moves the row; a plain item fetch that answers 404 drops it.
+  Items from a server before this release get neutral values for the new
+  fields. A destroy or a switch to another inbox aborts the requests in
+  flight.
 - **UI helpers** (`./client`, `./react`). `itemControls()` gives `snooze`
   and `mute`; `runItemControl(actions, control, idOrItem, until?)`;
   `batchControls()` gives `snooze`/`unsnooze` and

@@ -386,3 +386,33 @@ test.group('Inbox store | a mute that timed out', () => {
     assert.instanceOf(state().actionError, InboxTimeoutError)
   })
 })
+
+test.group('Inbox store | an unmuteGroup that timed out', () => {
+  // Fails if a timed-out unmuteGroup() the server applied (the group is off GET /mutes)
+  // rolls back and shows the error, or one it did not apply stays on screen.
+  test('the muted threads say whether it was applied', async ({ assert }) => {
+    for (const applied of [true, false]) {
+      const group = item(ID1).group!
+      const { api, state, timeOut } = await setup({
+        [`get ${BASE}`]: list(
+          [item(ID1, { muted: true }), item(ID2, { muted: true })],
+          counts(2, 2)
+        ),
+        [`delete ${BASE}/mutes`]: hang,
+        [`get ${BASE}/mutes`]: ok({
+          mutes: applied ? [] : [{ group, mutedAt: ARCHIVED }],
+          counts: counts(2, 2),
+        }),
+      })
+      await api.view().load()
+      await timeOut(() => api.unmuteGroup(group))
+      assert.deepEqual(
+        state().items.map((i) => i.muted),
+        applied ? [false, false] : [true, true],
+        `applied ${applied}`
+      )
+      if (applied) assert.isNull(state().actionError)
+      else assert.instanceOf(state().actionError, InboxTimeoutError)
+    }
+  })
+})

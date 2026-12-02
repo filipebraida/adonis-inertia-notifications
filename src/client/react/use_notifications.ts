@@ -31,6 +31,8 @@ export type InboxSharedActions = Pick<
   | 'unsnooze'
   | 'mute'
   | 'unmute'
+  | 'mutes'
+  | 'unmuteGroup'
   | 'batch'
   | 'open'
   | 'refresh'
@@ -114,6 +116,8 @@ export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedA
       unsnooze: inbox.unsnooze,
       mute: inbox.mute,
       unmute: inbox.unmute,
+      mutes: inbox.mutes,
+      unmuteGroup: inbox.unmuteGroup,
       batch: inbox.batch,
       open: inbox.open,
       refresh: inbox.refresh,

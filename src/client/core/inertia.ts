@@ -92,7 +92,7 @@ export interface InertiaBindings {
    * cannot abort may ignore it: the caller stops waiting anyway.
    */
   request(
-    method: 'get' | 'post',
+    method: 'get' | 'post' | 'delete',
     url: string,
     data?: Record<string, unknown>,
     headers?: Record<string, string>,
@@ -163,7 +163,7 @@ interface RouterLike {
 interface HttpLike {
   getClient(): {
     request(config: {
-      method: 'get' | 'post'
+      method: 'get' | 'post' | 'delete'
       url: string
       data?: unknown
       params?: Record<string, unknown>

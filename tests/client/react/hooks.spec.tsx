@@ -439,6 +439,44 @@ test.group('React hooks', (group) => {
     )
   })
 
+  // Fails if useNotifications() leaves out the muted-threads calls, or binds them anew on
+  // each render (an effect listing them would run again).
+  test('useNotifications lists the muted threads and unmutes one by group', async ({ assert }) => {
+    const { bindings } = boot()
+    bindings.respond((req) =>
+      req.method === 'get'
+        ? ok({ mutes: [{ group: 'g', mutedAt: '2026-12-01T10:00:00.000Z' }], counts: counts(1, 1) })
+        : ok({ change: { action: 'unmute', ids: [], group: 'g' }, counts: counts(1, 1) })
+    )
+    const seen: Array<ReturnType<typeof useNotifications>> = []
+    function Probe() {
+      seen.push(useNotifications())
+      return null
+    }
+    render(<Probe />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    })
+    const [first, last] = [seen[0], seen[seen.length - 1]]
+    assert.strictEqual(first.mutes, last.mutes)
+    assert.strictEqual(first.unmuteGroup, last.unmuteGroup)
+    bindings.requests.length = 0
+    let groups: string[] = []
+    await act(async () => {
+      const mutes = await last.mutes()
+      groups = mutes.map((m) => m.group)
+      await last.unmuteGroup('g')
+    })
+    assert.deepEqual(groups, ['g'])
+    assert.deepEqual(
+      bindings.requests.map((r) => [r.method, r.url.replace(/^.*\/_notifications/, '')]),
+      [
+        ['get', '/mutes'],
+        ['delete', '/mutes'],
+      ]
+    )
+  })
+
   test('useNotifications runs item actions and shows which one is running', async ({ assert }) => {
     const { bindings } = boot()
     const seen: Array<ReturnType<typeof useNotifications>> = []

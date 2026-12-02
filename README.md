@@ -609,6 +609,14 @@ user's other tabs. `GET /mutes` lists the user's mutes in the tenant
 missing, empty or over-255-character group), answered and announced like
 `POST /:id/unmute`.
 
+A muted-threads screen in the browser reads the same list with
+`mutes()` from `useNotifications()` (or `client.inbox.mutes()`), which
+resolves with the `InboxMuteEntry[]` (`{ group, mutedAt }`) and rejects when
+the list cannot be read (404 with muting off), and ends one with
+`unmuteGroup(group)`: every loaded item of the thread shows unmuted at once,
+in every list, as `unmute(item)` does, and a failure puts it back and sets
+`actionError`. Neither needs an item of the thread loaded.
+
 #### Every channel: `withInboxRules()`
 
 Facteur has no global hook before a send, so the inbox can only skip its
@@ -2921,6 +2929,7 @@ View state:
 | `markAllSeen()`                        | Call when the panel opens. Silent, like the seen reports of the lists: a failure rolls back and sets no `actionError` (no banner, no toast); the next call or report tries again.                                                                                                                                                                                                                                   |
 | `snooze(id, until)` / `unsnooze(id)`   | Snooze an item until a `Date` (out of the inbox lists and counts at once, into a loaded `'snoozed'` list), or end its snooze. An invalid `until` rejects with a `TypeError`, one not in the future with a `RangeError`, before any change or request. The item comes back by itself, on top and unread: the store refreshes when `counts.wakeAt` comes.                                                             |
 | `mute(item)` / `unmute(item)`          | Mute or unmute the item's thread (`item.group`): every loaded item of the group shows `muted` at once, in every list; no count moves. Nothing is sent for an item without a group or a thread already in that state.                                                                                                                                                                                                |
+| `mutes()` / `unmuteGroup(group)`       | The muted threads (`GET /mutes`: `{ group, mutedAt }[]`, rejects on failure), and the unmute of one by its group, optimistic like `unmute(item)`; for a muted-threads screen.                                                                                                                                                                                                                                       |
 | `batch(action, ids, { until? })`       | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete' \| 'snooze' \| 'unsnooze'` on the given ids, in requests of 100, each optimistic with its own rollback. Resolves with the ids of the requests the server took (a seen tracker sends the others again). `'snooze'` needs `until`. `'seen'` always works and fails silently; the others answer 404 (an `actionError`) when `selectable` is off. |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                                                                                                                                                                          |
 | `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`; with it, the views still reload when the counts show more unread items than the store knew). A failure shows nothing.                                                                                                                                                                                                                              |
@@ -3051,11 +3060,13 @@ and a page or an item fetched around the mute (read before the server had
 it) still shows it muted; one read after it shows what the server says.
 
 **A list of your own: the rows to verify.** After realtime messages may
-have been lost (a reconnect after a disconnect, or a moved revision without
-realtime), a background reload reads only the first page again, and the
+have been lost (a reconnect after a disconnect, or a moved revision, a poll
+that found more unread items or a snooze wake without realtime), a
+background reload reads only the first page again, and the
 rows below it are "to verify": `verifyFrom` is set, and those rows have a
 lower id. The built-in lists read them again (`verify()`) once the first
-of them scrolls into view; a list of your own does the same, with an
+of them scrolls into view, or is above the view already (the reader is
+among them); a list of your own does the same, with an
 `IntersectionObserver` rather than a scroll handler, and calls `verify()`
 again on a later scroll while `verifyFrom` stays set (a check that failed):
 
@@ -3096,7 +3107,12 @@ Every arrival message counts. An item that moves to the top (a `key()`
 re-send, a collapsed send, a snooze that ended) arrives under a new id with
 `replaces: <old id>`: the old row leaves every view (and its arrival toast
 closes) while the new one is fetched, placed on top and announced; an
-action still in flight on the old id ends quietly. A quiet arrival
+action still in flight on the old id ends quietly. In a held view the old
+row stays where the reader sees it (an action on it does nothing) until
+`showPending()` puts the new one on top in its place. A fetch of an old id
+that the server answers under the new one (`GET /:id` follows previous ids)
+moves the row the same way, and a plain fetch of an item that answers 404
+takes its row out. A quiet arrival
 (`quiet: true`: a throttled or `.quiet()` delivery) is counted and placed
 but not announced. The wire carries no message id, so a duplicate delivery would be
 announced twice; Transmit delivers each message once, and other tabs never
