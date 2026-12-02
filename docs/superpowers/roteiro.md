@@ -46,6 +46,6 @@ As estimativas são do levantamento, para uma pessoa experiente. Com agentes o t
 | Etapa | Estado |
 |---|---|
 | Servidor, núcleo do cliente, hooks, adoção no kit | Feito (nas branches; pacote com 419 testes em SQLite e em Postgres) |
-| 1 | Feito (nas branches; pacote com 630 testes em SQLite e em Postgres; kit com `<Toaster>` na raiz, sem sonner, 61 stories verdes e 33/33 cenários de navegador, 22 do kit + 10 novos + medidas, em `run-etapa1.log`) |
+| 1 | Feito (nas branches; pacote com 648 testes em SQLite e em Postgres; kit com `<Toaster>` na raiz e no `ssr.tsx`, sem sonner, toasts do servidor só por `ctx.toast`, 312/313 testes (só a readiness por disco falha) e 61 stories verdes; navegador 34/34 em `run-etapa1-final.log`: os 33 cenários anteriores + o 23 (204 com toast via fetch e useHttp), e a primeira carga em build de desenvolvimento sem hydration mismatch) |
 | 2 | Planejada |
 | 3–8 | No roteiro |
