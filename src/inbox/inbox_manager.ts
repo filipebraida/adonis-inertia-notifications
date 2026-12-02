@@ -56,6 +56,14 @@ export type InboxPageProps = {
   /** The category the list was loaded with, or `null`. */
   category: string | null
   notifications: ScrollProp<InboxItem>
+  /** The cursor of the page after this one (`null` at the end), as `scrollProps` reports it too. */
+  nextCursor: string | null
+  /**
+   * The inbox's revision when the page was read, as the shared prop carries
+   * it: the client reloads the rows in the background when its store has
+   * a newer one (a page restored from the history, say).
+   */
+  revision: string | null
 }
 
 export type TenantResolver = (
@@ -527,8 +535,12 @@ export class InboxManager {
    * client asks for the next page with `?cursor=<last id>`, and `per_page`
    * works the same way too.
    *
-   * `tab` and `category` come from `?tab=` and `?category=` (the links of
-   * the page's tabs and chips) unless given as options, which win. Each
+   * `filter`, `tab` and `category` come from `?filter=`, `?tab=` and
+   * `?category=` (the links of the page's tabs and chips) unless given as
+   * options, which win; `?filter=archived` without archiving lists every
+   * item. Besides the scroll prop, the props echo the scope and carry
+   * `nextCursor` and the inbox's `revision`, so `<NotificationList
+   * initial={props}>` takes them as they are. Each
    * query field is checked on its own: a bad one (a stale link) is ignored
    * without dropping the others. A `tab` option that is not a configured
    * tab throws `E_INBOX_UNKNOWN_TAB`, and a `category` option outside the
@@ -562,8 +574,11 @@ export class InboxManager {
     // Options win over the query string, as the reference's page does.
     const tab = opts.tab ?? query.tab
     const category = opts.category ?? query.category
-
-    const filter = opts.filter ?? 'all'
+    // The archive only exists while archiving is allowed: a stale
+    // `?filter=archived` lists every item, as the client falls back.
+    const asked =
+      query.filter === 'archived' && !this.config.actions.archive ? undefined : query.filter
+    const filter = opts.filter ?? asked ?? 'all'
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -586,7 +601,38 @@ export class InboxManager {
         previousPage: null,
       })
     )
-    return { filter, tab: tab ?? null, category: category ?? null, notifications }
+    const revision = await this.revision(target)
+    return {
+      filter,
+      tab: tab ?? null,
+      category: category ?? null,
+      notifications,
+      nextCursor,
+      revision,
+    }
+  }
+
+  /**
+   * The inbox's revision, opaque to clients, who only compare it with the
+   * one they hold. The newest `updated_at` moves on inserts and updates
+   * (archived rows count: archiving changes the list a client holds), and
+   * the row count on deletes, which leave no `updated_at` behind.
+   * Timestamps have second precision on SQLite and MySQL.
+   */
+  async revision(target: NotifiableRef): Promise<string | null> {
+    // One after another, never Promise.all: inside a transaction every
+    // query shares one client (pg rejects a query sent while another runs).
+    const newest = await this.query(target)
+      .select('updated_at')
+      .orderBy('updated_at', 'desc')
+      .first()
+    const total = await this.query(target)
+      .count('* as total')
+      .pojo<{ total: number | string }>()
+      .first()
+    const count = Number(total?.total ?? 0)
+    if (!newest?.updatedAt || count === 0) return null
+    return `${newest.updatedAt.toUTC().toISO()}#${count}`
   }
 
   /**
@@ -598,12 +644,13 @@ export class InboxManager {
   async #pageQuery(qs: Record<string, unknown>) {
     this.#pageValidator ??= listValidator(this.config)
     const valid: {
+      filter?: InboxFilter
       tab?: string
       category?: string
       cursor?: string
       per_page?: number
     } = {}
-    for (const field of ['tab', 'category', 'cursor', 'per_page'] as const) {
+    for (const field of ['filter', 'tab', 'category', 'cursor', 'per_page'] as const) {
       if (qs[field] === undefined) continue
       const [error, value] = await this.#pageValidator.tryValidate({ [field]: qs[field] })
       if (!error) Object.assign(valid, { [field]: value[field] })

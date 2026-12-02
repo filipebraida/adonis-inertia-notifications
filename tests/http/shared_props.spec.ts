@@ -580,6 +580,88 @@ test.group('InboxManager.page', (group) => {
     }
   })
 
+  test('reads ?filter= like the other fields, with tab and category', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    const store = (title: string, category: string, meta: Record<string, unknown> = {}) =>
+      manager.store(me, InboxMessage.make(title).type('test').category(category).with(meta))
+    const urgent = await store('Urgent', 'security', { urgent: true })
+    const urgentRead = await store('Urgent read', 'security', { urgent: true })
+    await manager.mark(me, [urgentRead!.id], 'read')
+    const bill = await store('Bill', 'billing')
+    await manager.mark(me, [bill!.id], 'read')
+
+    const ids = async (url: string) => {
+      const ctx = makeCtx({ auth: withUser(), url })
+      const props = await manager.page(ctx)
+      const page: any = await (ctx as any).inertia.render('n', props)
+      return { props, ids: page.props.notifications.data.map((item: any) => item.id) }
+    }
+    const unread = await ids('/?filter=unread')
+    assert.equal(unread.props.filter, 'unread')
+    assert.deepEqual(unread.ids, [urgent!.id])
+    const unreadTab = await ids('/?filter=unread&tab=urgent&category=security')
+    assert.deepInclude(unreadTab.props, { filter: 'unread', tab: 'urgent', category: 'security' })
+    assert.deepEqual(unreadTab.ids, [urgent!.id])
+    // A bad filter is dropped alone.
+    const bad = await ids('/?filter=nope&category=billing')
+    assert.deepInclude(bad.props, { filter: 'all', category: 'billing' })
+    assert.deepEqual(bad.ids, [bill!.id])
+    // The option still wins.
+    const ctx = makeCtx({ auth: withUser(), url: '/?filter=unread' })
+    const forced = await manager.page(ctx, { filter: 'all' })
+    assert.equal(forced.filter, 'all')
+  })
+
+  test('?filter=archived needs archiving: without it, every item', async ({ assert }) => {
+    const on = await setup({ actions: { archive: true } })
+    const [a] = await on.seed(me, 2)
+    await on.manager.mark(me, [a], 'archive')
+    let ctx = makeCtx({ auth: withUser(), url: '/?filter=archived' })
+    let props = await on.manager.page(ctx)
+    assert.equal(props.filter, 'archived')
+    let page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [a]
+    )
+
+    const off = await setup({ actions: { archive: false } })
+    await off.seed(me, 2)
+    ctx = makeCtx({ auth: withUser(), url: '/?filter=archived' })
+    props = await off.manager.page(ctx)
+    assert.equal(props.filter, 'all')
+    page = await (ctx as any).inertia.render('n', props)
+    assert.lengthOf(page.props.notifications.data, 2)
+  })
+
+  test('echoes the scope, the revision of the shared prop and a plain nextCursor', async ({
+    assert,
+  }) => {
+    const { manager, seed } = await setup({ perPage: 2 })
+    const ids = await seed(me, 3)
+    const ctx = makeCtx({ auth: withUser() })
+    const props = await manager.page(ctx)
+    const shared = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.match(props.revision!, REVISION)
+    assert.equal(props.revision, shared.revision)
+    assert.equal(props.nextCursor, ids[1])
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepInclude(page.props, {
+      filter: 'all',
+      tab: null,
+      category: null,
+      revision: shared.revision,
+      nextCursor: ids[1],
+    })
+    // The scroll prop stays for Inertia's infinite scroll.
+    assert.equal(page.scrollProps.notifications.nextPage, ids[1])
+
+    // An empty inbox: no revision, no next page.
+    const empty = await manager.page(makeCtx({ auth: withUser(2) }))
+    assert.isNull(empty.revision)
+    assert.isNull(empty.nextCursor)
+  })
+
   test('throws a 401 without a user', async ({ assert }) => {
     const { manager } = await setup()
     try {

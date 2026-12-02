@@ -344,6 +344,10 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   bell's count and every tab and chip, and hydration matches.
   `useNotifications({ view, initial })` starts an unused view on a scope
   and, optionally, a first page from `inbox.page()` (`InboxViewInitial`).
+- `inbox.page(ctx)` reads `?filter=` like `?tab=` and `?category=` (each
+  validated alone; `archived` without archiving lists every item) and
+  returns `nextCursor` and the inbox's `revision` besides the scroll prop.
+  `manager.revision(target)` is what the shared prop and `page()` carry.
 - `InertiaBindings.setUrl(url, { replace })` (optional): Inertia's
   client-side `router.push`/`replace`, used to sync the list page's url.
 - Translation keys `inbox_load_more`, `inbox_today`, `inbox_yesterday`
