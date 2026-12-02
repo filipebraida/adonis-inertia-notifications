@@ -982,6 +982,47 @@ test.group('NotificationCenter', (group) => {
     assert.include(m.titles(), 'Checked')
   })
 
+  // Fails if the scroll frame's position check trusts a row taken out of the document
+  // (before the effect sees it): its box is all zeros, "above" any scroll root whose top
+  // is below the page's, and the check would start early.
+  test('a row taken out of the document does not start the check on a scroll', async ({
+    assert,
+  }) => {
+    const first = { items: [row(ID0)], nextCursor: ID0 }
+    const { client, gets } = await boot({
+      pages: [
+        first,
+        { items: [row(ID1), row(ID2)], nextCursor: null },
+        first,
+        { items: [row(ID1, { title: 'Checked' }), row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => client.inbox.view('center').loadMore())
+    await act(async () => refreshAfterLoss(client.inbox))
+    await settle()
+    const watched = m.itemEl(ID1)
+    const watcher = FakeObserver.instances.find(
+      (o) => o.options.threshold === undefined && o.observed.has(watched)
+    )!
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    await act(async () => watcher.outside(watched, 'below'))
+    await settle()
+    m.scroller().getBoundingClientRect = () => ({ top: 100, bottom: 600 }) as DOMRect
+    watched.getBoundingClientRect = () => ({ top: 0, bottom: 0 }) as DOMRect
+    const placeholder = document.createComment('row')
+    watched.replaceWith(placeholder)
+    await act(async () => {
+      fireEvent.scroll(m.scroller())
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    await settle()
+    assert.equal(verifies(), 0)
+    // Back where it was (React still owns it), so the unmount runs clean.
+    placeholder.replaceWith(watched)
+  })
+
   // Fails if the tail check picks a row the list does not render (an inner row of a
   // collapsed group): it would never run. The group's head row triggers it instead.
   test('the first row to verify inside a collapsed group: its head row triggers the check', async ({

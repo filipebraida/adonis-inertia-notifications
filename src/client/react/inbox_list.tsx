@@ -336,9 +336,10 @@ export function useTailVerification(
     // takes it from below the viewport to above it without ever
     // intersecting: the observer reports no change. So while it is not
     // reached, a scroll frame looks where it is (once per frame).
+    // A row out of the document (its box all zeros) is nowhere.
     const above = () => {
       const top = root()?.getBoundingClientRect().top ?? 0
-      return element.getBoundingClientRect().bottom < top
+      return element.isConnected && element.getBoundingClientRect().bottom < top
     }
     const onScroll = () => {
       if (frame !== null || running || (reached && !waiting)) return
