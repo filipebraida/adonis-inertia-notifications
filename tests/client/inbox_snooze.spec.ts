@@ -2,7 +2,11 @@ import { test } from '@japa/runner'
 
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { isSnoozed } from '../../src/client/core/inbox_reducers.ts'
-import { setInboxRealtime, type InboxClock } from '../../src/client/core/inbox_store.ts'
+import {
+  refreshAfterLoss,
+  setInboxRealtime,
+  type InboxClock,
+} from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -1025,6 +1029,209 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     await tick()
 
     await d.view.verify()
+    assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])
+    d.off()
+  })
+
+  /** Seen reports whose answers the test releases one by one, in order. */
+  function heldSeen(d: Awaited<ReturnType<typeof deep>>) {
+    const answers: Array<ReturnType<typeof deferred<HttpResponseLike>>> = []
+    d.table[`post ${BASE}/seen/items`] = () => {
+      const next = deferred<HttpResponseLike>()
+      answers.push(next)
+      return next.promise
+    }
+    return answers
+  }
+  const seenAnswer = (c: InboxCounts) => ok({ change: { action: 'seen', ids: [] }, counts: c })
+  const firstPageReads = (d: Awaited<ReturnType<typeof deep>>) =>
+    d.bindings.requests.filter((r) => r.method === 'get' && r.url === BASE).length
+
+  // Fails if the rise an answer brings while another own write is in flight (skipped by
+  // the guard: it could be that write's change) is then forgotten: the second answer and
+  // the poll compare against counts that already hold it, and nothing ever reloads.
+  test('two writes in flight, the first answer brings the rise: the lists reload once after the second', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    await tick()
+    assert.equal(firstPageReads(d), 0, 'the other write is still in flight')
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    assert.equal(d.snap().verifyFrom, id(8))
+    assert.equal(d.shown()[0], TOP)
+    d.off()
+  })
+
+  // Fails if the rise owed is not forgotten once the lists reloaded for it: a later
+  // answer or poll with nothing new would reload them again.
+  test('an owed rise reloads once: a later answer or poll does not reload again', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    const c = d.api.batch('seen', [id(7)])
+    await tick()
+    answers[2].resolve(seenAnswer(counts(1, 1, 6)))
+    await c
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    d.off()
+  })
+
+  // Fails if the poll does not settle a rise owed: with one own write left in flight
+  // forever, nothing else would.
+  test('an owed rise: the next poll reloads, once', async ({ assert }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    void d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    await tick()
+    assert.equal(firstPageReads(d), 0)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    assert.equal(d.snap().verifyFrom, id(8))
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    d.off()
+  })
+
+  // Fails if an owed rise outlives a reload of every list for another reason (here
+  // `refresh()`): the second answer would reload them all again.
+  test('an owed rise is settled by a reload of the lists for another reason', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    await d.api.refresh()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    d.off()
+  })
+
+  // Fails if an owed rise outlives an identity switch: the new inbox's first answer
+  // would reload its lists for the previous inbox's arrival.
+  test('an owed rise is forgotten on a reset', async ({ assert }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    void d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    await tick()
+    // Another user: the store starts over (the pending write is aborted).
+    d.api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0, 10) }))
+    await tick()
+    await d.view.load()
+    const reads = firstPageReads(d)
+    d.table[`post ${BASE}/seen/items`] = seenAnswer(counts(0, 0, 11))
+    await d.api.batch('seen', [id(9)])
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), reads)
+    d.off()
+  })
+
+  // Fails if the next page's answer (no realtime) takes a rise first seen there in
+  // silence: the first page is never read again, and the moved row never shows on top.
+  test('a next page that first shows the rise reloads the first page, keeping the page loaded', async ({
+    assert,
+  }) => {
+    const clock = manualClock()
+    const ctx = inboxWith(
+      {
+        [`get ${BASE}`]: list(rows(P1), counts(0, 0), id(7)),
+        // `id(5)` moved to the top meanwhile: page 2 lacks it, its counts show the rise.
+        [`get ${BASE}?cursor=${id(7)}`]: list(rows([id(6), id(4)]), counts(1, 1, 5), id(4)),
+      },
+      { clock }
+    )
+    ctx.api.hydrate(prop({ counts: counts(0, 0) }))
+    const view = ctx.api.view()
+    const off = view.store.subscribe(() => {})
+    await view.load()
+    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
+    ctx.bindings.requests.length = 0
+    await view.loadMore()
+    await tick()
+    await tick()
+    const snap = view.store.getSnapshot()
+    assert.deepEqual(idsOf(snap.items), [TOP, id(9), id(8), id(7), id(6), id(4)])
+    assert.equal(snap.verifyFrom, id(8))
+    assert.equal(snap.nextCursor, id(4))
+    assert.deepEqual(
+      ctx.bindings.requests.map((r) => r.url),
+      [`${BASE}?cursor=${id(7)}`, BASE]
+    )
+    off()
+  })
+
+  // Fails if a tail check's answer (no realtime) takes a rise first seen there in
+  // silence; and if the reload it starts, whose own tail check sees no rise, reloads again.
+  test('a tail check that first shows the rise reloads the first page, once', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    // A reconnect with nothing new: the first page again, the tail to verify.
+    d.table[`get ${BASE}`] = list(rows(P1), counts(0, 0, 1), id(7))
+    d.table[`get ${BASE}/counts`] = ok({ counts: counts(0, 0, 1) })
+    await refreshAfterLoss(d.api)
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(7))
+    // Then `id(5)` moves to the top: the check is first to see it.
+    d.table[`get ${BASE}?cursor=${id(7)}&per_page=3`] = list(
+      rows([id(6), id(4)]),
+      counts(1, 1, 5),
+      id(4)
+    )
+    d.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
+    d.bindings.requests.length = 0
+    await d.view.verify()
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    assert.equal(d.shown()[0], TOP)
+    assert.equal(d.snap().verifyFrom, id(8))
+    await d.view.verify()
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
     assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])
     d.off()
   })

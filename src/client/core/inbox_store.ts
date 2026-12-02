@@ -394,7 +394,8 @@ export interface InboxApi {
    * fetches the counts and, unless `list` is false, reloads every loaded
    * view in the background. With `list: false` (a poll), counts that show
    * more unread items than the store knows reload the loaded views too: an
-   * arrival (or a snooze that came back) nothing announced. Does nothing
+   * arrival (or a snooze that came back) nothing announced, or one an
+   * earlier answer could not tell from an own write in flight. Does nothing
    * before the shared prop is seen. A failure says nothing (no `error`, no
    * `actionError`): the next poll, reconnect or wake tries again.
    */
@@ -959,6 +960,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // user or tenant, another endpoint). An answer from before that describes
   // the previous inbox and must not touch the new one.
   let epoch = 0
+
+  /**
+   * A rise in unread items an answer brought while another own write was
+   * in flight (`takeAnswerCounts` cannot tell an arrival from that write's
+   * change, which the optimistic counts hold and the answer may not): the
+   * unread count expected without an arrival, the optimistic one then,
+   * moved by every own change made since. The next answer with no own
+   * write in flight, or the next poll, settles it: above it, something did
+   * arrive and the lists reload, once. A reload of every loaded list
+   * (`refresh()`, a reconnect, a wake without realtime) or a reset forgets
+   * it. `null` when no rise is owed.
+   */
+  let owedUnread: number | null = null
 
   // Bumped by every page fetch of any view and by a reset: counts read
   // before one of them are not the latest word.
@@ -1684,7 +1698,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           loading: false,
         })
         v.pages++
-        setCounts(res.counts)
+        // A rise first seen here (no realtime): the first page is read
+        // again, merged above the pages loaded, which stay.
+        takeAnswerCounts(res.counts)
         armWake()
       }
     } catch (error) {
@@ -1784,7 +1800,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           // The list ends here: nothing below to load.
           ...(end === null ? { nextCursor: null } : {}),
         })
-        setCounts(res.counts)
+        // A rise first seen here (no realtime), as for a next page.
+        takeAnswerCounts(res.counts)
         armWake()
       }
     } catch (error) {
@@ -2152,6 +2169,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       counts: opts.counts ?? adjustCounts(beforeCounts, originals, action, now, detail),
       actionError: silent ? get().actionError : null,
     })
+    // An owed rise expects this change too.
+    if (owedUnread !== null) owedUnread += get().counts.unread - beforeCounts.unread
     // Out of the inbox at once: its arrival toast goes too.
     if (action === 'snooze') notifySnoozed([...(opts.ids ?? ids)])
     armWake()
@@ -2296,6 +2315,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           vpatch(v, { items: b.items, pending: b.pending })
         }
         patch({ counts: beforeCounts, ...reported })
+        if (owedUnread !== null) owedUnread -= appliedCounts.unread - beforeCounts.unread
         armWake()
         if (unknown) return settleUnknown(truth, again, startEpoch)
         await again()
@@ -2578,6 +2598,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function reset() {
     epoch++
     pageSeq++
+    owedUnread = null
     // The previous inbox's requests (or a destroyed store's) are not wanted:
     // aborted, so none runs on (or keeps its timer) for up to the timeout.
     // Their answers would be ignored anyway (`epoch`, each view's `seq`).
@@ -2736,31 +2757,61 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /**
    * After counts `next` were taken over `before`: when they show more
    * unread items than this store knew of (something arrived that no
-   * message announced), the loaded lists catch up the way a reconnect
-   * does. Without realtime the rows below a merged first page may have
-   * missed it too (a row of page 2 that moved to the top under a new id
-   * would stay listed under its old one), so they are to verify.
+   * message announced), or more than an owed rise expected (`owedUnread`),
+   * the loaded lists
+   * catch up the way a reconnect does. Without realtime the rows below a
+   * merged first page may have missed it too (a row of page 2 that moved
+   * to the top under a new id would stay listed under its old one), so
+   * they are to verify.
    */
   function catchUp(before: InboxCounts, next: InboxCounts, markTail: boolean) {
-    if (get().counts !== next || next.unread <= before.unread) return []
+    if (!rose(before, next) && !owedArrived()) {
+      // Nothing arrived after all: the rise was an own write's.
+      if (writesInFlight === 0) owedUnread = null
+      return []
+    }
+    return reloadLoaded(markTail || !realtimeLive)
+  }
+
+  /** Whether the counts show more unread items than an owed rise expected. */
+  const owedArrived = () => owedUnread !== null && get().counts.unread > owedUnread
+
+  /** Whether counts `next`, just taken over `before`, show more unread items. */
+  const rose = (before: InboxCounts, next: InboxCounts) =>
+    get().counts === next && next.unread > before.unread
+
+  /**
+   * Reloads every loaded list in the background: whatever rise was owed is
+   * settled by it.
+   */
+  function reloadLoaded(markTail: boolean) {
+    owedUnread = null
     return [...views.values()]
       .filter((v) => vget(v).loaded)
-      .map((v) => reloadInBackground(v, markTail || !realtimeLive))
+      .map((v) => reloadInBackground(v, markTail))
   }
 
   /**
-   * The counts of an answer that reads no list (a write, the muted
-   * threads). Without realtime, whichever answer brings a rise first must
-   * act on it (`catchUp`): taken in silence, a later poll would find
-   * nothing rising, and the lists would never learn of the arrival. With
-   * realtime its own message does that.
+   * The counts of an answer that reloads no first page: a write, the muted
+   * threads, a next page (`loadMore`), a tail check. Without realtime,
+   * whichever answer brings a rise first must act on it (`catchUp`): taken
+   * in silence, a later poll would find nothing rising, and the lists would
+   * never learn of the arrival. With realtime its own message does that.
+   * The reload this starts takes its counts plainly, so it never starts
+   * another.
    */
   function takeAnswerCounts(next: InboxCounts) {
     const before = get().counts
     setCounts(next)
+    if (realtimeLive) return
     // With another own write in flight, the optimistic counts hold its
-    // change and this answer does not: a rise that is no arrival.
-    if (!realtimeLive && writesInFlight === 0) void Promise.all(catchUp(before, next, true))
+    // change and this answer may not: a rise that may be no arrival. It is
+    // owed until an answer with no write in flight (or a poll) settles it.
+    if (writesInFlight > 0) {
+      if (rose(before, next) && owedUnread === null) owedUnread = before.unread
+      return
+    }
+    void Promise.all(catchUp(before, next, true))
   }
 
   /** Own writes waiting for their answer (`takeAnswerCounts`). */
@@ -2782,6 +2833,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function refreshLists(opts: { list?: boolean }, markTail: boolean) {
     if (destroyed || !get().ready) return
     const loadedViews = () => [...views.values()].filter((v) => vget(v).loaded)
+    if (opts.list !== false) owedUnread = null
     const reloads =
       opts.list === false ? [] : loadedViews().map((v) => reloadInBackground(v, markTail))
     // Taken after the reloads start, so only a later load or a logout
@@ -2795,7 +2847,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         setCounts(res.counts)
         // A poll (no list asked for) that finds more unread items than this
         // store knows of: something arrived that no message announced (no
-        // realtime, or one lost), such as a snooze the read brought back.
+        // realtime, or one lost), such as a snooze the read brought back. A
+        // rise an earlier answer left owed is settled here too.
         if (opts.list === false) reloads.push(...catchUp(before, res.counts, markTail))
       }
     } catch {

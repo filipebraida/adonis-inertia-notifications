@@ -3120,9 +3120,8 @@ it) still shows it muted; one read after it shows what the server says.
 **A list of your own: the rows to verify.** After realtime messages may
 have been lost (a reconnect after a disconnect, or a moved revision, a poll
 that found more unread items or a snooze wake without realtime; without
-realtime also the answer of any write or of `mutes()` that brings more
-unread items than the store knew of, while no other own write is in
-flight), a
+realtime also the answer of any write, of `mutes()`, of a next page or of a
+tail check that brings more unread items than the store knew of), a
 background reload reads only the first page again, and the
 rows below it are "to verify": `verifyFrom` is set, and those rows have a
 lower id. The built-in lists read them again (`verify()`) once the first
@@ -3141,6 +3140,17 @@ const { items, verifyFrom, verify } = useNotifications({ view: 'page' })
 // The newest row to verify: observe its element, and call verify() when it shows.
 const firstToVerify = verifyFrom === null ? undefined : items.find((item) => item.id < verifyFrom)
 ```
+
+Without realtime, a rise in unread items that an answer brings while
+another own write is still in flight may be that write's change (the
+optimistic counts hold it, the answer may not): it waits for the next
+answer with no own write in flight, or the next poll, and the lists reload
+once if the counts are still above what the own changes explain. A rise
+first seen in a next page or a tail check reloads the first page the same
+way; the pages loaded stay, merged below it. An own action that raises
+unread on an item no loaded list holds (`unread(id)` or `unsnooze(id)` of
+an item not on screen) has no row the counts can be guessed from, so its
+answer reads as an arrival and causes one background reload.
 
 `verify()` is cheap to call again: a second call joins the running check,
 and it does nothing while no row is to verify.

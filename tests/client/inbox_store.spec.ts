@@ -417,6 +417,42 @@ test.group('Inbox store | optimistic actions', () => {
     assert.deepEqual(urls(), [`post ${BASE}/${ID1}/read`, `post ${BASE}/${ID2}/read`])
   })
 
+  // Fails if the unread count an owed rise expects ignores an own change made after the
+  // rise was put aside: a read made since lowers it, so an arrival that then leaves the
+  // final answer level with the old expectation must still reload the lists.
+  test('an owed rise expects the own changes made since: an arrival above them reloads', async ({
+    assert,
+  }) => {
+    const first = deferred<HttpResponseLike>()
+    const second = deferred<HttpResponseLike>()
+    const third = deferred<HttpResponseLike>()
+    const { api, state, urls } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: () => first.promise,
+      [`post ${BASE}/${ID2}/read`]: () => second.promise,
+      [`post ${BASE}/${ID3}/read`]: () => third.promise,
+    })
+    const a = api.read(ID1)
+    const b = api.read(ID2)
+    // 1 unread left, by the optimistic counts.
+    assert.equal(state().counts.unread, 1)
+    // The server applied the first read only: put aside, as the second one's change.
+    first.resolve(change('read', [ID1], counts(2, 2, 1)))
+    await a
+    const c = api.read(ID3)
+    second.resolve(change('read', [ID2], counts(1, 1, 2)))
+    await b
+    // The three reads leave 0 unread; 1 means something arrived meanwhile.
+    third.resolve(change('read', [ID3], counts(1, 1, 3)))
+    await c
+    await tick()
+    assert.deepEqual(urls(), [
+      `post ${BASE}/${ID1}/read`,
+      `post ${BASE}/${ID2}/read`,
+      `post ${BASE}/${ID3}/read`,
+      `get ${BASE}`,
+    ])
+  })
+
   test('unread clears readAt only', async ({ assert }) => {
     const ctx = setup({
       [`get ${BASE}`]: list([item(ID1, { readAt: 'a', seenAt: 'b' })], counts(0, 0)),
