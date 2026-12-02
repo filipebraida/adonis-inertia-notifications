@@ -2050,6 +2050,46 @@ test.group('Inbox views | listeners and records', () => {
     assert.deepEqual(snap(all).items.find((i) => i.id === A)!.result, server)
   })
 
+  test('a page read before an own action reached the server keeps it, even when its answer came first', async ({
+    assert,
+  }) => {
+    // The browser's order: an Inertia visit answers, the views reload in the
+    // background, and the action's own request (a completion after the
+    // visit, a read) is sent and answered while that page is in flight; the
+    // server read the page before it stored them.
+    const page = deferred<HttpResponseLike>()
+    const { api, all, snap, table } = await twoViews()
+    table[`get ${BASE}`] = () => page.promise
+    const reloading = all.reload()
+    table[`post ${BASE}/${A}/complete`] = change('complete', [A], counts(1, 1, 6))
+    await api.complete(A, 0)
+    table[`post ${BASE}/${C}/read`] = change('read', [C], counts(0, 0, 7))
+    await api.read(C)
+    page.resolve(list([item(A), item(B, { readAt: 'x', seenAt: 'x' }), item(C)], counts(2, 2, 5)))
+    await reloading
+    const rows = snap(all).items
+    assert.equal(rows.find((i) => i.id === A)!.result?.action, 0)
+    assert.isNotNull(rows.find((i) => i.id === A)!.readAt)
+    assert.isNotNull(rows.find((i) => i.id === C)!.readAt)
+  })
+
+  test('a next page read before an own action reached the server keeps it too', async ({
+    assert,
+  }) => {
+    const more = deferred<HttpResponseLike>()
+    const { api, all, snap, table } = await twoViews({
+      [`get ${BASE}`]: list([item(A)], counts(2, 2), A),
+    })
+    await all.load()
+    table[`get ${BASE}?cursor=${A}`] = () => more.promise
+    const loading = all.loadMore()
+    table[`post ${BASE}/${C}/read`] = change('read', [C], counts(1, 1, 7))
+    await api.read(C)
+    more.resolve(list([item(C)], counts(2, 2, 5)))
+    await loading
+    assert.isNotNull(snap(all).items.find((i) => i.id === C)!.readAt)
+  })
+
   test('a full page that lands during an unanswered delete does not show the item', async ({
     assert,
   }) => {

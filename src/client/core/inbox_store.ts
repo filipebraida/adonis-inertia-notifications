@@ -747,6 +747,61 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   const newPending = (): Pending => ({ froms: [], gen: 0, steps: [], dropped: 0 })
 
+  /**
+   * List pages in flight, each with the first step it replays for every
+   * item something is going on with. The server may read a page before it
+   * stores an own action sent meanwhile (a completion sent after a visit
+   * answered, a read), even one answered before the page lands: the page's
+   * copies take those steps again, as a placing fetch's copy does.
+   */
+  const pageReads = new Set<Map<string, number>>()
+
+  function startPageRead(): Map<string, number> {
+    const read = new Map<string, number>()
+    for (const [id, entry] of tracked) {
+      const firstOpen = entry.steps.findIndex((s) => s.open)
+      if (firstOpen === -1) continue
+      const from = entry.dropped + firstOpen
+      read.set(id, from)
+      entry.froms.push(from)
+    }
+    pageReads.add(read)
+    return read
+  }
+
+  /** The page's items with the steps they may lack; lets go of the steps it held. */
+  function endPageRead(read: Map<string, number>, items: InboxItem[] | null): InboxItem[] {
+    pageReads.delete(read)
+    const byId = new Map<string, Step[]>()
+    for (const [id, from] of read) {
+      const entry = tracked.get(id)
+      if (!entry) continue
+      byId.set(id, entry.steps.slice(from - entry.dropped))
+      entry.froms.splice(entry.froms.indexOf(from), 1)
+      prune(id)
+    }
+    return (items ?? []).map((item) => {
+      const steps = byId.get(item.id)
+      return steps ? replaySteps(item, steps) : item
+    })
+  }
+
+  /** A copy read from the server with local steps it may not have had applied on top. */
+  function replaySteps(copy: InboxItem, steps: Step[]): InboxItem {
+    let item = copy
+    for (const step of steps) {
+      if (step.cancelled) continue
+      // Should the action fail, this copy showed (or hid) something false.
+      if (step.open) step.shown = true
+      if (step.action === 'delete') continue
+      // A copy the server already completed carries the stored result (its
+      // message, its time): the local guess must not replace it.
+      const result = step.action === 'complete' && item.result !== null ? undefined : step.result
+      item = transitionItem(item, step.action, step.now, result)
+    }
+    return item
+  }
+
   /** Forgets the cached copy of these items: they changed. */
   function forget(ids: Iterable<string>) {
     for (const id of ids) itemCache.delete(id)
@@ -795,6 +850,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const own: Step = { ...step, open, cancelled: false, shown: false }
       entry.steps.push(own)
       logged.set(id, own)
+      for (const read of pageReads) {
+        if (read.has(id)) continue
+        const from = entry.dropped + entry.steps.length - 1
+        read.set(id, from)
+        entry.froms.push(from)
+      }
     }
     return logged
   }
@@ -847,17 +908,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (tracked.get(id) === entry) prune(id)
     }
     if (!item || destroyed) return null
-    for (const step of replay) {
-      if (step.cancelled) continue
-      // Should the action fail, this copy showed (or hid) something false.
-      if (step.open) step.shown = true
-      if (step.action === 'delete') continue
-      // A copy the server already completed carries the stored result (its
-      // message, its time): the local guess must not replace it.
-      const result = step.action === 'complete' && item.result !== null ? undefined : step.result
-      item = transitionItem(item, step.action, step.now, result)
-    }
-    return item
+    return replaySteps(item, replay)
   }
 
   // ---- buffering --------------------------------------------------------
@@ -914,18 +965,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         ...(switching ? { items: [], loaded: false, nextCursor: null, pending: [] } : {}),
       })
     }
+    const read = startPageRead()
     try {
       const res = await http.list({
         filter: scope.filter === 'all' ? undefined : scope.filter,
         tab: scope.tab,
         category: scope.category,
       })
+      const listed = endPageRead(read, res.items)
       if (mine === v.seq) {
         const s = vget(v)
         // A page read before an own delete reached the server may still
         // hold the item: it stays out until the answer (and comes back,
         // fetched again, if the delete fails).
-        const page = res.items.filter((i) => !deleting(i.id))
+        const page = listed.filter((i) => !deleting(i.id))
         let items = page
         let pending: InboxItem[] = []
         if (background && s.holding && s.loaded) {
@@ -961,6 +1014,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         v.tombstones.clear()
       }
     } catch (error) {
+      endPageRead(read, null)
       // A failed background refresh keeps the list it had; the next
       // revision change tries again.
       if (mine === v.seq) {
@@ -1048,6 +1102,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // like a full page: messages wait for it and are replayed on top.
     const owner = openBuffer(v, false)
     vpatch(v, { loading: true, error: null, moreFailed: false })
+    const read = startPageRead()
     try {
       const res = await http.list({
         filter: s.filter === 'all' ? undefined : s.filter,
@@ -1055,6 +1110,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         category: s.category,
         cursor,
       })
+      const listed = endPageRead(read, res.items)
       // Superseded by a load, which owns the loading flag from then on.
       if (mine === v.seq && vget(v).nextCursor !== cursor) {
         // A background reload that started before this page replaced the
@@ -1065,7 +1121,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         const current = vget(v)
         const known = new Set([...current.items, ...current.pending].map((i) => i.id))
         // A page read before a delete reached the server may still hold it.
-        const fresh = res.items.filter((i) => !known.has(i.id) && !gone(v, i.id))
+        const fresh = listed.filter((i) => !known.has(i.id) && !gone(v, i.id))
         vpatch(v, {
           items: [...current.items, ...fresh],
           nextCursor: res.nextCursor,
@@ -1074,6 +1130,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         setCounts(res.counts)
       }
     } catch (error) {
+      endPageRead(read, null)
       if (mine === v.seq) vpatch(v, { loading: false, error: toError(error), moreFailed: true })
     }
     await closeBuffer(v, owner)

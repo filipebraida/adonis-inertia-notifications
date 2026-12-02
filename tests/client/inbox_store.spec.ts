@@ -928,8 +928,8 @@ test.group('Inbox store | loadMore and own actions during fetches', () => {
     table[`get ${BASE}`] = list([item(ID1), item(ID2), item(ID3)], counts(3, 3))
     api.hydrate(prop({ revision: 'r2', counts: counts(3, 3) }))
     await new Promise((r) => setTimeout(r, 0))
-    // The page was read before the server processed the read.
-    assert.isNull(state().items[0].readAt)
+    // The page was read before the server processed the read: its copy takes the open read again.
+    assert.isString(state().items[0].readAt)
     answer.resolve(change('read', [ID1], counts(2, 2, 1)))
     await reading
     assert.isString(state().items[0].readAt)
