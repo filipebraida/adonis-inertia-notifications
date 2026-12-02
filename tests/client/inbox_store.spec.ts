@@ -553,6 +553,17 @@ test.group('Inbox store | receive', () => {
     assert.deepEqual(state().items, [])
   })
 
+  test('counts that differ only in a category or tab count still replace the old ones', async ({
+    assert,
+  }) => {
+    const { api, state } = setup()
+    const base = { unread: 2, unseen: 2, at: 0 }
+    api.hydrate(prop({ counts: { ...base, categories: { billing: 2 }, tabs: { urgent: 0 } } }))
+    const next = { ...base, categories: { billing: 1 }, tabs: { urgent: 1 } }
+    await api.receive({ event: 'arrived', id: ID1, counts: next })
+    assert.deepEqual(state().counts, next)
+  })
+
   test('arrived while loaded fetches the item and prepends it', async ({ assert }) => {
     const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
     const { api, state, urls } = await loaded({

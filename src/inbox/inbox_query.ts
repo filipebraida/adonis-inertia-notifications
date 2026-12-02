@@ -1,7 +1,7 @@
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
 import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 
-import type { NotifiableRef } from '../types.js'
+import type { InboxTabConfig, NotifiableRef } from '../types.js'
 import { InboxNotification } from './models/inbox_notification.js'
 
 export type InboxQuery = ModelQueryBuilderContract<typeof InboxNotification>
@@ -40,4 +40,59 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
     `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   )
+}
+
+/** A piece of SQL with its bindings, to use in `whereRaw()` or inside a `CASE`. */
+export type SqlCondition = { sql: string; bindings: unknown[] }
+
+/**
+ * What a tab matches: its category (one or several) and each of its meta
+ * values, compared by type and value. Values always travel as bindings.
+ * The JSON path is bound too, and built only from meta keys that
+ * `defineConfig` held to `\w+`: nothing from a request ever reaches it,
+ * since the browser only sends a tab's key.
+ */
+export function tabCondition(
+  client: QueryClientContract,
+  tab: Pick<InboxTabConfig, 'category' | 'meta'>
+): SqlCondition {
+  const parts: string[] = []
+  const bindings: unknown[] = []
+
+  if (tab.category !== undefined) {
+    const categories = Array.isArray(tab.category) ? tab.category : [tab.category]
+    parts.push(`category IN (${categories.map(() => '?').join(', ')})`)
+    bindings.push(...categories)
+  }
+
+  const meta = Object.entries(tab.meta ?? {})
+  if (meta.length > 0) {
+    const dialect = client.dialect.name
+    if (dialect === 'postgres' || dialect === 'redshift') {
+      // jsonb containment is typed: {"n": 3} does not contain {"n": "3"}.
+      parts.push(`data->'meta' @> CAST(? AS jsonb)`)
+      bindings.push(JSON.stringify(Object.fromEntries(meta)))
+    } else if (dialect === 'mysql') {
+      parts.push(`JSON_CONTAINS(data, ?, '$.meta')`)
+      bindings.push(JSON.stringify(Object.fromEntries(meta)))
+    } else {
+      // SQLite: json_extract turns JSON true into 1 and leaves "3" and 3
+      // apart only by storage class, so the JSON type is checked as well.
+      for (const [key, value] of meta) {
+        const path = `$.meta.${key}`
+        if (typeof value === 'boolean') {
+          parts.push('json_type(data, ?) = ?')
+          bindings.push(path, value ? 'true' : 'false')
+        } else if (typeof value === 'number') {
+          parts.push(`json_type(data, ?) IN ('integer', 'real') AND json_extract(data, ?) = ?`)
+          bindings.push(path, path, value)
+        } else {
+          parts.push(`json_type(data, ?) = 'text' AND json_extract(data, ?) = ?`)
+          bindings.push(path, path, value)
+        }
+      }
+    }
+  }
+
+  return { sql: parts.length > 0 ? parts.join(' AND ') : '1 = 1', bindings }
 }

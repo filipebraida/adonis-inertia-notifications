@@ -58,7 +58,12 @@ async function setup(inbox?: InboxConfig) {
     const { rows } = await manager.list(target, opts)
     return rows
   }
-  return { app, db, manager, broadcaster, changed, seed, row, col, listRows }
+  /** The ids a list returns, sorted, for order-free comparisons. */
+  async function idsOf(target: NotifiableRef, opts: ListOptions) {
+    const rows = await listRows(target, opts)
+    return rows.map((r) => r.id).sort()
+  }
+  return { app, db, manager, broadcaster, changed, seed, row, col, listRows, idsOf }
 }
 
 function sqlDate(daysAgo: number) {
@@ -178,6 +183,133 @@ test.group('InboxManager | queries', (group) => {
     await seed(meInOrg, 1)
     assert.lengthOf(await manager.query(me), 2)
     assert.lengthOf(await manager.query(meInOrg), 1)
+  })
+})
+
+const CENTER: InboxConfig = {
+  categories: {
+    billing: { label: 'Billing' },
+    security: { label: 'Security' },
+    deploys: { label: 'Deploys' },
+  },
+  tabs: [
+    { key: 'production', label: 'Production', category: 'deploys', meta: { env: 'prod' } },
+    { key: 'money', label: 'Money', category: ['billing', 'security'] },
+    { key: 'big', label: 'Big', meta: { size: 3, urgent: true } },
+  ],
+}
+
+test.group('InboxManager | categories and tabs', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('counts leave categories and tabs out when none are configured', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    await seed(me, 1, (m) => m.category('billing'))
+    assert.sameMembers(Object.keys(await manager.counts(me)), ['unread', 'unseen', 'at'])
+  })
+
+  test('counts unread per category, ignoring read and archived items', async ({ assert }) => {
+    const { manager, seed } = await setup(CENTER)
+    const billing = await seed(me, 4, (m) => m.category('billing'))
+    await seed(me, 1, (m) => m.category('security'))
+    await seed(me, 2) // no category
+    await seed(me, 1, (m) => m.category('unlisted'))
+    await manager.mark(me, [billing[0]], 'read')
+    await manager.mark(me, [billing[1]], 'archive')
+
+    const counts = await manager.counts(me)
+    assert.equal(counts.unread, 6)
+    assert.deepEqual(counts.categories, { billing: 2, security: 1, deploys: 0 })
+    // Insertion order follows the config, which is the display order.
+    assert.deepEqual(Object.keys(counts.categories!), ['billing', 'security', 'deploys'])
+  })
+
+  test('a tab matches its category (one or several) and its meta values', async ({ assert }) => {
+    const { manager, seed, idsOf } = await setup(CENTER)
+    const [prod] = await seed(me, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    await seed(me, 1, (m) => m.category('deploys').with({ env: 'staging' }))
+    // Right meta, wrong category.
+    const [billingProd] = await seed(me, 1, (m) => m.category('billing').with({ env: 'prod' }))
+    const money = await seed(me, 2, (m, i) => m.category(i ? 'security' : 'billing'))
+    const [big] = await seed(me, 1, (m) => m.with({ size: 3, urgent: true, other: 'x' }))
+    // Same values with other JSON types never match: equality is typed.
+    await seed(me, 1, (m) => m.with({ size: '3', urgent: true }))
+    await seed(me, 1, (m) => m.with({ size: 3, urgent: 1 }))
+    await seed(me, 1, (m) => m.with({ size: 3, urgent: 'true' }))
+    await seed(me, 1, (m) => m.with({ size: 3 }))
+
+    const ids = (opts: ListOptions) => idsOf(me, opts)
+    assert.deepEqual(await ids({ tab: 'production' }), [prod])
+    assert.deepEqual(await ids({ tab: 'money' }), [...money, billingProd].sort())
+    assert.deepEqual(await ids({ tab: 'big' }), [big])
+
+    const counts = await manager.counts(me)
+    assert.deepEqual(counts.tabs, { production: 1, money: 3, big: 1 })
+  })
+
+  test('tab, category and filter compose', async ({ assert }) => {
+    const { manager, seed, idsOf } = await setup(CENTER)
+    const [read, unread, archived] = await seed(me, 3, (m) =>
+      m.category('deploys').with({ env: 'prod' })
+    )
+    await manager.mark(me, [read], 'read')
+    await manager.mark(me, [archived], 'archive')
+
+    const ids = (opts: ListOptions) => idsOf(me, opts)
+    assert.deepEqual(await ids({ tab: 'production' }), [read, unread].sort())
+    assert.deepEqual(await ids({ tab: 'production', filter: 'unread' }), [unread])
+    assert.deepEqual(await ids({ tab: 'production', filter: 'archived' }), [archived])
+    assert.deepEqual(await ids({ tab: 'production', category: 'deploys' }), [read, unread].sort())
+    assert.deepEqual(await ids({ tab: 'production', category: 'billing' }), [])
+    const counts = await manager.counts(me)
+    assert.deepEqual(counts.tabs, { production: 1, money: 0, big: 0 })
+  })
+
+  test('category and tab filters and counts never reach other users or tenants', async ({
+    assert,
+  }) => {
+    const { manager, seed, idsOf } = await setup(CENTER)
+    const build = (m: InboxMessage) => m.category('deploys').with({ env: 'prod' })
+    const [mine] = await seed(me, 1, build)
+    await seed(other, 2, build)
+    const [inOrg] = await seed(meInOrg, 3, build)
+
+    assert.deepEqual(await idsOf(me, { tab: 'production' }), [mine])
+    assert.deepEqual(await idsOf(me, { category: 'deploys' }), [mine])
+    const orgIds = await idsOf(meInOrg, { tab: 'production' })
+    assert.notInclude(orgIds, mine)
+    assert.include(orgIds, inOrg)
+    assert.lengthOf(orgIds, 3)
+
+    const counts = await manager.counts(me)
+    assert.equal(counts.categories!.deploys, 1)
+    assert.equal(counts.tabs!.production, 1)
+    const orgCounts = await manager.counts(meInOrg)
+    assert.equal(orgCounts.categories!.deploys, 3)
+    assert.equal(orgCounts.tabs!.production, 3)
+  })
+
+  test('list refuses a tab the config does not have', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    await assert.rejects(() => manager.list(me, { tab: 'nope' }), /Unknown inbox tab "nope"/)
+  })
+
+  test('the realtime counts carry the category and tab counts', async ({ assert }) => {
+    const { manager, seed, changed, broadcaster } = await setup(CENTER)
+    const arrived: InboxCounts[] = []
+    broadcaster.arrived = (_target, { counts }) => {
+      arrived.push(counts)
+    }
+    manager.setBroadcaster(broadcaster)
+    const [id] = await seed(me, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    assert.deepEqual(arrived[0].categories, { billing: 0, security: 0, deploys: 1 })
+    assert.deepEqual(arrived[0].tabs, { production: 1, money: 0, big: 0 })
+
+    await manager.mark(me, [id], 'read')
+    assert.deepEqual(changed[0].counts.categories, { billing: 0, security: 0, deploys: 0 })
+    assert.deepEqual(changed[0].counts.tabs, { production: 0, money: 0, big: 0 })
   })
 })
 

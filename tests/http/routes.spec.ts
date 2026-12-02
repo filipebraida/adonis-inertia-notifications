@@ -20,6 +20,11 @@ const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 const other: NotifiableRef = { type: 'users', id: '2', tenantId: null }
 const PREFIX = '/_notifications'
 
+const CENTER: InboxConfig = {
+  categories: { billing: { label: 'Billing' }, deploys: { label: 'Deploys' } },
+  tabs: [{ key: 'production', label: 'Production', category: 'deploys', meta: { env: 'prod' } }],
+}
+
 /**
  * Stands in for @adonisjs/auth: the user id comes from a header, and no
  * header means a guest.
@@ -115,7 +120,7 @@ test.group('HTTP routes', (group) => {
   })
 
   test('GET / matches the list response shape', async ({ assert }) => {
-    const { api, seed } = await setup()
+    const { api, seed } = await setup(CENTER)
     await seed(me, 2, (m) => m.body('Body').url('/x').category('billing'))
     await seed(other, 1)
 
@@ -129,6 +134,8 @@ test.group('HTTP routes', (group) => {
     assert.sameMembers(Object.keys(res.body.counts), Object.keys(expected.counts))
     assert.isString(res.body.nextCursor)
     assert.containsSubset(res.body.counts, { unread: 2, unseen: 2 })
+    assert.deepEqual(res.body.counts.categories, { billing: 2, deploys: 0 })
+    assert.deepEqual(res.body.counts.tabs, { production: 0 })
 
     const next = await api.get(`/?per_page=1&cursor=${res.body.nextCursor}`)
     assert.lengthOf(next.body.items, 1)
@@ -145,6 +152,62 @@ test.group('HTTP routes', (group) => {
     const res = await api.get('/?per_page=101')
     assert.isArray(res.body.errors)
     assert.equal(res.body.errors[0].field, 'per_page')
+  })
+
+  test('GET / filters by tab and category, composed with filter', async ({ assert }) => {
+    const { api, seed, manager } = await setup(CENTER)
+    const [prodRead, prod] = await seed(me, 2, (m) => m.category('deploys').with({ env: 'prod' }))
+    await seed(me, 1, (m) => m.category('deploys').with({ env: 'staging' }))
+    const [bill] = await seed(me, 1, (m) => m.category('billing'))
+    await seed(other, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    await manager.mark(me, [prodRead], 'read')
+
+    const ids = async (query: string) => {
+      const res = await api.get(query)
+      assert.equal(res.status, 200, query)
+      return res.body.items.map((item: { id: string }) => item.id).sort()
+    }
+    assert.deepEqual(await ids('/?tab=production'), [prodRead, prod].sort())
+    assert.deepEqual(await ids('/?tab=production&filter=unread'), [prod])
+    assert.deepEqual(await ids('/?category=billing'), [bill])
+    assert.deepEqual(await ids('/?tab=production&category=billing'), [])
+
+    const res = await api.get('/?tab=production')
+    assert.deepEqual(res.body.counts.tabs, { production: 1 })
+    assert.deepEqual(res.body.counts.categories, { billing: 1, deploys: 2 })
+  })
+
+  test('GET / answers 422 for an unknown tab or category', async ({ assert }) => {
+    const { api } = await setup(CENTER)
+    assert.equal(await status(api.get('/?tab=nope')), 422)
+    assert.equal(await status(api.get('/?category=nope')), 422)
+    const res = await api.get('/?tab=nope')
+    assert.equal(res.body.errors[0].field, 'tab')
+  })
+
+  test('without categories, category filters by what was stored and every tab is unknown', async ({
+    assert,
+  }) => {
+    const { api, seed } = await setup()
+    const [mine] = await seed(me, 1, (m) => m.category('anything'))
+    await seed(me, 1)
+    const res = await api.get('/?category=anything')
+    assert.equal(res.status, 200)
+    assert.deepEqual(
+      res.body.items.map((item: { id: string }) => item.id),
+      [mine]
+    )
+    assert.notProperty(res.body.counts, 'categories')
+    assert.notProperty(res.body.counts, 'tabs')
+    assert.equal(await status(api.get('/?tab=production')), 422)
+  })
+
+  test('batch answers 404 when selection is turned off', async ({ assert }) => {
+    const { api, seed } = await setup({ selectable: false })
+    const [id] = await seed(me, 1)
+    assert.equal(await status(api.post('/batch', { action: 'read', ids: [id] })), 404)
+    // Single item actions stay available.
+    assert.equal(await status(api.post(`/${id}/read`)), 200)
   })
 
   test('GET /counts and GET /:id', async ({ assert }) => {

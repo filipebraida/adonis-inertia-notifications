@@ -3,10 +3,19 @@
   "channel": null,
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
   "counts": {
-    "unread": 3,
-    "unseen": 3,
-    "at": "{timestamp}"
+    "unread": 5,
+    "unseen": 5,
+    "at": "{timestamp}",
+    "categories": { "billing": 1, "security": 1 },
+    "tabs": { "urgent": 1 }
   },
-  "latestIds": ["{uuid}", "{uuid}", "{uuid}"],
-  "revision": "{iso}#3"
+  "latestIds": ["{uuid}", "{uuid}", "{uuid}", "{uuid}", "{uuid}"],
+  "revision": "{iso}#6",
+  "categories": [
+    { "key": "billing", "label": "Cobrança", "unread": 1 },
+    { "key": "security", "label": "Security", "unread": 1 }
+  ],
+  "categoryFilter": true,
+  "tabs": [{ "key": "urgent", "label": "Urgent", "unread": 1 }],
+  "selectable": true
 }

@@ -41,13 +41,14 @@ export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
 
   constructor(protected manager: InboxManager) {
-    this.#listValidator = listValidator(manager.config.maxPerPage)
+    this.#listValidator = listValidator(manager.config)
   }
 
   index = this.#handle(async (ctx, target): Promise<ListResponse> => {
     const query = await this.#listValidator.validate(ctx.request.qs())
     const { rows, nextCursor } = await this.manager.list(target, {
       filter: query.filter,
+      tab: query.tab,
       category: query.category,
       cursor: query.cursor,
       perPage: query.per_page,
@@ -119,9 +120,12 @@ export class InboxController {
 
   /**
    * Ids of other notifiables are dropped by the manager's scoped query, so a
-   * mixed batch still succeeds for the user's own items.
+   * mixed batch still succeeds for the user's own items. With selection
+   * turned off (`selectable: false`) the route behaves as if it did not
+   * exist, like a disabled action.
    */
   batch = this.#handle(async (ctx, target) => {
+    if (!this.manager.config.selectable) throw new HttpStop(404, 'Not found')
     const payload = await batchValidator.validate(ctx.request.all())
     this.#ensureEnabled(payload.action)
     const ids = await this.manager.mark(target, payload.ids, payload.action, this.#exceptUid(ctx))

@@ -22,6 +22,26 @@ const REVISION = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#\d+$/
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 
+const CENTER: InboxConfig = {
+  categories: { billing: { label: 'inbox.categories.billing' }, security: { label: 'Security' } },
+  categoryFilter: true,
+  tabs: [{ key: 'urgent', label: 'Urgent', category: 'security', meta: { urgent: true } }],
+}
+
+/** Stands in for `ctx.i18n`: only the keys below exist. */
+const MESSAGES: Record<string, string> = { 'inbox.categories.billing': 'Cobrança' }
+function withI18n(ctx: HttpContext) {
+  Object.defineProperty(ctx, 'i18n', {
+    configurable: true,
+    value: {
+      hasMessage: (key: string) => Object.hasOwn(MESSAGES, key),
+      formatMessage: (key: string) => MESSAGES[key],
+      formatRawMessage: (text: string) => text,
+    },
+  })
+  return ctx
+}
+
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 
 async function setup(inbox?: InboxConfig) {
@@ -70,11 +90,20 @@ test.group('shareInbox', (group) => {
   })
 
   test('matches the shared prop shape for a user with 3 unread items', async ({ assert }) => {
-    const { seed } = await setup()
+    const { seed, manager } = await setup(CENTER)
     const ids = await seed(me, 3)
+    const bill = await manager.store(me, InboxMessage.make('Bill').type('test').category('billing'))
+    const alert = await manager.store(
+      me,
+      InboxMessage.make('Alert').type('test').category('security').with({ urgent: true })
+    )
+    // Read: still listed, counted nowhere.
+    const read = await manager.store(me, InboxMessage.make('Old').type('test').category('billing'))
+    await manager.mark(me, [read!.id], 'read')
+    ids.push(bill!.id, alert!.id, read!.id)
     await seed({ type: 'users', id: '2', tenantId: null }, 2)
 
-    const shared = shareInbox(makeCtx({ auth: withUser() }))
+    const shared = shareInbox(withI18n(makeCtx({ auth: withUser() })))
     assert.deepEqual(Object.keys(shared), ['inbox'])
     const value = await resolve(shared.inbox)
 
@@ -86,9 +115,34 @@ test.group('shareInbox', (group) => {
     assert.deepEqual(value, {
       ...expected,
       counts: { ...expected.counts, at: value.counts.at },
-      latestIds: [...ids].reverse(),
+      latestIds: [...ids].reverse().slice(0, 5),
       revision: value.revision,
     })
+  })
+
+  test('without categories or tabs it sends empty lists and the defaults', async ({ assert }) => {
+    const { seed } = await setup()
+    await seed(me, 1)
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.categories, [])
+    assert.deepEqual(value.tabs, [])
+    assert.isFalse(value.categoryFilter)
+    assert.isTrue(value.selectable)
+    assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at'])
+  })
+
+  test('category and tab labels go through the translation rule', async ({ assert }) => {
+    const { app } = await setup({ ...CENTER, translate: false })
+    void app
+    const value = await resolve(shareInbox(withI18n(makeCtx({ auth: withUser() }))).inbox)
+    // With translate: false the label goes out as written.
+    assert.equal(value.categories[0].label, 'inbox.categories.billing')
+  })
+
+  test('selectable follows the config', async ({ assert }) => {
+    await setup({ selectable: false })
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.isFalse(value.selectable)
   })
 
   test('latestIds keeps the 5 newest visible items; revision counts archived ones', async ({

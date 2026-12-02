@@ -6,6 +6,7 @@ import type { DateTime } from 'luxon'
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import { activeManager, resolvedInboxUrl } from '../registry.js'
+import { translate, translatorOf, type Translator } from '../i18n.js'
 
 export type { InboxSharedProp }
 
@@ -37,7 +38,11 @@ function revision(newest: DateTime | null, total: number): string | null {
   return `${newest.toUTC().toISO()}#${total}`
 }
 
-async function build(manager: InboxManager, target: NotifiableRef): Promise<InboxSharedProp> {
+async function build(
+  manager: InboxManager,
+  target: NotifiableRef,
+  translator: Translator
+): Promise<InboxSharedProp> {
   // One after another, never Promise.all: inside a transaction (an app's
   // test suite, for one) every query shares one client, and pg warns about,
   // and from pg@9 rejects, a query sent while another is still running.
@@ -69,6 +74,21 @@ async function build(manager: InboxManager, target: NotifiableRef): Promise<Inbo
     counts,
     latestIds: latest.map((row) => row.id),
     revision: revision(newest?.updatedAt ?? null, Number(total?.total ?? 0)),
+    // Labels and order come from the config; the numbers are the ones of
+    // `counts` above (same reading), which is also how they keep arriving
+    // afterwards: in the counts of every response and realtime message.
+    categories: Object.entries(manager.config.categories).map(([key, { label }]) => ({
+      key,
+      label: translate(label, {}, translator),
+      unread: counts.categories?.[key] ?? 0,
+    })),
+    categoryFilter: manager.config.categoryFilter,
+    tabs: manager.config.tabs.map((tab) => ({
+      key: tab.key,
+      label: translate(tab.label, {}, translator),
+      unread: counts.tabs?.[tab.key] ?? 0,
+    })),
+    selectable: manager.config.selectable,
   }
 }
 
@@ -104,7 +124,7 @@ export function shareInbox<Key extends string = 'inbox'>(
     if (!user && !manager.hasNotifiableResolver()) return null
     try {
       const target = await manager.targetFor(ctx)
-      return target ? await build(manager, target) : null
+      return target ? await build(manager, target, translatorOf(ctx)) : null
     } catch (error) {
       // A shared prop is on every page: a failing query must not take the
       // whole app down with it, so it degrades to "no inbox".

@@ -1,5 +1,7 @@
 import vine from '@vinejs/vine'
 
+import type { ResolvedInboxConfig } from '../types.js'
+
 export const BATCH_ACTIONS = ['read', 'unread', 'archive', 'unarchive', 'delete'] as const
 export type BatchAction = (typeof BATCH_ACTIONS)[number]
 
@@ -10,16 +12,27 @@ export type BatchAction = (typeof BATCH_ACTIONS)[number]
 export const MAX_BATCH = 100
 
 /**
- * The list validator depends on `maxPerPage`, which comes from the app's
- * config, so it is built per manager instead of at import time.
+ * The list validator depends on the app's config (`maxPerPage`, the
+ * categories and the tabs), so it is built per manager instead of at
+ * import time. A tab must be a configured key: with none configured, every
+ * `tab` is rejected. A category must be a configured key once any is
+ * configured; without them it filters by whatever was stored.
  */
-export function listValidator(maxPerPage: number) {
+export function listValidator(
+  config: Pick<ResolvedInboxConfig, 'maxPerPage' | 'categories' | 'tabs'>
+) {
+  const categories = Object.keys(config.categories)
+  const tabs = config.tabs.map((tab) => tab.key)
   return vine.compile(
     vine.object({
       filter: vine.enum(['all', 'unread', 'archived'] as const).optional(),
-      category: vine.string().trim().maxLength(255).optional(),
+      tab: vine.string().in(tabs).optional(),
+      category:
+        categories.length > 0
+          ? vine.string().in(categories).optional()
+          : vine.string().trim().maxLength(255).optional(),
       cursor: vine.string().uuid().optional(),
-      per_page: vine.number().withoutDecimals().range([1, maxPerPage]).optional(),
+      per_page: vine.number().withoutDecimals().range([1, config.maxPerPage]).optional(),
     })
   )
 }

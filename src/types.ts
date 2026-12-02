@@ -11,6 +11,28 @@ import type { InboxChange, InboxCounts } from './wire.js'
  */
 export type * from './wire.js'
 
+/** A scalar a tab compares a `meta` value with, by type and value. */
+export type InboxMetaValue = string | number | boolean
+
+export interface InboxCategoryConfig {
+  /** Shown on the chip and in the panel; a translation key or a literal. */
+  label: string
+}
+
+export interface InboxTabConfig {
+  /** Sent back as `?tab=<key>`; letters first, then letters, digits, `-` and `_`. */
+  key: string
+  /** A translation key or a literal. */
+  label: string
+  /** Items of this category, or of any of these. */
+  category?: string | string[]
+  /**
+   * Items whose `.with()` meta has each of these values. Keys are letters,
+   * digits and `_`; values must match in type too (`3` is not `'3'`).
+   */
+  meta?: Record<string, InboxMetaValue>
+}
+
 export interface InboxConfig {
   table?: string
   notifiableType?: string
@@ -33,6 +55,21 @@ export interface InboxConfig {
    * for apps whose literal texts could clash with a key. Defaults to true.
    */
   translate?: boolean
+  /**
+   * The categories the inbox knows, by the key given to `.category()`, in
+   * display order. Each gets an unread count in the counts and the shared
+   * prop, and `?category=` only accepts these keys once any is set.
+   */
+  categories?: Record<string, InboxCategoryConfig>
+  /** Show the categories as filter chips in the panel. Defaults to false. */
+  categoryFilter?: boolean
+  /**
+   * Extra tabs after the built-in filters: the items of a category, with
+   * given meta values, or both. Archived items are left out, like "all".
+   */
+  tabs?: InboxTabConfig[]
+  /** Let users select items to change them together (`/batch`). Defaults to true. */
+  selectable?: boolean
 }
 
 export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {

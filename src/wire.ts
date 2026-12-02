@@ -136,6 +136,35 @@ export type InboxCounts = {
    * the ones read last and drops anything older.
    */
   at: number
+  /**
+   * Unread, not archived items of each configured category, by key, in the
+   * config's order. Only present when the app configured `categories`; read
+   * in the same statement as `unread`, so it shares their `at`.
+   */
+  categories?: Record<string, number>
+  /** Same as `categories`, for each configured tab. Only present with `tabs`. */
+  tabs?: Record<string, number>
+}
+
+/**
+ * A category of the config as the client receives it: the label already
+ * translated, and its unread count at the time the prop was read (the live
+ * number keeps coming in `InboxCounts.categories`).
+ */
+export type InboxCategory = {
+  key: string
+  label: string
+  unread: number
+}
+
+/**
+ * A tab of the config. Only the key travels back (`?tab=<key>`): which
+ * category and meta values a tab matches stays on the server.
+ */
+export type InboxTab = {
+  key: string
+  label: string
+  unread: number
 }
 
 /**
@@ -222,9 +251,23 @@ export type InboxSharedProp = {
   counts: InboxCounts
   latestIds: string[]
   revision: string | null
+  /** The configured categories, in order; `[]` when none are configured. */
+  categories: InboxCategory[]
+  /** Whether the panel shows a row of category chips. */
+  categoryFilter: boolean
+  /** The app's tabs, shown after the built-in filters; `[]` when none. */
+  tabs: InboxTab[]
+  /** Whether items can be selected for batch actions (the `/batch` route). */
+  selectable: boolean
 }
 
-/** `GET /` */
+/**
+ * `GET /`. Query string: `filter` (`all`, `unread`, `archived`), `tab` (a
+ * configured tab key), `category` (a configured category key, or any stored
+ * value when none are configured), `cursor` and `per_page`. They compose:
+ * a tab narrows the filter, a category narrows the tab. An unknown tab or
+ * category answers 422.
+ */
 export interface ListResponse {
   items: InboxItem[]
   nextCursor: string | null

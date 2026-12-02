@@ -2,6 +2,90 @@ import { E_INBOX_INVALID_CONFIG } from './errors.js'
 import type { InboxConfig, ResolvedInboxConfig } from './types.js'
 
 /**
+ * Category and tab keys: a letter first, so a key never looks like an
+ * array index (JS orders such object keys numerically, which would break
+ * the configured order), then letters, digits, dashes and underscores.
+ */
+const KEY = /^[A-Za-z][\w-]*$/
+
+/**
+ * Meta keys end up inside a JSON path (`$.meta.<key>`), so they are held to
+ * plain word characters: no dot, quote or bracket can reach the path.
+ */
+const META_KEY = /^\w+$/
+
+/** Names of the built-in filters (and `snoozed`, kept for snoozing). */
+const RESERVED_TABS = new Set(['all', 'unread', 'archived', 'snoozed'])
+
+const isLabel = (value: unknown) => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * Every problem of the categories and tabs at once, so one boot shows all
+ * of them. The keys checked here are the only ones that ever reach SQL.
+ */
+function centerProblems(config: ResolvedInboxConfig): string[] {
+  const problems: string[] = []
+  const categories = Object.keys(config.categories)
+
+  for (const key of categories) {
+    if (!KEY.test(key)) {
+      problems.push(
+        `category "${key}" must start with a letter and only use letters, digits, "-" and "_"`
+      )
+    }
+    if (!isLabel(config.categories[key]?.label)) {
+      problems.push(`category "${key}" needs a label`)
+    }
+  }
+
+  const seen = new Set<string>()
+  for (const tab of config.tabs) {
+    const key = String(tab?.key)
+    if (!KEY.test(key)) {
+      problems.push(
+        `tab "${key}" must start with a letter and only use letters, digits, "-" and "_"`
+      )
+    }
+    if (RESERVED_TABS.has(key)) problems.push(`tab "${key}" uses the name of a built-in filter`)
+    if (seen.has(key)) problems.push(`tab "${key}" is defined more than once (duplicate key)`)
+    seen.add(key)
+    if (!isLabel(tab?.label)) problems.push(`tab "${key}" needs a label`)
+
+    if (tab.category !== undefined) {
+      const wanted = Array.isArray(tab.category) ? tab.category : [tab.category]
+      if (wanted.length === 0 || wanted.some((c) => typeof c !== 'string' || c === '')) {
+        problems.push(`tab "${key}" has an empty category`)
+      }
+      // Without configured categories a tab may name any stored category,
+      // as `?category=` accepts any value then.
+      if (categories.length > 0) {
+        for (const category of wanted) {
+          if (!categories.includes(category)) {
+            problems.push(`tab "${key}" uses the category "${category}", which is not configured`)
+          }
+        }
+      }
+    }
+
+    for (const [field, value] of Object.entries(tab.meta ?? {})) {
+      if (!META_KEY.test(field)) {
+        problems.push(`tab "${key}": meta key "${field}" may only use letters, digits and "_"`)
+      }
+      const scalar =
+        typeof value === 'string' ||
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))
+      if (!scalar) {
+        problems.push(
+          `tab "${key}": meta "${field}" must be a string, a finite number or a boolean`
+        )
+      }
+    }
+  }
+  return problems
+}
+
+/**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
@@ -23,6 +107,10 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     },
     realtime: config.realtime ?? 'auto',
     translate: config.translate ?? true,
+    categories: { ...config.categories },
+    categoryFilter: config.categoryFilter ?? false,
+    tabs: [...(config.tabs ?? [])],
+    selectable: config.selectable ?? true,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -30,6 +118,9 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
       `"perPage" (${resolved.perPage}) cannot be greater than "maxPerPage" (${resolved.maxPerPage})`,
     ])
   }
+
+  const problems = centerProblems(resolved)
+  if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   return resolved
 }

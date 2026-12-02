@@ -69,6 +69,13 @@
   "counts": {
     "unread": 3,
     "unseen": 1,
-    "at": 1796140800000
+    "at": 1796140800000,
+    "categories": {
+      "billing": 2,
+      "deploys": 0
+    },
+    "tabs": {
+      "production": 0
+    }
   }
 }

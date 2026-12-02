@@ -21,6 +21,13 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **Routes:** the inbox routes are named `inbox.*` (they were
   `notifications.*`).
 - **Counts:** `InboxCounts` carries `at`; Inertia `^3.11.0` is required.
+- **Wire (`InboxSharedProp`):** gains `categories`
+  (`{ key, label, unread }[]`), `categoryFilter`, `tabs`
+  (`{ key, label, unread }[]`) and `selectable`. `InboxCounts` gains
+  `categories` and `tabs` (unread by key), present only when configured.
+- **Routes:** `GET /` answers 422 for an unknown `tab`, and for an unknown
+  `category` once `categories` are configured. `POST /batch` answers 404 with
+  `selectable: false`.
 - **Client toast API:** `show(title, opts)` instead of a `ToastData`-like
   object; the store state is `{ toasts, queued }`; queued instead of dropped
   beyond the limit; `runAction(id, index, event?)` runs a toast's action
@@ -205,6 +212,13 @@ event?)` (a modified click on a link action is left to the browser).
     along with it.
 
 ### Server
+
+- Categories, tabs and per-category counts: `categories`, `categoryFilter`,
+  `tabs` and `selectable` in the config (validated by `defineConfig`), `?tab=`
+  and a validated `?category=` on the list route, and unread counts per
+  category and per tab folded into the single counts statement (jsonb
+  containment on Postgres, `json_type`/`json_extract` on SQLite,
+  `JSON_CONTAINS` on MySQL for tab meta). Labels are translated per request.
 
 - **Breaking (wire):** toasts carry `icon`, `image`, `progress` (0..1,
   clamped), `dismissible` (default `true`), `position`, `toaster` and `data`,

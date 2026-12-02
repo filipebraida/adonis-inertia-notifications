@@ -20,7 +20,13 @@ import type {
   ResolvedInboxConfig,
 } from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
-import { type InboxQuery, inboxQuery, ownerScope, sqlDateTime } from './inbox_query.js'
+import {
+  type InboxQuery,
+  inboxQuery,
+  ownerScope,
+  sqlDateTime,
+  tabCondition,
+} from './inbox_query.js'
 import { InboxNotification } from './models/inbox_notification.js'
 import { translatorOf } from '../i18n.js'
 import { serializeItem } from './serializer.js'
@@ -29,6 +35,8 @@ export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 
 
 export type ListOptions = {
   filter?: 'all' | 'unread' | 'archived'
+  /** The key of a configured tab; it narrows the filter. */
+  tab?: string
   category?: string
   cursor?: string
   perPage?: number
@@ -256,8 +264,9 @@ export class InboxManager {
   }
 
   /**
-   * Unread and unseen totals for a notifiable. Archived items never count,
-   * since they are out of the user's way.
+   * Unread and unseen totals for a notifiable, plus the unread items of each
+   * configured category and tab. Archived items never count, since they are
+   * out of the user's way.
    */
   counts(target: NotifiableRef): Promise<InboxCounts> {
     return this.#counts(this.db.connection(), target)
@@ -284,6 +293,14 @@ export class InboxManager {
     } else {
       query.whereNull('archived_at')
       if (opts.filter === 'unread') query.whereNull('read_at')
+    }
+    if (opts.tab !== undefined) {
+      const tab = this.config.tabs.find((candidate) => candidate.key === opts.tab)
+      // The routes validate the key first; a direct call with a stale key
+      // is a bug in the caller, not an empty tab.
+      if (!tab) throw new Error(`Unknown inbox tab "${opts.tab}"`)
+      const { sql, bindings } = tabCondition(query.client, tab)
+      query.whereRaw(`(${sql})`, bindings as any[])
     }
     if (opts.category) query.where('category', opts.category)
     if (opts.cursor) query.where('id', '<', opts.cursor)
@@ -493,7 +510,7 @@ export class InboxManager {
     // Same rules as the list route, but a bad query string (a stale or
     // hand-edited link) falls back to the first page instead of failing:
     // a validation error on a GET page would only redirect back to itself.
-    this.#pageValidator ??= listValidator(this.config.maxPerPage)
+    this.#pageValidator ??= listValidator(this.config)
     const [error, query] = await this.#pageValidator.tryValidate(ctx.request.qs())
     const cursor = error ? undefined : query.cursor
     const perPage = error ? undefined : query.per_page
@@ -593,17 +610,46 @@ export class InboxManager {
     // moment or later, never earlier, which is what lets the client order
     // them by this stamp.
     const at = Date.now()
-    // One statement, so both numbers come from the same snapshot.
+    const { categories, tabs } = this.config
+    const categoryKeys = Object.keys(categories)
+
+    // One statement, so every number comes from the same snapshot: the
+    // per-category and per-tab counts are extra sums over the same rows,
+    // never a query each. Their aliases are positional (c0, t0...), so no
+    // config key is ever written into the SQL.
+    const unreadWhere = (condition: string, bindings: unknown[], alias: string) =>
+      client.raw(
+        `SUM(CASE WHEN read_at IS NULL AND (${condition}) THEN 1 ELSE 0 END) AS ${alias}`,
+        bindings as any[]
+      )
     const [row] = await client
       .from(this.config.table)
       .where(ownerScope(target))
       .whereNull('archived_at')
       .select(
         client.raw('SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread'),
-        client.raw('SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS unseen')
+        client.raw('SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS unseen'),
+        ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
+        ...tabs.map((tab, i) => {
+          const { sql, bindings } = tabCondition(client, tab)
+          return unreadWhere(sql, bindings, `t${i}`)
+        })
       )
+
     // SUM is null without rows, and Postgres returns it as a string.
-    return { unread: Number(row?.unread ?? 0), unseen: Number(row?.unseen ?? 0), at }
+    const num = (value: unknown) => Number(value ?? 0)
+    const counts: InboxCounts = { unread: num(row?.unread), unseen: num(row?.unseen), at }
+    // Left out when not configured, so an app without them sends the same
+    // counts as before.
+    if (categoryKeys.length > 0) {
+      counts.categories = Object.fromEntries(
+        categoryKeys.map((key, i) => [key, num(row?.[`c${i}`])])
+      )
+    }
+    if (tabs.length > 0) {
+      counts.tabs = Object.fromEntries(tabs.map((tab, i) => [tab.key, num(row?.[`t${i}`])]))
+    }
+    return counts
   }
 
   /**

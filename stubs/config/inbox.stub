@@ -37,4 +37,23 @@ export default defineConfig({
   // Push inbox changes to the browser through @adonisjs/transmit when it is
   // installed. Set to false to stay offline even with Transmit registered.
   // realtime: 'auto',
+
+  // The keys given to .category(), with their labels (translation keys or
+  // literal texts), in display order. Each gets an unread count.
+  // categories: {
+  //   billing: { label: 'Billing' },
+  //   deploys: { label: 'Deploys' },
+  // },
+
+  // Show the categories as filter chips in the panel.
+  // categoryFilter: false,
+
+  // Extra tabs after All, Unread and Archived: the items of a category, with
+  // given .with() meta values, or both.
+  // tabs: [
+  //   { key: 'production', label: 'Production', category: 'deploys', meta: { env: 'prod' } },
+  // ],
+
+  // Let users select items to change them together.
+  // selectable: true,
 })

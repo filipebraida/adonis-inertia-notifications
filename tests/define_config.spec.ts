@@ -15,6 +15,10 @@ test.group('defineConfig', () => {
       actions: { unread: true, archive: true, delete: true, complete: true },
       realtime: 'auto',
       translate: true,
+      categories: {},
+      categoryFilter: false,
+      tabs: [],
+      selectable: true,
     })
   })
 
@@ -29,6 +33,110 @@ test.group('defineConfig', () => {
     assert.throws(() => defineConfig({ perPage: 200 }), /perPage/)
     try {
       defineConfig({ perPage: 200 })
+    } catch (error) {
+      assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
+    }
+  })
+
+  test('keeps categories, tabs, categoryFilter and selectable as given', ({ assert }) => {
+    const config = defineConfig({
+      categories: { billing: { label: 'Billing' }, security: { label: 'inbox.security' } },
+      categoryFilter: true,
+      tabs: [
+        { key: 'production', label: 'Production', category: 'billing', meta: { env: 'prod' } },
+        { key: 'alerts', label: 'Alerts', category: ['billing', 'security'] },
+      ],
+      selectable: false,
+    })
+    assert.deepEqual(Object.keys(config.categories), ['billing', 'security'])
+    assert.isTrue(config.categoryFilter)
+    assert.deepEqual(
+      config.tabs.map((tab) => tab.key),
+      ['production', 'alerts']
+    )
+    assert.isFalse(config.selectable)
+  })
+
+  test('rejects category keys that do not match the key pattern', ({ assert }) => {
+    for (const key of ['bad key', "o'neil", '1st', 'a.b', '']) {
+      assert.throws(
+        () => defineConfig({ categories: { [key]: { label: 'X' } } }),
+        /category/,
+        `"${key}" should be rejected`
+      )
+    }
+    // Letters first, then letters, digits, dashes and underscores.
+    assert.doesNotThrow(() => defineConfig({ categories: { 'team_chat-2': { label: 'X' } } }))
+  })
+
+  test('rejects a category without a label', ({ assert }) => {
+    assert.throws(() => defineConfig({ categories: { billing: { label: '' } } }), /label/)
+    assert.throws(() => defineConfig({ categories: { billing: {} as any } }), /label/)
+  })
+
+  test('rejects invalid, duplicate and reserved tab keys', ({ assert }) => {
+    assert.throws(() => defineConfig({ tabs: [{ key: 'bad key', label: 'X' }] }), /tab/)
+    assert.throws(
+      () =>
+        defineConfig({
+          tabs: [
+            { key: 'prod', label: 'A' },
+            { key: 'prod', label: 'B' },
+          ],
+        }),
+      /duplicate|more than once/i
+    )
+    for (const key of ['all', 'unread', 'archived', 'snoozed']) {
+      assert.throws(() => defineConfig({ tabs: [{ key, label: 'X' }] }), /built-in/, key)
+    }
+    assert.throws(() => defineConfig({ tabs: [{ key: 'prod', label: '' }] }), /label/)
+  })
+
+  test('rejects a tab whose category is not configured', ({ assert }) => {
+    const categories = { billing: { label: 'Billing' } }
+    assert.throws(
+      () => defineConfig({ categories, tabs: [{ key: 'x', label: 'X', category: 'nope' }] }),
+      /nope/
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories,
+          tabs: [{ key: 'x', label: 'X', category: ['billing', 'nope'] }],
+        }),
+      /nope/
+    )
+    assert.throws(
+      () => defineConfig({ categories, tabs: [{ key: 'x', label: 'X', category: [] }] }),
+      /category/
+    )
+    // Without configured categories a tab may name any stored category.
+    assert.doesNotThrow(() => defineConfig({ tabs: [{ key: 'x', label: 'X', category: 'any' }] }))
+  })
+
+  test('rejects meta keys outside the strict pattern and non-scalar values', ({ assert }) => {
+    for (const key of ['a.b', "x')", 'a b', '$', 'a-b', '']) {
+      assert.throws(
+        () => defineConfig({ tabs: [{ key: 't', label: 'T', meta: { [key]: 'v' } }] }),
+        /meta/,
+        `"${key}" should be rejected`
+      )
+    }
+    for (const value of [null, { a: 1 }, [1], Number.NaN, Number.POSITIVE_INFINITY, undefined]) {
+      assert.throws(
+        () => defineConfig({ tabs: [{ key: 't', label: 'T', meta: { env: value as any } }] }),
+        /meta/
+      )
+    }
+    assert.doesNotThrow(() =>
+      defineConfig({ tabs: [{ key: 't', label: 'T', meta: { env: 'prod', n: 2, ok: true } }] })
+    )
+  })
+
+  test('collects every problem with the invalid-config code', ({ assert }) => {
+    try {
+      defineConfig({ tabs: [{ key: 'all', label: 'X' }] })
+      assert.fail('should throw')
     } catch (error) {
       assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
     }

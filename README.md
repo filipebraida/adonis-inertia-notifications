@@ -386,8 +386,8 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 
 | Method                                                       | Description                                                                                 |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `list(target, { filter?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`.                                             |
-| `counts(target)`                                             | `{ unread, unseen, at }`, archived items excluded.                                          |
+| `list(target, { filter?, tab?, category?, cursor?, perPage? })` | One page, newest first: `{ rows, nextCursor }`. `tab` is a configured tab key.           |
+| `counts(target)`                                             | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured), archived excluded.   |
 | `query(target)`                                              | Lucid query builder already scoped to the target.                                           |
 | `find(target, id)`                                           | One item or `null`.                                                                         |
 | `mark(target, ids, action)`                                  | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed. |
@@ -452,19 +452,24 @@ the routes (at boot). Everything is scoped to the authenticated user
 
 | Route                               | Description                                                                                                                                      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`. |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`. |
 | `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                    |
 | `GET /_notifications/:id`           | One item.                                                                                                                                        |
 | `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                    |
 | `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                 |
 | `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                   |
 | `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category? }`.                                                                           |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored).                                                                              |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
 
 Actions turned off in the config answer 404.
+
+The list's `filter`, `tab` and `category` compose (tab AND category AND
+filter). `tab` must be the key of a configured tab and `category` the key of a
+configured category, or the route answers 422; when no `categories` are
+configured, `category` filters by whatever value was stored.
 
 **Calling the routes from the browser.** They are plain JSON routes, not
 Inertia visits:
@@ -493,11 +498,43 @@ partial reloads. The key is typed, so the page props know it; if you change
   "url": "/_notifications",
   "channel": null,
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
-  "counts": { "unread": 1, "unseen": 1 },
+  "counts": { "unread": 1, "unseen": 1, "at": 1796140800000 },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
-  "revision": "2026-12-01T13:22:42.000Z#1"
+  "revision": "2026-12-01T13:22:42.000Z#1",
+  "categories": [],
+  "categoryFilter": false,
+  "tabs": [],
+  "selectable": true
 }
 ```
+
+With `categories` and `tabs` configured, each entry carries its translated
+label and its unread count, and `counts` carries the same numbers by key:
+
+```json
+{
+  "counts": {
+    "unread": 2,
+    "unseen": 2,
+    "at": 1796140800000,
+    "categories": { "billing": 1, "deploys": 1 },
+    "tabs": { "production": 1 }
+  },
+  "categories": [
+    { "key": "billing", "label": "Billing", "unread": 1 },
+    { "key": "deploys", "label": "Deploys", "unread": 1 }
+  ],
+  "categoryFilter": true,
+  "tabs": [{ "key": "production", "label": "Production", "unread": 1 }],
+  "selectable": true
+}
+```
+
+The per-category and per-tab numbers are read in the same statement as
+`unread` and `unseen`, so they share their `at`. They travel in `counts`
+everywhere counts do (every route response, realtime `arrived` and `changed`),
+which is how a client keeps the chips and tabs current after the page loaded;
+the `unread` inside `categories[]` and `tabs[]` is the reading at page load.
 
 `revision` is **opaque**: compare it, never parse it. It changes when items are
 added, updated or removed, so a client can tell whether its cached list is
@@ -589,10 +626,50 @@ export default defineConfig({
   actions: { unread: true, archive: true, delete: true, complete: true },
   // false: toast and inbox texts are sent as written, never through ctx.i18n
   translate: true,
+  categories: {},
+  categoryFilter: false,
+  tabs: [],
+  selectable: true,
 })
 ```
 
 Every option is optional; the values above are the defaults.
+
+**Categories and tabs.** Categories are the keys you pass to `.category()`,
+with a label (a translation key or a literal), in display order:
+
+```ts
+export default defineConfig({
+  categories: {
+    billing: { label: 'inbox.categories.billing' },
+    deploys: { label: 'Deploys' },
+  },
+  // Show the categories as filter chips in the panel.
+  categoryFilter: true,
+  tabs: [
+    // The deploys sent with .with({ env: 'prod' }).
+    { key: 'production', label: 'Production', category: 'deploys', meta: { env: 'prod' } },
+    // Several categories at once.
+    { key: 'money', label: 'Money', category: ['billing'] },
+  ],
+  // false hides selection in the panel and turns POST /batch off (404).
+  selectable: true,
+})
+```
+
+- Each category and tab gets an unread count (unread, not archived items of
+  the user and tenant) in the counts and the shared prop.
+- A tab lists the not-archived items of its `category` (one or several) whose
+  `.with()` meta has each of its `meta` values. Values compare by type and
+  value (`3` is not `'3'`, `true` is not `1`). Archived items stay out, like
+  **All**; `?filter=unread` or `archived` narrows a tab.
+- `defineConfig` fails at boot on: a category or tab key that does not start
+  with a letter or uses anything but letters, digits, `-` and `_`; a duplicate
+  tab key; a tab named after a built-in filter (`all`, `unread`, `archived`,
+  `snoozed`); a tab category that is not among the configured `categories`
+  (when any are configured); a meta key with anything but letters, digits and
+  `_`; a meta value that is not a string, a finite number or a boolean; a
+  missing label.
 
 ## Client
 

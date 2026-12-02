@@ -92,8 +92,22 @@ const SERVER_STATE: InboxState = Object.freeze(initialState())
 /** Past this many messages during one fetch, reloading beats replaying. */
 const MAX_BUFFERED = 20
 
+/** Two optional per-key count maps (`categories`, `tabs`) hold the same numbers. */
+function sameMap(a?: Record<string, number>, b?: Record<string, number>) {
+  if (a === b) return true
+  if (!a || !b) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
+
 function sameCounts(a: InboxCounts, b: InboxCounts) {
-  return a.unread === b.unread && a.unseen === b.unseen && a.at === b.at
+  return (
+    a.unread === b.unread &&
+    a.unseen === b.unseen &&
+    a.at === b.at &&
+    sameMap(a.categories, b.categories) &&
+    sameMap(a.tabs, b.tabs)
+  )
 }
 
 /**
