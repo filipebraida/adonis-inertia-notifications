@@ -170,6 +170,8 @@ export class InboxController {
   /**
    * The threads the user muted in the tenant, newest first (at most 500),
    * whether or not any item of them is left: for a screen of muted threads.
+   * Its counts wake ended snoozes, on purpose: it is a GET, and every GET
+   * read does (the rule is "reads wake, writes do not", see `#changed`).
    */
   mutes = this.#handle(async (_ctx, target): Promise<MutesResponse> => {
     this.#ensureEnabled('mute')
