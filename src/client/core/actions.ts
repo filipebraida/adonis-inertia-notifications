@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (js/actions.ts), MIT, © Protone Media B.V.
 import type { ActionData, InboxItem } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
-import type { InboxApi } from './inbox_store.js'
+import { listedItem, setPendingAction, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings, VisitOptions } from './inertia.js'
 
 /**
@@ -172,9 +172,6 @@ export function runAction(
   return 'pending'
 }
 
-/** Items with an action running, per inbox: a second call for one is ignored. */
-const running = new WeakMap<InboxApi, Set<string>>()
-
 /**
  * Runs one of an inbox item's actions, as a click on it: marks the item read
  * and runs the action through `runAction` (url rule, visit defaults, `only`,
@@ -189,9 +186,14 @@ const running = new WeakMap<InboxApi, Set<string>>()
  * - an action with only an event: dispatching it.
  * An action refused by the url rule, or that cannot run, saves nothing.
  *
- * While an action of the item runs, another call for the same item does
- * nothing. The promise settles once the action and its save did; a failed
- * save does not reject it (it lands in `actionError`, like any action).
+ * Call it synchronously from the click handler: a new tab opened later is
+ * blocked as a popup.
+ *
+ * From the call until the action and the save of its result settled (a link
+ * that leaves: until it left), the item is in the inbox's `pendingActions`
+ * and another call for it does nothing; so does a call for an item already
+ * completed. The promise settles at that point; a failed save does not
+ * reject it (the row rolls back and `actionError` is set, like any action).
  */
 export function runItemAction(
   inbox: InboxApi,
@@ -201,27 +203,30 @@ export function runItemAction(
 ): Promise<void> {
   const action = item.actions[index]
   if (!action) return Promise.resolve()
-  let busy = running.get(inbox)
-  if (!busy) running.set(inbox, (busy = new Set()))
-  if (busy.has(item.id)) return Promise.resolve()
-  busy.add(item.id)
-  const ids = busy
+  // The copy a list shows may be newer than the caller's (completed since).
+  const current = listedItem(inbox, item.id) ?? item
+  if (current.result !== null) return Promise.resolve()
+  if (item.id in inbox.store.getSnapshot().pendingActions) return Promise.resolve()
+  setPendingAction(inbox, item.id, index)
 
-  if (item.readAt === null) void inbox.read(item.id)
+  if (current.readAt === null) void inbox.read(item.id)
   let saving: Promise<void> | undefined
   const save = action.result ? () => (saving ??= inbox.complete(item.id, index)) : undefined
   return new Promise<void>((resolve) => {
-    const settle = () => {
-      ids.delete(item.id)
-      void (saving ?? Promise.resolve()).then(resolve)
+    const release = () => {
+      setPendingAction(inbox, item.id, null)
+      resolve()
     }
+    // A link that leaves waits for the same promise and was registered on
+    // it first, so the item is released after it left.
+    const settle = () => void (saving ?? Promise.resolve()).then(release)
     let outcome: ActionOutcome
     try {
       outcome = runAction(action, bindings, settle, undefined, save)
     } catch (error) {
       // Should running it throw (a browser refusing window.open), the item
       // must not stay locked; the promise rejects with that error.
-      ids.delete(item.id)
+      setPendingAction(inbox, item.id, null)
       throw error
     }
     if (outcome !== 'pending') settle()

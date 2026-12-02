@@ -305,20 +305,46 @@ test.group('HTTP routes', (group) => {
     assert.isNull(await manager.find(me, id))
   })
 
-  test('POST /:id/complete stores the result', async ({ assert }) => {
+  test('POST /:id/complete stores the result of an action that declares one', async ({
+    assert,
+  }) => {
     const { api, seed, manager } = await setup()
-    const [id] = await seed(me, 1)
+    const [id] = await seed(me, 1, (m) =>
+      m
+        .action(ToastAction.make('Open').url('/x'))
+        .action(ToastAction.make('Accept').post('/accept').result('Accepted'))
+    )
 
-    const res = await api.post(`/${id}/complete`, { action: 1, message: 'Accepted' })
+    // A client message is not taken: the text is the action's.
+    const res = await api.post(`/${id}/complete`, { action: 1, message: 'Hacked' })
     assert.equal(res.status, 200)
     assert.containsSubset(res.body, {
       change: { action: 'complete', ids: [id] },
       counts: { unread: 0, unseen: 0 },
     })
     const row = await manager.find(me, id)
-    assert.deepInclude(row!.result!, { action: 1, message: 'Accepted' })
+    assert.deepInclude(row!.result!, { action: 1, message: null })
+    const shown = await api.get(`/${id}`)
+    assert.equal(shown.body.item.result.message, 'Accepted')
+  })
 
-    assert.equal(await status(api.post(`/${id}/complete`, { action: 'x' })), 422)
+  test('POST /:id/complete answers 422 without an action that declares a result', async ({
+    assert,
+  }) => {
+    const { api, seed, manager } = await setup()
+    const [id] = await seed(me, 1, (m) =>
+      m
+        .action(ToastAction.make('Open').url('/x'))
+        .action(ToastAction.make('Accept').post('/accept').result('Accepted'))
+    )
+    const [bare] = await seed(me, 1)
+    // Out of range, an action without a result, no action at all, a bad index.
+    for (const body of [{ action: 2 }, { action: 0 }, {}, { action: null }, { action: 'x' }]) {
+      assert.equal(await status(api.post(`/${id}/complete`, body)), 422, JSON.stringify(body))
+    }
+    assert.equal(await status(api.post(`/${bare}/complete`, { action: 0 })), 422)
+    assert.isNull((await manager.find(me, id))!.result)
+    assert.isNull((await manager.find(me, id))!.readAt)
   })
 
   test("POST /:id/complete with an action index reads back that action's result", async ({

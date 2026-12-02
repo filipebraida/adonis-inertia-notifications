@@ -17,6 +17,12 @@ test.group('translations', (group) => {
     assert.equal(trans('nope' as never), 'nope')
   })
 
+  test('has a generic text for an item completed without one', ({ assert }) => {
+    assert.equal(trans('inbox_result_done'), 'Done')
+    setTranslations({ inbox_result_done: 'Feito' })
+    assert.equal(trans('inbox_result_done'), 'Feito')
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

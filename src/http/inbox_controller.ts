@@ -99,10 +99,21 @@ export class InboxController {
     if (!this.manager.config.actions.complete) throw new HttpStop(404, 'Not found')
     const row = await this.#find(ctx, target)
     const payload = await completeValidator.validate(ctx.request.all())
+    // As in the reference: only an action that declares a result completes
+    // the item (an index out of range, or an action without one, is 422).
+    if (!row.data.actions?.[payload.action]?.result) {
+      throw new vineErrors.E_VALIDATION_ERROR([
+        {
+          field: 'action',
+          message: 'The action does not exist or declares no result',
+          rule: 'result',
+        },
+      ])
+    }
     const done = await this.manager.complete(
       target,
       { id: row.id },
-      { action: payload.action, message: payload.message },
+      { action: payload.action },
       this.#exceptUid(ctx)
     )
     return this.#changed(target, { action: 'complete', ids: done ? [row.id] : [] })

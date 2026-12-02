@@ -43,10 +43,16 @@ export interface SeenTracker {
    * Watches the element of an item until it counts as seen. Takes the item
    * or its id: an item already seen (by its `seenAt`, or the copy a list
    * shows for an id) is not watched. Returns a function that stops
-   * watching that element.
+   * watching that element: call it when the row unmounts or shows another
+   * item. An element removed from the document is let go on its own once
+   * the observer reports it, and is never counted.
    */
   observe(el: Element, item: string | Pick<InboxItem, 'id' | 'seenAt'>): () => void
-  /** Stops watching everything and clears every timer; nothing more is sent. */
+  /**
+   * Sends what already counts as seen (still waiting for the short delay),
+   * then stops watching everything and clears every timer; an item still
+   * timing is dropped, and nothing more is sent.
+   */
   dispose(): void
 }
 
@@ -67,9 +73,9 @@ const noop = () => {}
  * Marks inbox items as seen once their element stayed in view: at least
  * `threshold` of it (or of the root, for an item taller than it) for
  * `dwell` ms while the tab is in front. Seen ids are gathered for `delay` ms
- * and sent in one `inbox.batch('seen', ids)` (`POST /seen/items`, 100 per
- * request), which moves the unseen count at once. Each id is sent once per
- * tracker. Seen means the user had the item in view; read means they opened
+ * (`dispose()` sends them at once) and sent in one `inbox.batch('seen',
+ * ids)` (`POST /seen/items`, 100 per request), which moves the unseen count
+ * at once. Each id is sent once per tracker. Seen means the user had the item in view; read means they opened
  * it or marked it read: the tracker never marks anything read.
  *
  * Framework-agnostic and safe to import on the server: nothing touches the
@@ -129,7 +135,8 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
 
   function seen(el: Element, w: Watched) {
     unwatch(el)
-    if (done.has(w.id) || alreadySeen(w.id)) return
+    // A detached row was not seen, whatever its timer says.
+    if (disposed || !el.isConnected || done.has(w.id) || alreadySeen(w.id)) return
     done.add(w.id)
     queue.push(w.id)
     flushTimer ??= setTimer(flush, delay)
@@ -137,6 +144,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
 
   function flush() {
     flushTimer = undefined
+    if (disposed) return
     // One seen meanwhile by another path needs no request.
     const ids = queue.filter((id) => !alreadySeen(id))
     queue = []
@@ -148,6 +156,11 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
       for (const entry of entries) {
         const w = watched.get(entry.target)
         if (!w) continue
+        // Removed from the document (browsers then report it as leaving).
+        if (!entry.target.isConnected) {
+          unwatch(entry.target)
+          continue
+        }
         // An item taller than the root can never be half visible: filling
         // that share of the root counts too.
         const fills =
@@ -197,12 +210,16 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
     },
     dispose() {
       if (disposed) return
+      // What already counts as seen is sent, as the reference does: the
+      // user saw it, the list just went away before the short delay ended.
+      if (flushTimer !== undefined) {
+        clearTimer(flushTimer)
+        flush()
+      }
       disposed = true
       for (const w of watched.values()) stopTimer(w)
       watched.clear()
       observer.disconnect()
-      if (flushTimer !== undefined) clearTimer(flushTimer)
-      flushTimer = undefined
       queue = []
       doc?.removeEventListener('visibilitychange', onVisibility)
     },

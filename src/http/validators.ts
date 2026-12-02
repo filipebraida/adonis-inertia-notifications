@@ -64,10 +64,14 @@ export const seenItemsValidator = vine.compile(
   })
 )
 
+/**
+ * The action the user ran, by index. The text shown is that action's
+ * `result`, resolved when read: a client cannot send its own (the server
+ * API still can, through `manager.complete(..., { message })`).
+ */
 export const completeValidator = vine.compile(
   vine.object({
-    action: vine.number().withoutDecimals().min(0).nullable().optional(),
-    message: vine.string().trim().maxLength(1000).nullable().optional(),
+    action: vine.number().withoutDecimals().min(0),
   })
 )
 

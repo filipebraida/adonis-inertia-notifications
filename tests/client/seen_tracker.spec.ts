@@ -101,14 +101,19 @@ async function setup(
     ctx.bindings.requests
       .filter((r) => r.url === `${BASE}/seen/items`)
       .map((r) => r.data!.ids as string[])
-  const el = () => document.createElement('li')
+  // Rows are in the document: a detached element never counts.
+  const el = () => document.body.appendChild(document.createElement('li'))
   const shownCounts = () => ctx.api.store.getSnapshot().counts
   const done = () =>
     answer.resolve(ok({ change: { action: 'seen', ids: [A, B] }, counts: counts(2, 0, 6) }))
   return { ...ctx, clock, doc, tracker, observer, sent, el, shownCounts, done }
 }
 
-test.group('createSeenTracker', () => {
+test.group('createSeenTracker', (group) => {
+  group.each.teardown(() => {
+    document.body.innerHTML = ''
+  })
+
   test('an item half visible for a second is marked seen, in one request', async ({ assert }) => {
     const { tracker, observer, clock, sent, el } = await setup()
     const a = el()
@@ -262,7 +267,7 @@ test.group('createSeenTracker', () => {
     assert.deepEqual(sent(), [[A]])
   })
 
-  test('dispose stops everything and sends nothing more', async ({ assert }) => {
+  test('dispose sends what was already seen, drops what was still timing', async ({ assert }) => {
     const { tracker, observer, clock, sent, el, doc } = await setup()
     const a = el()
     const b = el()
@@ -270,18 +275,46 @@ test.group('createSeenTracker', () => {
     tracker.observe(b, B)
     observer().show(a, 1)
     clock.advance(1000)
-    // A is queued (waiting for the short delay), B still timing.
+    // A is seen (waiting for the short delay), B still timing.
     observer().show(b, 1)
     tracker.dispose()
+    await tick()
+    assert.deepEqual(sent(), [[A]])
     assert.equal(observer().observed.size, 0)
     assert.equal(clock.pending(), 0)
     assert.equal(doc.listeners.size, 0)
     clock.advance(5000)
     await tick()
-    assert.deepEqual(sent(), [])
+    assert.deepEqual(sent(), [[A]])
     // Later calls do nothing.
-    tracker.observe(el(), A)
+    tracker.observe(el(), B)
     assert.equal(observer().observed.size, 0)
+    tracker.dispose()
+    await tick()
+    assert.deepEqual(sent(), [[A]])
+  })
+
+  test('an element removed from the document is never counted and is let go', async ({
+    assert,
+  }) => {
+    const { tracker, observer, clock, sent, el } = await setup()
+    const a = el()
+    const b = el()
+    tracker.observe(a, A)
+    tracker.observe(b, B)
+    observer().show(a, 1)
+    clock.advance(500)
+    // Removed while timing: the dwell ends on a detached element.
+    a.remove()
+    clock.advance(1000)
+    // Removed, then reported by the observer (as browsers do).
+    b.remove()
+    observer().show(b, 0)
+    clock.advance(1000)
+    await tick()
+    assert.deepEqual(sent(), [])
+    assert.equal(observer().observed.size, 0)
+    assert.equal(clock.pending(), 0)
   })
 
   test('threshold, dwell and root are options', async ({ assert }) => {

@@ -450,17 +450,17 @@ the routes (at boot). Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
 `counts`; the POSTs also carry the `change` they made.
 
-| Route                               | Description                                                                                                                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                  |
-| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                            |
-| `GET /_notifications/:id`           | One item.                                                                                                                                                                |
-| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                                            |
-| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                         |
-| `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                                           |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). |
-| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                          |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                                        |
+| Route                               | Description                                                                                                                                                                                                                                                                                   |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                                       |
+| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                 |
+| `GET /_notifications/:id`           | One item.                                                                                                                                                                                                                                                                                     |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                                                                                                                                                                 |
+| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                              |
+| `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored. |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen).                                                                                                                      |
+| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                               |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                                                                                                                                                             |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
@@ -884,6 +884,7 @@ Shared state (the same in every view):
 | `categoryFilter`                               | `boolean`                                    | Whether the panel shows category chips (default `false`).                          |
 | `selectable`                                   | `boolean`                                    | Whether items can be selected for `batch()` (default `true`).                      |
 | `actionError`                                  | `Error \| null`                              | The last action that failed (its optimistic change was rolled back in every view). |
+| `pendingActions`                               | `Record<string, number>`                     | Item id → index of the action `runItemAction` is running (see Action results).     |
 | `channel`, `url`, `allowedActions`, `revision` |                                              | From the shared prop.                                                              |
 
 View state:
@@ -909,13 +910,14 @@ View state:
 | `read(id)` / `unread(id)`              | Optimistic in every view; the counts (and the category's) update at once.                                                                                                                                                                                               |
 | `archive(id)` / `unarchive(id)`        | Optimistic; the item leaves one list and enters a loaded archived (or inbox) list where it belongs.                                                                                                                                                                     |
 | `remove(id)`                           | Deletes the item (`'delete'` in `allowedActions`).                                                                                                                                                                                                                      |
-| `complete(id, action?)`                | Completes an actionable item.                                                                                                                                                                                                                                           |
+| `complete(id, action)`                 | Completes an item with the `result` of its action at that index (422, rolled back, when the action declares none).                                                                                                                                                      |
 | `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest row this view shows.                                                                                                                                                                                         |
 | `archiveAll({ category? })`            | Archives every item, or one category's, up to the newest row this view shows.                                                                                                                                                                                           |
 | `markAllSeen()`                        | Call when the panel opens.                                                                                                                                                                                                                                              |
 | `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                           |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                              |
 | `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`).                                                                                                                                                                                                       |
+| `runItemAction(item, index)`           | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                       |
 | `runAction(action)`                    | Run an item action: Inertia visit, external link or DOM event.                                                                                                                                                                                                          |
 
 Every action is bound once per client (view actions once per view), so the
@@ -1027,32 +1029,48 @@ An action declared with `.result('Approved')` (server, see `ToastAction`)
 replaces the item's actions with that text once it succeeded. Run item
 actions with `runItemAction` (from `./client` or `./react`) to get this:
 
-```ts
-import { getNotificationsClient, runItemAction } from 'adonis-inertia-notifications/react'
+```tsx
+const { runItemAction, pendingActions } = useNotifications()
 
-const client = getNotificationsClient()!
-await runItemAction(client.inbox, item, index, client.bindings)
+<button
+  disabled={pendingActions[item.id] !== undefined}
+  aria-busy={pendingActions[item.id] === index}
+  onClick={() => runItemAction(item, index)}
+>
+  {action.label}
+</button>
 ```
+
+Outside React, `runItemAction(client.inbox, item, index, client.bindings)`
+from `./client` does the same. Call it synchronously in the click handler:
+a new tab opened later (after an `await`) is blocked as a popup.
 
 It marks the item read, runs the action through `runAction` (url rule,
 visit defaults, `only`, `newTab`) and, when the action declares a `result`
 and succeeded, calls `complete(item.id, index)`. The row shows the result
-at once, in every view; the server stores the index and reads the message
-from the action's `result`, translated for each reader like the other
-action texts (`complete(id)` with an explicit `message` from the server
-API keeps that message). What counts as success:
+at once, in every view. The server stores the index only and resolves the
+message from that action's `result` when the item is read, translated for
+each reader like the other action texts (`manager.complete()` with an
+explicit `message`, server side, keeps that message). An item completed
+without any text (`result.message === null`) can show the
+`inbox_result_done` translation ("Done"). What counts as success:
 
-| Action                                                           | Success                                                                                                   |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Inertia visit (this origin, any method)                          | Its `onSuccess`. A failed visit, one with validation errors (`onError`) or a cancelled one saves nothing. |
-| A url the browser loads in this tab (`external`, another origin) | Leaving: the result is saved first, and the page leaves once the save answered (1.5 s at most).           |
-| `newTab`                                                         | Opening the tab (nothing more can be known); the save is not waited for.                                  |
-| An event only (no url)                                           | Dispatching it.                                                                                           |
-| Refused by the url rule, or a non-GET action without Inertia     | Never.                                                                                                    |
+| Action                                                           | Success                                                                                                                     |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Inertia visit (this origin, any method)                          | Its `onSuccess`. A failed visit, one with validation errors (`onError`) or a cancelled one saves nothing.                   |
+| A url the browser loads in this tab (`external`, another origin) | Leaving: the result is saved first, and the page leaves once the save answered (1.5 s at most).                             |
+| `newTab`                                                         | Opening the tab (nothing more can be known); the save is not waited for. Word its `result` for that ("Opened", not "Paid"). |
+| An event only (no url)                                           | Dispatching it.                                                                                                             |
+| Refused by the url rule, or a non-GET action without Inertia     | Never.                                                                                                                      |
 
-A second call for the same item while its action runs does nothing, so a
-double click runs it once. A failed save does not reject the promise: it rolls
-the row back and lands in `actionError`, like any action.
+From the click until the action and the save of its result settled (a
+link that leaves this tab: until it left), `pendingActions` maps the item's
+id to the action's index, so a component can disable that item's actions
+or show one as busy; another call for the item does nothing meanwhile, so a
+double click runs it once. An item already completed runs none of its
+actions. When the action succeeded but `complete` fails (offline, 422),
+the row rolls back to its actions and `actionError` is set, like any
+failed action; the promise still resolves.
 
 #### Seen and read
 
@@ -1083,8 +1101,11 @@ before the second starts it over, and a hidden tab pauses it. An item
 already seen (its `seenAt`, or the listed copy's for an id) is never
 watched, and each id is sent once per tracker. `observe` returns a function
 that stops watching that element; `dispose()` stops everything, clears
-every timer and sends nothing more (ids still waiting for the delay are
-dropped). Without `IntersectionObserver` (server rendering) the tracker
+every timer: ids whose second was over (still waiting for the short delay)
+are sent first, as the reference does; an item still timing is dropped.
+Call the function `observe` returns when a row unmounts or shows another
+item; a row removed from the document is let go on its own once the
+observer reports it, and a detached row is never counted. Without `IntersectionObserver` (server rendering) the tracker
 does nothing; nothing touches the DOM at import. `IntersectionObserver`,
 `document`, `now`, `setTimer` and `clearTimer` can be passed for tests.
 
@@ -1468,6 +1489,7 @@ The keys and their English defaults:
 | `error_toast_5xx_description`     | `Try again later.`                     |
 | `error_toast_network`             | `You appear to be offline.`            |
 | `error_toast_network_description` | `Check your connection and try again.` |
+| `inbox_result_done`               | `Done`                                 |
 
 `setIconResolver(fn)` answers the icon of every name for every component:
 `fn(name, context)` returns a component (it receives the built-in icon's

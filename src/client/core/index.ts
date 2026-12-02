@@ -17,6 +17,9 @@ export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } fro
 export { transmitAdapter } from './realtime.js'
 export type { RealtimeAdapter } from './realtime.js'
 export { runAction, runItemAction } from './actions.js'
+// The tracker is a UI helper (it watches elements a component renders) and
+// lives with the other UI helpers; it is exported here so custom lists on
+// any framework reach it from the same entry as the inbox it feeds.
 export { createSeenTracker } from '../ui/seen_tracker.js'
 export type { SeenTracker, SeenTrackerOptions, VisibilitySource } from '../ui/seen_tracker.js'
 export { InboxHttpError } from './http.js'

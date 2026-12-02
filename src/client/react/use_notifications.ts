@@ -1,7 +1,13 @@
 import { useRef, useSyncExternalStore } from 'react'
 
-import type { ActionData } from '../../wire.js'
-import { runAction, type InboxApi, type InboxState, type InboxView } from '../core/index.js'
+import type { ActionData, InboxItem } from '../../wire.js'
+import {
+  runAction,
+  runItemAction,
+  type InboxApi,
+  type InboxState,
+  type InboxView,
+} from '../core/index.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 
 /** The actions every view shares (they apply to all of them). */
@@ -11,6 +17,11 @@ export type InboxSharedActions = Pick<
 > & {
   /** Runs a notification action (visit, external link or DOM event) through this client. */
   runAction(action: ActionData): void
+  /**
+   * Runs an item's action (`runItemAction` through this client): saves its
+   * `result` once it succeeded; `pendingActions` shows it while it runs.
+   */
+  runItemAction(item: InboxItem, index: number): Promise<void>
   /** Clears `actionError`, the last failed action. */
   clearActionError(): void
 }
@@ -61,6 +72,7 @@ function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions 
       refresh: inbox.refresh,
       clearActionError: inbox.clearError,
       runAction: (action) => runAction(action, bindings),
+      runItemAction: (item, index) => runItemAction(inbox, item, index, bindings),
     }
     sharedCache.set(inbox, actions)
   }

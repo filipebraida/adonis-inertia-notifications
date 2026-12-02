@@ -436,6 +436,40 @@ test.group('React hooks', (group) => {
     )
   })
 
+  test('useNotifications runs item actions and shows which one is running', async ({ assert }) => {
+    const { bindings } = boot()
+    const seen: Array<ReturnType<typeof useNotifications>> = []
+    function Probe() {
+      seen.push(useNotifications())
+      return null
+    }
+    render(<Probe />)
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    })
+    const last = () => seen[seen.length - 1]
+    assert.deepEqual(last().pendingActions, {})
+    assert.strictEqual(seen[0].runItemAction, last().runItemAction)
+    const approval = item(ID1, {
+      readAt: 'x',
+      seenAt: 'x',
+      actions: [{ ...action('/approve'), method: 'post', result: 'Approved' }],
+    })
+    await act(async () => {
+      void last().runItemAction(approval, 0)
+    })
+    assert.deepEqual(last().pendingActions, { [ID1]: 0 })
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/approve']
+    )
+    await act(async () => {
+      bindings.visits[0].onFinish?.()
+      await tick()
+    })
+    assert.deepEqual(last().pendingActions, {})
+  })
+
   test('top-level runAction uses the active client, and warns once before init', ({ assert }) => {
     const { warnings, restore } = captureWarnings()
     try {

@@ -7,8 +7,8 @@ export type TranslationValue = string | ((values: TranslationParams) => string)
 
 /**
  * The English text of every built-in string. Each key starts with the part
- * of the package it belongs to. Only the toast and general keys exist so far;
- * the notification center adds its own later.
+ * of the package it belongs to. The notification center adds its keys
+ * (`inbox_*`) as its parts land.
  */
 export const DEFAULT_TRANSLATIONS = {
   toaster_label: 'Notifications',
@@ -36,6 +36,10 @@ export const DEFAULT_TRANSLATIONS = {
   error_toast_5xx_description: 'Try again later.',
   error_toast_network: 'You appear to be offline.',
   error_toast_network_description: 'Check your connection and try again.',
+
+  // What a completed item shows when its result has no text (`result.message`
+  // is null: completed by the server API without a message).
+  inbox_result_done: 'Done',
 } satisfies Record<string, string>
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS

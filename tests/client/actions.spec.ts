@@ -7,6 +7,8 @@ import type { ActionData, InboxItem } from '../../src/wire.ts'
 import { fakeBindings, fakeClock } from './helpers.ts'
 import { BASE, counts, inboxWith, item, ok as answered, prop, tick } from './inbox_setup.ts'
 
+const failed = (): HttpResponseLike => ({ status: 500, headers: {}, data: {} })
+
 const base: ActionData = {
   label: 'Go',
   url: '/x',
@@ -289,7 +291,9 @@ async function approval(actions: ActionData[] = [approve, view], over: Partial<I
     completing.resolve(
       answered({ change: { action: 'complete', ids: [A] }, counts: counts(0, 0, 6) })
     )
-  return { ...ctx, shown, posts, visits, answer }
+  const refuse = () => completing.resolve(failed())
+  const pendingActions = () => ctx.api.store.getSnapshot().pendingActions
+  return { ...ctx, shown, posts, visits, answer, refuse, pendingActions }
 }
 
 test.group('runItemAction', (group) => {
@@ -494,9 +498,9 @@ test.group('runItemAction', (group) => {
     answer()
     await first
     assert.deepEqual(posts(), [[`${BASE}/${A}/complete`, { action: 0 }]])
-    // Once settled, it may run again.
-    void runItemAction(api, shown(), 0, bindings)
-    assert.lengthOf(visits(), 2)
+    // Completed now: its actions do not run again.
+    await runItemAction(api, shown(), 0, bindings)
+    assert.lengthOf(visits(), 1)
   })
 
   test('an index without an action does nothing', async ({ assert }) => {
@@ -515,6 +519,69 @@ test.group('runItemAction', (group) => {
     visits()[0].onSuccess!({})
     visits()[0].onFinish!()
     await running
+    assert.lengthOf(posts(), 0)
+  })
+
+  test('the running action is in pendingActions until it and its save settle', async ({
+    assert,
+  }) => {
+    const { api, bindings, shown, visits, answer, pendingActions } = await approval()
+    assert.deepEqual(pendingActions(), {})
+    const running = runItemAction(api, shown(), 0, bindings)
+    assert.deepEqual(pendingActions(), { [A]: 0 })
+    visits()[0].onSuccess!({})
+    visits()[0].onFinish!()
+    // The visit is over, the save is not.
+    assert.deepEqual(pendingActions(), { [A]: 0 })
+    answer()
+    await running
+    assert.deepEqual(pendingActions(), {})
+  })
+
+  test('a new tab keeps the item locked until its save answers', async ({ assert }) => {
+    const open = { ...base, url: '/receipt.pdf', newTab: true, result: 'Opened' }
+    const { api, bindings, shown, posts, refuse, pendingActions } = await approval([open])
+    const first = runItemAction(api, shown(), 0, bindings)
+    await runItemAction(api, shown(), 0, bindings)
+    assert.lengthOf(opened, 1)
+    assert.deepEqual(pendingActions(), { [A]: 0 })
+    // The save fails: the row shows its actions again and may run again.
+    refuse()
+    await first
+    assert.deepEqual(pendingActions(), {})
+    assert.isNull(shown().result)
+    assert.isNotNull(api.store.getSnapshot().actionError)
+    void runItemAction(api, shown(), 0, bindings)
+    assert.lengthOf(opened, 2)
+    assert.lengthOf(
+      posts().filter(([url]) => url === `${BASE}/${A}/complete`),
+      2
+    )
+  })
+
+  test('a link that leaves this tab keeps the item locked until it leaves', async ({ assert }) => {
+    const pay = { ...base, url: 'https://billing.test/9', result: 'Paid' }
+    const { api, bindings, shown, posts, answer, pendingActions } = await approval([pay])
+    const first = runItemAction(api, shown(), 0, bindings)
+    await runItemAction(api, shown(), 0, bindings)
+    assert.lengthOf(
+      posts().filter(([url]) => url === `${BASE}/${A}/complete`),
+      1
+    )
+    assert.deepEqual(pendingActions(), { [A]: 0 })
+    answer()
+    await first
+    assert.deepEqual(assigned, ['https://billing.test/9'])
+    assert.deepEqual(pendingActions(), {})
+  })
+
+  test('an item already completed runs none of its actions', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits } = await approval([approve, view], {
+      result: { action: 0, message: 'Approved', completedAt: 'x' },
+    })
+    await runItemAction(api, shown(), 0, bindings)
+    await runItemAction(api, shown(), 1, bindings)
+    assert.lengthOf(visits(), 0)
     assert.lengthOf(posts(), 0)
   })
 })

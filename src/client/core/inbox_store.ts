@@ -52,6 +52,13 @@ export interface InboxSharedState {
    * stay in each view's own `error`.
    */
   actionError: InboxHttpError | Error | null
+  /**
+   * The item actions running through `runItemAction`, by item id: the index
+   * of the action, from the click until the action and the save of its
+   * result settled. A component disables (or marks busy) that item's
+   * actions meanwhile; another click on them does nothing anyway.
+   */
+  pendingActions: Readonly<Record<string, number>>
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -138,7 +145,12 @@ export interface InboxApi {
   archive(id: string): Promise<void>
   unarchive(id: string): Promise<void>
   remove(id: string): Promise<void>
-  complete(id: string, action?: number): Promise<void>
+  /**
+   * Completes an item with the result of its action at `action`: the row
+   * shows that action's `result` at once. The server answers 422 (an
+   * `actionError`, rolled back) when that action declares no result.
+   */
+  complete(id: string, action: number): Promise<void>
   /**
    * Marks every item read, or those of one category, up to the newest one
    * shown: by the view named in `view` (what the user acts from), else by
@@ -225,6 +237,7 @@ function initialShared(): InboxSharedState {
     categoryFilter: false,
     selectable: true,
     actionError: null,
+    pendingActions: {},
   }
 }
 
@@ -529,6 +542,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
   const sameScope = (a: Scope, b: Scope) =>
     a.filter === b.filter && a.category === b.category && a.tab === b.tab
+
+  /** The first copy of an item a view lists or holds, without building the whole map. */
+  function findListed(id: string): InboxItem | undefined {
+    for (const v of liveViews()) {
+      const s = vget(v)
+      const found = s.items.find((i) => i.id === id) ?? s.pending.find((i) => i.id === id)
+      if (found) return found
+    }
+    return undefined
+  }
 
   /** Every listed item (pending ones too), by id, as the views show it now. */
   function collectKnown(): Map<string, InboxItem> {
@@ -1505,19 +1528,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     complete(id, action) {
       // The server reads the message from the action's `result`: the copy
       // a list shows has that text already, so the row shows it at once.
-      const declared =
-        action === undefined ? undefined : collectKnown().get(id)?.actions[action]?.result
       const result: InboxResult = {
-        action: action ?? null,
-        message: declared ?? null,
+        action,
+        message: findListed(id)?.actions[action]?.result ?? null,
         completedAt: new Date().toISOString(),
       }
-      return optimistic(
-        'complete',
-        byId(id),
-        () => http.act(id, 'complete', action === undefined ? undefined : { action }),
-        { result, ids: [id] }
-      )
+      return optimistic('complete', byId(id), () => http.act(id, 'complete', { action }), {
+        result,
+        ids: [id],
+      })
     },
     markAllRead: (scope) => markAll('read', scope),
     markAllSeen: (scope) => markAll('seen', { view: scope?.view }),
@@ -1642,7 +1661,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     },
   }
-  listed.set(api, (id) => collectKnown().get(id))
+  listed.set(api, findListed)
+  pendingSetters.set(api, (id, index) => {
+    if (destroyed) return
+    const current = get().pendingActions
+    if (index === null) {
+      if (!(id in current)) return
+      const rest = { ...current }
+      delete rest[id]
+      patch({ pendingActions: rest })
+    } else if (current[id] !== index) {
+      patch({ pendingActions: { ...current, [id]: index } })
+    }
+  })
   probes.set(api, () => ({
     tracked: tracked.size,
     cached: itemCache.size,
@@ -1658,6 +1689,17 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+}
+
+/** Each store's setter of `pendingActions`, for `runItemAction` only. */
+const pendingSetters = new WeakMap<InboxApi, (id: string, index: number | null) => void>()
+
+/**
+ * Marks an item's action as running (`index`) or done (`null`) in the
+ * shared state. Internal: `runItemAction` owns it.
+ */
+export function setPendingAction(api: InboxApi, id: string, index: number | null): void {
+  pendingSetters.get(api)?.(id, index)
 }
 
 /** Each store's lookup of a listed item, kept off `InboxApi` like `probes`. */

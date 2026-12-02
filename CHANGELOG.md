@@ -31,6 +31,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   configured, and `GET /` for an unknown `tab`. `POST /batch` answers 404
   with `selectable: false`; `POST /seen/items` (`inbox.seen_items`, body
   `{ ids }`) marks items seen regardless of `selectable`.
+- **Routes:** `POST /:id/complete` takes `{ action }` only: the index of an
+  action that declares a `result` (422 for an index out of range, an action
+  without a result, or no `action`). A `message` in the body is ignored;
+  `manager.complete(..., { message })` still takes one server side.
+- **Client:** `complete(id, action)` requires the action index.
 - **Routes:** the bulk routes (`POST /read`, `/seen`, `/archive`) accept
   `tab` (validated like the list's, 422 when unknown) and narrow to it,
   together with `category`; `manager.markAll(target, action, { tab })` too.
@@ -80,9 +85,17 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - `runAction(action, bindings, onSettled?, target?, save?)`: the new `save`
   runs once the action succeeded, as above.
 - `complete(id, index)` shows the action's `result` text at once.
+- `pendingActions` (item id → action index) in the inbox state and
+  `useNotifications()`, set while `runItemAction` runs an item's action and
+  saves its result; `useNotifications().runItemAction(item, index)`. An item
+  already completed runs none of its actions.
+- Translation key `inbox_result_done` ("Done"), for an item completed
+  without text.
 - `createSeenTracker(inbox, { threshold?, dwell?, delay?, root? })`
   (`./client`, `./react`): marks items seen after a second at least half in
   view (paused while the tab is hidden), batched into `POST /seen/items`.
+  `dispose()` sends what already counted as seen; a row removed from the
+  document is never counted.
 - `useNotifications({ view })` and `inbox.view(name)`: independent lists on
   one page (a panel and a full page, say), each with its own filter,
   category, tab and pages, with the request ordering, the buffer of
