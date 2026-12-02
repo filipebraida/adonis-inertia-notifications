@@ -1,7 +1,7 @@
 import type { DateTime } from 'luxon'
 
 import { sanitizeUrl } from '../http/safe_url.js'
-import { actorsText, interpolate, translate, type Translator } from '../i18n.js'
+import { actorsText, interpolate, translate, type Translator, usesPlaceholder } from '../i18n.js'
 import { ACTION_DEFAULTS } from '../toast/toast_action.js'
 import type {
   ActionData,
@@ -60,17 +60,23 @@ export function serializeItem(
   const data = row.data
   const { actors, actorCount, total } = actorsOf(row)
   // `{actors}` in a title or body names them ("Sophie and 2 others"), in the
-  // reader's locale, unless the message set an `actors` value itself.
-  const named = actorsText(
-    actors.map((actor) => actor.name),
-    actorCount,
-    translator
-  )
-  const withActors = (values: Record<string, unknown>) =>
-    Object.hasOwn(values, 'actors') ? values : { actors: named, ...values }
+  // reader's locale, unless the message set an `actors` value itself. Only
+  // computed for a text that uses it.
+  let named: string | undefined
+  const withActors = (text: string, values: Record<string, unknown>) => {
+    if (Object.hasOwn(values, 'actors') || !usesPlaceholder(text, 'actors', translator)) {
+      return values
+    }
+    named ??= actorsText(
+      actors.map((actor) => actor.name),
+      actorCount,
+      translator
+    )
+    return { actors: named, ...values }
+  }
   // Rows written by older versions may lack the values objects.
-  const titleValues = withActors(data.titleValues ?? {})
-  const bodyValues = withActors(data.bodyValues ?? {})
+  const titleValues = withActors(data.title, data.titleValues ?? {})
+  const bodyValues = data.body === null ? {} : withActors(data.body, data.bodyValues ?? {})
   // Translated in reading order (title, body, actions), as before the
   // result needed the actions first.
   const title = translate(data.title, titleValues, translator)

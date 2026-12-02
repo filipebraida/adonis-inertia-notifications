@@ -9,7 +9,7 @@ import supertest from 'supertest'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
 import { TRANSMIT_UID_HEADER } from '../../src/wire.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The mute routes, after the reference's `REF/tests/MuteTest.php`. One
@@ -119,6 +119,22 @@ test.group('HTTP | mute', (group) => {
     assert.equal(await status(api.post(`/${id}/unmute`)), 404)
     const rows = await db.from('inbox_mutes').count('* as n').first()
     assert.equal(Number(rows.n), 0)
+  })
+
+  // Fails if a group over 255 characters (a row SQLite stored before the
+  // length checks) reaches mute(), whose refusal would answer 500.
+  test('an item whose group is over 255 characters answers 404', async ({ assert }) => {
+    // Only SQLite could have stored such a group: the others refuse it.
+    if (DIALECT !== 'sqlite') return
+    const { api, store, db } = await setup()
+    const id = await store(me, reply())
+    await db
+      .from('inbox_notifications')
+      .where('id', id)
+      .update({ group_key: 'g'.repeat(256) })
+
+    assert.equal(await status(api.post(`/${id}/mute`)), 404)
+    assert.equal(await status(api.post(`/${id}/unmute`)), 404)
   })
 
   // Fails if the item is looked up without the owner: someone else's thread would be muted.

@@ -4,7 +4,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
-import { DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
+import { blockedOrSettled, DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
  * `key()` and `once()` together, after the reference's delivery tests
@@ -339,5 +339,39 @@ test.group('InboxManager | key and once', (group) => {
     const replaced = await manager.store(me, exportStatus('Ready', 'ready').group('export:7'))
     assert.isNotNull(replaced)
     assert.deepEqual(replaced!.collapsed?.once, ['ready'])
+  })
+
+  // Fails if a key() send in the app's transaction reads the key locked
+  // before the row exists: on MySQL that gap lock blocks the other first
+  // send's insert, and this one's next insert then deadlocks.
+  test("first key() sends in the app's transactions, for different recipients, all commit", async ({
+    assert,
+  }) => {
+    const { db, manager } = await setup()
+    const you: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+    const keyed = (k: string) => InboxMessage.make('Status').type('export.status').key(k)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let firstDone!: () => void
+    const first = new Promise<void>((resolve) => (firstDone = resolve))
+
+    const mine = db.transaction(async (trx) => {
+      await manager.store(me, keyed('export-7').useTransaction(trx))
+      firstDone()
+      await held
+      await manager.store(me, keyed('export-8').useTransaction(trx))
+    })
+    await first
+    const yours = db.transaction((trx) => manager.store(you, keyed('export-7').useTransaction(trx)))
+    await blockedOrSettled(db, yours)
+    release()
+
+    const results = await Promise.allSettled([mine, yours])
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ['fulfilled', 'fulfilled']
+    )
+    const stored = await db.from('inbox_notifications').count('* as n')
+    assert.equal(Number(stored[0].n), 3)
   })
 })

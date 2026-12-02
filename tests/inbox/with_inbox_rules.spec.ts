@@ -97,6 +97,24 @@ class Breach extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** A critical class whose builder returns something that is not an InboxMessage. */
+class NotAMessage extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'NotAMessage',
+    critical: true,
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage(): InboxMessage {
+    built++
+    return { title: 'not a message' } as unknown as InboxMessage
+  }
+
+  asFakeMessage() {
+    return { text: 'not a message' }
+  }
+}
+
 /** A builder that fails. */
 class Broken extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -303,10 +321,9 @@ test.group('withInboxRules', (group) => {
     assert.equal(built, 1)
   })
 
-  // Pins a limit of Facteur 2.3: `shouldSend()` runs before the channels are
-  // resolved and never sees `.via()`, so the mixin checks the notifiable's own
-  // inbox target, the one the channel takes without `.via()` (shared code:
-  // `inboxTargetOf`). A via target that names the same inbox is honoured.
+  // Fails if the mixin stops checking the notifiable's own target (the one
+  // the channel takes, through the shared `inboxTargetOf`) when the send
+  // has a `.via()` naming that same inbox.
   test('a via send to the same muted inbox calls no channel', async ({ assert }) => {
     const { facteur, manager, sent, rows } = await setup()
     await manager.mute(me, 'thread:7')
@@ -320,5 +337,64 @@ test.group('withInboxRules', (group) => {
 
     assert.deepEqual(sent, [])
     assert.lengthOf(await rows(), 0)
+  })
+
+  // The documented limit (Facteur calls `shouldSend()` before it resolves
+  // `.via()`): a via target naming ANOTHER inbox is not seen by the mixin,
+  // so every other channel sends and only the inbox channel skips. Fails if
+  // the inbox channel stops applying the mute to its own target.
+  test('a via target naming another muted inbox: only the inbox channel skips', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, rows } = await setup()
+    await manager.mute({ type: 'users', id: '2', tenantId: null }, 'thread:7')
+
+    await facteur
+      .notification(ReplyPosted)
+      .params({})
+      .to(user)
+      .via({ inbox: { notifiableId: '2' }, fake: true } as any)
+      .send()
+
+    // The inbox channel was called and stored nothing; the fake one sent.
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.lengthOf(await rows(), 0)
+  })
+
+  // Fails if a builder returning something else than an InboxMessage reaches
+  // `[MARK_CRITICAL]()` (a TypeError fail-open would hide) instead of a clear log.
+  test('a builder that returns no InboxMessage is logged clearly and sends', async ({ assert }) => {
+    const { app, facteur, sent } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+
+    await facteur.notification(NotAMessage).params({}).to(user).throwOnError(false).send()
+
+    assert.include(sent, 'fake')
+    assert.lengthOf(logged, 1)
+    assert.match(String(logged[0][1]), /InboxMessage/)
+    assert.notInstanceOf((logged[0][0] as { err?: unknown }).err, TypeError)
+  })
+
+  // Fails if the fail-open log does not say which notification and recipient it was.
+  test('the fail-open log names the notification class and the target', async ({ assert }) => {
+    const { app, facteur, manager } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.wouldStore = async () => {
+      throw new Error('database down')
+    }
+
+    await facteur.notification(ReplyPosted).params({}).to(user).tenant('org-9').send()
+
+    const [fields] = logged[0] as [Record<string, unknown>]
+    assert.equal(fields.notification, 'ReplyPosted')
+    assert.deepEqual(fields.target, { type: 'users', id: '1', tenantId: 'org-9' })
   })
 })

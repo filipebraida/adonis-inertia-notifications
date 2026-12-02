@@ -30,6 +30,7 @@ import type {
 import type { InboxMessage } from './inbox_message.js'
 import {
   checkFieldLengths,
+  isFieldTooLong,
   type InboxQuery,
   inboxQuery,
   isSqlite,
@@ -134,22 +135,6 @@ type AnnounceOptions = { replaces?: string; quiet?: true }
  */
 type Written = { row: InboxNotification; replaces?: string }
 
-/** The width of `group_key` in the mutes table. */
-const MAX_GROUP_LENGTH = 255
-
-/**
- * The writes of a mute refuse a group longer than its column: MySQL's
- * `INSERT IGNORE` would store it cut short, a mute nothing ever matches.
- * The reads (`isMuted`, `mutedGroups`) answer "not muted" instead.
- */
-function checkMuteGroup(method: 'mute' | 'unmute', group: string) {
-  if (group.length > MAX_GROUP_LENGTH) {
-    throw new RangeError(
-      `${method}: the group is ${group.length} characters long; at most ${MAX_GROUP_LENGTH} can be muted`
-    )
-  }
-}
-
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
 
@@ -206,11 +191,24 @@ function refusesReplacement(
 const MAX_ACTORS = 5
 
 /**
- * How many times a collapsing send looks for the open window again when the
- * row it found moved meanwhile (another delivery collapsed into it first).
- * Past that it opens a window of its own rather than fail the send.
+ * How many times a collapsing send looks for the open window again, without
+ * waiting, when the row it found moved meanwhile (another delivery
+ * collapsed into it first). Past that it waits for the newest window (in
+ * the caller's transaction: opens one of its own).
  */
 const COLLAPSE_ATTEMPTS = 5
+
+/** How many attempts in all, waits included, before a delivery opens a window of its own. */
+const COLLAPSE_ATTEMPTS_MAX = 100
+
+/**
+ * A deadlock reported by the database (MySQL `ER_LOCK_DEADLOCK`, Postgres
+ * `40P01`): the transaction that got it was rolled back, and can run again.
+ */
+function isDeadlock(error: unknown): boolean {
+  const { code, errno } = (error ?? {}) as { code?: unknown; errno?: unknown }
+  return code === 'ER_LOCK_DEADLOCK' || errno === 1213 || code === '40P01'
+}
 
 /**
  * An actor key as a collapsed row keeps it: 16 hex characters of its
@@ -577,7 +575,11 @@ export class InboxManager {
    * skipped insert keeps a shared lock on the row until commit, and two
    * re-sends each holding one while asking for the row lock would deadlock.
    *
-   * In the caller's transaction everything runs in it, row lock first.
+   * In the caller's transaction everything runs in it: an unlocked read,
+   * the insert when there was no row, then the row lock. Two sends of the
+   * same key racing in apps' transactions can still deadlock on MySQL (the
+   * skipped insert's shared lock, as above); different keys and
+   * recipients never do.
    */
   async #storeKeyed(
     target: NotifiableRef,
@@ -587,7 +589,17 @@ export class InboxManager {
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
     if (trx) {
-      const written = await this.#replaceKeyed(trx, target, message, type, key)
+      // Read without a lock first: a locking read that finds no row would
+      // take a gap lock on MySQL, and two first sends in apps'
+      // transactions (any recipients whose keys sit side by side in the
+      // index) would each block the other's insert: a deadlock that rolls
+      // back the app's transaction. Without a row, the insert comes first,
+      // and the locked read that follows always matches one.
+      const seen = await inboxQuery(target, trx).where('unique_key', key).select('id').first()
+      const inserted = seen
+        ? undefined
+        : await this.#insertIgnore(trx, target, message, type, key, keyedState(message))
+      const written = await this.#replaceKeyed(trx, target, message, type, key, inserted)
       return written && this.#deliver(target, message, written, trx)
     }
 
@@ -615,7 +627,8 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
-    key: string
+    key: string,
+    inserted?: string
   ): Promise<Written | null> {
     const locked = () => {
       const query = inboxQuery(target, trx).where('unique_key', key)
@@ -624,6 +637,8 @@ export class InboxManager {
     }
 
     let row = await locked()
+    // The caller's insert stored it: a first send, nothing to replace.
+    if (inserted !== undefined && row?.id === inserted) return { row }
     if (!row) {
       const id = await this.#insertIgnore(trx, target, message, type, key, keyedState(message))
       row = await locked()
@@ -671,14 +686,32 @@ export class InboxManager {
    * Without an open window the send stores a row that opens one for
    * `minutes`; later deliveries do not extend it.
    *
-   * Outside a transaction of the caller, the window is looked up without a
-   * lock, then locked by id in a transaction of its own and checked again:
-   * a delivery that collapsed into it meanwhile gave it a new id, so the
-   * lookup runs again. A locked lookup that finds nothing would take gap
-   * locks on MySQL, and two first deliveries each holding one while
-   * inserting would deadlock. Two first deliveries can still both open a
-   * window (two rows): accepted, as in the reference; a later delivery
-   * joins the newest. In the caller's transaction the lookup is locked.
+   * The window is looked up without a lock, then locked by id and checked
+   * again: a delivery that collapsed into it meanwhile gave it a new id, so
+   * the lookup runs again. A locking read that finds nothing would take gap
+   * locks on MySQL, and two first deliveries (any recipients and groups
+   * side by side in the index) each holding one while inserting would
+   * deadlock. So "no window" is always found unlocked, and opens one.
+   *
+   * Outside a transaction of the caller each attempt has a transaction of
+   * its own. After {@link COLLAPSE_ATTEMPTS} lost attempts the delivery
+   * waits for the newest window (`#collapseIntoNewest`) instead of looking
+   * again. A deadlock in one of these transactions (MySQL's range lock of
+   * the wait against a delivery moving the row) only rolls back that
+   * attempt, which is run again. Each lost attempt means another delivery
+   * got through, so a delivery is not split off under contention; past
+   * {@link COLLAPSE_ATTEMPTS_MAX} it opens a window of its own rather than
+   * fail.
+   *
+   * In the caller's transaction a deadlock would roll back the app's own
+   * work, so there is no wait: after {@link COLLAPSE_ATTEMPTS} lost
+   * attempts (on MySQL the transaction's snapshot shows the moved row again
+   * and again), the delivery opens a window of its own. That split needs
+   * deliveries to the same recipient and group racing in apps'
+   * transactions.
+   *
+   * Two first deliveries can still both open a window (two rows):
+   * accepted, as in the reference; a later delivery joins the newest.
    */
   async #storeCollapsing(
     target: NotifiableRef,
@@ -689,22 +722,51 @@ export class InboxManager {
   ): Promise<InboxNotification> {
     const group = message.getGroup() as string
     if (trx) {
-      const open = await this.#openWindow(trx, target, group, true)
-      const joined = open ? await this.#collapseInto(trx, target, message, type, open.id) : null
-      const written = joined ?? (await this.#openNewWindow(trx, target, message, type, minutes))
+      for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
+        const open = await this.#openWindow(trx, target, group, false)
+        if (!open) break
+        const joined = await this.#collapseInto(trx, target, message, type, open.id)
+        if (joined) return this.#deliver(target, message, joined, trx)
+      }
+      const written = await this.#openNewWindow(trx, target, message, type, minutes)
       return this.#deliver(target, message, written, trx)
     }
     // Delivered (counted) once, whichever attempt wrote it.
-    for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
-      const open = await this.#openWindow(this.db.connection(), target, group, false)
+    const client = this.db.connection()
+    for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS_MAX; attempt++) {
+      const open = await this.#openWindow(client, target, group, false)
       if (!open) break
-      const joined = await this.db.transaction((t) =>
-        this.#collapseInto(t, target, message, type, open.id)
-      )
+      const wait = attempt >= COLLAPSE_ATTEMPTS
+      let joined: Written | null
+      try {
+        joined = await this.db.transaction((t) =>
+          wait
+            ? this.#collapseIntoNewest(t, target, message, type)
+            : this.#collapseInto(t, target, message, type, open.id)
+        )
+      } catch (error) {
+        if (!isDeadlock(error)) throw error
+        continue
+      }
       if (joined) return this.#deliver(target, message, joined, null)
     }
-    const written = await this.#openNewWindow(this.db.connection(), target, message, type, minutes)
+    const written = await this.#openNewWindow(client, target, message, type, minutes)
     return this.#deliver(target, message, written, null)
+  }
+
+  /**
+   * Waits for the newest open window of the group (a locking lookup, which
+   * reads the latest version on MySQL) and collapses into it; `null` when
+   * there is none any more.
+   */
+  async #collapseIntoNewest(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string
+  ): Promise<Written | null> {
+    const open = await this.#openWindow(trx, target, message.getGroup() as string, true)
+    return open ? this.#collapseInto(trx, target, message, type, open.id) : null
   }
 
   /** The newest open window of the target's group: its row's id, or null. */
@@ -1067,7 +1129,9 @@ export class InboxManager {
    * transaction). Announced as a change of the group, with no ids.
    */
   async mute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
-    checkMuteGroup('mute', group)
+    // MySQL's INSERT IGNORE would store a longer one cut short, a mute
+    // nothing ever matches: refused as store() refuses it.
+    checkFieldLengths({ group })
     const client = this.db.connection()
     await client
       .knexQuery()
@@ -1084,7 +1148,7 @@ export class InboxManager {
 
   /** Ends the target's mute of a group, in its tenant. Refuses a group `mute()` refuses. */
   async unmute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
-    checkMuteGroup('unmute', group)
+    checkFieldLengths({ group })
     await this.#mutes(this.db.connection(), target).where('group_key', group).delete()
     await this.#changed(target, { action: 'unmute', ids: [], group }, exceptUid)
   }
@@ -1100,7 +1164,7 @@ export class InboxManager {
   async #isMuted(client: QueryClientContract, target: NotifiableRef, group: string) {
     // A group longer than the column can never have been muted: answered
     // without a query (a read never throws, `store()` asks with any group).
-    if (group.length > MAX_GROUP_LENGTH) return false
+    if (isFieldTooLong(group)) return false
     const row = await this.#mutes(client, target).where('group_key', group).select('id').first()
     return Boolean(row)
   }
@@ -1110,7 +1174,7 @@ export class InboxManager {
    * for an empty list), as stored like `isMuted`.
    */
   async mutedGroups(target: NotifiableRef, groups: string[]): Promise<Set<string>> {
-    const unique = [...new Set(groups)].filter((group) => group.length <= MAX_GROUP_LENGTH)
+    const unique = [...new Set(groups)].filter((group) => !isFieldTooLong(group))
     if (unique.length === 0) return new Set()
     const rows: Array<{ group_key: string }> = await this.#mutes(this.db.connection(), target)
       .whereIn('group_key', unique)

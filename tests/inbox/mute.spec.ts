@@ -259,5 +259,10 @@ test.group('InboxManager | mute', (group) => {
     // 255 is still fine.
     await manager.mute(me, 'g'.repeat(255))
     assert.isTrue(await manager.isMuted(me, 'g'.repeat(255)))
+    // Counted in characters, as store() and MySQL count them.
+    const emoji = '\u{1F600}'.repeat(200)
+    await manager.mute(me, emoji)
+    assert.isTrue(await manager.isMuted(me, emoji))
+    await assert.rejects(() => manager.mute(me, long), /E_INBOX_FIELD_TOO_LONG|Inbox field "group"/)
   })
 })

@@ -187,3 +187,34 @@ export async function waitUntilBlocked(db: Database, timeout = 5_000): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
+
+/**
+ * Waits until `pending` is either blocked on a lock (`waitUntilBlocked`) or
+ * settled, whichever comes first: a test that holds a transaction open can
+ * then go on whether the other side had to wait (the old code) or not.
+ */
+export async function blockedOrSettled(db: Database, pending: Promise<unknown>): Promise<void> {
+  const settled = pending.then(
+    () => 'settled' as const,
+    () => 'settled' as const
+  )
+  let done = false
+  void settled.then(() => {
+    done = true
+  })
+  const blocked = (async () => {
+    const deadline = Date.now() + 5_000
+    while (!done) {
+      try {
+        await waitUntilBlocked(db, 50)
+        return
+      } catch {
+        if (Date.now() > deadline) throw new Error('neither blocked nor settled after 5000 ms')
+      }
+    }
+  })()
+  await Promise.race([settled, blocked])
+  // No probe left running once the caller goes on (and tears the app down).
+  done = true
+  await blocked.catch(() => {})
+}

@@ -233,18 +233,22 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 > transaction (they can miss what others commit before it does). Pass the
 > outer transaction when the event must wait for the real commit.
 >
-> With `.key()` (or `.collapse()`) on **MySQL**, two concurrent first sends
-> inside callers' transactions can deadlock (the row and gap locks they
-> take before inserting): InnoDB rolls the victim's transaction back, and
-> its error surfaces from
-> `notify()` (or `inbox.store()`). The package does not retry: retry your
-> transaction, as for any deadlock. Sends outside a transaction of yours
-> never deadlock there.
+> With `.key()` on **MySQL**, two concurrent sends of the **same key** for
+> the same recipient inside callers' transactions can deadlock (the shared
+> lock a skipped insert keeps, then the row lock): InnoDB rolls the
+> victim's transaction back, and its error surfaces from `notify()` (or
+> `inbox.store()`). The package does not retry: retry your transaction, as
+> for any deadlock. First sends of different keys or recipients, and
+> `.collapse()` sends, take no locking read that can match nothing (short
+> of a window closing at the very moment another delivery moves it), so
+> they do not deadlock each other. Sends outside a transaction of yours never deadlock
+> there.
 >
 > The key, the once key, the type, the category and the group are stored
 > in columns of **255 characters**: `store()` throws `E_INBOX_FIELD_TOO_LONG`,
 > naming the field, before writing a longer one (MySQL would store a key
 > cut short, which no later send with that key would ever match).
+> `.group()` refuses a longer group already, with the same error.
 
 #### Replacing and sending once (`key` and `once`)
 
@@ -297,6 +301,9 @@ and while the inbox keeps only one, the other channels may send twice.
   throws), the error is logged through the app's logger and the send goes
   on, on every channel. The inbox channel then fails on its own. Losing a
   critical notification is worse than one mail too many in a muted thread.
+  The log names the notification class and the recipient (`notification`,
+  `target`); a builder that returns something else than an `InboxMessage`
+  is logged as such.
 - A class with Facteur's `critical` goes through a muted thread, whether or
   not its `asInboxMessage()` calls `.from(this)`.
 - The inbox it checks is the notifiable's own (`notificationTargets().inbox`)
@@ -315,7 +322,7 @@ asInboxMessage() {
     .from(this)
     .group('issue:42')
     .actor(this.params.author) // { name, avatar?, key? } or toInboxActor()
-    .collapse(10) // minutes, 60 by default
+    .collapse(10) // minutes, 60 by default, at most 366 days
 }
 ```
 
@@ -357,7 +364,10 @@ avatar }`), `actorCount` (every distinct actor of the window) and
 - Each send still goes out on the notification's other channels.
 - **Known limits.** Facteur gives a send no id, so a retried job that
   already stored its notification counts twice (`total` + 1; its actor is
-  not repeated). Two first sends racing can both open a window (two
+  not repeated). Concurrent later sends are not split off: after a few
+  lost attempts a send waits for the window (inside a transaction of
+  yours it does not wait, since a deadlock would roll your work back, and
+  may open a second item). Two first sends racing can both open a window (two
   items); a later send joins the newest.
 
 #### Throttling per category (`throttle`)

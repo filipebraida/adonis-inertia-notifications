@@ -40,8 +40,13 @@ test.group('InboxManager | field lengths', (group) => {
       apps.push(app)
       const manager = await app.container.make('inbox.manager')
 
-      const message = build(InboxMessage.make('Hello').type('test'))
-      await assert.rejects(() => manager.store(me, message), E_INBOX_FIELD_TOO_LONG)
+      // The group is refused already by `group()`, with the same error.
+      if (field === 'group') {
+        assert.throws(() => build(InboxMessage.make('Hello').type('test')), E_INBOX_FIELD_TOO_LONG)
+      } else {
+        const message = build(InboxMessage.make('Hello').type('test'))
+        await assert.rejects(() => manager.store(me, message), E_INBOX_FIELD_TOO_LONG)
+      }
       const rows = await db.from('inbox_notifications').count('* as total')
       assert.equal(Number(rows[0].total), 0)
     })

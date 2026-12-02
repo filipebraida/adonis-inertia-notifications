@@ -87,9 +87,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   send the once rules skip (a check before the write; see the README). It
   fails open: a check that throws is logged and the send goes on. A class
   with Facteur's `critical` goes through a muted thread even when its
-  builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw a
-  `RangeError` for a group over 255 characters (MySQL would have stored it
-  cut short). `store()` throws `E_INBOX_FIELD_TOO_LONG` for a key, once
+  builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw
+  `E_INBOX_FIELD_TOO_LONG` for a group over 255 characters (MySQL would
+  have stored it cut short), and so does `InboxMessage.group()`; the mute
+  routes answer 404 for an item whose group is longer (a row SQLite kept). `store()` throws `E_INBOX_FIELD_TOO_LONG` for a key, once
   key, type, category or group over 255 characters, before writing.
   A `once()` item stored before this version can still be replaced by a
   `key()` of the same string: it has no state that tells it from a keyed
@@ -139,6 +140,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   id (`arrived` with `replaces`), with its newest 5 actors, `actorCount`
   and `total` on the wire. The window starts with the first send and does
   not slide; archived, snoozed and other tenants' items are not joined.
+  At most 366 days (`RangeError` above). Concurrent deliveries are not
+  split into a second item: after a few lost attempts a delivery waits for
+  the window (a deadlock of that wait is retried).
 - `actor({ name, avatar?, key? })` and `toInboxActor()` may give a `key`
   (`name:<name>` by default), which tells actors apart.
 - `{actors}` in a title or body: translation keys `inbox.actors_one`,

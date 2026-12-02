@@ -14,6 +14,12 @@ import { activeConfig } from './registry.js'
  */
 export type Translator = {
   hasMessage(key: string): boolean
+  /**
+   * The message of a key, as `@adonisjs/i18n` resolves it: read only to
+   * tell whether a translated text uses a placeholder. Optional; without
+   * it the placeholder is assumed used.
+   */
+  resolveIdentifier?(key: string): { message: string } | null
   formatMessage(key: string, values?: object): string
   formatRawMessage(msg: string, values?: object): string
 } | null
@@ -114,4 +120,24 @@ function actorsForm<F extends keyof typeof ACTORS_TEXTS>(
     } catch {}
   }
   return (ENGLISH_ACTORS[form] as (v: typeof values) => string)(values)
+}
+
+/**
+ * Whether `text` (a literal, or the message of a translation key) may use
+ * the `{name}` placeholder: values that cost something to compute (the
+ * `{actors}` text) are only computed for texts that use them. When the
+ * translator cannot show a key's message, it is assumed to.
+ */
+export function usesPlaceholder(text: string, name: string, translator: Translator): boolean {
+  const mark = new RegExp(`\\{\\s*${name}\\b`)
+  if (mark.test(text)) return true
+  if (!translator) return false
+  try {
+    if (!translator.hasMessage(text)) return false
+    if (typeof translator.resolveIdentifier !== 'function') return true
+    const message = translator.resolveIdentifier(text)?.message
+    return typeof message !== 'string' || mark.test(message)
+  } catch {
+    return true
+  }
 }

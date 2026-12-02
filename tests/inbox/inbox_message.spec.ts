@@ -119,6 +119,30 @@ test.group('InboxMessage', () => {
     assert.equal(InboxMessage.make('T').collapse(10).getCollapseMinutes(), 10)
     assert.throws(() => InboxMessage.make('T').collapse(0), RangeError)
     assert.throws(() => InboxMessage.make('T').collapse(Number.NaN), RangeError)
+    assert.throws(() => InboxMessage.make('T').collapse(Number.POSITIVE_INFINITY), RangeError)
+  })
+
+  // Fails if collapse() has no upper bound (MySQL's TIMESTAMP ends in 2038), as snooze.
+  test('collapse() takes at most 366 days', ({ assert }) => {
+    const day = 24 * 60
+    assert.equal(
+      InboxMessage.make('T')
+        .collapse(366 * day)
+        .getCollapseMinutes(),
+      366 * day
+    )
+    assert.throws(() => InboxMessage.make('T').collapse(366 * day + 1), RangeError)
+  })
+
+  // Fails if group() lets a group over the column through (the mute route
+  // would then meet it), or counts UTF-16 units where the store counts characters.
+  test('group() refuses more than 255 characters, as store() counts them', ({ assert }) => {
+    assert.throws(
+      () => InboxMessage.make('T').group('g'.repeat(256)),
+      /Inbox field "group" is 256 characters long/
+    )
+    const emoji = '\u{1F600}'.repeat(255)
+    assert.equal(InboxMessage.make('T').group(emoji).getGroup(), emoji)
   })
 
   // Fails if the actor's identity is lost, or leaks into the stored payload (the wire's actor).

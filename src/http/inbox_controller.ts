@@ -3,7 +3,7 @@ import { errors as vineErrors } from '@vinejs/vine'
 
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
-import { wholeSeconds } from '../inbox/inbox_query.js'
+import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
 import { serializeItem } from '../inbox/serializer.js'
 import type {
   ChangeResponse,
@@ -151,7 +151,9 @@ export class InboxController {
       this.#ensureEnabled(action)
       const row = await this.#find(ctx, target)
       const group = row.groupKey
-      if (group === null) throw new HttpStop(404, 'Not found')
+      // A group longer than its column (a row SQLite stored before the
+      // length checks) can never be muted: no thread either.
+      if (group === null || isFieldTooLong(group)) throw new HttpStop(404, 'Not found')
       if (action === 'mute') await this.manager.mute(target, group, this.#exceptUid(ctx))
       else await this.manager.unmute(target, group, this.#exceptUid(ctx))
       return this.#changed(target, { action, ids: [], group })

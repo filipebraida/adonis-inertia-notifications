@@ -4,7 +4,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { serializeItem } from '../../src/inbox/serializer.js'
 import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { blockedOrSettled, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * Collapsing with actors, after the reference's `REF/tests/CollapseTest.php`.
@@ -331,5 +331,87 @@ test.group('InboxManager | collapse', (group) => {
     const second = await manager.store(me, comment('Maria'))
     const found = await manager.findByAnyId(me, first!.id)
     assert.equal(found?.id, second!.id)
+  })
+
+  // Fails if a collapsing send in the app's transaction takes a locking read
+  // that can match nothing: on MySQL its gap lock blocks the other first
+  // delivery's insert, and this one's next insert then deadlocks (InnoDB
+  // rolls back one of the app's transactions).
+  test("first deliveries in the app's transactions, for different recipients, all commit", async ({
+    assert,
+  }) => {
+    const { db, manager } = await setup()
+    const you: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let firstDone!: () => void
+    const first = new Promise<void>((resolve) => (firstDone = resolve))
+
+    const mine = db.transaction(async (trx) => {
+      await manager.store(me, comment('Sophie').useTransaction(trx))
+      firstDone()
+      await held
+      await manager.store(me, comment('Liam', 43).useTransaction(trx))
+    })
+    await first
+    const yours = db.transaction((trx) => manager.store(you, comment('Maria').useTransaction(trx)))
+    await blockedOrSettled(db, yours)
+    release()
+
+    const results = await Promise.allSettled([mine, yours])
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ['fulfilled', 'fulfilled']
+    )
+    const stored = await db.from('inbox_notifications').count('* as n')
+    assert.equal(Number(stored[0].n), 3)
+  })
+
+  // Fails if a delivery that lost every attempt opens a window of its own
+  // instead of waiting for the newest one (contention splits the item).
+  test('many concurrent deliveries never split off a second window', async ({ assert }) => {
+    const { manager, rows } = await setup()
+    await manager.store(me, comment('Sophie'))
+    const names = Array.from({ length: 16 }, (_, n) => `Author ${n}`)
+    await Promise.all(names.map((n) => manager.store(me, comment(n))))
+
+    const list = await rows()
+    assert.lengthOf(list, 1)
+    assert.equal(list[0].collapsed?.total, 17)
+  })
+
+  // Fails if the window lookup matches rows that never opened one (no
+  // `collapses_until`): a keyed or once-only row of the group.
+  test('a keyed row and a once-only row of the group are never joined', async ({ assert }) => {
+    const { manager, db } = await setup()
+    const keyed = await manager.store(
+      me,
+      InboxMessage.make('Keyed').type('comment').group('issue:42').key('k')
+    )
+    const once = await manager.store(
+      me,
+      InboxMessage.make('Once').type('comment').group('issue:42').once('o')
+    )
+    const joined = await manager.store(me, comment('Sophie'))
+
+    assert.notInclude([keyed!.id, once!.id], joined!.id)
+    assert.equal(joined!.collapsed?.total, 1)
+    const stored = await db.from('inbox_notifications').count('* as n')
+    assert.equal(Number(stored[0].n), 3)
+  })
+
+  // Fails if the collapse leaves an ended (not yet woken) snooze on the row,
+  // which a later read would then wake, moving the row once more.
+  test('a delivery clears the ended snooze of the row it joins', async ({ assert }) => {
+    const { manager, db } = await setup()
+    const first = await manager.store(me, comment('Sophie'))
+    await db
+      .from('inbox_notifications')
+      .where('id', first!.id)
+      .update({ snoozed_until: sqlDateTime(db.connection(), new Date(Date.now() - 60_000)) })
+
+    const second = await manager.store(me, comment('Maria'))
+    assert.equal(second!.collapsed?.total, 2)
+    assert.isNull(second!.snoozedUntil)
   })
 })

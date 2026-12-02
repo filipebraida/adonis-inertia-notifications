@@ -1,9 +1,16 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
+import { checkFieldLengths } from './inbox_query.js'
 import { MARK_CRITICAL } from './internal.js'
 import type { InboxData, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
+
+/**
+ * The longest window of `collapse()`: 366 days, as the snooze (MySQL's
+ * `TIMESTAMP`, which `collapses_until` is, ends in 2038).
+ */
+const MAX_COLLAPSE_MINUTES = 366 * 24 * 60
 
 /**
  * Who is behind a notification. `key` tells two actors apart when
@@ -111,7 +118,13 @@ export class InboxMessage {
     return this
   }
 
+  /**
+   * The thread the notification belongs to (muting, collapsing). At most
+   * 255 characters, like the column: a longer one throws
+   * `E_INBOX_FIELD_TOO_LONG` here, as `store()` would.
+   */
   group(g: string): this {
+    checkFieldLengths({ group: g })
     this.#group = g
     return this
   }
@@ -143,12 +156,14 @@ export class InboxMessage {
    * within `minutes` of the first into one item ("Sophie and 3 others"),
    * which comes back on top, unread, under a new id with each delivery.
    * The window starts with the first and is not extended by the others.
-   * Needs `group()`, and cannot be combined with `key()` or `once()`
+   * At most 366 days. Needs `group()`, and cannot be combined with `key()` or `once()`
    * (`store()` throws `E_INBOX_INVALID_MESSAGE`).
    */
   collapse(minutes: number = 60): this {
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      throw new RangeError('collapse: `minutes` must be a positive number')
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_COLLAPSE_MINUTES) {
+      throw new RangeError(
+        `collapse: \`minutes\` must be a positive number of at most ${MAX_COLLAPSE_MINUTES} (366 days)`
+      )
     }
     this.#collapseMinutes = minutes
     return this

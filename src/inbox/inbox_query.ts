@@ -57,12 +57,19 @@ export type BoundedFields = {
  */
 export function checkFieldLengths(fields: BoundedFields): void {
   for (const [field, value] of Object.entries(fields)) {
-    if (typeof value !== 'string' || value.length <= MAX_FIELD_LENGTH) continue
-    const length = [...value].length
-    if (length > MAX_FIELD_LENGTH) {
-      throw new E_INBOX_FIELD_TOO_LONG([field, length, MAX_FIELD_LENGTH])
+    if (typeof value === 'string' && isFieldTooLong(value)) {
+      throw new E_INBOX_FIELD_TOO_LONG([field, [...value].length, MAX_FIELD_LENGTH])
     }
   }
+}
+
+/**
+ * Whether a value is longer than a bounded column, counted in characters
+ * (code points) as MySQL's `VARCHAR(255)` counts them: the one measure the
+ * store, the builder and the mutes share.
+ */
+export function isFieldTooLong(value: string): boolean {
+  return value.length > MAX_FIELD_LENGTH && [...value].length > MAX_FIELD_LENGTH
 }
 
 /**

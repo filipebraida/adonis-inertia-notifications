@@ -191,7 +191,8 @@ test.group('serializeItem', () => {
     assert.equal(item.title, 'R(Invoice {number} paid)')
     assert.deepEqual(
       calls.find((c) => c[1] === 'Invoice {number} paid'),
-      ['formatRawMessage', 'Invoice {number} paid', { actors: 'R({name})', number: 42 }]
+      // A literal without `{actors}` gets no actors value (computed only when used).
+      ['formatRawMessage', 'Invoice {number} paid', { number: 42 }]
     )
   })
 
@@ -387,5 +388,49 @@ test.group('serializeItem | collapsed actors', () => {
     assert.deepEqual([item.actorCount, item.total], [1, 1])
     const none = serializeItem(makeRow({ ...baseData, actor: null }), null)
     assert.deepEqual([none.actors, none.actorCount, none.total], [[], 0, 1])
+  })
+
+  // Fails if the `{actors}` text is computed for an item whose title and
+  // body (as written, or as translated) never use it.
+  test('no {actors} placeholder: the actors keys are never looked up', async ({ assert }) => {
+    const asked: string[] = []
+    const spy = (translator: NonNullable<Translator>): NonNullable<Translator> =>
+      new Proxy(translator, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver)
+          if (typeof value !== 'function') return value
+          return (...args: unknown[]) => {
+            if (prop !== 'resolveIdentifier') asked.push(String(args[0]))
+            return value.apply(target, args)
+          }
+        },
+      })
+    const actorsAsked = () => asked.filter((k) => k.startsWith('inbox.actors') || k === '{name}')
+
+    // Literal texts without the placeholder.
+    const literal = makeRow({ ...baseData, title: 'Invoice {number} paid' })
+    assert.equal(
+      serializeItem(literal, spy(fakeTranslator([]).translator)).title,
+      'R(Invoice {number} paid)'
+    )
+    assert.deepEqual(actorsAsked(), [])
+
+    // Translation keys whose messages do not use it.
+    const en = await icuTranslator('en', {
+      'invoice.paid': 'Invoice {number} paid',
+      'invoice.by': 'By {name}',
+    })
+    const keyed = makeRow({ ...baseData, title: 'invoice.paid', body: 'invoice.by' })
+    const item = serializeItem(keyed, spy(en))
+    assert.equal(item.title, 'Invoice 42 paid')
+    assert.equal(item.body, 'By Ana')
+    assert.deepEqual(actorsAsked(), [])
+
+    // A translated message that does use it still gets the names.
+    const used = await icuTranslator('en', { 'comment.added': '{actors} commented' })
+    assert.equal(
+      serializeItem(collapsedRow(['Maria', 'Sophie'], 'comment.added'), spy(used)).title,
+      'Maria and Sophie commented'
+    )
   })
 })

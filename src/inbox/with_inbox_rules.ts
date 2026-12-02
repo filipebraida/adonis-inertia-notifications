@@ -5,7 +5,8 @@ import type { Notification } from '@facteurjs/core/types'
 import type { InboxTargets } from './inbox_channel.js'
 import { inboxTargetOf } from './inbox_channel.js'
 import { MARK_CRITICAL } from './internal.js'
-import type { InboxMessage } from './inbox_message.js'
+import type { NotifiableRef } from '../types.js'
+import { InboxMessage } from './inbox_message.js'
 
 /** Any Facteur notification class, abstract ones included (an app's own base). */
 type NotificationBase = abstract new (...args: any[]) => Notification<any, any>
@@ -60,13 +61,14 @@ export function withInboxRules<T extends NotificationBase>(Base: T): T {
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
       if ((await super.shouldSend()) === false) return false
+      const seen: Seen = { target: null }
       try {
-        return await inboxAllows(this)
+        return await inboxAllows(this, seen)
       } catch (error) {
         // Fail open (the stage's ruling): losing a critical notification to
         // a database hiccup is worse than one mail too many in a muted
         // thread. The inbox channel then runs, and fails, on its own.
-        await report(error)
+        await report(this, seen.target, error)
         return true
       }
     }
@@ -74,8 +76,19 @@ export function withInboxRules<T extends NotificationBase>(Base: T): T {
   return WithInboxRules
 }
 
+/** A builder that answered with something else than an `InboxMessage` (or null). */
+class NotAnInboxMessage extends Error {
+  constructor(got: string) {
+    super(`asInboxMessage() must return an InboxMessage or null, it returned a ${got}`)
+    this.name = 'NotAnInboxMessage'
+  }
+}
+
+/** What the check got to before failing, for its log. */
+type Seen = { target: NotifiableRef | null }
+
 /** The inbox's verdict for one send: false when `store()` would skip it. */
-async function inboxAllows(notification: object): Promise<boolean> {
+async function inboxAllows(notification: object, seen: Seen): Promise<boolean> {
   const self = notification as unknown as SendContext
   const build = self.asInboxMessage
   if (typeof build !== 'function') return true
@@ -91,6 +104,7 @@ async function inboxAllows(notification: object): Promise<boolean> {
     self.tenantId
   )
   if (!target) return true
+  seen.target = target
 
   const message = await build.call(notification, {
     to: self.notifiable,
@@ -100,6 +114,11 @@ async function inboxAllows(notification: object): Promise<boolean> {
   // Facteur's `critical` read off the class itself, so the bypass holds
   // whether or not the builder called `.from(this)`; the inbox channel
   // gets the marked message too.
+  if (message !== null && message !== undefined && !(message instanceof InboxMessage)) {
+    // Left to the inbox channel, which fails on it; said plainly here
+    // rather than as a TypeError from the lines below.
+    throw new NotAnInboxMessage(typeof message)
+  }
   const ctor = notification.constructor as { options?: { critical?: unknown } }
   if (message && ctor.options?.critical === true) message[MARK_CRITICAL]()
   // The channel gets this same message: Facteur calls `asInboxMessage()`
@@ -113,13 +132,14 @@ async function inboxAllows(notification: object): Promise<boolean> {
   return manager.wouldStore(target, message)
 }
 
-async function report(error: unknown) {
+async function report(notification: object, target: NotifiableRef | null, error: unknown) {
   try {
     const logger = await app.container.make('logger')
-    logger.error(
-      { err: error },
-      'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
-    )
+    const message =
+      error instanceof NotAnInboxMessage
+        ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
+        : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
+    logger.error({ err: error, notification: notification.constructor.name, target }, message)
   } catch {
     // No logger either: nothing more to do, the send goes on.
   }
