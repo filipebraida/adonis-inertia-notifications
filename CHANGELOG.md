@@ -60,7 +60,16 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **Migration:** `notifiable_type`, `notifiable_id` and `tenant_id` are 100
   characters wide (they were 255): the unique index over them and
   `unique_key` did not fit MySQL's 3072-byte limit, so the published
-  migration failed there. Tables created before keep working as they are.
+  migration failed there. Tables created before keep working as they are
+  on PostgreSQL and SQLite. On MySQL that migration failed at the unique
+  index: the table exists without its indexes (so `key()` and `once()` do
+  not dedupe) and the migration is not recorded as run. Set the owner
+  columns of the published migration to 100, as the new stub does, then
+  either drop `inbox_notifications` and run `node ace migration:run` again
+  (its rows are lost), or keep the rows: delete the duplicates a `key()`
+  may have stored, narrow the three columns to `VARCHAR(100)`, add the
+  three indexes the stub declares (`inbox_notifications_unique_key` first)
+  and record the migration in `adonis_schema`.
   An owner field over 100 characters (a resolver's or a target's type, id
   or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
   or write, instead of a raw database error at insert time.

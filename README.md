@@ -106,6 +106,13 @@ The table works on PostgreSQL, MySQL 8 and SQLite. Its owner columns
 together with `unique_key` they form one unique index, and MySQL refuses an
 index key over 3072 bytes.
 
+On MySQL, a table created by an earlier version (with 255-character owner
+columns) has no indexes, because its migration failed while creating them
+and was not recorded: `key()` and `once()` do not dedupe there. Narrow the
+three columns to 100 and add the indexes of the current migration, or drop
+the table and migrate again; the
+[CHANGELOG](CHANGELOG.md) has the steps.
+
 ## Setup
 
 ### 1. Add the channel to Facteur
