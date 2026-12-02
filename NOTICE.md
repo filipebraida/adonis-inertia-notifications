@@ -32,6 +32,10 @@ copyright (c) Protone Media B.V.:
 - the per-category throttle: counting each stored delivery after the
   write (the reference's `countAgainstThrottle`, in `src/inbox/throttle.ts`
   and the inbox manager), and its tests;
+- importing past notifications (the reference's `Inbox::import`) and the
+  by-key actions for every recipient (its `update`, `retract`, `complete`
+  and `revertResult` without a notifiable, in `ChangesNotifications`), in
+  the inbox manager, and their tests;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

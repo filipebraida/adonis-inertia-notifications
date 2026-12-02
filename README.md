@@ -591,6 +591,13 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `complete(target, { id } \| { key }, { action?, message? })`       | Record the outcome of an actionable item (also marks it read).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `update(target, key, message \| (data) => data)`                   | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `retract(target, key)`                                             | Delete a keyed item that stopped being true.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `revertResult(target, { id } \| { key })`                          | Remove the result of an item: it shows its actions again (read stays). `false` when it had none.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `updateAll(key, message \| (row) => message)`                      | `update()` for **every recipient** with the key. See [below](#for-every-recipient-updateall-retractall-completeall-revertresultall).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `retractAll(key)`                                                  | `retract()` for every recipient with the key. Returns how many rows went.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `completeAll(key, { action?, message? })`                          | `complete({ key })` for every recipient with the key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `revertResultAll(key)`                                             | `revertResult({ key })` for every recipient with the key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `import(target, message, { sourceId, sentAt, readAt? })`           | Store a past notification as it happened. See [Importing existing notifications](#importing-existing-notifications).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `importMany(target, rows)`                                         | `import()` for many, 200 per insert. Returns how many were stored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `resolveContextUsing((ctx) => tenantId)`                           | How the tenant of a request is found. Without it, items are tenantless.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`          | How the notifiable of a request is found (sync or async). Without it: `auth.user`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `targetFor(ctx)`                                                   | The target of the request (resolver, or the logged-in user), or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -662,6 +669,108 @@ export default function Notifications(props: NotificationListPageProps) {
 `InboxResult`, are type aliases with JSON-typed `meta`, `data` and `payload`
 (`JsonObject`), which is what Inertia's prop types accept. `InboxPageProps`,
 from the package root, is the type of `inbox.page()`'s result.)
+
+#### For every recipient: `updateAll`, `retractAll`, `completeAll`, `revertResultAll`
+
+`update`, `retract`, `complete` and `revertResult` act on one target. Their
+`*All` versions act on **every row with that key, whoever it belongs to,
+in every tenant**: the build status each member of a team got, the
+approval request each admin got, an invite revoked for everyone.
+
+```ts
+// Everyone who got the build-42 notification sees it pass, in place.
+await inbox.updateAll('build-42', InboxMessage.make('Build #42 passed').type('build'))
+
+// Or a message per recipient: the row tells whose it is.
+await inbox.updateAll('build-42', (row) =>
+  InboxMessage.make('Build #42 passed').type('build').with({ for: row.notifiableId })
+)
+
+await inbox.completeAll('approval-7', { message: 'Approved by Sophie' })
+await inbox.revertResultAll('approval-7')
+await inbox.retractAll('invite-9')
+```
+
+- They match the rows stored with `key()` **or** `once()` under that
+  string, as the single-target versions do.
+- `updateAll` edits in place: same id, same position, read and seen as
+  they were. `completeAll` marks the rows read, as `complete` does;
+  `revertResultAll` leaves read alone.
+- Each owner's open tabs are told (`update`, `retract` or `complete`, with
+  that owner's own counts); each call returns how many rows changed.
+- The rows go 200 at a time, each batch in a transaction of its own: a
+  failure stops the call, and the batches before it stay done.
+- They are the only cross-owner writes of the manager and they never look
+  at a request: use them with keys that mean the same thing for everyone
+  who has them, never with a key a user chose.
+
+#### Importing existing notifications
+
+`import()` stores a notification that was sent before the inbox existed,
+as it happened: dated `sentAt`, seen, read at `readAt` (unread without
+one). It is not announced, not throttled, not muted and never collapsed
+(a `collapse()` message is stored as a plain item); the tenant is the
+target's.
+
+A loop over Facteur's own `notifications` table (the `database` channel:
+`id`, `notifiable_id`, `tenant_id`, `type`, `content`, `read_at`,
+`created_at`...), mapping its `content` to a message:
+
+```ts
+import db from '@adonisjs/lucid/services/db'
+import inbox from 'adonis-inertia-notifications/services/main'
+import { InboxMessage } from 'adonis-inertia-notifications'
+import type { InboxImportRow, NotifiableRef } from 'adonis-inertia-notifications'
+
+let after = 0
+for (;;) {
+  const rows = await db.from('notifications').where('id', '>', after).orderBy('id').limit(500)
+  if (rows.length === 0) break
+  after = rows[rows.length - 1].id
+
+  // importMany() takes one target: group the page by recipient and tenant.
+  const byOwner = new Map<string, { target: NotifiableRef; rows: InboxImportRow[] }>()
+  for (const row of rows) {
+    const content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
+    const target = { type: 'users', id: String(row.notifiable_id), tenantId: row.tenant_id ?? null }
+    const owner = `${target.id}|${target.tenantId ?? ''}`
+    if (!byOwner.has(owner)) byOwner.set(owner, { target, rows: [] })
+    byOwner.get(owner)!.rows.push({
+      // Your mapping: whatever your toDatabase() stored.
+      message: InboxMessage.make(content.title).body(content.body ?? '').type(row.type),
+      sourceId: `facteur:${row.id}`,
+      sentAt: new Date(row.created_at),
+      readAt: row.read_at ? new Date(row.read_at) : null,
+    })
+  }
+  for (const { target, rows: page } of byOwner.values()) await inbox.importMany(target, page)
+}
+```
+
+Running it again is safe:
+
+- The id is derived from `sourceId` and `sentAt` (a UUID v7 of `sentAt`
+  whose random part is `sha256(sourceId)`), so the list sorts imports by
+  their original date, and a second import of the same source is skipped:
+  the row stays as the user left it (read, archived, completed...).
+  `sourceId` must be unique across the source; prefix it (`facteur:`) if
+  you import from more than one.
+- A `key()` or `once()` the target already has is not imported, and the
+  row that holds it is left alone. An imported `key()` row is replaced by
+  a later `key()` send, an imported `once()` row holds its key, as if they
+  had been sent.
+- `import()` returns the row it stored, or `null` when it skipped it;
+  `importMany()` returns how many it stored (0 on a re-run). Both check
+  every row first (type, field widths, dates: `sentAt` and `readAt` must
+  be after 1970 and not in the future), and use the messages'
+  transaction (`useTransaction()`) when they have one (the same one for
+  all of `importMany()`'s rows).
+- Open tabs are not told, but the inbox's revision (the shared prop's
+  `revision`) moves: they reload the list in the background on their next
+  Inertia request.
+- `prune()` treats imported items like any other: one read (or archived)
+  more than `pruneAfterDays` ago goes on its next run, so import old read
+  notifications only if you want them gone soon; unread ones stay.
 
 ### Routes
 

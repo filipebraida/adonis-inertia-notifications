@@ -9,6 +9,8 @@ export type {
   NotifiableResolver,
   InboxFilter,
   InboxPageProps,
+  InboxImportSource,
+  InboxImportRow,
 } from './src/inbox/inbox_manager.js'
 export { shareInbox } from './src/http/shared_props.js'
 export { withInbox } from './src/inbox/mixins/with_inbox.js'

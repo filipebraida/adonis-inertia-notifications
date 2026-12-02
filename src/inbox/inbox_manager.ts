@@ -195,6 +195,114 @@ function refusesReplacement(
   return once !== null && (state?.once ?? []).includes(once)
 }
 
+/**
+ * The id of an imported notification (decision 8 of the stage): a UUID v7
+ * of `sentAt`, with the first 16 bytes of `sha256(sourceId)` as its random
+ * part. The list is ordered by id, so an import lands where its original
+ * date puts it, and the same source always gives the same id: a re-import
+ * is skipped by the primary key. `uuid`'s `v7()` with `msecs` and `random`
+ * keeps no state (its sequence comes from `random`), so the id is stable.
+ */
+export function importId(sourceId: string, sentAt: Date): string {
+  const random = createHash('sha256').update(sourceId).digest().subarray(0, 16)
+  return v7({ msecs: sentAt.getTime(), random })
+}
+
+/** Where an imported notification comes from, and when it was sent and read. */
+export type InboxImportSource = {
+  /**
+   * The notification's id in the source (say, the row's id in Facteur's
+   * `notifications` table). It must be unique across the source: the
+   * imported id is derived from it, so two sources with the same id and
+   * date would be one row.
+   */
+  sourceId: string
+  /** When it was sent: its date in the list. Not in the future. */
+  sentAt: Date
+  /** When it was read; unread without one. */
+  readAt?: Date | null
+}
+
+/** One notification for `importMany()`: its message and its source. */
+export type InboxImportRow = InboxImportSource & { message: InboxMessage }
+
+/** A checked import, as `#importChunk` inserts it: columns, plus the two dates. */
+type ImportRecord = {
+  id: string
+  notifiable_type: string
+  notifiable_id: string
+  tenant_id: string
+  unique_key: string | null
+  type: string
+  category: string | null
+  group_key: string | null
+  data: string
+  quiet: boolean
+  collapsed: string | null
+  sentAt: Date
+  readAt: Date | null
+}
+
+/** How many rows `importMany` writes per insert. */
+const IMPORT_CHUNK = 200
+
+/**
+ * The earliest date an import takes: a UUID v7 counts from 1970, and
+ * MySQL's `TIMESTAMP` starts one second after it.
+ */
+const IMPORT_EARLIEST = Date.UTC(1970, 0, 1, 0, 0, 1)
+
+/**
+ * Refuses an import date the id or the columns cannot hold, before writing:
+ * MySQL's `INSERT IGNORE` would store zeros for one out of range. A date in
+ * the future is refused too, since the id is the list's order and an
+ * import would sit on top of everything to come.
+ */
+function checkImportDate(name: 'sentAt' | 'readAt', date: unknown): void {
+  const time = date instanceof Date ? date.getTime() : Number.NaN
+  if (Number.isNaN(time)) throw new RangeError(`import: \`${name}\` is not a valid date`)
+  if (time < IMPORT_EARLIEST) throw new RangeError(`import: \`${name}\` is before 1970`)
+  if (time > Date.now()) throw new RangeError(`import: \`${name}\` is in the future`)
+}
+
+/** How many rows the by-key actions for every owner (`updateAll`...) read and write at a time. */
+const BY_KEY_BATCH = 200
+
+/** The owner of a row, as a target (no tenant is stored as ''). */
+function ownerOf(row: Pick<InboxNotification, 'notifiableType' | 'notifiableId' | 'tenantId'>) {
+  return {
+    type: row.notifiableType,
+    id: row.notifiableId,
+    tenantId: row.tenantId === '' ? null : row.tenantId,
+  } satisfies NotifiableRef
+}
+
+/** How many rows an UPDATE or DELETE reports, whatever shape the driver gives. */
+function affectedRows(result: unknown): number {
+  return Number(Array.isArray(result) ? result[0] : result)
+}
+
+/** Refuses a message whose type, category or group is wider than its column (`update`). */
+function checkMessageFields(message: InboxMessage): void {
+  checkFieldLengths({
+    type: message.getType(),
+    category: message.getCategory(),
+    group: message.getGroup(),
+  })
+}
+
+/** The result `complete()` stores: the action's index, a message, and when. */
+function completedResult(
+  result: { action?: number | null; message?: string | null },
+  now: Date
+): InboxResult {
+  return {
+    action: result.action ?? null,
+    message: result.message ?? null,
+    completedAt: now.toISOString(),
+  }
+}
+
 /** How many actors a collapsed row keeps by name (newest first); `actorKeys` keeps them all. */
 const MAX_ACTORS = 5
 
@@ -945,6 +1053,160 @@ export class InboxManager {
   }
 
   /**
+   * Stores a past notification as it happened, after the reference's
+   * `Inbox::import` (`src/Concerns/RecordsNotifications.php` of
+   * inertiaui/notifications): for moving an app's old notifications (say,
+   * Facteur's `notifications` table) into the inbox.
+   *
+   * - Its id is {@link importId}`(sourceId, sentAt)`: it sorts by `sentAt`,
+   *   and importing the same source again is skipped by the primary key,
+   *   leaving the row as the user left it (read, archived...).
+   * - `created_at` and `seen_at` are `sentAt`, `read_at` is `readAt`
+   *   (unread without one), `updated_at` is `readAt ?? sentAt`.
+   * - Nothing is announced, the throttle is not counted, mutes are not
+   *   applied and nothing collapses: a `collapse()` message is imported as
+   *   a plain row. The revision moves (one more row), so open tabs reload
+   *   in the background on their next read of the shared prop.
+   * - A `key()` or `once()` message keeps its key, with the state a send
+   *   would give it (a later `key()` send replaces a keyed import; a
+   *   `once()` import holds its key). When the target already has a row
+   *   with the key, the import is skipped and that row is left alone.
+   * - The tenant is the target's.
+   * - The message's transaction (`useTransaction`) is used when it has one.
+   *
+   * Returns the row when this call stored it, `null` when it was skipped
+   * (the id or the key was there). Throws `E_INBOX_MISSING_TYPE`,
+   * `E_INBOX_FIELD_TOO_LONG`, a `TypeError` for an empty `sourceId` and a
+   * `RangeError` for a `sentAt` or `readAt` that is not a date, is in the
+   * future or before 1970, before anything is written.
+   */
+  async import(
+    target: NotifiableRef,
+    message: InboxMessage,
+    source: InboxImportSource
+  ): Promise<InboxNotification | null> {
+    const record = this.#importRecord(target, { message, ...source })
+    const client = message.getTransaction() ?? this.db.connection()
+    const [id] = await this.#importChunk(client, target, [record])
+    return id === undefined ? null : inboxQuery(target, client).where('id', id).first()
+  }
+
+  /**
+   * `import()` for many past notifications of one target, written
+   * {@link IMPORT_CHUNK} at a time (one insert each). Every row is checked
+   * before the first is written. The messages share one transaction, or
+   * none (a `TypeError` otherwise). Returns how many rows were stored: the
+   * ones skipped (imported before, or a key the target has, or a key or
+   * source repeated in `rows`, where the first wins) are not counted, so a
+   * re-run returns 0.
+   */
+  async importMany(target: NotifiableRef, rows: InboxImportRow[]): Promise<number> {
+    const records = rows.map((row) => this.#importRecord(target, row))
+    const trxs = new Set(rows.map((row) => row.message.getTransaction()))
+    if (trxs.size > 1) {
+      throw new TypeError('importMany: the messages must share one transaction, or have none')
+    }
+    const [trx] = trxs
+    const client = trx ?? this.db.connection()
+    let inserted = 0
+    for (let start = 0; start < records.length; start += IMPORT_CHUNK) {
+      const chunk = records.slice(start, start + IMPORT_CHUNK)
+      const stored = await this.#importChunk(client, target, chunk)
+      inserted += stored.length
+    }
+    return inserted
+  }
+
+  /** Checks one import and turns it into the row to insert (columns as the insert takes them). */
+  #importRecord(target: NotifiableRef, row: InboxImportRow): ImportRecord {
+    const { message, sourceId, sentAt, readAt = null } = row
+    const type = message.getType()
+    if (!type) throw new E_INBOX_MISSING_TYPE()
+    if (typeof sourceId !== 'string' || sourceId === '') {
+      throw new TypeError('import: `sourceId` must be a non-empty string')
+    }
+    checkImportDate('sentAt', sentAt)
+    if (readAt !== null) checkImportDate('readAt', readAt)
+    const key = message.getKey()
+    const once = message.getOnce()
+    checkFieldLengths({
+      key,
+      once,
+      type,
+      category: message.getCategory(),
+      group: message.getGroup(),
+    })
+    // The state a send would store (Task 5's table): a keyed row stays
+    // replaceable by a later key(), a once-only row holds its key.
+    const collapsed = key !== null ? keyedState(message) : once !== null ? ONCE_STATE : null
+    return {
+      id: importId(sourceId, sentAt),
+      ...ownerScope(target),
+      unique_key: key ?? once,
+      type,
+      category: message.getCategory(),
+      group_key: message.getGroup(),
+      data: JSON.stringify(message.toData()),
+      quiet: message.isQuiet(),
+      collapsed: collapsed === null ? null : JSON.stringify(collapsed),
+      sentAt,
+      readAt,
+    }
+  }
+
+  /**
+   * Inserts the records, skipping any whose id or key is taken: one
+   * `INSERT` ignoring every unique conflict (`ON CONFLICT DO NOTHING` on
+   * Postgres and SQLite, `INSERT IGNORE` on MySQL), so a conflict never
+   * raises, and never aborts the caller's Postgres transaction. MySQL's
+   * `IGNORE` would also turn a too-long or out-of-range value into a
+   * warning: the lengths and dates were checked before. Returns the ids
+   * this insert stored: the ids that were not there before it and are
+   * there, under the target, after it.
+   */
+  async #importChunk(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    records: ImportRecord[]
+  ): Promise<string[]> {
+    if (records.length === 0) return []
+    const ids = records.map((record) => record.id)
+    const before = await client.from(this.config.table).whereIn('id', ids).select('id')
+    const taken = new Set(before.map((row: { id: string }) => row.id))
+    // A source repeated in the chunk is inserted once: the first wins.
+    const fresh: ImportRecord[] = []
+    for (const record of records) {
+      if (taken.has(record.id)) continue
+      taken.add(record.id)
+      fresh.push(record)
+    }
+    if (fresh.length === 0) return []
+    await client
+      .knexQuery()
+      .table(this.config.table)
+      .insert(
+        fresh.map(({ sentAt, readAt, ...columns }) => ({
+          ...columns,
+          throttled: false,
+          read_at: readAt === null ? null : sqlDateTime(client, readAt),
+          seen_at: sqlDateTime(client, sentAt),
+          created_at: sqlDateTime(client, sentAt),
+          updated_at: sqlDateTime(client, readAt ?? sentAt),
+        }))
+      )
+      .onConflict()
+      .ignore()
+    const after = await inboxQuery(target, client)
+      .whereIn(
+        'id',
+        fresh.map((record) => record.id)
+      )
+      .select('id')
+    const stored = new Set(after.map((row) => row.id))
+    return fresh.map((record) => record.id).filter((id) => stored.has(id))
+  }
+
+  /**
    * The items of a notifiable, already scoped by type, id and tenant. Extra
    * `where` calls only narrow it; an `orWhere` has to go inside a grouped
    * callback, or it would reach rows of other notifiables.
@@ -1003,16 +1265,7 @@ export class InboxManager {
 
   /** `wake()` for every owner and tenant, by batches of {@link WAKE_BATCH}. */
   async wakeAll(): Promise<number> {
-    return this.#sweep(
-      () => whereDue(InboxNotification.query()),
-      (row) => ({
-        type: row.notifiableType,
-        id: row.notifiableId,
-        tenantId: row.tenantId === '' ? null : row.tenantId,
-      }),
-      WAKE_BATCH,
-      true
-    )
+    return this.#sweep(() => whereDue(InboxNotification.query()), ownerOf, WAKE_BATCH, true)
   }
 
   /**
@@ -1414,11 +1667,7 @@ export class InboxManager {
 
       const now = new Date()
       const stamp = sqlDateTime(trx, now)
-      const stored: InboxResult = {
-        action: result.action ?? null,
-        message: result.message ?? null,
-        completedAt: now.toISOString(),
-      }
+      const stored = completedResult(result, now)
       await trx
         .from(this.config.table)
         .where('id', row.id)
@@ -1447,13 +1696,7 @@ export class InboxManager {
     message: InboxMessage | ((data: InboxData) => InboxData)
   ): Promise<boolean> {
     // Refused as store() refuses it, before anything is read or written.
-    if (typeof message !== 'function') {
-      checkFieldLengths({
-        type: message.getType(),
-        category: message.getCategory(),
-        group: message.getGroup(),
-      })
-    }
+    if (typeof message !== 'function') checkMessageFields(message)
     const row = await inboxQuery(target).where('unique_key', key).first()
     if (!row) return false
 
@@ -1482,6 +1725,193 @@ export class InboxManager {
     await row.delete()
     await this.#changed(target, { action: 'retract', ids: [row.id] })
     return true
+  }
+
+  /**
+   * Removes the result of an item, after the reference's `revertResult`
+   * (`src/Concerns/ChangesNotifications.php` of inertiaui/notifications):
+   * it shows its actions again. Read and seen stay as they are. Announced
+   * as an `update` (its content changed, so other tabs fetch it again).
+   * `false` when the target has no such item, or it has no result.
+   */
+  async revertResult(
+    target: NotifiableRef,
+    ref: { id: string } | { key: string },
+    exceptUid?: string
+  ): Promise<boolean> {
+    const query = inboxQuery(target).whereNotNull('result').select('id')
+    if ('id' in ref) query.where('id', ref.id)
+    else query.where('unique_key', ref.key)
+    const row = await query.first()
+    if (!row) return false
+    const client = this.db.connection()
+    const reverted = await client
+      .from(this.config.table)
+      .where('id', row.id)
+      .where(ownerScope(target))
+      .whereNotNull('result')
+      .update({ result: null, updated_at: sqlDateTime(client, new Date()) })
+    if (affectedRows(reverted) === 0) return false
+    await this.#changed(target, { action: 'update', ids: [row.id] }, exceptUid)
+    return true
+  }
+
+  /**
+   * `update()` for **every owner and tenant**: rewrites in place every row
+   * whose `unique_key` is `key` (stored with `key()` or `once()`), whoever
+   * it belongs to, such as the build status each member of a team got.
+   * Like `update()` it keeps read, seen, archived, the id and the position;
+   * the message's type, category and group replace the row's when it has
+   * them. A function builds the message for each row (its owner is
+   * `row.notifiableType`, `row.notifiableId`, `row.tenantId`).
+   *
+   * Cross-owner on purpose: it never looks at a request's notifiable or
+   * tenant, so call it only with a key that means the same thing for
+   * everyone who has it. Runs {@link BY_KEY_BATCH} rows at a time, each
+   * batch in a transaction of its own, and announces an `update` to each
+   * owner with that owner's counts. Throws `E_INBOX_FIELD_TOO_LONG` for a
+   * type, category or group over 255 characters: for a message before
+   * anything is written; for a function, before its batch is written.
+   * Returns how many rows changed.
+   */
+  async updateAll(
+    key: string,
+    message: InboxMessage | ((row: InboxNotification) => InboxMessage)
+  ): Promise<number> {
+    if (typeof message !== 'function') checkMessageFields(message)
+    return this.#forEveryOwner(key, 'update', async (trx, rows) => {
+      const edits = rows.map((row) => {
+        const next = typeof message === 'function' ? message(row) : message
+        if (typeof message === 'function') checkMessageFields(next)
+        return { row, next }
+      })
+      const stamp = sqlDateTime(trx, new Date())
+      const done: InboxNotification[] = []
+      for (const { row, next } of edits) {
+        const updated = await this.#byKeyRow(trx, row, key).update({
+          data: JSON.stringify(next.toData()),
+          type: next.getType() ?? row.type,
+          category: next.getCategory() ?? row.category,
+          group_key: next.getGroup() ?? row.groupKey,
+          updated_at: stamp,
+        })
+        if (affectedRows(updated) === 1) done.push(row)
+      }
+      return done
+    })
+  }
+
+  /**
+   * `retract()` for **every owner and tenant**: deletes every row whose
+   * `unique_key` is `key`, whoever it belongs to (an invite revoked for
+   * all, a task someone already did). Cross-owner on purpose, by batches,
+   * announced per owner, like `updateAll`. Returns how many rows went.
+   */
+  async retractAll(key: string): Promise<number> {
+    return this.#forEveryOwner(key, 'retract', async (trx, rows) => {
+      const done: InboxNotification[] = []
+      for (const row of rows) {
+        if (affectedRows(await this.#byKeyRow(trx, row, key).delete()) === 1) done.push(row)
+      }
+      return done
+    })
+  }
+
+  /**
+   * `complete({ key })` for **every owner and tenant**: records the same
+   * result on every row whose `unique_key` is `key` (the request each
+   * admin got, approved by one of them), and marks it read and seen.
+   * Cross-owner on purpose, by batches, announced per owner, like
+   * `updateAll`. Returns how many rows changed.
+   */
+  async completeAll(
+    key: string,
+    result: { action?: number | null; message?: string | null }
+  ): Promise<number> {
+    return this.#forEveryOwner(key, 'complete', async (trx, rows) => {
+      const now = new Date()
+      const stamp = sqlDateTime(trx, now)
+      const stored = JSON.stringify(completedResult(result, now))
+      const done: InboxNotification[] = []
+      for (const row of rows) {
+        const updated = await this.#byKeyRow(trx, row, key).update({
+          result: stored,
+          read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
+          seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
+          updated_at: stamp,
+        })
+        if (affectedRows(updated) === 1) done.push(row)
+      }
+      return done
+    })
+  }
+
+  /**
+   * `revertResult({ key })` for **every owner and tenant**: removes the
+   * result of every row whose `unique_key` is `key` and has one. Read and
+   * seen stay. Cross-owner on purpose, by batches, announced per owner as
+   * an `update`, like `updateAll`. Returns how many rows changed.
+   */
+  async revertResultAll(key: string): Promise<number> {
+    return this.#forEveryOwner(key, 'update', async (trx, rows) => {
+      const stamp = sqlDateTime(trx, new Date())
+      const done: InboxNotification[] = []
+      for (const row of rows) {
+        const updated = await this.#byKeyRow(trx, row, key)
+          .whereNotNull('result')
+          .update({ result: null, updated_at: stamp })
+        if (affectedRows(updated) === 1) done.push(row)
+      }
+      return done
+    })
+  }
+
+  /**
+   * The one cross-owner read of the manager, for the four `*All` methods
+   * above and nothing else: the rows of every owner and tenant with
+   * `unique_key = key`, by {@link BY_KEY_BATCH} in id order (a keyset, so
+   * rows are never skipped as others are deleted). `act` writes a batch in
+   * a transaction and returns the rows it changed; each is then announced
+   * to its own owner, after the commit, with that owner's counts. A key
+   * held by one row per owner and tenant (the unique index), so one
+   * announcement per owner.
+   */
+  async #forEveryOwner(
+    key: string,
+    action: 'update' | 'retract' | 'complete',
+    act: (trx: TransactionClientContract, rows: InboxNotification[]) => Promise<InboxNotification[]>
+  ): Promise<number> {
+    let after: string | null = null
+    let total = 0
+    for (;;) {
+      const query = InboxNotification.query()
+        .where('unique_key', key)
+        .orderBy('id', 'asc')
+        .limit(BY_KEY_BATCH)
+      if (after !== null) query.where('id', '>', after)
+      const rows = await query
+      if (rows.length === 0) return total
+      after = rows[rows.length - 1].id
+      const done = await this.db.transaction((trx) => act(trx, rows))
+      total += done.length
+      for (const row of done) await this.#changed(ownerOf(row), { action, ids: [row.id] })
+      if (rows.length < BY_KEY_BATCH) return total
+    }
+  }
+
+  /**
+   * A row read by `#forEveryOwner`, to write in its batch: by its id and
+   * owner, and only while it still has the key (it may have been retracted
+   * or replaced since it was read).
+   */
+  #byKeyRow(trx: TransactionClientContract, row: InboxNotification, key: string) {
+    return trx
+      .from(this.config.table)
+      .where('id', row.id)
+      .where('notifiable_type', row.notifiableType)
+      .where('notifiable_id', row.notifiableId)
+      .where('tenant_id', row.tenantId)
+      .where('unique_key', key)
   }
 
   /**

@@ -170,6 +170,25 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   replacement, collapse). It used to announce nothing, so other open tabs
   kept stale counts until their next event.
 
+### Importing past notifications, by-key actions for every recipient
+
+- `inbox.import(target, message, { sourceId, sentAt, readAt? })` stores a
+  past notification as it happened (`created_at` and `seen_at` = `sentAt`,
+  `read_at` = `readAt`): not announced, not throttled, not muted, never
+  collapsed. Its id is a UUID v7 of `sentAt` with `sha256(sourceId)` as
+  its random part, so imports sort by their original date and a re-import
+  is skipped, keeping the user's changes. A `key()` / `once()` the target
+  already has is not imported. Returns the row, or `null` when skipped.
+  `inbox.importMany(target, rows)` does it 200 per insert and returns how
+  many it stored. A `sentAt` / `readAt` in the future or before 1970 is a
+  `RangeError`. Types `InboxImportSource` and `InboxImportRow`.
+- `inbox.updateAll(key, message | (row) => message)`, `retractAll(key)`,
+  `completeAll(key, result)` and `revertResultAll(key)` act on every row
+  with the key, **across all owners and tenants**, 200 at a time, each
+  owner told with its own counts; they return how many rows changed.
+- `inbox.revertResult(target, { id } | { key })` removes an item's result
+  (announced as an `update`).
+
 ### Identity, per-request texts, deep lists, MySQL
 
 - **Whose inbox.** `InboxSharedProp.identity`: an HMAC-SHA256 of the
