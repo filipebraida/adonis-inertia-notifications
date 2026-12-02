@@ -1,6 +1,7 @@
 import { http, router } from '@inertiajs/react'
 
 import type { ActionData } from '../../wire.js'
+import type { ActionClick } from '../core/toast_store.js'
 import {
   createInertiaBindings,
   getNotificationsClient,
@@ -19,10 +20,27 @@ import {
   type VisitCallbacks,
 } from '../core/index.js'
 
-export { transmitAdapter, getNotificationsClient } from '../core/index.js'
+export {
+  DEFAULT_TRANSLATIONS,
+  getNotificationsClient,
+  resolveIcon,
+  setIconResolver,
+  setTranslations,
+  trans,
+  transmitAdapter,
+} from '../core/index.js'
 export type {
+  ErrorToastContent,
+  ErrorToastEntry,
   ErrorToastKey,
+  ErrorToastMessages,
   ErrorToastsOption,
+  IconContext,
+  IconResolverFn,
+  TranslationKey,
+  TranslationOverrideKey,
+  TranslationParams,
+  TranslationValue,
   InboxFilter,
   InboxState,
   InitOptions,
@@ -45,7 +63,8 @@ export type {
   VisibleToast,
   VisitCallbacks,
 } from '../core/index.js'
-export type { ActionData, InboxCounts, InboxItem, ToastData } from '../../wire.js'
+export type { ActionData, InboxCounts, InboxItem, ToastData, ToastType } from '../../wire.js'
+export type { ActionClick } from '../core/toast_store.js'
 export { useNotifications } from './use_notifications.js'
 export type { InboxActions } from './use_notifications.js'
 export { useToasts } from './use_toasts.js'
@@ -106,7 +125,7 @@ export function runAction(action: ActionData): void {
 
 /** The `toast` function: `toast(title, opts?)` shows an info toast; the methods are the client's. */
 export type ToastFunction = ((title: string, opts?: ToastOptions) => string) &
-  Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure'>
+  Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure' | 'attach'>
 
 const noop = () => {}
 
@@ -171,7 +190,7 @@ export const toast: ToastFunction = Object.assign(
     pause: (id?: string, reason?: string) => viaClient((api) => api.pause(id, reason), undefined),
     resume: (id?: string, reason?: string) => viaClient((api) => api.resume(id, reason), undefined),
     timer: (id: string) => viaClient((api) => api.timer(id), null),
-    runToastAction: (id: string, index: number) =>
-      viaClient((api) => api.runToastAction(id, index), undefined),
+    runAction: (id: string, index: number, event?: ActionClick) =>
+      viaClient((api) => api.runAction(id, index, event), undefined),
   }
 )

@@ -1,4 +1,4 @@
-// Ported in part from inertiaui/notifications (js/toastStore.test.ts, js/flash.test.ts), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/toastStore.test.ts, js/flash.test.ts), MIT, © Protone Media B.V.
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 
@@ -1100,5 +1100,126 @@ test.group('toast store: server sources', () => {
       api.store.getSnapshot().toasts.map((t) => t.image),
       ['/a.png', 'https://cdn.x/a.png', null, null, null]
     )
+  })
+})
+
+function captureWarnings() {
+  const warnings: string[] = []
+  const original = console.warn
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '))
+  return { warnings, restore: () => (console.warn = original) }
+}
+
+test.group('toast store: icons, dropped actions and toaster names', () => {
+  test('icon false means no icon, from the browser and from the server', ({ assert }) => {
+    const { api } = setup()
+    const id = api.show('No icon', { icon: false })
+    assert.isFalse(find(api, 'No icon').icon)
+    api.update(id, { icon: 'bell' })
+    assert.equal(find(api, 'No icon').icon, 'bell')
+    api.update(id, { icon: false })
+    assert.isFalse(find(api, 'No icon').icon)
+
+    const bindings = fakeBindings()
+    connectToastSources(api, bindings, 'notifications')
+    bindings.emitFlash({
+      notifications: { toasts: [Toast.success('Server').icon(false).serialize()] },
+    })
+    assert.isFalse(find(api, 'Server').icon)
+    // Anything else that is not a name is the type's icon.
+    bindings.emitFlash({
+      notifications: { toasts: [{ ...Toast.info('Odd').serialize(), icon: 42 }] },
+    })
+    assert.isNull(find(api, 'Odd').icon)
+  })
+
+  test('an action with nothing to run is dropped with one warning', ({ assert }) => {
+    const { api } = setup()
+    const { warnings, restore } = captureWarnings()
+    try {
+      api.show('A', { action: { label: 'Nothing' } })
+      api.show('B', { actions: [{ label: 'Still nothing' }, { label: 'Go', url: '/go' }] })
+    } finally {
+      restore()
+    }
+    assert.deepEqual(find(api, 'A').actions, [])
+    assert.deepEqual(
+      find(api, 'B').actions.map((a) => a.label),
+      ['Go']
+    )
+    assert.lengthOf(warnings, 1)
+    assert.match(warnings[0], /action "Nothing".*no url, event or onClick/)
+  })
+
+  test('runAction(id, index, event) honours modified clicks and pending actions', ({ assert }) => {
+    const bindings = fakeBindings()
+    const store = createToastApi({ ...fakeClock(), bindings })
+    const id = store.show('Open', { action: { label: 'Open', url: '/x' } })
+    const click = (extra: Partial<MouseEvent> = {}) => {
+      let prevented = false
+      return {
+        event: {
+          button: 0,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: false,
+          preventDefault: () => void (prevented = true),
+          ...extra,
+        },
+        prevented: () => prevented,
+      }
+    }
+    // A modified click is left to the browser: nothing runs, the toast stays.
+    const modified = click({ ctrlKey: true })
+    store.runAction(id, 0, modified.event)
+    assert.isFalse(modified.prevented())
+    assert.lengthOf(bindings.visits, 0)
+    // A plain click is prevented and runs the action.
+    const plain = click()
+    store.runAction(id, 0, plain.event)
+    assert.isTrue(plain.prevented())
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/x']
+    )
+  })
+
+  test('warns once per name when a toast targets a Toaster that is not mounted', ({ assert }) => {
+    const { clock, api } = setup()
+    const { warnings, restore } = captureWarnings()
+    try {
+      // No Toaster mounted at all yet (the first page's toasts arrive
+      // before React mounts): nothing to warn about yet.
+      api.show('Early', { toaster: 'sidebar' })
+      clock.advance(0)
+      assert.lengthOf(warnings, 0)
+
+      const detachDefault = api.attach(null)
+      clock.advance(0)
+      assert.lengthOf(warnings, 1)
+      assert.match(warnings[0], /"sidebar"/)
+
+      api.show('Again', { toaster: 'sidebar' })
+      api.show('Other', { toaster: 'board' })
+      clock.advance(0)
+      assert.lengthOf(warnings, 2)
+      assert.match(warnings[1], /"board"/)
+
+      // A named Toaster mounted in the same render is not warned about.
+      api.show('Panel', { toaster: 'panel' })
+      const detachPanel = api.attach('panel')
+      clock.advance(0)
+      assert.lengthOf(warnings, 2)
+
+      // Toasts for the default Toaster never warn while it is mounted.
+      api.show('Plain')
+      clock.advance(0)
+      assert.lengthOf(warnings, 2)
+      detachPanel()
+      detachDefault()
+    } finally {
+      restore()
+    }
   })
 })

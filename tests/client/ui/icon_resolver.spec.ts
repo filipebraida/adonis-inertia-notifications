@@ -1,3 +1,4 @@
+// Adapted from inertiaui/notifications (js/iconResolver.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
 import { icons } from '../../../src/client/ui/icons.ts'

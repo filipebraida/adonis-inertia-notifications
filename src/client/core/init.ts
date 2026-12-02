@@ -77,6 +77,7 @@ const OPTION_KEYS: Array<keyof InitOptions> = [
   'sharedProp',
   'realtime',
   'poll',
+  'fallbackPoll',
   'crossTab',
   'maxToasts',
   'toasts',

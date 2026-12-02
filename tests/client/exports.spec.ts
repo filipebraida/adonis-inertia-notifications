@@ -29,6 +29,19 @@ import type {
   ToasterProps,
   ToastPosition,
   ToastRenderHelpers,
+  TranslationKey,
+  TranslationOverrideKey,
+  TranslationParams,
+  TranslationValue,
+  ToastType,
+  IconContext,
+  IconResolverFn,
+  ActionClick,
+  ErrorToastContent,
+  ErrorToastEntry,
+  ErrorToastMessages,
+  ToastFunction,
+  VisibleToast,
 } from '../../src/client/react/index.ts'
 
 // Compile-time only: the public types must stay importable.
@@ -57,6 +70,19 @@ export type PublicTypes = [
   ToasterProps,
   ToastPosition,
   ToastRenderHelpers,
+  TranslationKey,
+  TranslationOverrideKey,
+  TranslationParams,
+  TranslationValue,
+  ToastType,
+  IconContext,
+  IconResolverFn,
+  ActionClick,
+  ErrorToastContent,
+  ErrorToastEntry,
+  ErrorToastMessages,
+  ToastFunction,
+  VisibleToast,
 ]
 
 test.group('public exports', () => {
@@ -80,14 +106,29 @@ test.group('public exports', () => {
 
   test('./react exposes the Toaster, the hooks, toast and init helpers', ({ assert }) => {
     assert.deepEqual(Object.keys(react).sort(), [
+      'DEFAULT_TRANSLATIONS',
       'Toaster',
       'getNotificationsClient',
       'initNotifications',
+      'resolveIcon',
       'runAction',
+      'setIconResolver',
+      'setTranslations',
       'toast',
+      'trans',
       'transmitAdapter',
       'useNotifications',
       'useToasts',
     ])
+  })
+
+  test('./react hands custom toast components the same translations and icons', ({ assert }) => {
+    // One module instance: a resolver or a translation set through either
+    // entry is the one the Toaster reads.
+    assert.strictEqual(react.setTranslations, client.setTranslations)
+    assert.strictEqual(react.trans, client.trans)
+    assert.strictEqual(react.setIconResolver, client.setIconResolver)
+    assert.strictEqual(react.resolveIcon, client.resolveIcon)
+    assert.strictEqual(react.DEFAULT_TRANSLATIONS, client.DEFAULT_TRANSLATIONS)
   })
 })

@@ -10,9 +10,13 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import { isSafeUrl } from '../../url_rule.js'
-import type { ActionData, ToastPosition } from '../../wire.js'
-import type { ToastApi, VisibleToast } from '../core/toast_store.js'
+import type { ToastPosition } from '../../wire.js'
+import {
+  actionHref,
+  type ActionClick,
+  type ToastApi,
+  type VisibleToast,
+} from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import { icons as builtInIcons, own } from '../ui/icons.js'
 import {
@@ -35,12 +39,13 @@ export interface ToastRenderHelpers {
   /** Closes the toast, as its dismiss button does. */
   dismiss: () => void
   /**
-   * Runs one of its actions through `runAction` and the URL rule, then
-   * closes it unless the action has `keepOpen`. Pass the click event: a
-   * modified or non-primary click (new tab, new window) is left to the
-   * browser and runs nothing; a plain click is prevented and runs it.
+   * Runs one of its actions through the URL rule, then closes it unless the
+   * action has `keepOpen`: `toast.runAction(id, index, event)` bound to this
+   * toast. Pass the click event: a modified or non-primary click on a link
+   * (new tab, new window) is left to the browser and runs nothing; a plain
+   * click is prevented and runs it.
    */
-  runAction: (index: number, event?: MouseEvent | globalThis.MouseEvent) => void
+  runAction: (index: number, event?: ActionClick) => void
 }
 
 /** The props of a component in the Toaster's `components` prop, which renders the toasts of one type. */
@@ -99,22 +104,6 @@ export interface ToasterProps {
   renderToast?: (toast: VisibleToast, helpers: ToastRenderHelpers) => ReactNode
   /** Replaces the icon of each toast. */
   renderIcon?: (toast: VisibleToast) => ReactNode
-}
-
-/**
- * The url a GET action can render as a link, so the browser offers "open in
- * new tab" and the like. The same rule `runAction` applies: unsafe urls and
- * other methods get a button.
- */
-function actionHref(action: ActionData): string | undefined {
-  return action.method === 'get' && isSafeUrl(action.url) ? action.url : undefined
-}
-
-/** A click the browser handles itself: a middle or other button, or one with a modifier key. */
-function isModifiedClick(
-  event: Pick<globalThis.MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>
-): boolean {
-  return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 }
 
 /** The built-in types with an icon of their own; others show a dot. */
@@ -266,6 +255,9 @@ export function Toaster({
     apiRef.current = api
   })
 
+  // Lets the store warn about toasts sent to a name no Toaster shows.
+  useLayoutEffect(() => api.attach(name || null), [api, name])
+
   useLayoutEffect(() => {
     if (!host || !hydrated) return
     document.body.append(host)
@@ -299,22 +291,7 @@ export function Toaster({
   const content = (toast: VisibleToast) => {
     const helpers: ToastRenderHelpers = {
       dismiss: () => api.dismiss(toast.id, 'dismiss'),
-      runAction: (index, event) => {
-        if (event) {
-          // While an action runs the links are aria-disabled, but a link
-          // still navigates: whatever the click (modified ones included)
-          // is swallowed, so nothing runs twice or leaves the page.
-          if (toast.pendingAction !== null) {
-            event.preventDefault()
-            return
-          }
-          // As the reference: the browser opens the link its own way, and
-          // the toast stays as it is.
-          if (isModifiedClick(event)) return
-          event.preventDefault()
-        }
-        api.runToastAction(toast.id, index)
-      },
+      runAction: (index, event) => api.runAction(toast.id, index, event),
     }
     const TypeComponent = own(components, toast.type)
     if (TypeComponent) return <TypeComponent toast={toast} {...helpers} />
@@ -328,13 +305,15 @@ export function Toaster({
 
     return (
       <>
-        <span aria-hidden="true" className={cn(styles.iconClass, typeClass(toast), classes.icon)}>
-          {renderIcon ? (
-            renderIcon(toast)
-          ) : (
-            <TypeIcon toast={toast} icons={icons} resolver={iconResolver} />
-          )}
-        </span>
+        {toast.icon !== false && (
+          <span aria-hidden="true" className={cn(styles.iconClass, typeClass(toast), classes.icon)}>
+            {renderIcon ? (
+              renderIcon(toast)
+            ) : (
+              <TypeIcon toast={toast} icons={icons} resolver={iconResolver} />
+            )}
+          </span>
+        )}
         <div className={styles.contentClass}>
           <p className={cn(styles.titleClass, classes.title)}>
             {typeName && <span className={styles.srOnlyClass}>{typeName}: </span>}

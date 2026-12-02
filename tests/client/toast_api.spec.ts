@@ -1,4 +1,4 @@
-// Ported in part from inertiaui/notifications (js/toast.test.ts), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/toast.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
 import { connectToastSources, createToastApi } from '../../src/client/core/toast_store.ts'
@@ -138,7 +138,7 @@ test.group('toast api: hardening', () => {
     const id = api.show('Undo?', {
       action: { label: 'Undo', onClick: () => new Promise(() => {}) },
     })
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
 
     api.destroy()
     assert.deepEqual(api.store.getSnapshot().toasts, [])
@@ -303,21 +303,21 @@ test.group('toast actions', (group) => {
       onClose: (r) => reasons.push(r),
     })
 
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     assert.equal(byTitle(api, 'Message archived')!.pendingAction, 0)
     // The running action holds the timer.
     clock.advance(5000)
     assert.isDefined(byTitle(api, 'Message archived'))
 
     // A second click while it runs is ignored.
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     assert.equal(calls, 1)
 
     reject()
     await flush()
     assert.isNull(byTitle(api, 'Message archived')!.pendingAction)
 
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     resolve()
     await flush()
     assert.isUndefined(byTitle(api, 'Message archived'))
@@ -332,13 +332,13 @@ test.group('toast actions', (group) => {
     const id = api.show('Import ready', {
       action: { label: 'Copy ID', event: 'copy-import', payload: { id: 7 }, keepOpen: true },
     })
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     window.removeEventListener('copy-import', listener)
     assert.deepEqual(received, [{ id: 7 }])
     assert.isDefined(byTitle(api, 'Import ready'))
 
     const closing = api.show('Copied', { action: { label: 'Copy', event: 'copy-import' } })
-    api.runToastAction(closing, 0)
+    api.runAction(closing, 0)
     assert.isUndefined(byTitle(api, 'Copied'))
   })
 
@@ -357,7 +357,7 @@ test.group('toast actions', (group) => {
       ],
     })
 
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     assert.include(visit(bindings, 0), {
       url: '/invoices/7/unsend',
       method: 'post',
@@ -369,7 +369,7 @@ test.group('toast actions', (group) => {
     visit(bindings, 0).onFinish!()
     assert.isNull(byTitle(api, 'Invoice sent')!.pendingAction)
 
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     visit(bindings, 1).onSuccess!({})
     visit(bindings, 1).onFinish!()
     assert.isUndefined(byTitle(api, 'Invoice sent'))
@@ -377,7 +377,7 @@ test.group('toast actions', (group) => {
     const other = api.show('Invoice ready', {
       action: { label: 'Download', url: '/invoices/7.pdf', external: true },
     })
-    api.runToastAction(other, 0)
+    api.runAction(other, 0)
     assert.deepEqual(opened, [['/invoices/7.pdf', '_self', 'noopener']])
     assert.isUndefined(byTitle(api, 'Invoice ready'))
   })
@@ -388,7 +388,7 @@ test.group('toast actions', (group) => {
       id: 'import-1',
       action: { label: 'Cancel', url: '/imports/1/cancel', method: 'post' },
     })
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     // The endpoint flashes its confirmation with the same id before the visit finishes.
     api.success('Import cancelled', { id: 'import-1' })
     visit(bindings, 0).onSuccess!({})
@@ -402,9 +402,9 @@ test.group('toast actions', (group) => {
     const onClick = () => new Promise<void>((done) => resolvers.push(done))
     const id = api.show('Syncing', { id: 'sync-1', action: { label: 'Retry', onClick } })
 
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     api.show('Sync failed', { id: 'sync-1', action: { label: 'Retry', onClick } })
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     api.update(id, { description: 'Retrying' })
 
     resolvers[0]()
@@ -422,7 +422,7 @@ test.group('toast actions', (group) => {
     console.warn = () => {}
     try {
       const id = api.show('Hacked', { action: { label: 'Run', url: 'javascript:alert(1)' } })
-      api.runToastAction(id, 0)
+      api.runAction(id, 0)
       // The action was dropped at normalization; a bypass through runAction is refused too.
     } finally {
       console.warn = warn
@@ -442,18 +442,18 @@ test.group('toast actions', (group) => {
         { label: 'Undo', url: '/undo', method: 'post' },
       ],
     })
-    api.runToastAction(id, 1)
+    api.runAction(id, 1)
     assert.isDefined(byTitle(api, 'Done'))
-    api.runToastAction(id, 0)
+    api.runAction(id, 0)
     assert.deepEqual(assigned, ['/x'])
     assert.isUndefined(byTitle(api, 'Done'))
   })
 
   test('ignores unknown ids, indexes and closing toasts', ({ assert }) => {
     const { api, bindings } = setup()
-    api.runToastAction('missing', 0)
+    api.runAction('missing', 0)
     const id = api.show('a', { action: { label: 'Go', url: '/go' } })
-    api.runToastAction(id, 3)
+    api.runAction(id, 3)
     assert.lengthOf(bindings.visits, 0)
   })
 })

@@ -1,4 +1,4 @@
-// Ported in part from inertiaui/notifications (js/toaster.ts behaviour, js/toaster.test.ts), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/toaster.ts behaviour, js/toaster.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
 import {
@@ -17,6 +17,7 @@ import {
   type ToasterController,
   type ToasterSettings,
 } from '../../../src/client/ui/toaster.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
 import { fakeClock } from '../helpers.ts'
 
 // Captured before any test swaps the globals: happy-dom's MutationObserver
@@ -374,6 +375,24 @@ test.group('toaster: helpers', () => {
     assert.equal(announcement(custom, { constructor: 'Build' }), 'Build: Deployed.')
     assert.equal(typeLabel('success'), 'Success')
     assert.equal(typeLabel('success', { success: 'Done' }), 'Done')
+  })
+
+  test('a custom type is labelled by a toast_type_ translation the app registers', ({ assert }) => {
+    assert.equal(typeLabel('deployment'), '')
+    setTranslations({ toast_type_deployment: 'Deployment' })
+    try {
+      assert.equal(typeLabel('deployment'), 'Deployment')
+      assert.equal(
+        announcement({ type: 'deployment', title: 'Live', description: null, actions: [] }),
+        'Deployment: Live.'
+      )
+      // The Toaster's own labels still win.
+      assert.equal(typeLabel('deployment', { deployment: 'Deploy' }), 'Deploy')
+      // An inherited name is still not a translation.
+      assert.equal(typeLabel('constructor'), '')
+    } finally {
+      setTranslations({ toast_type_deployment: '' })
+    }
   })
 
   test('labels the dismiss button with the toast title', ({ assert }) => {

@@ -5,7 +5,13 @@
  */
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient } from './init.js'
-export type { ErrorToastKey, ErrorToastsOption } from './error_toasts.js'
+export type {
+  ErrorToastContent,
+  ErrorToastEntry,
+  ErrorToastKey,
+  ErrorToastMessages,
+  ErrorToastsOption,
+} from './error_toasts.js'
 export { createInertiaBindings } from './inertia.js'
 export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } from './inertia.js'
 export { transmitAdapter } from './realtime.js'
@@ -15,6 +21,7 @@ export { InboxHttpError } from './http.js'
 export type { InboxApi, InboxState } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
 export type {
+  ActionClick,
   PromiseMessages,
   PromiseToast,
   ToastAction,
@@ -35,6 +42,11 @@ export type {
 export type { ActionOutcome, RunnableAction } from './actions.js'
 export type { VisitOptions } from './inertia.js'
 export { DEFAULT_TRANSLATIONS, setTranslations, trans } from '../ui/translations.js'
-export type { TranslationKey, TranslationParams, TranslationValue } from '../ui/translations.js'
+export type {
+  TranslationKey,
+  TranslationOverrideKey,
+  TranslationParams,
+  TranslationValue,
+} from '../ui/translations.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'
 export type { IconContext, IconResolverFn } from '../ui/icon_resolver.js'

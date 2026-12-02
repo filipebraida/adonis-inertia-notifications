@@ -40,6 +40,12 @@ export const DEFAULT_TRANSLATIONS = {
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS
 
+/**
+ * A key `setTranslations` accepts: a built-in one, or the word announced
+ * before the title of a custom toast type, such as `toast_type_deployment`.
+ */
+export type TranslationOverrideKey = TranslationKey | `toast_type_${string}`
+
 // Without a prototype, so a key such as __proto__ from a JSON file is stored like any other key.
 const translations: Record<string, TranslationValue> = Object.assign(
   Object.create(null),
@@ -48,7 +54,7 @@ const translations: Record<string, TranslationValue> = Object.assign(
 
 /** Changes built-in strings for the whole app. Keys left out keep their current text. */
 export function setTranslations(
-  overrides: Partial<Record<TranslationKey, TranslationValue>>
+  overrides: Partial<Record<TranslationOverrideKey, TranslationValue>>
 ): void {
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) translations[key] = value
@@ -67,8 +73,13 @@ export function formatTranslation(value: TranslationValue, values: TranslationPa
   return typeof value === 'function' ? value(values) : replacePlaceholders(value, values)
 }
 
+/** Whether a key has a translation: a built-in one, or one the app registered. */
+export function hasTranslation(key: string): boolean {
+  return Object.hasOwn(translations, key)
+}
+
 /** The text of a key with its values. A key without a translation renders as the key. */
-export function trans(key: TranslationKey, values: TranslationParams = {}): string {
+export function trans(key: TranslationOverrideKey, values: TranslationParams = {}): string {
   const value = Object.hasOwn(translations, key) ? translations[key] : undefined
   if (value === undefined) return key
   return formatTranslation(value, values)

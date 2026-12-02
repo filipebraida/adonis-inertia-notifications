@@ -142,7 +142,7 @@ test.group('initNotifications | sources', (group) => {
     const bindings = routedBindings()
     const client = init(bindings)
     const id = client.toast.info('a', { action: { label: 'Undo', url: '/undo', method: 'post' } })
-    client.toast.runToastAction(id, 0)
+    client.toast.runAction(id, 0)
     assert.deepEqual(
       bindings.visits.map((v) => [v.url, v.method]),
       [['/undo', 'post']]
@@ -233,6 +233,19 @@ test.group('initNotifications | singleton', (group) => {
     try {
       assert.strictEqual(init(routedBindings(), { maxToasts: 1 }), client)
       assert.strictEqual(init(routedBindings(), { poll: 1000 }), client)
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+  })
+
+  test('a different fallbackPoll on a later call warns too', ({ assert }) => {
+    const client = init(routedBindings(), { fallbackPoll: 30000 })
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.strictEqual(init(routedBindings(), { fallbackPoll: 30000 }), client)
+      assert.lengthOf(warnings, 0)
+      assert.strictEqual(init(routedBindings(), { fallbackPoll: false }), client)
       assert.lengthOf(warnings, 1)
     } finally {
       restore()

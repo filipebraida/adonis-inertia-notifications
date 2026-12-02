@@ -4,45 +4,53 @@ import { trans, type TranslationKey } from '../ui/translations.js'
 import type { HttpResponseLike, InertiaBindings } from './inertia.js'
 import type { ToastApi } from './toast_store.js'
 
-/** The statuses with a text of their own; `default` covers the other 5xx. */
-export type ErrorToastKey = 403 | 419 | 429 | 500 | 503 | 'network' | 'default'
+/**
+ * The statuses with a built-in text: 403, 419, 429, 500, 503, `network`
+ * (no answer) and `default` (the other server errors). Any other status
+ * can be added with a text of its own, such as `404`.
+ */
+export type ErrorToastKey = 403 | 419 | 429 | 500 | 503 | 'network' | 'default' | (number & {})
+
+/** A title, with an optional description, for one status. */
+export interface ErrorToastContent {
+  title: string
+  description?: string | null
+}
 
 /**
  * Toasts for failed requests, in place of Inertia's error dialog. Off by
  * default (`false` or unset); `true` turns them on with the `error_toast_`
- * translations, and an object turns them on with changes: a string replaces
- * the text of a status (title only), `false` leaves that status to Inertia.
+ * translations, and an object turns them on with changes: a string (the
+ * title) or `{ title, description }` replaces the text of a status or adds
+ * one, `false` leaves that status to Inertia.
  */
-export type ErrorToastsOption = boolean | Partial<Record<ErrorToastKey, string | false>>
+export type ErrorToastsOption = boolean | ErrorToastMessages
 
-/** The translations behind each key; 500, 503 and `default` share the server error text. */
-const TEXTS: Record<ErrorToastKey, { title: TranslationKey; description?: TranslationKey }> = {
+/** One status's entry: a title, a title with a description, or `false` (left to Inertia). */
+export type ErrorToastEntry = string | ErrorToastContent | false
+
+/** The `errorToasts` object: entries by HTTP status, plus `network` and `default`. */
+export type ErrorToastMessages = { [status: number]: ErrorToastEntry | undefined } & {
+  network?: ErrorToastEntry
+  default?: ErrorToastEntry
+}
+
+type Overrides = Exclude<ErrorToastsOption, boolean>
+type BuiltInKey = 403 | 419 | 429 | 'network' | 'default'
+
+/** The translations behind each built-in key; `default` is every server error's (500 and 503 too). */
+const TEXTS: Record<BuiltInKey, { title: TranslationKey; description?: TranslationKey }> = {
   403: { title: 'error_toast_403' },
   419: { title: 'error_toast_419', description: 'error_toast_419_description' },
   429: { title: 'error_toast_429', description: 'error_toast_429_description' },
-  500: { title: 'error_toast_5xx', description: 'error_toast_5xx_description' },
-  503: { title: 'error_toast_5xx', description: 'error_toast_5xx_description' },
   default: { title: 'error_toast_5xx', description: 'error_toast_5xx_description' },
   network: { title: 'error_toast_network', description: 'error_toast_network_description' },
 }
 
-/**
- * The key that covers a status, or null for a status left to Inertia. As
- * in the reference, only 403, 419, 429 and the server errors are covered:
- * a 404 or a bare 409 keeps Inertia's behaviour, and a 422 is a validation
- * answer the form shows next to its fields.
- */
-function keyOf(status: number): ErrorToastKey | null {
-  if (status === 403 || status === 419 || status === 429 || status === 500 || status === 503) {
-    return status
-  }
-  return status >= 500 && status <= 599 ? 'default' : null
-}
-
-interface ErrorToastContent {
+interface ShownContent {
   /**
    * The toast's stable id, one per text: the translation key for the
-   * built-in texts (500, 503 and other 5xx share one toast), the string
+   * built-in texts (500, 503 and other 5xx share one toast), the title
    * itself for a custom one.
    */
   id: string
@@ -50,22 +58,12 @@ interface ErrorToastContent {
   description: string | null
 }
 
-/**
- * The toast for a key, or null when the option leaves it to Inertia. 500 and
- * 503 fall back to `default` when not set, so `default: false` turns off
- * every server error that was not given a string of its own. Translations are read at the time of
- * the failure, so `setTranslations()` called after init still applies.
- */
-function contentOf(
-  key: ErrorToastKey,
-  overrides: Exclude<ErrorToastsOption, boolean>
-): ErrorToastContent | null {
-  let override = overrides[key]
-  if (override === undefined && (key === 500 || key === 503)) override = overrides.default
-  if (override === false) return null
-  if (typeof override === 'string') {
-    return { id: `custom:${override}`, title: override, description: null }
-  }
+/** A key's own entry, read without the prototype (`constructor` is no status). */
+const entryOf = (overrides: Overrides, key: ErrorToastKey) =>
+  Object.hasOwn(overrides, key) ? overrides[key] : undefined
+
+/** The built-in text of a key, read from the translations at the time of the failure. */
+function builtIn(key: BuiltInKey): ShownContent {
   const texts = TEXTS[key]
   const description = texts.description ? trans(texts.description) : ''
   return {
@@ -73,6 +71,37 @@ function contentOf(
     title: trans(texts.title),
     description: description === '' ? null : description,
   }
+}
+
+/** The text an entry of the option asks for, or null for `false` (or nothing usable). */
+function custom(entry: ErrorToastEntry): ShownContent | null {
+  if (entry === false) return null
+  if (typeof entry === 'string') return { id: `custom:${entry}`, title: entry, description: null }
+  if (typeof entry?.title !== 'string') return null
+  return {
+    id: `custom:${entry.title}`,
+    title: entry.title,
+    description: typeof entry.description === 'string' ? entry.description : null,
+  }
+}
+
+/**
+ * The toast for a status, or null for a status left to Inertia. As in the
+ * reference: the status's own entry wins (`false` included, even where
+ * `default` would cover it); otherwise 403, 419 and 429 have their
+ * built-in text, and every server error (500 and 503 included) has
+ * `default`'s.
+ * Anything else (a 404, a bare 409, a 422 the form shows next to its
+ * fields) is left to Inertia unless the option names it.
+ */
+function contentOf(status: number | 'network', overrides: Overrides): ShownContent | null {
+  const own = entryOf(overrides, status)
+  if (own !== undefined) return custom(own)
+  if (status === 'network') return builtIn('network')
+  if (status === 403 || status === 419 || status === 429) return builtIn(status)
+  if (status < 500 || status > 599) return null
+  const fallback = entryOf(overrides, 'default')
+  return fallback === undefined ? builtIn('default') : custom(fallback)
 }
 
 /**
@@ -102,11 +131,10 @@ export function connectErrorToasts(
     // An Inertia page with an error status is the app's own error page:
     // Inertia renders it, and cancelling would stop that.
     if (res.headers['x-inertia']) return null
-    const key = keyOf(res.status)
-    return key === null ? null : contentOf(key, overrides)
+    return contentOf(res.status, overrides)
   }
 
-  const show = (content: ErrorToastContent) =>
+  const show = (content: ShownContent) =>
     toast.error(content.title, {
       id: `error-toast:${content.id}`,
       description: content.description,

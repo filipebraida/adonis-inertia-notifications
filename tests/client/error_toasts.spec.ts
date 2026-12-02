@@ -1,4 +1,4 @@
-// Ported in part from inertiaui/notifications (js/toast.test.ts, "error toasts"), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/toast.test.ts, "error toasts"), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
@@ -169,6 +169,41 @@ test.group('error toasts', (group) => {
     assert.deepEqual(
       other.shown().map((t) => t.title),
       ['Server error', 'Offline']
+    )
+  })
+
+  test('a status takes a title with a description, and any status can be added', ({ assert }) => {
+    const { bindings, shown } = init({
+      errorToasts: {
+        403: { title: 'Not allowed', description: 'Ask an admin for access.' },
+        404: 'Not found',
+        410: { title: 'Gone' },
+        502: { title: 'Bad gateway', description: 'Try again in a minute.' },
+      },
+    })
+    assert.isFalse(visit(bindings, failure(403)))
+    assert.isFalse(visit(bindings, failure(404)))
+    request(bindings, failure(410))
+    assert.isFalse(visit(bindings, failure(502)))
+    // Statuses without a key keep the built-in rule: 400 is left alone.
+    assert.isTrue(visit(bindings, failure(400)))
+    assert.deepEqual(shown(), [
+      { type: 'error', title: 'Not allowed', description: 'Ask an admin for access.' },
+      { type: 'error', title: 'Not found', description: null },
+      { type: 'error', title: 'Gone', description: null },
+      { type: 'error', title: 'Bad gateway', description: 'Try again in a minute.' },
+    ])
+  })
+
+  test('false on a server status leaves it to Inertia even though default covers it', ({
+    assert,
+  }) => {
+    const { bindings, shown } = init({ errorToasts: { 502: false, default: 'Server error' } })
+    assert.isTrue(visit(bindings, failure(502)))
+    assert.isFalse(visit(bindings, failure(504)))
+    assert.deepEqual(
+      shown().map((t) => t.title),
+      ['Server error']
     )
   })
 

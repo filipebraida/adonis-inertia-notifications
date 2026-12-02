@@ -5,7 +5,7 @@ import type { ToastPosition } from '../../wire.js'
 import type { ToastApi, VisibleToast } from '../core/toast_store.js'
 import { own } from './icons.js'
 import {
-  DEFAULT_TRANSLATIONS,
+  hasTranslation,
   formatTranslation,
   trans,
   type TranslationKey,
@@ -135,9 +135,10 @@ export function dismissLabel(
 export function typeLabel(type: string, labels: ToasterSettings['typeLabels'] = {}): string {
   const label = own(labels, type)
   if (label !== undefined) return label
-  const key = `toast_type_${type}`
-  // A custom type has no translation and is announced without a word.
-  return Object.hasOwn(DEFAULT_TRANSLATIONS, key) ? trans(key as TranslationKey) : ''
+  const key = `toast_type_${type}` as const
+  // A custom type is announced without a word, unless the app registered
+  // a translation for it with `setTranslations`.
+  return hasTranslation(key) ? trans(key) : ''
 }
 
 /** The text screen readers announce for a toast, such as "Error: Payment failed. Your card was declined." */

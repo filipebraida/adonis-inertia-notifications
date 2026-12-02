@@ -1,3 +1,4 @@
+// Adapted from inertiaui/notifications (js/tailwind.test.ts), MIT, © Protone Media B.V.
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 

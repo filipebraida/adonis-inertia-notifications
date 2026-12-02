@@ -25,6 +25,28 @@ export type ToastCloseReason =
   /** Code called `dismiss()` without a reason. */
   | 'programmatic'
 
+/** What `runAction` reads from a click: a DOM `MouseEvent` or React's fits. */
+export type ActionClick = Pick<
+  MouseEvent,
+  'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'preventDefault'
+>
+
+/** A click the browser handles itself: a middle or other button, or one with a modifier key. */
+export function isModifiedClick(
+  event: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>
+): boolean {
+  return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+}
+
+/**
+ * The url a GET action can render as a link, so the browser offers "open in
+ * new tab" and the like. The same rule `runAction` applies: unsafe urls and
+ * other methods get a button.
+ */
+export function actionHref(action: Pick<ActionData, 'method' | 'url'>): string | undefined {
+  return action.method === 'get' && isSafeUrl(action.url) ? action.url : undefined
+}
+
 /** A toast action as the client holds it: the wire shape, plus a callback for browser-made toasts. */
 export interface ToastAction extends ActionData {
   /**
@@ -51,8 +73,8 @@ export interface ToastOptions {
   /** Shorthand for a single action, placed before `actions`. */
   action?: ToastActionInput
   actions?: readonly ToastActionInput[]
-  /** An icon name the UI resolves, never a url. */
-  icon?: string | null
+  /** An icon name the UI resolves, never a url; `false` shows no icon, `null` the type's. */
+  icon?: string | false | null
   /** Rooted paths and http(s) urls only; anything else becomes `null`. */
   image?: string | null
   progress?: number | null
@@ -206,8 +228,21 @@ export interface ToastApi {
   pause(id?: string, reason?: string): void
   resume(id?: string, reason?: string): void
   timer(id: string): { duration: number; remaining: number; paused: boolean } | null
-  /** Runs an action of an open toast through `runAction`; ignored while another of its actions runs. */
-  runToastAction(id: string, index: number): void
+  /**
+   * Runs an action of an open toast through the URL rule and the bindings,
+   * then closes the toast unless the action has `keepOpen`; ignored while
+   * another of its actions runs. Pass the click event: a modified click on
+   * a link (ctrl, middle button…) is left to the browser, which opens it its
+   * own way, and a plain one is prevented and runs the action.
+   */
+  runAction(id: string, index: number, event?: ActionClick): void
+  /**
+   * Records a mounted Toaster (or `useToasts`) showing the toasts of `name`
+   * (`null` for the unnamed one) and returns how to record that it left. A
+   * toast addressed to a name nothing shows is warned about once per name.
+   * @internal
+   */
+  attach(name?: string | null): () => void
   /** Changes the settings of toasts added from now on, and the limit. */
   configure(settings: Partial<ToastSettings>): void
   /** Removes every toast at once, without exit animations, and stops every timer. */
@@ -321,6 +356,9 @@ const typeOf = (value: unknown): ToastType =>
   typeof value === 'string' && TYPE_PATTERN.test(value) ? value : 'info'
 const positionOf = (value: unknown): ToastPosition | null =>
   POSITIONS.includes(value as string) ? (value as ToastPosition) : null
+/** A name, `false` for no icon, else `null` (the type's icon). */
+const iconOf = (value: unknown): string | false | null =>
+  value === false ? false : stringOrNull(value)
 const imageOf = (value: unknown): string | null =>
   typeof value === 'string' && isImageUrl(value) ? value : null
 
@@ -338,14 +376,18 @@ const fraction = (value: unknown): number | null =>
 /**
  * Every field of an action, defaulted: hand-made header payloads and
  * browser toasts may leave any of them out. Unsafe urls become `null`, and
- * an action with nothing to run (no url, event or callback) is dropped.
+ * an action with nothing to run (no url, event or callback) is dropped,
+ * reported through `onDrop` so the mistake does not go unnoticed.
  */
-function normalizeAction(value: unknown): ToastAction | null {
+function normalizeAction(value: unknown, onDrop?: (label: string) => void): ToastAction | null {
   if (!isRecord(value) || typeof value.label !== 'string') return null
   const url = typeof value.url === 'string' && isSafeUrl(value.url) ? value.url : null
   const event = stringOrNull(value.event)
   const onClick = typeof value.onClick === 'function' ? value.onClick : undefined
-  if (url === null && event === null && !onClick) return null
+  if (url === null && event === null && !onClick) {
+    onDrop?.(value.label)
+    return null
+  }
   const action: ToastAction = {
     label: value.label,
     url,
@@ -371,9 +413,12 @@ function normalizeAction(value: unknown): ToastAction | null {
   return action
 }
 
-const actionsOf = (opts: Pick<ToastOptions, 'action' | 'actions'>): ToastAction[] =>
+const actionsOf = (
+  opts: Pick<ToastOptions, 'action' | 'actions'>,
+  onDrop?: (label: string) => void
+): ToastAction[] =>
   [...(opts.action ? [opts.action] : []), ...(Array.isArray(opts.actions) ? opts.actions : [])]
-    .map(normalizeAction)
+    .map((action) => normalizeAction(action, onDrop))
     .filter((a): a is ToastAction => a !== null)
 
 /** A duration the caller asked for; anything unusable means "not set". */
@@ -430,7 +475,23 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   // not counted as a duplicate. Bounded: only recent deliveries can repeat.
   const delivered = new Set<string>()
   let destroyed = false
-  let warnedTitle = false
+  // One warning per kind of mistake, so a loop does not flood the console.
+  const warnedKinds = new Set<string>()
+  const warnOnce = (kind: string, message: string) => {
+    if (warnedKinds.has(kind)) return
+    warnedKinds.add(kind)
+    console.warn(`[adonis-inertia-notifications] ${message}`)
+  }
+  const dropped = (label: string) =>
+    warnOnce(
+      'action',
+      `toast action "${label}" dropped: it has no url, event or onClick (or its url was refused as unsafe)`
+    )
+  // Mounted Toasters (and `useToasts`) by name, '' for the unnamed one.
+  const mounted = new Map<string, number>()
+  // Names that toasts were addressed to while nothing showed them.
+  const unmountedNames = new Set<string>()
+  let nameCheck: unknown
   // User callbacks run after the store is consistent and listeners were
   // notified, so a throwing callback cannot corrupt it.
   let callbacks: Array<() => void> = []
@@ -590,13 +651,13 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       type: o.type === undefined ? 'info' : typeOf(o.type),
       title,
       description: stringOrNull(o.description),
-      actions: actionsOf(o),
+      actions: actionsOf(o, dropped),
     }
     return {
       id,
       ...content,
       duration: resolveDuration(content, requested),
-      icon: stringOrNull(o.icon),
+      icon: iconOf(o.icon),
       image: imageOf(o.image),
       progress: fraction(o.progress),
       dismissible: typeof o.dismissible === 'boolean' ? o.dismissible : true,
@@ -650,11 +711,52 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   /** Titles reach here from untyped code too; an object must not be stored as one. */
   const titleOf = (value: unknown): string => {
     if (typeof value === 'string') return value
-    if (!warnedTitle) {
-      warnedTitle = true
-      console.warn('[adonis-inertia-notifications] a toast title must be a string; coercing it')
-    }
+    warnOnce('title', 'a toast title must be a string; coercing it')
     return isRecord(value) && typeof value.title === 'string' ? value.title : String(value)
+  }
+
+  /**
+   * Warns about names no mounted Toaster shows. Checked a tick later, so
+   * Toasters mounted in the same render count, and only once some Toaster
+   * is mounted: the first page's toasts arrive before the app renders.
+   */
+  const checkNames = () => {
+    nameCheck = undefined
+    if (mounted.size === 0) return
+    for (const name of unmountedNames) {
+      if (mounted.has(name)) continue
+      const stillThere = [...entries.values()].some(
+        (entry) => entry.toast.state !== 'closing' && (entry.toast.toaster ?? '') === name
+      )
+      if (stillThere) {
+        warnOnce(
+          `toaster:${name}`,
+          `a toast was sent to the Toaster "${name}", but no <Toaster name="${name}"> is mounted; it will not show`
+        )
+      }
+    }
+    unmountedNames.clear()
+  }
+  const noteName = (toaster: string | null) => {
+    const name = toaster ?? ''
+    if (mounted.has(name)) return
+    unmountedNames.add(name)
+    // With nothing mounted yet, the first `attach` schedules the check.
+    if (mounted.size > 0 && nameCheck === undefined) nameCheck = setTimer(checkNames, 0)
+  }
+
+  function attach(toaster?: string | null): () => void {
+    const name = toaster ?? ''
+    mounted.set(name, (mounted.get(name) ?? 0) + 1)
+    if (unmountedNames.size > 0 && nameCheck === undefined) nameCheck = setTimer(checkNames, 0)
+    let attached = true
+    return () => {
+      if (!attached) return
+      attached = false
+      const count = (mounted.get(name) ?? 1) - 1
+      if (count > 0) mounted.set(name, count)
+      else mounted.delete(name)
+    }
   }
 
   function show(title: string, o: ToastOptions = {}): string {
@@ -736,6 +838,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     entries.set(id, entry)
     set(entry, { ...entry.toast, state: initialState(entry) })
     restartTimer(entry)
+    noteName(entry.toast.toaster)
     emit()
     return id
   }
@@ -767,7 +870,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     if (typeof changes.title === 'string') next.title = changes.title
     if (changes.type !== undefined) next.type = typeOf(changes.type)
     if ('description' in changes) next.description = stringOrNull(changes.description)
-    if (changes.icon !== undefined) next.icon = stringOrNull(changes.icon)
+    if (changes.icon !== undefined) next.icon = iconOf(changes.icon)
     if (changes.image !== undefined) next.image = imageOf(changes.image)
     if (changes.progress !== undefined) next.progress = fraction(changes.progress)
     if (typeof changes.dismissible === 'boolean') next.dismissible = changes.dismissible
@@ -779,7 +882,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       entry.hasData = hasDataIn(changes.data)
     }
     if (changes.action !== undefined || changes.actions !== undefined) {
-      next.actions = actionsOf(changes)
+      next.actions = actionsOf(changes, dropped)
     }
     if (changes.onClose !== undefined) entry.onClose = changes.onClose
     if (changes.onRemove !== undefined) entry.onRemove = changes.onRemove
@@ -790,6 +893,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     }
 
     const moved = next.toaster !== entry.toast.toaster
+    if (moved) noteName(next.toaster)
     set(entry, next)
     // A visible toast that moves to another toaster meets that toaster's
     // limit as a toast added there would; a queued one waits its turn.
@@ -809,10 +913,23 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     emit()
   }
 
-  function runToastAction(id: string, index: number) {
+  function runToastAction(id: string, index: number, event?: ActionClick) {
     if (destroyed) return
     const toast = entries.get(id)?.toast
     const action = toast?.actions[index]
+    if (event) {
+      // While an action runs the links are aria-disabled, but a link still
+      // navigates: whatever the click (modified ones included) is
+      // swallowed, so nothing runs twice or leaves the page.
+      if (toast && toast.pendingAction !== null) {
+        event.preventDefault()
+        return
+      }
+      // As the reference: the browser opens a link its own way (new tab,
+      // new window…), and the toast stays as it is.
+      if (action && actionHref(action) !== undefined && isModifiedClick(event)) return
+      event.preventDefault()
+    }
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
 
     const run = {}
@@ -1019,6 +1136,9 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     dismiss()
     for (const entry of [...entries.values()]) remove(entry)
     actionRuns.clear()
+    if (nameCheck !== undefined) clearTimer(nameCheck)
+    nameCheck = undefined
+    unmountedNames.clear()
     emit()
   }
 
@@ -1060,7 +1180,8 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     pause,
     resume,
     timer,
-    runToastAction,
+    runAction: runToastAction,
+    attach,
     configure,
     clear,
     destroy,
@@ -1105,7 +1226,7 @@ function serverToast(value: unknown): ServerToast | null {
       // unusable gets it too.
       duration: requestedOf(value.duration),
       actions: Array.isArray(value.actions) ? (value.actions as ToastActionInput[]) : [],
-      icon: stringOrNull(value.icon),
+      icon: iconOf(value.icon),
       image: imageOf(value.image),
       progress: fraction(value.progress),
       dismissible: typeof value.dismissible === 'boolean' ? value.dismissible : true,

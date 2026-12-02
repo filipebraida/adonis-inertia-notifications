@@ -1,4 +1,4 @@
-// Ported in part from inertiaui/notifications (react/src/Toaster.tsx behaviour, docs/toasts/toaster.md), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/Toaster.tsx behaviour, docs/toasts/toaster.md), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { StrictMode } from 'react'
@@ -14,6 +14,7 @@ import {
   type ToastComponentProps,
   type ToasterProps,
 } from '../../../src/client/react/index.ts'
+import { iconClass } from '../../../src/client/react/classes.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -26,14 +27,16 @@ function boot() {
   return { bindings, client }
 }
 
-/** Runs `fn` as if on a server: no `window` global. */
+/** Runs `fn` as if on a server: no `window` and no `document` globals. */
 function withoutWindow<T>(fn: () => T): T {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')!
-  Reflect.deleteProperty(globalThis, 'window')
+  const names = ['window', 'document'] as const
+  const descriptors = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name)!)
+  for (const name of names) Reflect.deleteProperty(globalThis, name)
   try {
+    if (typeof document !== 'undefined') throw new Error('document is still defined')
     return fn()
   } finally {
-    Object.defineProperty(globalThis, 'window', descriptor)
+    names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
   }
 }
 
@@ -638,6 +641,47 @@ test.group('Toaster', (group) => {
     await show(() => toast.error('Oops', { duration: null }))
     within(item('Oops')).getByTestId('own-dismiss')
     assert.isNull(within(item('Oops')).queryByTestId('global'))
+  })
+
+  test('icon false renders no icon at all, nor the image', async ({ assert }) => {
+    boot()
+    const { item } = mount()
+    await show(() => {
+      toast.success('Bare', { icon: false, image: '/avatars/1.png', duration: null })
+      toast.success('Iconic', { duration: null })
+    })
+    const iconSpan = (title: string) =>
+      item(title).querySelector(`span[aria-hidden="true"][class*="${iconClass.split(' ')[0]}"]`)
+    assert.isNull(iconSpan('Bare'))
+    assert.isNull(item('Bare').querySelector('img'))
+    assert.isNotNull(iconSpan('Iconic'))
+    // The type is still announced before the title.
+    assert.include(item('Bare').textContent, 'Success: Bare')
+  })
+
+  test('a toast sent to a Toaster name nobody mounted warns once per name', async ({ assert }) => {
+    boot()
+    const warnings: string[] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '))
+    try {
+      render(
+        <>
+          <Toaster />
+          <Toaster name="uploads" />
+        </>
+      )
+      await show(() => {
+        toast('Seen', { toaster: 'uploads', duration: null })
+        toast('Lost', { toaster: 'ghost', duration: null })
+        toast('Lost again', { toaster: 'ghost', duration: null })
+      })
+      await act(() => tick(5))
+    } finally {
+      console.warn = original
+    }
+    assert.lengthOf(warnings, 1)
+    assert.include(warnings[0], 'no <Toaster name="ghost"> is mounted')
   })
 
   test('renderIcon replaces the icon', async () => {

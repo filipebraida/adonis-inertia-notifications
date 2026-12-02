@@ -1,3 +1,4 @@
+// Adapted from inertiaui/notifications (js/translations.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
 import {

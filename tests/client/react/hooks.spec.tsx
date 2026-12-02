@@ -214,7 +214,7 @@ test.group('React hooks', (group) => {
     const [first, last] = [seen[0], seen[seen.length - 1]]
     assert.equal(last.state.toasts.length, 1)
     assert.equal(last.state.queued, 0)
-    assert.strictEqual(last.toasts, last.state.toasts)
+    assert.deepEqual(last.toasts, last.state.toasts)
     for (const name of [
       'show',
       'update',
@@ -224,12 +224,47 @@ test.group('React hooks', (group) => {
       'pause',
       'resume',
       'dismiss',
-      'runToastAction',
+      'runAction',
     ] as const) {
       assert.isFunction(last[name])
       assert.strictEqual(first[name], last[name])
     }
-    assert.notProperty(last, 'store')
+    // The same functions as the `toast` helper: setup and teardown stay on the client.
+    for (const name of ['store', 'configure', 'clear', 'destroy', 'attach', 'runToastAction']) {
+      assert.notProperty(last, name)
+    }
+    client.destroy()
+  })
+
+  test('useToasts(name) keeps the toasts of that Toaster; without one, the unnamed', async ({
+    assert,
+  }) => {
+    const { client } = boot()
+    const seen: Record<string, string[]> = {}
+    function Probe({ name }: { name?: string }) {
+      seen[name ?? 'default'] = useToasts(name).toasts.map((t) => t.title)
+      return null
+    }
+    const { warnings, restore } = captureWarnings()
+    try {
+      render(
+        <>
+          <Probe />
+          <Probe name="sidebar" />
+        </>
+      )
+      await act(async () => {
+        client.toast.info('main', { duration: null })
+        client.toast.info('side', { duration: null, toaster: 'sidebar' })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      })
+    } finally {
+      restore()
+    }
+    assert.deepEqual(seen.default, ['main'])
+    assert.deepEqual(seen.sidebar, ['side'])
+    // The hook counts as showing its toasts: nothing to warn about.
+    assert.lengthOf(warnings, 0)
     client.destroy()
   })
 
@@ -277,7 +312,7 @@ test.group('React hooks', (group) => {
     client.destroy()
     assert.isNull(getNotificationsClient())
   })
-  test('the hooks return a runAction bound to the active client', async ({ assert }) => {
+  test('the hooks run actions through the active client', async ({ assert }) => {
     const { bindings } = boot()
     const seen: Array<{
       inbox: ReturnType<typeof useNotifications>
@@ -296,7 +331,11 @@ test.group('React hooks', (group) => {
     assert.strictEqual(first.toasts.runAction, last.toasts.runAction)
 
     last.inbox.runAction(action('/from-inbox'))
-    last.toasts.runAction(action('/from-toast'))
+    let id = ''
+    await act(async () => {
+      id = last.toasts.show('Go', { action: action('/from-toast') })
+    })
+    seen[seen.length - 1].toasts.runAction(id, 0)
     assert.deepEqual(
       bindings.visits.map((v) => v.url),
       ['/from-inbox', '/from-toast']
