@@ -119,6 +119,12 @@ async function setup(
     return ctx.response.attachment(fileURLToPath(new URL('../../package.json', import.meta.url)))
   })
   router.get('/poll', () => ({ counts: 1 }))
+  // A stream: the handler writes the head itself, as an SSE endpoint does.
+  router.get('/stream', (ctx: HttpContext) => {
+    ctx.toast.info('Streamed')
+    ctx.response.response.writeHead(200, { 'Content-Type': 'text/plain' })
+    ctx.response.response.end('data')
+  })
   router.get('/many', (ctx: HttpContext) => {
     // Each toast is about 1.5 KB once encoded: together far over the limit.
     for (let i = 0; i < 12; i++) ctx.toast.info(`Toast ${i} ${'x'.repeat(900)}`)
@@ -364,6 +370,63 @@ test.group('Toast flow', (group) => {
     assert.deepEqual(
       decode(poll.headers['x-notifications-toasts']).map((t: ToastData) => t.title),
       ['A']
+    )
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('redirect, then an EventSource lands first: the toast waits for the page', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    await agent.get('/redirect')
+    // What an EventSource (the Transmit stream) sends: nothing reads its headers.
+    const stream = await agent
+      .get('/poll')
+      .set('Accept', 'text/event-stream')
+      .set('Sec-Fetch-Mode', 'cors')
+      .set('Sec-Fetch-Dest', 'empty')
+    assert.isUndefined(stream.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['A'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('redirect, then a subresource (an image) lands first: the toast waits for the page', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    await agent.get('/redirect')
+    const image = await agent
+      .get('/poll')
+      .set('Accept', 'image/avif,image/webp,*/*')
+      .set('Sec-Fetch-Mode', 'no-cors')
+      .set('Sec-Fetch-Dest', 'image')
+    assert.isUndefined(image.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['A'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('a response whose headers were already sent is left alone; its toast waits', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    const res = await agent
+      .get('/stream')
+      .set('Accept', 'application/json')
+      .set('Sec-Fetch-Dest', 'empty')
+    assert.equal(res.text, 'data')
+    assert.isUndefined(res.headers['x-notifications-toasts'])
+  })
+
+  test('a fetch (destination empty, Accept JSON) still gets the header', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent
+      .get('/no-content')
+      .set('Accept', 'application/json')
+      .set('Sec-Fetch-Mode', 'cors')
+      .set('Sec-Fetch-Dest', 'empty')
+    assert.deepEqual(
+      decode(res.headers['x-notifications-toasts']).map((t: ToastData) => t.title),
+      ['Deleted']
     )
     assert.deepEqual(await rendered(agent), {})
   })

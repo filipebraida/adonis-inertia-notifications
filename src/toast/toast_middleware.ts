@@ -49,31 +49,32 @@ function uniqueById(toasts: ToastData[]): ToastData[] {
 }
 
 /**
- * Whether the request is the browser navigating (a link, a form, the
- * address bar, a download) rather than code calling the server (fetch,
- * `useHttp`, the inbox): nothing reads the response headers of a
- * navigation. In order:
+ * Whether the caller can read the response's headers: code that called the
+ * server (fetch, `useHttp`, the inbox) and handles the answer. A navigation
+ * (a link, a form, the address bar, a download), an `EventSource` (the
+ * Transmit stream) and a subresource (an image, a script, a font…) never
+ * look at them, so their toasts are kept for the next page. In order:
  *
- * 1. `Sec-Fetch-Mode` (every current browser, on https and localhost):
- *    `navigate` is a navigation, anything else (`cors`, `same-origin`,
- *    `no-cors`) is code. Else `Sec-Fetch-Dest`: `document` and the frame
- *    destinations are navigations.
- * 2. Without them (plain http on a LAN address, older browsers, other
- *    clients): `X-Requested-With` (Inertia's clients, jQuery) is code.
- * 3. Else an `Accept` that prefers JSON to HTML is code; anything else,
- *    no `Accept` and a bare `* / *` included, counts as a navigation, so
- *    the toasts are kept for the next page rather than put in a header
- *    nobody may read.
+ * 1. `Accept: text/event-stream` (an `EventSource`) never reads them.
+ * 2. With `Sec-Fetch-Dest` (every current browser, on https and
+ *    localhost): only `empty`, the destination of fetch and XHR, reads them.
+ * 3. With only `Sec-Fetch-Mode`: `cors` and `same-origin` read them;
+ *    `navigate` and `no-cors` (subresources) do not.
+ * 4. Without them (plain http on a LAN address, older browsers, other
+ *    clients): `X-Requested-With` (Inertia's clients, jQuery) reads them,
+ *    then an `Accept` that prefers JSON to HTML. Anything else, no `Accept`
+ *    and a bare `* / *` included, does not.
  */
-export function isNavigation(request: HttpContext['request']): boolean {
-  const mode = request.header('sec-fetch-mode')
-  if (mode) return mode === 'navigate' || mode === 'nested-navigate'
-  const dest = request.header('sec-fetch-dest')
-  if (dest) return ['document', 'iframe', 'frame', 'embed', 'object'].includes(dest)
-  if (request.header('x-requested-with')) return false
+export function readsHeaders(request: HttpContext['request']): boolean {
   const accept = request.header('accept')
-  if (!accept) return true
-  return request.accepts(['html', 'json']) !== 'json'
+  if (accept?.includes('text/event-stream')) return false
+  const dest = request.header('sec-fetch-dest')
+  if (dest) return dest === 'empty'
+  const mode = request.header('sec-fetch-mode')
+  if (mode) return mode === 'cors' || mode === 'same-origin'
+  if (request.header('x-requested-with')) return true
+  if (!accept) return false
+  return request.accepts(['html', 'json']) === 'json'
 }
 
 /**
@@ -85,11 +86,14 @@ export function isNavigation(request: HttpContext['request']): boolean {
  *   `flashToasts` picks them up. Toasts flashed by the previous request and
  *   not rendered yet go along, since flash messages only last one request
  *   and a redirect chain would otherwise lose them.
- * - A navigation to something that is not an Inertia page (a download, a
- *   plain HTML or text page; see `isNavigation`) cannot show them either:
- *   they are flashed like a redirect's, for the next Inertia page.
- * - Any other response to a non-Inertia request (a fetch or `useHttp` call
- *   answered with JSON, a 204, text, a file…) gets them in a header, base64
+ * - A non-Inertia request whose caller never reads the headers (a
+ *   navigation to a download or a plain page, an `EventSource`, an image or
+ *   another subresource; see `readsHeaders`) cannot show them either: they
+ *   are flashed like a redirect's, for the next Inertia page. So are they
+ *   when the response's headers were already sent (a stream).
+ * - The answer to a non-Inertia request from code that reads the headers (a
+ *   fetch or `useHttp` call answered with JSON, a 204, text, a file…) gets
+ *   them in a header, base64
  *   so any UTF-8 title survives as a header value, together with the ones
  *   the previous request flashed and no page showed yet (a poll landing
  *   right after a redirect). They are not flashed as well, so a toast never
@@ -161,8 +165,9 @@ export default class ToastMiddleware {
     if (redirect) return this.#flash(ctx)
 
     if (!request.header('X-Inertia')) {
-      // Nothing reads the headers of a navigation: keep them for the next page.
-      if (isNavigation(request)) return this.#flash(ctx)
+      // Nobody would read the header (a navigation, a stream, a subresource),
+      // or it can no longer be set: keep them for the next page.
+      if (!readsHeaders(request) || response.response.headersSent) return this.#flash(ctx)
 
       // Whatever the body (JSON, none, text, a file), the caller reads
       // headers: `fromHeaders()` for a fetch, the http client on its own.

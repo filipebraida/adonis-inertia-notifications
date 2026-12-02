@@ -325,26 +325,29 @@ Toast.configureUsing((toast) => toast.position('top-right'))
 
 How the queued toasts reach the browser:
 
-| Response                                                                        | Delivery                                                                                                                                            |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Inertia page rendered in this request                                           | The page's top-level `flash`, under `notifications.toasts` (via `flashToasts`).                                                                     |
-| Redirect (or Inertia 409 location)                                              | Session flash, then the next page's `flash`. Survives redirect chains.                                                                              |
-| A navigation to a non-Inertia answer (a download, a plain HTML or text page)    | Session flash, like a redirect: nothing reads a navigation's headers, so they show on the next Inertia page.                                        |
-| Any answer to a programmatic non-Inertia request (fetch, `useHttp`: JSON, 204…) | `X-Notifications-Toasts` header: base64 of the JSON array, with the toasts the previous request flashed and no page showed yet. Never also flashed. |
-| Anything else (an Inertia request answered without a page)                      | Dropped, so they never pop up on an unrelated later page.                                                                                           |
+| Response                                                                                                                                             | Delivery                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inertia page rendered in this request                                                                                                                | The page's top-level `flash`, under `notifications.toasts` (via `flashToasts`).                                                                     |
+| Redirect (or Inertia 409 location)                                                                                                                   | Session flash, then the next page's `flash`. Survives redirect chains.                                                                              |
+| A non-Inertia request whose caller never reads headers (a navigation to a download or a plain page, an `EventSource`, an image or other subresource) | Session flash, like a redirect, so they show on the next Inertia page. Also when the headers were already sent (a stream).                          |
+| Any answer to a non-Inertia request from code that reads headers (fetch, `useHttp`: JSON, 204…)                                                      | `X-Notifications-Toasts` header: base64 of the JSON array, with the toasts the previous request flashed and no page showed yet. Never also flashed. |
+| Anything else (an Inertia request answered without a page)                                                                                           | Dropped, so they never pop up on an unrelated later page.                                                                                           |
 
 So `ctx.toast.success('Deleted'); return response.noContent()` shows its toast
 for a `fetch` (`toast.fromHeaders(res.headers)`) or a `useHttp`/`http` call
 (read on its own), and on the next page after a plain link to an export.
 
-**Navigation or programmatic** (`isNavigation`, exported from
-`adonis-inertia-notifications/toast_middleware`): `Sec-Fetch-Mode: navigate`
-(or, without it, a `Sec-Fetch-Dest` of `document` or a frame) is a
-navigation, any other `Sec-Fetch-Mode` is code. Browsers send these on https
-and localhost. Without them, `X-Requested-With` (Inertia's clients send it)
-means code, then an `Accept` that prefers JSON to HTML means code; anything
-else, no `Accept` at all included, is treated as a navigation, so the toasts
-wait for the next page instead of riding a header nobody may read.
+**Who reads the header** (`readsHeaders`, exported from
+`adonis-inertia-notifications/toast_middleware`): never an `EventSource`
+(`Accept: text/event-stream`, such as the Transmit stream). With
+`Sec-Fetch-Dest`, only `empty` (fetch, XHR): a `document` (navigation), an
+`image`, `script`, `style`, `font` and the other subresources do not. With
+only `Sec-Fetch-Mode`, `cors` and `same-origin` do; `navigate` and `no-cors`
+do not. Browsers send these on https and localhost. Without them,
+`X-Requested-With` (Inertia's clients send it) reads the header, then an
+`Accept` that prefers JSON to HTML; anything else, no `Accept` at all
+included, does not, so the toasts wait for the next page instead of riding a
+header nobody reads.
 
 > `X-Notifications-Toasts` is a response **header**, and proxies and load
 > balancers often cap headers at 4–8 KB. The middleware keeps the encoded

@@ -218,10 +218,11 @@ event?)` (a modified click on a link action is left to the browser).
   `.action(label, url)` next to `.action(ToastAction)`;
   `Toast.configureUsing(fn)` for defaults applied to every new toast
   (process-wide, `null` removes it).
-- **Breaking:** the toast middleware tells navigations from programmatic
-  requests (`isNavigation`: `Sec-Fetch-Mode`/`Sec-Fetch-Dest`, then
-  `X-Requested-With`, then an `Accept` preferring JSON; no hint counts as a
-  navigation). A programmatic non-Inertia request gets the toasts in the
+- **Breaking:** the toast middleware sends the header only to callers that
+  read it (`readsHeaders`: never an `EventSource`; `Sec-Fetch-Dest: empty`,
+  else `Sec-Fetch-Mode` `cors`/`same-origin`, else `X-Requested-With` or an
+  `Accept` preferring JSON); navigations, streams and subresources keep the
+  toasts for the next page. Such a non-Inertia request gets the toasts in the
   `X-Notifications-Toasts` header whatever the body (a 204, text, a file),
   so `ctx.toast.success('Deleted'); return response.noContent()` shows its
   toast, together with the toasts the previous request flashed and no page
