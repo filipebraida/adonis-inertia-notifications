@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (react/src/ItemGroup.tsx), MIT, © Protone Media B.V.
-import { useId, useState, type ReactNode, type Ref } from 'react'
+import { memo, useCallback, useId, useState, type ReactNode, type Ref } from 'react'
 
 import type { InboxItem } from '../../wire.js'
 import { itemLabel, type InboxGroup } from '../ui/inbox_item.js'
@@ -14,10 +14,14 @@ export interface ItemGroupProps extends Omit<
   group: InboxGroup
   /** The ids of the selected items (with `selectable`). */
   selectedIds?: readonly string[]
-  /** Called when the user checks or unchecks one of the group's items. */
+  /**
+   * Called when the user checks or unchecks one of the group's items. Keep
+   * it stable (`useCallback`): the items are memoized.
+   */
   onSelect?: (id: string, selected: boolean) => void
   /**
-   * Replaces each item's content. Receives the item, the current time and
+   * Replaces each item's content. Keep it stable.
+   * Receives the item, the current time and
    * the props of the built-in item, so it may fall back to
    * `<NotificationItem {...props} />`.
    */
@@ -35,8 +39,11 @@ export interface ItemGroupProps extends Omit<
  * an item, and the other items of its group behind a "Show N more" toggle.
  * Each list item is focusable (`[data-inbox-item][data-inbox-id]`) for the
  * list's keyboard shortcuts.
+ *
+ * Memoized like `NotificationItem`; the items inside get one stable
+ * `onSelect`, so selecting an item renders only that item again.
  */
-export function ItemGroup({
+export const ItemGroup = memo(function ItemGroupComponent({
   group,
   selectedIds,
   onSelect,
@@ -46,6 +53,12 @@ export function ItemGroup({
 }: ItemGroupProps) {
   const [expanded, setExpanded] = useState(false)
   const id = useId()
+  // One callback for every item (the item says which one), so the memoized
+  // items keep their props while the selection changes elsewhere.
+  const select = useCallback(
+    (value: boolean, item: InboxItem) => onSelect?.(item.id, value),
+    [onSelect]
+  )
 
   // A group whose other items all left starts collapsed when the next one arrives.
   if (expanded && group.others.length === 0) setExpanded(false)
@@ -56,7 +69,7 @@ export function ItemGroup({
       ...shared,
       item,
       selected: selectedIds?.includes(item.id) ?? false,
-      onSelect: onSelect ? (value: boolean) => onSelect(item.id, value) : undefined,
+      onSelect: onSelect ? select : undefined,
     }
     return (
       <li
@@ -100,4 +113,4 @@ export function ItemGroup({
       </>
     )
   )
-}
+})

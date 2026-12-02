@@ -178,8 +178,10 @@ test.group('build output', (group) => {
     const entry = join(OUT_DIR, 'src/client/react/index.js')
     const built = await import(pathToFileURL(entry).href)
     assert.isFunction(built.Toaster)
-    assert.isFunction(built.NotificationItem)
-    assert.isFunction(built.ItemGroup)
+    // Memoized components: React's memo objects.
+    for (const name of ['NotificationItem', 'ItemGroup']) {
+      assert.equal(built[name]?.$$typeof, Symbol.for('react.memo'), name)
+    }
     assert.isFunction(built.InboxHeader)
     assert.isFunction(built.SelectionBar)
     assert.isFunction(built.useSelection)

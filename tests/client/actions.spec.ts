@@ -591,6 +591,78 @@ test.group('runItemAction', (group) => {
     assert.deepEqual(pendingActions(), {})
   })
 
+  /** A click as the browser reports it; `prevented` tells whether the default was prevented. */
+  const click = (over: Partial<MouseEvent> = {}) => {
+    const event = {
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      prevented: false,
+      preventDefault() {
+        event.prevented = true
+      },
+      ...over,
+    }
+    return event
+  }
+
+  test('a modified click on a GET link marks read, leaves it to the browser, takes no lock', async ({
+    assert,
+  }) => {
+    const { api, bindings, shown, posts, visits, pendingActions } = await approval([view])
+    const event = click({ ctrlKey: true })
+    await runItemAction(api, shown(), 0, bindings, event)
+    assert.isFalse(event.prevented)
+    assert.lengthOf(visits(), 0)
+    assert.lengthOf(opened, 0)
+    assert.deepEqual(pendingActions(), {})
+    assert.deepEqual(posts(), [[`${BASE}/${A}/read`, undefined]])
+  })
+
+  test('a middle click on a GET link with a result also completes the item', async ({ assert }) => {
+    const receipt = { ...view, result: 'Opened' }
+    const { api, bindings, shown, posts, answer } = await approval([receipt])
+    const event = click({ button: 1 })
+    const done = runItemAction(api, shown(), 0, bindings, event)
+    assert.isFalse(event.prevented)
+    // The completion shows at once, before the server answers.
+    assert.equal(shown().result?.message, 'Opened')
+    answer()
+    await done
+    assert.deepEqual(posts(), [
+      [`${BASE}/${A}/read`, undefined],
+      [`${BASE}/${A}/complete`, { action: 0 }],
+    ])
+    assert.equal(shown().result?.message, 'Opened')
+  })
+
+  test('a modified click while the item is busy is swallowed and does nothing', async ({
+    assert,
+  }) => {
+    const receipt = { ...view, result: 'Opened' }
+    const { api, bindings, shown, posts, visits } = await approval([approve, receipt])
+    void runItemAction(api, shown(), 0, bindings, click())
+    const before = posts().length
+    const event = click({ metaKey: true })
+    await runItemAction(api, shown(), 1, bindings, event)
+    assert.isTrue(event.prevented)
+    assert.lengthOf(visits(), 1)
+    assert.lengthOf(posts(), before)
+  })
+
+  test('a plain click prevents the default and runs the action', async ({ assert }) => {
+    const { api, bindings, shown, visits } = await approval([view])
+    const event = click()
+    void runItemAction(api, shown(), 0, bindings, event)
+    assert.isTrue(event.prevented)
+    assert.deepEqual(
+      visits().map((v) => v.url),
+      ['/expenses/9']
+    )
+  })
+
   test('an item already completed runs none of its actions', async ({ assert }) => {
     const { api, bindings, shown, posts, visits } = await approval([approve, view], {
       result: { action: 0, message: 'Approved', completedAt: 'x' },

@@ -17,8 +17,12 @@ export interface TooltipProps {
   text: string
   /** The key that runs the control from the list, shown after the text. */
   shortcut?: string
-  /** One element, the control (a button). It gets `aria-describedby` while the tooltip shows. */
-  children: ReactElement<{ 'aria-describedby'?: string; 'title'?: string }>
+  /**
+   * One element, the control (a button). While the tooltip shows, it gets
+   * `aria-describedby` only when its `aria-label` does not already hold
+   * `text`.
+   */
+  children: ReactElement<{ 'aria-describedby'?: string; 'aria-label'?: string; 'title'?: string }>
 }
 
 const subscribeNothing = () => () => {}
@@ -26,8 +30,7 @@ const subscribeNothing = () => () => {}
 /**
  * Shows the name of an icon-only control, with its keyboard shortcut, on
  * hover and keyboard focus. The tooltip is a `popover="manual"` in the top
- * layer, so the panel's overflow never clips it; the control refers to it
- * with `aria-describedby` while it shows. Without the Popover API (and on
+ * layer, so the panel's overflow never clips it. Without the Popover API (and on
  * the server, and until hydration), the control gets a `title` instead.
  */
 export function Tooltip({ text, shortcut, children }: TooltipProps) {
@@ -53,11 +56,17 @@ export function Tooltip({ text, shortcut, children }: TooltipProps) {
     if (open) controller.current?.mount()
   }, [open])
 
+  // As the reference: a control whose accessible name already holds the
+  // text (and whose aria-keyshortcuts holds the key) is not described by
+  // the tooltip, or screen readers would read it twice. Only a tooltip that
+  // adds to the name is referred to.
+  const name = children.props['aria-label']
+  const describes = !(typeof name === 'string' && name.includes(text))
   const own = children.props['aria-describedby']
   const control = native
-    ? cloneElement(children, {
-        'aria-describedby': [own, open ? id : undefined].filter(Boolean).join(' ') || undefined,
-      })
+    ? describes && open
+      ? cloneElement(children, { 'aria-describedby': [own, id].filter(Boolean).join(' ') })
+      : children
     : cloneElement(children, { title: shortcut ? `${text} (${shortcut})` : text })
 
   return (

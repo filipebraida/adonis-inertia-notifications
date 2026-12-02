@@ -1,6 +1,7 @@
 import { useRef, useSyncExternalStore } from 'react'
 
 import type { ActionData, InboxItem } from '../../wire.js'
+import type { ActionClick } from '../core/toast_store.js'
 import {
   runAction,
   runItemAction,
@@ -20,8 +21,10 @@ export type InboxSharedActions = Pick<
   /**
    * Runs an item's action (`runItemAction` through this client): saves its
    * `result` once it succeeded; `pendingActions` shows it while it runs.
+   * Pass the click event of a link action: a modified or middle click is
+   * left to the browser and only marks the item read (and completes it).
    */
-  runItemAction(item: InboxItem, index: number): Promise<void>
+  runItemAction(item: InboxItem, index: number, event?: ActionClick): Promise<void>
   /** Clears `actionError`, the last failed action. */
   clearActionError(): void
 }
@@ -73,7 +76,7 @@ export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedA
       refresh: inbox.refresh,
       clearActionError: inbox.clearError,
       runAction: (action) => runAction(action, bindings),
-      runItemAction: (item, index) => runItemAction(inbox, item, index, bindings),
+      runItemAction: (item, index, event) => runItemAction(inbox, item, index, bindings, event),
     }
     sharedCache.set(inbox, actions)
   }

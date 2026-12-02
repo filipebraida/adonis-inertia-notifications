@@ -917,7 +917,7 @@ View state:
 | `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                           |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                              |
 | `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`).                                                                                                                                                                                                       |
-| `runItemAction(item, index)`           | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                       |
+| `runItemAction(item, index, event?)`   | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                       |
 | `runAction(action)`                    | Run an item action: Inertia visit, external link or DOM event.                                                                                                                                                                                                          |
 
 Every action is bound once per client (view actions once per view), so the
@@ -1044,6 +1044,14 @@ const { runItemAction, pendingActions } = useNotifications()
 Outside React, `runItemAction(client.inbox, item, index, client.bindings)`
 from `./client` does the same. Call it synchronously in the click handler:
 a new tab opened later (after an `await`) is blocked as a popup.
+
+When the action renders as a link (`<a href>`: a GET action with a safe
+url), pass the click as the last argument (`event`). A plain click is
+then prevented and runs the action. A modified or middle click is left
+to the browser, which opens the link; the item is only marked read, and
+completed when the action declares a `result`. While the item's action
+runs, every click is prevented and does nothing. Without an event
+(keyboard shortcuts), the action runs.
 
 It marks the item read, runs the action through `runAction` (url rule,
 visit defaults, `only`, `newTab`) and, when the action declares a `result`
@@ -1464,38 +1472,66 @@ function Inbox({ now }: { now: number }) {
   path or http(s) only) and `<time>` (relative text, full date in `title`);
   its actions, or `item.result.message` (else `inbox_result_done`) once one
   completed; and the read/unread, archive/unarchive and delete controls.
+  The signatures, for reference:
+
+```ts
+// Props of <NotificationItem> (all memo-friendly: keep the objects and callbacks stable)
+onItemClick?: (item: InboxItem, event: MouseEvent) => void
+onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+onSelect?: (selected: boolean, item: InboxItem) => void
+
+// Props of <ItemGroup>, on top of the item's
+onSelect?: (id: string, selected: boolean) => void
+renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
+itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
+
+// Helpers (./client and ./react)
+itemControls(item, allowedActions): { read: 'read' | 'unread' | null; archive: 'archive' | 'unarchive' | null; delete: boolean }
+runItemControl(inbox, control, id): Promise<void> // 'delete' runs remove()
+runItemAction(inbox, item, index, bindings, event?): Promise<void>
+```
+
 - Controls come strictly from `allowedActions` (the inbox state's, or the
   `allowedActions` prop): what the server does not allow never shows.
-  `itemControls(item, allowedActions)` and `runItemControl(inbox, control,
-id)` (`./client`, `./react`) do the same for a custom item; `delete` runs
-  `remove()`.
-- A click on the item runs `open(item, event)` (marks it read, visits its
-  url; a modified click on the link is left to the browser).
-  `onItemClick(item, event)` runs first: `event.preventDefault()` handles it
-  instead. An action click runs `runItemAction` (`onAction(item, index,
-event)` first, same rule); while it runs, the item's actions are
-  `aria-disabled` and the running one `aria-busy`. GET actions with a safe
-  url are links, as in the Toaster.
+  `itemControls` and `runItemControl` do the same for a custom item.
+- A click on the item runs `open(item, event)`: it marks the item read and
+  visits its url. A modified or middle click on the title link is left to
+  the browser and still marks the item read. `onItemClick` runs first; its
+  `event.preventDefault()` handles the click instead. A click that ends a
+  text selection does not open an item without a link.
+- An action click runs `runItemAction` with the click. `onAction` runs
+  first, under the same rule, except while an action of the item runs:
+  then every click is swallowed and `onAction` is not called. The running
+  action is `aria-busy` and the others `aria-disabled`. GET actions with a
+  safe url are links, as in the Toaster: a modified or middle click opens
+  them in the browser and marks the item read, and, when the action
+  declares a `result`, completes it.
 - `now` (ms) comes from the parent: the item starts no timer, so one clock
-  ticking every minute serves the whole list. `locale` sets the `Intl`
-  formats.
-- `selectable`, `selected` and `onSelect(selected)` add a checkbox named
+  ticking every minute serves the whole list. A time ahead of it (a server
+  clock running ahead) reads "Just now". `locale` sets the `Intl` formats;
+  a locale `Intl` rejects falls back to the default one.
+- `selectable`, `selected` and `onSelect` add a checkbox named
   "Select: {title}".
 - `labels` (`InboxItemLabels`: `itemControl`, `markAsRead`, `markAsUnread`,
   `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
   `resultDone`, `showMore`, `showLess`) replace the translations; `classes`
   (`InboxClasses`: `item`, `media`, `title`, `body`, `time`, `action`,
   `result`, `control`) are merged over the built-in classes.
-- `<ItemGroup group now />` renders the focusable `<li data-inbox-item
-data-inbox-id>` of an item and, for a group from `groupItems(items)`
-  (items sharing `group`, gathered at the place of the newest one), the
-  others behind a "Show N more" toggle (`aria-expanded`, `aria-controls`).
-  It takes the item's props plus `selectedIds`, `onSelect(id, selected)`,
-  `renderItem(item, now, props)` (fall back with `<NotificationItem
-{...props} />`) and `itemRef(item)` (a ref for the seen tracker; keep it
-  stable per id).
+- Both components are memoized: an item renders again only when its props
+  (or its own running action) change. Keep `labels`, `classes`, `icons`,
+  `onItemClick`, `onAction`, `onSelect` and `renderItem` stable (module
+  constants, `useMemo`, `useCallback`).
+- `<ItemGroup group now />` renders the focusable list item
+  (`[data-inbox-item][data-inbox-id]`) of an item and, for a group from
+  `groupItems(items)` (items sharing `group`, gathered at the place of the
+  newest one), the others behind a "Show N more" toggle (`aria-expanded`,
+  `aria-controls`). A custom `renderItem` may fall back to the built-in
+  item with `<NotificationItem {...props} />`; `itemRef` hands each list
+  item to the seen tracker (return the same callback for an id).
 - The icon-only controls show a tooltip with their name and shortcut
   (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
+  The control's accessible name already says it, so the tooltip is not
+  referred to with `aria-describedby`.
 - The title starts with a screen-reader-only "Unread:" on unread items, so
   in tests query the title by `[data-inbox-title]`, not by its text.
 

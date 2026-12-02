@@ -2,6 +2,7 @@
 import type { ActionData, InboxItem } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
 import { listedItem, setPendingAction, type InboxApi } from './inbox_store.js'
+import { claimActionClick, type ActionClick } from './toast_store.js'
 import type { InertiaBindings, VisitOptions } from './inertia.js'
 
 /**
@@ -194,19 +195,40 @@ export function runAction(
  * and another call for it does nothing; so does a call for an item already
  * completed. The promise settles at that point; a failed save does not
  * reject it (the row rolls back and `actionError` is set, like any action).
+ *
+ * Pass the click `event` when the action control is a link (a GET action
+ * with a safe url renders as `<a href>`), as the reference does:
+ * - a modified or middle click is left to the browser, which opens the
+ *   link its own way; here the item is only marked read and, when the
+ *   action declares a `result`, completed (no lock, no visit);
+ * - a click while the item's action runs is swallowed (default prevented);
+ * - any other click has its default prevented and runs the action.
+ * Without an event (keyboard shortcuts, code), the action runs.
  */
 export function runItemAction(
   inbox: InboxApi,
   item: InboxItem,
   index: number,
-  bindings: InertiaBindings | null | undefined
+  bindings: InertiaBindings | null | undefined,
+  event?: ActionClick
 ): Promise<void> {
   const action = item.actions[index]
   if (!action) return Promise.resolve()
+  const busy = item.id in inbox.store.getSnapshot().pendingActions
+  const claim = claimActionClick(action, event, busy)
+  if (claim === 'blocked') return Promise.resolve()
   // The copy a list shows may be newer than the caller's (completed since).
   const current = listedItem(inbox, item.id) ?? item
   if (current.result !== null) return Promise.resolve()
-  if (item.id in inbox.store.getSnapshot().pendingActions) return Promise.resolve()
+  if (claim === 'browser') {
+    // The browser follows the link; what can be known here is that the
+    // user opened it.
+    const saving: Array<Promise<void>> = []
+    if (current.readAt === null) saving.push(inbox.read(item.id))
+    if (action.result) saving.push(inbox.complete(item.id, index))
+    return Promise.all(saving).then(() => {})
+  }
+  if (busy) return Promise.resolve()
   setPendingAction(inbox, item.id, index)
 
   if (current.readAt === null) void inbox.read(item.id)

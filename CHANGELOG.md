@@ -193,6 +193,18 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - `theme.css` places an item's controls (`.notifications-inbox-controls`):
   over the end of the title on devices that hover, in a row below the text
   on touch screens.
+- `runItemAction(inbox, item, index, bindings, event?)` and the hook's
+  `runItemAction(item, index, event?)` take the click of a link action: a
+  modified or middle click is left to the browser and marks the item read
+  (and completes it when the action declares a `result`), as the reference
+  does; a click while the item's action runs is prevented.
+- `NotificationItem` and `ItemGroup` are memoized; the item's `onSelect` is
+  `(selected, item)`, so one stable callback serves a list.
+- `open(item, event)` no longer warns on every click of an item whose url
+  the url rule refuses: it marks the item read and stops there. A middle
+  click on an item's title marks it read too.
+- A relative time ahead of the browser's clock reads "Just now"; a locale
+  `Intl` rejects falls back to the default one instead of throwing.
 - Fix: logging out (`hydrate(null)`) while an item's action runs keeps that
   item locked in `pendingActions` until the action settles, so a second
   click cannot run it again.

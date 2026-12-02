@@ -1575,11 +1575,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The copy a list shows may be newer than the one the caller holds.
       const current = collectKnown().get(item.id) ?? item
       if (current.readAt === null) void api.read(item.id)
-      if (!item.url) return
+      // Only a url the rule accepts was rendered as a link and may be
+      // visited; any other is no link at all (and not worth a warning).
+      const href = itemHref(item)
+      if (href === undefined) return
       // A modified click opens the row's link the browser's way (new tab...).
       if (event && isModifiedClick(event)) return
       event?.preventDefault()
-      runAction(linkTo(item.url), options.bindings ?? null)
+      runAction(linkTo(href), options.bindings ?? null)
     },
 
     onArrival(listener) {

@@ -76,6 +76,16 @@ test.group('inbox item helpers', () => {
     assert.include(absoluteTime('2026-11-15T12:00:00Z', 'en'), '2026')
   })
 
+  test('a time ahead of the clock reads as just now; a bad locale falls back', ({ assert }) => {
+    const now = Date.parse('2026-11-15T12:00:00Z')
+    // The server's clock may run ahead of the browser's.
+    assert.equal(relativeTime('2026-11-15T12:05:00Z', now, 'en', 'Just now'), 'Just now')
+    assert.equal(relativeTime('2026-11-16T12:00:00Z', now, 'en', 'Just now'), 'Just now')
+    // An invalid tag never throws: the default locale is used instead.
+    assert.isNotEmpty(relativeTime('2026-11-15T11:55:00Z', now, 'not a locale!', 'Just now'))
+    assert.include(absoluteTime('2026-11-15T12:00:00Z', 'not a locale!'), '2026')
+  })
+
   test('shows up to two initials of an actor without an avatar', ({ assert }) => {
     assert.equal(initials('sophie  martin'), 'SM')
     assert.equal(initials('Maria Garcia Smith'), 'MG')

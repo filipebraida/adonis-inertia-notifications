@@ -443,7 +443,9 @@ test.group('NotificationItem', (group) => {
       assert.equal(tooltip.getAttribute('popover'), 'manual')
       assert.equal(tooltip.textContent, 'ArchiveE')
       assert.equal(tooltip.querySelector('kbd')?.textContent, 'E')
-      assert.equal(button.getAttribute('aria-describedby'), tooltip.id)
+      // The control's name already says it ("Archive: Invoice 42 paid") and
+      // aria-keyshortcuts the key: the tooltip is for sighted users only.
+      assert.isNull(button.getAttribute('aria-describedby'))
     } finally {
       // Unmount while the stubs are still there: the tooltip cleans up.
       cleanup()
@@ -452,6 +454,168 @@ test.group('NotificationItem', (group) => {
       delete proto.getAnimations
       delete proto.animate
     }
+  })
+
+  test('an item without a safe url is read on click, with no warning and no visit', async ({
+    assert,
+  }) => {
+    const { bindings, posts } = await boot()
+    const warnings: unknown[] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => void warnings.push(args)
+    try {
+      const { root } = mount({ item: unread({ url: 'javascript:alert(1)' }) })
+      await act(async () => {
+        fireEvent.click(root.querySelector('p')!)
+        await tick()
+      })
+    } finally {
+      console.warn = original
+    }
+    assert.deepEqual(warnings, [])
+    assert.lengthOf(bindings.visits, 0)
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/read`])
+  })
+
+  test('a click that ends a text selection does not open an item without a url', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const { root } = mount({ item: unread({ url: null }) })
+    const original = window.getSelection
+    window.getSelection = (() => ({ isCollapsed: false })) as unknown as typeof window.getSelection
+    try {
+      await act(async () => {
+        fireEvent.click(root.querySelector('p')!)
+        await tick()
+      })
+    } finally {
+      window.getSelection = original
+    }
+    assert.deepEqual(posts(), [])
+  })
+
+  test('a middle click on the title marks the item read and is left to the browser', async ({
+    assert,
+  }) => {
+    const { bindings, posts } = await boot()
+    const { title } = mount()
+    let prevented = true
+    await act(async () => {
+      prevented = !fireEvent(
+        title(),
+        new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+      )
+      await tick()
+    })
+    assert.isFalse(prevented)
+    assert.lengthOf(bindings.visits, 0)
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/read`])
+  })
+
+  test('a modified or middle click on a GET action marks the item read', async ({ assert }) => {
+    const { bindings, posts } = await boot()
+    const { actions } = mount()
+    await act(async () => {
+      fireEvent.click(actions()[0], { ctrlKey: true })
+      await tick()
+    })
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/read`])
+    let prevented = true
+    await act(async () => {
+      prevented = !fireEvent(
+        actions()[0],
+        new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+      )
+      await tick()
+    })
+    assert.isFalse(prevented)
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('a click on an action of a busy item is swallowed before onAction', async ({ assert }) => {
+    const { bindings } = await boot()
+    const approve = { ...getAction('Approve', '/approve'), method: 'post' as const }
+    const calls: number[] = []
+    const { actions } = mount({
+      item: unread({ actions: [approve, getAction('View', '/v')] }),
+      onAction: (_, index) => calls.push(index),
+    })
+    await act(async () => {
+      fireEvent.click(actions()[0])
+    })
+    let prevented = false
+    await act(async () => {
+      prevented = !fireEvent.click(actions()[1])
+    })
+    assert.isTrue(prevented)
+    assert.deepEqual(calls, [0])
+    assert.lengthOf(bindings.visits, 1)
+  })
+
+  test('an unchanged item does not render again when a sibling changes', async ({ assert }) => {
+    await boot()
+    const renders: Record<string, number> = { a: 0, b: 0 }
+    const counter = (name: string) =>
+      function Counter() {
+        renders[name]++
+        return null
+      }
+    // Stable across renders, as the props' docs ask.
+    const icons = { a: counter('a'), b: counter('b') }
+    const first = unread({ icon: 'a', actor: null })
+    const second = item(ID2, { icon: 'b', actor: null })
+    const view = render(
+      <>
+        <NotificationItem item={first} now={NOW} icons={icons} />
+        <NotificationItem item={second} now={NOW} icons={icons} />
+      </>
+    )
+    const before = { ...renders }
+    view.rerender(
+      <>
+        <NotificationItem item={first} now={NOW} icons={icons} />
+        <NotificationItem item={{ ...second, title: 'Changed' }} now={NOW} icons={icons} />
+      </>
+    )
+    assert.equal(renders.a, before.a)
+    assert.equal(renders.b, before.b + 1)
+  })
+
+  test('selecting one item of a list renders only that item again', async ({ assert }) => {
+    await boot()
+    const renders: Record<string, number> = { a: 0, b: 0 }
+    const counter = (name: string) =>
+      function Counter() {
+        renders[name]++
+        return null
+      }
+    const icons = { a: counter('a'), b: counter('b') }
+    const groups = groupItems([
+      unread({ icon: 'a', actor: null, group: null }),
+      item(ID2, { icon: 'b', actor: null, group: null }),
+    ])
+    const onSelect = () => {}
+    const list = (selected: string[]) => (
+      <ul>
+        {groups.map((g) => (
+          <ItemGroup
+            key={g.key}
+            group={g}
+            now={NOW}
+            icons={icons}
+            selectable
+            selectedIds={selected}
+            onSelect={onSelect}
+          />
+        ))}
+      </ul>
+    )
+    const view = render(list([]))
+    const before = { ...renders }
+    view.rerender(list([ID2]))
+    assert.equal(renders.a, before.a)
+    assert.equal(renders.b, before.b + 1)
   })
 
   test('renders on the server without a window', ({ assert }) => {

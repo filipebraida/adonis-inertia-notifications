@@ -1,10 +1,16 @@
 // Adapted from inertiaui/notifications (react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
-import { useCallback, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import {
+  memo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 
 import type { InboxItem } from '../../wire.js'
 import { isImageUrl } from '../../url_rule.js'
 import { itemHref } from '../core/inbox_store.js'
-import { claimActionClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import {
   absoluteTime,
@@ -50,27 +56,33 @@ export interface NotificationItemProps {
   selectable?: boolean
   /** Whether the checkbox is checked. */
   selected?: boolean
-  /** Called when the user checks or unchecks the item. */
-  onSelect?: (selected: boolean) => void
+  /**
+   * Called when the user checks or unchecks the item, with the item, so one
+   * callback serves a whole list. Keep it stable (`useCallback`): the item
+   * is memoized and a new function renders it again.
+   */
+  onSelect?: (selected: boolean, item: InboxItem) => void
   /**
    * Called on a click on the item (its title link included) before it opens
    * (`open(item, event)`: marks it read and visits its url). Call
-   * `event.preventDefault()` to handle the click instead.
+   * `event.preventDefault()` to handle the click instead. Keep it stable.
    */
   onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
   /**
-   * Called on a click on one of the item's actions before it runs
-   * (`runItemAction`). Call `event.preventDefault()` to handle it instead.
+   * Called on a click on one of the item's actions (or a middle click on a
+   * link action) before it runs (`runItemAction`). Call `event.preventDefault()` to handle it instead.
+   * Not called while an action of the item runs (the click is swallowed).
+   * Keep it stable.
    */
   onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
-  /** Texts of the item, in place of the `inbox_*` translations. */
+  /** Texts of the item, in place of the `inbox_*` translations. Keep the object stable (module constant or `useMemo`). */
   labels?: InboxItemLabels
-  /** Class names added to the parts of the item. */
+  /** Class names added to the parts of the item. Keep the object stable. */
   classes?: InboxClasses
   /**
    * Icons by name: for an item's `icon`, or replacing a built-in one
    * (`notification`, `read`, `unread`, `archive`, `unarchive`, `delete`,
-   * `result`, `spinner`).
+   * `result`, `spinner`). Keep the object stable.
    */
   icons?: Readonly<Record<string, IconValue>>
   /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
@@ -86,13 +98,18 @@ function useStores(): ClientStores {
   return (held.current = resolveClientStores(held.current))
 }
 
+const NO_CLASSES: InboxClasses = {}
+
 /**
  * One notification: its avatar or icon, title (a link when it has a safe
  * url), body, image and time, its actions or the result of the one that
  * ran, and the read, archive and delete controls the server allows. Render
  * it inside a focusable list item (`ItemGroup` does).
+ *
+ * Memoized: an item renders again only when one of its props changed (or
+ * its own running action), so a list re-renders just the rows that did.
  */
-export function NotificationItem({
+export const NotificationItem = memo(function NotificationItemComponent({
   item,
   now,
   locale,
@@ -103,7 +120,7 @@ export function NotificationItem({
   onItemClick,
   onAction,
   labels,
-  classes = {},
+  classes = NO_CLASSES,
   icons,
   iconResolver,
 }: NotificationItemProps) {
@@ -133,6 +150,8 @@ export function NotificationItem({
       const control = target?.closest(INTERACTIVE)
       // The title link is the item; any other control does its own thing.
       if (control && !control.hasAttribute('data-inbox-link')) return
+      // Without a link, a click that ends a text selection is not an open.
+      if (!control && window.getSelection()?.isCollapsed === false) return
       onItemClick?.(item, event)
       actions.open(item, event.nativeEvent)
     },
@@ -222,7 +241,7 @@ export function NotificationItem({
               checked={selected}
               aria-label={itemLabel(labels, 'select', { title: item.title })}
               className={styles.checkboxClass}
-              onChange={(event) => onSelect?.(event.target.checked)}
+              onChange={(event) => onSelect?.(event.target.checked, item)}
             />
           </span>
         )}
@@ -238,7 +257,17 @@ export function NotificationItem({
           {href === undefined ? (
             <span data-inbox-title="">{item.title}</span>
           ) : (
-            <a data-inbox-link="" data-inbox-title="" href={href} className={styles.linkClass}>
+            <a
+              data-inbox-link=""
+              data-inbox-title=""
+              href={href}
+              className={styles.linkClass}
+              // A middle click opens the link in a new tab, as a ctrl-click
+              // does; both mark the item read (`open` leaves them to the browser).
+              onAuxClick={(event) => {
+                if (event.button === 1) actions.open(item, event.nativeEvent)
+              }}
+            >
               {item.title}
             </a>
           )}
@@ -291,13 +320,19 @@ export function NotificationItem({
                     />
                   }
                   onClick={(event) => {
+                    // While an action runs, every click is swallowed, before
+                    // the app's handler hears of it.
+                    if (running !== null) {
+                      event.preventDefault()
+                      return
+                    }
                     onAction?.(item, index, event)
                     if (event.defaultPrevented) return
                     // Synchronously, within the click: a new tab opened
-                    // later would be blocked as a popup.
-                    if (claimActionClick(action, event, running !== null)) {
-                      void actions.runItemAction(item, index)
-                    }
+                    // later would be blocked as a popup. A modified or
+                    // middle click on a link is left to the browser and only
+                    // marks the item read (and completes it).
+                    void actions.runItemAction(item, index, event)
                   }}
                 />
               ))}
@@ -316,4 +351,4 @@ export function NotificationItem({
       )}
     </div>
   )
-}
+})

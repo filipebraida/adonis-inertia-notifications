@@ -111,9 +111,35 @@ const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
 ]
 
 /**
+ * One formatter per locale and kind, kept: an item list formats every row
+ * each minute. A locale `Intl` rejects (a typo in a prop) falls back to the
+ * default one instead of throwing during render.
+ */
+const formatters = new Map<string, Intl.RelativeTimeFormat | Intl.DateTimeFormat>()
+
+function formatter<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(
+  kind: string,
+  locale: string | undefined,
+  create: (locale: string | undefined) => T
+): T {
+  const key = `${kind}:${locale ?? ''}`
+  let cached = formatters.get(key) as T | undefined
+  if (!cached) {
+    try {
+      cached = create(locale)
+    } catch {
+      cached = create(undefined)
+    }
+    formatters.set(key, cached)
+  }
+  return cached
+}
+
+/**
  * A time relative to `now`, such as "5 minutes ago" or "yesterday", in the
- * locale (the browser's when undefined). Under a minute, either way (a
- * server clock slightly ahead), it is `justNow`. An unreadable date is `''`.
+ * locale (the browser's when undefined). Under a minute, and any time ahead
+ * of `now` (a server clock running ahead of the browser's), it is
+ * `justNow`. An unreadable date is `''`.
  */
 export function relativeTime(
   iso: string,
@@ -124,9 +150,14 @@ export function relativeTime(
   const time = Date.parse(iso)
   if (Number.isNaN(time)) return ''
   const seconds = (time - now) / 1000
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  if (seconds > 0) return justNow
+  const format = formatter(
+    'relative',
+    locale,
+    (tag) => new Intl.RelativeTimeFormat(tag, { numeric: 'auto' })
+  )
   for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit)
+    if (-seconds >= size) return format.format(Math.round(seconds / size), unit)
   }
   return justNow
 }
@@ -135,7 +166,11 @@ export function relativeTime(
 export function absoluteTime(iso: string, locale: string | undefined): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  return formatter(
+    'absolute',
+    locale,
+    (tag) => new Intl.DateTimeFormat(tag, { dateStyle: 'medium', timeStyle: 'short' })
+  ).format(date)
 }
 
 /** Up to two initials of a name, for an actor without an avatar. */

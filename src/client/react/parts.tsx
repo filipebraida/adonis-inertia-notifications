@@ -112,7 +112,8 @@ export function Icon({
  * safe url (so the browser offers "open in new tab" and the like), a button
  * otherwise. While an action of the same toast or item runs (`pending`),
  * every control is aria-disabled and the running one aria-busy with a
- * spinner. The click handler decides what runs (`claimActionClick`).
+ * spinner. The click handler decides what runs (`claimActionClick`); it
+ * also gets a link's middle click (`auxclick`), which the browser opens.
  */
 export function ActionControl({
   action,
@@ -133,15 +134,19 @@ export function ActionControl({
   spinner: ReactNode
   onClick: (event: MouseEvent) => void
 }) {
+  const href = actionHref(action)
   const props = {
     ...attributes,
     'aria-disabled': pending !== null || undefined,
     'aria-busy': pending === index || undefined,
     className,
     onClick,
-    // A middle click fires auxclick, which also opens a link.
+    // A middle click fires auxclick, which also opens a link: swallowed
+    // while an action runs, else handed to `onClick` as a click the browser
+    // handles (other buttons, such as the context menu's, are left alone).
     'onAuxClick': (event: MouseEvent) => {
       if (pending !== null) event.preventDefault()
+      else if (href !== undefined && event.button === 1) onClick(event)
     },
   }
   const children = (
@@ -150,7 +155,6 @@ export function ActionControl({
       {action.label}
     </>
   )
-  const href = actionHref(action)
   return href === undefined ? (
     <button type="button" {...props}>
       {children}

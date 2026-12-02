@@ -47,30 +47,35 @@ export function actionHref(action: Pick<ActionData, 'method' | 'url'>): string |
   return action.method === 'get' && isSafeUrl(action.url) ? action.url : undefined
 }
 
+/** What a click on an action control lets happen (see `claimActionClick`). */
+export type ActionClaim = 'run' | 'browser' | 'blocked'
+
 /**
  * Decides what a click on an action control does, for toasts and inbox
- * items alike. Returns whether the action should run now; it then has
- * prevented the click's default (a link must not also navigate).
- * - While an action of the same toast or item runs (`busy`), every click is
- *   swallowed, modified ones included: the controls are aria-disabled, but a
- *   link would still navigate, so nothing runs twice or leaves the page.
- * - A modified or non-primary click on a link (`actionHref`) is left to the
- *   browser (new tab, new window…) and runs nothing.
- * - Without an event (called from code), the action runs.
+ * items alike:
+ * - `blocked`: an action of the same toast or item runs (`busy`). Every
+ *   click is swallowed (its default prevented), modified ones included: the
+ *   controls are aria-disabled, but a link would still navigate, so nothing
+ *   runs twice or leaves the page.
+ * - `browser`: a modified or non-primary click on a link (`actionHref`). The
+ *   browser opens it its own way (new tab, new window…); the action does not
+ *   run here.
+ * - `run`: the default was prevented (a link must not also navigate) and the
+ *   action runs. Without an event (called from code), always `run`.
  */
 export function claimActionClick(
   action: Pick<ActionData, 'method' | 'url'> | undefined,
   event: ActionClick | undefined,
   busy: boolean
-): boolean {
-  if (!event) return true
+): ActionClaim {
+  if (!event) return 'run'
   if (busy) {
     event.preventDefault()
-    return false
+    return 'blocked'
   }
-  if (action && actionHref(action) !== undefined && isModifiedClick(event)) return false
+  if (action && actionHref(action) !== undefined && isModifiedClick(event)) return 'browser'
   event.preventDefault()
-  return true
+  return 'run'
 }
 
 /** A toast action as the client holds it: the wire shape, plus a callback for browser-made toasts. */
@@ -940,7 +945,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     const action = toast?.actions[index]
     // As the reference: the browser opens a link its own way (new tab, new
     // window…), and the toast stays as it is.
-    if (!claimActionClick(action, event, !!toast && toast.pendingAction !== null)) return
+    if (claimActionClick(action, event, !!toast && toast.pendingAction !== null) !== 'run') return
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
 
     const run = {}
