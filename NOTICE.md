@@ -42,6 +42,11 @@ copyright (c) Protone Media B.V.:
   the item and selection bar controls for snooze, unsnooze, mute and unmute
   (its `selectionActions` order), the Snoozed tab, the snooze, unsnooze,
   mute and unmute icons, and their labels;
+- snooze, mute and actors in the React components: the item's snooze
+  button and its times, "Snoozed until", the mute button and its note, the
+  stacked actors (the reference's `NotificationItem.tsx`), and the snooze
+  times below the selection bar (its `SelectionBar.tsx`), with the classes
+  of those parts (its `classes.ts`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

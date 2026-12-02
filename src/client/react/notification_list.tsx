@@ -16,6 +16,7 @@ import {
 import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
+import type { SnoozeOption } from '../ui/inbox_item.js'
 import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_toasts.js'
 import { cn } from '../ui/cn.js'
 import { listHref, listScope, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
@@ -32,6 +33,7 @@ import {
   useMinuteClock,
   useSeenTracking,
   useShallowStable,
+  useTailVerification,
   type InboxListRenderProps,
 } from './inbox_list.js'
 import type { NotificationCenterLabels } from './notification_center.js'
@@ -143,6 +145,11 @@ export interface NotificationListProps extends InboxListRenderProps {
   renderHeader?: (props: InboxHeaderRenderProps) => ReactNode
   /** Replaces the content of each tab. */
   renderTab?: (tab: InboxTabProps) => ReactNode
+  /**
+   * The snooze times the items and the selection bar offer, from the
+   * current time, in place of the built-in ones (`snoozeOptions`).
+   */
+  snooze?: (now: Date) => SnoozeOption[]
 }
 
 const subscribeNothing = () => () => {}
@@ -210,6 +217,14 @@ function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot) {
   else window.scrollBy(by)
 }
 
+/** Whether the page is in front (`document.visibilityState`). */
+const pageVisible = () => document.visibilityState !== 'hidden'
+
+function subscribeVisibility(listener: () => void) {
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
+}
+
 /** The browser's time zone, read after hydration. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
@@ -251,6 +266,7 @@ export function NotificationList({
   renderError,
   renderHeader,
   renderTab,
+  snooze: snoozeProp,
 }: NotificationListProps) {
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
@@ -338,6 +354,8 @@ export function NotificationList({
   const icons = useShallowStable(iconsProp)
   const itemClick = useEventHandler(onItemClick)
   const action = useEventHandler(onAction)
+  // Called from clicks only: one stable function for the memoized items.
+  const snooze = useEventHandler(snoozeProp)
 
   const id = useId()
   const ids = { list: `${id}-list`, tabs: `${id}-tab`, days: `${id}-day` }
@@ -348,7 +366,10 @@ export function NotificationList({
   // this list first rendered: server-rendered rows need the provider.
   const [mountedAt] = useState(Date.now)
   const at = inbox.store.getSnapshot().counts.at
-  const now = useMinuteClock(true, snapshot?.now ?? (at > 0 ? at : mountedAt))
+  // Ticks while the page is in front: a hidden tab starts no timer, and
+  // reads the current time when it shows again.
+  const visible = useSyncExternalStore(subscribeVisibility, pageVisible, () => true)
+  const now = useMinuteClock(visible, snapshot?.now ?? (at > 0 ? at : mountedAt))
   const zone = timeZone ?? snapshot?.timeZone ?? (hydrated ? browserZone() : 'UTC')
 
   // The page has no inbox (its prop is missing, or the user logged out):
@@ -520,6 +541,16 @@ export function NotificationList({
 
   // A notification counts as seen once it was in the window for a second.
   const itemRef = useSeenTracking(inbox, () => null, hydrated)
+  // Rows that may hold changes missed while realtime was down are read
+  // again once the first of them scrolls into view.
+  useTailVerification(
+    view,
+    state.verifyFrom,
+    state.items,
+    () => root.current,
+    () => (root.current ? scrollerOf(root.current, latest.current.scrollRoot) : null),
+    hydrated
+  )
 
   // ---- focus and keyboard ------------------------------------------------------
 
@@ -606,6 +637,7 @@ export function NotificationList({
             onShowPending={showPending}
             loadMore={loadMore}
             sticky
+            snooze={snooze}
             byDay={groupByDay ? { timeZone: zone, idPrefix: ids.days } : null}
             renderItem={renderItem}
             renderEmpty={renderEmpty}
@@ -624,6 +656,8 @@ export function NotificationList({
               classes={classes}
               icons={icons}
               iconResolver={iconResolver}
+              snooze={snooze}
+              locale={locale}
             />
           </div>
         )}

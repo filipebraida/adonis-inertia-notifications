@@ -223,6 +223,36 @@ its options with `now` (the list's clock: no hidden `new Date()`).
   translations. The H key's handler (`ListKeyHandlers.snooze`) is the
   component's to give.
 
+### Notification center: snooze, mute and actors (React)
+
+- `NotificationItem`: a snooze button (H, `aria-expanded`) opens the
+  snooze times in the row, which take the focus; Escape closes them and
+  gives the focus back to the button without closing the panel; a choice
+  snoozes from the time of the click. In the Snoozed list, and on a
+  snoozed item, the button unsnoozes at once. "Snoozed until {time}"
+  replaces the relative time of a snoozed item. A mute button for an item
+  of a thread, and a "Thread muted" note. Up to three stacked avatars and
+  the actors' text for an item later ones collapsed into. None of it
+  renders while the server does not allow the action. New props: `filter`
+  (the list's) and `snooze`.
+- `SelectionBar`: batch snooze with its times below the bar (unsnooze in
+  the Snoozed list), through `runBatchControl`. New props: `snooze` and
+  `locale`; `labels` takes the snooze times' texts, `classes.action`.
+- `NotificationCenter` and `NotificationList`: a `snooze?: (now: Date) =>
+SnoozeOption[]` prop for the times of the rows and the bar (the built-in
+  `snoozeOptions` by default). The rows to verify after realtime messages
+  may have been lost are read again (`view.verify()`) once the first of
+  them is in view, and on a later scroll when that failed.
+- `NotificationList`: `?filter=snoozed` in the url; its minute clock runs
+  while the page is visible.
+- "Mark all as read" is not offered in the Snoozed list (it would change
+  the inbox's items, not the snoozed ones). The reference keeps it there.
+- The item renders its controls on the server from the provider's inbox
+  prop, so the server markup has them too.
+- The seen tracker reports again, after a growing wait, the ids the server
+  did not take.
+- `InboxClasses` gains `actors`.
+
 ### Collapsing with actors
 
 - `InboxMessage.collapse(minutes = 60)`: sends of the same group within

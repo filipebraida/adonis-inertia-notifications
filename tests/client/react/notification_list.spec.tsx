@@ -357,6 +357,76 @@ test.group('NotificationList', (group) => {
     assert.isNull(view().error)
   })
 
+  // Fails if the page does not take ?filter=snoozed (the Snoozed tab current, its list).
+  test('a direct link to the Snoozed tab loads it', async ({ assert }) => {
+    restore.push(visitUrl('/notifications?filter=snoozed'))
+    const { gets } = await boot({
+      shared: { allowedActions: [...ALLOWED, 'snooze', 'unsnooze'] },
+      pages: [
+        {
+          items: [row(ID1, { snoozedUntil: '2030-01-01T09:00:00.000Z' })],
+          nextCursor: null,
+        },
+      ],
+    })
+    const m = mount()
+    await settle()
+    assert.deepEqual(gets(), ['?filter=snoozed'])
+    assert.deepEqual(m.current(), ['snoozed', 'category:'])
+    assert.include(m.itemEl(ID1).textContent, 'Snoozed until')
+    // No bulk actions in the Snoozed tab: they would change the inbox's rows.
+    assert.isNull(m.page().querySelector('[data-inbox-read-all]'))
+  })
+
+  // Fails if a Snoozed link with snoozing off keeps a list the server answers with the
+  // inbox, or leaves the url saying snoozed.
+  test('a Snoozed link with snoozing off: the inbox, and the url follows', async ({ assert }) => {
+    restore.push(visitUrl('/notifications?filter=snoozed&team=7'))
+    const { gets, urlCalls } = await boot()
+    const m = mount()
+    await settle()
+    assert.deepEqual(gets(), [''])
+    assert.deepEqual(urlCalls, [['/notifications?team=7', true]])
+    assert.deepEqual(m.current(), ['all', 'category:'])
+    assert.isNull(m.page().querySelector('[data-inbox-tab="snoozed"]'))
+  })
+
+  // Fails if the page's minute clock keeps running while the tab is hidden, or does not
+  // read the time again when it shows.
+  test('the minute clock runs while the page is visible and catches up when it shows', async ({
+    assert,
+  }) => {
+    let time = NOON
+    const original = Date.now
+    Date.now = () => time
+    const state = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+    let hidden = false
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    })
+    restore.push(() => {
+      Date.now = original
+      Reflect.deleteProperty(document, 'visibilityState')
+      if (state) Object.defineProperty(Document.prototype, 'visibilityState', state)
+    })
+    await boot()
+    const m = mount({ locale: 'en-US' })
+    await settle()
+    const time0 = () => m.itemEl(ID1).querySelector('time')!.textContent
+    assert.equal(time0(), '1 hour ago')
+    await act(async () => {
+      hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    time = NOON + 2 * 3_600_000
+    await act(async () => {
+      hidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    assert.equal(time0(), '3 hours ago')
+  })
+
   test('syncUrl={false}: the url is left alone and its query ignored', async ({ assert }) => {
     restore.push(visitUrl('/notifications?filter=unread'))
     const { gets, urlCalls } = await boot()
@@ -1577,6 +1647,69 @@ test.group('NotificationList | server render and hydration', (group) => {
     assert.equal(view().nextCursor, 'c2')
     assert.include(h.container.textContent!, 'Server row')
     await h.unmount()
+  })
+
+  // Fails if the server renders "Snoozed until" (or the snooze and mute controls) from
+  // anything but the provider's labels and locale, or hydration in another zone complains.
+  test('a snoozed, muted row: the provider’s texts on the server, hydrated in another zone', async ({
+    assert,
+  }) => {
+    const url = '/notifications'
+    restore.push(visitUrl(url))
+    const { inboxProp } = await boot({
+      hydrate: false,
+      shared: {
+        counts: countsOf(1, 1, NOON),
+        allowedActions: [...ALLOWED, 'snooze', 'unsnooze', 'mute', 'unmute'],
+      },
+    })
+    const page = { url, props: { inbox: inboxProp } }
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: {
+        data: [
+          row(ID1, {
+            title: 'Server row',
+            group: 'thread-1',
+            muted: true,
+            snoozedUntil: '2026-12-02T15:00:00.000Z',
+          }),
+        ],
+      },
+      nextCursor: null,
+    }
+    const labels = {
+      inbox_snoozed_until: 'Adiada até {time}',
+      inbox_muted: 'Conversa silenciada',
+      inbox_unsnooze: 'Tirar da soneca',
+    }
+    const tree = (
+      <NotificationsProvider page={page} labels={labels} locale="pt-BR" timeZone="UTC">
+        <NotificationList initial={initial} />
+      </NotificationsProvider>
+    )
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    let html: string
+    try {
+      html = withoutWindow(() => renderToString(tree))
+    } finally {
+      process.env.TZ = 'Asia/Tokyo'
+    }
+    try {
+      assert.include(html, 'Adiada até 15:00')
+      assert.include(html, 'Conversa silenciada')
+      assert.include(html, 'aria-label="Tirar da soneca: Server row"')
+      const h = await hydrateWith(html, tree)
+      assert.deepEqual(h.errors, [])
+      assert.isNotNull(h.container.querySelector('[data-inbox-snoozed-until]'))
+      await h.unmount()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   /** A list page as the server rendered it for the first page load, hydrated in the browser. */

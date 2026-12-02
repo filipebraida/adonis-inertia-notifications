@@ -130,7 +130,7 @@ test.group('SelectionBar', (group) => {
   test('the batch buttons come from allowedActions and the filter', async ({ assert }) => {
     const { client } = await boot()
     const { batches, view } = mount([ID1])
-    assert.deepEqual(batches(), ['read', 'unread', 'archive', 'delete'])
+    assert.deepEqual(batches(), ['read', 'unread', 'snooze', 'archive', 'delete'])
     await act(async () => {
       await client.inbox.view('center').load({ filter: 'archived' })
     })
@@ -141,6 +141,125 @@ test.group('SelectionBar', (group) => {
 
     await boot({ allowedActions: ['read', 'delete'] })
     assert.deepEqual(mount([ID1]).batches(), ['read', 'delete'])
+  })
+
+  // Fails if batch snooze runs without a time, the times do not show below the bar with
+  // the focus, or a choice does not snooze the selection (from the time of the click).
+  test('batch snooze: its times below the bar; a choice snoozes the selection and clears it', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const asked: Date[] = []
+    const base = Date.parse('2030-01-01T09:00:00.000Z')
+    const snooze = (at: Date) => {
+      asked.push(at)
+      return [{ key: 'soon', label: 'Soon', until: new Date(base + asked.length * 3_600_000) }]
+    }
+    const done: string[] = []
+    const { root, batch, changes } = mount([ID1, ID2], {
+      snooze,
+      onDone: (reason) => done.push(reason),
+    })
+    const button = batch('snooze')!
+    assert.equal(button.getAttribute('aria-label'), 'Snooze selected')
+    assert.equal(button.getAttribute('aria-expanded'), 'false')
+    await act(async () => fireEvent.click(button))
+    const times = root.querySelector<HTMLElement>('[data-inbox-batch-snooze-options]')!
+    assert.equal(times.getAttribute('role'), 'group')
+    assert.equal(times.getAttribute('aria-label'), 'Snooze until')
+    assert.equal(button.getAttribute('aria-expanded'), 'true')
+    assert.equal(button.getAttribute('aria-controls'), times.id)
+    // Below the bar, not inside it.
+    assert.isNull(root.querySelector('[data-inbox-selection] [data-inbox-batch-snooze-options]'))
+    const option = times.querySelector<HTMLButtonElement>('[data-inbox-batch-snooze-option]')!
+    assert.equal(document.activeElement, option)
+    assert.deepEqual(posts(), [])
+
+    await act(async () => {
+      fireEvent.click(option)
+      await tick()
+    })
+    const sent = posts()
+    assert.lengthOf(sent, 1)
+    assert.equal(sent[0].url, `${BASE}/batch`)
+    assert.deepInclude(sent[0].data, {
+      action: 'snooze',
+      ids: [ID1, ID2],
+      until: new Date(base + 2 * 3_600_000).toISOString(),
+    })
+    assert.deepEqual(changes, [[]])
+    assert.deepEqual(done, ['batch'])
+  })
+
+  // Fails if Escape in the batch times leaves them open, or does not give the focus back.
+  test('Escape in the batch snooze times closes them and focuses the button', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, batch } = mount([ID1])
+    await act(async () => fireEvent.click(batch('snooze')!))
+    const option = root.querySelector<HTMLElement>('[data-inbox-batch-snooze-option]')!
+    await act(async () => {
+      fireEvent.keyDown(option, { key: 'Escape' })
+    })
+    assert.isNull(root.querySelector('[data-inbox-batch-snooze-options]'))
+    assert.equal(document.activeElement, batch('snooze'))
+  })
+
+  // Fails if the Snoozed list offers batch snooze, or its unsnooze does not run at once.
+  test('in the Snoozed list the bar unsnoozes the selection at once', async ({ assert }) => {
+    const { client, posts } = await boot({}, [
+      item(ID1, { snoozedUntil: '2030-01-01T09:00:00.000Z' }),
+      item(ID2, { snoozedUntil: '2030-01-01T09:00:00.000Z' }),
+    ])
+    await act(async () => {
+      await client.inbox.view('center').load({ filter: 'snoozed' })
+    })
+    const { batch, batches, root } = mount([ID1, ID2])
+    assert.deepEqual(batches(), ['read', 'unread', 'unsnooze', 'archive', 'delete'])
+    assert.isNull(batch('unsnooze')!.getAttribute('aria-expanded'))
+    await act(async () => {
+      fireEvent.click(batch('unsnooze')!)
+      await tick()
+    })
+    assert.isNull(root.querySelector('[data-inbox-batch-snooze-options]'))
+    assert.deepInclude(posts()[0].data, { action: 'unsnooze', ids: [ID1, ID2] })
+  })
+
+  // Fails if the batch times outlive the selection they were opened for.
+  test('the batch snooze times leave with the selection', async ({ assert }) => {
+    await boot()
+    const { root, batch, view } = mount([ID1])
+    await act(async () => fireEvent.click(batch('snooze')!))
+    view.rerender(<SelectionBar view="center" selected={[]} onChange={() => {}} />)
+    view.rerender(<SelectionBar view="center" selected={[ID2]} onChange={() => {}} />)
+    assert.isNull(root.querySelector('[data-inbox-batch-snooze-options]'))
+    assert.equal(batch('snooze')!.getAttribute('aria-expanded'), 'false')
+  })
+
+  // Fails if a selected id that moved to the top under a new id (a snooze wake, a key
+  // replacement) stays selected: the bar would act on an id the server no longer has.
+  test('a selected row replaced under a new id leaves the selection', async ({ assert }) => {
+    const { client, bindings } = await boot()
+    const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000010'
+    bindings.respond((req) =>
+      req.url === `${BASE}/${NEW}`
+        ? ok({ item: item(NEW), counts: counts(3, 3, 2) })
+        : ok({ items: [], nextCursor: null, counts: counts(3, 3, 1) })
+    )
+    const { result } = renderHook(() => useSelection('center'))
+    act(() => result.current.onChange([ID1, ID2]))
+    assert.deepEqual(result.current.selected, [ID1, ID2])
+    await act(async () => {
+      await client.inbox.receive({
+        event: 'arrived',
+        id: NEW,
+        replaces: ID1,
+        counts: counts(3, 3, 2),
+      })
+      await tick()
+    })
+    assert.deepEqual(result.current.selected, [ID2])
   })
 
   test('onDone tells the parent the bar is leaving, to move focus to the list', async ({

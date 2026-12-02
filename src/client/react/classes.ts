@@ -85,7 +85,10 @@ export const srOnlyClass = 'sr-only'
  * over the built-in ones. The panel and the list add their own parts.
  */
 export type InboxClasses = Partial<
-  Record<'item' | 'media' | 'title' | 'body' | 'time' | 'action' | 'result' | 'control', string>
+  Record<
+    'item' | 'media' | 'title' | 'body' | 'actors' | 'time' | 'action' | 'result' | 'control',
+    string
+  >
 >
 
 /** A list item, focused by the J and K shortcuts. */
@@ -133,6 +136,28 @@ export const itemImageClass = 'border-inbox-border mt-2 max-h-40 rounded-md bord
 
 export const timeClass = 'text-inbox-muted-foreground mt-1 block text-xs'
 
+/** "Snoozed until …", in place of the relative time of a snoozed item. */
+export const snoozedUntilClass = 'text-inbox-muted-foreground mt-1 flex items-center gap-1 text-xs'
+
+/** The note below an item whose thread the user muted. */
+export const mutedClass = 'text-inbox-muted-foreground mt-1 flex items-center gap-1 text-xs'
+
+/** The icon of the snoozed and muted notes. */
+export const noteIconClass = 'size-3.5 shrink-0'
+
+/** The time a snooze option ends at, after its name. */
+export const snoozeTimeClass = 'text-inbox-muted-foreground font-normal'
+
+/** The actors of an item that later ones collapsed into: their stacked avatars, and "Sophie and 3 others". */
+export const itemActorsClass =
+  'text-inbox-muted-foreground mt-1.5 flex items-center gap-1.5 text-xs'
+
+export const actorStackClass = 'isolate flex'
+
+/** An avatar of the stack, which overlaps the next one (on the inline end), so the newest actor shows on top. */
+export const stackedAvatarClass =
+  'bg-inbox-control-hover text-inbox-icon-hover ring-inbox-surface relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full text-[0.625rem] font-medium ring-2 not-first:-ms-0.5'
+
 export const itemActionsClass = 'relative z-10 mt-2 flex flex-wrap gap-2'
 
 /** The result of an action that ran, such as "Approved", in place of the actions. */
@@ -149,7 +174,7 @@ export const itemSecondaryActionClass =
   'rounded-md focus-visible:ring-inbox-ring inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium focus-visible:ring-2 focus-visible:outline-hidden aria-disabled:cursor-default aria-disabled:opacity-60 border-inbox-border bg-inbox-surface hover:bg-inbox-control-hover border'
 
 /**
- * The read, archive and delete buttons, shown on hover and focus. theme.css
+ * The read, snooze, mute, archive and delete buttons, shown on hover and focus. theme.css
  * places them (notifications-inbox-controls): over the item's top end on
  * devices that hover, so the text keeps the full width, and below the text
  * on touch screens, where they always show.
@@ -260,6 +285,9 @@ export const selectionBarClass =
 export const selectAllClass = 'text-inbox-foreground flex items-center gap-2 text-sm font-medium'
 
 export const selectAllCheckboxClass = 'accent-inbox-accent size-4 cursor-pointer'
+
+/** The snooze times of the selection bar, below it. */
+export const selectionSnoozeOptionsClass = 'flex shrink-0 flex-wrap gap-2 px-4 pt-1 pb-2'
 
 // The notification center: the bell, the panel and the list inside it.
 

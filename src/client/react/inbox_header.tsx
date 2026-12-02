@@ -110,7 +110,7 @@ export interface InboxHeaderRenderProps {
   category: string | null
   /** The unread items of the shown tab or category, which `markAllRead()` changes. */
   unread: number
-  /** Whether the built-in header offers "Mark all as read" (not in the archive). */
+  /** Whether the built-in header offers "Mark all as read" (not in the archive or the Snoozed list). */
   canMarkAllRead: boolean
   /** Marks the shown tab or category read; ignored while one is in flight or nothing is unread. */
   markAllRead(): void

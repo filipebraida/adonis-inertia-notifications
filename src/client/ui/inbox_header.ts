@@ -206,8 +206,14 @@ export function scopeUnread(
   return tab ?? category ?? state.counts.unread
 }
 
-/** Whether the header offers "mark all as read": outside the archive. */
-export const canMarkAllRead = (view: { filter: InboxFilter }): boolean => view.filter !== 'archived'
+/**
+ * Whether the header offers "mark all as read": outside the archive and the
+ * Snoozed list. The bulk route leaves snoozed items alone, so in the
+ * Snoozed list it would change rows the user is not looking at (the
+ * reference keeps it there; a deliberate difference).
+ */
+export const canMarkAllRead = (view: { filter: InboxFilter }): boolean =>
+  view.filter !== 'archived' && view.filter !== 'snoozed'
 
 /**
  * Whether the header offers "archive all": in a list of every item (All, or

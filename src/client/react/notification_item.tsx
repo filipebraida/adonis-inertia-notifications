@@ -1,19 +1,29 @@
 // Adapted from inertiaui/notifications (react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
+// The snooze button and its times, the "Snoozed until" line, the mute
+// button and its note, and the stacked actors follow the reference's
+// NotificationItem.tsx (lines 80-106, 166-193, 246-310).
 import {
   memo,
   useCallback,
+  useContext,
+  useEffect,
+  useId,
   useRef,
+  useState,
   useSyncExternalStore,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from 'react'
 
 import type { InboxItem } from '../../wire.js'
 import { isImageUrl } from '../../url_rule.js'
+import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
 import { itemHref } from '../core/inbox_store.js'
 import { cn } from '../ui/cn.js'
 import {
   absoluteTime,
+  actorsText,
   controlLabel,
   initials,
   ITEM_LABEL_KEYS,
@@ -21,13 +31,17 @@ import {
   itemLabel,
   relativeTime,
   runItemControl,
+  snoozeOptions,
+  snoozeTime,
+  stackedActors,
   type InboxItemLabels,
   type ItemControl,
+  type SnoozeOption,
 } from '../ui/inbox_item.js'
 import * as styles from './classes.js'
 import type { InboxClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
-import { useLabels, useLocale } from './notifications_provider.js'
+import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import {
   ActionControl,
   Icon,
@@ -50,10 +64,21 @@ export interface NotificationItemProps {
   locale?: string
   /**
    * The server's action names that the item shows controls for: `read`,
-   * `unread`, `archive`, `unarchive`, `delete`. Defaults to `allowedActions`
-   * of the inbox state, which is what the server allows.
+   * `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`,
+   * `unarchive`, `delete`. Defaults to `allowedActions` of the inbox state,
+   * which is what the server allows.
    */
   allowedActions?: readonly string[]
+  /**
+   * The filter of the list the item shows in. In the Snoozed list the
+   * snooze button takes the item out of its snooze at once.
+   */
+  filter?: InboxFilter
+  /**
+   * The snooze times to offer, from the current time, in place of the
+   * built-in ones (`snoozeOptions`). Keep it stable: the item is memoized.
+   */
+  snooze?: (now: Date) => SnoozeOption[]
   /** Whether the item has a selection checkbox. */
   selectable?: boolean
   /** Whether the checkbox is checked. */
@@ -83,8 +108,9 @@ export interface NotificationItemProps {
   classes?: InboxClasses
   /**
    * Icons by name: for an item's `icon`, or replacing a built-in one
-   * (`notification`, `read`, `unread`, `archive`, `unarchive`, `delete`,
-   * `result`, `spinner`). Keep the object stable.
+   * (`notification`, `read`, `unread`, `snooze`, `unsnooze`, `mute`,
+   * `unmute`, `archive`, `unarchive`, `delete`, `result`, `spinner`). Keep
+   * the object stable.
    */
   icons?: Readonly<Record<string, IconValue>>
   /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
@@ -102,11 +128,29 @@ function useStores(): ClientStores {
 
 const NO_CLASSES: InboxClasses = {}
 
+/** The snooze times from `now`: the app's (`snooze` prop), else the built-in ones. */
+const snoozeTimes = (
+  snooze: ((now: Date) => SnoozeOption[]) | undefined,
+  labels: InboxItemLabels | undefined,
+  now: Date
+): SnoozeOption[] => (snooze ? snooze(now) : snoozeOptions(labels, now))
+
+/** An avatar of an actor: its image when it is a safe one, else its initials. */
+function ActorAvatar({ name, avatar }: { name: string | null; avatar: string | null }) {
+  return avatar && isImageUrl(avatar) ? (
+    <img src={avatar} alt="" className={styles.mediaImageClass} />
+  ) : (
+    <>{name ? initials(name) : null}</>
+  )
+}
+
 /**
  * One notification: its avatar or icon, title (a link when it has a safe
- * url), body, image and time, its actions or the result of the one that
- * ran, and the read, archive and delete controls the server allows. Render
- * it inside a focusable list item (`ItemGroup` does).
+ * url), body, image, its actors, its time (or until when it is snoozed),
+ * its actions or the result of the one that ran, and the read, snooze,
+ * mute, archive and delete controls the server allows. The snooze button
+ * opens the snooze times in the item itself. Render it inside a focusable
+ * list item (`ItemGroup` does).
  *
  * Memoized: an item renders again only when one of its props changed (or
  * its own running action), so a list re-renders just the rows that did.
@@ -116,6 +160,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
   now,
   locale: localeProp,
   allowedActions,
+  filter,
+  snooze,
   selectable = false,
   selected = false,
   onSelect,
@@ -139,13 +185,66 @@ export const NotificationItem = memo(function NotificationItemComponent({
     () => inbox.store.getSnapshot().pendingActions[id],
     () => inbox.store.getServerSnapshot().pendingActions[id]
   )
+  // On the server and while hydrating, the provider's (the page's prop), so
+  // the controls and the snooze line render there too and hydration matches.
+  const serverShared = useContext(InboxSnapshotContext)?.shared
   const allowedByServer = useSyncExternalStore(
     inbox.store.subscribe,
     () => inbox.store.getSnapshot().allowedActions,
-    () => inbox.store.getServerSnapshot().allowedActions
+    () => (serverShared ?? inbox.store.getServerSnapshot()).allowedActions
   )
-  const controls = itemControls(item, allowedActions ?? allowedByServer, { now: new Date(now) })
+  const allowed = allowedActions ?? allowedByServer
+  const controls = itemControls(item, allowed, { filter, now: new Date(now) })
   const running = pending ?? null
+  const root = useRef<HTMLDivElement>(null)
+
+  // The snooze times while they show in the item, counted from when they
+  // opened. They close once snoozing is no longer what the button offers
+  // (the item got snoozed elsewhere, the app turned snoozing off).
+  const [options, setOptions] = useState<SnoozeOption[] | null>(null)
+  const optionsId = useId()
+  const optionsElement = useRef<HTMLDivElement>(null)
+  if (options !== null && controls.snooze !== 'snooze') setOptions(null)
+  // Opened: the first time takes the focus.
+  useEffect(() => {
+    if (options) optionsElement.current?.querySelector('button')?.focus()
+  }, [options])
+  const snoozeButton = () => root.current?.querySelector<HTMLElement>('[data-inbox-snooze]')
+  const toggleSnooze = () => {
+    if (controls.snooze === 'unsnooze') {
+      void runItemControl(actions, 'unsnooze', id)
+    } else if (options) {
+      setOptions(null)
+    } else {
+      setOptions(snoozeTimes(snooze, labels, new Date()))
+    }
+  }
+  const chooseSnooze = (option: SnoozeOption) => {
+    // Counted again from the time of the click: the times may have been
+    // open for a while (the same choice, by its key).
+    const at = new Date()
+    const fresh = snoozeTimes(snooze, labels, at).find((o) => o.key === option.key)
+    const until = fresh?.until ?? option.until
+    snoozeButton()?.focus()
+    setOptions(null)
+    if (until.getTime() > at.getTime()) void runItemControl(actions, 'snooze', item, until)
+  }
+  // Escape closes the times and gives the focus back to the button; it
+  // stops there, so the panel (and a modal around it) stays open.
+  const onOptionsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    event.stopPropagation()
+    setOptions(null)
+    snoozeButton()?.focus()
+  }
+  // "Snoozed until" in place of the relative time, while snoozing is offered.
+  const snoozedUntil =
+    item.snoozedUntil !== null && allowed.includes('snooze') && isSnoozed(item, new Date(now))
+      ? item.snoozedUntil
+      : null
+  const actors = actorsText(labels, item)
+  const stacked = actors === undefined ? [] : stackedActors(item)
   const unread = item.readAt === null
   const href = itemHref(item)
 
@@ -167,7 +266,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
     name: ItemControl,
     attribute: string,
     icon: string,
-    shortcut: string | undefined
+    shortcut: string | undefined,
+    extra: { onClick?: () => void; expanded?: boolean; controls?: string } = {}
   ) => {
     const text = controlLabel(labels, name)
     return (
@@ -177,8 +277,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
           {...{ [attribute]: '' }}
           aria-keyshortcuts={shortcut}
           aria-label={itemLabel(labels, 'itemControl', { action: text, title: item.title })}
+          aria-expanded={extra.expanded}
+          aria-controls={extra.controls}
           className={cn(styles.controlClass, classes.control)}
-          onClick={() => void runItemControl(actions, name, id)}
+          onClick={extra.onClick ?? (() => void runItemControl(actions, name, item))}
         >
           <Icon
             name={icon}
@@ -217,7 +319,12 @@ export const NotificationItem = memo(function NotificationItemComponent({
   }
 
   const Leading = selectable ? 'label' : 'span'
-  const showsControls = controls.read !== null || controls.archive !== null || controls.delete
+  const showsControls =
+    controls.read !== null ||
+    controls.snooze !== null ||
+    controls.mute !== null ||
+    controls.archive !== null ||
+    controls.delete
 
   return (
     // The click handler is a convenience for pointer users: keyboard users
@@ -229,6 +336,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       data-read={String(!unread)}
       data-archived={String(item.archivedAt !== null)}
       data-selected={selectable ? String(selected) : undefined}
+      ref={root}
       className={cn(styles.itemClass, classes.item)}
       onClick={onClick}
     >
@@ -284,15 +392,63 @@ export const NotificationItem = memo(function NotificationItemComponent({
         {item.image && isImageUrl(item.image) && (
           <img src={item.image} alt="" className={styles.itemImageClass} />
         )}
-        <time
-          dateTime={item.createdAt}
-          title={absoluteTime(item.createdAt, locale)}
-          // The server's clock, time zone and locale may differ from the browser's.
-          suppressHydrationWarning
-          className={cn(styles.timeClass, classes.time)}
-        >
-          {relativeTime(item.createdAt, now, locale, itemLabel(labels, 'justNow'))}
-        </time>
+        {actors !== undefined && (
+          <p data-inbox-actors="" className={cn(styles.itemActorsClass, classes.actors)}>
+            <span aria-hidden="true" className={styles.actorStackClass}>
+              {stacked.map((actor, index) => (
+                <span
+                  key={index}
+                  style={{ zIndex: stacked.length - index }}
+                  className={styles.stackedAvatarClass}
+                >
+                  <ActorAvatar name={actor.name} avatar={actor.avatar} />
+                </span>
+              ))}
+            </span>
+            {actors}
+          </p>
+        )}
+        {snoozedUntil !== null ? (
+          <p
+            data-inbox-snoozed-until=""
+            // The time zone and the clock of the server may differ from the browser's.
+            suppressHydrationWarning
+            className={cn(styles.snoozedUntilClass, classes.time)}
+          >
+            <Icon
+              name="snooze"
+              context="inbox"
+              icons={icons}
+              resolver={iconResolver}
+              className={styles.noteIconClass}
+            />
+            {itemLabel(labels, 'snoozedUntil', {
+              time: snoozeTime(snoozedUntil, now, locale),
+            })}
+          </p>
+        ) : (
+          <time
+            dateTime={item.createdAt}
+            title={absoluteTime(item.createdAt, locale)}
+            // The server's clock, time zone and locale may differ from the browser's.
+            suppressHydrationWarning
+            className={cn(styles.timeClass, classes.time)}
+          >
+            {relativeTime(item.createdAt, now, locale, itemLabel(labels, 'justNow'))}
+          </time>
+        )}
+        {controls.mute === 'unmute' && (
+          <p data-inbox-muted="" className={cn(styles.mutedClass, classes.time)}>
+            <Icon
+              name="mute"
+              context="inbox"
+              icons={icons}
+              resolver={iconResolver}
+              className={styles.noteIconClass}
+            />
+            {itemLabel(labels, 'muted')}
+          </p>
+        )}
         {item.result !== null ? (
           <p data-inbox-result="" className={cn(styles.itemResultClass, classes.result)}>
             <Icon
@@ -347,11 +503,45 @@ export const NotificationItem = memo(function NotificationItemComponent({
             </div>
           )
         )}
+        {options && (
+          <div
+            id={optionsId}
+            ref={optionsElement}
+            role="group"
+            aria-label={itemLabel(labels, 'snoozeUntil')}
+            data-inbox-snooze-options=""
+            className={styles.itemActionsClass}
+            onKeyDown={onOptionsKeyDown}
+          >
+            {options.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                data-inbox-snooze-option={option.key}
+                className={cn(styles.itemSecondaryActionClass, classes.action)}
+                onClick={() => chooseSnooze(option)}
+              >
+                {option.label}{' '}
+                <span suppressHydrationWarning className={styles.snoozeTimeClass}>
+                  {snoozeTime(option.until, now, locale)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {showsControls && (
         <div data-inbox-controls="" className={styles.controlsClass}>
           {controls.read !== null &&
             control(controls.read, 'data-inbox-toggle-read', unread ? 'read' : 'unread', 'U')}
+          {controls.snooze !== null &&
+            control(controls.snooze, 'data-inbox-snooze', controls.snooze, 'H', {
+              onClick: toggleSnooze,
+              expanded: controls.snooze === 'snooze' ? options !== null : undefined,
+              controls: controls.snooze === 'snooze' && options ? optionsId : undefined,
+            })}
+          {controls.mute !== null &&
+            control(controls.mute, 'data-inbox-mute', controls.mute, undefined)}
           {controls.archive !== null &&
             control(controls.archive, 'data-inbox-toggle-archive', controls.archive, 'E')}
           {controls.delete && control('delete', 'data-inbox-delete', 'delete', undefined)}

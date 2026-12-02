@@ -20,6 +20,7 @@ import {
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -702,6 +703,185 @@ test.group('NotificationCenter', (group) => {
     assert.isFalse(panel.matches(':popover-open'))
     assert.strictEqual(document.activeElement, m.bell())
     assert.equal(outer, 0)
+  })
+
+  // Fails if H does not open the row's snooze times (focused), or Escape in them closes
+  // the panel instead of only them (the panel's Escape runs through handleKeydown).
+  test('H opens the snooze times of the focused row; Escape closes them, not the panel', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const m = mount()
+    await openPanel(m)
+    const panel = m.panel()
+    await key(panel, 'j')
+    await key(m.itemEl(ID1), 'h')
+    const times = m.itemEl(ID1).querySelector<HTMLElement>('[data-inbox-snooze-options]')!
+    assert.isNotNull(times)
+    assert.isTrue(times.contains(document.activeElement))
+    let outer = 0
+    const count = () => outer++
+    document.addEventListener('keydown', count)
+    try {
+      await key(document.activeElement as HTMLElement, 'Escape')
+    } finally {
+      document.removeEventListener('keydown', count)
+    }
+    assert.isTrue(panel.matches(':popover-open'))
+    assert.equal(outer, 0)
+    assert.isNull(m.itemEl(ID1).querySelector('[data-inbox-snooze-options]'))
+    assert.strictEqual(document.activeElement, m.itemEl(ID1).querySelector('[data-inbox-snooze]'))
+    // A second Escape (the times are closed) closes the panel as usual.
+    await key(document.activeElement as HTMLElement, 'Escape')
+    assert.isFalse(panel.matches(':popover-open'))
+    assert.deepEqual(posts(), [])
+  })
+
+  // Fails if choosing a time in the panel does not snooze the row (it leaves the inbox), or
+  // focus is lost with it instead of moving to the next row.
+  test('choosing a snooze time snoozes the row; it leaves and focus moves on', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const m = mount()
+    await openPanel(m)
+    await key(m.panel(), 'j')
+    await key(m.itemEl(ID1), 'h')
+    await act(async () => {
+      fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-snooze-option="tomorrow"]')!)
+    })
+    await settle()
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/snooze`])
+    assert.isNull(m.itemEl(ID1))
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+  })
+
+  // Fails if H on a row of the Snoozed tab opens times instead of unsnoozing, or the tab's
+  // empty state is not its own; and if "mark all read" or "archive all" show in that tab
+  // (they would change the inbox's rows, not the snoozed ones: a deliberate deviation).
+  test('the Snoozed tab: its empty text, H unsnoozes, no bulk actions', async ({ assert }) => {
+    const snoozed = row(ID1, { snoozedUntil: '2030-01-01T09:00:00.000Z' })
+    const { posts } = await boot({
+      pages: [
+        { items: [row(ID2)], nextCursor: null },
+        { items: [], nextCursor: null },
+        { items: [snoozed], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    assert.isNotNull(m.panel().querySelector('[data-inbox-read-all]'))
+    assert.isNotNull(m.panel().querySelector('[data-inbox-menu-button]'))
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="snoozed"]')!))
+    await settle()
+    assert.equal(
+      child(m.scroller(), '[data-inbox-empty]')!.textContent,
+      'You have no snoozed notifications.'
+    )
+    assert.isNull(m.panel().querySelector('[data-inbox-read-all]'))
+    assert.isNull(m.panel().querySelector('[data-inbox-menu-button]'))
+    await act(async () => getNotificationsClient()!.inbox.view('center').reload())
+    await settle()
+    assert.include(m.itemEl(ID1).textContent, 'Snoozed until')
+    await key(m.itemEl(ID1), 'h')
+    await settle()
+    assert.isNull(m.panel().querySelector('[data-inbox-snooze-options]'))
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/unsnooze`])
+  })
+
+  // Fails if the snooze prop does not reach the rows and the selection bar.
+  test('the snooze prop gives the times of the rows and of the selection bar', async ({
+    assert,
+  }) => {
+    await boot()
+    const snooze = (at: Date) => [
+      { key: 'hour', label: 'In an hour', until: new Date(at.getTime() + 3_600_000) },
+    ]
+    const m = mount({ snooze })
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-snooze]')!))
+    assert.deepEqual(
+      [...m.panel().querySelectorAll('[data-inbox-snooze-option]')].map((el) =>
+        el.getAttribute('data-inbox-snooze-option')
+      ),
+      ['hour']
+    )
+    await act(async () => fireEvent.click(m.itemEl(ID2).querySelector('[data-inbox-select]')!))
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-batch="snooze"]')!))
+    assert.deepEqual(
+      [...m.panel().querySelectorAll('[data-inbox-batch-snooze-option]')].map((el) =>
+        el.getAttribute('data-inbox-batch-snooze-option')
+      ),
+      ['hour']
+    )
+  })
+
+  // Fails if a focused row that moves to the top under a new id (a wake, a key
+  // replacement) drops the focus, or its open snooze times break the panel.
+  test('a row replaced under a new id: focus moves on, its open times go with it', async ({
+    assert,
+  }) => {
+    const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000010'
+    const { adapter } = await boot({ items: { [NEW]: row(NEW, { title: 'Woke' }) } })
+    const m = mount()
+    await openPanel(m)
+    await key(m.panel(), 'j')
+    await key(m.itemEl(ID1), 'h')
+    assert.isNotNull(m.panel().querySelector('[data-inbox-snooze-options]'))
+    await act(async () => {
+      adapter.emit(CHANNEL, { event: 'arrived', id: NEW, replaces: ID1, counts: countsOf(5) })
+    })
+    await settle()
+    assert.isNull(m.itemEl(ID1))
+    assert.isNull(m.panel().querySelector('[data-inbox-snooze-options]'))
+    assert.isTrue(m.panel().matches(':popover-open'))
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+    assert.deepEqual(m.titles().slice(0, 1), ['Woke'])
+  })
+
+  // Fails if the rows to verify are never read again when they scroll into view, or a
+  // failed check is retried in a loop instead of on the next scroll.
+  test('the rows to verify are read again once the first of them is in view; a failure waits for a scroll', async ({
+    assert,
+  }) => {
+    const first = { items: [row(ID0)], nextCursor: ID0 }
+    const { client, gets } = await boot({
+      pages: [
+        first,
+        { items: [row(ID1), row(ID2)], nextCursor: null },
+        first,
+        'fail',
+        { items: [row(ID1, { title: 'Checked' })], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => client.inbox.view('center').loadMore())
+    await act(async () => refreshAfterLoss(client.inbox))
+    await settle()
+    assert.equal(client.inbox.view('center').store.getSnapshot().verifyFrom, ID0)
+    const watcher = () =>
+      FakeObserver.instances.find(
+        (o) => o.options.threshold === undefined && o.observed.has(m.itemEl(ID1))
+      )!
+    assert.isDefined(watcher())
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    assert.equal(verifies(), 0)
+    await act(async () => watcher().show(m.itemEl(ID1)))
+    await settle()
+    assert.equal(verifies(), 1)
+    assert.equal(client.inbox.view('center').store.getSnapshot().verifyFrom, ID0)
+    // In view all along: nothing more until the user scrolls.
+    await settle()
+    assert.equal(verifies(), 1)
+    await act(async () => {
+      fireEvent.scroll(m.scroller())
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    await settle()
+    assert.equal(verifies(), 2)
+    assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
+    assert.deepEqual(m.titles(), ['Invoice 42 paid', 'Checked'])
   })
 
   test('keys never do what no control offers', async ({ assert }) => {

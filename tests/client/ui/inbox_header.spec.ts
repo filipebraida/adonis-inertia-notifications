@@ -162,6 +162,8 @@ test.group('inbox header helpers', () => {
     assert.isTrue(canMarkAllRead({ filter: 'all' }))
     assert.isTrue(canMarkAllRead({ filter: 'unread' }))
     assert.isFalse(canMarkAllRead({ filter: 'archived' }))
+    // Fails if the Snoozed list offers it: it would mark the inbox's items, not the snoozed ones.
+    assert.isFalse(canMarkAllRead({ filter: 'snoozed' }))
     assert.isTrue(canArchiveAll({ filter: 'all' }, ['archive']))
     assert.isFalse(canArchiveAll({ filter: 'all' }, ['delete']))
     assert.isFalse(canArchiveAll({ filter: 'unread' }, ['archive']))

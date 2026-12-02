@@ -18,11 +18,17 @@ import {
 } from 'react'
 
 import type { InboxItem } from '../../wire.js'
-import type { InboxApi, InboxState } from '../core/inbox_store.js'
+import type { InboxApi, InboxState, InboxView } from '../core/inbox_store.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import { cn } from '../ui/cn.js'
 import { groupByDay } from '../ui/day_groups.js'
-import { groupItems, itemControls, runItemControl, type InboxItemLabels } from '../ui/inbox_item.js'
+import {
+  groupItems,
+  itemControls,
+  runItemControl,
+  type InboxItemLabels,
+  type SnoozeOption,
+} from '../ui/inbox_item.js'
 import {
   emptyText,
   listLabel,
@@ -241,18 +247,92 @@ export function useSeenTracking(
   return refFor
 }
 
+// ---- tail verification ---------------------------------------------------
+
+/**
+ * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of
+ * them comes into view: an IntersectionObserver on that row (`root` is what
+ * scrolls the list, `null` the window), so nothing runs per scroll event.
+ * A check that ends with rows still to verify (it failed) is tried again
+ * on the next scroll of the page, coalesced into one animation frame, and
+ * only while the row is in view: never in a loop.
+ */
+export function useTailVerification(
+  view: Pick<InboxView, 'verify'>,
+  verifyFrom: string | null,
+  items: readonly InboxItem[],
+  container: () => Element | null,
+  root: () => Element | null,
+  active: boolean
+): void {
+  const latest = useRef({ verifyFrom })
+  useLayoutEffect(() => {
+    latest.current = { verifyFrom }
+  })
+  // The first row to verify: the newest one below `verifyFrom`.
+  const first = verifyFrom === null ? undefined : items.find((item) => item.id < verifyFrom)?.id
+  useLayoutEffect(() => {
+    if (!active || first === undefined || typeof IntersectionObserver === 'undefined') return
+    const element = container()?.querySelector(`[data-inbox-item][data-inbox-id="${first}"]`)
+    if (!element) return
+    let disposed = false
+    let running = false
+    let waiting = false
+    let frame: number | null = null
+    const run = () => {
+      if (running || disposed) return
+      running = true
+      void view.verify().then(() => {
+        running = false
+        // Rows still to verify (the check failed): the next scroll retries.
+        if (!disposed && latest.current.verifyFrom !== null) waiting = true
+      })
+    }
+    let visible = false
+    const observer = new IntersectionObserver(
+      (entries) => {
+        visible = entries.some((entry) => entry.isIntersecting)
+        if (visible) run()
+      },
+      { root: root() ?? null }
+    )
+    observer.observe(element)
+    const onScroll = () => {
+      if (!waiting || frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        if (!waiting || !visible) return
+        waiting = false
+        run()
+      })
+    }
+    const options = { capture: true, passive: true }
+    window.addEventListener('scroll', onScroll, options)
+    return () => {
+      disposed = true
+      observer.disconnect()
+      window.removeEventListener('scroll', onScroll, options)
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+    // `container` and `root` read refs of this mount: not dependencies.
+  }, [active, first, view])
+}
+
 // ---- keyboard -------------------------------------------------------------
 
 /**
  * The handlers of `handleListKeydown` for a list: U and E run the read and
  * archive control the item shows (`itemControls`, so a key never does what
- * no visible control offers, and `delete` never runs from a key), X toggles
- * the item's checkbox (only while items are selectable), Enter opens the
- * item (`open`: marks it read and visits its url). A missing handler makes
- * its key inert. Stable while what the server allows does not change.
+ * no visible control offers, and `delete` never runs from a key), H presses
+ * the item's snooze button (it opens the snooze times, or unsnoozes in the
+ * Snoozed list or a snoozed item; a custom item without the button is
+ * unsnoozed when that is what it offers), X toggles the item's checkbox
+ * (only while items are selectable), Enter opens the item (`open`: marks it
+ * read and visits its url). A missing handler makes its key inert. Stable
+ * while what the server allows does not change.
  */
 export function useListKeyHandlers(
-  state: Pick<InboxState, 'items' | 'allowedActions' | 'selectable'> &
+  state: Pick<InboxState, 'items' | 'allowedActions' | 'selectable' | 'filter'> &
     Pick<
       InboxActions,
       | 'read'
@@ -276,6 +356,7 @@ export function useListKeyHandlers(
   const allows = (...names: string[]) => names.some((name) => allowed.includes(name))
   const canRead = allows('read', 'unread')
   const canArchive = allows('archive', 'unarchive')
+  const canSnooze = allows('snooze', 'unsnooze')
   const selectable = state.selectable
 
   return useMemo(() => {
@@ -285,7 +366,10 @@ export function useListKeyHandlers(
       if (!item) return
       const { state: current } = latest.current
       // The time of the key press: what the row shows then.
-      const name = itemControls(item, current.allowedActions, { now: new Date() })[kind]
+      const name = itemControls(item, current.allowedActions, {
+        filter: current.filter,
+        now: new Date(),
+      })[kind]
       if (name) void runItemControl(current, name, id)
     }
     const handlers: ListKeyHandlers = {
@@ -296,6 +380,23 @@ export function useListKeyHandlers(
     }
     if (canRead) handlers.read = control('read')
     if (canArchive) handlers.archive = control('archive')
+    if (canSnooze) {
+      handlers.snooze = (id, element) => {
+        // The row's own button (not one of a group's inner rows).
+        const button = [...element.querySelectorAll<HTMLElement>('[data-inbox-snooze]')].find(
+          (el) => el.closest('[data-inbox-item]') === element
+        )
+        if (button) return button.click()
+        const item = find(id)
+        if (!item) return
+        const { state: current } = latest.current
+        const name = itemControls(item, current.allowedActions, {
+          filter: current.filter,
+          now: new Date(),
+        }).snooze
+        if (name === 'unsnooze') void runItemControl(current, name, id)
+      }
+    }
     if (selectable) {
       handlers.select = (id) => {
         const { selection: current } = latest.current
@@ -303,7 +404,7 @@ export function useListKeyHandlers(
       }
     }
     return handlers
-  }, [canRead, canArchive, selectable])
+  }, [canRead, canArchive, canSnooze, selectable])
 }
 
 // ---- the list -------------------------------------------------------------
@@ -343,6 +444,8 @@ export interface InboxListBodyProps extends InboxListRenderProps {
   byDay?: { timeZone: string; idPrefix: string } | null
   /** The list page: the "N new" row sticks below the app's sticky header (`--inbox-sticky-top`). */
   sticky?: boolean
+  /** The snooze times the items offer, in place of the built-in ones. Keep it stable. */
+  snooze?: (now: Date) => SnoozeOption[]
 }
 
 const NO_CLASSES: NotificationCenterClasses & NotificationListClasses = {}
@@ -372,6 +475,7 @@ export function InboxListBody({
   loadMore: loadMoreMode = 'scroll',
   byDay = null,
   sticky = false,
+  snooze,
   renderItem,
   renderEmpty,
   renderLoading,
@@ -469,6 +573,8 @@ export function InboxListBody({
           group={entry}
           now={now}
           locale={locale}
+          filter={state.filter}
+          snooze={snooze}
           selectable={state.selectable}
           selectedIds={selection.selectedIds}
           onSelect={state.selectable ? selection.toggle : undefined}

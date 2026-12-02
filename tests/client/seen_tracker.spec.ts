@@ -221,6 +221,67 @@ test.group('createSeenTracker', (group) => {
     assert.deepEqual(sent(), [[A]])
   })
 
+  // Fails if an id whose report the server did not take stays in `done` (never reported
+  // again), or if it is watched again at once (a tight loop of failing requests).
+  test('a report the server did not take is made again later, with a growing wait', async ({
+    assert,
+  }) => {
+    const { tracker, observer, clock, sent, el, table } = await setup()
+    table[`post ${BASE}/seen/items`] = { status: 500, headers: {}, data: {} }
+    const a = el()
+    tracker.observe(a, A)
+    observer().show(a, 1)
+    clock.advance(1250)
+    await tick()
+    assert.deepEqual(sent(), [[A]])
+    // Not watched again at once...
+    assert.isFalse(observer().observed.has(a))
+    clock.advance(4999)
+    assert.isFalse(observer().observed.has(a))
+    // ...but a few seconds later, for a full dwell.
+    clock.advance(1)
+    assert.isTrue(observer().observed.has(a))
+    observer().show(a, 1)
+    clock.advance(1250)
+    await tick()
+    assert.deepEqual(sent(), [[A], [A]])
+    // Failing again: the wait doubles.
+    clock.advance(5000)
+    assert.isFalse(observer().observed.has(a))
+    clock.advance(5000)
+    assert.isTrue(observer().observed.has(a))
+    // Taken this time: done for good.
+    table[`post ${BASE}/seen/items`] = ok({
+      change: { action: 'seen', ids: [A] },
+      counts: counts(2, 1, 9),
+    })
+    observer().show(a, 1)
+    clock.advance(1250)
+    await tick()
+    assert.deepEqual(sent(), [[A], [A], [A]])
+    clock.advance(60_000)
+    assert.isFalse(observer().observed.has(a))
+    tracker.dispose()
+  })
+
+  // Fails if a row that left (or a disposed tracker) is watched again after a failed report.
+  test('a failed report does not bring back a row that left, nor a disposed tracker', async ({
+    assert,
+  }) => {
+    const { tracker, observer, clock, el, table } = await setup()
+    table[`post ${BASE}/seen/items`] = { status: 500, headers: {}, data: {} }
+    const a = el()
+    tracker.observe(a, A)
+    observer().show(a, 1)
+    clock.advance(1250)
+    a.remove()
+    await tick()
+    clock.advance(5000)
+    assert.isFalse(observer().observed.has(a))
+    tracker.dispose()
+    assert.equal(clock.pending(), 0)
+  })
+
   test('the function observe returns stops watching that element', async ({ assert }) => {
     const { tracker, observer, clock, sent, el } = await setup()
     const a = el()

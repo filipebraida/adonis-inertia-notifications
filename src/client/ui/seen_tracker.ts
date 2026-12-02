@@ -8,6 +8,10 @@ const THRESHOLD = 0.5
 const DWELL = 1000
 /** How long seen items are gathered before one request reports them (ms). */
 const DELAY = 250
+/** The first wait before rows whose report failed are watched again (ms), doubled each failure in a row. */
+const RETRY = 5000
+/** The longest of those waits (ms). */
+const RETRY_MAX = 60_000
 
 /** What the tracker reads from the document: whether the tab is in front. */
 export interface VisibilitySource {
@@ -76,7 +80,8 @@ const noop = () => {}
  * `dwell` ms while the tab is in front. Seen ids are gathered for `delay` ms
  * (`dispose()` sends them at once) and sent in one `inbox.batch('seen',
  * ids)` (`POST /seen/items`, 100 per request), which moves the unseen count
- * at once. Each id is sent once per tracker. Seen means the user had the item in view; read means they opened
+ * at once. Each id is sent once per tracker, unless the server did not
+ * take it: its row is then watched again after a growing wait. Seen means the user had the item in view; read means they opened
  * it or marked it read: the tracker never marks anything read.
  *
  * Framework-agnostic and safe to import on the server: nothing touches the
@@ -101,8 +106,13 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
   if (!Observer) return { observe: () => noop, dispose: noop }
 
   const watched = new Map<Element, Watched>()
-  /** Queued or sent: never watched or sent again. */
+  /** Queued or sent: never watched or sent again (unless the server did not take it). */
   const done = new Set<string>()
+  /** The element of each id queued or sent, to watch it again if the report fails. */
+  const reported = new Map<string, Element>()
+  /** Failed reports in a row, for the wait before watching their rows again. */
+  let failures = 0
+  const retries = new Set<unknown>()
   let queue: string[] = []
   let flushTimer: unknown
   let disposed = false
@@ -139,6 +149,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
     // A detached row was not seen, whatever its timer says.
     if (disposed || !el.isConnected || done.has(w.id) || alreadySeen(w.id)) return
     done.add(w.id)
+    reported.set(w.id, el)
     queue.push(w.id)
     flushTimer ??= setTimer(flush, delay)
   }
@@ -148,8 +159,51 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
     if (disposed) return
     // One seen meanwhile by another path needs no request.
     const ids = queue.filter((id) => !alreadySeen(id))
+    for (const id of queue) if (!ids.includes(id)) reported.delete(id)
     queue = []
-    if (ids.length > 0) void inbox.batch('seen', ids)
+    if (ids.length > 0) void inbox.batch('seen', ids).then((taken) => settle(ids, taken))
+  }
+
+  /**
+   * After a report: the ids the server did not take leave `done`, and their
+   * rows still on screen are watched again (a full dwell) after a wait that
+   * doubles with each failure in a row, so a server that keeps failing is
+   * not asked in a loop. A row that left is reported when it is observed
+   * again (shown again by the list).
+   */
+  function settle(ids: string[], taken: string[]) {
+    const missed = ids.filter((id) => !taken.includes(id))
+    for (const id of ids) if (!missed.includes(id)) reported.delete(id)
+    if (missed.length === 0) {
+      failures = 0
+      return
+    }
+    for (const id of missed) done.delete(id)
+    if (disposed) return
+    const wait = Math.min(RETRY_MAX, RETRY * 2 ** failures)
+    failures++
+    const handle = setTimer(() => {
+      retries.delete(handle)
+      for (const id of missed) {
+        const el = reported.get(id)
+        reported.delete(id)
+        if (!disposed && el?.isConnected && !done.has(id) && !alreadySeen(id)) watch(el, id)
+      }
+    }, wait)
+    retries.add(handle)
+  }
+
+  /** Starts watching an element for an item (or keeps the watch it has for that item). */
+  function watch(el: Element, id: string): Watched {
+    let w = watched.get(el)
+    if (w?.id !== id) {
+      // The element now shows another item.
+      if (w) unwatch(el)
+      w = { id, visible: false, remaining: dwell, startedAt: 0, timer: undefined }
+      watched.set(el, w)
+      observer.observe(el)
+    }
+    return w
   }
 
   const observer = new Observer(
@@ -197,14 +251,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
       const id = typeof item === 'string' ? item : item.id
       const seenAt = typeof item === 'string' ? null : item.seenAt
       if (seenAt !== null || done.has(id) || alreadySeen(id)) return noop
-      let w = watched.get(el)
-      if (w?.id !== id) {
-        // The element now shows another item.
-        if (w) unwatch(el)
-        w = { id, visible: false, remaining: dwell, startedAt: 0, timer: undefined }
-        watched.set(el, w)
-        observer.observe(el)
-      }
+      const w = watch(el, id)
       return () => {
         if (watched.get(el) === w) unwatch(el)
       }
@@ -218,6 +265,9 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
         flush()
       }
       disposed = true
+      for (const handle of retries) clearTimer(handle)
+      retries.clear()
+      reported.clear()
       for (const w of watched.values()) stopTimer(w)
       watched.clear()
       observer.disconnect()

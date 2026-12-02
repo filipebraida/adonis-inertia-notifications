@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationItem.tsx, ItemGroup.tsx, Tooltip.tsx behaviour, js/notificationCenterSlots.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
 import {
@@ -12,6 +13,7 @@ import {
   NotificationItem,
   groupItems,
   type NotificationItemProps,
+  type SnoozeOption,
 } from '../../../src/client/react/index.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -125,9 +127,27 @@ test.group('NotificationItem', (group) => {
     assert.equal(control('toggle-archive')!.getAttribute('aria-label'), 'Archive: Invoice 42 paid')
     assert.equal(control('toggle-archive')!.getAttribute('aria-keyshortcuts'), 'E')
     assert.equal(control('delete')!.getAttribute('aria-label'), 'Delete: Invoice 42 paid')
-    // No snooze or mute: the server does not offer them.
-    assert.isNull(control('snooze'))
-    assert.isNull(control('mute'))
+    // Snooze (H, a toggle of its times) and mute (an item of a thread), in the reference's order.
+    assert.equal(control('snooze')!.getAttribute('aria-label'), 'Snooze: Invoice 42 paid')
+    assert.equal(control('snooze')!.getAttribute('aria-keyshortcuts'), 'H')
+    assert.equal(control('snooze')!.getAttribute('aria-expanded'), 'false')
+    assert.equal(control('mute')!.getAttribute('aria-label'), 'Mute thread: Invoice 42 paid')
+    assert.deepEqual(
+      [...root.querySelectorAll('[data-inbox-controls] button')].map((b) =>
+        b.getAttributeNames().find((n) => n.startsWith('data-inbox-'))
+      ),
+      [
+        'data-inbox-toggle-read',
+        'data-inbox-snooze',
+        'data-inbox-mute',
+        'data-inbox-toggle-archive',
+        'data-inbox-delete',
+      ]
+    )
+    // One actor: no actors line; not snoozed or muted: no notes.
+    assert.isNull(root.querySelector('[data-inbox-actors]'))
+    assert.isNull(root.querySelector('[data-inbox-snoozed-until]'))
+    assert.isNull(root.querySelector('[data-inbox-muted]'))
   })
 
   test('a read item has no unread label or dot, and offers mark as unread', async ({ assert }) => {
@@ -616,6 +636,243 @@ test.group('NotificationItem', (group) => {
     view.rerender(list([ID2]))
     assert.equal(renders.a, before.a)
     assert.equal(renders.b, before.b + 1)
+  })
+
+  // Fails if the snooze button does not open its times in the row, they do not take the
+  // focus, or a choice snoozes with a time from when they opened (not the click).
+  test('snooze opens its times in the row; a choice snoozes until the time of the click', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const asked: Date[] = []
+    const base = Date.parse('2030-01-01T09:00:00.000Z')
+    // Each call answers a later time, so the test sees which call the request used.
+    const snooze = (at: Date): SnoozeOption[] => {
+      asked.push(at)
+      return [{ key: 'soon', label: 'Soon', until: new Date(base + asked.length * 3_600_000) }]
+    }
+    const { root, control } = mount({ snooze })
+    await act(async () => fireEvent.click(control('snooze')!))
+    const times = root.querySelector<HTMLElement>('[data-inbox-snooze-options]')!
+    assert.equal(times.getAttribute('role'), 'group')
+    assert.equal(times.getAttribute('aria-label'), 'Snooze until')
+    assert.equal(control('snooze')!.getAttribute('aria-expanded'), 'true')
+    assert.equal(control('snooze')!.getAttribute('aria-controls'), times.id)
+    const option = times.querySelector<HTMLButtonElement>('[data-inbox-snooze-option="soon"]')!
+    assert.include(option.textContent, 'Soon')
+    assert.equal(document.activeElement, option)
+    assert.lengthOf(asked, 1)
+
+    await act(async () => {
+      fireEvent.click(option)
+      await tick()
+    })
+    assert.lengthOf(asked, 2)
+    const sent = bindings.requests.find((r) => r.url === `${BASE}/${ID1}/snooze`)!
+    assert.equal(sent.data!.until, new Date(base + 2 * 3_600_000).toISOString())
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+  })
+
+  // Fails if Escape in the times leaves them open, loses the focus, or reaches the panel or
+  // a modal around it (a listener on the document would close them).
+  test('Escape in the snooze times closes them and focuses the button, and stops there', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, control } = mount()
+    await act(async () => fireEvent.click(control('snooze')!))
+    const option = root.querySelector<HTMLElement>('[data-inbox-snooze-option]')!
+    let reached = false
+    const onDocument = () => (reached = true)
+    document.addEventListener('keydown', onDocument)
+    let prevented = false
+    try {
+      await act(async () => {
+        prevented = !fireEvent.keyDown(option, { key: 'Escape' })
+      })
+    } finally {
+      document.removeEventListener('keydown', onDocument)
+    }
+    assert.isTrue(prevented)
+    assert.isFalse(reached)
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+    assert.equal(document.activeElement, control('snooze'))
+    assert.equal(control('snooze')!.getAttribute('aria-expanded'), 'false')
+    // The built-in times by default: tomorrow at least.
+    await act(async () => fireEvent.click(control('snooze')!))
+    assert.isNotNull(root.querySelector('[data-inbox-snooze-option="tomorrow"]'))
+    await act(async () => fireEvent.click(control('snooze')!))
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+  })
+
+  // Fails if the Snoozed list (or a snoozed item) opens the times instead of unsnoozing.
+  test('in the Snoozed list, and on a snoozed item, the button unsnoozes at once', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const { root, control, view } = mount({ filter: 'snoozed' })
+    assert.equal(control('snooze')!.getAttribute('aria-label'), 'Unsnooze: Invoice 42 paid')
+    assert.isNull(control('snooze')!.getAttribute('aria-expanded'))
+    await act(async () => {
+      fireEvent.click(control('snooze')!)
+      await tick()
+    })
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+    // Unsnoozed straight away, then again for a snoozed item in any list.
+    view.rerender(
+      <NotificationItem
+        item={unread({ snoozedUntil: '2026-12-02T09:00:00.000Z' })}
+        now={NOW}
+        locale="en"
+      />
+    )
+    assert.equal(control('snooze')!.getAttribute('aria-label'), 'Unsnooze: Invoice 42 paid')
+    await act(async () => {
+      fireEvent.click(control('snooze')!)
+      await tick()
+    })
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/unsnooze`, `${BASE}/${ID1}/unsnooze`])
+  })
+
+  // Fails if a snoozed item shows its relative time, or the line's text is not the label's.
+  test('a snoozed item shows "Snoozed until" in place of its time', async ({ assert }) => {
+    await boot()
+    const until = '2026-12-01T15:00:00.000Z'
+    const { root, view } = mount({ item: unread({ snoozedUntil: until }) })
+    const line = root.querySelector<HTMLElement>('[data-inbox-snoozed-until]')!
+    assert.isNull(root.querySelector('time'))
+    assert.match(line.textContent!, /^Snoozed until \S/)
+    view.rerender(
+      <NotificationItem
+        item={unread({ snoozedUntil: until })}
+        now={NOW}
+        labels={{ snoozedUntil: 'Back at {time}' }}
+      />
+    )
+    assert.match(root.querySelector('[data-inbox-snoozed-until]')!.textContent!, /^Back at \S/)
+    // Once the snooze ended (the minute clock passed it), the time shows again.
+    view.rerender(
+      <NotificationItem
+        item={unread({ snoozedUntil: until })}
+        now={Date.parse('2026-12-01T16:00:00.000Z')}
+      />
+    )
+    assert.isNull(root.querySelector('[data-inbox-snoozed-until]'))
+    assert.isNotNull(root.querySelector('time'))
+  })
+
+  // Fails if mute does not follow `muted` (label, note) or does not reach the store by group.
+  test('mute: the label and the note follow the thread; a click mutes through the store', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const { root, control, view } = mount()
+    await act(async () => {
+      fireEvent.click(control('mute')!)
+      await tick()
+    })
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/mute`])
+    view.rerender(<NotificationItem item={unread({ muted: true })} now={NOW} locale="en" />)
+    assert.equal(control('mute')!.getAttribute('aria-label'), 'Unmute thread: Invoice 42 paid')
+    assert.equal(root.querySelector('[data-inbox-muted]')!.textContent, 'Thread muted')
+    // No thread, no mute.
+    view.rerender(<NotificationItem item={unread({ group: null })} now={NOW} locale="en" />)
+    assert.isNull(control('mute'))
+  })
+
+  // Fails if any snooze or mute part renders while the server does not allow it.
+  test('without snooze and mute in allowedActions, none of their parts render', async ({
+    assert,
+  }) => {
+    await boot(['read', 'seen', 'unread', 'archive', 'unarchive', 'delete'])
+    const { root, control } = mount({
+      item: unread({ muted: true, snoozedUntil: '2026-12-02T09:00:00.000Z' }),
+    })
+    assert.isNull(control('snooze'))
+    assert.isNull(control('mute'))
+    assert.isNull(root.querySelector('[data-inbox-muted]'))
+    assert.isNull(root.querySelector('[data-inbox-snoozed-until]'))
+    assert.isNotNull(root.querySelector('time'))
+  })
+
+  // Fails if the actors of a collapsed item do not stack (three at most, newest on top) or
+  // their text does not count the others.
+  test('actors: up to three stacked avatars, initials without a safe one, and the text', async ({
+    assert,
+  }) => {
+    await boot()
+    const actors = [
+      { name: 'Sophie Martin', avatar: '/img/sophie.png' },
+      { name: 'Maria', avatar: 'javascript:alert(1)' },
+      { name: 'Ana', avatar: null },
+      { name: 'Joe', avatar: null },
+    ]
+    const { root, view } = mount({ item: unread({ actors, actorCount: 4 }) })
+    const line = root.querySelector<HTMLElement>('[data-inbox-actors]')!
+    const stack = [...line.querySelectorAll<HTMLElement>('[aria-hidden="true"] > span')]
+    assert.lengthOf(stack, 3)
+    assert.equal(stack[0].querySelector('img')?.getAttribute('src'), '/img/sophie.png')
+    assert.equal(stack[1].textContent, 'M')
+    assert.equal(stack[2].textContent, 'A')
+    assert.deepEqual(
+      stack.map((el) => el.style.zIndex),
+      ['3', '2', '1']
+    )
+    assert.equal(line.textContent, 'MASophie Martin and 3 others')
+    view.rerender(
+      <NotificationItem item={unread({ actors, actorCount: 2 })} now={NOW} locale="en" />
+    )
+    assert.include(
+      root.querySelector('[data-inbox-actors]')!.textContent,
+      'Sophie Martin and Maria'
+    )
+  })
+
+  // Fails if the "Snoozed until" line breaks hydration when the browser's zone differs from
+  // the server's, or the rest of the row's markup differs.
+  test('server render of a snoozed row hydrates in another time zone without a mismatch', async ({
+    assert,
+  }) => {
+    await boot()
+    const zone = process.env.TZ
+    const row = (
+      <NotificationItem
+        item={unread({ snoozedUntil: '2026-12-01T15:00:00.000Z' })}
+        now={NOW}
+        allowedActions={['snooze', 'unsnooze']}
+        locale="en"
+      />
+    )
+    process.env.TZ = 'UTC'
+    const html = withoutWindow(() => renderToString(row))
+    assert.include(html, 'data-inbox-snoozed-until')
+    assert.include(html, 'Snoozed until 3:00')
+    process.env.TZ = 'Asia/Tokyo'
+    const container = document.createElement('div')
+    container.innerHTML = html
+    document.body.append(container)
+    const errors: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '))
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, row, {
+          onRecoverableError: (error) => errors.push(String(error)),
+        })
+      })
+      assert.deepEqual(errors, [])
+      // The row hydrated in place: the same line, and every control.
+      assert.isNotNull(container.querySelector('[data-inbox-snoozed-until]'))
+      assert.isNotNull(container.querySelector('[data-inbox-snooze]'))
+    } finally {
+      console.error = original
+      await act(async () => root?.unmount())
+      container.remove()
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   test('renders on the server without a window', ({ assert }) => {

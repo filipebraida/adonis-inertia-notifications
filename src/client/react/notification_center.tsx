@@ -24,7 +24,7 @@ import {
   type InboxTabProps,
   type SelectionBarLabels,
 } from '../ui/inbox_header.js'
-import type { InboxItemLabels } from '../ui/inbox_item.js'
+import type { InboxItemLabels, SnoozeOption } from '../ui/inbox_item.js'
 import {
   badgeText,
   bellLabel,
@@ -49,6 +49,7 @@ import {
   useMinuteClock,
   useSeenTracking,
   useShallowStable,
+  useTailVerification,
   type InboxListRenderProps,
 } from './inbox_list.js'
 import type { NotificationItemProps } from './notification_item.js'
@@ -167,6 +168,11 @@ export interface NotificationCenterProps extends InboxListRenderProps {
   renderTab?: (tab: InboxTabProps) => ReactNode
   /** Replaces the bottom of the panel, which links to `href` by default. */
   renderFooter?: (props: NotificationCenterFooterProps) => ReactNode
+  /**
+   * The snooze times the items and the selection bar offer, from the
+   * current time, in place of the built-in ones (`snoozeOptions`).
+   */
+  snooze?: (now: Date) => SnoozeOption[]
 }
 
 const subscribeNothing = () => () => {}
@@ -215,6 +221,7 @@ export function NotificationCenter({
   renderHeader,
   renderTab,
   renderFooter,
+  snooze: snoozeProp,
 }: NotificationCenterProps) {
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
@@ -259,6 +266,8 @@ export function NotificationCenter({
   const resolver = iconResolver
   const itemClick = useEventHandler(onItemClick)
   const action = useEventHandler(onAction)
+  // Called from clicks only: one stable function for the memoized items.
+  const snooze = useEventHandler(snoozeProp)
 
   const trigger = useRef<HTMLElement | null>(null)
   const panel = useRef<HTMLDivElement | null>(null)
@@ -357,6 +366,16 @@ export function NotificationCenter({
   )
 
   const itemRef = useSeenTracking(stores.inbox, () => scroller.current, open)
+  // Rows that may hold changes missed while realtime was down are read
+  // again once the first of them scrolls into view.
+  useTailVerification(
+    stores.inbox.view(viewName),
+    state.verifyFrom,
+    state.items,
+    () => scroller.current,
+    () => scroller.current,
+    open
+  )
   const keyHandlers = useListKeyHandlers(state, selection)
 
   const close = useCallback(() => controller.close(), [controller])
@@ -549,6 +568,7 @@ export function NotificationCenter({
             itemRef={itemRef}
             sentinelRef={sentinel}
             onShowPending={showPending}
+            snooze={snooze}
             renderItem={renderItem}
             renderEmpty={renderEmpty}
             renderLoading={renderLoading}
@@ -564,6 +584,8 @@ export function NotificationCenter({
           classes={classes}
           icons={icons}
           iconResolver={resolver}
+          snooze={snooze}
+          locale={locale}
         />
         {footer}
       </div>

@@ -194,11 +194,6 @@ export function handleListKeydown(
   handler(id, current)
 }
 
-const escapeId = (id: string): string =>
-  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(id)
-    : id.replace(/["\\]/g, '\\$&')
-
 /**
  * Keeps keyboard focus in a list of notifications when the focused element
  * leaves the page, however it left: archived or deleted with a shortcut or a
@@ -215,8 +210,11 @@ export function keepFocus(
   let focused: { id: string; order: string[] } | undefined
 
   // Found by id, because a notification may render anew as another element.
+  // Compared as data, not through a selector: no escaping to get wrong.
   const itemOf = (id: string): HTMLElement | null =>
-    root.querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${escapeId(id)}"]`)
+    Array.from(root.querySelectorAll<HTMLElement>('[data-inbox-item]')).find(
+      (item) => item.dataset.inboxId === id
+    ) ?? null
   const ids = (): string[] =>
     Array.from(
       root.querySelectorAll<HTMLElement>('[data-inbox-item]'),
