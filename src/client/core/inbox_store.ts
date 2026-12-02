@@ -2455,6 +2455,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
       if (epoch !== startEpoch) return
+      // No answer in time: the server may have muted all the same, and this
+      // tab gets no echo of its own change. The item is read again (once
+      // more a little later when it says "not applied": the slow request
+      // may still commit), and the error stays only if it was not applied.
+      if (error instanceof InboxTimeoutError && (await muteApplied(item.id, muted, startEpoch))) {
+        if (epoch !== startEpoch) return
+        if (entry.open) {
+          entry.open = false
+          entry.closedAt = ++muteSeq
+        }
+        return
+      }
+      if (epoch !== startEpoch || destroyed) return
       // No copy takes it from here on. A later mute or unmute of the group
       // made since decides what the lists show; otherwise they go back.
       if (groupMutes.get(group) === entry) {
@@ -2485,6 +2498,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     while (changedAt.size > MAX_REPLACED) changedAt.delete(changedAt.keys().next().value!)
     if (ids.length === msg.change.ids.length) return msg
     return ids.length === 0 ? null : { ...msg, change: { ...msg.change, ids } }
+  }
+
+  /**
+   * Whether the server shows the thread of `id` in the state a timed-out
+   * mute asked for: its copy read again (the shared item fetch, nothing
+   * local on top), twice at most. `false` when it cannot be read.
+   */
+  async function muteApplied(id: string, muted: boolean, startEpoch: number): Promise<boolean> {
+    for (let read = 0; read < 2; read++) {
+      if (read > 0) await pause(SECOND_REREAD_MS, startEpoch)
+      if (destroyed || epoch !== startEpoch) return false
+      supersede([id])
+      const copy = await fetchItem(id)
+      if (copy === null) return false
+      if (copy.muted === muted) return true
+    }
+    return false
   }
 
   /** Forgets everything tied to the current inbox (logout or another one). */

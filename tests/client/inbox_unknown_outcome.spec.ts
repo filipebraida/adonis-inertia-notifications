@@ -351,3 +351,38 @@ test.group('Inbox store | an action that timed out', () => {
     assert.deepEqual(api.store.getSnapshot().pendingChanges, {})
   })
 })
+
+test.group('Inbox store | a mute that timed out', () => {
+  // Fails if a timed-out mute the server applied rolls back and shows the error (this tab
+  // gets no echo of its own mute, so nothing else would set it right).
+  test('applied on the server: the thread stays muted, no error', async ({ assert }) => {
+    const { api, state, timeOut, urls } = await setup({
+      [`post ${BASE}/${ID1}/mute`]: hang,
+      [`get ${BASE}/${ID1}`]: one(item(ID1, { muted: true })),
+    })
+    await timeOut(() => api.mute(state().items[0]))
+    assert.deepEqual(
+      state().items.map((i) => i.muted),
+      [true, true]
+    )
+    assert.isNull(state().actionError)
+    assert.include(urls(), `get ${BASE}/${ID1}`)
+    assert.deepEqual(state().pendingChanges, {})
+  })
+
+  // Fails if a timed-out mute the server did not apply stays on screen, or says nothing.
+  test('not applied: the thread goes back, with the error', async ({ assert }) => {
+    const { api, state, timeOut } = await setup({
+      [`post ${BASE}/${ID1}/unmute`]: hang,
+      [`get ${BASE}`]: list([item(ID1, { muted: true }), item(ID2, { muted: true })], counts(2, 2)),
+      [`get ${BASE}/${ID1}`]: one(item(ID1, { muted: true })),
+    })
+    await api.view().load()
+    await timeOut(() => api.unmute(state().items[0]))
+    assert.deepEqual(
+      state().items.map((i) => i.muted),
+      [true, true]
+    )
+    assert.instanceOf(state().actionError, InboxTimeoutError)
+  })
+})
