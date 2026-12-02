@@ -1,11 +1,25 @@
 # Notice
 
-Parts of this package (the theme, the icons, the translation table, the class
-merging helper, the toast store, the Toaster component and its DOM controller,
-the error toasts, and the tests ported with them) are adapted from
+Parts of this package are adapted from
 [inertiaui/notifications](https://github.com/inertiaui/notifications),
-copyright (c) Protone Media B.V. Each adapted file names its source file at the
-top. The original code is distributed under the MIT License, reproduced below.
+copyright (c) Protone Media B.V.:
+
+- the theme, the icons, the translation table and the class merging helper;
+- the toasts: the toast store, the Toaster component and its DOM controller,
+  the toast actions, the error toasts;
+- the notification center: the bell and its panel (`NotificationCenter`), the
+  list page (`NotificationList`), the item (`NotificationItem`), the group
+  (`ItemGroup`), the header with its tabs and category chips (`InboxHeader`),
+  the selection bar (`SelectionBar`) and the tooltip (`Tooltip`), with the DOM
+  controllers behind them (the panel, the list's keyboard and focus, the
+  header's tabs and links, the item's controls, the tooltip and menu overlays);
+- the seen tracker, the handling of item and toast actions (running them,
+  saving their result), the arrival toasts of notifications received in real
+  time, and the toast of a failed inbox action;
+- the tests ported with each of them.
+
+Each adapted file names its source file at the top. The original code is
+distributed under the MIT License, reproduced below.
 
 The built-in icon paths come from [Heroicons](https://heroicons.com) (20×20
 solid), copyright (c) Tailwind Labs, Inc., also under the MIT License.

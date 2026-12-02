@@ -13,41 +13,68 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   the testing helpers). `ToastType` accepts custom types.
 - **Wire (`ActionData`, toasts and inbox):** gains `preserveScroll`,
   `preserveState` (`null` when unset), `only`, `keepOpen`, `altText` and
-  `result`.
+  `result`. `ActionData`, `InboxItem` and `InboxResult` are type aliases
+  (they were interfaces: declaration merging no longer applies), and
+  `InboxItem.meta`, `ActionData.data` and `ActionData.payload` are typed as
+  JSON (`JsonObject`) instead of `Record<string, unknown>`.
+- **Wire (`InboxItem`):** gains `tabs: string[]`, the keys of the
+  configured tabs the item matches (`[]` when none), on the list, show and
+  `inbox.page()` items. `serializeItem(row, translator, tabs?)` takes the
+  configured tabs.
+- **Wire (`InboxSharedProp`, `InboxCounts`):** the prop gains `identity`
+  (an opaque key of the notifiable and tenant), `categories`
+  (`{ key, label, unread }[]`), `categoryFilter`, `filterCategories` (the
+  chips: `{ key, label, unread }[]`), `tabs` (`{ key, label, unread }[]`)
+  and `selectable`. `InboxCounts` carries `at`, and `categories` and `tabs`
+  (unread by key) when configured.
 - **Server delivery:** toasts queued for a programmatic non-Inertia request
   (fetch, `useHttp`: any body, not only JSON) ride the
   `X-Notifications-Toasts` header; a navigation to a non-Inertia answer
   flashes them for the next page. They were sent only with JSON bodies and
   dropped otherwise.
 - **Routes:** the inbox routes are named `inbox.*` (they were
-  `notifications.*`).
-- **Counts:** `InboxCounts` carries `at`; Inertia `^3.11.0` is required.
-- **Wire (`InboxSharedProp`):** gains `categories`
-  (`{ key, label, unread }[]`), `categoryFilter`, `tabs`
-  (`{ key, label, unread }[]`) and `selectable`. `InboxCounts` gains
-  `categories` and `tabs` (unread by key), present only when configured.
-- **Routes:** `GET /` and the bulk routes (`POST /read`, `/seen`,
-  `/archive`) answer 422 for an unknown `category` once `categories` are
-  configured, and `GET /` for an unknown `tab`. `POST /batch` answers 404
-  with `selectable: false`; `POST /seen/items` (`inbox.seen_items`, body
-  `{ ids }`) marks items seen regardless of `selectable`.
-- **Routes:** `POST /:id/complete` takes `{ action }` only: the index of an
-  action that declares a `result` (422 for an index out of range, an action
-  without a result, or no `action`). A `message` in the body is ignored;
-  `manager.complete(..., { message })` still takes one server side.
-- **Client:** `complete(id, action)` requires the action index.
-- **Routes:** the bulk routes (`POST /read`, `/seen`, `/archive`) accept
-  `tab` (validated like the list's, 422 when unknown) and narrow to it,
-  together with `category`; `manager.markAll(target, action, { tab })` too.
-- **`inbox.page()`:** applies `tab` and `category` (query string or options)
-  and returns them in its props (`{ filter, tab, category, notifications }`).
+  `notifications.*`). `GET /` answers 422 for an unknown `tab`, and for an
+  unknown `category` once `categories` are configured. The bulk routes
+  (`POST /read`, `/seen`, `/archive`) take `tab` and `category`, validated
+  the same way, and act on that list only; `POST /archive` also takes
+  `onlyRead`. `POST /batch` answers 404 with `selectable: false`;
+  `POST /seen/items` (`inbox.seen_items`, body `{ ids }`) marks items seen
+  regardless of `selectable`. `POST /:id/complete` takes `{ action }` only:
+  the index of an action that declares a `result` (422 for an index out of
+  range, an action without a result, or no `action`); a `message` in the
+  body is ignored (`manager.complete(..., { message })` still takes one
+  server side).
+- **`inbox.page()`:** reads `?filter=`, `?tab=` and `?category=` (or the
+  options, which win) and returns
+  `{ filter, tab, category, notifications, nextCursor, revision }`. Each
+  query field is validated on its own (a bad `per_page` no longer drops the
+  `tab`); an unknown `tab` / `category` option throws `E_INBOX_UNKNOWN_TAB`
+  / `E_INBOX_UNKNOWN_CATEGORY`, and so does `list({ tab })` with an unknown
+  key.
 - **Config:** a tab with neither `category` nor `meta` is rejected. Tab
   `meta` requires Postgres, MySQL or SQLite: another database fails the
-  boot (checked by the provider from the connection config).
-- **`inbox.page()`:** validates each query field on its own (a bad
-  `per_page` no longer drops `tab`); an unknown `tab` / `category` option
-  throws `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY`, and so does
-  `list({ tab })` with an unknown key.
+  boot (checked by the provider from the connection config). The resolved
+  `categoryFilter` (`ResolvedInboxConfig`) is the list of chips
+  (`{ key, label }[]`, empty for none), no longer a boolean; `defineConfig`
+  still takes `true` / `false`.
+- **Migration:** `notifiable_type`, `notifiable_id` and `tenant_id` are 100
+  characters wide (they were 255): the unique index over them and
+  `unique_key` did not fit MySQL's 3072-byte limit, so the published
+  migration failed there. Tables created before keep working as they are.
+- **Requirements:** Inertia `^3.11.0`.
+- **Client inbox store (views):** the inbox is one shared state
+  (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
+  `allowedActions`, `counts`, `revision`, `categories`, `tabs`,
+  `categoryFilter`, `filterCategories`, `selectable`, `actionError`,
+  `inboxAbsent`, `signedOut`) plus named lists (`inbox.view(name?)`,
+  `InboxViewState`: `filter`, `category`, `tab`, `items`, `pending`,
+  `loaded`, `nextCursor`, `loading`, `error`). `InboxApi.load` / `loadMore`
+  moved to the view (`inbox.view().load(...)`); `inbox.store` holds only the
+  shared state. Action failures land in the shared `actionError` instead of
+  `error`, which is now the view's load error. `useNotifications()` keeps
+  returning the same fields and functions (the default view merged with the
+  shared state); `error` only reports loads, `actionError` actions.
+  `complete(id, action)` requires the action index.
 - **Client toast API:** `show(title, opts)` instead of a `ToastData`-like
   object; the store state is `{ toasts, queued }`; queued instead of dropped
   beyond the limit; `runAction(id, index, event?)` runs a toast's action
@@ -56,23 +83,91 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   by default) instead of every toast (`state` still has them all), and the
   same functions as `toast`: no `configure`, and no `runAction(action)` for
   arbitrary actions (use the top-level `runAction(action)`).
-- **Wire (`InboxItem`):** gains `tabs: string[]`, the keys of the
-  configured tabs the item matches (`[]` when none), on the list, show and
-  `inbox.page()` items. `serializeItem(row, translator, tabs?)` takes the
-  configured tabs.
-- **Client inbox store (views):** the inbox is one shared state
-  (`InboxSharedState`: `ready`, `url`, `channel`, `allowedActions`, `counts`,
-  `revision`, `categories`, `tabs`, `categoryFilter`, `selectable`,
-  `actionError`) plus named lists (`inbox.view(name?)`, `InboxViewState`:
-  `filter`, `category`, `tab`, `items`, `pending`, `loaded`, `nextCursor`,
-  `loading`, `error`). `InboxApi.load` / `loadMore` moved to the view
-  (`inbox.view().load(...)`); `inbox.store` holds only the shared state.
-  Action failures land in the shared `actionError` instead of `error`, which
-  is now the view's load error. `useNotifications()` keeps returning the
-  same fields and functions (the default view merged with the shared
-  state); `error` only reports loads, `actionError` actions.
 - **`errorToasts`:** off by default; `500` and `503` are no longer keys of
   their own by default but covered by `default`.
+- **Failed inbox actions:** with no list on screen to show `actionError`
+  (a mounted `<NotificationList>`, an open `<NotificationCenter>`, or a
+  `claimActionErrors()` of your own), a failed action now raises an error
+  toast (`inbox_update_failed`).
+
+### Identity, per-request texts, deep lists, MySQL
+
+- **Whose inbox.** `InboxSharedProp.identity`: an HMAC-SHA256 of the
+  notifiable type, id and tenant keyed with the app key, cut to 128 bits
+  (`manager.identityOf(target)`; a plain SHA-256 without an app key). The
+  client compares it (with the channel and the url, as before) to tell
+  another inbox: without realtime the channel is `null` for everyone, so an
+  impersonation or a tenant switch with no guest page in between used to
+  keep the previous identity's rows until a background reload, and its
+  answers still in flight could set the counts. The cross-tab relay is
+  scoped by it too.
+- **Background reloads keep the pages loaded.** A reload in the background
+  (a server page whose revision moved, `refresh()` after a reconnect, more
+  than 20 messages during a load, a restored page, `view.reload()`) asks
+  for the first page only and used to replace the list with it: a reader
+  sixty rows deep lost rows 21 to 60 and the scroll position. With several
+  pages loaded the fresh page is now merged: its rows replace their copies,
+  a listed id inside its range that it lacks leaves, new ids enter on top
+  (behind "N new" while holding), and the rows below with their
+  `nextCursor` stay. A fresh page that is the whole list, or that ends
+  above everything listed (rows could hide in the gap), still replaces;
+  so do `load()` and a change of scope. A copy read before the server
+  stored an own action takes that action whatever it does to the row: one
+  the action takes out of the list (archive, unarchive) stays out instead
+  of coming back until the answer.
+- **`<NotificationList>` and what scrolls it.** The scroller is the nearest
+  ancestor that clips **and** overflows (it was any ancestor whose computed
+  `overflow-y` was `auto`, which `overflow-x: hidden` alone produces: the
+  sentinel then sat inside a full-height box and every page loaded at
+  once, the hold never saw a scroll, and scrolling back did nothing). It is
+  found again each time it matters, the scroll is heard in the capture
+  phase at the window (the window's and any element's), and `scrollRoot`
+  (`() => HTMLElement | null`) names it explicitly.
+- **Texts per render.** `<NotificationsProvider labels locale>`: the
+  package's texts by translation key (the shape of `setTranslations`) and
+  the locale, for everything below. Every component resolves a text as its
+  own `labels` prop, then the provider's, then `setTranslations`, then the
+  defaults, so a server renders each request in its own language and the
+  browser hydrates the same strings. `useNotificationLabels()`,
+  `NotificationLabels`, `TranslationOverrides`.
+- **MySQL.** The suite runs on MySQL 8 (`pnpm test:mysql`, and in CI). Tab
+  `meta` there compares each value by `JSON_TYPE` and value (it used
+  `JSON_CONTAINS`, never executed before, which finds a scalar inside an
+  array: SQL and the items' `tabs` disagreed, and an SQL error in the
+  counts would have turned the shared prop into `null`).
+- **Typed page props.** `NotificationListPageProps` (`./wire`, `./react`):
+  the props of a page rendered with `inbox.page()`, JSON-shaped, so
+  `inertia.render(page, await inbox.page(ctx))` typechecks against the
+  generated page types and `<NotificationList initial={props}>` takes them,
+  with no cast. `JsonValue` and `JsonObject` from `./wire`.
+- `inbox.page(ctx, { perPage })`: the size of the first page (`?per_page=`
+  still wins, `maxPerPage` caps).
+- `archiveAll({ onlyRead })` (client), `POST /archive { onlyRead: true }`
+  and `manager.markAll(target, 'archive', { onlyRead })`: archive what was
+  read, in the tab and category of the list. As in the reference, no
+  built-in control calls it.
+- `categoryFilter` takes a list (`['billing', { key: 'deploys', label:
+'Releases' }]`): a chosen subset of chips, in order, with labels of their
+  own. `InboxSharedState.filterCategories`.
+- **Failed actions with no list on screen** (an arrival toast's action, the
+  panel closed) raise an error toast, replaced in place by the next one; a
+  list on screen keeps its banner and no toast is raised, and a failure a
+  toast told is not repeated by a banner later. `claimActionErrors(inbox)`
+  for a list of your own. A failed "seen" report (the tracker's own) never
+  raises it.
+- **Custom items.** `renderItem` markup marks its link `data-inbox-link`
+  and its actions `data-inbox-action="<index>"`; the list opens the item
+  and runs the action, with `onItemClick` / `onAction` first, in the panel
+  and on the page.
+- `<NotificationCenter view>` (default `center`): two bells on the same
+  view share one list on purpose; a view each keeps them apart.
+- The "inbox prop missing" warning is for a missing prop only, not for a
+  `null` one (signed out), once per client; `InboxSharedState.signedOut`.
+- The realtime adapter no longer reports a refused subscription to a
+  channel nobody subscribes to anymore (a user switch behind an open
+  stream).
+- `InboxViewInitial` from `./client`; `reload` on `useNotifications()`;
+  `InboxHttpError` from `./react`.
 
 ### Client inbox: views, batch, archive all, open, arrivals
 

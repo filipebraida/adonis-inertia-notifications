@@ -101,6 +101,11 @@ Then run the migration:
 node ace migration:run
 ```
 
+The table works on PostgreSQL, MySQL 8 and SQLite. Its owner columns
+(`notifiable_type`, `notifiable_id`, `tenant_id`) are 100 characters wide:
+together with `unique_key` they form one unique index, and MySQL refuses an
+index key over 3072 bytes.
+
 ## Setup
 
 ### 1. Add the channel to Facteur
@@ -383,22 +388,23 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 > app's silent auth middleware (`silent_auth_middleware` in the starter kits)
 > or the prop stays `null` even for logged-in users.
 
-| Method                                                          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(target, { filter?, tab?, category?, cursor?, perPage? })` | One page, newest first: `{ rows, nextCursor }`. `tab` is a configured tab key.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `counts(target)`                                                | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured), archived excluded.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `query(target)`                                                 | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `find(target, id)`                                              | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `mark(target, ids, action)`                                     | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `markAll(target, action, { before?, category? })`               | `read`, `seen` or `archive` over the visible list, up to the `before` id.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `complete(target, { id } \| { key }, { action?, message? })`    | Record the outcome of an actionable item (also marks it read).                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `update(target, key, message \| (data) => data)`                | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `retract(target, key)`                                          | Delete a keyed item that stopped being true.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `resolveContextUsing((ctx) => tenantId)`                        | How the tenant of a request is found. Without it, items are tenantless.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`       | How the notifiable of a request is found (sync or async). Without it: `auth.user`.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `targetFor(ctx)`                                                | The target of the request (resolver, or the logged-in user), or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `page(ctx, { filter?, tab?, category? })`                       | Props for a full notifications page: `{ filter, tab, category, notifications, nextCursor, revision }` (`notifications` is an Inertia scroll prop; `nextCursor` and the shared prop's `revision` are plain, for `<NotificationList initial={props}>`). `filter`, `tab` and `category` also come from `?filter=` / `?tab=` / `?category=` (a bad query field is ignored on its own; `?filter=archived` without archiving lists every item); the options win, and an unknown one throws `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY`. |
-| `prune(days?)`                                                  | Delete items read or archived more than `days` ago (default `pruneAfterDays`).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Method                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `tab` is a configured tab key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `counts(target)`                                                   | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured), archived excluded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `query(target)`                                                    | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `find(target, id)`                                                 | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `mark(target, ids, action)`                                        | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `markAll(target, action, { before?, category?, tab?, onlyRead? })` | `read`, `seen` or `archive` over the visible list, up to the `before` id, narrowed to a tab and/or a category. `onlyRead` (archive only) leaves the unread items alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `complete(target, { id } \| { key }, { action?, message? })`       | Record the outcome of an actionable item (also marks it read).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `update(target, key, message \| (data) => data)`                   | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `retract(target, key)`                                             | Delete a keyed item that stopped being true.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `resolveContextUsing((ctx) => tenantId)`                           | How the tenant of a request is found. Without it, items are tenantless.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`          | How the notifiable of a request is found (sync or async). Without it: `auth.user`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `targetFor(ctx)`                                                   | The target of the request (resolver, or the logged-in user), or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `page(ctx, { filter?, tab?, category?, perPage? })`                | Props for a full notifications page: `{ filter, tab, category, notifications, nextCursor, revision }` (`notifications` is an Inertia scroll prop; `nextCursor` and the shared prop's `revision` are plain, for `<NotificationList initial={props}>`). `filter`, `tab` and `category` also come from `?filter=` / `?tab=` / `?category=` (a bad query field is ignored on its own; `?filter=archived` without archiving lists every item); the options win, and an unknown one throws `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY`. `perPage` sets the size of the first page in place of the config's `perPage` (`?per_page=` still wins, `maxPerPage` still caps). |
+| `identityOf(target)`                                               | The opaque key the shared prop carries as `identity` (see [Shared prop](#shared-prop)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `prune(days?)`                                                     | Delete items read or archived more than `days` ago (default `pruneAfterDays`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 > **Who is the notifiable on the reading side?** By default the routes, the
 > shared prop and `page()` use `ctx.auth.user.id` with the configured
@@ -434,10 +440,29 @@ A full notifications page:
 ```ts
 router
   .get('/notifications', async (ctx) => {
-    return ctx.inertia.render('notifications', await inbox.page(ctx))
+    return ctx.inertia.render('notifications', await inbox.page(ctx, { perPage: 30 }))
   })
   .use(middleware.auth())
 ```
+
+The result typechecks against the page types AdonisJS generates
+(`InertiaPages`) when the page declares its props with
+`NotificationListPageProps`, with no cast on either side:
+
+```tsx
+// inertia/pages/notifications.tsx
+import { NotificationList } from 'adonis-inertia-notifications/react'
+import type { NotificationListPageProps } from 'adonis-inertia-notifications/wire'
+
+export default function Notifications(props: NotificationListPageProps) {
+  return <NotificationList initial={props} />
+}
+```
+
+(The wire shapes that travel as page props, `InboxItem`, `ActionData` and
+`InboxResult`, are type aliases with JSON-typed `meta`, `data` and `payload`
+(`JsonObject`), which is what Inertia's prop types accept. `InboxPageProps`,
+from the package root, is the type of `inbox.page()`'s result.)
 
 ### Routes
 
@@ -457,7 +482,7 @@ the routes (at boot). Everything is scoped to the authenticated user
 | `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                                                                                                                                                                 |
 | `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                              |
 | `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored. |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen).                                                                                                                      |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.         |
 | `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                               |
 | `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                                                                                                                                                             |
 
@@ -500,12 +525,14 @@ partial reloads. The key is typed, so the page props know it; if you change
 {
   "url": "/_notifications",
   "channel": null,
+  "identity": "Zr0c1X3vJ1o0mVQ0C1yq5w",
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
   "counts": { "unread": 1, "unseen": 1, "at": 1796140800000 },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
   "revision": "2026-12-01T13:22:42.000Z#1",
   "categories": [],
   "categoryFilter": false,
+  "filterCategories": [],
   "tabs": [],
   "selectable": true
 }
@@ -528,10 +555,18 @@ label and its unread count, and `counts` carries the same numbers by key:
     { "key": "deploys", "label": "Deploys", "unread": 1 }
   ],
   "categoryFilter": true,
+  "filterCategories": [
+    { "key": "billing", "label": "Billing", "unread": 1 },
+    { "key": "deploys", "label": "Deploys", "unread": 1 }
+  ],
   "tabs": [{ "key": "production", "label": "Production", "unread": 1 }],
   "selectable": true
 }
 ```
+
+`filterCategories` are the category chips, in order: every configured
+category with `categoryFilter: true`, or the subset (with its own labels) the
+config lists; `categoryFilter` says whether there are any.
 
 The per-category and per-tab numbers are read in the same statement as
 `unread` and `unseen`, so they share their `at`. They travel in `counts`
@@ -544,6 +579,21 @@ added, updated or removed, so a client can tell whether its cached list is
 stale (timestamps have second precision on SQLite and MySQL). It is `null` when
 the inbox is empty.
 
+`identity` says **whose inbox this is** without saying who: one opaque key
+per notifiable and tenant, the same on every request, different for anyone
+else. The browser only compares it, to notice that the inbox became someone
+else's (another user signed in, an impersonation, a tenant switch) when
+neither the url nor the realtime channel changes, which is always the case
+without realtime (`channel` is `null` for everyone): the lists and counts of
+the previous identity are dropped at once, and its answers still in flight
+are ignored. It is an HMAC-SHA256 of the notifiable type, id and tenant keyed
+with the app key (`APP_KEY`), cut to 128 bits: stable across requests and
+processes, not recomputable from the ids without the key. Without an app key
+it is a plain SHA-256 of the same (opaque at a glance only). Rotating the app
+key changes every identity once, which costs each open tab one reload of its
+lists. Do not use it for anything else: it is not a session, a token or a
+user id.
+
 `url` is the real url of the list route, read from the route itself, so it follows
 the `prefix` and `as` given to `router.notifications()` and any group the routes
 sit in.
@@ -552,8 +602,9 @@ Before the routes are registered it falls back to `routePrefix`.
 ### Wire types
 
 Every JSON shape the server sends (`InboxItem`, `InboxCounts`, `ActionData`,
-`InboxChange`, `ToastData`, `InboxSharedProp` and the route responses
-`ListResponse`, `ItemResponse`, `ChangeResponse`, `CountsResponse`) lives in one
+`InboxChange`, `ToastData`, `InboxSharedProp`, `NotificationListPageProps`
+and the route responses `ListResponse`, `ItemResponse`, `ChangeResponse`,
+`CountsResponse`) lives in one
 module without AdonisJS imports or augmentations, so a browser tsconfig can use
 it directly:
 
@@ -630,6 +681,7 @@ export default defineConfig({
   // false: toast and inbox texts are sent as written, never through ctx.i18n
   translate: true,
   categories: {},
+  // true: a chip per category; or a chosen subset: ['billing', { key: 'deploys', label: 'Releases' }]
   categoryFilter: false,
   tabs: [],
   selectable: true,
@@ -662,20 +714,36 @@ export default defineConfig({
 
 - Each category and tab gets an unread count (unread, not archived items of
   the user and tenant) in the counts and the shared prop.
+- `categoryFilter` chooses the chips: `true` shows one per configured
+  category; a list shows only those, in the list's order, each a key or
+  `{ key, label? }` (a label of its own, translated like a category's; left
+  out, the configured category's). The other categories are still counted
+  and still filter with `?category=`; they just have no chip:
+
+  ```ts
+  categoryFilter: ['billing', { key: 'deploys', label: 'Releases' }],
+  ```
+
+  Without configured `categories`, each entry needs its own `label` (any
+  stored category can be a chip then).
+
 - A tab lists the not-archived items of its `category` (one or several) whose
   `.with()` meta has each of its `meta` values. Values compare by type and
   value (`3` is not `'3'`, `true` is not `1`). Archived items stay out, like
   **All**; `?filter=unread` narrows a tab to its unread items, and
   `?filter=archived` switches it to its archived items.
-- Tab `meta` requires PostgreSQL, MySQL or SQLite (the app fails at boot
-  otherwise); tabs with only a `category` work on any database.
+- Tab `meta` requires PostgreSQL, MySQL (8.0 or later) or SQLite (the app
+  fails at boot otherwise); tabs with only a `category` work on any database.
+  The whole suite, tab meta included, runs on the three of them
+  (`pnpm test`, `pnpm test:pg`, `pnpm test:mysql`).
 - Every serialized item (list, show, `inbox.page()`) carries `tabs`: the keys
   of the tabs it matches, computed with the same rules in JS, so the browser
   places arrivals and changes in a tab's list without knowing its meta. An
-  array or object stored under a meta key never matches a scalar (MySQL's
-  `JSON_CONTAINS` would match an array member in SQL; avoid arrays under tab
-  keys there). The list (SQL) and the items' `tabs` (JS) can also disagree
-  for integers beyond 2^53, numbers with more digits than a double holds
+  array or object stored under a meta key never matches a scalar, on any of
+  the three databases (on MySQL each value is compared by `JSON_TYPE` and
+  value, never with `JSON_CONTAINS`, which would find a scalar inside an
+  array). The list (SQL) and the items' `tabs` (JS) can still disagree for
+  integers beyond 2^53, numbers with more digits than a double holds
   (Postgres compares them exactly), and hand-written JSON with duplicate
   keys.
 - `defineConfig` fails at boot on:
@@ -689,6 +757,9 @@ export default defineConfig({
     any are configured);
   - a meta key with anything but letters, digits and `_`, or a meta value
     that is not a string, a finite number or a boolean;
+  - a `categoryFilter` that is not `true`, `false` or a list; an entry that
+    is listed twice, is not a configured category (when any are), or has no
+    label to show;
   - a missing label.
 
 ## Client
@@ -700,7 +771,8 @@ also re-exports the types you render with (`InboxItem`, `InboxCounts`,
 `ToastData`, `ActionData`, `InboxFilter`). (The framework-agnostic core is
 exported from `adonis-inertia-notifications/client`: `initNotifications`,
 `getNotificationsClient`, `createInertiaBindings`, `transmitAdapter`,
-`runAction`, `InboxHttpError` and their types.)
+`runAction`, `InboxHttpError`, `claimActionErrors` and their types, among
+them `InboxViewInitial`. `InboxHttpError` is exported from `./react` too.)
 
 ### Setup (`inertia/app.tsx`)
 
@@ -990,6 +1062,15 @@ createInertiaApp({
 })
 ```
 
+| Provider prop | Description                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`        | Inertia's page object: its inbox prop and its `url` are what the server renders from.                                                                    |
+| `sharedProp`  | The name of the inbox prop, when it is not `inbox`.                                                                                                      |
+| `now`         | The clock of the server render and the hydration. Defaults to the counts' `at`.                                                                          |
+| `timeZone`    | The time zone of every list's day headings (a list's own wins).                                                                                          |
+| `labels`      | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](#translations-and-icons). |
+| `locale`      | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins).                                                  |
+
 `page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
 `url`); `now` defaults to the counts' `at`, the server's clock when it read
 them, so relative times and day headings agree on both sides until the
@@ -1036,8 +1117,9 @@ hydration. `<Toaster>` renders nothing on the server and during hydration (its
 toasts appear in an element of their own appended to `<body>`), but it must
 still sit at the same position in both entries. Never call
 `setTranslations()` on the server: the table is global, shared by every
-request whatever its locale; texts the server renders go through each
-component's `labels` prop instead (see [Translations and icons](#translations-and-icons)).
+request whatever its locale; texts the server renders come from the
+provider's `labels` (one table per request), or a component's own `labels`
+prop (see [Translations and icons](#translations-and-icons)).
 Check hydration in a development build, where React reports mismatches.
 
 ### `<Toaster>`
@@ -1163,8 +1245,9 @@ actions are disabled.
 
 ### `<NotificationCenter>`
 
-A bell that opens a panel with the user's notifications. Render it once in
-your layout (the header), next to `<Toaster>`:
+A bell that opens a panel with the user's notifications. Render it in your
+layout's header (the `<Toaster>` is not there: it sits next to `<App>`, in
+the entries):
 
 ```tsx
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
@@ -1180,8 +1263,9 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
   at the bottom of screens narrower than 40rem (theme.css). It closes on an
   outside click, on Escape (focus back on the bell), when focus leaves it,
   on a visit to another page, and when a modal dialog opens over it.
-- Opening it loads its list once (the view `'center'`; arrivals and changes
-  keep it current while it is closed, so reopening does not fetch again).
+- Opening it loads its list once (the view `'center'`, or the `view` prop;
+  arrivals and changes keep it current while it is closed, so reopening
+  does not fetch again).
   As in the reference, it does **not** mark everything seen when it opens:
   an item counts as seen once it was in view in the panel for a second
   (`createSeenTracker` rooted at the panel's list). A failed first load
@@ -1196,7 +1280,9 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
   by the selected tab. A failed action shows "The notification could not be
   updated." above the list until dismissed (`clearActionError()`).
   `actionError` belongs to the store, so every list shows the same message;
-  closing the panel clears it.
+  closing the panel clears it. An action that fails while **no** list is on
+  screen (run from an arrival toast with the panel closed) shows an error
+  toast with the same text instead (see [Failed actions](#failed-actions)).
 - The selection bar shows while items are selected (`selectable` in the
   config); closing the panel clears the selection. After a batch, focus goes
   back to the list.
@@ -1207,6 +1293,7 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
 
 | Prop                           | Default        | Description                                                                                                                                                                                                                |
 | ------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`                         | `'center'`     | The store view the panel reads: its list, tab, pages, held arrivals and seen tracking. See "Two bells" below.                                                                                                              |
 | `href`                         |                | The url of the page with every notification; the footer links to it.                                                                                                                                                       |
 | `badge`                        | `'count'`      | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                       |
 | `count`                        | `'unseen'`     | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                           |
@@ -1219,7 +1306,21 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
 | `labels`                       |                | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
 | `classes`                      |                | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                   |
 | `icons` / `iconResolver`       |                | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                             |
-| `locale`                       | the browser's  | Relative times and numbers.                                                                                                                                                                                                |
+| `locale`                       | the browser's  | Relative times and numbers. Defaults to the provider's `locale`, then the browser's.                                                                                                                                       |
+
+**Two bells.** Two `<NotificationCenter>` on the same `view` share one list
+on purpose: the same component rendered in two places (a header and a
+sidebar) loads once, shows the same tab and scrolls the same pages. When two
+bells must not follow each other, such as a mobile and a desktop header
+both mounted (one hidden with CSS), give one a view of its own:
+
+```tsx
+<NotificationCenter href="/notifications" />               {/* desktop: view "center" */}
+<NotificationCenter href="/notifications" view="mobile" /> {/* its own tab, pages and hold */}
+```
+
+Actions, counts and real-time changes still reach both: only the list state
+is per view.
 
 Render props (each replaces one part; `renderItem` should stay stable, the
 items are memoized):
@@ -1246,6 +1347,37 @@ heading `id={titleId}`: it names the panel and its tab list.
 `iconResolver` and the render props are called while rendering: keep them
 stable (module functions or `useCallback`), as the items are memoized. A
 new one takes effect in the same render.
+
+**Custom items.** `renderItem` markup needs no click handlers for the two
+things an item does. Mark the link `data-inbox-link` and each action
+`data-inbox-action="<index>"`, and the list (the panel's and the page's)
+handles the clicks as the built-in item does, as in the reference:
+
+```tsx
+renderItem={(item) => (
+  <div className="flex gap-3 px-4 py-3">
+    <a data-inbox-link href={item.url ?? undefined}>{item.title}</a>
+    {item.actions.map((action, index) => (
+      <button key={index} type="button" data-inbox-action={index}>{action.label}</button>
+    ))}
+  </div>
+)}
+```
+
+- A click on `[data-inbox-link]` opens the item (`open(item, event)`): marks
+  it read and visits its url through Inertia; a modified click is left to
+  the browser (the link opens in a new tab) and still marks it read.
+- A click on `[data-inbox-action]` runs that action of `item.actions`
+  (`runItemAction`): its lock while it runs (a second click is swallowed),
+  its result saved once it succeeded.
+- `onItemClick` and `onAction` hear those clicks first and may
+  `preventDefault()` them, exactly as for built-in items.
+- A handler of your own that already dealt with the click
+  (`open(item, event)` prevents the default) is not doubled, and falling
+  back to `<NotificationItem {...props} />` is handled once, by the item.
+- Keep the row's other controls yours: `data-inbox-toggle-read`,
+  `data-inbox-toggle-archive` and `data-inbox-select` are only what the
+  keyboard shortcuts look for.
 
 Server rendering: the bell renders on the server; with
 [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr) it renders
@@ -1305,6 +1437,29 @@ panel closes the arrival toasts on screen (except one whose action is
 running). Remember that a flashed toast only reaches the client through a
 page visit or a response it reads the headers of (`fetch`/XHR).
 
+#### Failed actions
+
+An inbox action that fails (a read, an archive, an action's result that
+could not be saved) lands in `actionError`. A list on screen shows it in
+its banner: a mounted `<NotificationList>`, or a `<NotificationCenter>`
+whose panel is open. When neither is there, as with an action run from an
+arrival toast while the panel is closed, the client raises an error toast
+with the same text (`inbox_update_failed`), as the reference does. It is one
+toast: a second failure while it is open replaces it. A failure a toast
+already told is left out of the banner of a list that shows up later, so
+it is never said twice. A failed "seen" report raises no toast: the seen
+tracker sends those on its own as rows come into view, so the user did
+nothing that failed.
+
+A list of your own that renders `actionError` says so with
+`claimActionErrors(inbox)` (from `./react` or `./client`); while the claim
+is held no toast is raised:
+
+```tsx
+const { inbox } = getNotificationsClient()!
+useEffect(() => claimActionErrors(inbox), [inbox])
+```
+
 ### `<NotificationList>` (the list page)
 
 Every notification on a page of its own: the header (tabs and category chips
@@ -1350,10 +1505,25 @@ export default function Notifications() {
   server and during hydration, then in the browser's time zone (the
   headings may move once, right after hydration). Pass the user's time
   zone when the server knows it.
-- **What scrolls.** The window, or the nearest ancestor that scrolls on its
-  own (`overflow-y: auto | scroll`): an app shell with a fixed header and its
-  content in a scrolling box works as is. "Scrolled down", the infinite
-  scroll and the scroll back to the top all follow it.
+- **What scrolls.** The window, or the nearest ancestor that really scrolls:
+  one that clips (`overflow-y: auto | scroll`) **and** has more content than
+  height. An app shell with a fixed header and its content in a scrolling
+  box works as is. A wrapper that only hides horizontal overflow
+  (`overflow-x: hidden`, which computes `overflow-y: auto`) grows with its
+  content and is not taken for a scroller. "Scrolled down", the infinite
+  scroll and the scroll back to the top all follow the same element, found
+  again each time (a box starts to scroll when the list outgrows it). Name
+  it yourself with `scrollRoot` when the list cannot tell, a function that
+  returns the element, or `null` for the window:
+  `scrollRoot={() => document.querySelector('#content')}`.
+- **Staying in place.** A background reload (the stream reconnected, an
+  action moved the inbox's revision, a page restored from history) asks for
+  the first page only. With several pages loaded it is merged instead of
+  replacing the list: its rows replace their copies, a listed row within
+  its range that it lacks leaves, new ones enter on top (behind "N new"
+  while scrolled), and the rows below, with the cursor of the next page,
+  stay. A reader sixty rows deep keeps the rows and the scroll position. A
+  tab change or `load()` still starts from the top.
 - **More.** `loadMore="scroll"` (default) loads the next page when the end
   of the list comes within `buffer` pixels (250) of the bottom of the window
   (or that box);
@@ -1374,6 +1544,7 @@ export default function Notifications() {
 | `pageName`                                                               | `'cursor'`  | The cursor parameter dropped from the links.                                                                               |
 | `loadMore`                                                               | `'scroll'`  | `'scroll'` or `'button'`.                                                                                                  |
 | `buffer`                                                                 | `250`       | Pixels below the window where the next page starts loading.                                                                |
+| `scrollRoot`                                                             | found       | `() => HTMLElement \| null`: what scrolls the list (`null`: the window), in place of the nearest scrolling ancestor.       |
 | `groupByDay`                                                             | `true`      | Day headings.                                                                                                              |
 | `timeZone`                                                               | the browser | The time zone of the days (UTC until hydrated when not given).                                                             |
 | `initial`                                                                |             | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
@@ -1394,10 +1565,15 @@ return inertia.render('notifications', await inbox.page(ctx))
 
 // page
 // The page's props as the browser gets them (`notifications` is `{ data }`).
-export default function Notifications(props: NotificationListInitial) {
+// JSON-shaped, so the page types AdonisJS generates accept `inbox.page()`.
+import type { NotificationListPageProps } from 'adonis-inertia-notifications/react'
+
+export default function Notifications(props: NotificationListPageProps) {
   return <NotificationList initial={props} />
 }
 ```
+
+`inbox.page(ctx, { perPage: 30 })` sets the size of that first page.
 
 `inbox.page()` reads `?filter=`, `?tab=` and `?category=` like the list
 and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
@@ -1422,14 +1598,21 @@ loading state. Server-rendered rows and relative times need the provider
 (its `now`); without it the list falls back to the store's counts.
 
 **No inbox prop.** A page without the inbox shared prop (a guest page,
-`shareInbox` not wired) or a logged-out one shows the empty list and logs
-one warning ("inbox prop missing: wire shareInbox(ctx) or check auth")
-instead of loading forever.
+`shareInbox` not wired) or a logged-out one (the prop is `null`) shows the
+empty list instead of loading forever. Only the missing prop logs a warning
+("inbox prop missing: wire shareInbox(ctx) or check auth"), once: a `null`
+prop is the server saying nobody is signed in, not a wiring mistake
+(`inboxAbsent` is true for both, `signedOut` only for `null`).
 
 **Sticky parts.** The day headings, the "N new" button and the selection
 bar stick to the window, or to the box that scrolls the list. Set `--inbox-sticky-top` and
 `--inbox-sticky-bottom` (both `0px` by default) to the height of the app's
 own sticky header and footer, on the page or any ancestor of the list.
+Sticky positioning is the browser's: it sticks to the nearest ancestor with
+a non-visible overflow, even one that does not scroll. An
+`overflow-x: hidden` wrapper around the list therefore stops them from
+sticking; use `overflow-x: clip` on it instead (it clips without becoming
+a scroll container).
 
 `useNotifications({ view, initial })` is what the list uses: a view nobody
 renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and
@@ -1499,8 +1682,10 @@ import {
   setTranslations,
   trans,
   DEFAULT_TRANSLATIONS,
+  useNotificationLabels,
   setIconResolver,
   resolveIcon,
+  type NotificationLabels,
   type TranslationKey,
   type ToastType,
   type ToastComponentProps,
@@ -1508,11 +1693,67 @@ import {
 } from 'adonis-inertia-notifications/react'
 ```
 
+A text is resolved in this order, for every component (`<Toaster>`,
+`<NotificationCenter>`, `<NotificationList>`, `<InboxHeader>`,
+`<SelectionBar>`, `<NotificationItem>`, `<ItemGroup>`, their tooltips and
+the bell's name):
+
+1. the component's own `labels` prop;
+2. the `labels` of the nearest `<NotificationsProvider>`;
+3. `setTranslations()`, the app-wide table;
+4. the English defaults below.
+
+**The provider's `labels`** is the one to reach for in an app with more
+than one language, or one rendered on the server. It takes the same shape
+as `setTranslations` (texts by key; a value may be a function of the
+parameters, for plurals), but belongs to one render: on the server each
+request gets its own language (the global table is shared by every request
+of the process), and the browser hydrates the same strings when both
+entries build the table from the same input. `locale` goes with it, for the
+numbers, dates and relative times:
+
+```tsx
+// both entries: one table per render, from the page's locale
+function labelsFor(locale: string): NotificationLabels {
+  const t = messages[locale] // your i18n
+  return {
+    inbox_title: t.notifications,
+    inbox_mark_all_as_read: t.markAllRead,
+    // `count` is the text shown ("99+"), `number` the count itself
+    inbox_bell_new: ({ count, number }) => (number === 1 ? t.oneNew : t.manyNew(count)),
+    toast_type_success: t.success,
+    // …
+  }
+}
+
+<NotificationsProvider
+  page={props.initialPage}
+  labels={labelsFor(props.initialPage.props.locale)}
+  locale={props.initialPage.props.locale}
+>
+```
+
+Build the table once per locale (memoize it, or keep the function values
+at module level): a new object with the same entries re-renders nothing,
+but a new function for the same key is a new entry. A language switch on
+the client is a new `labels`: every text below re-renders at once.
+`useNotificationLabels()` returns `{ labels, locale }` of the nearest
+provider, for a component of your own that prints the package's texts.
+
+Two kinds of text are made outside React and read the global table at the
+moment they are created: the [error toasts](#error-toasts) and the toast of
+a notification that arrives (its "View" link) or of a failed inbox action.
+They only exist in the browser, so `setTranslations()` there covers them
+(pass it the same table: `setTranslations(labelsFor(locale))`).
+
 `setTranslations({ ... })` changes built-in strings for the whole app (keys
 left out keep their text; a value may be a function of the parameters, for
-plurals). `trans(key, params?)` reads one, with its `{placeholders}` filled.
+plurals). Browser only: never on a server. `trans(key, params?)` reads one,
+with its `{placeholders}` filled.
 A custom type gets the word screen readers announce before its title with a
 `toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.
+An empty string is a text (no word at all, as `toast_type_default`): an
+i18n library that treats `''` as missing needs a fallback to the default.
 The keys and their English defaults:
 
 | Key                               | Default                                  |
@@ -1878,12 +2119,14 @@ Shared state (the same in every view):
 | `ready`                                        | `boolean`                                    | The shared prop was seen (false on a logged-out page).                                                                                                                                 |
 | `counts`                                       | `{ unread; unseen; at; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                         |
 | `categories` / `tabs`                          | `{ key; label; unread }[]`                   | The configured categories and tabs (`[]` when none).                                                                                                                                   |
-| `categoryFilter`                               | `boolean`                                    | Whether the panel shows category chips (default `false`).                                                                                                                              |
 | `selectable`                                   | `boolean`                                    | Whether items can be selected for `batch()` (default `true`).                                                                                                                          |
 | `actionError`                                  | `Error \| null`                              | The last action that failed (its optimistic change was rolled back in every view).                                                                                                     |
 | `pendingActions`                               | `Record<string, number>`                     | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                         |
 | `channel`, `url`, `allowedActions`, `revision` |                                              | From the shared prop.                                                                                                                                                                  |
+| `identity`                                     | `string \| null`                             | The shared prop's opaque key of whose inbox this is; a change of it (or of `channel` / `url`) is another inbox: every list and count is dropped.                                       |
+| `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                 | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                     |
 | `inboxAbsent`                                  | `boolean`                                    | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading. |
+| `signedOut`                                    | `boolean`                                    | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                   |
 
 View state:
 
@@ -1901,26 +2144,26 @@ View state:
 | `error`      | `Error \| null`                   | The last failed load of this view.                                   |
 | `holding`    | `boolean`                         | `holdArrivals(true)` is on.                                          |
 
-| Action                                 | Description                                                                                                                                                                                                                                                                                                                  |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `load({ filter?, category?, tab? })`   | Fetch the first page of this view. Omitted fields keep their value, `null` clears. Changing one clears the list while it loads; a new `load()` supersedes a `load`/`loadMore` in flight. `load('unread')` still works. Waits for the shared prop when called before it.                                                      |
-| `loadMore()`                           | Fetch the next page of this view.                                                                                                                                                                                                                                                                                            |
-| `reload()`                             | Load this view's scope again in the background, the rows on screen until the fresh page replaces them.                                                                                                                                                                                                                       |
-| `prime(initial, { hydrating? })`       | Start a view nothing renders yet on a scope and, with `items`, on a page the server rendered (`useNotifications({ view, initial })` does it). The rows stay only if the server's page event follows with their `revision` (or, with `hydrating`, on the first page load); otherwise the view reloads once in the background. |
-| `holdArrivals(hold)` / `showPending()` | While held, new arrivals wait in `pending` instead of entering `items` (rows stay still under the reader); `showPending()` puts them on top, `holdArrivals(false)` too. Counts move regardless.                                                                                                                              |
-| `clearError()` / `clearActionError()`  | Clear this view's `error` / the shared `actionError`.                                                                                                                                                                                                                                                                        |
-| `read(id)` / `unread(id)`              | Optimistic in every view; the counts (and the category's) update at once.                                                                                                                                                                                                                                                    |
-| `archive(id)` / `unarchive(id)`        | Optimistic; the item leaves one list and enters a loaded archived (or inbox) list where it belongs.                                                                                                                                                                                                                          |
-| `remove(id)`                           | Deletes the item (`'delete'` in `allowedActions`).                                                                                                                                                                                                                                                                           |
-| `complete(id, action)`                 | Completes an item with the `result` of its action at that index (422, rolled back, when the action declares none).                                                                                                                                                                                                           |
-| `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest row this view shows.                                                                                                                                                                                                                                              |
-| `archiveAll({ category? })`            | Archives every item, or one category's, up to the newest row this view shows.                                                                                                                                                                                                                                                |
-| `markAllSeen()`                        | Call when the panel opens.                                                                                                                                                                                                                                                                                                   |
-| `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                                                                                |
-| `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                                                                                   |
-| `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`).                                                                                                                                                                                                                                                            |
-| `runItemAction(item, index, event?)`   | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                                                                            |
-| `runAction(action)`                    | Run an item action: Inertia visit, external link or DOM event.                                                                                                                                                                                                                                                               |
+| Action                                 | Description                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `load({ filter?, category?, tab? })`   | Fetch the first page of this view. Omitted fields keep their value, `null` clears. Changing one clears the list while it loads; a new `load()` supersedes a `load`/`loadMore` in flight. `load('unread')` still works. Waits for the shared prop when called before it.                                                                         |
+| `loadMore()`                           | Fetch the next page of this view.                                                                                                                                                                                                                                                                                                               |
+| `reload()`                             | Load this view's scope again in the background (also on the hook). The rows stay on screen until the fresh first page lands: with one page loaded it replaces the list; with several it is merged (its rows replace their copies, a listed row within its range that it lacks leaves, new ones enter, the rows below and the next cursor stay). |
+| `prime(initial, { hydrating? })`       | Start a view nothing renders yet on a scope and, with `items`, on a page the server rendered (`useNotifications({ view, initial })` does it). The rows stay only if the server's page event follows with their `revision` (or, with `hydrating`, on the first page load); otherwise the view reloads once in the background.                    |
+| `holdArrivals(hold)` / `showPending()` | While held, new arrivals wait in `pending` instead of entering `items` (rows stay still under the reader); `showPending()` puts them on top, `holdArrivals(false)` too. Counts move regardless.                                                                                                                                                 |
+| `clearError()` / `clearActionError()`  | Clear this view's `error` / the shared `actionError`.                                                                                                                                                                                                                                                                                           |
+| `read(id)` / `unread(id)`              | Optimistic in every view; the counts (and the category's) update at once.                                                                                                                                                                                                                                                                       |
+| `archive(id)` / `unarchive(id)`        | Optimistic; the item leaves one list and enters a loaded archived (or inbox) list where it belongs.                                                                                                                                                                                                                                             |
+| `remove(id)`                           | Deletes the item (`'delete'` in `allowedActions`).                                                                                                                                                                                                                                                                                              |
+| `complete(id, action)`                 | Completes an item with the `result` of its action at that index (422, rolled back, when the action declares none).                                                                                                                                                                                                                              |
+| `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest row this view shows.                                                                                                                                                                                                                                                                 |
+| `archiveAll({ category?, onlyRead? })` | Archives every item, or one category's, up to the newest row this view shows. With `onlyRead: true`, only the read ones (the unread stay, and so do the counts). No built-in control calls it with `onlyRead`: wire it to a menu item of your own (`renderHeader`).                                                                             |
+| `markAllSeen()`                        | Call when the panel opens.                                                                                                                                                                                                                                                                                                                      |
+| `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                                                                                                   |
+| `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                                                                                                      |
+| `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`).                                                                                                                                                                                                                                                                               |
+| `runItemAction(item, index, event?)`   | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                                                                                               |
+| `runAction(action)`                    | Run an item action: Inertia visit, external link or DOM event.                                                                                                                                                                                                                                                                                  |
 
 Every action is bound once per client (view actions once per view), so the
 functions keep their identity across renders.
@@ -1940,6 +2183,13 @@ How a view decides membership:
   to another category or tab takes it out of one view and into another.
 - A message received while a view loads a page is replayed on top of that
   page; past 20 of them, the view reloads its first page instead.
+- A background reload (that one, a moved revision, `refresh()` after a
+  reconnect, `reload()`) fetches the first page only. A view with several
+  pages loaded merges it, as described for `reload()`, so `items` and
+  `nextCursor` beyond the first page survive; a copy read before the server
+  stored an own action still takes that action (a row archived a moment ago
+  does not come back with the reload). `load()` and a change of scope
+  replace the list.
 
 Views live as long as something renders them:
 
@@ -2529,9 +2779,13 @@ a toast found in several of them counts once (by `id`). If the app changed
 Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)
 (Laravel), adapted to AdonisJS, Facteur and the AdonisJS Inertia adapter.
 
-Parts of the UI layer (theme, icons, translations, the toast store, the
-Toaster and its controller, the error toasts) are adapted from
-inertiaui/notifications, MIT, copyright (c) Protone Media B.V. The built-in
+Parts of the UI layer are adapted from inertiaui/notifications, MIT, copyright
+(c) Protone Media B.V.: the theme, the icons, the translations, the toasts
+(store, Toaster and its controller, actions, error toasts) and the
+notification center (`NotificationCenter`, `NotificationList`,
+`NotificationItem`, `ItemGroup`, `InboxHeader`, `SelectionBar`, `Tooltip` and
+their DOM controllers, the seen tracker, the handling of item actions, the
+arrival toasts). Each adapted file names its source at the top. The built-in
 icons are [Heroicons](https://heroicons.com), MIT, copyright (c) Tailwind Labs,
 Inc. The full license texts are in [NOTICE.md](NOTICE.md).
 
