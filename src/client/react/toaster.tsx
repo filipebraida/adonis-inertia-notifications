@@ -356,7 +356,9 @@ export function Toaster({
                   key={index}
                   action={action}
                   index={index}
-                  pending={toast.pendingAction}
+                  // A locked toast (its notification runs an action in the
+                  // panel) shows every action disabled, with none busy.
+                  pending={toast.pendingAction ?? (toast.locked ? -1 : null)}
                   attributes={{ 'data-toast-action': '' }}
                   className={cn(
                     index === 0 ? styles.primaryActionClass : styles.secondaryActionClass,

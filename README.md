@@ -1809,8 +1809,10 @@ readers). Running one marks the item read, and an action that declares a
 or middle click on a link action is the browser's (a new tab): it still
 marks the item read, and completes it when the action has a result. While
 an action of the toast runs, the item is locked (`pendingActions`): its row
-in the panel shows it busy and runs nothing, and the toast runs nothing
-while the row's action runs. An item already read or archived shows none.
+in the panel shows it busy and runs nothing, and while the row's action
+runs the toast shows its actions disabled (`toast.locked`, live) and runs
+nothing. The lock is released however the run ends: success, failure, a
+cancelled visit, an error, or the toast closing meanwhile. An item already read or archived shows none.
 
 The toast follows its notification: it closes when the notification is
 deleted or retracted (here, in another tab or on the server), takes the new
@@ -1823,6 +1825,9 @@ A toast the server sends with an explicit id that is the id of an item a
 list shows (`ctx.toast.success(...).id(notification.id)`) is treated as that
 notification's toast: its actions mark the item read and complete it, and it
 follows the notification as above. Only ids the inbox already lists count.
+Give such a toast the item's own actions (same label, url and method, in
+the same order): an action that is not the item's action at its index marks
+the item read but never completes it nor locks it.
 
 The toast's id is the item's id, so a toast the server flashed for the same
 notification with that id (`ctx.toast.success(...).id(notification.id)`)

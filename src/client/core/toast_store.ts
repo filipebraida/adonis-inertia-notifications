@@ -149,6 +149,12 @@ export interface VisibleToast extends Omit<ToastData, 'actions' | 'duration' | '
   state: 'visible' | 'closing'
   /** The index of the action that is running. */
   pendingAction: number | null
+  /**
+   * The notification this toast shows runs an action elsewhere (its row in
+   * the notification center): every action shows disabled and a click does
+   * nothing, though none of the toast's own is running.
+   */
+  locked: boolean
 }
 
 export interface ToastState {
@@ -706,6 +712,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
       data: isRecord(o.data) ? o.data : {},
       politeness: o.politeness === 'polite' || o.politeness === 'assertive' ? o.politeness : null,
       pendingAction: null,
+      locked: false,
       ...extra,
     }
   }
@@ -1238,6 +1245,12 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   attachers.set(api, attach)
+  lockers.set(api, (id, locked) => {
+    const entry = entries.get(id)
+    if (!entry || entry.toast.locked === locked) return
+    set(entry, { ...entry.toast, locked })
+    emit()
+  })
   deliverers.set(api, (toast) => {
     if (!toast.explicit) {
       add(toast.title, { ...toast.options, id: undefined }, toast.options.id)
@@ -1277,6 +1290,15 @@ export interface ToastActionHooks {
 type ActionHooksFor = (toast: VisibleToast, index: number) => ToastActionHooks | undefined
 
 const actionHooks = new WeakMap<ToastApi, ActionHooksFor>()
+const lockers = new WeakMap<ToastApi, (id: string, locked: boolean) => void>()
+
+/**
+ * Shows a toast as locked (or not): its notification runs an action
+ * elsewhere. A no-op when nothing changes or no toast has that id. Internal.
+ */
+export function setToastLocked(api: ToastApi, id: string, locked: boolean): void {
+  lockers.get(api)?.(id, locked)
+}
 const serverListeners = new WeakMap<ToastApi, Set<(id: string) => void>>()
 
 /**

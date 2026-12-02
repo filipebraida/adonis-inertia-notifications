@@ -12,6 +12,7 @@ import {
 import {
   onServerToast,
   setToastActionHooks,
+  setToastLocked,
   type ToastActionInput,
   type ToastApi,
   type ToastOptions,
@@ -122,8 +123,9 @@ export function connectArrivalToasts(
   let generation = 0
   // The notification toasts this module follows, by id: shown for an
   // arrival, found already open for one, or adopted from the server. `view`
-  // is the "View" link of an item without actions (not one of its actions).
-  const shown = new Map<string, { view: boolean }>()
+  // is the "View" link of an item without actions (not one of its actions);
+  // `item` the copy it was made from, when no list shows it at click time.
+  const shown = new Map<string, { view: boolean; item: InboxItem }>()
 
   const openToast = (id: string) =>
     toast.store.getSnapshot().toasts.find((t) => t.id === id && t.state !== 'closing')
@@ -137,7 +139,7 @@ export function connectArrivalToasts(
     const content = arrivalToast(item, mode())
     if (!content) return
     const open = openToast(item.id)
-    const entry = { view: item.actions.length === 0 }
+    const entry = { view: item.actions.length === 0, item }
     // The server flashed this notification's toast during the user's own
     // request: it stays as it is.
     if (
@@ -147,6 +149,7 @@ export function connectArrivalToasts(
       open.type === content.options.type
     ) {
       shown.set(item.id, entry)
+      sync()
       return
     }
     // An open panel already shows the item, and a new toast would cover it.
@@ -161,12 +164,14 @@ export function connectArrivalToasts(
   // A server toast for an item a list shows is followed like an arrival's;
   // while a panel is open it would cover the panel, which lists the item.
   const stopServer = onServerToast(toast, (id) => {
-    if (!listedItem(inbox, id)) return
+    const listed = listedItem(inbox, id)
+    if (!listed) return
     if (panels > 0) {
       toast.dismiss(id)
       return
     }
-    shown.set(id, { view: false })
+    shown.set(id, { view: false, item: listed })
+    sync()
   })
 
   const stopHooks = setToastActionHooks(toast, (open, index) => {
@@ -174,6 +179,16 @@ export function connectArrivalToasts(
     if (!entry) return undefined
     const id = open.id
     const action = open.actions[index]
+    // Only the item's own action at that index completes or locks it: an
+    // adopted server toast may carry other actions (marking read is fine).
+    const own = (listedItem(inbox, id) ?? entry.item).actions[index]
+    const matches =
+      !entry.view &&
+      action !== undefined &&
+      own !== undefined &&
+      own.label === action.label &&
+      (own.url ?? null) === (action.url ?? null) &&
+      own.method === action.method
     const since = generation
     const current = () => (since === generation ? listedItem(inbox, id) : undefined)
     const live = () => since === generation
@@ -184,7 +199,7 @@ export function connectArrivalToasts(
     }
     let saving: Promise<unknown> | undefined
     const save =
-      entry.view || !action?.result
+      !matches || !own.result
         ? undefined
         : () =>
             (saving ??=
@@ -193,7 +208,7 @@ export function connectArrivalToasts(
               live() && (current()?.result ?? null) === null
                 ? inbox.complete(id, index)
                 : Promise.resolve())
-    const locks = !entry.view
+    const locks = matches
     return {
       locked: () => locks && id in inbox.store.getSnapshot().pendingActions,
       start() {
@@ -235,7 +250,7 @@ export function connectArrivalToasts(
       void fetchInboxItem(inbox, id).then((item) => {
         if (!item || since !== generation || !shown.has(id) || !openToast(id)) return
         const { title, ...content } = arrivalToastContent(item)
-        shown.set(id, { view: item.actions.length === 0 })
+        shown.set(id, { view: item.actions.length === 0, item })
         toast.update(id, { title, ...content })
       })
     }
@@ -249,6 +264,31 @@ export function connectArrivalToasts(
     generation++
     closeAll([...shown.keys()])
   })
+
+  // The lock of each followed toast's item, shown on the toast (live), and
+  // the ids whose toast closed are forgotten: a later toast reusing the id
+  // (an app's own) is not a notification toast.
+  let syncing = false
+  function sync() {
+    if (syncing) return
+    syncing = true
+    try {
+      const { toasts } = toast.store.getSnapshot()
+      const running = inbox.store.getSnapshot().pendingActions
+      for (const id of [...shown.keys()]) {
+        const open = toasts.find((t) => t.id === id && t.state !== 'closing')
+        if (!open) {
+          shown.delete(id)
+          continue
+        }
+        setToastLocked(toast, id, id in running && open.pendingAction === null)
+      }
+    } finally {
+      syncing = false
+    }
+  }
+  const stopToastSync = toast.store.subscribe(sync)
+  const stopInboxSync = inbox.store.subscribe(sync)
 
   const tracker: PanelTracker = {
     open() {
@@ -274,6 +314,8 @@ export function connectArrivalToasts(
     stopArrivals()
     stopServer()
     stopHooks()
+    stopToastSync()
+    stopInboxSync()
     stopReceive()
     stopChange()
     stopReset()

@@ -302,6 +302,11 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   shows acts and follows like an arrival toast (the reference recognises
   them by an id prefix). A background reload that succeeds clears the
   list's `error`. A custom header row without `id={titleId}` warns once.
+- `VisibleToast.locked`: a notification toast whose item runs an action in
+  the panel shows its actions disabled (none busy). An adopted server toast
+  completes or locks the item only with the item's own action at that
+  index. A closed arrival toast is forgotten at once, so an app toast that
+  reuses its id later is a plain toast.
 - `InboxApi.onReceive(listener)`: every message `receive()` applied
   (realtime or another tab), isolated like `onChange`/`onArrival`.
 - Arrival toasts: `initNotifications({ arrivalToasts })` (`'requested'` by

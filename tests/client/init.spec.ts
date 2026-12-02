@@ -984,6 +984,139 @@ test.group('initNotifications | arrival toasts', (group) => {
     assert.notInclude(posts(), `/${other}/complete`)
   })
 
+  test('the toast shows the lock the row holds, live, and only on notification toasts', async ({
+    assert,
+  }) => {
+    const { bindings, client, send } = await arrive({}, { toast: 'info', actions: [approve] })
+    await send()
+    const other = client.toast.info('Unrelated', {
+      action: { label: 'Go', url: '/go' },
+      duration: null,
+    })
+    const toastOf = (id: string) =>
+      client.toast.store.getSnapshot().toasts.find((t) => t.id === id)!
+    assert.isFalse(toastOf(ID1).locked)
+    void runItemAction(client.inbox, item(ID1, { actions: [approve] }), 0, client.bindings)
+    assert.isTrue(toastOf(ID1).locked)
+    // No action of the toast runs: none is pending on it.
+    assert.isNull(toastOf(ID1).pendingAction)
+    assert.isFalse(toastOf(other).locked)
+    const visit = bindings.visits[0]
+    visit.onFinish?.()
+    await tick()
+    assert.isFalse(toastOf(ID1).locked)
+
+    // The toast's own run: pending on the toast, not "locked".
+    client.toast.runAction(ID1, 0)
+    assert.equal(toastOf(ID1).pendingAction, 0)
+    assert.isFalse(toastOf(ID1).locked)
+  })
+
+  test('an adopted server toast completes the item only with the item’s own action', async ({
+    assert,
+  }) => {
+    const { bindings, client, posts } = await arrive({}, { toast: null, actions: [approve] })
+    await client.inbox.view().load()
+    const flash = (actions: unknown[]) =>
+      bindings.emitFlash({
+        notifications: {
+          toasts: [
+            {
+              id: ID1,
+              explicitId: true,
+              type: 'success',
+              title: 'Approve',
+              description: null,
+              actions,
+              icon: null,
+              image: null,
+              progress: null,
+              dismissible: true,
+              position: null,
+              toaster: null,
+            },
+          ],
+        },
+      })
+    const finish = async () => {
+      const visit = bindings.visits.at(-1)!
+      visit.onSuccess?.({ url: visit.url } as never)
+      visit.onFinish?.()
+      await tick()
+      await tick()
+    }
+
+    // Another action at that index: read, but no completion.
+    flash([{ ...approve, label: 'Something else', url: '/other' }])
+    client.toast.runAction(ID1, 0)
+    await finish()
+    assert.deepEqual(posts(), [`/${ID1}/read`])
+    assert.deepEqual(client.inbox.store.getSnapshot().pendingActions, {})
+
+    // The item's own action: completed.
+    flash([approve])
+    client.toast.runAction(ID1, 0)
+    await finish()
+    assert.include(posts(), `/${ID1}/complete`)
+  })
+
+  test('the lock is released when the toast is dismissed mid-run', async ({ assert }) => {
+    const { bindings, client, send } = await arrive({}, { toast: 'info', actions: [approve] })
+    await send()
+    client.toast.runAction(ID1, 0)
+    client.toast.dismiss(ID1)
+    bindings.visits[0].onFinish?.()
+    await tick()
+    assert.deepEqual(client.inbox.store.getSnapshot().pendingActions, {})
+  })
+
+  test('the lock is released when the visit is cancelled', async ({ assert }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    client.toast.runAction(ID1, 0)
+    // Inertia calls onFinish without onSuccess for a cancelled visit.
+    bindings.visits[0].onFinish?.()
+    await tick()
+    assert.deepEqual(client.inbox.store.getSnapshot().pendingActions, {})
+    assert.notInclude(posts(), `/${ID1}/complete`)
+  })
+
+  test('the lock is released when the action’s onClick throws', async ({ assert }) => {
+    const { client, send } = await arrive({}, { toast: 'info', actions: [approve] })
+    await send()
+    const boom = new Error('boom')
+    client.toast.update(ID1, {
+      actions: [
+        {
+          ...approve,
+          onClick: () => {
+            throw boom
+          },
+        },
+      ],
+    })
+    assert.throws(() => client.toast.runAction(ID1, 0), 'boom')
+    await tick()
+    assert.deepEqual(client.inbox.store.getSnapshot().pendingActions, {})
+  })
+
+  test('a dismissed arrival toast is forgotten: an app toast reusing its id is a plain toast', async ({
+    assert,
+  }) => {
+    const { client, send, posts } = await arrive({}, { toast: 'info', actions: [approve] })
+    await send()
+    client.toast.dismiss(ID1)
+    await tick()
+    client.toast.info('Mine', { id: ID1, action: { label: 'Go', url: '/go' }, duration: null })
+    client.toast.runAction(ID1, 0)
+    await tick()
+    assert.deepEqual(posts(), [])
+    assert.isFalse(client.toast.store.getSnapshot().toasts.find((t) => t.id === ID1)!.locked)
+  })
+
   test('openPanel after destroy does nothing', ({ assert }) => {
     const client = init(routedBindings())
     const inbox = client.inbox

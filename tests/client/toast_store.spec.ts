@@ -423,6 +423,7 @@ test.group('toast store: replacing, updating and counting', () => {
           revision: 1,
           state: 'visible',
           pendingAction: null,
+          locked: false,
         },
       ],
     })

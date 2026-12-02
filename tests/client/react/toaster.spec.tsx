@@ -14,6 +14,7 @@ import {
   type ToastComponentProps,
   type ToasterProps,
 } from '../../../src/client/react/index.ts'
+import { setToastLocked } from '../../../src/client/core/toast_store.ts'
 import { iconClass } from '../../../src/client/react/classes.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -511,6 +512,41 @@ test.group('Toaster', (group) => {
     } finally {
       window.removeEventListener('click', record)
     }
+  })
+
+  test('a locked toast (its item runs an action elsewhere) shows every action disabled, none busy', async ({
+    assert,
+  }) => {
+    const { client } = boot()
+    const { item } = mount()
+    await show(() =>
+      toast('Approve invoice', {
+        id: 'n1',
+        duration: null,
+        actions: [
+          { label: 'Approve', url: '/approve', method: 'post' },
+          { label: 'Open', url: '/open' },
+        ],
+      })
+    )
+    const actions = () => [...item('Approve invoice').querySelectorAll('[data-toast-action]')]
+    assert.deepEqual(
+      actions().map((a) => a.getAttribute('aria-disabled')),
+      [null, null]
+    )
+    await show(() => setToastLocked(client.toast, 'n1', true))
+    assert.deepEqual(
+      actions().map((a) => [a.getAttribute('aria-disabled'), a.getAttribute('aria-busy')]),
+      [
+        ['true', null],
+        ['true', null],
+      ]
+    )
+    await show(() => setToastLocked(client.toast, 'n1', false))
+    assert.deepEqual(
+      actions().map((a) => a.getAttribute('aria-disabled')),
+      [null, null]
+    )
   })
 
   test('an empty name is the unnamed Toaster', async ({ assert }) => {
