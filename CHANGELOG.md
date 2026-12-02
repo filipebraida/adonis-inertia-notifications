@@ -13,9 +13,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **Wire (`ActionData`, toasts and inbox):** gains `preserveScroll`,
   `preserveState` (`null` when unset), `only`, `keepOpen`, `altText` and
   `result`.
-- **Server delivery:** toasts queued for any non-Inertia response that is
-  not a redirect now ride the `X-Notifications-Toasts` header (they were
-  only sent with JSON bodies and dropped otherwise).
+- **Server delivery:** toasts queued for a programmatic non-Inertia request
+  (fetch, `useHttp`: any body, not only JSON) ride the
+  `X-Notifications-Toasts` header; a navigation to a non-Inertia answer
+  flashes them for the next page. They were sent only with JSON bodies and
+  dropped otherwise.
 - **Routes:** the inbox routes are named `inbox.*` (they were
   `notifications.*`).
 - **Counts:** `InboxCounts` carries `at`; Inertia `^3.11.0` is required.
@@ -216,13 +218,20 @@ event?)` (a modified click on a link action is left to the browser).
   `.action(label, url)` next to `.action(ToastAction)`;
   `Toast.configureUsing(fn)` for defaults applied to every new toast
   (process-wide, `null` removes it).
-- **Breaking:** the toast middleware sends the toasts of any non-Inertia
-  response that is not a redirect in the `X-Notifications-Toasts` header (a
-  204, an empty or text body, a file), not only JSON ones, so
-  `ctx.toast.success('Deleted'); return response.noContent()` shows its
-  toast. A toast sent in the header is never also flashed. The encoded value
-  is kept under 8 KB (`MAX_TOASTS_HEADER_BYTES`): the newest toasts that fit
-  are sent and the rest are dropped with a warning in the log.
+- **Breaking:** the toast middleware tells navigations from programmatic
+  requests (`isNavigation`: `Sec-Fetch-Mode`/`Sec-Fetch-Dest`, then
+  `X-Requested-With`, then an `Accept` preferring JSON; no hint counts as a
+  navigation). A programmatic non-Inertia request gets the toasts in the
+  `X-Notifications-Toasts` header whatever the body (a 204, text, a file),
+  so `ctx.toast.success('Deleted'); return response.noContent()` shows its
+  toast, together with the toasts the previous request flashed and no page
+  showed yet (a poll landing right after a redirect). A navigation to a
+  non-Inertia answer (a download, a plain page) flashes them for the next
+  Inertia page. A toast sent in the header is never also flashed. The
+  encoded value is kept under 8 KB (`MAX_TOASTS_HEADER_BYTES`): the newest
+  toasts that fit are sent and the older ones are flashed for the next page.
+- The package's declarations no longer include `tsdown.config.d.ts`
+  (`pnpm compile` emits them from `tsconfig.build.json`).
 - `translate: false` in the config sends toast and inbox texts as written
   (placeholders still filled), as the reference's `translate` switch.
 - Toast titles and descriptions are translated like inbox items (a

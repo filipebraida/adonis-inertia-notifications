@@ -61,7 +61,8 @@ What you get:
 - **Shared prop** — every Inertia page receives the counts and the newest ids;
   the list itself is fetched as JSON when the panel opens.
 - **Toasts** — `ctx.toast` survives redirects (session flash), shows on the
-  page rendered in the same request, and rides a header on JSON responses.
+  page rendered in the same request, and rides a header on the answers to
+  programmatic requests (fetch, `useHttp`).
 - **i18n** — titles and bodies are stored as keys plus values and translated at
   read time, in the reader's locale, when `@adonisjs/i18n` is installed.
 
@@ -324,21 +325,37 @@ Toast.configureUsing((toast) => toast.position('top-right'))
 
 How the queued toasts reach the browser:
 
-| Response                                                          | Delivery                                                                        |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Inertia page rendered in this request                             | The page's top-level `flash`, under `notifications.toasts` (via `flashToasts`). |
-| Redirect (or Inertia 409 location)                                | Session flash, then the next page's `flash`. Survives redirect chains.          |
-| Any other answer to a non-Inertia request (JSON, 204, text, file) | `X-Notifications-Toasts` header: base64 of the JSON array. Never also flashed.  |
-| Anything else (an Inertia request answered without a page)        | Dropped, so they never pop up on an unrelated later page.                       |
+| Response                                                                        | Delivery                                                                                                                                            |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inertia page rendered in this request                                           | The page's top-level `flash`, under `notifications.toasts` (via `flashToasts`).                                                                     |
+| Redirect (or Inertia 409 location)                                              | Session flash, then the next page's `flash`. Survives redirect chains.                                                                              |
+| A navigation to a non-Inertia answer (a download, a plain HTML or text page)    | Session flash, like a redirect: nothing reads a navigation's headers, so they show on the next Inertia page.                                        |
+| Any answer to a programmatic non-Inertia request (fetch, `useHttp`: JSON, 204…) | `X-Notifications-Toasts` header: base64 of the JSON array, with the toasts the previous request flashed and no page showed yet. Never also flashed. |
+| Anything else (an Inertia request answered without a page)                      | Dropped, so they never pop up on an unrelated later page.                                                                                           |
 
 So `ctx.toast.success('Deleted'); return response.noContent()` shows its toast
 for a `fetch` (`toast.fromHeaders(res.headers)`) or a `useHttp`/`http` call
-(read on its own).
+(read on its own), and on the next page after a plain link to an export.
+
+**Navigation or programmatic** (`isNavigation`, exported from
+`adonis-inertia-notifications/toast_middleware`): `Sec-Fetch-Mode: navigate`
+(or, without it, a `Sec-Fetch-Dest` of `document` or a frame) is a
+navigation, any other `Sec-Fetch-Mode` is code. Browsers send these on https
+and localhost. Without them, `X-Requested-With` (Inertia's clients send it)
+means code, then an `Accept` that prefers JSON to HTML means code; anything
+else, no `Accept` at all included, is treated as a navigation, so the toasts
+wait for the next page instead of riding a header nobody may read.
 
 > `X-Notifications-Toasts` is a response **header**, and proxies and load
 > balancers often cap headers at 4–8 KB. The middleware keeps the encoded
 > value under 8 KB (`MAX_TOASTS_HEADER_BYTES`): the newest toasts that fit are
-> sent, the older ones are dropped and a warning is logged.
+> sent, and the older ones are flashed for the next page (dropped, with a
+> warning, only without a session). Flashed toasts live in the session: with
+> the cookie session store, keep them few and short.
+
+A caller on another origin can only read the header when your CORS config
+exposes it: `exposeHeaders: ['X-Notifications-Toasts']` in `config/cors.ts`
+(`Access-Control-Expose-Headers`).
 
 ### Inbox manager (`services/main`)
 
@@ -788,8 +805,9 @@ running) and `state`: `visible`, or `closing` while it plays its exit animation
 only counted, in `state.queued`. `duration` is already resolved: `null` means it
 stays open.
 
-Toasts arrive from the server's `ctx.toast` (flash after a redirect, or the
-`X-Notifications-Toasts` header on JSON responses) and from the client:
+Toasts arrive from the server's `ctx.toast` (the page's flash, after a
+redirect or a navigation, or the `X-Notifications-Toasts` header on the
+answers to programmatic requests) and from the client:
 
 ```ts
 import { toast } from 'adonis-inertia-notifications/react'
@@ -1251,23 +1269,28 @@ const show = (type: string) =>
     : sonner.message
 
 export function SonnerBridge() {
-  const { toasts, dismiss, runAction } = useToasts()
+  const { toasts, dismiss, pause, runAction } = useToasts()
   const shown = useRef(new Set<string>())
   useEffect(() => {
     for (const t of toasts) {
       // Skip toasts on their way out, and each toast after its first time.
       if (t.state !== 'visible' || shown.current.has(t.id)) continue
       shown.current.add(t.id)
+      // Sonner times it now; ours stays (paused) until Sonner closes it, so
+      // its actions still run through the store (URL rule, keepOpen).
+      pause(t.id, 'sonner')
+      const close = () => dismiss(t.id)
       const action = t.actions[0]
       show(t.type)(t.title, {
         id: t.id,
         description: t.description ?? undefined,
         duration: t.duration ?? Infinity, // null: stays until dismissed
-        action: action && { label: action.label, onClick: () => runAction(action) },
+        action: action && { label: action.label, onClick: () => runAction(t.id, 0) },
+        onDismiss: close,
+        onAutoClose: close,
       })
-      dismiss(t.id) // sonner owns it from here
     }
-  }, [toasts, dismiss, runAction])
+  }, [toasts, dismiss, pause, runAction])
   return null
 }
 ```
@@ -1373,9 +1396,12 @@ object with `fail(message)` does). It has no dependency on either package.
 ```ts
 import { assertNoToasts, assertToast, readToasts } from 'adonis-inertia-notifications/testing'
 
-// A JSON response: the toasts ride the X-Notifications-Toasts header.
+// A JSON call: the toasts ride the X-Notifications-Toasts header. Ask for
+// JSON, as fetch-like code does; without any hint the request counts as a
+// navigation and the toasts are flashed instead (the helpers read that too,
+// with the session plugin).
 test('saving shows a toast', async ({ client, assert }) => {
-  const response = await client.post('/settings').json({ theme: 'dark' })
+  const response = await client.post('/settings').json({ theme: 'dark' }).accept('json')
   assertToast(assert, response, { type: 'success', title: 'Saved' })
   // A subset of the fields; `actions` and other objects are matched by the
   // keys you list. A predicate works too:
