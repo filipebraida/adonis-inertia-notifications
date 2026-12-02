@@ -9,6 +9,7 @@ import { createHash, createHmac } from 'node:crypto'
 import { v7 } from 'uuid'
 
 import {
+  E_INBOX_INVALID_MESSAGE,
   E_INBOX_MISSING_TYPE,
   E_INBOX_UNAUTHENTICATED,
   E_INBOX_UNKNOWN_CATEGORY,
@@ -42,7 +43,11 @@ import {
   wholeSeconds,
 } from './inbox_query.js'
 import { INBOX_TEST_HOOKS, InboxRowGoneError } from './internal.js'
-import { type CollapsedState, InboxNotification } from './models/inbox_notification.js'
+import {
+  type CollapsedState,
+  InboxNotification,
+  type StoredActor,
+} from './models/inbox_notification.js'
 import { translatorOf } from '../i18n.js'
 import { serializeItem } from './serializer.js'
 
@@ -189,6 +194,64 @@ function refusesReplacement(
   return once !== null && (state?.once ?? []).includes(once)
 }
 
+/** How many actors a collapsed row keeps by name (newest first); `actorKeys` keeps them all. */
+const MAX_ACTORS = 5
+
+/**
+ * How many times a collapsing send looks for the open window again when the
+ * row it found moved meanwhile (another delivery collapsed into it first).
+ * Past that it opens a window of its own rather than fail the send.
+ */
+const COLLAPSE_ATTEMPTS = 5
+
+/**
+ * An actor key as a collapsed row keeps it: 16 hex characters of its
+ * SHA-1, so `actorKeys` stays small whatever the app's keys look like.
+ */
+function actorHash(key: string): string {
+  return createHash('sha1').update(key).digest('hex').slice(0, 16)
+}
+
+/**
+ * The state of a collapsing row after one more delivery, after the
+ * reference's `fillCollapsed` (`src/Models/InboxNotification.php` of
+ * inertiaui/notifications): the delivery's actor goes to the front (an
+ * actor already there moves, with its newest name and avatar), `actors`
+ * keeps the newest {@link MAX_ACTORS}, `actorKeys` every distinct actor and
+ * `total` counts the deliveries. A delivery without an actor only counts.
+ * `null` is the state before the first delivery.
+ */
+function collapsedState(state: CollapsedState, message: InboxMessage): CollapsedState {
+  const actors: StoredActor[] = state?.actors ?? []
+  const keys = state?.actorKeys ?? []
+  const next = { ...state, v: 1 as const, actors, actorKeys: keys, total: (state?.total ?? 0) + 1 }
+  const actor = message.toData().actor
+  const key = message.getActorKey()
+  if (actor === null || key === null) return next
+  const hash = actorHash(key)
+  const others = actors.filter((stored) => stored.key !== hash)
+  next.actors = [{ key: hash, name: actor.name, avatar: actor.avatar ?? null }, ...others].slice(
+    0,
+    MAX_ACTORS
+  )
+  next.actorKeys = keys.includes(hash) ? keys : [...keys, hash]
+  return next
+}
+
+/**
+ * Why a message cannot be stored as it is, or `null`: `collapse()` needs a
+ * group, and cannot be combined with `key()` or `once()` (after the
+ * reference's `guardCollapse`).
+ */
+function invalidMessage(message: InboxMessage): string | null {
+  if (message.getCollapseMinutes() === null) return null
+  const title = message.toData().title
+  if (message.getGroup() === null) return `"${title}" needs a group() to collapse`
+  if (message.getKey() !== null) return `"${title}" cannot collapse and use key()`
+  if (message.getOnce() !== null) return `"${title}" cannot collapse and use once()`
+  return null
+}
+
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
   #tenantResolver: TenantResolver | null = null
@@ -280,10 +343,17 @@ export class InboxManager {
    *   an arrival that `replaces` the old id. The `once()` keys of the sends
    *   that replaced it are kept on the row (`collapsed.once`), so a send
    *   with one of them again is skipped.
+   * - `collapse()`: joins the target's open window of the same group (see
+   *   `#storeCollapsing`), or opens one.
+   *
+   * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
+   * or with `key()` or `once()`, before anything is read or written.
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
     const type = message.getType()
     if (!type) throw new E_INBOX_MISSING_TYPE()
+    const invalid = invalidMessage(message)
+    if (invalid !== null) throw new E_INBOX_INVALID_MESSAGE([invalid])
 
     // Every read and write goes through the caller's transaction when there
     // is one: a query outside it could miss uncommitted rows, or wait forever
@@ -294,6 +364,9 @@ export class InboxManager {
     // A muted thread takes nothing new, whatever path the send would take
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
+
+    const minutes = message.getCollapseMinutes()
+    if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, trx)
 
     const key = message.getKey()
     if (key !== null) return this.#storeKeyed(target, message, type, key, trx)
@@ -488,6 +561,142 @@ export class InboxManager {
     if (!message.isQuiet())
       await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
     return inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+  }
+
+  /**
+   * A `collapse()` send, after the reference's `CollapsesNotifications`
+   * (`src/Concerns/CollapsesNotifications.php` of inertiaui/notifications):
+   * the delivery joins the target's open window of its group (same owner
+   * and tenant, `collapses_until` still ahead, in the inbox: not archived,
+   * not snoozed), the newest one first. That row comes back on top under a
+   * new id, unread and unseen, with the new message and one more delivery
+   * (`collapsedState`), announced as an arrival that `replaces` the old id.
+   * Without an open window the send stores a row that opens one for
+   * `minutes`; later deliveries do not extend it.
+   *
+   * Outside a transaction of the caller, the window is looked up without a
+   * lock, then locked by id in a transaction of its own and checked again:
+   * a delivery that collapsed into it meanwhile gave it a new id, so the
+   * lookup runs again. A locked lookup that finds nothing would take gap
+   * locks on MySQL, and two first deliveries each holding one while
+   * inserting would deadlock. Two first deliveries can still both open a
+   * window (two rows): accepted, as in the reference; a later delivery
+   * joins the newest. In the caller's transaction the lookup is locked.
+   */
+  async #storeCollapsing(
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    minutes: number,
+    trx: TransactionClientContract | null
+  ): Promise<InboxNotification> {
+    const group = message.getGroup() as string
+    if (trx) {
+      const open = await this.#openWindow(trx, target, group, true)
+      const joined = open ? await this.#collapseInto(trx, target, message, type, open.id) : null
+      return joined ?? this.#openNewWindow(trx, trx, target, message, type, minutes)
+    }
+    for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
+      const open = await this.#openWindow(this.db.connection(), target, group, false)
+      if (!open) break
+      const joined = await this.db.transaction((t) =>
+        this.#collapseInto(t, target, message, type, open.id)
+      )
+      if (joined) return joined
+    }
+    return this.#openNewWindow(this.db.connection(), null, target, message, type, minutes)
+  }
+
+  /** The newest open window of the target's group: its row's id, or null. */
+  #openWindow(client: QueryClientContract, target: NotifiableRef, group: string, lock: boolean) {
+    const now = new Date()
+    const query = whereActive(
+      inboxQuery(target, client)
+        .where('group_key', group)
+        .where('collapses_until', '>', sqlDateTime(client, now)),
+      now
+    )
+      .orderBy('collapses_until', 'desc')
+      .orderBy('id', 'desc')
+      .select('id')
+    if (lock && !isSqlite(client)) query.forUpdate()
+    return query.first()
+  }
+
+  /**
+   * Collapses the delivery into the row `id`, read locked (outside SQLite)
+   * and still an open window of the group. `null` when it is not any more
+   * (moved under a new id, archived, snoozed, its window over). The state
+   * is merged in JS (no JSON SQL), and `collapses_until` is left as it is.
+   */
+  async #collapseInto(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    id: string
+  ): Promise<InboxNotification | null> {
+    const now = new Date()
+    const query = whereActive(
+      inboxQuery(target, trx)
+        .where('id', id)
+        .where('group_key', message.getGroup() as string)
+        .where('collapses_until', '>', sqlDateTime(trx, now)),
+      now
+    )
+    if (!isSqlite(trx)) query.forUpdate()
+    const row = await query.first()
+    if (!row) return null
+
+    const moved = await this.#bump(trx, row, {
+      type,
+      category: message.getCategory(),
+      data: JSON.stringify(message.toData()),
+      quiet: message.isQuiet(),
+      read_at: null,
+      seen_at: null,
+      result: null,
+      // Active means not snoozed or snoozed until a time gone by: a snooze
+      // that ended and was not woken yet ends here.
+      snoozed_until: null,
+      collapsed: collapsedState(row.collapsed, message),
+    })
+    if (!message.isQuiet())
+      await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
+    return inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+  }
+
+  /** Stores the first delivery of a window, which stays open for `minutes`. */
+  async #openNewWindow(
+    client: QueryClientContract,
+    trx: TransactionClientContract | null,
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    minutes: number
+  ): Promise<InboxNotification> {
+    const id = v7()
+    const now = new Date()
+    const stamp = sqlDateTime(client, now)
+    await client
+      .knexQuery()
+      .table(this.config.table)
+      .insert({
+        id,
+        ...ownerScope(target),
+        unique_key: null,
+        type,
+        category: message.getCategory(),
+        group_key: message.getGroup(),
+        data: JSON.stringify(message.toData()),
+        quiet: message.isQuiet(),
+        collapsed: JSON.stringify(collapsedState(null, message)),
+        collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
+        created_at: stamp,
+        updated_at: stamp,
+      })
+    if (!message.isQuiet()) await this.#announce(target, id, trx)
+    return inboxQuery(target, client).where('id', id).firstOrFail()
   }
 
   /**
@@ -719,6 +928,8 @@ export class InboxManager {
    * `store()` keeps only one, so the other channels may still send twice.
    */
   async wouldStore(target: NotifiableRef, message: InboxMessage): Promise<boolean> {
+    // A message `store()` refuses is left for it to throw, where the send fails.
+    if (invalidMessage(message) !== null) return true
     const client = message.getTransaction() ?? this.db.connection()
     if (await this.#skipsAsMuted(client, target, message)) return false
     const key = message.getKey()

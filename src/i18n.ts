@@ -59,3 +59,59 @@ export function translate(
     return interpolate(text, values)
   }
 }
+
+/**
+ * The server texts of `{actors}`, by how many actors there are: the
+ * translation key the app may define, and the English ICU message used
+ * when the translator lacks it (or there is none). `count` is the number
+ * of actors besides the newest.
+ */
+export const ACTORS_TEXTS = {
+  one: { key: 'inbox.actors_one', fallback: '{name}' },
+  two: { key: 'inbox.actors_two', fallback: '{name} and {other}' },
+  many: {
+    key: 'inbox.actors_many',
+    fallback: '{name} and {count, plural, one {# other} other {# others}}',
+  },
+} as const
+
+/** The English fallbacks of `ACTORS_TEXTS` without an ICU formatter (no translator). */
+const ENGLISH_ACTORS = {
+  one: (v: { name: string }) => v.name,
+  two: (v: { name: string; other: string }) => `${v.name} and ${v.other}`,
+  many: (v: { name: string; count: number }) =>
+    `${v.name} and ${v.count} ${v.count === 1 ? 'other' : 'others'}`,
+}
+
+/**
+ * The `{actors}` value of a title or body, after the reference's
+ * `actorsText` (`src/Models/InboxNotification.php` of
+ * inertiaui/notifications): "Sophie", "Sophie and Maria", "Sophie and 2
+ * others". `names` are the newest actors first, `count` how many distinct
+ * actors there are in all; '' without any.
+ */
+export function actorsText(names: string[], count: number, translator: Translator): string {
+  const [name, other] = names
+  if (name === undefined) return ''
+  if (count > 2) return actorsForm('many', { name, count: count - 1 }, translator)
+  if (count === 2 && other !== undefined) return actorsForm('two', { name, other }, translator)
+  return actorsForm('one', { name }, translator)
+}
+
+function actorsForm<F extends keyof typeof ACTORS_TEXTS>(
+  form: F,
+  values: Parameters<(typeof ENGLISH_ACTORS)[F]>[0],
+  translator: Translator
+): string {
+  const { key, fallback } = ACTORS_TEXTS[form]
+  if (translator) {
+    // A missing key is told by `hasMessage`, as for any other text; a
+    // malformed translation falls back to English rather than failing.
+    try {
+      return translator.hasMessage(key)
+        ? translator.formatMessage(key, values)
+        : translator.formatRawMessage(fallback, values)
+    } catch {}
+  }
+  return (ENGLISH_ACTORS[form] as (v: typeof values) => string)(values)
+}

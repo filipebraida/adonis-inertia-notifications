@@ -25,6 +25,10 @@ copyright (c) Protone Media B.V.:
 - `key()` and `once()` together: the replacement rules of a keyed row
   (the reference's `acceptsReplacement`, `fillReplacement` and
   `ReplacesNotifications`, in the inbox manager), and their tests;
+- collapsing with actors: the open-window lookup and the merge of a
+  delivery (the reference's `CollapsesNotifications`, `fillCollapsed` and
+  `guardCollapse`, in the inbox manager), the `{actors}` text (its
+  `actorsText`, in `src/i18n.ts`), and their tests;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

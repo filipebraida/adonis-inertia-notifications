@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { DateTime } from 'luxon'
+import { Emitter } from '@adonisjs/core/events'
+import { AppFactory } from '@adonisjs/core/factories/app'
+import { defineConfig as defineI18nConfig, formatters, I18nManager } from '@adonisjs/i18n'
 
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { interpolate, serializeItem, type Translator } from '../../src/inbox/serializer.js'
@@ -175,21 +178,31 @@ test.group('serializeItem', () => {
     const { translator, calls } = fakeTranslator(['invoices.paid'])
     const item = serializeItem(makeRow({ ...baseData, title: 'invoices.paid' }), translator)
     assert.equal(item.title, 'T(invoices.paid)')
-    assert.deepEqual(calls[0], ['formatMessage', 'invoices.paid', { number: 42 }])
+    // The values carry the `{actors}` text too (here the fixture's one actor).
+    assert.deepEqual(
+      calls.find((c) => c[1] === 'invoices.paid'),
+      ['formatMessage', 'invoices.paid', { actors: 'R({name})', number: 42 }]
+    )
   })
 
   test('uses formatRawMessage when the title is not a key', ({ assert }) => {
     const { translator, calls } = fakeTranslator([])
     const item = serializeItem(makeRow(), translator)
     assert.equal(item.title, 'R(Invoice {number} paid)')
-    assert.deepEqual(calls[0], ['formatRawMessage', 'Invoice {number} paid', { number: 42 }])
+    assert.deepEqual(
+      calls.find((c) => c[1] === 'Invoice {number} paid'),
+      ['formatRawMessage', 'Invoice {number} paid', { actors: 'R({name})', number: 42 }]
+    )
   })
 
   test('translates the body with the same rule', ({ assert }) => {
     const { translator, calls } = fakeTranslator(['invoices.body'])
     const item = serializeItem(makeRow({ ...baseData, body: 'invoices.body' }), translator)
     assert.equal(item.body, 'T(invoices.body)')
-    assert.deepEqual(calls[1], ['formatMessage', 'invoices.body', { name: 'Ana' }])
+    assert.deepEqual(
+      calls.find((c) => c[1] === 'invoices.body'),
+      ['formatMessage', 'invoices.body', { actors: 'R({name})', name: 'Ana' }]
+    )
   })
 
   test('keeps a null body null', ({ assert }) => {
@@ -273,5 +286,106 @@ test.group('InboxCounts fixture', () => {
     assert.isNumber(counts.at)
     assert.isNumber(counts.unread)
     assert.isNumber(counts.unseen)
+  })
+})
+
+/** A real ICU translator (`@adonisjs/i18n`) in `locale`, with `messages` for it. */
+async function icuTranslator(locale: string, messages: Record<string, string>) {
+  const app = new AppFactory().create(new URL('../', import.meta.url))
+  const config = await defineI18nConfig({
+    formatter: formatters.icu(),
+    loaders: [() => ({ load: async () => ({ [locale]: messages }) })],
+  }).resolver(app as never)
+  const manager = new I18nManager(new Emitter(app as never) as never, config)
+  await manager.loadTranslations()
+  return manager.locale(locale)
+}
+
+const PT = {
+  'inbox.actors_one': '{name}',
+  'inbox.actors_two': '{name} e {other}',
+  'inbox.actors_many': '{name} e {count, plural, one {# outro} other {# outros}}',
+}
+
+/** A row that collapsed the deliveries of `names` (newest first), as the manager writes it. */
+function collapsedRow(names: string[], title = '{actors} commented', total = names.length) {
+  const row = makeRow({
+    ...baseData,
+    title,
+    titleValues: {},
+    body: '{actors} wrote',
+    bodyValues: {},
+    actor: { name: names[0], avatar: null },
+  })
+  row.collapsed = {
+    v: 1,
+    actors: names.slice(0, 5).map((name) => ({ key: `k-${name}`, name, avatar: null })),
+    actorKeys: names.map((name) => `k-${name}`),
+    total,
+  }
+  return row
+}
+
+test.group('serializeItem | collapsed actors', () => {
+  // Fails if a collapsed row reports the neutral values of a plain one.
+  test('a collapsed row sends its actors, actorCount and total', ({ assert }) => {
+    const item = serializeItem(collapsedRow(['Maria', 'Sophie'], 'T', 3), null)
+    assert.deepEqual(item.actors, [
+      { name: 'Maria', avatar: null },
+      { name: 'Sophie', avatar: null },
+    ])
+    assert.equal(item.actorCount, 2)
+    assert.equal(item.total, 3)
+  })
+
+  // Fails if {actors} is not injected, or the English fallback is wrong (count = actorCount - 1).
+  test('{actors} names 1, 2 and 5 actors in English without a translator', ({ assert }) => {
+    const title = (names: string[]) => serializeItem(collapsedRow(names), null).title
+    assert.equal(title(['Sophie']), 'Sophie commented')
+    assert.equal(title(['Maria', 'Sophie']), 'Maria and Sophie commented')
+    assert.equal(title(['A', 'B', 'C', 'D', 'E']), 'A and 4 others commented')
+    assert.equal(title(['A', 'B', 'C']), 'A and 2 others commented')
+    assert.equal(
+      serializeItem(collapsedRow(['Maria', 'Sophie']), null).body,
+      'Maria and Sophie wrote'
+    )
+  })
+
+  // Fails if the translator's missing key is not detected (the English ICU fallback must be used).
+  test('{actors} falls back to English ICU when the translator lacks the keys', async ({
+    assert,
+  }) => {
+    const en = await icuTranslator('en', {})
+    const title = (names: string[]) => serializeItem(collapsedRow(names), en).title
+    assert.equal(title(['Sophie']), 'Sophie commented')
+    assert.equal(title(['Maria', 'Sophie']), 'Maria and Sophie commented')
+    assert.equal(title(['A', 'B', 'C', 'D', 'E']), 'A and 4 others commented')
+    assert.equal(title(['A', 'B']), 'A and B commented')
+  })
+
+  // Fails if the server texts inbox.actors_* are not read from the translator.
+  test('{actors} in pt through inbox.actors_one, _two and _many', async ({ assert }) => {
+    const pt = await icuTranslator('pt', { ...PT, comment: '{actors} comentou' })
+    const title = (names: string[]) => serializeItem(collapsedRow(names, 'comment'), pt).title
+    assert.equal(title(['Sophie']), 'Sophie comentou')
+    assert.equal(title(['Maria', 'Sophie']), 'Maria e Sophie comentou')
+    assert.equal(title(['A', 'B', 'C', 'D', 'E']), 'A e 4 outros comentou')
+  })
+
+  // Fails if the injected value overrides one the message set itself.
+  test('a message that set its own actors value keeps it', ({ assert }) => {
+    const row = collapsedRow(['Maria', 'Sophie'])
+    row.data = { ...row.data, titleValues: { actors: 'The team' } }
+    assert.equal(serializeItem(row, null).title, 'The team commented')
+  })
+
+  // Fails if a plain row loses the neutral values of Task 1, or {actors} is not its one actor.
+  test('a plain row: its actor, or none', ({ assert }) => {
+    const row = makeRow({ ...baseData, title: '{actors} paid', titleValues: {} })
+    const item = serializeItem(row, null)
+    assert.equal(item.title, 'Ana paid')
+    assert.deepEqual([item.actorCount, item.total], [1, 1])
+    const none = serializeItem(makeRow({ ...baseData, actor: null }), null)
+    assert.deepEqual([none.actors, none.actorCount, none.total], [[], 0, 1])
   })
 })

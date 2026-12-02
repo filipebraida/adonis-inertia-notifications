@@ -5,7 +5,11 @@ import { MARK_CRITICAL } from './internal.js'
 import type { InboxData, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
-type Actor = { name: string; avatar?: string | null }
+/**
+ * Who is behind a notification. `key` tells two actors apart when
+ * notifications collapse (a user id, say); without it the name does.
+ */
+type Actor = { name: string; avatar?: string | null; key?: string | null }
 type ActorSource = Actor | { toInboxActor(): Actor }
 
 /**
@@ -24,6 +28,8 @@ export class InboxMessage {
   #quiet = false
   #mention = false
   #critical = false
+  #actorKey: string | null = null
+  #collapseMinutes: number | null = null
   #trx: TransactionClientContract | null = null
 
   private constructor(title: string, values: Record<string, unknown>) {
@@ -88,9 +94,15 @@ export class InboxMessage {
     return this
   }
 
+  /**
+   * `{ name, avatar?, key? }`, or any object with `toInboxActor()`. The key
+   * (`name:<name>` by default) only tells actors apart when notifications
+   * collapse; it is not part of the stored payload.
+   */
   actor(a: ActorSource): this {
     const actor = 'toInboxActor' in a ? a.toInboxActor() : a
     this.#data.actor = { name: actor.name, avatar: actor.avatar ?? null }
+    this.#actorKey = actor.key ?? `name:${actor.name}`
     return this
   }
 
@@ -123,6 +135,22 @@ export class InboxMessage {
    */
   once(k: string): this {
     this.#once = k
+    return this
+  }
+
+  /**
+   * Collapses the recipient's notifications of the same `group()` sent
+   * within `minutes` of the first into one item ("Sophie and 3 others"),
+   * which comes back on top, unread, under a new id with each delivery.
+   * The window starts with the first and is not extended by the others.
+   * Needs `group()`, and cannot be combined with `key()` or `once()`
+   * (`store()` throws `E_INBOX_INVALID_MESSAGE`).
+   */
+  collapse(minutes: number = 60): this {
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      throw new RangeError('collapse: `minutes` must be a positive number')
+    }
+    this.#collapseMinutes = minutes
     return this
   }
 
@@ -186,6 +214,16 @@ export class InboxMessage {
 
   getGroup(): string | null {
     return this.#group
+  }
+
+  /** The window of `collapse()` in minutes, or `null` when the message does not collapse. */
+  getCollapseMinutes(): number | null {
+    return this.#collapseMinutes
+  }
+
+  /** What tells the actor apart from others: its `key`, else `name:<name>`; `null` without one. */
+  getActorKey(): string | null {
+    return this.#data.actor === null ? null : this.#actorKey
   }
 
   getKey(): string | null {

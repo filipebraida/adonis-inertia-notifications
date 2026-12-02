@@ -1,10 +1,11 @@
 import type { DateTime } from 'luxon'
 
 import { sanitizeUrl } from '../http/safe_url.js'
-import { interpolate, translate, type Translator } from '../i18n.js'
+import { actorsText, interpolate, translate, type Translator } from '../i18n.js'
 import { ACTION_DEFAULTS } from '../toast/toast_action.js'
 import type {
   ActionData,
+  InboxActor,
   InboxCounts,
   InboxItem,
   JsonObject,
@@ -57,9 +58,19 @@ export function serializeItem(
   extras: { muted?: boolean } = {}
 ): InboxItem {
   const data = row.data
+  const { actors, actorCount, total } = actorsOf(row)
+  // `{actors}` in a title or body names them ("Sophie and 2 others"), in the
+  // reader's locale, unless the message set an `actors` value itself.
+  const named = actorsText(
+    actors.map((actor) => actor.name),
+    actorCount,
+    translator
+  )
+  const withActors = (values: Record<string, unknown>) =>
+    Object.hasOwn(values, 'actors') ? values : { actors: named, ...values }
   // Rows written by older versions may lack the values objects.
-  const titleValues = data.titleValues ?? {}
-  const bodyValues = data.bodyValues ?? {}
+  const titleValues = withActors(data.titleValues ?? {})
+  const bodyValues = withActors(data.bodyValues ?? {})
   // Translated in reading order (title, body, actions), as before the
   // result needed the actions first.
   const title = translate(data.title, titleValues, translator)
@@ -98,10 +109,30 @@ export function serializeItem(
     // Whether the reader muted the item's thread: read for a whole page at
     // once by the caller (`InboxManager.mutedFor`), so it comes in apart.
     muted: extras.muted === true,
-    // Neutral until collapsing is read: a plain row stands for one
-    // notification, by its own actor.
-    actors: data.actor ? [data.actor] : [],
-    actorCount: data.actor ? 1 : 0,
-    total: 1,
+    actors,
+    actorCount,
+    total,
   }
+}
+
+/**
+ * Who is behind a row: a collapsed one (its state has a `total`) keeps the
+ * newest few actors, every actor's key and how many deliveries it took; a
+ * plain row stands for one notification, by its own actor if any.
+ */
+function actorsOf(row: InboxNotification): {
+  actors: InboxActor[]
+  actorCount: number
+  total: number
+} {
+  const state = row.collapsed
+  if (state && typeof state.total === 'number') {
+    const actors = (state.actors ?? []).map(({ name, avatar }) => ({
+      name,
+      avatar: avatar ?? null,
+    }))
+    return { actors, actorCount: state.actorKeys?.length ?? actors.length, total: state.total }
+  }
+  const actor = row.data.actor
+  return { actors: actor ? [actor] : [], actorCount: actor ? 1 : 0, total: 1 }
 }

@@ -67,3 +67,14 @@ export const E_INBOX_UNKNOWN_CATEGORY = createError<[string]>(
   'E_INBOX_UNKNOWN_CATEGORY',
   500
 )
+
+/**
+ * A message whose options cannot go together, refused by `store()` before
+ * anything is written: `collapse()` needs `group()`, and cannot be
+ * combined with `key()` or `once()`.
+ */
+export const E_INBOX_INVALID_MESSAGE = createError<[string]>(
+  'Invalid inbox message: %s',
+  'E_INBOX_INVALID_MESSAGE',
+  500
+)

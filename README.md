@@ -202,24 +202,25 @@ and an `asInboxMessage()` that already calls `.from(this)`.
 
 Returned from `asInboxMessage()`. Every method is chainable.
 
-| Method                                  | Description                                                                                                                                           |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                                                                |
-| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                                                                              |
-| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                                                                   |
-| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link. Works in commands and workers too.                         |
-| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                                                                  |
-| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                                                      |
-| `.actor(actor)`                         | `{ name, avatar? }`, or any object with `toInboxActor()`.                                                                                             |
-| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                                                |
-| `.key(key)`                             | Replaces the recipient's item with the same key: it comes back on top, unread, under a new id. See [below](#replacing-and-sending-once-key-and-once). |
-| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends. Combines with `.key()`.                                    |
-| `.with(meta)`                           | Free-form metadata for the client.                                                                                                                    |
-| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                                                      |
-| `.quiet()`                              | Store without announcing it in realtime.                                                                                                              |
-| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                                                 |
-| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                                              |
-| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                                              |
+| Method                                  | Description                                                                                                                                              |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InboxMessage.make(title, values?)`     | Title (a translation key or literal text) and its ICU `{name}` values.                                                                                   |
+| `.body(text, values?)`                  | Secondary text, same rules as the title.                                                                                                                 |
+| `.url(href)`                            | Where the item leads when clicked (`GET /_notifications/:id/open`).                                                                                      |
+| `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. Resolved when the message is built and stored as a link. Works in commands and workers too.                            |
+| `.action(ToastAction)` / `.actions([])` | Buttons on the item.                                                                                                                                     |
+| `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                                                         |
+| `.actor(actor)`                         | `{ name, avatar?, key? }`, or any object with `toInboxActor()`. The `key` tells actors apart when items collapse (`name:<name>` by default).             |
+| `.collapse(minutes = 60)`               | Collapses the recipient's items of the same `group()` within the window into one ("Sophie and 3 others"). See [below](#collapsing-with-actors-collapse). |
+| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                                                   |
+| `.key(key)`                             | Replaces the recipient's item with the same key: it comes back on top, unread, under a new id. See [below](#replacing-and-sending-once-key-and-once).    |
+| `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends. Combines with `.key()`.                                       |
+| `.with(meta)`                           | Free-form metadata for the client.                                                                                                                       |
+| `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                                                         |
+| `.quiet()`                              | Store without announcing it in realtime.                                                                                                                 |
+| `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                                                    |
+| `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                                                 |
+| `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                                                 |
 
 **`.from(this)` (or `.type()`) is required.** Facteur does not pass the
 notification to the channel, so the message has to carry its type. Without
@@ -289,6 +290,61 @@ and while the inbox keeps only one, the other channels may send twice.
   channels, so a target given only through `.via({ inbox: {...} })` is not
   seen: such a send goes out on every channel, and only the inbox channel
   skips.
+
+#### Collapsing with actors (`collapse`)
+
+Several notifications of the same group within a window become one item:
+
+```ts
+asInboxMessage() {
+  return InboxMessage.make('{actors} commented on issue #{number}', { number: 42 })
+    .from(this)
+    .group('issue:42')
+    .actor(this.params.author) // { name, avatar?, key? } or toInboxActor()
+    .collapse(10) // minutes, 60 by default
+}
+```
+
+- The first send stores the item and opens a window of `minutes`. A later
+  send of the same group, for the same recipient and tenant, while the
+  window is open, joins it: the item takes the new message (type,
+  category, texts, actions), comes back **on top as unread and unseen
+  under a new id** (`arrived` carries `replaces: <old id>`), and loses
+  any earlier action result. The window starts with the first send and is
+  not extended by the later ones; after it, the next send opens a new
+  item.
+- An archived or snoozed item is not joined, nor one of another tenant.
+- The item keeps its newest 5 actors, newest first, each once: an actor
+  sent again (the same `key`, `name:<name>` by default) moves to the front
+  with its newest name and avatar. Items carry `actors` (those, `{ name,
+avatar }`), `actorCount` (every distinct actor of the window) and
+  `total` (how many sends it took). A send without an actor still counts
+  in `total`. A plain item has `actors: [actor]` (or `[]`), `actorCount`
+  1 (or 0) and `total` 1.
+- **`{actors}`** in the title or body names them in the reader's locale:
+  "Sophie", "Sophie and Maria", "Sophie and 2 others" (the count is
+  `actorCount - 1`). A message that sets an `actors` value itself keeps
+  it. The texts are the translation keys `inbox.actors_one` (`{name}`),
+  `inbox.actors_two` (`{name}`, `{other}`) and `inbox.actors_many`
+  (`{name}`, `{count}`); without a translator, or without the key, the
+  English ICU messages are used:
+
+  ```json
+  {
+    "inbox.actors_one": "{name}",
+    "inbox.actors_two": "{name} and {other}",
+    "inbox.actors_many": "{name} and {count, plural, one {# other} other {# others}}"
+  }
+  ```
+
+- `collapse()` needs `group()` and cannot be combined with `key()` or
+  `once()`: `store()` throws `E_INBOX_INVALID_MESSAGE` before writing.
+- A muted group takes nothing, collapsing or not.
+- Each send still goes out on the notification's other channels.
+- **Known limits.** Facteur gives a send no id, so a retried job that
+  already stored its notification counts twice (`total` + 1; its actor is
+  not repeated). Two first sends racing can both open a window (two
+  items); a later send joins the newest.
 
 ### `ToastAction`
 

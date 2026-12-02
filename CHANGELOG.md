@@ -90,6 +90,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw a
   `RangeError` for a group over 255 characters (MySQL would have stored it
   cut short).
+- **`{actors}` in titles and bodies:** every item's title and body values
+  get an `actors` value (the localized names of its actors, "Sophie and
+  2 others"), unless the message set one. A text that already used
+  `{actors}` with no value now shows the names (or '' without an actor).
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
   `allowedActions`, `counts`, `revision`, `categories`, `tabs`,
@@ -117,6 +121,22 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (a mounted `<NotificationList>`, an open `<NotificationCenter>`, or a
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
+
+### Collapsing with actors
+
+- `InboxMessage.collapse(minutes = 60)`: sends of the same group within
+  the window become one item that comes back on top, unread, under a new
+  id (`arrived` with `replaces`), with its newest 5 actors, `actorCount`
+  and `total` on the wire. The window starts with the first send and does
+  not slide; archived, snoozed and other tenants' items are not joined.
+- `actor({ name, avatar?, key? })` and `toInboxActor()` may give a `key`
+  (`name:<name>` by default), which tells actors apart.
+- `{actors}` in a title or body: translation keys `inbox.actors_one`,
+  `inbox.actors_two`, `inbox.actors_many`, with English ICU fallbacks.
+- `E_INBOX_INVALID_MESSAGE`: `collapse()` without `group()`, or with
+  `key()` or `once()`.
+- Known limits: a retried job counts twice; two first sends racing can open
+  two windows.
 
 ### Identity, per-request texts, deep lists, MySQL
 

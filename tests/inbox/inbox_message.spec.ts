@@ -112,6 +112,30 @@ test.group('InboxMessage', () => {
     assert.deepEqual(data.actor, { name: 'Bia', avatar: '/a.png' })
   })
 
+  // Fails if collapse() is missing or its default is not the reference's 60 minutes.
+  test('collapse() keeps its minutes, 60 by default, none without it', ({ assert }) => {
+    assert.isNull(InboxMessage.make('T').getCollapseMinutes())
+    assert.equal(InboxMessage.make('T').collapse().getCollapseMinutes(), 60)
+    assert.equal(InboxMessage.make('T').collapse(10).getCollapseMinutes(), 10)
+    assert.throws(() => InboxMessage.make('T').collapse(0), RangeError)
+    assert.throws(() => InboxMessage.make('T').collapse(Number.NaN), RangeError)
+  })
+
+  // Fails if the actor's identity is lost, or leaks into the stored payload (the wire's actor).
+  test('an actor has a key: its own, or name:<name>; the payload keeps name and avatar', ({
+    assert,
+  }) => {
+    assert.isNull(InboxMessage.make('T').getActorKey())
+    assert.equal(InboxMessage.make('T').actor({ name: 'Ana' }).getActorKey(), 'name:Ana')
+    const keyed = InboxMessage.make('T').actor({ name: 'Ana', key: 'user:1' })
+    assert.equal(keyed.getActorKey(), 'user:1')
+    assert.deepEqual(keyed.toData().actor, { name: 'Ana', avatar: null })
+    const model = InboxMessage.make('T').actor({
+      toInboxActor: () => ({ name: 'Bia', avatar: '/a.png', key: '7' }),
+    })
+    assert.equal(model.getActorKey(), '7')
+  })
+
   test('group, quiet, transaction', ({ assert }) => {
     const trx = {} as any
     const m = InboxMessage.make('T').group('g').quiet().useTransaction(trx)
