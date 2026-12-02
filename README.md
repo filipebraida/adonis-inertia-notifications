@@ -1643,10 +1643,11 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
 - On the server, the header renders from the store's server snapshot,
   which has no shared prop yet: only the built-in tabs (All, Unread) and
   "Mark all as read" are in the server markup; Archived, the configured
-  tabs, the chips and the menu appear after hydration. (A server snapshot
-  for the page variant comes with the list page.)
-  `listScope(url, state)` reads the scope back from a url (what the server
-  would refuse falls back to every item).
+  tabs, the chips and the menu appear after hydration, unless the app
+  renders under `<NotificationsProvider>` (see the list page).
+  `listScope(url, state)` reads the scope back from a url, with the
+  header's fallback for what the app does not offer (`state.ready: false`:
+  the url as it asks).
 - `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
   `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
   `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
@@ -1928,27 +1929,58 @@ setup: ({ el, App, props }) => (
 `page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
 `url`); `now` defaults to the counts' `at`, the server's clock when it read
 them, so relative times and day headings agree on both sides until the
-browser's clock takes over. Only the first render reads it.
+browser's clock takes over. Only the first render reads it; in the browser, that render also feeds
+the page's prop to the store when Inertia has not done it yet (its first
+`navigate` can come late), so no frame after hydration lacks the tabs or
+the count.
 
 To render the first page of items too, return `inbox.page(ctx)` from the
-route and hand it to the list with the cursor Inertia reports:
+route and hand its props to the list as they are:
 
 ```tsx
 // controller
 return inertia.render('notifications', await inbox.page(ctx))
 
 // page
-const { props, scrollProps } = usePage() // props: filter, tab, category, notifications
-<NotificationList
-  initial={{ ...props, nextCursor: scrollProps?.notifications?.nextPage ?? null }}
-/>
+// The page's props as the browser gets them (`notifications` is `{ data }`).
+export default function Notifications(props: NotificationListInitial) {
+  return <NotificationList initial={props} />
+}
 ```
 
-It is taken only when its scope is the url's (`inbox.page()` reads `?tab=`
-and `?category=`, not `?filter=`: pass `{ filter }` to it on an Unread
-link). The list then shows those rows without loading them again and
-continues from `nextCursor`. Without `initial`, the server renders the
-header and the loading state.
+`inbox.page()` reads `?filter=`, `?tab=` and `?category=` like the list
+and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
+The list takes the rows when their scope is the url's and the url has no
+cursor (`?cursor=` points into the list, not at its top: the list loads its
+first page and drops the cursor from the url). It shows them without a
+request and continues from `nextCursor`. When the store knows a newer
+`revision` than the page's (Inertia restored the page from history after
+the list left), the rows show at once and reload in the background, once;
+rows given without a `revision` reload whenever the list mounts after the
+app hydrated. Without `initial`, the server renders the header and the
+loading state. Server-rendered rows and relative times need the provider
+(its `now`); without it the list falls back to the store's counts.
+
+**Time zone.** The provider's `timeZone` is every list's default (a list's
+own wins). Let the browser write its zone to a cookie and pass it back, so
+only the very first visit can regroup the day headings after hydration:
+
+```ts
+// inertia/app.tsx
+document.cookie = `tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}; path=/; max-age=31536000; samesite=lax`
+// a middleware or the Inertia shared data: tz: ctx.request.cookie('tz') ?? null (plain cookie)
+// both entries: <NotificationsProvider page={props.initialPage} timeZone={props.initialPage.props.tz ?? undefined}>
+```
+
+**No inbox prop.** A page without the inbox shared prop (a guest page,
+`shareInbox` not wired) or a logged-out one shows the empty list and logs
+one warning ("inbox prop missing: wire shareInbox(ctx) or check auth")
+instead of loading forever.
+
+**Sticky parts.** The day headings, the "N new" button and the selection
+bar stick to the window. Set `--inbox-sticky-top` and
+`--inbox-sticky-bottom` (both `0px` by default) to the height of the app's
+own sticky header and footer, on the page or any ancestor of the list.
 
 `useNotifications({ view, initial })` is what the list uses: a view nobody
 renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and

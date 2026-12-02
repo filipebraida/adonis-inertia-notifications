@@ -7,6 +7,8 @@ import {
   inboxTabId,
   inboxTabs,
   listHref,
+  INBOX_FILTERS,
+  fallbackScope,
   listScope,
   scopeUnread,
   tabForKey,
@@ -171,6 +173,42 @@ test.group('inbox header helpers', () => {
       category: 'misc',
     })
     assert.deepEqual(listScope('/inbox?category=', shared({ categories: [] })).category, null)
+  })
+
+  test('listScope falls back as the header does: a gone tab or archive moves to All', ({
+    assert,
+  }) => {
+    const s = shared()
+    // A gone tab takes its filter with it (the header's fallback), keeping a valid category.
+    assert.deepEqual(listScope('/inbox?filter=unread&tab=gone', s), {
+      filter: 'all',
+      tab: null,
+      category: null,
+    })
+    assert.deepEqual(listScope('/inbox?tab=gone&category=billing', s), {
+      filter: 'all',
+      tab: null,
+      category: 'billing',
+    })
+    // A gone category alone only drops the category.
+    assert.deepEqual(listScope('/inbox?filter=unread&tab=urgent&category=gone', s), {
+      filter: 'unread',
+      tab: 'urgent',
+      category: null,
+    })
+    // The same answer as the header's fallback, for any url.
+    for (const url of ['/inbox?filter=archived&category=gone', '/inbox?tab=x&filter=unread']) {
+      const raw = listScope(url, { ...s, ready: false })
+      assert.deepEqual(listScope(url, s), fallbackScope(s, raw) ?? raw)
+    }
+    // Before the shared prop is known: the url as it asks (only the filter is checked).
+    assert.deepEqual(listScope('/inbox?filter=unread&tab=gone', { ...s, ready: false }), {
+      filter: 'unread',
+      tab: 'gone',
+      category: null,
+    })
+    assert.equal(listScope('/inbox?filter=bogus', { ...s, ready: false }).filter, 'all')
+    assert.deepEqual(INBOX_FILTERS, ['all', 'unread', 'archived'])
   })
 
   test('adds an item the user selects at the end, and leaves out one the user unselects', ({

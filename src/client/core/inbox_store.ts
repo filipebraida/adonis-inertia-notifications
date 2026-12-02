@@ -59,6 +59,12 @@ export interface InboxSharedState {
    * actions meanwhile; another click on them does nothing anyway.
    */
   pendingActions: Readonly<Record<string, number>>
+  /**
+   * The page said nothing about the inbox before any page shared it (the
+   * prop is missing: a guest page, `shareInbox` not wired), or the user
+   * logged out (`null`). A list then has nothing to wait for.
+   */
+  inboxAbsent: boolean
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -123,6 +129,12 @@ export interface InboxView {
    * will show it, so the browser starts where the server render was.
    */
   prime(initial: InboxViewInitial): void
+  /**
+   * Loads the view's scope again in the background: the rows stay on
+   * screen until the fresh page replaces them (rows that went away leave).
+   * For rows that may be old, such as a first page restored from history.
+   */
+  reload(): Promise<void>
 }
 
 /**
@@ -271,6 +283,7 @@ function initialShared(): InboxSharedState {
     selectable: true,
     actionError: null,
     pendingActions: {},
+    inboxAbsent: false,
   }
 }
 
@@ -293,16 +306,18 @@ function initialView(): InboxViewState {
 /** Stable references: `getServerSnapshot` must not return a new object each call. */
 const SERVER_SHARED: InboxSharedState = Object.freeze(initialShared())
 const SERVER_VIEW: InboxViewState = Object.freeze(initialView())
+const SERVER_ABSENT: InboxSharedState = Object.freeze({ ...initialShared(), inboxAbsent: true })
 
 /**
  * The shared state a store reaches when `hydrate()` takes this prop first:
  * the server snapshot of a page rendered with it (the server has no store
  * of its own per request), and of the browser's hydration, so both render
  * the same counts, tabs and chips. A new object per call: memoize it on the
- * prop. Without a prop, the empty state.
+ * prop. Without a prop (missing, or `null` when logged out), the empty
+ * state with `inboxAbsent`, as a store that hydrated such a page.
  */
 export function serverSharedState(prop: InboxSharedProp | null | undefined): InboxSharedState {
-  if (prop === null || prop === undefined) return SERVER_SHARED
+  if (prop === null || prop === undefined) return SERVER_ABSENT
   return {
     ...initialShared(),
     ready: true,
@@ -1502,6 +1517,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (!on) showPending()
       },
       showPending,
+      reload: () => reloadInBackground(v),
       prime(initial) {
         const s = vget(v)
         if (destroyed || v.released || v.subscribers > 0 || v.waiting) return
@@ -1529,6 +1545,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (destroyed) return
       if (prop === undefined) {
         for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
+        if (!get().ready && !get().inboxAbsent) patch({ inboxAbsent: true })
         return releaseWaiting(false)
       }
       if (prop === null) {
@@ -1537,7 +1554,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // `pendingActions` is also the lock of the actions still running:
         // they release it themselves once they settle. Dropping it here
         // would let a second click run the same action again.
-        shared.set({ ...initialShared(), pendingActions: get().pendingActions })
+        shared.set({
+          ...initialShared(),
+          pendingActions: get().pendingActions,
+          inboxAbsent: true,
+        })
         // A list keeps what it shows (filter, tab...), not whose it was.
         for (const v of views.values()) {
           v.core.set({ ...initialView(), ...scopeOf(v), holding: vget(v).holding })
@@ -1578,6 +1599,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const selectable = prop.selectable ?? true
       const next: Partial<InboxSharedState> = {}
       if (!s.ready) next.ready = true
+      if (s.inboxAbsent) next.inboxAbsent = false
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
       if (prop.revision !== s.revision) next.revision = prop.revision

@@ -15,9 +15,9 @@ import {
 
 import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
-import type { InboxSharedState, InboxViewInitial } from '../core/inbox_store.js'
+import type { InboxViewInitial } from '../core/inbox_store.js'
 import { cn } from '../ui/cn.js'
-import { fallbackScope, listHref, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
+import { listHref, listScope, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
 import { handleListKeydown, keepFocus } from '../ui/notification_center.js'
 import * as styles from './classes.js'
 import type { NotificationListClasses } from './classes.js'
@@ -63,8 +63,14 @@ export interface NotificationListInitial {
   category: string | null
   /** The `notifications` prop of `inbox.page()` (`{ data }`), or the items themselves. */
   notifications: { data: InboxItem[] } | InboxItem[]
-  /** `usePage().scrollProps?.notifications?.nextPage`: `null` when there is no next page. */
+  /** The cursor of the next page (`inbox.page()`'s `nextCursor`): `null` when there is none. */
   nextCursor?: string | null
+  /**
+   * The inbox's revision when the page was read (`inbox.page()`'s). When the
+   * store knows a newer one (a page restored from history), the rows show at
+   * once and reload in the background.
+   */
+  revision?: string | null
 }
 
 export interface NotificationListProps extends InboxListRenderProps {
@@ -124,30 +130,16 @@ const subscribeNothing = () => () => {}
 
 const NO_CLASSES: NotificationListClasses = {}
 
-const FILTERS: readonly string[] = ['all', 'unread', 'archived']
+/** The scope a url asks for, as is (before the config says what exists). */
+const urlScope = (url: string): InboxScope => listScope(url, NOT_READY)
+const NOT_READY = { ready: false, tabs: [], allowedActions: [], categories: [] }
 
-/** The scope a url asks for, before the config says which tab or category exists. */
-function urlScope(url: string): InboxScope {
-  const query = new URL(url, 'http://localhost').searchParams
-  const filter = query.get('filter')
-  return {
-    filter: filter !== null && FILTERS.includes(filter) ? (filter as InboxFilter) : 'all',
-    tab: query.get('tab') || null,
-    category: query.get('category') || null,
-  }
-}
+/** Whether a url carries the cursor parameter: it points into the list, not at its top. */
+const hasCursor = (url: string, pageName: string) =>
+  new URL(url, 'http://localhost').searchParams.has(pageName)
 
-/**
- * The scope the page shows for a url: what it asks for, moved to every item
- * when the app does not offer it (an unknown tab, the archive without
- * archiving, a dropped category). The same rule as the header's fallback,
- * so the two never load different scopes. Before the shared prop is known,
- * the url's as is.
- */
-function pageScope(url: string, shared: InboxSharedState): InboxScope {
-  const asked = urlScope(url)
-  return shared.ready ? (fallbackScope(shared, asked) ?? asked) : asked
-}
+/** The missing inbox prop is reported once per page load. */
+let warnedAbsent = false
 
 const sameScope = (
   a: { filter: InboxFilter; tab: string | null; category: string | null },
@@ -155,6 +147,7 @@ const sameScope = (
 ) => a.filter === b.filter && a.tab === b.tab && a.category === b.category
 
 const locationUrl = () => `${window.location.pathname}${window.location.search}`
+const pathOf = (url: string) => new URL(url, 'http://localhost').pathname
 
 /** The browser's time zone, read after hydration. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -206,14 +199,23 @@ export function NotificationList({
     () => false
   )
   const shared = useSharedState(stores)
+  // Mounted while the page hydrates: the rows given are the server's, fresh.
+  const [mountedHydrating] = useState(!hydrated)
 
   // The page's url: the provider's on the server and while hydrating (what
-  // the server rendered from), the address bar after, or the last one this
-  // list wrote (Inertia writes it to the history a moment later).
-  const [ownUrl, setOwnUrl] = useState<string | null>(null)
-  const url = ownUrl ?? (hydrated ? locationUrl() : snapshot?.url)
+  // the server rendered from), the address bar after. Right after this list
+  // wrote one, Inertia writes it to the history a moment later: until the
+  // address bar moves away from where it was, the written one counts.
+  const [written, setWritten] = useState<{ href: string; from: string } | null>(null)
+  const location = hydrated ? locationUrl() : undefined
+  const url =
+    location === undefined
+      ? snapshot?.url
+      : written !== null && written.from === location
+        ? written.href
+        : location
 
-  const wanted = syncUrl && url !== undefined ? pageScope(url, shared) : null
+  const wanted = syncUrl && url !== undefined ? listScope(url, shared) : null
   const wantedKey = wanted && `${wanted.filter}|${wanted.tab ?? ''}|${wanted.category ?? ''}`
 
   // Where the view starts: the url's scope, with the server's first page
@@ -224,7 +226,11 @@ export function NotificationList({
       ? given.notifications
       : given.notifications?.data
     : undefined
-  const takesGiven = given !== null && (wanted === null || sameScope(given, wanted))
+  // Not a page reached through its cursor: those rows are not the list's top.
+  const takesGiven =
+    given !== null &&
+    (wanted === null || sameScope(given, wanted)) &&
+    !(syncUrl && url !== undefined && hasCursor(url, pageName))
   const initial = useMemo<InboxViewInitial | undefined>(() => {
     const scope = takesGiven ? given : wanted
     if (!scope) return undefined
@@ -252,7 +258,7 @@ export function NotificationList({
   const scoped = useMemo(() => (initial ? { view: viewName, initial } : null), [viewName, initial])
 
   const state = useNotifications({ view: viewName, initial })
-  const selection = useSelection(viewName)
+  const selection = useSelection(viewName, { initial })
   const { inbox, bindings } = stores
   const view = inbox.view(viewName)
 
@@ -268,9 +274,27 @@ export function NotificationList({
 
   // The time of the server render until hydrated: the provider's (the
   // page's counts.at), else when this list first rendered.
+  // Without a provider, the store's counts (a client render) or the time
+  // this list first rendered: server-rendered rows need the provider.
   const [mountedAt] = useState(Date.now)
-  const now = useMinuteClock(true, snapshot?.now ?? mountedAt)
-  const zone = timeZone ?? (hydrated ? browserZone() : 'UTC')
+  const at = inbox.store.getSnapshot().counts.at
+  const now = useMinuteClock(true, snapshot?.now ?? (at > 0 ? at : mountedAt))
+  const zone = timeZone ?? snapshot?.timeZone ?? (hydrated ? browserZone() : 'UTC')
+
+  // The page has no inbox (its prop is missing, or the user logged out):
+  // nothing will load, so the list is empty rather than loading forever.
+  const absent = state.inboxAbsent && !state.ready
+  useEffect(() => {
+    if (!absent || warnedAbsent) return
+    warnedAbsent = true
+    console.warn(
+      '[adonis-inertia-notifications] inbox prop missing: wire shareInbox(ctx) or check auth'
+    )
+  }, [absent])
+  const shown = useMemo(
+    () => (absent ? { ...state, loaded: true, loading: false, error: null } : state),
+    [absent, state]
+  )
 
   const root = useRef<HTMLDivElement | null>(null)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
@@ -284,7 +308,7 @@ export function NotificationList({
 
   // Once the config is known, the view loads the url's scope unless it
   // already shows (or loads) it. The header's fallback, which runs first,
-  // loads the same scope (`pageScope`), so a stale link costs one request.
+  // loads the same scope (`listScope`), so a stale link costs one request.
   const ready = state.ready
   useEffect(() => {
     if (!inbox.store.getSnapshot().ready) return
@@ -294,6 +318,28 @@ export function NotificationList({
     void view.load(target)
     // `wanted` changes with `wantedKey`.
   }, [ready, wantedKey, view, inbox])
+
+  // Rows given by a page that may be old (one Inertia restored from the
+  // history after the list left): shown at once, then loaded again in the
+  // background, once. Old when the store knows a newer revision than the
+  // page's; without a revision, whenever the list mounts after the app
+  // hydrated.
+  const reloaded = useRef(false)
+  const givenRevision = given?.revision
+  useEffect(() => {
+    if (reloaded.current || !takesGiven || !Array.isArray(givenItems)) return
+    const live = view.store.getSnapshot()
+    // Only rows this mount put in the view.
+    if (live.items !== givenItems) return
+    const store = inbox.store.getSnapshot()
+    if (givenRevision !== undefined) {
+      if (!store.ready || store.revision === givenRevision) return
+    } else if (mountedHydrating) {
+      return
+    }
+    reloaded.current = true
+    void view.reload()
+  }, [ready, takesGiven, givenItems, givenRevision, mountedHydrating, view, inbox])
 
   // ---- the url --------------------------------------------------------------
 
@@ -305,26 +351,36 @@ export function NotificationList({
   useEffect(() => {
     if (!syncUrl || !hydrated) return
     const current = locationUrl()
-    const shown = { filter: state.filter, tab: state.tab, category: state.category }
+    const scope = { filter: state.filter, tab: state.tab, category: state.category }
     const push = pushNext.current
     pushNext.current = false
-    if (sameScope(urlScope(current), shown)) return
-    const href = listHref(shown, current, pageName)
+    // The url names the list shown, from its top (no cursor).
+    if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
+    const href = `${listHref(scope, current, pageName)}${window.location.hash}`
     if (bindings.setUrl) bindings.setUrl(href, { replace: !push })
     else if (push) window.history.pushState(window.history.state, '', href)
     else window.history.replaceState(window.history.state, '', href)
-    setOwnUrl(href)
+    setWritten({ href, from: current })
     // Only a change of scope writes the url.
   }, [scopeKey, syncUrl, hydrated])
 
-  // Back and forward: the list follows the url (Inertia also renders the
-  // page again from the history entry, which starts on the same scope).
+  // Back and forward: the list follows the url. Inertia 3.11 also renders
+  // the page again from the history entry (`preserveState: false`: a new
+  // list, which starts on the same scope and finds it loading), but only
+  // after decrypting it, later; this covers history entries Inertia does
+  // not restore. An entry of another page is that page's business.
+  const ownPath = useRef<string | null>(null)
+  useEffect(() => {
+    ownPath.current = pathOf(locationUrl())
+  })
   useEffect(() => {
     if (!syncUrl) return
     const onPopState = () => {
-      setOwnUrl(null)
+      const current = locationUrl()
+      if (pathOf(current) !== ownPath.current) return
+      setWritten(null)
       const live = view.store.getSnapshot()
-      const target = pageScope(locationUrl(), inbox.store.getSnapshot())
+      const target = listScope(current, inbox.store.getSnapshot())
       if (!sameScope(live, target) || (!live.loaded && !live.loading)) void view.load(target)
     }
     window.addEventListener('popstate', onPopState)
@@ -355,8 +411,10 @@ export function NotificationList({
     }
     check()
     window.addEventListener('scroll', check, { passive: true })
+    window.addEventListener('resize', check, { passive: true })
     return () => {
       window.removeEventListener('scroll', check)
+      window.removeEventListener('resize', check)
       if (holding) view.holdArrivals(false)
     }
   }, [view])
@@ -446,7 +504,7 @@ export function NotificationList({
         />
         <div id={ids.list} data-inbox-items="" aria-busy={state.loading || undefined}>
           <InboxListBody
-            state={state}
+            state={shown}
             selection={selection}
             now={now}
             group={group}
@@ -461,6 +519,7 @@ export function NotificationList({
             sentinelRef={setSentinel}
             onShowPending={showPending}
             loadMore={loadMore}
+            sticky
             byDay={groupByDay ? { timeZone: zone, idPrefix: ids.days } : null}
             renderItem={renderItem}
             renderEmpty={renderEmpty}

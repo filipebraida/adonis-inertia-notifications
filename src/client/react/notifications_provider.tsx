@@ -1,4 +1,4 @@
-import { createContext, useMemo, type ReactNode } from 'react'
+import { createContext, useMemo, useState, type ReactNode } from 'react'
 
 import type { InboxSharedProp } from '../../wire.js'
 import {
@@ -6,15 +6,21 @@ import {
   type InboxSharedState,
   type InboxViewInitial,
 } from '../core/inbox_store.js'
+import { getNotificationsClient } from '../core/init.js'
 
 /** What the server render and the browser's hydration both start from. */
 export interface InboxSnapshot {
-  /** The shared state the page's inbox prop makes (`ready` once there is one). */
-  shared: InboxSharedState
+  /**
+   * The shared state the page's inbox prop makes (`ready` once there is
+   * one, `inboxAbsent` without); `undefined` without a page.
+   */
+  shared: InboxSharedState | undefined
   /** The page's url (path and query), which a list page reads its scope from. */
   url: string | undefined
   /** The time relative times and day headings use until the page hydrated. */
   now: number | undefined
+  /** The time zone of the list page's day headings, unless the list names one. */
+  timeZone: string | undefined
 }
 
 /** Internal: the provider's snapshot, or `null` without a provider. */
@@ -50,6 +56,12 @@ export interface NotificationsProviderProps {
    * when the server read the counts (`counts.at`).
    */
   now?: number
+  /**
+   * The user's time zone, for the day headings of every `NotificationList`
+   * below (a list's own `timeZone` wins). Known to the server (a cookie the
+   * browser writes, say), the server groups the days as the browser will.
+   */
+  timeZone?: string
   children?: ReactNode
 }
 
@@ -89,14 +101,28 @@ export function NotificationsProvider({
   page,
   sharedProp = 'inbox',
   now,
+  timeZone,
   children,
 }: NotificationsProviderProps) {
   const prop = readProp(page?.props, sharedProp)
   const url = page?.url
+  const known = page !== null && page !== undefined
+  // The browser's first render: the store takes the page's prop now if
+  // Inertia's first `navigate` has not delivered it yet (it can be late:
+  // history encryption, Chrome on iOS, a back/forward full load), so the
+  // render right after hydration never lacks the tabs or the count. The
+  // same prop again later changes nothing. Never on the server, whose
+  // stores outlive the request.
+  useState(() => {
+    if (typeof window === 'undefined' || !prop) return null
+    const inbox = getNotificationsClient()?.inbox
+    if (inbox && !inbox.store.getSnapshot().ready) inbox.hydrate(prop)
+    return null
+  })
   const value = useMemo<InboxSnapshot>(() => {
-    const shared = serverSharedState(prop)
-    const at = shared.counts.at
-    return { shared, url, now: now ?? (at > 0 ? at : undefined) }
-  }, [prop, url, now])
+    const shared = known ? serverSharedState(prop) : undefined
+    const at = shared?.counts.at ?? 0
+    return { shared, url, now: now ?? (at > 0 ? at : undefined), timeZone }
+  }, [known, prop, url, now, timeZone])
   return <InboxSnapshotContext.Provider value={value}>{children}</InboxSnapshotContext.Provider>
 }

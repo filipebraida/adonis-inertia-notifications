@@ -348,6 +348,17 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   validated alone; `archived` without archiving lists every item) and
   returns `nextCursor` and the inbox's `revision` besides the scroll prop.
   `manager.revision(target)` is what the shared prop and `page()` carry.
+- The list page takes `initial={inboxPageProps}` as is; rows from an older
+  revision than the store's (a page restored from history) reload in the
+  background once; a url with the cursor never adopts its rows and loses
+  the cursor; a page without the inbox prop shows the empty list (the store
+  sets `inboxAbsent`) and warns once; `listScope` is the one url parser
+  (with the header's fallback; `INBOX_FILTERS`); the hash stays in the
+  url; popstate to another page is ignored; holding also follows resizes;
+  `--inbox-sticky-top`/`--inbox-sticky-bottom` offset the sticky parts.
+  `NotificationsProvider` feeds the store on the browser's first render if
+  Inertia has not, and takes `timeZone`. `InboxView.reload()` reloads a
+  view in the background; `useSelection(view, { initial })`.
 - `InertiaBindings.setUrl(url, { replace })` (optional): Inertia's
   client-side `router.push`/`replace`, used to sync the list page's url.
 - Translation keys `inbox_load_more`, `inbox_today`, `inbox_yesterday`

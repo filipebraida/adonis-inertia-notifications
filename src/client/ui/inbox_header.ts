@@ -223,32 +223,36 @@ export function listHref(scope: InboxScope, url?: string, pageName?: string): st
   return `${target.pathname}${search ? `?${search}` : ''}`
 }
 
+/** The built-in filters, in the order of their tabs. */
+export const INBOX_FILTERS: readonly InboxFilter[] = ['all', 'unread', 'archived']
+
 /**
  * The scope a list page shows, read from its url (what `listHref` links
- * to). Values the server would refuse (422) or the app does not offer fall
- * back to every item: an unknown filter or tab, Archived without archiving,
- * a category outside the configured ones. Without configured categories,
- * any non-empty category is kept, as the server lists any stored value.
+ * to). A filter that does not exist reads as `all`. Once the shared prop is
+ * known (`ready`, true when left out), a scope the app does not offer falls
+ * back by the header's rule (`fallbackScope`): a removed tab or the archive
+ * without archiving moves to every item, keeping a valid category; a
+ * dropped category alone is cleared. So the page and its header always ask
+ * for the same list. Without configured categories, any non-empty category
+ * is kept, as the server lists any stored value. Before the prop, the url
+ * as it asks.
  */
 export function listScope(
   url: string,
-  state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'>
+  state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'> & { ready?: boolean }
 ): InboxScope {
   const query = new URL(url, 'http://localhost').searchParams
   const filter = query.get('filter')
-  const tab = query.get('tab')
-  const category = query.get('category') || null
-  const filters: string[] = ['all', 'unread']
-  if (state.allowedActions.includes('archive')) filters.push('archived')
-  return {
-    filter: filter !== null && filters.includes(filter) ? (filter as InboxFilter) : 'all',
-    tab: tab !== null && state.tabs.some((t) => t.key === tab) ? tab : null,
-    category:
-      category !== null &&
-      (state.categories.length === 0 || state.categories.some((c) => c.key === category))
-        ? category
-        : null,
+  const asked: InboxScope = {
+    filter:
+      filter !== null && INBOX_FILTERS.includes(filter as InboxFilter)
+        ? (filter as InboxFilter)
+        : 'all',
+    tab: query.get('tab') || null,
+    category: query.get('category') || null,
   }
+  if (state.ready === false) return asked
+  return fallbackScope(state, asked) ?? asked
 }
 
 /** The selection after the checkbox of an item changed: it moves to the end, or leaves. */

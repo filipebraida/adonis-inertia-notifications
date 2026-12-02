@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { InboxItem } from '../../wire.js'
+import type { InboxViewInitial } from '../core/inbox_store.js'
 import { toggleSelected } from '../ui/inbox_header.js'
 import { useNotifications } from './use_notifications.js'
 
@@ -39,10 +40,11 @@ const scopeKey = (s: { filter: string; tab: string | null; category: string | nu
  * tab) leaves the selection; it empties when the view's filter, tab or
  * category changes, and when the app turns `selectable` off. The bar clears
  * it after a batch through `onChange([])`. Every function keeps its
- * identity across renders.
+ * identity across renders. `initial` is the view's (`useNotifications`),
+ * for a list rendered on the server.
  */
-export function useSelection(view?: string): Selection {
-  const state = useNotifications({ view })
+export function useSelection(view?: string, opts: { initial?: InboxViewInitial } = {}): Selection {
+  const state = useNotifications({ view, initial: opts.initial })
   const key = scopeKey(state)
   const listed = useMemo(() => new Set(state.items.map((item) => item.id)), [state.items])
   const [held, setHeld] = useState<{ key: string; ids: string[] }>(() => ({ key, ids: [] }))

@@ -338,7 +338,17 @@ export const pageClass = 'flex flex-col outline-hidden'
 
 /** A day's heading (Today, Yesterday, the date), which stays at the top while its items scroll. */
 export const dayHeadingClass =
-  'bg-inbox-surface text-inbox-muted-foreground border-inbox-border sticky top-0 z-10 border-b px-4 pt-4 pb-1.5 text-xs font-semibold tracking-wide uppercase'
+  'bg-inbox-surface text-inbox-muted-foreground border-inbox-border sticky top-[var(--inbox-sticky-top,0px)] z-10 border-b px-4 pt-4 pb-1.5 text-xs font-semibold tracking-wide uppercase'
 
 /** The selection bar of the list page, which stays at the bottom of the window while the page scrolls. */
-export const listSelectionClass = 'bg-inbox-surface sticky bottom-0 z-20'
+export const listSelectionClass =
+  'bg-inbox-surface sticky bottom-[var(--inbox-sticky-bottom,0px)] z-20'
+
+/**
+ * The row of the "N new" button on the list page, below the app's own
+ * sticky header (`--inbox-sticky-top`). The sticky parts of the page read
+ * `--inbox-sticky-top` and `--inbox-sticky-bottom` (0 by default): set them
+ * to the height of the app's sticky header and footer.
+ */
+export const pagePillRowClass =
+  'sticky top-[var(--inbox-sticky-top,0px)] z-20 flex h-0 justify-center'

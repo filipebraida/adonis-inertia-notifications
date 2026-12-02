@@ -487,7 +487,7 @@ test.group('NotificationList', (group) => {
     await act(async () => fireEvent.click(m.itemEl(ID2).querySelector('[data-inbox-select]')!))
     const bar = m.page().querySelector<HTMLElement>('[data-inbox-selection]')!
     assert.isNotNull(bar)
-    assert.include(bar.parentElement!.className, 'sticky bottom-0')
+    assert.include(bar.parentElement!.className, 'sticky bottom-[var(--inbox-sticky-bottom,0px)]')
     assert.isTrue(m.page().querySelector('[data-inbox-list]')!.hasAttribute('data-inbox-selecting'))
     // X toggles from the keyboard too.
     m.itemEl(ID1).focus()
@@ -589,6 +589,173 @@ test.group('NotificationList', (group) => {
     )
   })
 
+  test('rows from a page restored from history: shown at once, reloaded once when the store is newer', async ({
+    assert,
+  }) => {
+    const { gets, inboxProp } = await boot({
+      shared: { revision: 'r2' },
+      pages: [{ items: [row(ID2, { title: 'Still here' })], nextCursor: null }],
+    })
+    assert.equal(inboxProp.revision, 'r2')
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: {
+        data: [row(ID1, { title: 'Gone since' }), row(ID2, { title: 'Still here' })],
+      },
+      nextCursor: null,
+      revision: 'r1',
+    }
+    const m = mount({ initial })
+    // The rows paint at once…
+    assert.deepEqual(m.titles(), ['Gone since', 'Still here'])
+    await settle()
+    // …and one background reload drops what went away.
+    assert.deepEqual(gets(), [''])
+    assert.deepEqual(m.titles(), ['Still here'])
+    await settle()
+    assert.deepEqual(gets(), [''])
+  })
+
+  test('rows of the same revision are not loaded again', async ({ assert }) => {
+    const { gets } = await boot({ shared: { revision: 'r1' } })
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: { data: [row(ID1, { title: 'Fresh' })] },
+      nextCursor: null,
+      revision: 'r1',
+    }
+    const m = mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [])
+    assert.deepEqual(m.titles(), ['Fresh'])
+  })
+
+  test('rows without a revision, mounted after the app hydrated: reloaded once in the background', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: [row(ID1)],
+    }
+    mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [''])
+  })
+
+  test('a url with the cursor: the given rows are not the top, and the cursor leaves the url', async ({
+    assert,
+  }) => {
+    restore.push(visitUrl('/notifications?filter=unread&cursor=abc#top'))
+    const { gets, urlCalls } = await boot()
+    const initial = {
+      filter: 'unread' as const,
+      tab: null,
+      category: null,
+      notifications: [row(ID0, { title: 'Middle page' })],
+      nextCursor: 'c9',
+      revision: null,
+    }
+    const m = mount({ initial })
+    await settle()
+    assert.notInclude(m.titles(), 'Middle page')
+    assert.deepEqual(gets(), ['?filter=unread'])
+    // Replaced without the cursor, the hash kept.
+    assert.deepEqual(urlCalls, [['/notifications?filter=unread#top', true]])
+  })
+
+  test('the hash stays when a tab changes the url', async ({ assert }) => {
+    restore.push(visitUrl('/notifications#list'))
+    const { urlCalls } = await boot()
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    assert.deepEqual(urlCalls, [['/notifications?filter=unread#list', false]])
+  })
+
+  test('popstate to another page is that page’s: no load', async ({ assert }) => {
+    const { gets } = await boot()
+    mount()
+    await settle()
+    window.history.pushState({ page: 'inertia' }, '', '/dashboard?filter=unread')
+    await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
+    await settle()
+    assert.deepEqual(gets(), [''])
+  })
+
+  test('the address bar wins again once it moved past the url this list wrote', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({ setUrl: false })
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    // An Inertia visit to the same page keeps this component (preserveState).
+    window.history.replaceState({}, '', '/notifications?filter=archived&team=3')
+    m.view.rerender(<NotificationList />)
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=unread', '?filter=archived'])
+    assert.equal(m.tab('all').getAttribute('href'), '/notifications?team=3')
+  })
+
+  test('no inbox prop: the empty state, one warning, no request', async ({ assert }) => {
+    const { gets, bindings } = await boot({ hydrate: false })
+    const warnings: unknown[][] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => warnings.push(args)
+    try {
+      const m = mount()
+      await act(async () => bindings.emitPage({}))
+      await settle()
+      assert.isNotNull(m.page().querySelector('[data-inbox-empty]'))
+      assert.isNull(m.page().querySelector('[role="status"]'))
+      assert.deepEqual(gets(), [])
+      const ours = warnings.filter((w) => String(w[0]).includes('inbox prop missing'))
+      assert.isAtMost(ours.length, 1)
+    } finally {
+      console.warn = original
+    }
+  })
+
+  test('a resize that moves the list off the top holds arrivals too', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await settle()
+    m.page().getBoundingClientRect = () => ({ top: -50 }) as DOMRect
+    await act(async () => window.dispatchEvent(new Event('resize')))
+    assert.isTrue(view().holding)
+  })
+
+  test('the provider’s time zone groups the days; the list’s own wins', async ({ assert }) => {
+    restore.push(freezeNow(NOON))
+    const { inboxProp } = await boot({
+      pages: [{ items: [row(ID1, { createdAt: '2026-12-01T23:30:00.000Z' })], nextCursor: null }],
+    })
+    const page = { url: '/notifications', props: { inbox: inboxProp } }
+    const m = render(
+      <NotificationsProvider page={page} timeZone="Asia/Tokyo">
+        <NotificationList locale="en-US" />
+      </NotificationsProvider>
+    )
+    await settle()
+    // 23:30 UTC on Dec 1 is Dec 2 in Tokyo: today there.
+    assert.equal(m.container.querySelector('h2')!.textContent, 'Today')
+    m.rerender(
+      <NotificationsProvider page={page} timeZone="Asia/Tokyo">
+        <NotificationList locale="en-US" timeZone="UTC" />
+      </NotificationsProvider>
+    )
+    assert.equal(m.container.querySelector('h2')!.textContent, 'Yesterday')
+  })
+
   test('unmounting releases the view and stops listening to the window', async ({ assert }) => {
     await boot()
     const m = mount()
@@ -608,6 +775,9 @@ test.group('NotificationList', (group) => {
 function app(page: { url: string; props: Record<string, unknown> }, children: ReactNode) {
   return <NotificationsProvider page={page}>{children}</NotificationsProvider>
 }
+
+/** Hydrated roots a failed test left mounted: unmounted in the teardown. */
+const hydratedRoots: Array<() => Promise<void>> = []
 
 /** Hydrates `html` with `tree`; returns what React complained about. */
 async function hydrateWith(html: string, tree: ReactNode) {
@@ -629,14 +799,15 @@ async function hydrateWith(html: string, tree: ReactNode) {
   } finally {
     console.error = original
   }
-  return {
-    container,
-    errors,
-    async unmount() {
-      await act(async () => root!.unmount())
-      container.remove()
-    },
+  let done = false
+  const unmount = async () => {
+    if (done) return
+    done = true
+    await act(async () => root!.unmount())
+    container.remove()
   }
+  hydratedRoots.push(unmount)
+  return { container, errors, unmount }
 }
 
 test.group('NotificationList | server render and hydration', (group) => {
@@ -644,7 +815,8 @@ test.group('NotificationList | server render and hydration', (group) => {
   group.each.setup(() => {
     restore = [stubObserver()]
   })
-  group.each.teardown(() => {
+  group.each.teardown(async () => {
+    for (const unmount of hydratedRoots.splice(0)) await unmount()
     cleanup()
     getNotificationsClient()?.destroy()
     restore.reverse().forEach((fn) => fn())
@@ -743,6 +915,38 @@ test.group('NotificationList | server render and hydration', (group) => {
     assert.equal(view().nextCursor, 'c2')
     assert.include(h.container.textContent!, 'Server row')
     await h.unmount()
+  })
+
+  test('the provider hydrates a store Inertia has not fed yet: tabs and count right after hydration', async ({
+    assert,
+  }) => {
+    const url = '/notifications'
+    restore.push(visitUrl(url))
+    const { inboxProp, client } = await boot({ hydrate: false })
+    const page = { url, props: { inbox: inboxProp } }
+    const tree = app(
+      page,
+      <>
+        <NotificationCenter />
+        <NotificationList />
+      </>
+    )
+    const html = withoutWindow(() => renderToString(tree))
+    const h = await hydrateWith(html, tree)
+    assert.deepEqual(h.errors, [])
+    assert.isTrue(client.inbox.store.getSnapshot().ready)
+    assert.isNotNull(h.container.querySelector('[data-inbox-tab="urgent"]'))
+    assert.equal(h.container.querySelector('[data-inbox-badge]')!.textContent, '5')
+    await h.unmount()
+  })
+
+  test('server render without the store’s prop on the page: no tabs to wait for, no throw', ({
+    assert,
+  }) => {
+    const html = withoutWindow(() =>
+      renderToString(app({ url: '/notifications', props: {} }, <NotificationList />))
+    )
+    assert.include(html, 'data-inbox-empty')
   })
 
   test('a first page of another scope than the url’s is not taken', async ({ assert }) => {

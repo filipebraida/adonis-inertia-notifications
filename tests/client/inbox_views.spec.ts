@@ -2126,6 +2126,7 @@ test.group('Inbox views | server snapshots and prime', () => {
     // Without a prop (logged out, or a page that does not share it): the empty state.
     assert.isFalse(serverSharedState(null).ready)
     assert.isFalse(serverSharedState(undefined).ready)
+    assert.isTrue(serverSharedState(undefined).inboxAbsent)
     assert.strictEqual(serverSharedState(null), serverSharedState(undefined))
   })
 
@@ -2186,5 +2187,41 @@ test.group('Inbox views | server snapshots and prime', () => {
     rendered.prime({ filter: 'unread' })
     assert.equal(rendered.store.getSnapshot().filter, 'all')
     off()
+  })
+
+  test('reload: a background reload of a loaded view, keeping its rows on screen meanwhile', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith({ [`get ${BASE}`]: list([item(A)]) })
+    api.hydrate(prop())
+    const view = api.view('page')
+    view.prime({ filter: 'all', items: [item(A), item(B)], nextCursor: null })
+    const off = view.store.subscribe(() => {})
+    const pending = view.reload()
+    // The rows stay while it loads.
+    assert.deepEqual(ids(view.store.getSnapshot().items), [A, B])
+    assert.isFalse(view.store.getSnapshot().loading)
+    await pending
+    assert.deepEqual(urls(), [`get ${BASE}`])
+    assert.deepEqual(ids(view.store.getSnapshot().items), [A])
+    off()
+  })
+
+  test('inboxAbsent: a page without the prop before any with it; a prop clears it', ({
+    assert,
+  }) => {
+    const { api } = inboxWith()
+    assert.isFalse(api.store.getSnapshot().inboxAbsent)
+    api.hydrate(undefined)
+    assert.isTrue(api.store.getSnapshot().inboxAbsent)
+    api.hydrate(prop())
+    assert.isFalse(api.store.getSnapshot().inboxAbsent)
+    // Once known, a page without the key leaves the store alone.
+    api.hydrate(undefined)
+    assert.isFalse(api.store.getSnapshot().inboxAbsent)
+    // Logged out: no inbox either.
+    api.hydrate(null)
+    assert.isTrue(api.store.getSnapshot().inboxAbsent)
+    assert.isFalse(serverSharedState(prop()).inboxAbsent)
   })
 })

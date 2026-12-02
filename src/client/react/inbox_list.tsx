@@ -328,6 +328,8 @@ export interface InboxListBodyProps extends InboxListRenderProps {
    * this time zone; `idPrefix` names the headings, which name their lists.
    */
   byDay?: { timeZone: string; idPrefix: string } | null
+  /** The list page: the "N new" row sticks below the app's sticky header (`--inbox-sticky-top`). */
+  sticky?: boolean
 }
 
 const NO_CLASSES: NotificationCenterClasses & NotificationListClasses = {}
@@ -356,6 +358,7 @@ export function InboxListBody({
   onShowPending,
   loadMore: loadMoreMode = 'scroll',
   byDay = null,
+  sticky = false,
   renderItem,
   renderEmpty,
   renderLoading,
@@ -546,7 +549,7 @@ export function InboxListBody({
 
   return (
     <>
-      <div aria-live="polite" className={styles.newPillRowClass}>
+      <div aria-live="polite" className={sticky ? styles.pagePillRowClass : styles.newPillRowClass}>
         {state.pending.length > 0 && (
           <button
             type="button"

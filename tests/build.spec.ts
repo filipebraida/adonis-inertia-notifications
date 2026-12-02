@@ -225,8 +225,9 @@ test.group('build output', (group) => {
       'border-inbox-accent bg-inbox-surface text-inbox-accent',
       'divide-inbox-border divide-y',
       // The list page.
-      'bg-inbox-surface sticky bottom-0 z-20',
-      'bg-inbox-surface text-inbox-muted-foreground border-inbox-border sticky top-0',
+      'bg-inbox-surface sticky bottom-[var(--inbox-sticky-bottom,0px)] z-20',
+      'border-inbox-border sticky top-[var(--inbox-sticky-top,0px)] z-10',
+      'sticky top-[var(--inbox-sticky-top,0px)] z-20 flex h-0 justify-center',
     ]) {
       assert.include(source, name)
     }

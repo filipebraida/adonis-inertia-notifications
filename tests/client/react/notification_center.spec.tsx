@@ -12,6 +12,7 @@ import {
 } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
+  NotificationsProvider,
   inboxTabId,
   type NotificationCenterProps,
 } from '../../../src/client/react/index.ts'
@@ -1138,6 +1139,47 @@ test.group('NotificationCenter | server render', (group) => {
         bell.getAttribute('aria-controls'),
         document.querySelector('[data-inbox-panel]')!.id
       )
+      await act(async () => root!.unmount())
+      container.remove()
+    } finally {
+      restorePopover()
+    }
+  })
+
+  test('under NotificationsProvider the server renders the badge, and hydration matches', async ({
+    assert,
+  }) => {
+    const restorePopover = emulatePopover()
+    try {
+      await boot()
+      const page = { url: '/', props: { inbox: prop({ counts: countsOf(5), channel: CHANNEL }) } }
+      const tree = (
+        <NotificationsProvider page={page}>
+          <NotificationCenter />
+        </NotificationsProvider>
+      )
+      const html = withoutWindow(() => renderToString(tree))
+      assert.match(html, /data-inbox-badge[^>]*>5</)
+      assert.include(html, 'aria-label="Notifications, 5 new"')
+
+      const container = document.createElement('div')
+      document.body.append(container)
+      container.innerHTML = html
+      const errors: string[] = []
+      const original = console.error
+      console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '))
+      let root: ReturnType<typeof hydrateRoot> | undefined
+      try {
+        await act(async () => {
+          root = hydrateRoot(container, tree, {
+            onRecoverableError: (error) => errors.push(String(error)),
+          })
+        })
+      } finally {
+        console.error = original
+      }
+      assert.deepEqual(errors, [])
+      assert.equal(container.querySelector('[data-inbox-badge]')!.textContent, '5')
       await act(async () => root!.unmount())
       container.remove()
     } finally {
