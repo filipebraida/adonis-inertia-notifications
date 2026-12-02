@@ -280,6 +280,17 @@ function checkImportDate(name: 'sentAt' | 'readAt', date: unknown): void {
 /** How many rows the by-key actions for every owner (`updateAll`...) read and write at a time. */
 const BY_KEY_BATCH = 200
 
+/**
+ * How many times a by-id or by-key action (`complete`, `update`...) looks
+ * its row up again when the row moved to the top under a new id (a wake, a
+ * `key()` replacement) between the lookup and the lock. Each lost attempt
+ * means another write got through; past that the action reports nothing done.
+ */
+const RELOOKUP_ATTEMPTS = 5
+
+/** What a write on a locked row returns when it changed nothing: the row moved or went. */
+const MOVED: unique symbol = Symbol('moved')
+
 /** The owner of a row, as a target (no tenant is stored as ''). */
 function ownerOf(row: Pick<InboxNotification, 'notifiableType' | 'notifiableId' | 'tenantId'>) {
   return {
@@ -405,6 +416,13 @@ export class InboxManager {
   #now: () => number = Date.now
   /** Whether a collapsing delivery that ran out of attempts was logged: once per process (one manager). */
   #collapseExhaustedWarned = false
+  /**
+   * For the package's tests: runs after a by-id or by-key action read the
+   * row it will write, before it writes it (`complete`, `update`,
+   * `retract`, `revertResult` and the `*All` walk), so a test can move the
+   * row to the top in between.
+   */
+  #afterLookup: ((ids: string[]) => Promise<void>) | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -728,6 +746,9 @@ export class InboxManager {
       },
       setClock: (now: () => number) => {
         this.#now = now
+      },
+      setAfterLookup: (hook: ((ids: string[]) => Promise<void>) | null) => {
+        this.#afterLookup = hook
       },
     }
   }
@@ -1723,6 +1744,11 @@ export class InboxManager {
   /**
    * Records the outcome of an actionable item. A completed item is also
    * read, since the user clearly dealt with it.
+   *
+   * The row is written locked, under the id it has at that moment: by key,
+   * an item that moved to the top meanwhile (a snooze that woke, a `key()`
+   * replacement) is completed under its new id, which is the one announced.
+   * By id, an id the item no longer has is not found: `false`.
    */
   async complete(
     target: NotifiableRef,
@@ -1730,29 +1756,20 @@ export class InboxManager {
     result: { action?: number | null; message?: string | null },
     exceptUid?: string
   ): Promise<boolean> {
-    const id = await this.db.transaction(async (trx) => {
-      const query = inboxQuery(target, trx)
-      if ('id' in ref) query.where('id', ref.id)
-      else query.where('unique_key', ref.key)
-      const row = await query.first()
-      if (!row) return null
-
+    const id = await this.#onLockedRow(target, ref, null, async (trx, row) => {
       const now = new Date()
       const stamp = sqlDateTime(trx, now)
       const stored = completedResult(result, now)
-      await trx
-        .from(this.config.table)
-        .where('id', row.id)
-        .update({
-          result: JSON.stringify(stored),
-          read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
-          seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
-          updated_at: stamp,
-        })
-      return row.id
+      const updated = await this.#ownRow(trx, target, row.id).update({
+        result: JSON.stringify(stored),
+        read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
+        seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
+        updated_at: stamp,
+      })
+      return affectedRows(updated) === 1 ? row.id : MOVED
     })
 
-    if (!id) return false
+    if (id === null) return false
     await this.#changed(target, { action: 'complete', ids: [id] }, exceptUid)
     return true
   }
@@ -1761,6 +1778,11 @@ export class InboxManager {
    * Rewrites the content of a keyed item in place, for things like progress
    * or a changed status. Read, seen and archived are kept: an edit is not a
    * new notification (use `key()` on a new send for that).
+   *
+   * The row is read and written locked, so a function sees the data it
+   * replaces. An item that moved to the top meanwhile (a snooze that woke)
+   * is edited under its new id, which is the one announced; a function may
+   * then be called again, with that row's data.
    */
   async update(
     target: NotifiableRef,
@@ -1769,33 +1791,40 @@ export class InboxManager {
   ): Promise<boolean> {
     // Refused as store() refuses it, before anything is read or written.
     if (typeof message !== 'function') checkMessageFields(message)
-    const row = await inboxQuery(target).where('unique_key', key).first()
-    if (!row) return false
+    const id = await this.#onLockedRow(target, { key }, null, async (trx, row) => {
+      const columns =
+        typeof message === 'function'
+          ? { data: JSON.stringify(message(row.data)) }
+          : {
+              data: JSON.stringify(message.toData()),
+              type: message.getType() ?? row.type,
+              category: message.getCategory() ?? row.category,
+              group_key: message.getGroup() ?? row.groupKey,
+            }
+      const updated = await this.#ownRow(trx, target, row.id).update({
+        ...columns,
+        updated_at: sqlDateTime(trx, new Date()),
+      })
+      return affectedRows(updated) === 1 ? row.id : MOVED
+    })
+    if (id === null) return false
 
-    if (typeof message === 'function') {
-      row.data = message(row.data)
-    } else {
-      row.data = message.toData()
-      row.type = message.getType() ?? row.type
-      row.category = message.getCategory() ?? row.category
-      row.groupKey = message.getGroup() ?? row.groupKey
-    }
-    await row.save()
-
-    await this.#changed(target, { action: 'update', ids: [row.id] })
+    await this.#changed(target, { action: 'update', ids: [id] })
     return true
   }
 
   /**
    * Removes a keyed item, for notifications that stopped being true (an
-   * invite that was revoked, a task someone else already did).
+   * invite that was revoked, a task someone else already did). Under the id
+   * it has when it is deleted, which is the one announced (see `complete`).
    */
   async retract(target: NotifiableRef, key: string): Promise<boolean> {
-    const row = await inboxQuery(target).where('unique_key', key).first()
-    if (!row) return false
-
-    await row.delete()
-    await this.#changed(target, { action: 'retract', ids: [row.id] })
+    const id = await this.#onLockedRow(target, { key }, null, async (trx, row) => {
+      const deleted = await this.#ownRow(trx, target, row.id).delete()
+      return affectedRows(deleted) === 1 ? row.id : MOVED
+    })
+    if (id === null) return false
+    await this.#changed(target, { action: 'retract', ids: [id] })
     return true
   }
 
@@ -1804,28 +1833,81 @@ export class InboxManager {
    * (`src/Concerns/ChangesNotifications.php` of inertiaui/notifications):
    * it shows its actions again. Read and seen stay as they are. Announced
    * as an `update` (its content changed, so other tabs fetch it again).
-   * `false` when the target has no such item, or it has no result.
+   * `false` when the target has no such item, or it has no result. Written
+   * locked, under the id the row has then (see `complete`).
    */
   async revertResult(
     target: NotifiableRef,
     ref: { id: string } | { key: string },
     exceptUid?: string
   ): Promise<boolean> {
-    const query = inboxQuery(target).whereNotNull('result').select('id')
-    if ('id' in ref) query.where('id', ref.id)
-    else query.where('unique_key', ref.key)
-    const row = await query.first()
-    if (!row) return false
-    const client = this.db.connection()
-    const reverted = await client
-      .from(this.config.table)
-      .where('id', row.id)
-      .where(ownerScope(target))
-      .whereNotNull('result')
-      .update({ result: null, updated_at: sqlDateTime(client, new Date()) })
-    if (affectedRows(reverted) === 0) return false
-    await this.#changed(target, { action: 'update', ids: [row.id] }, exceptUid)
+    const withResult = (query: InboxQuery) => query.whereNotNull('result')
+    const id = await this.#onLockedRow(target, ref, withResult, async (trx, row) => {
+      const reverted = await this.#ownRow(trx, target, row.id)
+        .whereNotNull('result')
+        .update({ result: null, updated_at: sqlDateTime(trx, new Date()) })
+      return affectedRows(reverted) === 1 ? row.id : MOVED
+    })
+    if (id === null) return false
+    await this.#changed(target, { action: 'update', ids: [id] }, exceptUid)
     return true
+  }
+
+  /**
+   * Runs `write` on the target's row named by `ref` (and narrowed by
+   * `narrow`), in a transaction of its own with the row locked (outside
+   * SQLite), and returns what it returned; `null` when there is no such row.
+   *
+   * The row is looked up without a lock, then locked by its primary key:
+   * the order a wake and `#bump` take their locks in, so the two never wait
+   * on each other crosswise (on MySQL a lock taken through the key's index
+   * first could deadlock against a wake that moves the row). A row that
+   * moved to the top under a new id between the lookup and the lock is not
+   * found by id: by key it is looked up again (each attempt sees the latest
+   * committed state, the lookup running outside the transaction), up to
+   * {@link RELOOKUP_ATTEMPTS} times; by id the item no longer has that id,
+   * and `null` says nothing was done. `write` returns {@link MOVED} when its
+   * write hit no row, which counts as a lost attempt too. A deadlock rolls
+   * back the attempt and runs it again.
+   */
+  async #onLockedRow<T>(
+    target: NotifiableRef,
+    ref: { id: string } | { key: string },
+    narrow: ((query: InboxQuery) => InboxQuery) | null,
+    write: (trx: TransactionClientContract, row: InboxNotification) => Promise<T | typeof MOVED>
+  ): Promise<T | null> {
+    const named = (client: QueryClientContract) => {
+      const query = inboxQuery(target, client)
+      if ('id' in ref) query.where('id', ref.id)
+      else query.where('unique_key', ref.key)
+      return narrow ? narrow(query) : query
+    }
+    for (let attempt = 0; attempt < RELOOKUP_ATTEMPTS; attempt++) {
+      const seen = await named(this.db.connection()).select('id').first()
+      if (!seen) return null
+      await this.#afterLookup?.([seen.id])
+      let outcome: T | typeof MOVED
+      try {
+        outcome = await this.db.transaction(async (trx) => {
+          const query = named(trx).where('id', seen.id)
+          if (!isSqlite(trx)) query.forUpdate()
+          const row = await query.first()
+          return row ? write(trx, row) : MOVED
+        })
+      } catch (error) {
+        if (!isDeadlock(error)) throw error
+        continue
+      }
+      if (outcome !== MOVED) return outcome
+      // By id: the item moved on to another id, which this call was not asked about.
+      if ('id' in ref) return null
+    }
+    return null
+  }
+
+  /** The target's row `id`, to write: by id and owner, so a row of someone else is never touched. */
+  #ownRow(trx: TransactionClientContract, target: NotifiableRef, id: string) {
+    return trx.from(this.config.table).where('id', id).where(ownerScope(target))
   }
 
   /**
@@ -1843,8 +1925,8 @@ export class InboxManager {
    * batch in a transaction of its own, and announces an `update` to each
    * owner with that owner's counts. Throws `E_INBOX_FIELD_TOO_LONG` for a
    * type, category or group over 255 characters: for a message before
-   * anything is written; for a function, before its batch is written.
-   * Returns how many rows changed.
+   * anything is written; for a function, when it returns one (its batch is
+   * rolled back). Returns how many rows changed.
    */
   async updateAll(
     key: string,
@@ -1852,14 +1934,13 @@ export class InboxManager {
   ): Promise<number> {
     if (typeof message !== 'function') checkMessageFields(message)
     return this.#forEveryOwner(key, 'update', async (trx, rows) => {
-      const edits = rows.map((row) => {
-        const next = typeof message === 'function' ? message(row) : message
-        if (typeof message === 'function') checkMessageFields(next)
-        return { row, next }
-      })
       const stamp = sqlDateTime(trx, new Date())
       const done: InboxNotification[] = []
-      for (const { row, next } of edits) {
+      for (const seen of rows) {
+        const row = await this.#lockByKey(trx, seen, key)
+        if (!row) continue
+        const next = typeof message === 'function' ? message(row) : message
+        if (typeof message === 'function') checkMessageFields(next)
         const updated = await this.#byKeyRow(trx, row, key).update({
           data: JSON.stringify(next.toData()),
           type: next.getType() ?? row.type,
@@ -1882,8 +1963,9 @@ export class InboxManager {
   async retractAll(key: string): Promise<number> {
     return this.#forEveryOwner(key, 'retract', async (trx, rows) => {
       const done: InboxNotification[] = []
-      for (const row of rows) {
-        if (affectedRows(await this.#byKeyRow(trx, row, key).delete()) === 1) done.push(row)
+      for (const seen of rows) {
+        const row = await this.#lockByKey(trx, seen, key)
+        if (row && affectedRows(await this.#byKeyRow(trx, row, key).delete()) === 1) done.push(row)
       }
       return done
     })
@@ -1905,7 +1987,9 @@ export class InboxManager {
       const stamp = sqlDateTime(trx, now)
       const stored = JSON.stringify(completedResult(result, now))
       const done: InboxNotification[] = []
-      for (const row of rows) {
+      for (const seen of rows) {
+        const row = await this.#lockByKey(trx, seen, key)
+        if (!row) continue
         const updated = await this.#byKeyRow(trx, row, key).update({
           result: stored,
           read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
@@ -1928,7 +2012,9 @@ export class InboxManager {
     return this.#forEveryOwner(key, 'update', async (trx, rows) => {
       const stamp = sqlDateTime(trx, new Date())
       const done: InboxNotification[] = []
-      for (const row of rows) {
+      for (const seen of rows) {
+        const row = await this.#lockByKey(trx, seen, key)
+        if (!row) continue
         const updated = await this.#byKeyRow(trx, row, key)
           .whereNotNull('result')
           .update({ result: null, updated_at: stamp })
@@ -1945,10 +2031,17 @@ export class InboxManager {
    * `unique_key = ? AND id > ? ORDER BY id`, which walks the
    * `inbox_notifications_key` index (`unique_key, id`) instead of the whole
    * table (a keyset, so rows are never skipped as others are deleted).
-   * `act` writes a batch in a transaction and returns the rows it changed;
-   * each is then announced to its own owner, after the commit, with that
-   * owner's counts. A key is held by one row per owner and tenant (the
-   * unique index), so one announcement per owner.
+   * `act` writes a batch in a transaction and returns the rows it changed,
+   * as locked and written (`#lockByKey`: under the id each has then); each
+   * is then announced to its own owner, after the commit, with that owner's
+   * counts. A key is held by one row per owner and tenant (the unique
+   * index), so one announcement per owner.
+   *
+   * A row that moved to the top during the walk has a new id, which sorts
+   * after every id read so far: the walk would meet it again. Its owner is
+   * remembered once written, and a row of an owner already written is
+   * left out, so no row is written or counted twice. A deadlock (MySQL)
+   * rolls back the batch, which runs again.
    */
   async #forEveryOwner(
     key: string,
@@ -1958,6 +2051,9 @@ export class InboxManager {
     // Every id sorts after '': the first batch has the same shape as the others.
     let after = ''
     let total = 0
+    const written = new Set<string>()
+    const ownerKey = (row: InboxNotification) =>
+      JSON.stringify([row.notifiableType, row.notifiableId, row.tenantId])
     for (;;) {
       const rows = await InboxNotification.query()
         .where('unique_key', key)
@@ -1966,17 +2062,53 @@ export class InboxManager {
         .limit(BY_KEY_BATCH)
       if (rows.length === 0) return total
       after = rows[rows.length - 1].id
-      const done = await this.db.transaction((trx) => act(trx, rows))
+      await this.#afterLookup?.(rows.map((row) => row.id))
+      const pending = rows.filter((row) => !written.has(ownerKey(row)))
+      let done: InboxNotification[] = []
+      for (let attempt = 0; attempt < RELOOKUP_ATTEMPTS; attempt++) {
+        try {
+          done = await this.db.transaction((trx) => act(trx, pending))
+          break
+        } catch (error) {
+          if (!isDeadlock(error) || attempt === RELOOKUP_ATTEMPTS - 1) throw error
+        }
+      }
       total += done.length
-      for (const row of done) await this.#changed(ownerOf(row), { action, ids: [row.id] })
+      for (const row of done) {
+        written.add(ownerKey(row))
+        await this.#changed(ownerOf(row), { action, ids: [row.id] })
+      }
       if (rows.length < BY_KEY_BATCH) return total
     }
   }
 
   /**
-   * A row read by `#forEveryOwner`, to write in its batch: by its id and
-   * owner, and only while it still has the key (it may have been retracted
-   * or replaced since it was read).
+   * A row read by `#forEveryOwner`, locked (outside SQLite) in its batch's
+   * transaction, as it is now: by the id it was read with, or, when it
+   * moved to the top under a new id since, by its owner and key again (an
+   * unlocked lookup, then the lock by primary key, as `#onLockedRow` does).
+   * `null` when the owner no longer has the key, or the row moved again.
+   */
+  async #lockByKey(
+    trx: TransactionClientContract,
+    seen: InboxNotification,
+    key: string
+  ): Promise<InboxNotification | null> {
+    const owner = ownerOf(seen)
+    const locked = (id: string) => {
+      const query = inboxQuery(owner, trx).where('id', id).where('unique_key', key)
+      if (!isSqlite(trx)) query.forUpdate()
+      return query.first()
+    }
+    const row = await locked(seen.id)
+    if (row) return row
+    const moved = await inboxQuery(owner, trx).where('unique_key', key).select('id').first()
+    return moved ? locked(moved.id) : null
+  }
+
+  /**
+   * A row locked by `#lockByKey`, to write in its batch: by its id and
+   * owner, and only while it still has the key.
    */
   #byKeyRow(trx: TransactionClientContract, row: InboxNotification, key: string) {
     return trx
@@ -2232,7 +2364,12 @@ export class InboxManager {
 
   /**
    * Selects the ids first and then writes by id, inside the same
-   * transaction, so the ids reported are exactly the rows written.
+   * transaction, and reports the ids selected. The SELECT takes no lock (a
+   * lock taken through the list's indexes could deadlock against a wake on
+   * MySQL), so a row that moves to the top under a new id between the two
+   * (a wake, a `key()` replacement, a collapse) is not written and is still
+   * reported, under its old id. Its own arrival, which `replaces` that id,
+   * tells the client where the row went and what state it is in.
    */
   async #apply(
     trx: TransactionClientContract,
