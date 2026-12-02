@@ -337,15 +337,46 @@ export const NotificationItem = memo(function NotificationItemComponent({
   // past the row); a window that loses the focus keeps them. The item is
   // the whole row (`[data-inbox-item]`, which this element sits in): WebKit
   // focuses no button on a click, and the focus may move to the row itself.
+  //
+  // The focus may also land on the row around this element (a click on
+  // row content that takes no focus). This element never sees the row's
+  // own blur, so the row is watched until the focus leaves it, or the
+  // times close by another path.
+  const unwatchRow = useRef<(() => void) | null>(null)
+  const closeOnLeaving = (next: EventTarget | null, itemElement: Element) => {
+    if (next instanceof Node && itemElement.contains(next)) return false
+    if (next === null && !document.hasFocus()) return false
+    closedByBlur.current = true
+    setOptions(null)
+    return true
+  }
   const onItemBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (options === null) return
     const next = event.relatedTarget
     const itemElement = event.currentTarget.closest('[data-inbox-item]') ?? event.currentTarget
-    if (next instanceof Node && itemElement.contains(next)) return
-    if (next === null && !document.hasFocus()) return
-    closedByBlur.current = true
-    setOptions(null)
+    if (
+      next instanceof Node &&
+      itemElement !== event.currentTarget &&
+      itemElement.contains(next) &&
+      !event.currentTarget.contains(next) &&
+      unwatchRow.current === null
+    ) {
+      const onRowFocusOut = (out: globalThis.FocusEvent) => {
+        if (closeOnLeaving(out.relatedTarget, itemElement)) unwatchRow.current?.()
+      }
+      itemElement.addEventListener('focusout', onRowFocusOut)
+      unwatchRow.current = () => {
+        itemElement.removeEventListener('focusout', onRowFocusOut)
+        unwatchRow.current = null
+      }
+      return
+    }
+    closeOnLeaving(next, itemElement)
   }
+  useEffect(() => {
+    if (options === null) unwatchRow.current?.()
+  }, [options])
+  useEffect(() => () => unwatchRow.current?.(), [])
   // A change of the item waiting for the server (a slow request, its re-read).
   const inFlight = useSyncExternalStore(
     inbox.store.subscribe,

@@ -1013,6 +1013,52 @@ test.group('NotificationItem', (group) => {
     assert.lengthOf(posts(), 2)
   })
 
+  // Fails if times whose focus moved to the row itself (a click on non-focusable row
+  // content) stay open once the focus leaves the row: the item's own blur never sees the
+  // row's, so without a listener on the row a click on empty page space no longer closes them.
+  test('times whose focus went to the row close when the focus then leaves the row', async ({
+    assert,
+  }) => {
+    await boot()
+    const view = render(
+      <ul>
+        <li data-inbox-item="" data-inbox-id={ID1} tabIndex={0}>
+          <NotificationItem item={unread()} now={NOW} locale="en" />
+        </li>
+      </ul>
+    )
+    const row = view.container.querySelector<HTMLElement>('[data-inbox-item]')!
+    const root = row.querySelector<HTMLElement>('[data-inbox-builtin]')!
+    const snooze = () => root.querySelector<HTMLElement>('[data-inbox-snooze]')!
+    const time = () => root.querySelector<HTMLElement>('[data-inbox-snooze-option]')!
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    try {
+      await act(async () => fireEvent.click(snooze()))
+      await act(async () => row.focus())
+      assert.isNotNull(root.querySelector('[data-inbox-snooze-options]'))
+      // Back into the times and out to the row again: still open.
+      await act(async () => time().focus())
+      await act(async () => row.focus())
+      assert.isNotNull(root.querySelector('[data-inbox-snooze-options]'))
+      // Out of the row: closed, and the focus stays where the user put it.
+      await act(async () => outside.focus())
+      assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+      assert.strictEqual(document.activeElement, outside)
+
+      // Opened again, Escape still closes and focuses the button; the row's listener
+      // from before is gone (leaving the row now closes nothing that is open).
+      await act(async () => fireEvent.click(snooze()))
+      await act(async () => {
+        fireEvent.keyDown(time(), { key: 'Escape' })
+      })
+      assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+      assert.strictEqual(document.activeElement, snooze())
+    } finally {
+      outside.remove()
+    }
+  })
+
   // Fails if fresh times replace the stale ones in silence (a screen reader user hears
   // nothing), or the focus jumps to the first time when the chosen one still exists.
   test('fresh times at the click are announced and keep the focus on the same choice', async ({
