@@ -52,6 +52,26 @@ test.group('InboxManager | field lengths', (group) => {
     })
   }
 
+  // Fails if `update(key, message)` writes a type or category longer than its column.
+  for (const field of ['type', 'category'] as const) {
+    test(`update() refuses a ${field} over the column width, changing nothing`, async ({
+      assert,
+    }) => {
+      const { app } = await setupApp()
+      apps.push(app)
+      const manager = await app.container.make('inbox.manager')
+      await manager.store(me, InboxMessage.make('Hello').type('test').category('c').key('k'))
+
+      const edit = InboxMessage.make('Edited').type('test').category('c')
+      edit[field](long)
+      await assert.rejects(() => manager.update(me, 'k', edit), E_INBOX_FIELD_TOO_LONG)
+      const row = await manager.query(me).where('unique_key', 'k').firstOrFail()
+      assert.equal(row.data.title, 'Hello')
+      assert.equal(row.type, 'test')
+      assert.equal(row.category, 'c')
+    })
+  }
+
   // Fails if the check counts UTF-16 units instead of characters, or is off by one.
   test('a field exactly as wide as its column is stored, and characters count, not bytes', async ({
     assert,

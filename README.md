@@ -248,7 +248,8 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 > in columns of **255 characters**: `store()` throws `E_INBOX_FIELD_TOO_LONG`,
 > naming the field, before writing a longer one (MySQL would store a key
 > cut short, which no later send with that key would ever match).
-> `.group()` refuses a longer group already, with the same error.
+> `.group()` refuses a longer group already, with the same error, and
+> `inbox.update(key, message)` refuses a longer type or category.
 
 #### Replacing and sending once (`key` and `once`)
 
@@ -406,9 +407,9 @@ export default defineConfig({
 - Counted after the write. Inside your transaction (`.useTransaction()`)
   it is counted, and the flag written, in it; a rollback afterwards still
   counts. Outside one, after the inbox's own transaction commits.
-- A limiter that fails (its store is down) never loses a notification: it
-  is stored and announced as not throttled, and the failure is logged
-  once until the limiter counts again.
+- A limiter that fails (its store is down), or takes more than 2 seconds
+  to answer, never loses a notification: it is stored and announced as not
+  throttled, and the failure is logged once until the limiter counts again.
 - The other channels of the notification (mail, push...) still go out:
   the throttle is the inbox's.
 - **`.quiet()`** arrives the same way, throttle or not: before this

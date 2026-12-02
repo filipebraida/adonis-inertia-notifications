@@ -4,6 +4,7 @@ import { LimiterManager } from '@adonisjs/limiter'
 import LimiterMemoryStore from '@adonisjs/limiter/stores/memory'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { throttleKey, type LimiterManagerLike } from '../../src/inbox/throttle.js'
 import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -209,6 +210,27 @@ test.group('InboxManager | throttle', (group) => {
     assert.deepEqual(arrived[2], { id: again!.id, replaces: replaced!.id })
   })
 
+  // Fails if the collapse bump keeps an older flag (drop `throttled: false` from `#collapseInto`).
+  test('a collapsed delivery under the limit after a throttled one clears the flag', async ({
+    assert,
+  }) => {
+    const { manager, arrived, flags, limiter } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+
+    await manager.store(me, collapsing('Sophie'))
+    const throttled = await manager.store(me, collapsing('Maria'))
+    assert.isTrue(throttled!.throttled)
+    assert.deepEqual(await flags(), [true])
+
+    // The window passed: the next delivery is under the limit again.
+    limiter.reset()
+    const again = await manager.store(me, collapsing('Ana'))
+    assert.isFalse(again!.throttled)
+    assert.deepEqual(await flags(), [false])
+    assert.deepEqual(arrived[2], { id: again!.id, replaces: throttled!.id })
+  })
+
   // Fails if a send that stored nothing is counted (muted, once repeated, key held by once).
   test('skipped sends are never counted', async ({ assert }) => {
     const { manager, limiter } = await setup({ throttle: { comments: { limit: 1, seconds: 60 } } })
@@ -274,6 +296,89 @@ test.group('InboxManager | throttle', (group) => {
     assert.lengthOf(arrived, 3)
     assert.isUndefined(arrived[2].quiet)
     assert.lengthOf(errors, 1)
+  })
+
+  // Fails if a limiter that never answers holds the send forever: the call has a timeout.
+  test('a limiter that hangs times out as a failure: stored unthrottled, logged once', async ({
+    assert,
+  }) => {
+    const { manager, arrived, flags, limiter } = await setup()
+    const errors: unknown[] = []
+    const logger = (manager as any).logger
+    ;(manager as any).logger = { ...logger, error: (...args: unknown[]) => errors.push(args) }
+    manager[INBOX_TEST_HOOKS]().setThrottleTimeout(20)
+    limiter.use = () => ({ increment: () => new Promise<never>(() => {}) })
+
+    await manager.store(me, comment())
+    await manager.store(me, comment())
+
+    assert.deepEqual(await flags(), [false, false])
+    assert.lengthOf(arrived, 2)
+    assert.isUndefined(arrived[1].quiet)
+    assert.lengthOf(errors, 1)
+  })
+
+  // Fails if the abandoned call's late rejection goes unhandled, or the timer outlives the call.
+  test('a late answer of a timed-out limiter is ignored, and no timer is left behind', async ({
+    assert,
+  }) => {
+    const { manager, flags, limiter } = await setup()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      manager[INBOX_TEST_HOOKS]().setThrottleTimeout(10)
+      limiter.use = () => ({
+        increment: () =>
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('late')), 40)),
+      })
+      await manager.store(me, comment())
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      assert.deepEqual(unhandled, [])
+      assert.deepEqual(await flags(), [false])
+
+      // An answer in time clears its timer: none of the (long) timeouts stays armed.
+      const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+      manager[INBOX_TEST_HOOKS]().setThrottleTimeout(60_000)
+      limiter.use = new FakeLimiter().use.bind(new FakeLimiter())
+      const before = timers()
+      for (let i = 0; i < 5; i++) await manager.store(me, comment())
+      assert.isAtMost(timers(), before)
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  // Fails if `throttle: {}` still resolves or asks the limiter (the provider returns early).
+  test('throttle: {} with a limiter installed never makes nor asks it', async ({ assert }) => {
+    let made = 0
+    const limiter = new FakeLimiter()
+    const { app, db } = await setupApp({
+      inbox: { throttle: {} },
+      providers: [
+        () =>
+          Promise.resolve({
+            default: class {
+              constructor(protected application: ApplicationService) {}
+              register() {
+                this.application.container.singleton('limiter.manager' as any, () => {
+                  made++
+                  return limiter
+                })
+              }
+            },
+          }),
+      ],
+    })
+    apps.push(app)
+    const manager = await app.container.make('inbox.manager')
+    await manager.store(me, comment())
+    await manager.store(me, collapsing('Sophie'))
+
+    assert.equal(made, 0)
+    assert.lengthOf(limiter.calls, 0)
+    const rows = await db.from('inbox_notifications').where('throttled', true)
+    assert.lengthOf(rows, 0)
   })
 
   // Fails if the response fields are misread: the real limiter's `increment` does not throw over the limit.

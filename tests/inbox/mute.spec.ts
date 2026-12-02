@@ -265,4 +265,22 @@ test.group('InboxManager | mute', (group) => {
     assert.isTrue(await manager.isMuted(me, emoji))
     await assert.rejects(() => manager.mute(me, long), /E_INBOX_FIELD_TOO_LONG|Inbox field "group"/)
   })
+  // Fails if mute, unmute, isMuted or mutedGroups count UTF-16 units while store() counts
+  // characters: a group of 128-255 astral characters would be stored but never muted.
+  test('a group of astral characters store() takes can be muted, read and unmuted', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    for (const size of [128, 200, 255]) {
+      const thread = '\u{1F600}'.repeat(size)
+      const send = () => InboxMessage.make('Hi').type('reply').group(thread)
+      assert.isNotNull(await manager.store(me, send()))
+      await manager.mute(me, thread)
+      assert.isTrue(await manager.isMuted(me, thread))
+      assert.deepEqual([...(await manager.mutedGroups(me, [thread]))], [thread])
+      assert.isNull(await manager.store(me, send()))
+      await manager.unmute(me, thread)
+      assert.isFalse(await manager.isMuted(me, thread))
+    }
+  })
 })

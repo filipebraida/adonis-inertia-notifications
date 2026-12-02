@@ -135,6 +135,14 @@ type AnnounceOptions = { replaces?: string; quiet?: true }
  */
 type Written = { row: InboxNotification; replaces?: string }
 
+/**
+ * How long a delivery waits for the limiter to count it. A limiter store
+ * that hangs (a Redis or database store unreachable without an error) must
+ * not hold every send: past this the count is a failure, and the delivery
+ * goes through unthrottled.
+ */
+const THROTTLE_TIMEOUT_MS = 2000
+
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
 
@@ -269,6 +277,8 @@ export class InboxManager {
   #throttle: InboxThrottle | null = null
   /** Whether the limiter's last failure was logged: logged once until it counts again. */
   #throttleFailing = false
+  /** How long the limiter may take to count, in ms ({@link THROTTLE_TIMEOUT_MS}; tests shorten it). */
+  #throttleTimeout = THROTTLE_TIMEOUT_MS
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -476,8 +486,19 @@ export class InboxManager {
   /** Whether a delivery of `category` is over its throttle; `false` without one, or on a failure. */
   async #throttled(target: NotifiableRef, category: string | null): Promise<boolean> {
     if (!this.#throttle) return false
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const over = await this.#throttle.hit(target, category)
+      const hit = this.#throttle.hit(target, category)
+      // The call is abandoned on a timeout: its late answer, or failure,
+      // must not surface as an unhandled rejection.
+      hit.catch(() => {})
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`the limiter did not answer in ${this.#throttleTimeout} ms`)),
+          this.#throttleTimeout
+        )
+      })
+      const over = await Promise.race([hit, timeout])
       this.#throttleFailing = false
       return over
     } catch (error) {
@@ -492,6 +513,8 @@ export class InboxManager {
         )
       }
       return false
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -561,6 +584,9 @@ export class InboxManager {
         row: DueRow,
         pause?: (trx: TransactionClientContract) => Promise<void>
       ) => this.#wakeRow(target, row, pause),
+      setThrottleTimeout: (ms: number) => {
+        this.#throttleTimeout = ms
+      },
     }
   }
 
@@ -1420,6 +1446,14 @@ export class InboxManager {
     key: string,
     message: InboxMessage | ((data: InboxData) => InboxData)
   ): Promise<boolean> {
+    // Refused as store() refuses it, before anything is read or written.
+    if (typeof message !== 'function') {
+      checkFieldLengths({
+        type: message.getType(),
+        category: message.getCategory(),
+        group: message.getGroup(),
+      })
+    }
     const row = await inboxQuery(target).where('unique_key', key).first()
     if (!row) return false
 

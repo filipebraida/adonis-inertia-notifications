@@ -91,7 +91,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `E_INBOX_FIELD_TOO_LONG` for a group over 255 characters (MySQL would
   have stored it cut short), and so does `InboxMessage.group()`; the mute
   routes answer 404 for an item whose group is longer (a row SQLite kept). `store()` throws `E_INBOX_FIELD_TOO_LONG` for a key, once
-  key, type, category or group over 255 characters, before writing.
+  key, type, category or group over 255 characters, before writing, and
+  `inbox.update(key, message)` for a type, category or group.
   A `once()` item stored before this version can still be replaced by a
   `key()` of the same string: it has no state that tells it from a keyed
   item.
@@ -162,7 +163,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   replacement, a collapsed send; skipped sends do not. Counted with
   `@adonisjs/limiter` (new optional peer, `^3.1`): a `throttle` without it,
   or with a `throttleStore` it does not have, fails the boot with
-  `E_INBOX_INVALID_CONFIG`. A failing limiter stores unthrottled and logs.
+  `E_INBOX_INVALID_CONFIG`. A failing limiter, or one that does not answer
+  within 2 seconds, stores unthrottled and logs once.
 - **Behaviour change, `quiet()`:** a quiet message now arrives quietly
   (`arrived { quiet: true }`) on every path (new, `once()`, `key()` and its
   replacement, collapse). It used to announce nothing, so other open tabs
