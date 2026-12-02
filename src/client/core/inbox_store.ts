@@ -84,8 +84,8 @@ export interface InboxSharedState {
    * unmute, archive, unarchive, delete, complete; one item or a batch) that
    * wait for the server's answer, by item id: the name of the latest one.
    * A slow or timed-out request (and its re-read) keeps it here, so a row
-   * can show it is still in flight. `seen` reports and the bulk "mark all"
-   * changes are left out.
+   * can show it is still in flight. `seen` reports and the bulk "all"
+   * changes (mark all read, archive all) are left out.
    */
   pendingChanges: Readonly<Record<string, string>>
   /**

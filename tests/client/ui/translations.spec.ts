@@ -80,6 +80,8 @@ test.group('translations', (group) => {
       inbox_muted: 'Thread muted',
       inbox_actors_and_other: '{name} and {other}',
       inbox_actors_and_others: '{name} and {count} others',
+      // Not in the reference: said when stale snooze times are replaced at a click.
+      inbox_snooze_times_updated: 'The times were updated',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)

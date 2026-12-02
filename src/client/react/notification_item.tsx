@@ -121,6 +121,13 @@ export interface NotificationItemProps {
 /** What a click inside the item that is not the title (a control, an action, the checkbox) leaves alone. */
 const INTERACTIVE = 'a, button, input, label, select, textarea, [role="button"]'
 
+/**
+ * How long a change of an item waits for the server before the row (and the
+ * control pressed) shows it is busy: a fast answer marks nothing, so the
+ * busy look does not flicker on every click.
+ */
+export const BUSY_DELAY_MS = 300
+
 /** The client's stores, held like the hooks hold them. */
 function useStores(): ClientStores {
   const held = useRef<ClientStores | null>(null)
@@ -223,17 +230,32 @@ export const NotificationItem = memo(function NotificationItemComponent({
   // (the item got snoozed elsewhere, the app turned snoozing off), when
   // focus leaves the item, and when another item opens its own.
   const [options, setOptions] = useState<SnoozeOption[] | null>(null)
+  // Whether the times showing are fresh ones that replaced stale ones at a
+  // click: a polite live region in the times says so.
+  const [updated, setUpdated] = useState(false)
   const optionsId = useId()
   const optionsElement = useRef<HTMLDivElement>(null)
   if (options !== null && controls.snooze !== 'snooze') setOptions(null)
   const snoozeButton = () => root.current?.querySelector<HTMLElement>('[data-inbox-snooze]')
+  // The key of the time to focus when the times show next (the one clicked,
+  // when fresh times replaced the stale ones); else the first one.
+  const focusKey = useRef<string | null>(null)
+  // Closed because the focus left the item (a click on empty page space):
+  // the focus is where the user put it, so it is not taken back.
+  const closedByBlur = useRef(false)
   // Opened: the first time takes the focus, and any other open times close.
-  // Closed by any path while the focus was on a time that went with them:
-  // the focus goes back to the button, or to the row once it has none.
+  // Closed by any other path while the focus was on a time that went with
+  // them: the focus goes back to the button, or to the row once it has none.
   const wasOpen = useRef(false)
   useEffect(() => {
     if (options) {
-      optionsElement.current?.querySelector('button')?.focus()
+      const buttons = [...(optionsElement.current?.querySelectorAll('button') ?? [])]
+      const key = focusKey.current
+      focusKey.current = null
+      const target =
+        (key === null ? undefined : buttons.find((b) => b.dataset.inboxSnoozeOption === key)) ??
+        buttons[0]
+      target?.focus()
       const close = () => setOptions(null)
       openTimes.current?.()
       openTimes.current = close
@@ -244,8 +266,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
     }
     if (wasOpen.current) {
       wasOpen.current = false
+      const blurred = closedByBlur.current
+      closedByBlur.current = false
       const active = document.activeElement
-      if (active === null || active === document.body) {
+      if (!blurred && (active === null || active === document.body)) {
         const row = root.current?.closest<HTMLElement>('[data-inbox-item]') ?? null
         ;(snoozeButton() ?? row)?.focus({ preventScroll: true })
       }
@@ -260,6 +284,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       snoozeButton()?.focus()
       setOptions(null)
     } else {
+      setUpdated(false)
       setOptions(snoozeTimes(snooze, labels, new Date()))
     }
   }
@@ -272,6 +297,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
     const fresh = snoozeTimes(snooze, labels, at)
     const until = fresh.find((o) => o.key === option.key)?.until
     if (until === undefined || until.getTime() <= at.getTime()) {
+      // Said in the live region; the focus stays on the same choice when the
+      // fresh times still have it.
+      focusKey.current = option.key
+      setUpdated(true)
       setOptions(fresh)
       return
     }
@@ -295,6 +324,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     const next = event.relatedTarget
     if (next instanceof Node && event.currentTarget.contains(next)) return
     if (next === null && !document.hasFocus()) return
+    closedByBlur.current = true
     setOptions(null)
   }
   // A change of the item waiting for the server (a slow request, its re-read).
@@ -303,7 +333,17 @@ export const NotificationItem = memo(function NotificationItemComponent({
     () => inbox.store.getSnapshot().pendingChanges[id],
     () => undefined
   )
-  const busyControl = inFlight === undefined ? undefined : CONTROL_OF[inFlight]
+  // Marked busy only once the change waited BUSY_DELAY_MS, and no longer
+  // the moment it settles. The timer runs in an effect: none on the server.
+  const [late, setLate] = useState(false)
+  if (inFlight === undefined && late) setLate(false)
+  useEffect(() => {
+    if (inFlight === undefined) return undefined
+    const timer = setTimeout(() => setLate(true), BUSY_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [inFlight])
+  const busy = inFlight !== undefined && late
+  const busyControl = busy ? CONTROL_OF[inFlight] : undefined
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =
     item.snoozedUntil !== null && allowed.includes('snooze') && isSnoozed(item, new Date(now))
@@ -404,7 +444,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       data-archived={String(item.archivedAt !== null)}
       data-selected={selectable ? String(selected) : undefined}
       ref={root}
-      aria-busy={inFlight !== undefined || undefined}
+      aria-busy={busy || undefined}
       className={cn(styles.itemClass, classes.item)}
       onClick={onClick}
       onBlur={onItemBlur}
@@ -582,6 +622,9 @@ export const NotificationItem = memo(function NotificationItemComponent({
             className={styles.itemActionsClass}
             onKeyDown={onOptionsKeyDown}
           >
+            <span aria-live="polite" data-inbox-snooze-status="" className={styles.srOnlyClass}>
+              {updated ? itemLabel(labels, 'snoozeTimesUpdated') : ''}
+            </span>
             {options.map((option) => (
               <button
                 key={option.key}

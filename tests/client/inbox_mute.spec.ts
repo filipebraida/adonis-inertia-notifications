@@ -187,4 +187,29 @@ test.group('Inbox store | mute', (group) => {
     assert.deepEqual(muted(), { [R1]: true, [R2]: true, [P]: false })
     assert.isNotNull(state().actionError)
   })
+
+  // Fails if a mute or an unmute in flight does not mark the item clicked in
+  // pendingChanges, or the mark outlives the answer (success or failure).
+  test('pendingChanges names the item of a mute or unmute in flight, until it settles', async ({
+    assert,
+  }) => {
+    const muting = deferred<HttpResponseLike>()
+    const unmuting = deferred<HttpResponseLike>()
+    const { api, state } = await loaded({
+      [`post ${BASE}/${R1}/mute`]: () => muting.promise,
+      [`post ${BASE}/${R2}/unmute`]: () => unmuting.promise,
+    })
+    const mute = api.mute(state().items[0])
+    assert.deepEqual(state().pendingChanges, { [R1]: 'mute' })
+    muting.resolve(muteAnswer('mute', counts(3, 3, 10)))
+    await mute
+    assert.deepEqual(state().pendingChanges, {})
+
+    const unmute = api.unmute(state().items[1])
+    assert.deepEqual(state().pendingChanges, { [R2]: 'unmute' })
+    unmuting.resolve(failed)
+    await unmute
+    assert.isNotNull(state().actionError)
+    assert.deepEqual(state().pendingChanges, {})
+  })
 })

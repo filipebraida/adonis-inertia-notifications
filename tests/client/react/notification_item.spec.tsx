@@ -15,6 +15,7 @@ import {
   type NotificationItemProps,
   type SnoozeOption,
 } from '../../../src/client/react/index.ts'
+import { BUSY_DELAY_MS } from '../../../src/client/react/notification_item.tsx'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -841,6 +842,11 @@ test.group('NotificationItem', (group) => {
       fireEvent.click(control('toggle-archive')!)
       await tick()
     })
+    // Not at once: only a change still waiting after BUSY_DELAY_MS is marked.
+    assert.isNull(root.getAttribute('aria-busy'))
+    await act(async () => {
+      await tick(BUSY_DELAY_MS + 20)
+    })
     assert.equal(root.getAttribute('aria-busy'), 'true')
     assert.equal(control('toggle-archive')!.getAttribute('aria-busy'), 'true')
     assert.isNull(control('toggle-read')!.getAttribute('aria-busy'))
@@ -850,6 +856,122 @@ test.group('NotificationItem', (group) => {
     })
     assert.isNull(root.getAttribute('aria-busy'))
     assert.isNull(control('toggle-archive')!.getAttribute('aria-busy'))
+  })
+
+  // Fails if a fast change marks the row busy at all (the busy mark flickers on every
+  // click), or the timer of a change in flight outlives the item that unmounts.
+  test('a change answered before BUSY_DELAY_MS never marks the row; unmounting clears the timer', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    let answer!: (value: unknown) => void
+    bindings.respond(() => new Promise((resolve) => (answer = resolve)) as never)
+    const { root, control, view } = mount()
+    const seen: string[] = []
+    const observer = new MutationObserver(() => {
+      if (root.getAttribute('aria-busy') !== null) seen.push('row')
+      if ((control('toggle-archive')?.getAttribute('aria-busy') ?? null) !== null)
+        seen.push('control')
+    })
+    observer.observe(root, { attributes: true, subtree: true })
+    await act(async () => {
+      fireEvent.click(control('toggle-archive')!)
+      await tick()
+      answer(ok({ change: { action: 'archive', ids: [ID1] }, counts: counts(0, 0, 9) }))
+      await tick()
+    })
+    await act(async () => {
+      await tick(BUSY_DELAY_MS + 20)
+    })
+    observer.disconnect()
+    assert.deepEqual(seen, [])
+    assert.isNull(root.getAttribute('aria-busy'))
+
+    // A change in flight when the item leaves: its timer is cleared with it.
+    const realSet = globalThis.setTimeout
+    const realClear = globalThis.clearTimeout
+    const armed = new Set<unknown>()
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      const handle = realSet(fn, ms)
+      if (ms === BUSY_DELAY_MS) armed.add(handle)
+      return handle
+    }) as typeof setTimeout
+    globalThis.clearTimeout = ((handle: unknown) => {
+      armed.delete(handle)
+      realClear(handle as never)
+    }) as typeof clearTimeout
+    try {
+      await act(async () => {
+        fireEvent.click(control('toggle-read')!)
+        await tick()
+      })
+      assert.equal(armed.size, 1)
+      view.unmount()
+      assert.equal(armed.size, 0)
+    } finally {
+      globalThis.setTimeout = realSet
+      globalThis.clearTimeout = realClear
+    }
+  })
+
+  // Fails if times closed by a click on empty page space (a blur to nothing) put the focus
+  // back on the snooze button: its controls would show again and Space reopen the times.
+  test('times closed by focus leaving to nothing do not take the focus back', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, control } = mount()
+    await act(async () => fireEvent.click(control('snooze')!))
+    const option = root.querySelector<HTMLElement>('[data-inbox-snooze-option]')!
+    assert.strictEqual(document.activeElement, option)
+    await act(async () => {
+      option.blur()
+    })
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+    assert.notStrictEqual(document.activeElement, control('snooze'))
+    // Closed by any other path, the focus still goes back to the button.
+    await act(async () => fireEvent.click(control('snooze')!))
+    await act(async () => {
+      fireEvent.keyDown(root.querySelector('[data-inbox-snooze-option]')!, { key: 'Escape' })
+    })
+    assert.strictEqual(document.activeElement, control('snooze'))
+  })
+
+  // Fails if fresh times replace the stale ones in silence (a screen reader user hears
+  // nothing), or the focus jumps to the first time when the chosen one still exists.
+  test('fresh times at the click are announced and keep the focus on the same choice', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    let calls = 0
+    // The second call (the click) finds "Soon" gone by: the same key, a past time.
+    const snooze = (at: Date): SnoozeOption[] => {
+      calls++
+      const late = calls === 2 ? -60_000 : 3_600_000
+      return [
+        { key: 'later', label: 'Later', until: new Date(at.getTime() + 7_200_000) },
+        { key: 'soon', label: 'Soon', until: new Date(at.getTime() + late) },
+      ]
+    }
+    const { root, control } = mount({ snooze })
+    await act(async () => fireEvent.click(control('snooze')!))
+    const status = () => root.querySelector<HTMLElement>('[data-inbox-snooze-status]')
+    assert.equal(status()?.getAttribute('aria-live'), 'polite')
+    assert.equal(status()?.textContent, '')
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-inbox-snooze-option="soon"]')!)
+      await tick()
+    })
+    assert.deepEqual(posts(), [])
+    assert.equal(status()?.textContent, 'The times were updated')
+    assert.strictEqual(
+      document.activeElement,
+      root.querySelector('[data-inbox-snooze-option="soon"]')
+    )
+    // Opened again: nothing to announce.
+    await act(async () => fireEvent.click(control('snooze')!))
+    await act(async () => fireEvent.click(control('snooze')!))
+    assert.equal(status()?.textContent, '')
   })
 
   // Fails if the Snoozed list (or a snoozed item) opens the times instead of unsnoozing.

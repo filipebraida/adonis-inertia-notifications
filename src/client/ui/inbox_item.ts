@@ -285,6 +285,8 @@ export interface InboxItemLabels {
   snoozeLaterToday?: TranslationValue
   snoozeTomorrow?: TranslationValue
   snoozeNextWeek?: TranslationValue
+  /** Announced when the snooze times are counted again at a click and replaced by fresh ones. */
+  snoozeTimesUpdated?: TranslationValue
   mute?: TranslationValue
   unmute?: TranslationValue
   /** The note of an item whose thread is muted. */
@@ -316,6 +318,7 @@ export const ITEM_LABEL_KEYS = {
   snoozeLaterToday: 'inbox_snooze_later_today',
   snoozeTomorrow: 'inbox_snooze_tomorrow',
   snoozeNextWeek: 'inbox_snooze_next_week',
+  snoozeTimesUpdated: 'inbox_snooze_times_updated',
   mute: 'inbox_mute',
   unmute: 'inbox_unmute',
   muted: 'inbox_muted',

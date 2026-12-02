@@ -74,6 +74,9 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_snooze_later_today: 'Later today',
   inbox_snooze_tomorrow: 'Tomorrow',
   inbox_snooze_next_week: 'Next week',
+  // Said to screen readers when the times, open for a while, are counted
+  // again at a click and replaced by fresh ones (the click snoozed nothing).
+  inbox_snooze_times_updated: 'The times were updated',
   // Muting the thread (`group`) of an item, and the note of a muted one.
   inbox_mute: 'Mute thread',
   inbox_unmute: 'Unmute thread',

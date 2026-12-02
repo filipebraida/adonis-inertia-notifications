@@ -317,4 +317,37 @@ test.group('Inbox store | an action that timed out', () => {
     await tick()
     assert.deepEqual(state().pendingChanges, {})
   })
+
+  // Fails if a change the server refused stays marked in flight (the row would stay busy).
+  test('pendingChanges drops the items of a change that failed', async ({ assert }) => {
+    let answer!: (res: HttpResponseLike) => void
+    const { api, state } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: () => new Promise((resolve) => (answer = resolve)),
+    })
+    const running = api.archive(ID1)
+    await tick()
+    assert.deepEqual(state().pendingChanges, { [ID1]: 'archive' })
+    answer({ status: 500, headers: {}, data: {} })
+    await running
+    assert.isNotNull(state().actionError)
+    assert.deepEqual(state().pendingChanges, {})
+  })
+
+  // Fails if a logout (hydrate(null)) drops the mark of a change still in flight, or the
+  // change that settles after it leaves its mark behind.
+  test('pendingChanges survives hydrate(null) and clears once the change settles', async ({
+    assert,
+  }) => {
+    let answer!: (res: HttpResponseLike) => void
+    const { api } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: () => new Promise((resolve) => (answer = resolve)),
+    })
+    const running = api.archive(ID1)
+    await tick()
+    api.hydrate(null)
+    assert.deepEqual(api.store.getSnapshot().pendingChanges, { [ID1]: 'archive' })
+    answer(ok({ change: { action: 'archive', ids: [ID1] }, counts: counts(1, 1, 9) }))
+    await running
+    assert.deepEqual(api.store.getSnapshot().pendingChanges, {})
+  })
 })

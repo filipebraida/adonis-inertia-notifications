@@ -36,7 +36,14 @@ export interface SelectionBarProps {
   onDone?: (reason: 'batch' | 'clear') => void
   /** Texts of the bar, and of its snooze times (`snoozeUntil`, `snoozeLaterToday`…). */
   labels?: SelectionBarLabels &
-    Pick<InboxItemLabels, 'snoozeUntil' | 'snoozeLaterToday' | 'snoozeTomorrow' | 'snoozeNextWeek'>
+    Pick<
+      InboxItemLabels,
+      | 'snoozeUntil'
+      | 'snoozeLaterToday'
+      | 'snoozeTomorrow'
+      | 'snoozeNextWeek'
+      | 'snoozeTimesUpdated'
+    >
   classes?: InboxHeaderClasses & { action?: string }
   /**
    * Icons by name, replacing the built-in `read`, `unread`, `snooze`,
@@ -56,6 +63,7 @@ const SNOOZE_LABEL_KEYS = {
   snoozeLaterToday: ITEM_LABEL_KEYS.snoozeLaterToday,
   snoozeTomorrow: ITEM_LABEL_KEYS.snoozeTomorrow,
   snoozeNextWeek: ITEM_LABEL_KEYS.snoozeNextWeek,
+  snoozeTimesUpdated: ITEM_LABEL_KEYS.snoozeTimesUpdated,
 } as const
 
 const BATCH_LABELS = {
@@ -99,10 +107,38 @@ export function SelectionBar({
   const snoozeId = useId()
   const choicesElement = useRef<HTMLDivElement>(null)
   const snoozeButton = useRef<HTMLButtonElement>(null)
+  const barElement = useRef<HTMLDivElement>(null)
   // The snooze times while they show below the bar, counted from when they opened.
   const [choices, setChoices] = useState<SnoozeOption[] | null>(null)
+  // Whether the times showing are fresh ones that replaced stale ones at a
+  // click: a polite live region in the times says so.
+  const [updated, setUpdated] = useState(false)
+  // The key of the time to focus when the times show next (the one clicked,
+  // when fresh times replaced the stale ones); else the first one.
+  const focusKey = useRef<string | null>(null)
+  // Opened: a time takes the focus. Closed by any path while the focus was
+  // on a time that went with them (snoozing is no longer offered): the
+  // focus goes to the snooze button, or to the bar once it has none.
+  const wasOpen = useRef(false)
   useEffect(() => {
-    if (choices) choicesElement.current?.querySelector('button')?.focus()
+    if (choices) {
+      const buttons = [...(choicesElement.current?.querySelectorAll('button') ?? [])]
+      const key = focusKey.current
+      focusKey.current = null
+      const target =
+        (key === null
+          ? undefined
+          : buttons.find((b) => b.dataset.inboxBatchSnoozeOption === key)) ?? buttons[0]
+      target?.focus()
+      wasOpen.current = true
+      return
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    const active = document.activeElement
+    if (active === null || active === document.body) {
+      ;(snoozeButton.current ?? barElement.current)?.focus({ preventScroll: true })
+    }
   }, [choices])
   const t = (name: keyof SelectionBarLabels, params?: Record<string, unknown>): string =>
     headerLabel(labels, name, params)
@@ -133,6 +169,10 @@ export function SelectionBar({
     const fresh = times(at)
     const until = fresh.find((o) => o.key === option.key)?.until
     if (until === undefined || until.getTime() <= at.getTime()) {
+      // Said in the live region; the focus stays on the same choice when the
+      // fresh times still have it.
+      focusKey.current = option.key
+      setUpdated(true)
       setChoices(fresh)
       return
     }
@@ -158,6 +198,10 @@ export function SelectionBar({
         role="group"
         aria-label={t('selection')}
         data-inbox-selection=""
+        ref={barElement}
+        // Focusable from code only: it takes the focus when the snooze times
+        // close under it and their button left too.
+        tabIndex={-1}
         className={cn(styles.selectionBarClass, classes.selection)}
       >
         <div className={styles.selectAllClass}>
@@ -186,9 +230,11 @@ export function SelectionBar({
               aria-controls={action === 'snooze' && choices ? snoozeId : undefined}
               ref={action === 'snooze' ? snoozeButton : undefined}
               className={cn(styles.controlClass, classes.control)}
-              onClick={() =>
-                action === 'snooze' ? setChoices(choices ? null : times(new Date())) : run(action)
-              }
+              onClick={() => {
+                if (action !== 'snooze') return run(action)
+                setUpdated(false)
+                setChoices(choices ? null : times(new Date()))
+              }}
             >
               <Icon
                 name={action}
@@ -227,6 +273,9 @@ export function SelectionBar({
           className={styles.selectionSnoozeOptionsClass}
           onKeyDown={onChoicesKeyDown}
         >
+          <span aria-live="polite" data-inbox-snooze-status="" className={styles.srOnlyClass}>
+            {updated ? itemLabel(snoozeLabels, 'snoozeTimesUpdated') : ''}
+          </span>
           {choices.map((option) => (
             <button
               key={option.key}

@@ -238,6 +238,57 @@ test.group('SelectionBar', (group) => {
     }
   })
 
+  // Fails if fresh batch times replace the stale ones in silence, or the focus jumps to the
+  // first time when the chosen one still exists.
+  test('fresh batch times at the click are announced and keep the focus on the same choice', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    let calls = 0
+    const snooze = (at: Date) => {
+      calls++
+      const late = calls === 2 ? -60_000 : 3_600_000
+      return [
+        { key: 'later', label: 'Later', until: new Date(at.getTime() + 7_200_000) },
+        { key: 'soon', label: 'Soon', until: new Date(at.getTime() + late) },
+      ]
+    }
+    const { root, batch } = mount([ID1], { snooze })
+    await act(async () => fireEvent.click(batch('snooze')!))
+    const status = () => root.querySelector<HTMLElement>('[data-inbox-snooze-status]')
+    assert.equal(status()?.getAttribute('aria-live'), 'polite')
+    assert.equal(status()?.textContent, '')
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-inbox-batch-snooze-option="soon"]')!)
+      await tick()
+    })
+    assert.deepEqual(posts(), [])
+    assert.equal(status()?.textContent, 'The times were updated')
+    assert.strictEqual(
+      document.activeElement,
+      root.querySelector('[data-inbox-batch-snooze-option="soon"]')
+    )
+  })
+
+  // Fails if the batch times that close because snooze is no longer offered (the app
+  // turned it off) leave the focus on nothing.
+  test('batch times closed because snooze left give the focus to the bar', async ({ assert }) => {
+    const { bindings } = await boot()
+    const { root, batch, bar } = mount([ID1])
+    await act(async () => fireEvent.click(batch('snooze')!))
+    assert.isTrue(
+      root.querySelector('[data-inbox-batch-snooze-options]')!.contains(document.activeElement)
+    )
+    await act(async () => {
+      bindings.emitPage({
+        inbox: prop({ allowedActions: ['read', 'unread', 'archive', 'unarchive', 'delete'] }),
+      })
+    })
+    assert.isNull(root.querySelector('[data-inbox-batch-snooze-options]'))
+    assert.isNull(batch('snooze'))
+    assert.strictEqual(document.activeElement, bar())
+  })
+
   // Fails if Escape in the batch times leaves them open, or does not give the focus back.
   test('Escape in the batch snooze times closes them and focuses the button', async ({
     assert,
