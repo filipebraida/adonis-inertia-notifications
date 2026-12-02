@@ -133,6 +133,43 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.isNull(state().actionError)
   })
 
+  // Fails if `retire()` stops clearing an actionError whose 404 named only the id it replaces.
+  test('a 404 that comes before the replacing arrival leaves no actionError', async ({
+    assert,
+  }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/read`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.read(ID2)
+    assert.instanceOf(state().actionError, InboxHttpError)
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+
+    assert.isNull(state().actionError)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+  })
+
+  // Fails if every 404 is cleared as "replaced": a disabled action also answers 404.
+  test('a 404 with no replacing arrival keeps its actionError', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/archive`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.archive(ID2)
+    assert.instanceOf(state().actionError, InboxHttpError)
+    await tick()
+    assert.instanceOf(state().actionError, InboxHttpError)
+  })
+
+  // Fails if the clear looks at any replaced id instead of the failed action's own ids.
+  test('a 404 stays when another id is replaced', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID2}/read`]: { status: 404, headers: {}, data: {} },
+    })
+    await api.read(ID2)
+    await api.receive(moved(NEW, ID1, counts(2, 2, 10)), 'realtime')
+    assert.instanceOf(state().actionError, InboxHttpError)
+  })
+
   // Fails if a failure of an item that was not replaced stops raising actionError.
   test('an action on another item still fails as before', async ({ assert }) => {
     const { api, state } = await loaded({
@@ -200,6 +237,8 @@ test.group('Inbox store | replaces from another tab', (group) => {
   group.each.setup(() => FakeBroadcastChannel.reset())
   const BC = FakeBroadcastChannel as unknown as typeof BroadcastChannel
 
+  // Guards the reader path only: tabs do not relay their arrivals to each other (each one hears
+  // the realtime channel itself), so this message is posted raw, as a relay would post it.
   // Fails if the cross-tab reader drops `replaces` (or the whole message) on the way to the store.
   test('a relayed arrival with replaces moves the row in the other tab', async ({ assert }) => {
     const a = await loaded({
@@ -226,6 +265,54 @@ test.group('Inbox store | replaces from another tab', (group) => {
     raw.close()
     disposeA()
     disposeB()
+  })
+})
+
+test.group('Action error toasts | a 404 on an id that was replaced', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+  const CHANNEL = 'notifications/users/1'
+
+  function setup(status: number) {
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.method === 'post') return { status, headers: {}, data: {} }
+      if (req.url === `${BASE}/${NEW}`) return one(NEW)
+      return ok({ counts: counts(1, 1) })
+    })
+    const adapter = fakeAdapter()
+    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL, counts: counts(1, 1) }) })
+    const errors = () =>
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing' && t.type === 'error')
+        .map((t) => t.title)
+    return { client, adapter, errors }
+  }
+
+  // Fails if the failed-action toast (raised synchronously with actionError) outlives the error that the replace cleared.
+  test('the failed-action toast closes when the arrival replaces the id', async ({ assert }) => {
+    const { client, adapter, errors } = setup(404)
+    await client.inbox.read(ID1)
+    assert.deepEqual(errors(), ['The notification could not be updated.'])
+
+    adapter.emit(CHANNEL, moved(NEW, ID1, counts(1, 1, 2)))
+    await tick()
+    await tick()
+
+    assert.isNull(client.inbox.store.getSnapshot().actionError)
+    assert.deepEqual(errors(), [])
+  })
+
+  // Fails if a 500 (the server failed, the row still exists) is cleared by the replace.
+  test('a non-404 failure keeps its toast through the replace', async ({ assert }) => {
+    const { client, adapter, errors } = setup(500)
+    await client.inbox.read(ID1)
+    adapter.emit(CHANNEL, moved(NEW, ID1, counts(1, 1, 2)))
+    await tick()
+    await tick()
+    assert.isNotNull(client.inbox.store.getSnapshot().actionError)
+    assert.deepEqual(errors(), ['The notification could not be updated.'])
   })
 })
 

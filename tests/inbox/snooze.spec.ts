@@ -321,6 +321,29 @@ test.group('InboxManager | snooze', (group) => {
     })
   }
 
+  // Fails if a row gone between the wake's reading and its move is logged as
+  // a failure (or announced) instead of skipped as gone.
+  test('a row deleted before the move is skipped quietly', async ({ assert }) => {
+    const { manager, hooks, seed, arrived, db } = await setup()
+    const [item] = await seed(me, 1)
+    await manager.snooze(me, [item], from(-MINUTE))
+    const seen = await InboxNotification.findOrFail(item)
+    const errors: unknown[] = []
+    const logger = (manager as any).logger
+    ;(manager as any).logger = { ...logger, error: (...args: unknown[]) => errors.push(args) }
+
+    const result = await hooks.wakeRow(me, seen, async (trx) => {
+      await trx.from('inbox_notifications').where('id', item).delete()
+    })
+
+    assert.isNull(result)
+    assert.lengthOf(arrived, 0)
+    assert.lengthOf(errors, 0)
+    // The transaction rolled back: the row is still there, still snoozed.
+    const rows = await db.from('inbox_notifications').count('* as total').first()
+    assert.equal(Number(rows.total), 1)
+  })
+
   // Fails if wakeAt is not the earliest future snooze, or stays without one.
   test('wakeAt is the earliest future snooze, and goes when there is none', async ({ assert }) => {
     const { manager, seed } = await setup()

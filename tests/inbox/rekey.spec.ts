@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 
-import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
+import { INBOX_TEST_HOOKS, InboxRowGoneError } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import type { InboxBroadcaster, InboxCounts, NotifiableRef } from '../../src/types.js'
@@ -161,7 +161,7 @@ test.group('InboxManager | moving a row to the top under a new id', (group) => {
         forge(found)
         return hooks.bump(trx, found, {})
       })
-      await assert.rejects(() => attempt)
+      await assert.rejects(() => attempt, InboxRowGoneError)
     }
 
     assert.isNotNull(await row(mine))
@@ -253,6 +253,28 @@ test.group('InboxManager | findByAnyId', (group) => {
     assert.isNull(await manager.findByAnyId(meInOrg, id))
     assert.isNull(await manager.findByAnyId(other, moved.id))
     assert.isNull(await manager.findByAnyId(me, '0192f1c0-7a3b-7c1e-9d4f-000000000000'))
+  })
+
+  // Fails if the scan of the 200 rows reads whole rows (`data` and all) instead of id and collapsed.
+  test('the scan reads only id and collapsed, then the row it found', async ({ assert }) => {
+    const { manager, seed, bump, db } = await setup()
+    const [id] = await seed(me, 1)
+    const moved = await bump(id)
+
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    let found
+    try {
+      found = await manager.findByAnyId(me, id)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.equal(found?.id, moved.id)
+    assert.equal(found?.data.title, 'Item 0')
+    const scan = queries.find((sql) => /order by/i.test(sql))!
+    assert.match(scan, /^select [`"]id[`"], [`"]collapsed[`"] from/i)
   })
 
   // Fails if the scan reads more than the owner's 200 most recent rows.

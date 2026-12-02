@@ -5,3 +5,15 @@
  * keyed by it is not part of the manager's API.
  */
 export const INBOX_TEST_HOOKS: unique symbol = Symbol('adonis-inertia-notifications.testHooks')
+
+/**
+ * A row the manager was about to change is no longer there (deleted, or
+ * moved by someone else, between reading it and writing it). Internal: the
+ * callers treat it as "gone" and skip the row; it never reaches an app.
+ */
+export class InboxRowGoneError extends Error {
+  constructor(readonly id: string) {
+    super(`adonis-inertia-notifications: row ${id} of this owner was not found`)
+    this.name = 'InboxRowGoneError'
+  }
+}

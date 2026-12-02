@@ -951,6 +951,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       delete rest[id]
       patch({ pendingActions: rest })
     }
+    // A 404 that reached this tab before the arrival saying why: the action
+    // asked for a row that had already moved to the top. Only a 404 whose
+    // items are all replaced now is that (a disabled action answers 404
+    // too, and stays an error).
+    const failed = get().actionError
+    if (failed !== null && isNotFound(failed)) {
+      const of = failedIds.get(failed)
+      if (of !== undefined && of.length > 0 && of.every((i) => replaced.has(i))) {
+        retiredFailures.add(failed)
+        patch({ actionError: null })
+      }
+    }
   }
 
   /**
@@ -1601,6 +1613,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           return s.items === a.items && s.pending === a.pending
         })
       const failure = toError(error)
+      // Which items it was about, should they turn out to have moved (`retire`).
+      failedIds.set(failure, [...steps.keys()])
       // Nobody asked for a "seen" report (the tracker sends it as rows come
       // into view): its failure is not worth a toast (see `isUnpromptedFailure`).
       if (action === 'seen') unprompted.add(failure)
@@ -2244,6 +2258,26 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+}
+
+/** The items each failed action was about, by its `actionError`. */
+const failedIds = new WeakMap<object, string[]>()
+
+/** The `actionError`s cleared because every item they named moved to the top under a new id. */
+const retiredFailures = new WeakSet<object>()
+
+function isNotFound(error: object): boolean {
+  return 'status' in error && (error as { status: unknown }).status === 404
+}
+
+/**
+ * Whether an `actionError` was cleared because the items it was about had
+ * moved to the top under new ids (its 404 came before the arrival saying
+ * so): whatever told the user about it should take it back. Internal: not
+ * exported from the entries.
+ */
+export function isRetiredFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && retiredFailures.has(error)
 }
 
 /** The `actionError`s of changes the user did not ask for (the "seen" reports). */

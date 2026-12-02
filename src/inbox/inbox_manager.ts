@@ -41,7 +41,7 @@ import {
   whereSnoozed,
   wholeSeconds,
 } from './inbox_query.js'
-import { INBOX_TEST_HOOKS } from './internal.js'
+import { INBOX_TEST_HOOKS, InboxRowGoneError } from './internal.js'
 import { type CollapsedState, InboxNotification } from './models/inbox_notification.js'
 import { translatorOf } from '../i18n.js'
 import { serializeItem } from './serializer.js'
@@ -285,9 +285,8 @@ export class InboxManager {
         updated_at: stamp,
       })
     const count = Number(Array.isArray(updated) ? updated[0] : updated)
-    if (count !== 1) {
-      throw new Error(`adonis-inertia-notifications: row ${row.id} of this owner was not found`)
-    }
+    // Typed so the callers can tell "the row went away meanwhile" from a failure.
+    if (count !== 1) throw new InboxRowGoneError(row.id)
     return { id, replaces: row.id }
   }
 
@@ -307,8 +306,11 @@ export class InboxManager {
         trx: TransactionClientContract | null,
         opts?: AnnounceOptions
       ) => this.#announce(target, id, trx, opts),
-      wakeRow: (target: NotifiableRef, row: DueRow, pause?: () => Promise<void>) =>
-        this.#wakeRow(target, row, pause),
+      wakeRow: (
+        target: NotifiableRef,
+        row: DueRow,
+        pause?: (trx: TransactionClientContract) => Promise<void>
+      ) => this.#wakeRow(target, row, pause),
     }
   }
 
@@ -522,12 +524,15 @@ export class InboxManager {
    * announced, once. A failure is logged, never thrown: a read must not
    * fail because a wake did.
    *
+   * A row that is gone by the time it is moved is skipped like one that
+   * changed: nothing is announced and nothing is logged.
+   *
    * `pause` is for the package's tests: it runs while the row is held.
    */
   async #wakeRow(
     target: NotifiableRef,
     seen: DueRow,
-    pause?: () => Promise<void>
+    pause?: (trx: TransactionClientContract) => Promise<void>
   ): Promise<{ id: string; replaces: string } | null> {
     const until = seen.snoozedUntil?.toMillis()
     if (until === undefined) return null
@@ -539,7 +544,7 @@ export class InboxManager {
         // Compared as read through the same driver, so a precision the
         // binding would lose (microseconds on Postgres) cannot tell them apart.
         if (!row || row.snoozedUntil?.toMillis() !== until) return null
-        await pause?.()
+        await pause?.(trx)
         const moved = await this.#bump(trx, row, {
           snoozed_until: null,
           read_at: null,
@@ -549,6 +554,7 @@ export class InboxManager {
         return moved
       })
     } catch (error) {
+      if (error instanceof InboxRowGoneError) return null
       this.logger?.error(
         { err: error },
         'adonis-inertia-notifications: failed to bring a snoozed item back'
@@ -608,8 +614,14 @@ export class InboxManager {
   async findByAnyId(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
     const current = await this.find(target, id)
     if (current) return current
-    const recent = await inboxQuery(target).orderBy('id', 'desc').limit(PREVIOUS_ID_SCAN)
-    return recent.find((row) => row.collapsed?.ids?.includes(id)) ?? null
+    // Only the two columns the scan needs: `data` can be large, and only
+    // the one row that matches is read whole.
+    const recent = await inboxQuery(target)
+      .select('id', 'collapsed')
+      .orderBy('id', 'desc')
+      .limit(PREVIOUS_ID_SCAN)
+    const match = recent.find((row) => row.collapsed?.ids?.includes(id))
+    return match ? this.find(target, match.id) : null
   }
 
   /**

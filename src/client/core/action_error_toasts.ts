@@ -1,6 +1,6 @@
 // Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
 import { trans } from '../ui/translations.js'
-import { isUnpromptedFailure, type InboxApi } from './inbox_store.js'
+import { isRetiredFailure, isUnpromptedFailure, type InboxApi } from './inbox_store.js'
 import type { ToastApi } from './toast_store.js'
 
 /**
@@ -58,7 +58,19 @@ export function connectActionErrorToasts(inbox: InboxApi, toast: ToastApi): () =
   return inbox.store.subscribe(() => {
     const error = inbox.store.getSnapshot().actionError
     if (error === last) return
+    const previous = last
     last = error
+    // The failure turned out to be a row that had moved to the top (its 404
+    // came before the arrival): nothing failed that the user should hear of.
+    if (
+      error === null &&
+      previous !== null &&
+      announced.has(previous) &&
+      isRetiredFailure(previous)
+    ) {
+      toast.dismiss(ACTION_ERROR_TOAST_ID)
+      return
+    }
     if (error === null || (claims.get(inbox) ?? 0) > 0) return
     // A "seen" report the tracker sent on its own (often as its list goes
     // away): the user did nothing that failed.
