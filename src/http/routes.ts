@@ -73,6 +73,7 @@ export function registerInboxRoutes(
 
     router.post('/read', controller.markAll('read')).as('read_all')
     router.post('/seen', controller.markAll('seen')).as('seen_all')
+    router.post('/seen/items', controller.seenItems).as('seen_items')
     router.post('/archive', controller.markAll('archive')).as('archive_all')
     router.post('/batch', controller.batch).as('batch')
 

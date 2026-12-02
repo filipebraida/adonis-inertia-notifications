@@ -39,8 +39,12 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
   }
 
   const seen = new Set<string>()
-  for (const tab of config.tabs) {
-    const key = String(tab?.key)
+  for (const [index, tab] of config.tabs.entries()) {
+    if (typeof tab !== 'object' || tab === null || Array.isArray(tab)) {
+      problems.push(`tab #${index + 1} must be an object with a key and a label`)
+      continue
+    }
+    const key = String(tab.key)
     if (!KEY.test(key)) {
       problems.push(
         `tab "${key}" must start with a letter and only use letters, digits, "-" and "_"`
@@ -49,7 +53,12 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
     if (RESERVED_TABS.has(key)) problems.push(`tab "${key}" uses the name of a built-in filter`)
     if (seen.has(key)) problems.push(`tab "${key}" is defined more than once (duplicate key)`)
     seen.add(key)
-    if (!isLabel(tab?.label)) problems.push(`tab "${key}" needs a label`)
+    if (!isLabel(tab.label)) problems.push(`tab "${key}" needs a label`)
+    if (tab.category === undefined && Object.keys(tab.meta ?? {}).length === 0) {
+      problems.push(
+        `tab "${key}" has neither a category nor meta, so it matches everything; use the built-in "all"`
+      )
+    }
 
     if (tab.category !== undefined) {
       const wanted = Array.isArray(tab.category) ? tab.category : [tab.category]

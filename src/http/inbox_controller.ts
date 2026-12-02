@@ -14,7 +14,13 @@ import type {
 } from '../types.js'
 import { TRANSMIT_UID_HEADER } from '../wire.js'
 import { safeUrl } from './safe_url.js'
-import { batchValidator, bulkValidator, completeValidator, listValidator } from './validators.js'
+import {
+  batchValidator,
+  bulkValidator,
+  completeValidator,
+  listValidator,
+  seenItemsValidator,
+} from './validators.js'
 
 /**
  * Thrown inside a handler to end the request with a plain status. Kept
@@ -39,9 +45,11 @@ type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
  */
 export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
+  #bulkValidator: ReturnType<typeof bulkValidator>
 
   constructor(protected manager: InboxManager) {
     this.#listValidator = listValidator(manager.config)
+    this.#bulkValidator = bulkValidator(manager.config)
   }
 
   index = this.#handle(async (ctx, target): Promise<ListResponse> => {
@@ -107,7 +115,7 @@ export class InboxController {
   markAll(action: 'read' | 'seen' | 'archive') {
     return this.#handle(async (ctx, target) => {
       this.#ensureEnabled(action)
-      const payload = await bulkValidator.validate(ctx.request.all())
+      const payload = await this.#bulkValidator.validate(ctx.request.all())
       const ids = await this.manager.markAll(
         target,
         action,
@@ -130,6 +138,18 @@ export class InboxController {
     this.#ensureEnabled(payload.action)
     const ids = await this.manager.mark(target, payload.ids, payload.action, this.#exceptUid(ctx))
     return this.#changed(target, { action: payload.action, ids })
+  })
+
+  /**
+   * Marks the given items seen, such as the ones a panel showed. Unlike
+   * `/batch` it does not depend on `selectable`: the panel needs it whether
+   * or not users may select items (the reference's `seenItems`). Seen is
+   * always allowed, like `/seen`.
+   */
+  seenItems = this.#handle(async (ctx, target) => {
+    const payload = await seenItemsValidator.validate(ctx.request.all())
+    const ids = await this.manager.mark(target, payload.ids, 'seen', this.#exceptUid(ctx))
+    return this.#changed(target, { action: 'seen', ids })
   })
 
   /**

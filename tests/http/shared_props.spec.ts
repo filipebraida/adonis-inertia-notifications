@@ -471,6 +471,67 @@ test.group('InboxManager.page', (group) => {
     )
   })
 
+  test('applies tab and category from the query string', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    const store = (title: string, category: string, meta: Record<string, unknown> = {}) =>
+      manager.store(me, InboxMessage.make(title).type('test').category(category).with(meta))
+    const urgent = await store('Urgent', 'security', { urgent: true })
+    await store('Calm', 'security')
+    const bill = await store('Bill', 'billing')
+
+    const ctx = makeCtx({ auth: withUser(), url: '/?tab=urgent' })
+    const props = await manager.page(ctx)
+    assert.equal(props.tab, 'urgent')
+    assert.isNull(props.category)
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [urgent!.id]
+    )
+
+    const byCategory = makeCtx({ auth: withUser(), url: '/?category=billing' })
+    const categoryPage: any = await (byCategory as any).inertia.render(
+      'n',
+      await manager.page(byCategory)
+    )
+    assert.equal(categoryPage.props.category, 'billing')
+    assert.deepEqual(
+      categoryPage.props.notifications.data.map((item: any) => item.id),
+      [bill!.id]
+    )
+  })
+
+  test('tab and category options win over the query string', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    const urgent = await manager.store(
+      me,
+      InboxMessage.make('Urgent').type('test').category('security').with({ urgent: true })
+    )
+    await manager.store(me, InboxMessage.make('Bill').type('test').category('billing'))
+
+    const ctx = makeCtx({ auth: withUser(), url: '/?category=billing' })
+    const props = await manager.page(ctx, { tab: 'urgent', category: 'security' })
+    assert.equal(props.tab, 'urgent')
+    assert.equal(props.category, 'security')
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [urgent!.id]
+    )
+  })
+
+  test('an unknown tab or category in the query string falls back to every item', async ({
+    assert,
+  }) => {
+    const { manager, seed } = await setup(CENTER)
+    await seed(me, 2)
+    const ctx = makeCtx({ auth: withUser(), url: '/?tab=nope' })
+    const props = await manager.page(ctx)
+    assert.isNull(props.tab)
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.lengthOf(page.props.notifications.data, 2)
+  })
+
   test('throws a 401 without a user', async ({ assert }) => {
     const { manager } = await setup()
     try {

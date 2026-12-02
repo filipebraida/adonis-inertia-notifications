@@ -42,6 +42,9 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
   )
 }
 
+/** The dialects whose JSON functions `tabCondition` writes for SQLite. */
+const SQLITE_DIALECTS = new Set(['sqlite3', 'better-sqlite3', 'libsql'])
+
 /** A piece of SQL with its bindings, to use in `whereRaw()` or inside a `CASE`. */
 export type SqlCondition = { sql: string; bindings: unknown[] }
 
@@ -68,14 +71,14 @@ export function tabCondition(
   const meta = Object.entries(tab.meta ?? {})
   if (meta.length > 0) {
     const dialect = client.dialect.name
-    if (dialect === 'postgres' || dialect === 'redshift') {
+    if (dialect === 'postgres') {
       // jsonb containment is typed: {"n": 3} does not contain {"n": "3"}.
       parts.push(`data->'meta' @> CAST(? AS jsonb)`)
       bindings.push(JSON.stringify(Object.fromEntries(meta)))
     } else if (dialect === 'mysql') {
       parts.push(`JSON_CONTAINS(data, ?, '$.meta')`)
       bindings.push(JSON.stringify(Object.fromEntries(meta)))
-    } else {
+    } else if (SQLITE_DIALECTS.has(dialect)) {
       // SQLite: json_extract turns JSON true into 1 and leaves "3" and 3
       // apart only by storage class, so the JSON type is checked as well.
       for (const [key, value] of meta) {
@@ -91,6 +94,10 @@ export function tabCondition(
           bindings.push(path, path, value)
         }
       }
+    } else {
+      // Better a clear error than SQL another database would reject or,
+      // worse, read differently. Tabs with only a category work anywhere.
+      throw new Error(`adonis-inertia-notifications: tab meta is not supported on ${dialect}`)
     }
   }
 

@@ -46,6 +46,10 @@ export type InboxFilter = 'all' | 'unread' | 'archived'
 
 export type InboxPageProps = {
   filter: InboxFilter
+  /** The tab the list was loaded with, or `null`. */
+  tab: string | null
+  /** The category the list was loaded with, or `null`. */
+  category: string | null
   notifications: ScrollProp<InboxItem>
 }
 
@@ -501,7 +505,10 @@ export class InboxManager {
    * client asks for the next page with `?cursor=<last id>`, and `per_page`
    * works the same way too.
    */
-  async page(ctx: HttpContext, opts: { filter?: InboxFilter } = {}): Promise<InboxPageProps> {
+  async page(
+    ctx: HttpContext,
+    opts: { filter?: InboxFilter; tab?: string; category?: string } = {}
+  ): Promise<InboxPageProps> {
     const target = await this.targetFor(ctx)
     if (!target) throw new E_INBOX_UNAUTHENTICATED()
     const inertia = (ctx as unknown as { inertia?: Inertia<any> }).inertia
@@ -514,9 +521,19 @@ export class InboxManager {
     const [error, query] = await this.#pageValidator.tryValidate(ctx.request.qs())
     const cursor = error ? undefined : query.cursor
     const perPage = error ? undefined : query.per_page
+    // Options win over the query string, which the page's tab and category
+    // links set (`?tab=`, `?category=`), as the reference's page does.
+    const tab = opts.tab ?? (error ? undefined : query.tab)
+    const category = opts.category ?? (error ? undefined : query.category)
 
     const filter = opts.filter ?? 'all'
-    const { rows, nextCursor } = await this.list(target, { filter, cursor, perPage })
+    const { rows, nextCursor } = await this.list(target, {
+      filter,
+      tab,
+      category,
+      cursor,
+      perPage,
+    })
     const translator = translatorOf(ctx)
 
     // `scroll()` derives the cursor on its own only from a transformer
@@ -532,7 +549,7 @@ export class InboxManager {
         previousPage: null,
       })
     )
-    return { filter, notifications }
+    return { filter, tab: tab ?? null, category: category ?? null, notifications }
   }
 
   /**

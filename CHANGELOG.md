@@ -26,9 +26,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (`{ key, label, unread }[]`), `categoryFilter`, `tabs`
   (`{ key, label, unread }[]`) and `selectable`. `InboxCounts` gains
   `categories` and `tabs` (unread by key), present only when configured.
-- **Routes:** `GET /` answers 422 for an unknown `tab`, and for an unknown
-  `category` once `categories` are configured. `POST /batch` answers 404 with
-  `selectable: false`.
+- **Routes:** `GET /` and the bulk routes (`POST /read`, `/seen`,
+  `/archive`) answer 422 for an unknown `category` once `categories` are
+  configured, and `GET /` for an unknown `tab`. `POST /batch` answers 404
+  with `selectable: false`; `POST /seen/items` (`inbox.seen_items`, body
+  `{ ids }`) marks items seen regardless of `selectable`.
+- **`inbox.page()`:** applies `tab` and `category` (query string or options)
+  and returns them in its props (`{ filter, tab, category, notifications }`).
+- **Config:** a tab with neither `category` nor `meta` is rejected. Tab
+  `meta` throws on databases other than Postgres, MySQL and SQLite.
 - **Client toast API:** `show(title, opts)` instead of a `ToastData`-like
   object; the store state is `{ toasts, queued }`; queued instead of dropped
   beyond the limit; `runAction(id, index, event?)` runs a toast's action

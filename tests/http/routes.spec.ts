@@ -353,6 +353,55 @@ test.group('HTTP routes', (group) => {
     assert.equal(await status(api.post('/read', { before: 'nope' })), 422)
   })
 
+  test('bulk routes validate category like the list route', async ({ assert }) => {
+    const { api, seed } = await setup(CENTER)
+    const ids = await seed(me, 2, (m) => m.category('billing'))
+    for (const path of ['/read', '/seen', '/archive']) {
+      assert.equal(await status(api.post(path, { category: 'nope' })), 422, path)
+    }
+    const read = await api.post('/read', { category: 'billing' })
+    assert.equal(read.status, 200)
+    assert.deepEqual(read.body.change, { action: 'read', ids })
+  })
+
+  test('without categories, bulk routes take any category', async ({ assert }) => {
+    const { api, seed } = await setup()
+    const ids = await seed(me, 1, (m) => m.category('anything'))
+    const read = await api.post('/read', { category: 'anything' })
+    assert.deepEqual(read.body.change, { action: 'read', ids })
+  })
+
+  test('POST /seen/items marks the given ids seen, even without selection', async ({ assert }) => {
+    const { api, seed, manager } = await setup({ selectable: false })
+    const changed: Array<{ ids: string[]; except?: string }> = []
+    manager.setBroadcaster({
+      arrived: () => {},
+      changed: (_t, { change }, except) => {
+        changed.push({ ids: change.ids, except })
+      },
+    })
+    const mine = await seed(me, 3)
+    const [foreign] = await seed(other, 1)
+    const [inOrg] = await seed({ type: 'users', id: '1', tenantId: 'org-9' }, 1)
+
+    const res = await api
+      .post('/seen/items', { ids: [mine[0], mine[2], foreign, inOrg] })
+      .set(TRANSMIT_UID_HEADER, 'tab-1')
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'seen', ids: [mine[0], mine[2]] })
+    assert.containsSubset(res.body.counts, { unread: 3, unseen: 1 })
+    assert.deepEqual(changed, [{ ids: [mine[0], mine[2]], except: 'tab-1' }])
+    assert.isNull((await manager.find(other, foreign))!.seenAt)
+    assert.isNull(
+      (await manager.find({ type: 'users', id: '1', tenantId: 'org-9' }, inOrg))!.seenAt
+    )
+
+    const tooMany = Array.from({ length: 101 }, () => v7())
+    assert.equal(await status(api.post('/seen/items', { ids: tooMany })), 422)
+    assert.equal(await status(api.post('/seen/items', { ids: [] })), 422)
+    assert.equal(await status(api.post('/seen/items', { ids: ['nope'] })), 422)
+  })
+
   test('batch ignores ids of other users', async ({ assert }) => {
     const { api, seed, manager } = await setup()
     const mine = await seed(me, 2)
@@ -442,6 +491,7 @@ test.group('HTTP routes', (group) => {
     assert.equal(router.makeUrl('inbox.index'), '/inbox')
     assert.equal(router.makeUrl('inbox.read', { id: 'abc' }), '/inbox/abc/read')
     assert.equal(router.makeUrl('inbox.read_all'), '/inbox/read')
+    assert.equal(router.makeUrl('inbox.seen_items'), '/inbox/seen/items')
   })
 
   test('the default names leave notifications.* to the app', async ({ assert }) => {

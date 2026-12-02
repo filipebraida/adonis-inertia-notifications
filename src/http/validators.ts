@@ -11,6 +11,14 @@ export type BatchAction = (typeof BATCH_ACTIONS)[number]
  */
 export const MAX_BATCH = 100
 
+/** A configured category key once any is configured; any stored value otherwise. */
+function categoryRule(config: Pick<ResolvedInboxConfig, 'categories'>) {
+  const categories = Object.keys(config.categories)
+  return categories.length > 0
+    ? vine.string().in(categories).optional()
+    : vine.string().trim().maxLength(255).optional()
+}
+
 /**
  * The list validator depends on the app's config (`maxPerPage`, the
  * categories and the tabs), so it is built per manager instead of at
@@ -21,26 +29,36 @@ export const MAX_BATCH = 100
 export function listValidator(
   config: Pick<ResolvedInboxConfig, 'maxPerPage' | 'categories' | 'tabs'>
 ) {
-  const categories = Object.keys(config.categories)
   const tabs = config.tabs.map((tab) => tab.key)
   return vine.compile(
     vine.object({
       filter: vine.enum(['all', 'unread', 'archived'] as const).optional(),
       tab: vine.string().in(tabs).optional(),
-      category:
-        categories.length > 0
-          ? vine.string().in(categories).optional()
-          : vine.string().trim().maxLength(255).optional(),
+      category: categoryRule(config),
       cursor: vine.string().uuid().optional(),
       per_page: vine.number().withoutDecimals().range([1, config.maxPerPage]).optional(),
     })
   )
 }
 
-export const bulkValidator = vine.compile(
+/**
+ * `category` follows the list route's rule: a configured key once any is
+ * configured, anything stored otherwise. No `tab`: as in the reference,
+ * "mark all" acts on the whole visible list or on one category.
+ */
+export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories'>) {
+  return vine.compile(
+    vine.object({
+      before: vine.string().uuid().optional(),
+      category: categoryRule(config),
+    })
+  )
+}
+
+/** Mark these items seen: what a panel showed, whether or not it lets users select. */
+export const seenItemsValidator = vine.compile(
   vine.object({
-    before: vine.string().uuid().optional(),
-    category: vine.string().trim().maxLength(255).optional(),
+    ids: vine.array(vine.string().uuid()).minLength(1).maxLength(MAX_BATCH),
   })
 )
 

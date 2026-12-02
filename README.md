@@ -398,7 +398,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `resolveContextUsing((ctx) => tenantId)`                     | How the tenant of a request is found. Without it, items are tenantless.                     |
 | `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`    | How the notifiable of a request is found (sync or async). Without it: `auth.user`.          |
 | `targetFor(ctx)`                                             | The target of the request (resolver, or the logged-in user), or `null`.                     |
-| `page(ctx, { filter? })`                                     | Props for a full notifications page: `{ filter, notifications }` (an Inertia scroll prop).  |
+| `page(ctx, { filter?, tab?, category? })`                    | Props for a full notifications page: `{ filter, tab, category, notifications }` (an Inertia scroll prop). `tab` and `category` also come from `?tab=` / `?category=`; the options win. |
 | `prune(days?)`                                               | Delete items read or archived more than `days` ago (default `pruneAfterDays`).              |
 
 > **Who is the notifiable on the reading side?** By default the routes, the
@@ -458,7 +458,8 @@ the routes (at boot). Everything is scoped to the authenticated user
 | `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                    |
 | `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                 |
 | `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                   |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category? }`.                                                                           |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category? }` (`category` validated like the list's; no `tab`, as in the reference).      |
+| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.   |
 | `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
@@ -466,10 +467,13 @@ the routes (at boot). Everything is scoped to the authenticated user
 
 Actions turned off in the config answer 404.
 
-The list's `filter`, `tab` and `category` compose (tab AND category AND
-filter). `tab` must be the key of a configured tab and `category` the key of a
-configured category, or the route answers 422; when no `categories` are
-configured, `category` filters by whatever value was stored.
+The list's `filter`, `tab` and `category` compose. A tab lists its
+not-archived items; `filter=unread` narrows it to the unread ones and
+`filter=archived` switches it to its archived items. `category` narrows
+further. `tab` must be the key of a configured tab and `category` the key of
+a configured category, or the route answers 422 (the bulk routes validate
+`category` the same way); when no `categories` are configured, `category`
+filters by whatever value was stored.
 
 **Calling the routes from the browser.** They are plain JSON routes, not
 Inertia visits:
@@ -662,11 +666,13 @@ export default defineConfig({
 - A tab lists the not-archived items of its `category` (one or several) whose
   `.with()` meta has each of its `meta` values. Values compare by type and
   value (`3` is not `'3'`, `true` is not `1`). Archived items stay out, like
-  **All**; `?filter=unread` or `archived` narrows a tab.
+  **All**; `?filter=unread` narrows a tab to its unread items, and
+  `?filter=archived` switches it to its archived items.
 - `defineConfig` fails at boot on: a category or tab key that does not start
   with a letter or uses anything but letters, digits, `-` and `_`; a duplicate
   tab key; a tab named after a built-in filter (`all`, `unread`, `archived`,
-  `snoozed`); a tab category that is not among the configured `categories`
+  `snoozed`); a tab entry that is not an object; a tab with neither
+  `category` nor `meta` (it would match everything: that is **All**); a tab category that is not among the configured `categories`
   (when any are configured); a meta key with anything but letters, digits and
   `_`; a meta value that is not a string, a finite number or a boolean; a
   missing label.

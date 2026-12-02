@@ -75,21 +75,31 @@ test.group('defineConfig', () => {
   })
 
   test('rejects invalid, duplicate and reserved tab keys', ({ assert }) => {
-    assert.throws(() => defineConfig({ tabs: [{ key: 'bad key', label: 'X' }] }), /tab/)
+    assert.throws(
+      () => defineConfig({ tabs: [{ key: 'bad key', label: 'X', category: 'a' }] }),
+      /tab/
+    )
     assert.throws(
       () =>
         defineConfig({
           tabs: [
-            { key: 'prod', label: 'A' },
-            { key: 'prod', label: 'B' },
+            { key: 'prod', label: 'A', category: 'a' },
+            { key: 'prod', label: 'B', category: 'a' },
           ],
         }),
       /duplicate|more than once/i
     )
     for (const key of ['all', 'unread', 'archived', 'snoozed']) {
-      assert.throws(() => defineConfig({ tabs: [{ key, label: 'X' }] }), /built-in/, key)
+      assert.throws(
+        () => defineConfig({ tabs: [{ key, label: 'X', category: 'a' }] }),
+        /built-in/,
+        key
+      )
     }
-    assert.throws(() => defineConfig({ tabs: [{ key: 'prod', label: '' }] }), /label/)
+    assert.throws(
+      () => defineConfig({ tabs: [{ key: 'prod', label: '', category: 'a' }] }),
+      /label/
+    )
   })
 
   test('rejects a tab whose category is not configured', ({ assert }) => {
@@ -135,10 +145,27 @@ test.group('defineConfig', () => {
 
   test('collects every problem with the invalid-config code', ({ assert }) => {
     try {
-      defineConfig({ tabs: [{ key: 'all', label: 'X' }] })
+      defineConfig({ tabs: [{ key: 'all', label: 'X', category: 'a' }] })
       assert.fail('should throw')
     } catch (error) {
       assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
     }
+  })
+
+  test('reports a tab entry that is not an object instead of crashing', ({ assert }) => {
+    for (const entry of [null, 'prod', 3]) {
+      assert.throws(() => defineConfig({ tabs: [entry as any] }), /tab #1 must be an object/)
+    }
+  })
+
+  test('rejects a tab with neither category nor meta', ({ assert }) => {
+    assert.throws(
+      () => defineConfig({ tabs: [{ key: 'everything', label: 'X' }] }),
+      /matches everything/
+    )
+    assert.throws(
+      () => defineConfig({ tabs: [{ key: 'everything', label: 'X', meta: {} }] }),
+      /matches everything/
+    )
   })
 })
