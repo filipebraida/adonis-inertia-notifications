@@ -372,6 +372,7 @@ export function NotificationCenter({
     stores.inbox.view(viewName),
     state.verifyFrom,
     state.items,
+    group,
     () => scroller.current,
     () => scroller.current,
     open

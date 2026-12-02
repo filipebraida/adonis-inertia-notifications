@@ -547,6 +547,7 @@ export function NotificationList({
     view,
     state.verifyFrom,
     state.items,
+    group,
     () => root.current,
     () => (root.current ? scrollerOf(root.current, latest.current.scrollRoot) : null),
     hydrated

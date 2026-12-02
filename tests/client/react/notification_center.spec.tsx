@@ -884,6 +884,55 @@ test.group('NotificationCenter', (group) => {
     assert.deepEqual(m.titles(), ['Invoice 42 paid', 'Checked'])
   })
 
+  // Fails if the tail check picks a row the list does not render (an inner row of a
+  // collapsed group): it would never run. The group's head row triggers it instead.
+  test('the first row to verify inside a collapsed group: its head row triggers the check', async ({
+    assert,
+  }) => {
+    const first = { items: [row(ID0, { group: 'thread' })], nextCursor: ID0 }
+    const { client, gets } = await boot({
+      pages: [
+        first,
+        { items: [row(ID1, { group: 'thread' }), row(ID2)], nextCursor: null },
+        first,
+        'fail',
+        'fail',
+        { items: [row(ID1, { group: 'thread' }), row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => client.inbox.view('center').loadMore())
+    await act(async () => refreshAfterLoss(client.inbox))
+    await settle()
+    assert.equal(client.inbox.view('center').store.getSnapshot().verifyFrom, ID0)
+    // ID1 is in the group of ID0, collapsed: not rendered.
+    assert.isNull(m.itemEl(ID1))
+    const watcher = FakeObserver.instances.find(
+      (o) => o.options.threshold === undefined && o.observed.has(m.itemEl(ID0))
+    )
+    assert.isDefined(watcher)
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    await act(async () => watcher!.show(m.itemEl(ID0)))
+    await settle()
+    assert.equal(verifies(), 1)
+    const scroll = () =>
+      act(async () => {
+        fireEvent.scroll(m.scroller())
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      })
+    await scroll()
+    await settle()
+    // Failed again: exactly one more, and nothing while idle.
+    assert.equal(verifies(), 2)
+    await settle()
+    assert.equal(verifies(), 2)
+    await scroll()
+    await settle()
+    assert.equal(verifies(), 3)
+    assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
+  })
+
   test('keys never do what no control offers', async ({ assert }) => {
     const { posts } = await boot({ shared: { allowedActions: ['read'], selectable: false } })
     const m = mount()

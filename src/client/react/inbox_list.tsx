@@ -258,22 +258,30 @@ export function useSeenTracking(
  * only while the row is in view: never in a loop.
  */
 export function useTailVerification(
-  view: Pick<InboxView, 'verify'>,
+  view: Pick<InboxView, 'verify' | 'store'>,
   verifyFrom: string | null,
   items: readonly InboxItem[],
+  group: boolean,
   container: () => Element | null,
   root: () => Element | null,
   active: boolean
 ): void {
-  const latest = useRef({ verifyFrom })
-  useLayoutEffect(() => {
-    latest.current = { verifyFrom }
-  })
-  // The first row to verify: the newest one below `verifyFrom`.
-  const first = verifyFrom === null ? undefined : items.find((item) => item.id < verifyFrom)?.id
+  // The rendered row that holds the first item to verify: the item's own
+  // row, or the head of its group when a collapsed group gathered it (its
+  // inner rows are not rendered, and could never come into view).
+  const first = useMemo(() => {
+    if (verifyFrom === null) return undefined
+    const below = (item: InboxItem) => item.id < verifyFrom
+    return groupItems(items, group).find((entry) => below(entry.item) || entry.others.some(below))
+      ?.item.id
+  }, [items, group, verifyFrom])
   useLayoutEffect(() => {
     if (!active || first === undefined || typeof IntersectionObserver === 'undefined') return
-    const element = container()?.querySelector(`[data-inbox-item][data-inbox-id="${first}"]`)
+    const rows = Array.from(container()?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])
+    // A custom list that renders rows of its own: the first rendered row to verify.
+    const element =
+      rows.find((row) => row.dataset.inboxId === first) ??
+      rows.find((row) => verifyFrom !== null && (row.dataset.inboxId ?? '') < verifyFrom)
     if (!element) return
     let disposed = false
     let running = false
@@ -285,7 +293,8 @@ export function useTailVerification(
       void view.verify().then(() => {
         running = false
         // Rows still to verify (the check failed): the next scroll retries.
-        if (!disposed && latest.current.verifyFrom !== null) waiting = true
+        // Read from the store: a render may not have committed yet.
+        if (!disposed && view.store.getSnapshot().verifyFrom !== null) waiting = true
       })
     }
     let visible = false
