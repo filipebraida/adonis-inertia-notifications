@@ -56,6 +56,9 @@ export interface TransmitLike {
 
 const LOG_PREFIX = '[adonis-inertia-notifications]'
 
+/** Changes that only ever come for one item, never from a bulk or batch request. */
+const PER_ITEM_ACTIONS = new Set(['complete', 'update', 'retract'])
+
 function isCounts(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
   const c = value as Record<string, unknown>
@@ -90,7 +93,10 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   // change names the items it changed.
   const byGroup = change.action === 'mute' || change.action === 'unmute'
   if (byGroup) return typeof change.group === 'string' && change.group !== ''
-  if (change.ids.length === 0) return false
+  // A change of nothing is legitimate for the actions a bulk or batch
+  // request makes (a "mark all" that found no row); the others name the
+  // one item they changed.
+  if (change.ids.length === 0 && PER_ITEM_ACTIONS.has(change.action)) return false
   if (change.group !== undefined && typeof change.group !== 'string') return false
   // A snooze without its time is not one the store can apply.
   if (change.action === 'snooze') {

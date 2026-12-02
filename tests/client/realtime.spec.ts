@@ -181,6 +181,17 @@ test.group('isRealtimeMessage', () => {
     }
   })
 
+  // Fails if a bulk change that touched no row (a "mark all" on nothing) is dropped: the
+  // other tabs would miss its counts.
+  test('accepts a change of no item from the bulk and batch actions', ({ assert }) => {
+    for (const action of ['read', 'seen', 'archive', 'unread', 'unarchive', 'delete', 'unsnooze']) {
+      assert.isTrue(
+        isRealtimeMessage({ event: 'changed', change: { action, ids: [] }, counts: c }),
+        action
+      )
+    }
+  })
+
   // Fails if a change the store cannot apply gets through: a group change without its
   // group, an id change without ids, a snooze without a valid time.
   test('refuses malformed lifecycle changes', ({ assert }) => {
@@ -191,9 +202,10 @@ test.group('isRealtimeMessage', () => {
       { action: 'snooze', ids: [ID1] },
       { action: 'snooze', ids: [ID1], until: 'tomorrow' },
       { action: 'snooze', ids: [ID1], until: 1764666000000 },
-      // Only a group change may name no item.
-      { action: 'read', ids: [] },
-      { action: 'unsnooze', ids: [] },
+      // A change of no item only from bulk or batch requests, never per-item ones.
+      { action: 'complete', ids: [] },
+      { action: 'update', ids: [] },
+      { action: 'retract', ids: [] },
       { action: 'read', ids: [ID1], group: 7 },
     ]) {
       assert.isFalse(

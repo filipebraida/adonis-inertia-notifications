@@ -144,7 +144,7 @@ test.group('InboxManager | snooze', (group) => {
     const { manager, seed, titles, row, db } = await setup()
     const [archived, plain] = await seed(me, 2)
     // Snoozed first, then archived; a due time, so only the archive keeps it.
-    await manager.snooze(me, [archived], from(-MINUTE))
+    await manager.snooze(me, [archived], from(-30_000))
     await manager.mark(me, [archived], 'archive')
     // Snoozing an archived item changes nothing.
     assert.deepEqual(await manager.snooze(me, [archived], from(HOUR)), [])
@@ -167,7 +167,7 @@ test.group('InboxManager | snooze', (group) => {
     const { manager, seed, arrived } = await setup()
     const [item] = await seed(me, 2)
     await manager.mark(me, [item], 'read')
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
     await manager.mark(me, [item], 'archive')
     await manager.mark(me, [item], 'unarchive')
 
@@ -183,7 +183,7 @@ test.group('InboxManager | snooze', (group) => {
     const { manager, seed, row, arrived } = await setup()
     const [item, middle, newest] = await seed(me, 3)
     await manager.mark(me, [item], 'read')
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
     // A later snooze, still running, is left alone.
     await manager.snooze(me, [newest], from(HOUR))
 
@@ -218,7 +218,7 @@ test.group('InboxManager | snooze', (group) => {
     const { manager, seed, arrived } = await setup()
     const [item] = await seed(me, 2)
     await manager.mark(me, [item], 'read')
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
 
     const counts = await manager.counts(me)
 
@@ -250,7 +250,7 @@ test.group('InboxManager | snooze', (group) => {
   test('two concurrent wakes bring the row back once and announce once', async ({ assert }) => {
     const { manager, hooks, seed, arrived, db } = await setup()
     const [item] = await seed(me, 2)
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
     // Both wakes start from the same reading of the due rows.
     const seen = await InboxNotification.findOrFail(item)
 
@@ -293,7 +293,7 @@ test.group('InboxManager | snooze', (group) => {
   test('two wake() calls racing still bring it back once', async ({ assert }) => {
     const { manager, seed, arrived } = await setup()
     const [item] = await seed(me, 2)
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
 
     const woken = await Promise.all([manager.wake(me), manager.wake(me), manager.wake(me)])
 
@@ -314,7 +314,7 @@ test.group('InboxManager | snooze', (group) => {
     test(`a row ${name} after the due rows were read is left alone`, async ({ assert }) => {
       const { manager, hooks, seed, row, arrived } = await setup()
       const [item] = await seed(me, 1)
-      await manager.snooze(me, [item], from(-2 * MINUTE))
+      await manager.snooze(me, [item], from(-50_000))
       const seen = await InboxNotification.findOrFail(item)
 
       await change(manager, item)
@@ -331,7 +331,7 @@ test.group('InboxManager | snooze', (group) => {
   test('a row deleted before the move is skipped quietly', async ({ assert }) => {
     const { manager, hooks, seed, arrived, db } = await setup()
     const [item] = await seed(me, 1)
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
     const seen = await InboxNotification.findOrFail(item)
     const errors: unknown[] = []
     const logger = (manager as any).logger
@@ -378,7 +378,7 @@ test.group('InboxManager | snooze', (group) => {
       const [later, due, plain] = await seed(me, 3)
       const until = from(2 * HOUR)
       await manager.snooze(me, [later], until)
-      await manager.snooze(me, [due], from(-MINUTE))
+      await manager.snooze(me, [due], from(-30_000))
 
       const counts = await manager.counts(me)
 
@@ -403,8 +403,8 @@ test.group('InboxManager | snooze', (group) => {
     const [theirs] = await seed(other, 1)
     const [inOrg] = await seed(meInOrg, 1)
 
-    assert.deepEqual(await manager.snooze(me, [mine, theirs, inOrg], from(-MINUTE)), [mine])
-    await manager.snooze(meInOrg, [inOrg], from(-MINUTE))
+    assert.deepEqual(await manager.snooze(me, [mine, theirs, inOrg], from(-30_000)), [mine])
+    await manager.snooze(meInOrg, [inOrg], from(-30_000))
     await manager.snooze(other, [theirs], from(HOUR))
     assert.deepEqual(await titles(other), [])
 
@@ -429,10 +429,10 @@ test.group('InboxManager | snooze', (group) => {
     const [mine, mineLater] = await seed(me, 2)
     const [theirs] = await seed(other, 1)
     const [inOrg] = await seed(meInOrg, 1)
-    await manager.snooze(me, [mine], from(-MINUTE))
+    await manager.snooze(me, [mine], from(-30_000))
     await manager.snooze(me, [mineLater], from(HOUR))
-    await manager.snooze(other, [theirs], from(-MINUTE))
-    await manager.snooze(meInOrg, [inOrg], from(-MINUTE))
+    await manager.snooze(other, [theirs], from(-30_000))
+    await manager.snooze(meInOrg, [inOrg], from(-30_000))
 
     assert.equal(await manager.wakeAll(), 3)
 
@@ -505,7 +505,7 @@ test.group('InboxManager | snooze', (group) => {
     await manager.snooze(me, [a], later)
     const before = await manager.counts(me, { wake: false })
     assert.equal(before.wakeAt, later.toISOString())
-    const ended = from(-MINUTE)
+    const ended = from(-30_000)
     await manager.snooze(me, [b], ended)
     const counts = await manager.counts(me, { wake: false })
     assert.equal(counts.wakeAt, ended.toISOString())
@@ -515,7 +515,7 @@ test.group('InboxManager | snooze', (group) => {
   test('a row that fails to wake is logged once per process', async ({ assert }) => {
     const { manager, seed } = await setup()
     const ids = await seed(me, 2)
-    await manager.snooze(me, ids, from(-MINUTE))
+    await manager.snooze(me, ids, from(-30_000))
     const errors: unknown[] = []
     const internals = manager as any
     const logger = internals.logger
@@ -562,13 +562,23 @@ test.group('InboxManager | snooze', (group) => {
     assert.deepEqual(await manager.snooze(me, [item], from(365 * 24 * HOUR)), [item])
   })
 
+  // Fails if a direct call can snooze until a time already gone by, which the route's
+  // validator refuses (the same 60 s of clock skew allowed).
+  test('snooze() refuses a time more than a minute in the past', async ({ assert }) => {
+    const { manager, seed, row } = await setup()
+    const [item] = await seed(me, 1)
+    await assert.rejects(() => manager.snooze(me, [item], from(-2 * MINUTE)), RangeError, /past/)
+    assert.isNull((await row(item))!.snoozedUntil)
+    assert.deepEqual(await manager.snooze(me, [item], from(-30_000)), [item])
+  })
+
   // Fails if `filter: 'snoozed'` lists snoozed rows while snoozing is off.
   test('with snoozing off, the snoozed filter lists like all, and snoozes still end', async ({
     assert,
   }) => {
     const { manager, seed, titles, arrived } = await setup({ actions: { snooze: false } })
     const [due, later] = await seed(me, 3)
-    await manager.snooze(me, [due], from(-MINUTE))
+    await manager.snooze(me, [due], from(-30_000))
     await manager.snooze(me, [later], from(HOUR))
 
     assert.deepEqual(await titles(me, 'snoozed'), await titles(me, 'all'))

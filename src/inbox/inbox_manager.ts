@@ -16,7 +16,7 @@ import {
   E_INBOX_UNKNOWN_CATEGORY,
   E_INBOX_UNKNOWN_TAB,
 } from '../errors.js'
-import { listValidator, MAX_SNOOZE_DAYS } from '../http/validators.js'
+import { listValidator, MAX_SNOOZE_DAYS, SNOOZE_CLOCK_SKEW_MS } from '../http/validators.js'
 import { resolveScope } from '../inbox_scope.js'
 import type {
   InboxBroadcaster,
@@ -1634,6 +1634,10 @@ export class InboxManager {
     exceptUid?: string
   ): Promise<string[]> {
     if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
+    // The route's rule: a time gone by is refused, within the clock skew it allows.
+    if (until.getTime() < Date.now() - SNOOZE_CLOCK_SKEW_MS) {
+      throw new RangeError('snooze: `until` is in the past')
+    }
     if (until.getTime() > Date.now() + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
       throw new RangeError(`snooze: \`until\` must be at most ${MAX_SNOOZE_DAYS} days ahead`)
     }

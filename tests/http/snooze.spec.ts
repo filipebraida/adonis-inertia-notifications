@@ -201,7 +201,7 @@ test.group('HTTP | snooze', (group) => {
   }) => {
     const { api, seed, manager, titles, arrived } = await setup({ actions: { snooze: false } })
     const [due, later] = await seed(me, 3)
-    await manager.snooze(me, [due], from(-MINUTE))
+    await manager.snooze(me, [due], from(-30_000))
     await manager.snooze(me, [later], from(HOUR))
     const until = from(HOUR).toISOString()
 
@@ -223,7 +223,7 @@ test.group('HTTP | snooze', (group) => {
     const { api, seed, manager, arrived } = await setup()
     const [item] = await seed(me, 3)
     await manager.mark(me, [item], 'read')
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
 
     const res = await api.get('/')
 
@@ -244,13 +244,13 @@ test.group('HTTP | snooze', (group) => {
     const { api, seed, manager, arrived } = await setup()
     const [first, second] = await seed(me, 2)
     await manager.mark(me, [first, second], 'read')
-    await manager.snooze(me, [first], from(-MINUTE))
+    await manager.snooze(me, [first], from(-30_000))
 
     const counts = await bodyOf(api.get('/counts'))
     assert.equal(counts.counts.unread, 1)
     assert.lengthOf(arrived, 1)
 
-    await manager.snooze(me, [second], from(-MINUTE))
+    await manager.snooze(me, [second], from(-30_000))
     const moved = await bodyOf(api.get(`/${second}`))
     assert.lengthOf(arrived, 2)
     assert.equal(moved.item.id, arrived[1].id)
@@ -266,7 +266,7 @@ test.group('HTTP | snooze', (group) => {
     const { api, seed, manager, arrived } = await setup()
     const [item] = await seed(me, 2)
     await manager.mark(me, [item], 'read')
-    await manager.snooze(me, [item], from(-MINUTE))
+    await manager.snooze(me, [item], from(-30_000))
 
     const res = await api.get(`/${item}`)
 
@@ -287,7 +287,7 @@ test.group('HTTP | snooze', (group) => {
   }) => {
     const { api, seed, manager, arrived } = await setup()
     const [due] = await seed(me, 2)
-    await manager.snooze(me, [due], from(-MINUTE))
+    await manager.snooze(me, [due], from(-30_000))
 
     const res = await api.post('/read')
 
@@ -309,7 +309,7 @@ test.group('HTTP | snooze', (group) => {
   test('the shared prop wakes first and leaves snoozed items out', async ({ assert }) => {
     const { seed, manager, arrived } = await setup()
     const [due, later, plain] = await seed(me, 3)
-    await manager.snooze(me, [due], from(-MINUTE))
+    await manager.snooze(me, [due], from(-30_000))
     await manager.snooze(me, [later], from(HOUR))
 
     const prop: any = shareInbox(makeCtx('/')).inbox
@@ -326,7 +326,7 @@ test.group('HTTP | snooze', (group) => {
   test('inbox.page() wakes first, and lists the Snoozed filter', async ({ assert }) => {
     const { seed, manager, arrived } = await setup()
     const [due, later] = await seed(me, 3)
-    await manager.snooze(me, [due], from(-MINUTE))
+    await manager.snooze(me, [due], from(-30_000))
     await manager.snooze(me, [later], from(HOUR))
 
     const ctx = makeCtx('/')

@@ -2,7 +2,7 @@ import { test } from '@japa/runner'
 
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { isSnoozed } from '../../src/client/core/inbox_reducers.ts'
-import type { InboxClock } from '../../src/client/core/inbox_store.ts'
+import { setInboxRealtime, type InboxClock } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -41,9 +41,21 @@ function manualClock(start = Date.now()) {
   let time = start
   let next = 1
   const timers = new Map<number, { at: number; fn: () => void }>()
-  const clock: InboxClock & { advance(ms: number): void; pending(): number } = {
+  const clock: InboxClock & {
+    advance(ms: number): void
+    /** Moves the time without firing anything: a laptop asleep, a background tab. */
+    skip(ms: number): void
+    pending(): number
+    /** The delay of every timer armed, in order. */
+    delays: number[]
+  } = {
     now: () => time,
+    delays: [],
+    skip(ms) {
+      time += ms
+    },
     setTimer(fn, ms) {
+      clock.delays.push(ms)
       const id = next++
       timers.set(id, { at: time + ms, fn })
       return id
@@ -153,7 +165,7 @@ test.group('Inbox store | snooze', () => {
     assert,
   }) => {
     const { api, state, urls } = await loaded()
-    const refusal = async (fn: () => Promise<void>) => {
+    const refusal = async (fn: () => Promise<unknown>) => {
       try {
         await fn()
       } catch (error) {
@@ -492,5 +504,335 @@ test.group('Inbox store | snooze wake timer', () => {
     api.hydrate(prop({ counts: counts(1, 1) }))
     await api.view('archive').load({ filter: 'archived' })
     assert.equal(clock.pending(), 0)
+  })
+})
+
+test.group('Inbox store | snooze wake timer, backoff and recovery', () => {
+  const wakeIn = (clock: { now(): number }, ms: number) => new Date(clock.now() + ms).toISOString()
+
+  /** A store whose counts route answers `countsAt()` each time, and counts the asks. */
+  function served(countsAt: (clock: ReturnType<typeof manualClock>) => InboxCounts) {
+    const clock = manualClock()
+    const ctx = inboxWith(
+      { [`get ${BASE}/counts`]: () => ok({ counts: countsAt(clock) }) },
+      { clock }
+    )
+    const asked = () => ctx.urls().filter((u) => u === `get ${BASE}/counts`).length
+    /** Moves the clock by `ms` and lets the refresh it fired settle. */
+    const step = async (ms: number) => {
+      clock.advance(ms)
+      await tick()
+    }
+    return { ...ctx, clock, asked, step }
+  }
+
+  /** The ms between the wakes the timer ran, over `span` ms of the clock. */
+  async function gaps(ctx: ReturnType<typeof served>, span: number, every = 1000) {
+    // From the wake that just ran.
+    const at: number[] = [ctx.clock.now()]
+    let seen = ctx.asked()
+    for (let t = 0; t < span; t += every) {
+      await ctx.step(every)
+      if (ctx.asked() > seen) {
+        seen = ctx.asked()
+        at.push(ctx.clock.now())
+      }
+    }
+    return at.slice(1).map((t, i) => t - at[i])
+  }
+
+  // Fails if the backoff only holds while the past `wakeAt` keeps one value: a server
+  // answering "now" each time would be refreshed back to back.
+  test('a wakeAt that is "now" at every read still backs off', async ({ assert }) => {
+    let at = 10
+    const ctx = served((clock) => ({ ...counts(1, 1, at++), wakeAt: wakeIn(clock, 0) }))
+    ctx.api.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: wakeIn(ctx.clock, -1000) } }))
+    await ctx.step(0)
+    assert.deepEqual(await gaps(ctx, 40_000), [5_000, 10_000, 20_000])
+  })
+
+  // Fails if a row that can never be woken (a stable past wakeAt) is refreshed back to
+  // back, or past the 5 minute ceiling.
+  test('a stable past wakeAt settles at one wake every 5 minutes', async ({ assert }) => {
+    let at = 10
+    const ctx = served((clock) => ({ ...counts(1, 1, at++), wakeAt: wakeIn(clock, -60_000) }))
+    const due = wakeIn(ctx.clock, -60_000)
+    ctx.api.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: due } }))
+    await ctx.step(0)
+    const waits = await gaps(ctx, 20 * 60_000, 5_000)
+    assert.deepEqual(waits.slice(0, 6), [5_000, 10_000, 20_000, 40_000, 80_000, 160_000])
+    assert.isTrue(waits.slice(6).every((w) => w === 300_000))
+  })
+
+  // Fails if the backoff outlives what it was for: a wakeAt back in the future, or a
+  // wake that brought a row back, must not wait.
+  test('the backoff ends once nothing is due, or a row comes back', async ({ assert }) => {
+    let at = 10
+    let due = true
+    const ctx = served((clock) => ({
+      ...counts(1, 1, at++),
+      wakeAt: wakeIn(clock, due ? -1000 : 60_000),
+    }))
+    ctx.api.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: wakeIn(ctx.clock, -1000) } }))
+    await ctx.step(0)
+    await ctx.step(5_000)
+    assert.equal(ctx.asked(), 2)
+    // Due no more: the next snooze is a minute away, and is woken right on time.
+    due = false
+    await ctx.step(10_000)
+    assert.equal(ctx.asked(), 3)
+    due = true
+    await ctx.step(60_000)
+    assert.equal(ctx.asked(), 4)
+    // Due again: a fresh start, 5 s.
+    await ctx.step(5_000)
+    assert.equal(ctx.asked(), 5)
+
+    // A row brought back (an arrival replacing it) ends the wait at once.
+    await ctx.api.receive({
+      event: 'arrived',
+      id: '0192f1c0-7a3b-7c1e-9d4f-000000000009',
+      replaces: ID2,
+      counts: { ...counts(2, 2, at++), wakeAt: wakeIn(ctx.clock, -1000) },
+    })
+    await ctx.step(0)
+    assert.equal(ctx.asked(), 6)
+  })
+
+  // Fails if a loaded row the server cannot wake keeps the timer going for the session.
+  test('a loaded row still due after three wakes stops counting, until it changes', async ({
+    assert,
+  }) => {
+    const clock = manualClock()
+    const stale = item(C, { snoozedUntil: new Date(clock.now() - HOUR).toISOString() })
+    let at = 10
+    const ctx = inboxWith(
+      {
+        [`get ${BASE}?filter=snoozed`]: list([stale], counts(1, 1)),
+        [`get ${BASE}/counts`]: () => ok({ counts: counts(1, 1, at++) }),
+      },
+      { clock }
+    )
+    ctx.api.hydrate(prop({ counts: counts(1, 1) }))
+    setInboxRealtime(ctx.api, true)
+    await ctx.api.view('snoozed').load({ filter: 'snoozed' })
+    for (const ms of [0, 5_000, 10_000]) {
+      clock.advance(ms)
+      await tick()
+    }
+    const asked = () => ctx.urls().filter((u) => u === `get ${BASE}/counts`).length
+    assert.equal(asked(), 3)
+    assert.equal(clock.pending(), 0)
+    clock.advance(HOUR)
+    await tick()
+    assert.equal(asked(), 3)
+
+    // Its data changes (snoozed again, to a time gone by again): it counts again.
+    await ctx.api.receive({
+      event: 'changed',
+      change: { action: 'snooze', ids: [C], until: new Date(clock.now() - 1000).toISOString() },
+      counts: counts(1, 1, at++),
+    })
+    clock.advance(0)
+    await tick()
+    assert.equal(asked(), 4)
+  })
+
+  // Fails if a timer that slept through its time (a laptop asleep) is kept as it is when
+  // the page comes back to the front.
+  test('the page coming back to the front arms a timer that slept through its time', async ({
+    assert,
+  }) => {
+    const clock = manualClock()
+    const { api } = inboxWith({}, { clock })
+    api.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: wakeIn(clock, HOUR) } }))
+    const armed = clock.delays.length
+    clock.skip(2 * HOUR)
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.equal(clock.delays.length, armed + 1)
+    assert.equal(clock.delays.at(-1), 0)
+    api.destroy()
+
+    // A timer still ahead of its time is kept as it is.
+    const other = manualClock()
+    const onTime = inboxWith({}, { clock: other }).api
+    onTime.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: wakeIn(other, HOUR) } }))
+    const before = other.delays.length
+    window.dispatchEvent(new Event('focus'))
+    assert.equal(other.delays.length, before)
+    onTime.destroy()
+  })
+
+  // Fails if another user's timer or backoff survives an identity switch (even with
+  // counts equal to the previous user's), or the new user's due snooze waits.
+  test('an identity switch drops the timer and its backoff; the new inbox arms its own', async ({
+    assert,
+  }) => {
+    const ctx = served(() => ({ ...counts(1, 1, 5), wakeAt: due }))
+    const due = wakeIn(ctx.clock, -1000)
+    ctx.api.hydrate(prop({ counts: { ...counts(1, 1, 5), wakeAt: due } }))
+    await ctx.step(0)
+    await ctx.step(5_000)
+    assert.equal(ctx.asked(), 2)
+    // The previous user owes a 10 s wait now; the next user, with the same
+    // counts, starts afresh: at once.
+    ctx.api.hydrate(prop({ identity: 'someone-else', counts: { ...counts(1, 1, 5), wakeAt: due } }))
+    await ctx.step(0)
+    assert.equal(ctx.asked(), 3)
+
+    ctx.api.hydrate(prop({ identity: 'a-third', counts: counts(0, 0, 6) }))
+    assert.equal(ctx.clock.pending(), 0)
+  })
+
+  // Fails if the wake reloads the lists while realtime is connected (the counts read wakes
+  // the rows, whose arrivals come as messages), or skips them without realtime.
+  test('with realtime connected the wake reads the counts only', async ({ assert }) => {
+    for (const live of [true, false]) {
+      const clock = manualClock()
+      const ctx = inboxWith(
+        {
+          [`get ${BASE}`]: list([item(A)], counts(1, 1)),
+          [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 50) }),
+        },
+        { clock }
+      )
+      const c = { ...counts(1, 1), wakeAt: wakeIn(clock, HOUR) }
+      ctx.api.hydrate(prop({ counts: c }))
+      ctx.table[`get ${BASE}`] = list([item(A)], c)
+      await ctx.api.view().load()
+      setInboxRealtime(ctx.api, live)
+      ctx.bindings.requests.length = 0
+      clock.advance(HOUR)
+      await tick()
+      assert.deepEqual(
+        ctx.urls(),
+        live ? [`get ${BASE}/counts`] : [`get ${BASE}`, `get ${BASE}/counts`],
+        `realtime ${live}`
+      )
+    }
+  })
+
+  // Fails if each loaded view's change arms its own wake: one refresh for them all.
+  test('several views share one wake refresh', async ({ assert }) => {
+    const clock = manualClock()
+    const soon = new Date(clock.now() + 60_000).toISOString()
+    const ctx = inboxWith(
+      {
+        [`get ${BASE}`]: list([item(A)], counts(1, 1)),
+        [`get ${BASE}?filter=unread`]: list([item(A)], counts(1, 1)),
+        [`get ${BASE}?filter=snoozed`]: list([item(C, { snoozedUntil: soon })], counts(1, 1)),
+        [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 50) }),
+      },
+      { clock }
+    )
+    ctx.api.hydrate(prop({ counts: { ...counts(1, 1), wakeAt: soon } }))
+    await ctx.api.view().load()
+    await ctx.api.view('unread').load({ filter: 'unread' })
+    await ctx.api.view('snoozed').load({ filter: 'snoozed' })
+    ctx.bindings.requests.length = 0
+    clock.advance(60_000)
+    await tick()
+    assert.lengthOf(
+      ctx.urls().filter((u) => u === `get ${BASE}/counts`),
+      1
+    )
+  })
+})
+
+test.group('Inbox store | snooze, more cases', () => {
+  // Fails if a snooze until a time gone by is applied (or sent): the server refuses it.
+  test('a snooze until a time gone by is refused before any change', async ({ assert }) => {
+    const { api, state, urls } = await loaded()
+    for (const run of [
+      () => api.snooze(A, new Date(Date.now() - 1000)),
+      () => api.batch('snooze', [A], { until: new Date(Date.now() - 1000) }),
+    ]) {
+      let error: unknown
+      try {
+        await run()
+      } catch (e) {
+        error = e
+      }
+      assert.instanceOf(error, RangeError)
+    }
+    assert.deepEqual(urls(), [])
+    assert.deepEqual(idsOf(state().items), [A, B])
+  })
+
+  // Fails if one failed request of a batch rolls back the items of the ones that went through.
+  test('a batch snooze whose second request fails keeps the first one', async ({ assert }) => {
+    const many = Array.from(
+      { length: 101 },
+      (_, n) => `0192f1c0-7a3b-7c1e-9d4f-2${String(n).padStart(11, '0')}`
+    )
+    const { api, state, snoozedIds, table } = await loaded()
+    table[`get ${BASE}`] = list(
+      many.map((id) => item(id)),
+      counts(101, 101)
+    )
+    await api.view().load()
+    table[`post ${BASE}/batch`] = (req) =>
+      (req.data!.ids as string[]).length === 100
+        ? answer('snooze', req.data!.ids as string[], counts(1, 1, 10))
+        : failed
+
+    const applied = await api.batch('snooze', many, { until: later() })
+    assert.lengthOf(applied, 100)
+    // The 101st (the second request) is back in the inbox; the first 100 are snoozed.
+    assert.deepEqual(
+      idsOf(state().items),
+      [many[100]].filter((id) => !applied.includes(id))
+    )
+    // The 100 of the first request joined `C` in the snoozed list.
+    assert.lengthOf(snoozedIds(), 101)
+    assert.isNotNull(state().actionError)
+  })
+
+  // Fails if snoozing an item already snoozed moves the counts again.
+  test('snoozing again an item already snoozed moves no count', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${C}/snooze`]: answer('snooze', [C], counts(2, 2, 10)),
+    })
+    const snoozing = api.snooze(C, later(2 * HOUR))
+    assert.deepEqual(state().counts, counts(2, 2))
+    await snoozing
+  })
+
+  // Fails if snoozing an unread item that was seen moves the unseen count.
+  test('snoozing an unread item already seen moves unread only', async ({ assert }) => {
+    const seen = { seenAt: '2026-12-01T10:00:00.000Z' }
+    const { api, state } = await loaded({
+      [`get ${BASE}`]: list([item(A, seen), item(B)], counts(2, 1)),
+      [`post ${BASE}/${A}/snooze`]: answer('snooze', [A], counts(1, 1, 10)),
+    })
+    await api.view().load()
+    const snoozing = api.snooze(A, later())
+    assert.deepEqual(state().counts, counts(1, 1))
+    await snoozing
+  })
+
+  // Fails if a snoozed view is kept when the server turned snoozing off (it lists `all`
+  // for it, and the view's rows would leave it at any change).
+  test('with snoozing off, a snoozed view loads the inbox', async ({ assert }) => {
+    const { api, urls } = inboxWith(
+      { [`get ${BASE}`]: list([item(A)], counts(1, 1)) },
+      { clock: manualClock() }
+    )
+    api.hydrate(prop({ allowedActions: ['read', 'seen', 'archive', 'unarchive'] }))
+    const view = api.view('snoozed')
+    await view.load({ filter: 'snoozed' })
+    assert.deepEqual(urls(), [`get ${BASE}`])
+    assert.equal(view.store.getSnapshot().filter, 'all')
+    assert.deepEqual(idsOf(view.store.getSnapshot().items), [A])
+  })
+
+  // Fails if `batch('seen')` gives the tracker no way to tell which ids failed.
+  test("batch('seen') resolves with the ids the server took", async ({ assert }) => {
+    const { api, table } = await loaded({
+      [`post ${BASE}/seen/items`]: answer('seen', [A, B], counts(2, 0, 10)),
+    })
+    assert.deepEqual(await api.batch('seen', [A, B]), [A, B])
+    table[`post ${BASE}/seen/items`] = failed
+    assert.deepEqual(await api.batch('seen', [A]), [])
   })
 })

@@ -74,7 +74,7 @@ test.group('GET /:id/open with an id the row no longer has', (group) => {
   }) => {
     const { manager, get } = await setup()
     const row = await manager.store(me, InboxMessage.make('Invoice').type('test').url('/inv/1'))
-    await manager.snooze(me, [row!.id], new Date(Date.now() - 60_000))
+    await manager.snooze(me, [row!.id], new Date(Date.now() - 30_000))
 
     const res = await get('1', `/${row!.id}/open`)
     assert.equal(res.status, 302)

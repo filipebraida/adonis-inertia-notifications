@@ -45,7 +45,7 @@ test.group('commands | inbox:unsnooze', () => {
     const later = await store(me, 'Later')
     const theirs = await store(other, 'Theirs')
     arrived.length = 0
-    const past = new Date(Date.now() - 60_000)
+    const past = new Date(Date.now() - 30_000)
     await manager.snooze(me, [mine], past)
     await manager.snooze(other, [theirs], past)
     await manager.snooze(me, [later], new Date(Date.now() + 60 * 60_000))

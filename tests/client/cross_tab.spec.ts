@@ -156,6 +156,24 @@ test.group('connectCrossTab', (group) => {
     disposeB()
   })
 
+  // Fails if the relay of a bulk change that touched no row is dropped by the other tab's
+  // reader: it would miss the counts the server sent with it.
+  test('a "mark all" that changed no row still reaches the other tab', async ({ assert }) => {
+    const a = await tab()
+    const b = await tab()
+    a.table[`post ${BASE}/read`] = ok({
+      change: { action: 'read', ids: [] },
+      counts: counts(0, 0, 10),
+    })
+    const disposeA = connectCrossTab(a.api, { BroadcastChannel: BC })
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    await a.api.markAllRead()
+    await tick()
+    assert.deepEqual(b.state().counts, counts(0, 0, 10))
+    disposeA()
+    disposeB()
+  })
+
   test('tabs of different inboxes ignore each other', async ({ assert }) => {
     // Same browser, two tenants (or a stale tab of a previous user).
     const a = await tab({ channel: 'notifications/tenants/a/users/1' })

@@ -167,4 +167,24 @@ test.group('Inbox store | mute', (group) => {
     assert.equal(right.state().counts.unread, 3)
     off.forEach((dispose) => dispose())
   })
+
+  // Fails if a failed mute rolls back over a newer mute of the thread (here, one from
+  // another tab that the server confirmed).
+  test('a failed mute does not undo a newer mute of the thread', async ({ assert }) => {
+    const gate = deferred<HttpResponseLike>()
+    const { api, state, muted } = await loaded({
+      [`post ${BASE}/${R1}/mute`]: () => gate.promise,
+    })
+    const muting = api.mute(state().items[0])
+    await api.receive({
+      event: 'changed',
+      change: { action: 'mute', ids: [], group: THREAD },
+      counts: counts(3, 3, 10),
+    })
+    gate.resolve(failed)
+    await muting
+
+    assert.deepEqual(muted(), { [R1]: true, [R2]: true, [P]: false })
+    assert.isNotNull(state().actionError)
+  })
 })

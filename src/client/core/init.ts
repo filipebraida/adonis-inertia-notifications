@@ -179,8 +179,11 @@ export function initNotifications(
   const poll = opts.poll
   const crossTab = opts.crossTab ?? true
   const requestTimeout = opts.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT
-  if (!(requestTimeout > 0) || !Number.isFinite(requestTimeout)) {
-    throw new RangeError(`${LOG_PREFIX} requestTimeout must be a positive number of ms`)
+  // `setTimeout` fires at once past 2^31 − 1 ms (24.8 days).
+  if (!(requestTimeout > 0) || !Number.isFinite(requestTimeout) || requestTimeout > 2 ** 31 - 1) {
+    throw new RangeError(
+      `${LOG_PREFIX} requestTimeout must be a positive number of ms, at most 2147483647`
+    )
   }
 
   const toast = createToastApi({

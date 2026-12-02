@@ -136,6 +136,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 
 ### Client: snooze, mute, request timeout, tail check
 
+May break an app's typecheck: `InboxView` gains `verify()` and
+`InboxViewState` gains `verifyFrom` (hand-written mocks of them),
+`InboxBatchAction` gains `'snooze' | 'unsnooze'` (exhaustive switches), and
+`batch()` resolves with `string[]` instead of `void`.
+
 - `inbox.snooze(id, until)`, `unsnooze(id)`, `batch('snooze', ids, {
 until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   `useNotifications()`): optimistic in every view, rolled back on failure.
@@ -149,24 +154,39 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   ended are still waiting to be brought back (a read brings back at most
   20), it is that past instant, so an open tab reads again (backing off
   while it stays the same) instead of waiting for the next visit.
-- The store refreshes at the next snooze end (`counts.wakeAt`), immediately
-  when it already passed, in steps of at most 24 days; a snooze still due
-  after the refresh waits 5 s, doubling up to 5 minutes. A failure says
-  nothing. `destroy()` cancels it.
+- The store wakes at the next snooze end (`counts.wakeAt`), immediately
+  when it already passed, in steps of at most 24 days: a counts request
+  with realtime connected, a full `refresh()` without. A snooze still due
+  after a wake that brought nothing back waits 5 s, doubling up to 5
+  minutes, whatever `wakeAt` says; a loaded row still due after three wakes
+  stops counting until it changes. The page coming back to the front arms
+  it again. A failure says nothing; `destroy()` and another inbox cancel it.
+- `snooze()` and `batch('snooze')` refuse an `until` not in the future
+  (`RangeError`, nothing changed); so does `inbox.snooze()` on the server,
+  beyond the 60 s of clock skew the route allows.
+- A `snoozed` view loads `all` when `snooze` is not in `allowedActions`.
 - `isRealtimeMessage` (and the cross-tab reader) accept `snooze` (with a
   valid `until`), `unsnooze`, and `mute`/`unmute` with a non-empty `group`
-  and `ids: []`; any other change must name ids.
+  and `ids: []`; `ids: []` is also accepted for the bulk and batch actions
+  (a "mark all" that found no row), not for `complete`, `update`, `retract`.
 - **Behaviour change:** the "seen" reports and `markAllSeen()` fail silently:
   no `actionError` (no banner, no toast), and they leave an earlier failure
   on screen.
-- `initNotifications({ requestTimeout })` (default 30000 ms): an inbox
-  request without an answer is aborted (`InertiaBindings.request` takes an
-  optional `{ signal }`) and fails with `InboxTimeoutError`.
+- `initNotifications({ requestTimeout })` (default 30000 ms, at most
+  2147483647): an inbox request without an answer is aborted
+  (`InertiaBindings.request` takes an optional `{ signal }`) and fails with
+  `InboxTimeoutError`. A timed-out action is rolled back, then its items
+  and the counts are read again, since the server may have applied it (the
+  error clears when it did; more than 25 items reload the lists instead).
+- `batch()` resolves with the ids of the requests the server took.
 - A poll (`refresh({ list: false })`) that finds unread rising reloads the
   loaded views.
-- After a background reload merges the first page of a deep list, the rows
-  below it are "to verify" (`verifyFrom`): `view.verify()`, and `loadMore()`
-  first, read them again page by page through the same paged request.
+- When realtime messages may have been lost (a reconnect after a
+  disconnect, or a moved revision without realtime) and a background reload
+  merged only the first page of a deep list, the rows below it are "to
+  verify" (`verifyFrom`). `view.verify()` reads them all again in one
+  request (`per_page`, up to 100 a request) and merges them; `loadMore()`
+  never waits for it, and starts it in the background.
 
 ### Collapsing with actors
 

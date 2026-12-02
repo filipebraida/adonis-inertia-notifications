@@ -489,6 +489,13 @@ test.group('initNotifications | setup errors', () => {
     assert.isNull(getNotificationsClient())
   })
 
+  // Fails if a timeout past setTimeout's limit (which would fire at once) is taken.
+  test('a request timeout past 2^31 − 1 ms throws', ({ assert }) => {
+    assert.throws(() => init(routedBindings(), { requestTimeout: 2 ** 31 }), RangeError)
+    assert.isNull(getNotificationsClient())
+    init(routedBindings(), { requestTimeout: 2 ** 31 - 1 }).destroy()
+  })
+
   // Fails if `requestTimeout` does not reach the inbox's requests.
   test('requestTimeout bounds the inbox requests', async ({ assert }) => {
     const bindings = routedBindings()
