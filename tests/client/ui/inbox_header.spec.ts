@@ -15,6 +15,7 @@ import {
   toggleSelected,
 } from '../../../src/client/ui/inbox_header.ts'
 import { batchControls } from '../../../src/client/ui/inbox_item.ts'
+import { SCOPE_CASES } from '../../fixtures/scope_cases.ts'
 import type { InboxSharedState } from '../../../src/client/core/inbox_store.ts'
 
 const ALL = ['read', 'unread', 'archive', 'unarchive', 'delete']
@@ -241,5 +242,14 @@ test.group('inbox header helpers', () => {
       inboxTabId('inbox', { filter: 'unread', tab: 'urgent' }),
       inboxTabId('inbox', { filter: 'all', tab: 'urgent' })
     )
+  })
+
+  test('listScope reads the shared table of urls as the server does', ({ assert }) => {
+    for (const c of SCOPE_CASES) {
+      const state = shared({
+        allowedActions: c.archive ? ALL : ['read', 'unread'],
+      })
+      assert.deepEqual(listScope(`/inbox?${c.query}`, state), c.scope, c.query)
+    }
   })
 })

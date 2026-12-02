@@ -7,6 +7,7 @@ import { InertiaFactory } from '@adonisjs/inertia/factories'
 import type { AlwaysProp, PageProps } from '@adonisjs/inertia/types'
 
 import { shareInbox } from '../../src/http/shared_props.js'
+import { SCOPE_CASES } from '../fixtures/scope_cases.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
@@ -660,6 +661,20 @@ test.group('InboxManager.page', (group) => {
     const empty = await manager.page(makeCtx({ auth: withUser(2) }))
     assert.isNull(empty.revision)
     assert.isNull(empty.nextCursor)
+  })
+
+  test('reads the shared table of urls as the browser does', async ({ assert }) => {
+    const archiving = await setup(CENTER)
+    const without = await setup({ ...CENTER, actions: { archive: false } })
+    for (const c of SCOPE_CASES) {
+      const { manager } = c.archive ? archiving : without
+      const props = await manager.page(makeCtx({ auth: withUser(), url: `/?${c.query}` }))
+      assert.deepEqual(
+        { filter: props.filter, tab: props.tab, category: props.category },
+        c.scope,
+        c.query
+      )
+    }
   })
 
   test('throws a 401 without a user', async ({ assert }) => {

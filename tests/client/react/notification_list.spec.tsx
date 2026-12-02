@@ -618,6 +618,105 @@ test.group('NotificationList', (group) => {
     assert.deepEqual(gets(), [''])
   })
 
+  test('back to the page after an archive from the bell: the restored rows reload once', async ({
+    assert,
+  }) => {
+    const { gets, client, inboxProp, bindings } = await boot({
+      shared: { revision: 'r1' },
+      pages: [{ items: [row(ID2, { title: 'Kept' })], nextCursor: null }],
+    })
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: { data: [row(ID1, { title: 'Archived away' }), row(ID2, { title: 'Kept' })] },
+      nextCursor: null,
+      revision: 'r1',
+    }
+    // The first visit: the server's rows, no request.
+    let m = mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [])
+    // To another page; X is archived from the bell meanwhile.
+    m.view.unmount()
+    await settle()
+    await act(async () => {
+      await client.inbox.archive(ID1)
+    })
+    // Back: Inertia restores the page and its props from history.
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
+    m = mount({ initial })
+    await settle()
+    assert.deepEqual(
+      gets().filter((url) => url === ''),
+      ['']
+    )
+    assert.deepEqual(m.titles(), ['Kept'])
+  })
+
+  test('back to the page after a realtime arrival: reloaded; after nothing: no request', async ({
+    assert,
+  }) => {
+    const { gets, adapter, inboxProp, bindings } = await boot({
+      shared: { revision: 'r1' },
+      items: { [ID0]: row(ID0, { title: 'Arrived' }) },
+      pages: [{ items: [row(ID0, { title: 'Arrived' }), row(ID1)], nextCursor: null }],
+    })
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: [row(ID1)],
+      nextCursor: null,
+      revision: 'r1',
+    }
+    let m = mount({ initial })
+    await settle()
+    m.view.unmount()
+    await settle()
+    // Nothing happened while away: the restored rows are current.
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
+    m = mount({ initial })
+    await settle()
+    assert.deepEqual(gets(), [])
+    m.view.unmount()
+    await settle()
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
+    m = mount({ initial })
+    await settle()
+    assert.include(gets(), '')
+    assert.include(m.titles(), 'Arrived')
+  })
+
+  test('a page the server sends for this visit is trusted, whatever happened before', async ({
+    assert,
+  }) => {
+    const { gets, client, inboxProp, bindings } = await boot({ shared: { revision: 'r1' } })
+    await act(async () => {
+      await client.inbox.read(ID1)
+    })
+    assert.isAbove(client.inbox.store.getSnapshot().changes, 0)
+    // A visit: the server's page, with its own revision.
+    await act(async () => bindings.emitPage({ inbox: { ...inboxProp, revision: 'r2' } }))
+    const before = gets().length
+    mount({
+      initial: {
+        filter: 'all',
+        tab: null,
+        category: null,
+        notifications: [row(ID2)],
+        nextCursor: null,
+        revision: 'r2',
+      },
+    })
+    await settle()
+    assert.lengthOf(gets(), before)
+  })
+
   test('rows of the same revision are not loaded again', async ({ assert }) => {
     const { gets } = await boot({ shared: { revision: 'r1' } })
     const initial = {
@@ -704,6 +803,23 @@ test.group('NotificationList', (group) => {
     await settle()
     assert.deepEqual(gets(), ['', '?filter=unread', '?filter=archived'])
     assert.equal(m.tab('all').getAttribute('href'), '/notifications?team=3')
+  })
+
+  test('a visit back to the address the list wrote from is the page’s, not the stale write', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    assert.equal(here(), '/notifications?filter=unread')
+    // A visit with preserveState back to the original address.
+    window.history.replaceState({}, '', '/notifications')
+    m.view.rerender(<NotificationList />)
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=unread', ''])
+    assert.deepEqual(m.current(), ['all', 'category:'])
   })
 
   test('no inbox prop: the empty state, one warning, no request', async ({ assert }) => {

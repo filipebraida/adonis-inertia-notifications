@@ -6,6 +6,7 @@
 // the links of a list page and the scope a page reads back from its url.
 // Pure: no DOM, so any framework (and a server render) shares them.
 
+import { askedScope, INBOX_FILTERS, scopeFallback } from '../../inbox_scope.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxSharedState } from '../core/inbox_store.js'
 import {
@@ -223,8 +224,7 @@ export function listHref(scope: InboxScope, url?: string, pageName?: string): st
   return `${target.pathname}${search ? `?${search}` : ''}`
 }
 
-/** The built-in filters, in the order of their tabs. */
-export const INBOX_FILTERS: readonly InboxFilter[] = ['all', 'unread', 'archived']
+export { INBOX_FILTERS }
 
 /**
  * The scope a list page shows, read from its url (what `listHref` links
@@ -242,15 +242,11 @@ export function listScope(
   state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'> & { ready?: boolean }
 ): InboxScope {
   const query = new URL(url, 'http://localhost').searchParams
-  const filter = query.get('filter')
-  const asked: InboxScope = {
-    filter:
-      filter !== null && INBOX_FILTERS.includes(filter as InboxFilter)
-        ? (filter as InboxFilter)
-        : 'all',
-    tab: query.get('tab') || null,
-    category: query.get('category') || null,
-  }
+  const asked: InboxScope = askedScope({
+    filter: query.get('filter'),
+    tab: query.get('tab'),
+    category: query.get('category'),
+  })
   if (state.ready === false) return asked
   return fallbackScope(state, asked) ?? asked
 }
@@ -289,14 +285,13 @@ export function fallbackScope(
   state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'>,
   scope: InboxScope
 ): InboxScope | null {
-  const tabGone = scope.tab !== null && !state.tabs.some((t) => t.key === scope.tab)
-  const archiveGone = scope.filter === 'archived' && !state.allowedActions.includes('archive')
-  const categoryGone =
-    scope.category !== null &&
-    state.categories.length > 0 &&
-    !state.categories.some((c) => c.key === scope.category)
-  if (!tabGone && !archiveGone && !categoryGone) return null
-  return tabGone || archiveGone
-    ? { filter: 'all', tab: null, category: categoryGone ? null : scope.category }
-    : { ...scope, category: null }
+  // The same rule as `inbox.page()` on the server.
+  return scopeFallback(
+    {
+      tabs: state.tabs.map((t) => t.key),
+      categories: state.categories.map((c) => c.key),
+      archive: state.allowedActions.includes('archive'),
+    },
+    scope
+  )
 }

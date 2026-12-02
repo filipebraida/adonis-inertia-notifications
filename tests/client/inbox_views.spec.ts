@@ -2224,4 +2224,41 @@ test.group('Inbox views | server snapshots and prime', () => {
     assert.isTrue(api.store.getSnapshot().inboxAbsent)
     assert.isFalse(serverSharedState(prop()).inboxAbsent)
   })
+
+  test('changes: confirmed actions, applied messages and moved counts since the last server page', async ({
+    assert,
+  }) => {
+    const { api, table } = inboxWith({
+      [`post ${BASE}/${A}/archive`]: change('archive', [A], counts(1, 1, 5)),
+      [`post ${BASE}/${B}/read`]: fail(),
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 9) }),
+    })
+    api.hydrate(prop({ revision: 'r1' }))
+    const changes = () => api.store.getSnapshot().changes
+    assert.equal(changes(), 0)
+    await api.archive(A)
+    assert.equal(changes(), 1)
+    // A failed action changed nothing.
+    await api.read(B)
+    assert.equal(changes(), 1)
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [C] },
+      counts: counts(0, 0, 6),
+    })
+    assert.equal(changes(), 2)
+    // A page restored from history (or a client visit) resets nothing…
+    api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    await tick()
+    // …though its refresh brought other counts: one more change.
+    assert.equal(changes(), 3)
+    // Counts that did not move are no change.
+    table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 10) })
+    await api.refresh({ list: false })
+    assert.equal(changes(), 3)
+    // A page from the server starts over, whatever its revision.
+    api.hydrate(prop({ revision: 'r1' }))
+    assert.equal(changes(), 0)
+    assert.equal(serverSharedState(prop()).changes, 0)
+  })
 })

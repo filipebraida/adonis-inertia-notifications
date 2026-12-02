@@ -1922,13 +1922,48 @@ right one current (real links: they work before the JavaScript loads and
 open in a new tab), and the browser hydrates the same markup:
 
 ```tsx
-// inertia/app.tsx and inertia/ssr.tsx, in createInertiaApp
-setup: ({ el, App, props }) => (
-  <NotificationsProvider page={props.initialPage}>
-    <App {...props} />
-  </NotificationsProvider>
-)
-// app.tsx: hydrateRoot(el, ...) with that tree; ssr.tsx: return that tree.
+// inertia/app.tsx (browser entry)
+import { createInertiaApp } from '@inertiajs/react'
+import { hydrateRoot } from 'react-dom/client'
+import { Transmit } from '@adonisjs/transmit-client'
+import {
+  initNotifications,
+  NotificationsProvider,
+  Toaster,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/react'
+
+initNotifications({
+  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+})
+
+createInertiaApp({
+  /* resolve, title… */
+  setup: ({ el, App, props }) =>
+    hydrateRoot(
+      el,
+      <NotificationsProvider page={props.initialPage}>
+        <App {...props} />
+        <Toaster />
+      </NotificationsProvider>
+    ),
+})
+
+// inertia/ssr.tsx (server entry): the same tree at the same position,
+// and no initNotifications
+import { NotificationsProvider, Toaster } from 'adonis-inertia-notifications/react'
+
+createInertiaApp({
+  page,
+  render: renderToString,
+  /* resolve… */
+  setup: ({ App, props }) => (
+    <NotificationsProvider page={props.initialPage}>
+      <App {...props} />
+      <Toaster />
+    </NotificationsProvider>
+  ),
+})
 ```
 
 `page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
@@ -1971,10 +2006,28 @@ own wins). Let the browser write its zone to a cookie and pass it back, so
 only the very first visit can regroup the day headings after hydration:
 
 ```ts
-// inertia/app.tsx
+// inertia/app.tsx: the browser tells its zone
 document.cookie = `tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}; path=/; max-age=31536000; samesite=lax`
-// a middleware or the Inertia shared data: tz: ctx.request.cookie('tz') ?? null (plain cookie)
-// both entries: <NotificationsProvider page={props.initialPage} timeZone={props.initialPage.props.tz ?? undefined}>
+
+// app/middleware/inertia_middleware.ts, in share(): the browser wrote it,
+// so it is a plain (unsigned, unencrypted) cookie; check it is a zone
+function timeZoneOf(ctx: HttpContext): string | null {
+  const zone = ctx.request.plainCookie('tz', { encoded: false })
+  if (typeof zone !== 'string' || zone === '') return null
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone })
+    return zone
+  } catch {
+    return null
+  }
+}
+// share: { ...shareInbox(ctx), tz: timeZoneOf(ctx) }
+
+// both entries
+<NotificationsProvider
+  page={props.initialPage}
+  timeZone={(props.initialPage.props.tz as string | null) ?? undefined}
+>
 ```
 
 **No inbox prop.** A page without the inbox shared prop (a guest page,

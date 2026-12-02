@@ -364,6 +364,13 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `NotificationsProvider` feeds the store on the browser's first render if
   Inertia has not, and takes `timeZone`. `InboxView.reload()` reloads a
   view in the background; `useSelection(view, { initial })`.
+- The shared state gains `changes`: confirmed own actions, applied
+  messages and moved counts since the last page the server sent. A list
+  page restored from history reloads its rows in the background when its
+  revision differs from the store's or `changes` is not 0. `inbox.page()`
+  and the browser read a url's scope with one rule (`src/inbox_scope.ts`:
+  a gone tab or the archive without archiving means every item, a valid
+  category kept), so the server's rows are the ones the list keeps.
 - `InertiaBindings.setUrl(url, { replace })` (optional): Inertia's
   client-side `router.push`/`replace`, used to sync the list page's url.
 - Translation keys `inbox_load_more`, `inbox_today`, `inbox_yesterday`

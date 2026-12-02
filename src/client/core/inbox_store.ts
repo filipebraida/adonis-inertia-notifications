@@ -65,6 +65,14 @@ export interface InboxSharedState {
    * logged out (`null`). A list then has nothing to wait for.
    */
   inboxAbsent: boolean
+  /**
+   * How many changes this store saw since the last page the server sent
+   * (any visit): confirmed own actions, applied realtime or other-tab
+   * messages, counts a refresh found moved. A page restored from history
+   * describes the inbox as it was at its `revision`: its rows are current
+   * only while the revision matches and this is 0.
+   */
+  changes: number
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -284,6 +292,7 @@ function initialShared(): InboxSharedState {
     actionError: null,
     pendingActions: {},
     inboxAbsent: false,
+    changes: 0,
   }
 }
 
@@ -591,6 +600,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const counts = latest(get().counts, next)
     if (counts !== get().counts) patch({ counts })
   }
+
+  /** Something changed the inbox since the last server page (see `changes`). */
+  const changed = () => patch({ changes: get().changes + 1 })
+
+  /** The numbers of two counts, their stamps aside. */
+  const sameNumbers = (a: InboxCounts, b: InboxCounts) =>
+    sameCounts({ ...a, at: 0 }, { ...b, at: 0 })
 
   // Bumped when the inbox starts belonging to someone else (logout, another
   // user or tenant, another endpoint). An answer from before that describes
@@ -1268,6 +1284,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           changeView(v, action, again, known, now, opts.result)
         }
       }
+      changed()
       emit(msg)
     } catch (error) {
       // No copy takes the failed steps from here on. The rows put back
@@ -1445,7 +1462,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     try {
       const res = await http.counts()
       // A logout or a newer load since then already decided the counts.
-      if (mine === pageSeq) setCounts(res.counts)
+      if (mine === pageSeq) {
+        const before = get().counts
+        setCounts(res.counts)
+        if (!sameNumbers(before, get().counts)) changed()
+      }
     } catch {
       // The next poll, reconnect or server answer tries again.
     }
@@ -1600,6 +1621,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const next: Partial<InboxSharedState> = {}
       if (!s.ready) next.ready = true
       if (s.inboxAbsent) next.inboxAbsent = false
+      // The server's page is the inbox as it is now: count from here.
+      if (source === 'server' && s.changes !== 0) next.changes = 0
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
       if (prop.revision !== s.revision) next.revision = prop.revision
@@ -1749,6 +1772,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // caller tell them apart without this store caring.
     async receive(msg) {
       if (destroyed) return
+      changed()
       // The bell shows the new counts now; lists in flight wait for their page.
       setCounts(msg.counts)
       const known = collectKnown()

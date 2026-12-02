@@ -14,6 +14,7 @@ import {
   E_INBOX_UNKNOWN_TAB,
 } from '../errors.js'
 import { listValidator } from '../http/validators.js'
+import { resolveScope } from '../inbox_scope.js'
 import type {
   InboxBroadcaster,
   InboxChange,
@@ -568,17 +569,27 @@ export class InboxManager {
       throw new E_INBOX_UNKNOWN_CATEGORY([opts.category])
     }
 
-    const query = await this.#pageQuery(ctx.request.qs())
+    const qs = ctx.request.qs()
+    const query = await this.#pageQuery(qs)
     const cursor = query.cursor
     const perPage = query.per_page
+    // The scope of the url by the browser's own rule (`resolveScope`): a
+    // tab, archive or category the app does not offer falls back exactly as
+    // the list page does, so the rows rendered here are the ones it shows.
+    const fromUrl = resolveScope(
+      {
+        tabs: this.config.tabs.map((t) => t.key),
+        categories,
+        archive: this.config.actions.archive,
+      },
+      qs
+    )
+    // Without configured categories any stored value is one, within the list route's bound.
+    if (fromUrl.category !== null && fromUrl.category.length > 255) fromUrl.category = null
     // Options win over the query string, as the reference's page does.
-    const tab = opts.tab ?? query.tab
-    const category = opts.category ?? query.category
-    // The archive only exists while archiving is allowed: a stale
-    // `?filter=archived` lists every item, as the client falls back.
-    const asked =
-      query.filter === 'archived' && !this.config.actions.archive ? undefined : query.filter
-    const filter = opts.filter ?? asked ?? 'all'
+    const tab = opts.tab ?? fromUrl.tab ?? undefined
+    const category = opts.category ?? fromUrl.category ?? undefined
+    const filter = opts.filter ?? fromUrl.filter
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -636,7 +647,7 @@ export class InboxManager {
   }
 
   /**
-   * Same rules as the list route, but a bad field (a stale or hand-edited
+   * The cursor and the page size, by the list route's rules, but a bad field (a stale or hand-edited
    * link) is dropped instead of failing the page: a validation error on a
    * GET page would only redirect back to itself. Each field is validated
    * alone, so a bad `per_page` never costs the page its `tab`.
@@ -644,13 +655,10 @@ export class InboxManager {
   async #pageQuery(qs: Record<string, unknown>) {
     this.#pageValidator ??= listValidator(this.config)
     const valid: {
-      filter?: InboxFilter
-      tab?: string
-      category?: string
       cursor?: string
       per_page?: number
     } = {}
-    for (const field of ['filter', 'tab', 'category', 'cursor', 'per_page'] as const) {
+    for (const field of ['cursor', 'per_page'] as const) {
       if (qs[field] === undefined) continue
       const [error, value] = await this.#pageValidator.tryValidate({ [field]: qs[field] })
       if (!error) Object.assign(valid, { [field]: value[field] })

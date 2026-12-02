@@ -215,6 +215,12 @@ export function NotificationList({
         ? written.href
         : location
 
+  // Once the address bar left where it was, the written url has served:
+  // a later visit back to that address (`preserveState`) is the page's.
+  useEffect(() => {
+    if (written !== null && location !== undefined && location !== written.from) setWritten(null)
+  }, [written, location])
+
   const wanted = syncUrl && url !== undefined ? listScope(url, shared) : null
   const wantedKey = wanted && `${wanted.filter}|${wanted.tab ?? ''}|${wanted.category ?? ''}`
 
@@ -321,9 +327,10 @@ export function NotificationList({
 
   // Rows given by a page that may be old (one Inertia restored from the
   // history after the list left): shown at once, then loaded again in the
-  // background, once. Old when the store knows a newer revision than the
-  // page's; without a revision, whenever the list mounts after the app
-  // hydrated.
+  // background, once. Old when the store knows another revision than the
+  // page's, or saw changes since the server's last page (an action from
+  // the bell, a realtime message while the list was away); without a
+  // revision, whenever the list mounts after the app hydrated.
   const reloaded = useRef(false)
   const givenRevision = given?.revision
   useEffect(() => {
@@ -333,7 +340,11 @@ export function NotificationList({
     if (live.items !== givenItems) return
     const store = inbox.store.getSnapshot()
     if (givenRevision !== undefined) {
-      if (!store.ready || store.revision === givenRevision) return
+      // Current while the revision matches and nothing changed since the
+      // server's last page: a page the server just sent for this visit
+      // resets `changes`, one restored from history does not.
+      if (!store.ready) return
+      if (store.revision === givenRevision && store.changes === 0) return
     } else if (mountedHydrating) {
       return
     }
