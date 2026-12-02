@@ -72,11 +72,28 @@
 
 ## Pendências herdadas da Etapa 3 (entram nesta etapa, na task indicada)
 
+- **Chegada sem tempo real, detectada por marca e não por conta (Task 0, antes das demais):** hoje, só com polling, o cliente deduz "chegou algo" pela subida de `counts.unread`, descontando as ações próprias em andamento (`owedUnread`, `backOut`, `takeAnswerCounts`). Cinco rodadas de revisão da Etapa 3 fecharam janelas dessa dedução e restaram quatro, todas estreitas: (a) no `refresh()` completo e na recarga após lote expirado, a leitura de contagens corre ao lado da leitura das páginas e entra calada, então uma chegada entre as duas leituras fica sem linha; (b) `fetchPage` aceita contagens caladas com uma escrita própria em andamento; (c) `setRealtime(true)` na primeira assinatura esquece uma subida devida sem recarregar; (d) `reloadLoaded` limpa a subida devida antes de a recarga terminar, e uma recarga que falha a perde. Sintoma comum: o sino conta o item e a lista aberta não o mostra até uma navegação. **Correção de desenho:** as contagens passam a levar `latest` (o maior `id` não arquivado do dono no tenant; soneca vencida e substituição por `key` já trocam o `id`), e o store guarda o maior `latest` que veio junto de uma leitura de página; sem tempo real, qualquer resposta com `latest` maior que esse recarrega as listas uma vez. A aritmética de `owedUnread` sai. Testes: os cenários de `tests/client` que hoje cobrem `owedUnread` continuam passando sem mudança de expectativa, mais um teste por janela (a)–(d). Roda nos três bancos (a consulta de contagens muda).
 - **`configure` não acha a migração do kit** porque ela mora no módulo de notificações, não em `database/migrations` (Task 1): `configure` aceita o diretório de migrações configurado no app e, quando não encontra a de criação, publica a nova sem falhar; teste com um app cujo caminho é de módulo.
 - **`fake()` do Facteur não chama `shouldSend()`** (Task 9): documentar que teste de "categoria desligada não envia" manda de verdade com o canal trocado por um canal de teste; o pacote oferece esse canal de teste se ainda não houver.
 - **Só registradas, sem correção prevista:** WebKit/Safari, Firefox, leitor de tela e toque reais continuam sem verificação (o Playwright WebKit pede bibliotecas de sistema com sudo); o autor decide quando verificar.
 
 ---
+
+### Task 0: Chegada sem tempo real por marca `latest`
+
+**Ler:** a primeira pendência herdada acima; `src/client/core/inbox_store.ts` (`takeAnswerCounts`, `catchUp`, `backOut`, `refreshLists`, `fetchPage`); os relatórios das rodadas D, E e F não existem mais (o diretório de trabalho da Etapa 3 foi apagado): a descrição acima é a especificação.
+
+**Files:**
+- Modify: `src/wire.ts`, `src/inbox/inbox_query.ts`, `src/inbox/inbox_manager.ts`, `src/client/core/inbox_store.ts`, `README.md`, `CHANGELOG.md`
+- Test: `tests/inbox/counts.spec.ts`, `tests/client/inbox_store.spec.ts`, `tests/client/inbox_snooze.spec.ts`
+
+**Interfaces — Produces:**
+- `InboxCounts.latest?: string | null` (maior `id` não arquivado do dono no tenant, na mesma consulta das contagens; ausente em servidor antigo = o cliente mantém o comportamento por contagem só nesse caso, ou nenhum, a decidir na task com teste).
+- Store: `listsLatest` (maior `latest` recebido junto de uma leitura de página); sem tempo real, resposta com `latest > listsLatest` recarrega as listas carregadas uma vez, com a cauda marcada; nada disso roda com tempo real ativo.
+
+- [ ] Testes de contagem nos três bancos: `latest` com e sem itens, com arquivado no topo, depois de soneca vencida e de substituição por `key`; isolamento por dono e tenant.
+- [ ] Testes do store: os existentes de chegada sem tempo real, mais as janelas (a)–(d); ação própria que não cria item nunca recarrega; nenhuma recarga em laço.
+- [ ] Implementar, remover `owedUnread`/`backOut`. Verificações + MySQL. Commit.
 
 ### Task 1: Contrato, configuração e migração
 
