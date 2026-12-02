@@ -459,22 +459,41 @@ export function NotificationList({
   // capture phase at the window: it sees the window's own scroll and the
   // scroll of any element (which does not bubble), whichever ancestor turns
   // out to scroll the list, now or after the layout changed.
+  //
+  // That listener hears every scroll of the page, and a check walks the
+  // ancestors reading layout (scrollHeight, computed styles), so it is kept
+  // cheap: a scroll of a box that does not contain the list (a sidebar, a
+  // code block) cannot move it and is ignored, and the rest are coalesced
+  // into one check per animation frame.
   useEffect(() => {
     let holding = false
+    let frame: number | null = null
     const check = () => {
+      frame = null
       const element = root.current
       const scrolled = element !== null && offsetInScroller(element, latest.current.scrollRoot) < 0
       if (scrolled === holding) return
       holding = scrolled
       view.holdArrivals(scrolled)
     }
+    const schedule = () => {
+      if (frame === null) frame = requestAnimationFrame(check)
+    }
+    const onScroll = (event: Event) => {
+      // The window is not a Node; the document and its root element contain the list.
+      const target = event.target
+      const element = root.current
+      if (target instanceof Node && element !== null && !target.contains(element)) return
+      schedule()
+    }
     check()
     const options = { capture: true, passive: true }
-    window.addEventListener('scroll', check, options)
-    window.addEventListener('resize', check, { passive: true })
+    window.addEventListener('scroll', onScroll, options)
+    window.addEventListener('resize', schedule, { passive: true })
     return () => {
-      window.removeEventListener('scroll', check, options)
-      window.removeEventListener('resize', check)
+      window.removeEventListener('scroll', onScroll, options)
+      window.removeEventListener('resize', schedule)
+      if (frame !== null) cancelAnimationFrame(frame)
       if (holding) view.holdArrivals(false)
     }
   }, [view])

@@ -93,6 +93,9 @@ function scrollable(el: HTMLElement, scrollHeight: number, clientHeight: number)
   Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true })
 }
 
+/** Resolves after the next animation frame, once its callbacks ran. */
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
 /** The page's address (happy-dom starts on about:blank, where the history cannot change it). */
 function visitUrl(url: string) {
   const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
@@ -1259,6 +1262,40 @@ test.group('NotificationList', (group) => {
     const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
     const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
     assert.isUndefined(watching[0].options.root)
+  })
+
+  test('the hold ignores scrolls of unrelated boxes and checks once per frame', async ({
+    assert,
+  }) => {
+    await boot()
+    let other!: HTMLDivElement
+    const m = mount({}, (node) => (
+      <div>
+        <div ref={(el) => void (el && (other = el))} style={{ overflowY: 'auto' }} />
+        {node}
+      </div>
+    ))
+    await settle()
+    // Each check measures the list: counting the measures counts the checks.
+    let measures = 0
+    m.page().getBoundingClientRect = () => {
+      measures++
+      return { top: -300 } as DOMRect
+    }
+
+    // A box beside the list (a sidebar, a code block) scrolls: no check.
+    await act(async () => fireEvent.scroll(other))
+    await act(async () => await nextFrame())
+    assert.equal(measures, 0)
+    assert.isFalse(view().holding)
+
+    // A burst of the window's scrolls in one frame: one check.
+    await act(async () => {
+      for (let i = 0; i < 5; i++) fireEvent.scroll(window)
+    })
+    await act(async () => await nextFrame())
+    assert.equal(measures, 1)
+    assert.isTrue(view().holding)
   })
 
   test('a background reload while three pages are loaded keeps the rows, the cursor and the sentinel', async ({
