@@ -268,11 +268,13 @@ export function useSeenTracking(
 
 /**
  * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of
- * them comes into view: an IntersectionObserver on that row (`root` is what
- * scrolls the list, `null` the window), so nothing runs per scroll event.
+ * them comes into view, or is above the view already (the reader scrolled
+ * past it: they read inside the rows to verify): an IntersectionObserver on
+ * that row (`root` is what scrolls the list, `null` the window), so nothing
+ * runs per scroll event.
  * A check that ends with rows still to verify (it failed) is tried again
  * on the next scroll of the page, coalesced into one animation frame, and
- * only while the row is in view: never in a loop.
+ * only while the row is in view or above it: never in a loop.
  */
 export function useTailVerification(
   view: Pick<InboxView, 'verify' | 'store'>,
@@ -314,11 +316,18 @@ export function useTailVerification(
         if (!disposed && view.store.getSnapshot().verifyFrom !== null) waiting = true
       })
     }
-    let visible = false
+    // In view, or above the scroll root's viewport: either way, the reader
+    // sees rows to verify.
+    let reached = false
     const observer = new IntersectionObserver(
       (entries) => {
-        visible = entries.some((entry) => entry.isIntersecting)
-        if (visible) run()
+        reached = entries.some(
+          (entry) =>
+            entry.isIntersecting ||
+            // `rootBounds` is null for a cross-origin root, where nothing is known.
+            (entry.rootBounds !== null && entry.boundingClientRect.bottom < entry.rootBounds.top)
+        )
+        if (reached) run()
       },
       { root: root() ?? null }
     )
@@ -327,7 +336,7 @@ export function useTailVerification(
       if (!waiting || frame !== null) return
       frame = requestAnimationFrame(() => {
         frame = null
-        if (!waiting || !visible) return
+        if (!waiting || !reached) return
         waiting = false
         run()
       })

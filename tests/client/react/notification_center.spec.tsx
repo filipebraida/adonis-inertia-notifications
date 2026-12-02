@@ -112,6 +112,20 @@ class FakeObserver {
       },
     ])
   }
+  /** Out of view, `above` or below the scroll root's viewport (0 to 500). */
+  outside(el: Element, where: 'above' | 'below') {
+    const top = where === 'above' ? -200 : 900
+    this.callback([
+      {
+        target: el,
+        isIntersecting: false,
+        intersectionRatio: 0,
+        boundingClientRect: { top, bottom: top + 60 } as DOMRectReadOnly,
+        rootBounds: { top: 0, bottom: 500 } as DOMRectReadOnly,
+        intersectionRect: { height: 0 } as DOMRectReadOnly,
+      },
+    ])
+  }
 }
 
 function stubObserver() {
@@ -882,6 +896,41 @@ test.group('NotificationCenter', (group) => {
     assert.equal(verifies(), 2)
     assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
     assert.deepEqual(m.titles(), ['Invoice 42 paid', 'Checked'])
+  })
+
+  // Fails if a reader already scrolled past the first row to verify (it is above the
+  // scroll root's viewport: they read inside the unverified tail) waits for it to scroll
+  // back into view; or if a row below the viewport starts the check; or if it runs twice.
+  test('the first row to verify above the viewport starts the check; below it does not', async ({
+    assert,
+  }) => {
+    const first = { items: [row(ID0)], nextCursor: ID0 }
+    const { client, gets } = await boot({
+      pages: [
+        first,
+        { items: [row(ID1), row(ID2)], nextCursor: null },
+        first,
+        { items: [row(ID1, { title: 'Checked' }), row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => client.inbox.view('center').loadMore())
+    await act(async () => refreshAfterLoss(client.inbox))
+    await settle()
+    const watcher = () =>
+      FakeObserver.instances.find(
+        (o) => o.options.threshold === undefined && o.observed.has(m.itemEl(ID1))
+      )!
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    await act(async () => watcher().outside(m.itemEl(ID1), 'below'))
+    await settle()
+    assert.equal(verifies(), 0)
+    await act(async () => watcher().outside(m.itemEl(ID1), 'above'))
+    await settle()
+    assert.equal(verifies(), 1)
+    assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
+    assert.include(m.titles(), 'Checked')
   })
 
   // Fails if the tail check picks a row the list does not render (an inner row of a
