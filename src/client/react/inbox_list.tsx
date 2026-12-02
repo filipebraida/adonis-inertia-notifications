@@ -332,11 +332,23 @@ export function useTailVerification(
       { root: root() ?? null }
     )
     observer.observe(element)
+    // A jump past the row (the End key, a scrollbar drag, scrollIntoView)
+    // takes it from below the viewport to above it without ever
+    // intersecting: the observer reports no change. So while it is not
+    // reached, a scroll frame looks where it is (once per frame).
+    const above = () => {
+      const top = root()?.getBoundingClientRect().top ?? 0
+      return element.getBoundingClientRect().bottom < top
+    }
     const onScroll = () => {
-      if (!waiting || frame !== null) return
+      if (frame !== null || running || (reached && !waiting)) return
       frame = requestAnimationFrame(() => {
         frame = null
-        if (!waiting || !reached) return
+        if (disposed || running) return
+        if (!reached) {
+          if (!above()) return
+          reached = true
+        } else if (!waiting) return
         waiting = false
         run()
       })

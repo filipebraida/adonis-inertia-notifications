@@ -3127,9 +3127,12 @@ background reload reads only the first page again, and the
 rows below it are "to verify": `verifyFrom` is set, and those rows have a
 lower id. The built-in lists read them again (`verify()`) once the first
 of them scrolls into view, or is above the view already (the reader is
-among them); a list of your own does the same, with an
-`IntersectionObserver` rather than a scroll handler, and calls `verify()`
-again on a later scroll while `verifyFrom` stays set (a check that failed):
+among them, or jumped past it: the End key, a scrollbar drag); a list of
+your own does the same, with an `IntersectionObserver` (plus, since the
+observer reports nothing for a row that goes from below the view to above
+it without intersecting, one position check per scroll frame while the row
+is not reached), and calls `verify()` again on a later scroll while
+`verifyFrom` stays set (a check that failed):
 
 <!-- mirror: tests/types/readme/verify.tsx -->
 

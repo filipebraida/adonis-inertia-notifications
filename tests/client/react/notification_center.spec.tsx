@@ -933,6 +933,55 @@ test.group('NotificationCenter', (group) => {
     assert.include(m.titles(), 'Checked')
   })
 
+  // Fails if a jump past the first row to verify (the End key, a scrollbar drag,
+  // scrollIntoView: from below the viewport straight to above it) starts nothing: the
+  // observer reports no change for a row that never intersected, so the next scroll
+  // frame must look where the row is. Seen in a browser.
+  test('a jump past the first row to verify starts the check on that scroll', async ({
+    assert,
+  }) => {
+    const first = { items: [row(ID0)], nextCursor: ID0 }
+    const { client, gets } = await boot({
+      pages: [
+        first,
+        { items: [row(ID1), row(ID2)], nextCursor: null },
+        first,
+        { items: [row(ID1, { title: 'Checked' }), row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => client.inbox.view('center').loadMore())
+    await act(async () => refreshAfterLoss(client.inbox))
+    await settle()
+    const watcher = () =>
+      FakeObserver.instances.find(
+        (o) => o.options.threshold === undefined && o.observed.has(m.itemEl(ID1))
+      )!
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    await act(async () => watcher().outside(m.itemEl(ID1), 'below'))
+    await settle()
+    assert.equal(verifies(), 0)
+    const scrollFrame = () =>
+      act(async () => {
+        fireEvent.scroll(m.scroller())
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      })
+    // Still below: a scroll starts nothing.
+    m.itemEl(ID1).getBoundingClientRect = () => ({ top: 900, bottom: 960 }) as DOMRect
+    m.scroller().getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect
+    await scrollFrame()
+    await settle()
+    assert.equal(verifies(), 0)
+    // The jump: above the scroller's viewport, with no observer notification.
+    m.itemEl(ID1).getBoundingClientRect = () => ({ top: -300, bottom: -240 }) as DOMRect
+    await scrollFrame()
+    await settle()
+    assert.equal(verifies(), 1)
+    assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
+    assert.include(m.titles(), 'Checked')
+  })
+
   // Fails if the tail check picks a row the list does not render (an inner row of a
   // collapsed group): it would never run. The group's head row triggers it instead.
   test('the first row to verify inside a collapsed group: its head row triggers the check', async ({
