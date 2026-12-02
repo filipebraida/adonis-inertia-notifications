@@ -35,6 +35,7 @@ const ACTIONS = {
   delete: true,
   update: true,
   retract: true,
+  // TODO(etapa-3 task 9): the store applies these four.
   snooze: false,
   unsnooze: false,
   mute: false,

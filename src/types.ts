@@ -44,6 +44,11 @@ export interface InboxTabConfig {
 }
 
 export interface InboxConfig {
+  /**
+   * The table of notifications. Defaults to `inbox_notifications`. The
+   * published migrations create that name: for another one, edit them
+   * (the create and the lifecycle one) before running them.
+   */
   table?: string
   notifiableType?: string
   routePrefix?: string
@@ -101,7 +106,11 @@ export interface InboxConfig {
   tabs?: InboxTabConfig[]
   /** Let users select items to change them together (`/batch`). Defaults to true. */
   selectable?: boolean
-  /** The table of muted groups. Defaults to `inbox_mutes`. */
+  /**
+   * The table of muted groups. Defaults to `inbox_mutes`. The published
+   * migrations create that name: for another one, edit them before
+   * running them.
+   */
   mutesTable?: string
   /**
    * At most `limit` notifications of a category reach a notifiable every

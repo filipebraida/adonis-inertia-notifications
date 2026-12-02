@@ -23,7 +23,8 @@ async function publishLifecycle(
     return
   }
   const contents = await readFile(createPath, 'utf8').catch(() => '')
-  if (contents.includes("'throttled'")) {
+  // Any quote style: a formatter may have rewritten the published file.
+  if (/(['"`])throttled\1/.test(contents)) {
     command.logger.action(action).skipped('the create migration already has it')
     return
   }

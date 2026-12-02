@@ -165,6 +165,23 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
   })
 
+  // Fails if configure only recognizes the lifecycle schema written with
+  // single quotes: a create migration a formatter rewrote would get a
+  // duplicate alter, and its migrate would fail.
+  for (const quote of ['"', '`']) {
+    test(`a create migration with the schema in ${quote} quotes gets no alter`, async ({
+      assert,
+    }) => {
+      await runConfigure()
+      const [name] = await published('_create_inbox_notifications_table.ts')
+      const current = await read(`database/migrations/${name}`)
+      assert.include(current, "'throttled'")
+
+      await runConfigure(1, { [name]: current.replaceAll("'", quote) })
+      assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
+    })
+  }
+
   test('prints the next steps', async ({ assert }) => {
     const { logs } = await runConfigure()
 

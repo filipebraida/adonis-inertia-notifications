@@ -125,7 +125,7 @@ export function inboxTabs(
   view: { filter: InboxFilter; tab: string | null },
   labels?: InboxHeaderLabels
 ): InboxTabProps[] {
-  // The Snoozed tab joins with its label and empty text.
+  // TODO(etapa-3 task 10): the Snoozed tab joins with its label and empty text.
   const builtIn: Array<Exclude<InboxFilter, 'snoozed'>> = ['all', 'unread']
   if (state.allowedActions.includes('archive')) builtIn.push('archived')
   const tabs: InboxTabProps[] = builtIn.map((filter) => ({

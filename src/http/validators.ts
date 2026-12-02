@@ -31,10 +31,13 @@ export const MAX_SNOOZE_DAYS = 366
 export const SNOOZE_CLOCK_SKEW_MS = 60_000
 
 /**
- * An ISO 8601 date and time with its zone (`Z` or an offset). A time
- * without a zone would be read in the server's zone, not the user's.
+ * An ISO 8601 date and time with its zone: an uppercase `Z` or a `±HH:MM`
+ * offset, the forms `Date.prototype.toISOString` and every ISO formatter
+ * write. A time without a zone would be read in the server's zone, not
+ * the user's; the looser forms (`z`, `+0300`) are not ones `Date.parse`
+ * reads alike everywhere.
  */
-const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/i
+const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
 
 const snoozeWindow = vine.createRule((value, _options, field) => {
   if (typeof value !== 'string') return
@@ -142,11 +145,21 @@ export const snoozeValidator = vine.compile(
   })
 )
 
-/** `until` is only read, and then required, when the action is `snooze`. */
+/**
+ * `until` is only read, and then required, when the action is `snooze`;
+ * any other action drops it unread, so a stale value left in a body is
+ * never a 422.
+ */
 export const batchValidator = vine.compile(
-  vine.object({
-    action: vine.enum(BATCH_ACTIONS),
-    ids: vine.array(vine.string().uuid()).minLength(1).maxLength(MAX_BATCH),
-    until: snoozeUntil().optional().requiredWhen('action', '=', 'snooze'),
-  })
+  vine
+    .object({
+      action: vine.enum(BATCH_ACTIONS),
+      ids: vine.array(vine.string().uuid()).minLength(1).maxLength(MAX_BATCH),
+    })
+    .merge(
+      vine.group([
+        vine.group.if((data) => data.action === 'snooze', { until: snoozeUntil() }),
+        vine.group.else({}),
+      ])
+    )
 )

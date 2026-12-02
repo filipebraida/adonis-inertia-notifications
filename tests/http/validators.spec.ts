@@ -76,6 +76,28 @@ test.group('snoozeValidator', () => {
     }
     assert.deepEqual(await errorsOf(() => snoozeValidator.validate({})), ['until'])
   })
+
+  // Fails if the zone pattern goes loose (case-insensitive, optional colon)
+  // or too strict: only an uppercase `Z` or a `±HH:MM` offset are taken.
+  test('takes only `Z` or a `±HH:MM` offset as the zone', async ({ assert }) => {
+    const base = at(DAY).replace(/\.\d+Z$/, '')
+    for (const zone of ['Z', '+03:00', '-03:30', '+00:00']) {
+      const { until } = await snoozeValidator.validate({ until: base + zone })
+      assert.instanceOf(until, Date, zone)
+    }
+    // With fractional seconds and with no seconds at all.
+    for (const until of [at(DAY), base.slice(0, 16) + '+01:00']) {
+      const valid = await snoozeValidator.validate({ until })
+      assert.instanceOf(valid.until, Date, until)
+    }
+    for (const zone of ['z', '+0300', '-0330', '+03', '+3:00', 'UTC', ' Z']) {
+      assert.deepEqual(
+        await errorsOf(() => snoozeValidator.validate({ until: base + zone })),
+        ['until'],
+        zone
+      )
+    }
+  })
 })
 
 test.group('batchValidator', () => {
@@ -86,11 +108,23 @@ test.group('batchValidator', () => {
       ['until']
     )
     const snooze = await batchValidator.validate({ action: 'snooze', ids: [ID], until: at(DAY) })
-    assert.instanceOf(snooze.until, Date)
+    assert.instanceOf('until' in snooze ? snooze.until : null, Date)
     const unsnooze = await batchValidator.validate({ action: 'unsnooze', ids: [ID] })
     assert.equal(unsnooze.action, 'unsnooze')
     const read = await batchValidator.validate({ action: 'read', ids: [ID] })
     assert.equal(read.action, 'read')
+  })
+
+  // Fails if `until` is validated for an action that never reads it: a
+  // stale value left in the body of a read or an unsnooze would be a 422.
+  test('ignores `until` when the action is not snooze', async ({ assert }) => {
+    for (const action of ['read', 'unsnooze', 'archive'] as const) {
+      for (const until of [at(-DAY), 'tomorrow', 3]) {
+        const valid = await batchValidator.validate({ action, ids: [ID], until })
+        assert.equal(valid.action, action)
+        assert.notProperty(valid, 'until', `${action} ${until}`)
+      }
+    }
   })
 
   // Fails if the batch `until` skips the snooze bounds.
