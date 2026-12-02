@@ -183,6 +183,7 @@ test.group('public exports', () => {
     // not be a breaking release.
     assert.deepEqual(Object.keys(client).sort(), [
       'DEFAULT_TRANSLATIONS',
+      'InboxAbortedError',
       'InboxHttpError',
       'InboxTimeoutError',
       'actorsText',
@@ -221,6 +222,7 @@ test.group('public exports', () => {
   test('./react exposes the components, the hooks, toast and init helpers', ({ assert }) => {
     assert.deepEqual(Object.keys(react).sort(), [
       'DEFAULT_TRANSLATIONS',
+      'InboxAbortedError',
       'InboxHeader',
       'InboxHttpError',
       'InboxTimeoutError',

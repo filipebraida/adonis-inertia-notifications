@@ -616,7 +616,9 @@ missing, empty or over-255-character group), answered and announced like
 A muted-threads screen in the browser reads the same list with
 `mutes()` from `useNotifications()` (or `client.inbox.mutes()`), which
 resolves with the `InboxMuteEntry[]` (`{ group, mutedAt }`) and rejects when
-the list cannot be read (404 with muting off), and ends one with
+the list cannot be read (404 with muting off; with `InboxAbortedError`,
+from `./client` and `./react`, when the store let go of it: a destroy, or
+another user signed in meanwhile), and ends one with
 `unmuteGroup(group)`: every loaded item of the thread shows unmuted at once,
 in every list, as `unmute(item)` does, and a failure puts it back and sets
 `actionError`. Neither needs an item of the thread loaded.
@@ -1459,6 +1461,10 @@ exported from `adonis-inertia-notifications/client`: `initNotifications`,
 `getNotificationsClient`, `createInertiaBindings`, `transmitAdapter`,
 `runAction`, `InboxHttpError`, `claimActionErrors` and their types, among
 them `InboxViewInitial`. `InboxHttpError` is exported from `./react` too.)
+Bindings of your own (an `InertiaBindings` other than
+`createInertiaBindings()`'s) get `request(method, url, data, headers, { signal })`
+with `'get'`, `'post'` and `'delete'`; `unmuteGroup()` sends `'delete'` with
+a JSON body (`{ group }`), so send `data` for `'delete'` as for `'post'`.
 
 ### Setup (`inertia/app.tsx`)
 

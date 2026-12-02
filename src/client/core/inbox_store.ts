@@ -13,6 +13,7 @@ import type {
 import { isSafeUrl } from '../../url_rule.js'
 import { runAction } from './actions.js'
 import {
+  InboxAbortedError,
   InboxTimeoutError,
   type BatchRouteAction,
   type InboxHttp,
@@ -309,7 +310,8 @@ export interface InboxApi {
    * The threads the user muted (`GET /mutes`), newest first, at most 500:
    * for a muted-threads screen, where a thread may have no item loaded.
    * Rejects when they cannot be read (the server answers 404 with muting
-   * off), so the screen can say so.
+   * off), so the screen can say so; with an `InboxAbortedError` when the
+   * store let go of it (a destroy, another signed-in user meanwhile).
    */
   mutes(): Promise<InboxMuteEntry[]>
   /**
@@ -3264,10 +3266,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     mute: (item) => muteGroup(item, true),
     unmute: (item) => muteGroup(item, false),
     async mutes() {
-      if (destroyed) return []
+      // Abandoned (a destroyed store, another inbox meanwhile): rejected,
+      // never `[]`, which a screen would show as "no muted threads", and
+      // never the previous user's list.
+      if (destroyed) throw new InboxAbortedError()
       const startEpoch = epoch
       const res = await http.mutes()
-      if (epoch !== startEpoch || destroyed) return []
+      if (epoch !== startEpoch || destroyed) throw new InboxAbortedError()
       setCounts(res.counts)
       return res.mutes
     },

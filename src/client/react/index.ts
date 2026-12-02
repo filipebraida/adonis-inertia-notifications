@@ -182,7 +182,12 @@ export type {
 } from './notifications_provider.js'
 export type { InboxViewInitial } from '../core/inbox_store.js'
 export type { NotificationListPageProps } from '../../wire.js'
-export { InboxHttpError, InboxTimeoutError, claimActionErrors } from '../core/index.js'
+export {
+  InboxAbortedError,
+  InboxHttpError,
+  InboxTimeoutError,
+  claimActionErrors,
+} from '../core/index.js'
 export type { TranslationOverrides } from '../core/index.js'
 export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'

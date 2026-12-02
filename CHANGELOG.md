@@ -341,6 +341,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   - `InboxBroadcaster.arrived`'s payload gains `replaces?` and `quiet?`;
     `InertiaBindings.request` takes an optional fifth argument
     `{ signal }`.
+- **Custom bindings send a body with `'delete'`.** `InertiaBindings.request`
+  is now also called with `'delete'` and a JSON body (`unmuteGroup()`
+  sends `DELETE /mutes` with `{ group }`). A binding of your own that only
+  sends `data` for `'post'` still type-checks, but `unmuteGroup()` then
+  fails with 422: send the body for `'delete'` too. `createInertiaBindings()`
+  does.
+- **An abandoned `mutes()` rejects with `InboxAbortedError`** (exported
+  from `./client` and `./react`) when the store is destroyed or another
+  user signs in meanwhile, so a screen can tell it from a failure.
 
 #### Migration steps for an existing install
 

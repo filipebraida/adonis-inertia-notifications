@@ -1,5 +1,7 @@
 import { test } from '@japa/runner'
 
+import { InboxAbortedError as ClientAbortedError } from '../../src/client/core/index.ts'
+import { InboxAbortedError as ReactAbortedError } from '../../src/client/react/index.ts'
 import { runItemAction } from '../../src/client/core/actions.ts'
 import { InboxHttp, InboxHttpError, InboxTimeoutError } from '../../src/client/core/http.ts'
 import { createInboxApi } from '../../src/client/core/inbox_store.ts'
@@ -305,5 +307,41 @@ test.group('InboxHttp | requests in flight when the store lets go', () => {
     assert.lengthOf(view.store.getSnapshot().items, 1)
     assert.equal(clock.pending(), 0)
     off()
+  })
+
+  // Fails if mutes() resolves [] when an identity switch abandons it (a screen would show
+  // "no muted threads" for the wrong reason), or rejects with an error a screen cannot
+  // tell apart: it rejects with InboxAbortedError, exported from both client entries.
+  test('mutes() abandoned by an identity switch rejects with InboxAbortedError', async ({
+    assert,
+  }) => {
+    const { api } = live()
+    const listing = api.mutes()
+    api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
+    let error: unknown
+    try {
+      await listing
+    } catch (caught) {
+      error = caught
+    }
+    assert.instanceOf(error, ClientAbortedError)
+    assert.strictEqual(ClientAbortedError, ReactAbortedError)
+  })
+
+  // Fails if mutes() answered after the store moved to another inbox resolves with the
+  // previous user's threads, or [] (the request was not aborted in time).
+  test('mutes() answered for the previous inbox rejects, and hands over nothing', async ({
+    assert,
+  }) => {
+    const { api, answers } = live()
+    const listing = api.mutes()
+    // The answer is on its way when the identity changes.
+    answers[0]!({
+      status: 200,
+      headers: {},
+      data: { mutes: [{ group: 'g', mutedAt: '2026-12-01T10:00:00.000Z' }], counts: counts(1, 1) },
+    })
+    api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
+    await assert.rejects(() => listing)
   })
 })

@@ -61,7 +61,10 @@ const realTimers: HttpTimers = {
 
 /**
  * A request the store let go of (`abortAll()`: a destroy, another inbox):
- * whoever made it no longer wants its answer. The store ignores it.
+ * whoever made it no longer wants its answer. The store ignores it; the
+ * one call that hands its result to the app, `mutes()`, rejects with it,
+ * so a screen can tell it from a failure (exported from `./client` and
+ * `./react`).
  */
 export class InboxAbortedError extends Error {
   constructor() {

@@ -89,7 +89,8 @@ export interface InertiaBindings {
   setUrl?(url: string, opts?: { replace?: boolean }): void
   /**
    * `opts.signal` aborts the request (the inbox's timeout); bindings that
-   * cannot abort may ignore it: the caller stops waiting anyway.
+   * cannot abort may ignore it: the caller stops waiting anyway. `data` is
+   * a JSON body for `'post'` and for `'delete'` too (`unmuteGroup()`).
    */
   request(
     method: 'get' | 'post' | 'delete',
