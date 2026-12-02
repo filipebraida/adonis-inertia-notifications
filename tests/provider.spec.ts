@@ -1,5 +1,8 @@
+import { createHash, createHmac } from 'node:crypto'
 import { test } from '@japa/runner'
 import { IgnitorFactory } from '@adonisjs/core/factories'
+import { Secret } from '@adonisjs/core/helpers'
+import { defineConfig as defineHttpConfig } from '@adonisjs/core/http'
 import { defineConfig as defineLucidConfig } from '@adonisjs/lucid'
 
 import NotificationsProvider from '../providers/notifications_provider.ts'
@@ -24,6 +27,24 @@ test.group('NotificationsProvider', () => {
     assert.equal(manager.config.perPage, 20)
     await teardownApp(app)
   })
+
+  test('keys the inbox identity with app.appKey when the app has one', async ({ assert }) => {
+    const appKey = 'a-test-app-key-of-at-least-32-chars'
+    const target = { type: 'users', id: '1', tenantId: null }
+    // Mirrors InboxManager.identityOf: length-prefixed parts, cut to 128 bits.
+    const input = 'inbox-identity|5:users|1:1|0:'
+    const keyed = createHmac('sha256', appKey).update(input).digest().subarray(0, 16)
+    const unkeyed = createHash('sha256').update(input).digest().subarray(0, 16)
+
+    // AdonisJS 7 hands the key over as a Secret, which the provider unwraps.
+    const identity = await bootWith('better-sqlite3', {}, new Secret(appKey))
+    assert.equal(identity(target), keyed.toString('base64url'))
+    assert.notEqual(identity(target), unkeyed.toString('base64url'))
+
+    // The same app without a key takes the plain hash.
+    const plain = await bootWith('better-sqlite3', {})
+    assert.equal(plain(target), unkeyed.toString('base64url'))
+  })
 })
 
 /**
@@ -32,7 +53,11 @@ test.group('NotificationsProvider', () => {
  * a client whose driver is not even installed (mssql) boots or fails on
  * the config alone.
  */
-async function bootWith(client: string, inbox: InboxConfig) {
+async function bootWith(
+  client: string,
+  inbox: InboxConfig,
+  appKey?: unknown
+): Promise<InboxManager['identityOf']> {
   const ignitor = new IgnitorFactory()
     .withCoreConfig()
     .withCoreProviders()
@@ -49,6 +74,10 @@ async function bootWith(client: string, inbox: InboxConfig) {
           connections: { primary: { client: client as any, connection: {} } as any },
         }),
         inbox: defineConfig(inbox),
+        // The merge replaces the core `app` config whole, so it is restated.
+        ...(appKey === undefined
+          ? {}
+          : { app: { appUrl: 'http://localhost:3333', http: defineHttpConfig({}), appKey } }),
       },
     })
     .create(BASE_URL)
@@ -56,6 +85,8 @@ async function bootWith(client: string, inbox: InboxConfig) {
   await app.init()
   try {
     await app.boot()
+    const manager = await app.container.make('inbox.manager')
+    return (target) => manager.identityOf(target)
   } finally {
     await app.terminate().catch(() => {})
   }
