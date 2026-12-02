@@ -278,8 +278,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   wins). An item stored with `once()` alone is never replaced by a `key()`
   of the same string; one stored with `once()` before this version still
   can be, since nothing tells it from a keyed item.
-  `InboxMessage.getUniqueKey()` is deprecated in favour of `getKey()` and
-  `getOnce()`.
+  `InboxMessage.getUniqueKey()` is removed: read `getKey()` and
+  `getOnce()` (a message can have both).
 - **`quiet()` arrives quietly.** A quiet message is announced as
   `arrived { quiet: true }` on every path (new, `once()`, `key()` and its
   replacement, collapse): counted and listed, no toast, no `onArrival`. It

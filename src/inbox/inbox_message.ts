@@ -254,17 +254,6 @@ export class InboxMessage {
     return this.#once
   }
 
-  /**
-   * The key the row is stored under: the `key()`, else the `once()` one.
-   *
-   * @deprecated Read `getKey()` and `getOnce()`: a message can have both.
-   */
-  getUniqueKey(): { key: string; mode: 'key' | 'once' } | null {
-    if (this.#key !== null) return { key: this.#key, mode: 'key' }
-    if (this.#once !== null) return { key: this.#once, mode: 'once' }
-    return null
-  }
-
   isQuiet(): boolean {
     return this.#quiet
   }

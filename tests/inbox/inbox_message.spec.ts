@@ -49,7 +49,8 @@ test.group('InboxMessage', () => {
     assert.isNull(m.getType())
     assert.isNull(m.getCategory())
     assert.isNull(m.getGroup())
-    assert.isNull(m.getUniqueKey())
+    assert.isNull(m.getKey())
+    assert.isNull(m.getOnce())
     assert.isFalse(m.isQuiet())
     assert.isNull(m.getTransaction())
   })
@@ -86,6 +87,12 @@ test.group('InboxMessage', () => {
     assert.equal(m.getCategory(), 'c')
   })
 
+  // Fails if the deprecated getUniqueKey() is still there: a message can
+  // have both keys, which one value cannot say (getKey() and getOnce() do).
+  test('getUniqueKey() is gone', ({ assert }) => {
+    assert.notProperty(InboxMessage.prototype, 'getUniqueKey')
+  })
+
   // Fails if key() and once() share one slot again (the last call winning).
   test('key and once are kept apart, in any order', ({ assert }) => {
     for (const m of [
@@ -94,12 +101,10 @@ test.group('InboxMessage', () => {
     ]) {
       assert.equal(m.getKey(), 'b')
       assert.equal(m.getOnce(), 'a')
-      // The deprecated view: the key first.
-      assert.deepEqual(m.getUniqueKey(), { key: 'b', mode: 'key' })
     }
     const onceOnly = InboxMessage.make('T').once('a')
     assert.isNull(onceOnly.getKey())
-    assert.deepEqual(onceOnly.getUniqueKey(), { key: 'a', mode: 'once' })
+    assert.equal(onceOnly.getOnce(), 'a')
     const plain = InboxMessage.make('T')
     assert.isNull(plain.getKey())
     assert.isNull(plain.getOnce())

@@ -2041,9 +2041,12 @@ export class InboxManager {
   }
 
   /**
-   * `update()` for **every owner and tenant**: rewrites in place every row
-   * whose `unique_key` is `key` (stored with `key()` or `once()`), whoever
-   * it belongs to, such as the build status each member of a team got.
+   * `update()` for **every owner and tenant**: "All" is every recipient of
+   * the key, unlike `markAll`, which is one owner's whole list.
+   *
+   * Rewrites in place every row whose `unique_key` is `key` (stored with
+   * `key()` or `once()`), whoever it belongs to, such as the build status
+   * each member of a team got.
    * Like `update()` it keeps read, seen, archived, the id and the position;
    * the message's type, category and group replace the row's when it has
    * them. A function builds the message for each row (its owner is
@@ -2085,9 +2088,11 @@ export class InboxManager {
   }
 
   /**
-   * `retract()` for **every owner and tenant**: deletes every row whose
-   * `unique_key` is `key`, whoever it belongs to (an invite revoked for
-   * all, a task someone already did). Cross-owner on purpose, by batches,
+   * `retract()` for **every owner and tenant**: "All" is every recipient of
+   * the key, unlike `markAll`, which is one owner's whole list.
+   *
+   * Deletes every row whose `unique_key` is `key`, whoever it belongs to
+   * (an invite revoked for all, a task someone already did). Cross-owner on purpose, by batches,
    * announced per owner, like `updateAll`. Returns how many rows went.
    */
   async retractAll(key: string): Promise<number> {
@@ -2102,9 +2107,12 @@ export class InboxManager {
   }
 
   /**
-   * `complete({ key })` for **every owner and tenant**: records the same
-   * result on every row whose `unique_key` is `key` (the request each
-   * admin got, approved by one of them), and marks it read and seen.
+   * `complete({ key })` for **every owner and tenant**: "All" is every
+   * recipient of the key, unlike `markAll`, which is one owner's whole list.
+   *
+   * Records the same result on every row whose `unique_key` is `key` (the
+   * request each admin got, approved by one of them), and marks it read
+   * and seen.
    * Cross-owner on purpose, by batches, announced per owner, like
    * `updateAll`. Returns how many rows changed.
    */
@@ -2133,9 +2141,11 @@ export class InboxManager {
   }
 
   /**
-   * `revertResult({ key })` for **every owner and tenant**: removes the
-   * result of every row whose `unique_key` is `key` and has one. Read and
-   * seen stay. Cross-owner on purpose, by batches, announced per owner as
+   * `revertResult({ key })` for **every owner and tenant**: "All" is every
+   * recipient of the key, unlike `markAll`, which is one owner's whole list.
+   *
+   * Removes the result of every row whose `unique_key` is `key` and has
+   * one. Read and seen stay. Cross-owner on purpose, by batches, announced per owner as
    * an `update`, like `updateAll`. Returns how many rows changed.
    */
   async revertResultAll(key: string): Promise<number> {

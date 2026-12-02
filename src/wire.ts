@@ -390,7 +390,13 @@ export interface ListResponse {
   counts: InboxCounts
 }
 
-/** `GET /:id` */
+/**
+ * `GET /:id`. The id may be one the item had before it moved to the top
+ * under a new one (a wake, a `key()` replacement, a collapse): it is
+ * followed while it is among the item's last 20 ids and the item among the
+ * user's 200 newest (404 otherwise). `item.id` is then the item's current
+ * id, not the one asked for: a client keyed by id moves the item to it.
+ */
 export interface ItemResponse {
   item: InboxItem
   counts: InboxCounts
