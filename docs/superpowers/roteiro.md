@@ -1,6 +1,6 @@
 # Roteiro até ficar próximo do inertiaui/notifications
 
-Atualizado em 2026-12-01. Este documento é o compromisso: uma etapa só sai daqui se o autor decidir.
+Atualizado em 2026-12-02. Este documento é o compromisso: uma etapa só sai daqui se o autor decidir.
 
 **Alvo:** chegar perto da lib do Laravel em recursos. Os nomes, o formato de dados e o motor continuam nossos.
 
@@ -26,7 +26,7 @@ Atualizado em 2026-12-01. Este documento é o compromisso: uma etapa só sai daq
 |---|---|---|---|---|---|
 | 1 | Base de UI e `<Toaster>` | Tema, ícones, textos traduzíveis e toasts completos: tipos (incluindo "carregando"), progresso, pilha, arrastar, tecla de atalho, `toast.promise`, toasts automáticos de erro de requisição | O kit troca a ponte com o sonner pelo `<Toaster>`; o toast aparece por cima de um modal aberto | — | ~2,5 semanas |
 | 2 | Central de notificações | `<NotificationCenter>` (sino + painel) e `<NotificationList>` (página): abas, filtro por categoria, seleção em lote, teclado, "N novas", toast de chegada | O kit apaga o sino e a página dele e usa os componentes; sino e página têm filtros independentes | 1 | ~3 semanas |
-| 3 | Ciclo de vida do item | Soneca, silenciar conversa, agrupar ("Sophie e mais 3"), `key` + `once` juntos, importar notificações antigas, limite por categoria | Os botões de soneca e silenciar aparecem nos componentes e funcionam no kit | 2 | ~2 semanas |
+| 3 | Ciclo de vida do item | Soneca (também em lote), silenciar conversa (menção atravessa), agrupar ("Sophie e mais 3"), `key` + `once` juntos, alterar/retirar por `key` para todos os destinatários, importar notificações antigas, limite por categoria | Os botões de soneca e silenciar aparecem nos componentes e funcionam no kit | 2 | ~2 semanas |
 | 4 | Preferências (opcional por app) e pausa | Tabela categoria × canal, categorias travadas e opt-in, "pausar por 1 h", `<NotificationPreferences>` | O kit tem uma tela de preferências; desligar uma categoria impede o envio; sem categorias na config nada aparece | 2 | ~2 semanas |
 | 5 | Alertas do navegador e push | Contagem no título da aba, som, notificação do sistema; push com a aba fechada, lista de dispositivos | Push chega com o app fechado, num navegador de teste | 4 | ~2 semanas |
 | 6 | Digests e horário de notificação | Resumo por hora/dia/semana no fuso do usuário; e-mails que esperam o horário permitido; `unlessReadWithin` | Um digest é enviado por um workflow no kit | 4 | ~2,5 semanas |
@@ -39,7 +39,8 @@ As estimativas são do levantamento, para uma pessoa experiente. Com agentes o t
 
 - Etapa 1: `docs/superpowers/plans/2026-12-01-etapa-1-base-ui-toaster.md`
 - Etapa 2: `docs/superpowers/plans/2026-12-01-etapa-2-central.md`
-- Etapas 3 a 8: escritos quando a anterior terminar.
+- Etapa 3: `docs/superpowers/plans/2026-12-02-etapa-3-ciclo-de-vida.md` (levantamento em `docs/superpowers/notes/2026-12-02-etapa-3-levantamento.md`)
+- Etapas 4 a 8: escritos quando a anterior terminar.
 
 ## Estado
 
@@ -47,5 +48,6 @@ As estimativas são do levantamento, para uma pessoa experiente. Com agentes o t
 |---|---|
 | Servidor, núcleo do cliente, hooks, adoção no kit | Feito (nas branches; pacote com 419 testes em SQLite e em Postgres) |
 | 1 | Feito (nas branches; pacote com 657 testes em SQLite e em Postgres; kit com `<Toaster>` na raiz e no `ssr.tsx`, sem sonner, toasts do servidor só por `ctx.toast` (o 429 do limiter incluído), 314/315 testes (só a readiness por disco falha) e 61 stories verdes sem fuso forçado; navegador 35/35 em `run-etapa1-final3.log`: os 33 cenários anteriores + o 23 (204 via fetch e useHttp) + o 24 (navegação para resposta não-Inertia, texto e download), e a primeira carga em build de desenvolvimento sem hydration mismatch) |
-| 2 | Feito (nas branches; pacote com 1248 testes em SQLite, em Postgres e em MySQL 8, este último novo na leva final de correções, que também trouxe: recarga em segundo plano que preserva as páginas carregadas, chave de identidade do inbox no prop compartilhado, textos e locale por requisição no `<NotificationsProvider>`, `scrollRoot` e detecção do elemento que rola, props de página tipadas sem cast, `perPage`, `archiveAll({ onlyRead })`, chips de categoria como subconjunto, toast de ação falha sem lista na tela, cliques de itens customizados; kit com `<NotificationCenter>` nos dois layouts e `<NotificationList>` na página, textos pt/en dados uma vez pelo provider (`NotificationsRoot`) nas duas entradas, SSR de `/notifications`, do dashboard e da ajuda, aviso in-app de pedido de redefinição de senha na categoria `account`, ícones Lucide, 317/318 testes (só a readiness por disco falha) e 69 stories verdes; navegador 68/68 em `run-etapa2-final.log`: os 59 cenários anteriores + W1–W8 e W1b (lista profunda com recarga e reconexão, wrapper `overflow-x-hidden`, teclado e seleção na página, falha de "carregar mais", pt-BR de ponta a ponta, troca de usuário sem realtime, RTL, tooltip), hidratação sem aviso em build de desenvolvimento em inglês e em pt-BR) |
-| 3–8 | No roteiro |
+| 2 | Feito (nas branches; pacote com 1251 testes em SQLite e em Postgres (1248 também em MySQL 8, banco novo na leva final de correções; os 3 testes acrescentados depois não rodaram em MySQL), que também trouxe: recarga em segundo plano que preserva as páginas carregadas, chave de identidade do inbox no prop compartilhado, textos e locale por requisição no `<NotificationsProvider>`, `scrollRoot` e detecção do elemento que rola, props de página tipadas sem cast, `perPage`, `archiveAll({ onlyRead })`, chips de categoria como subconjunto, toast de ação falha sem lista na tela, cliques de itens customizados; kit com `<NotificationCenter>` nos dois layouts e `<NotificationList>` na página, textos pt/en dados uma vez pelo provider (`NotificationsRoot`) nas duas entradas, SSR de `/notifications`, do dashboard e da ajuda, aviso in-app de pedido de redefinição de senha na categoria `account`, ícones Lucide, 319/320 testes (só a readiness por disco falha) e 69 stories verdes; navegador 68/68 em `run-etapa2-final.log`: os 59 cenários anteriores + W1–W8 e W1b (lista profunda com recarga e reconexão, wrapper `overflow-x-hidden`, teclado e seleção na página, falha de "carregar mais", pt-BR de ponta a ponta, troca de usuário sem realtime, RTL, tooltip), hidratação sem aviso em build de desenvolvimento em inglês e em pt-BR) |
+| 3 | Plano escrito; aguarda o autor confirmar as decisões marcadas com ⚠ |
+| 4–8 | No roteiro |
