@@ -180,7 +180,11 @@ test.group('lifecycle migration', (group) => {
     assert.isDefined(throttled)
     assert.isFalse(throttled!.nullable)
     const names = notifications.indexes.map((i) => i.name)
-    assert.includeMembers(names, ['inbox_notifications_snoozed', 'inbox_notifications_collapse'])
+    assert.includeMembers(names, [
+      'inbox_notifications_snoozed',
+      'inbox_notifications_snoozed_until',
+      'inbox_notifications_collapse',
+    ])
     assert.includeMembers(
       upgraded.inbox_mutes.columns.map((c) => c.name),
       ['id', 'notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'created_at']

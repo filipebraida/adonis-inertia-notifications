@@ -14,7 +14,7 @@ import {
   E_INBOX_UNKNOWN_CATEGORY,
   E_INBOX_UNKNOWN_TAB,
 } from '../errors.js'
-import { listValidator } from '../http/validators.js'
+import { listValidator, MAX_SNOOZE_DAYS } from '../http/validators.js'
 import { resolveScope } from '../inbox_scope.js'
 import type {
   InboxBroadcaster,
@@ -121,8 +121,17 @@ export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState 
 /** What `#announce` adds to an arrival. */
 type AnnounceOptions = { replaces?: string; quiet?: true }
 
-/** How many due snoozes the wake reads at a time. */
+/** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
+
+/**
+ * How many due snoozes one read brings back at most: the rest come back on
+ * the next reads, so a request never pays for hundreds of transactions.
+ */
+const WAKE_PER_READ = 20
+
+/** How many ids of rows that failed to wake the manager remembers, to log each once. */
+const WAKE_FAILURES_KEPT = 1000
 
 /** A row as the wake read it: its id and the snooze time it was due by. */
 type DueRow = Pick<InboxNotification, 'id' | 'snoozedUntil'>
@@ -133,6 +142,8 @@ export class InboxManager {
   #notifiableResolver: NotifiableResolver | null = null
   #pageValidator: ReturnType<typeof listValidator> | null = null
   #identitySecret: string | null = null
+  /** Rows whose wake failed and was logged: a row failing on every read is logged once. */
+  #wakeFailures = new Set<string>()
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -452,11 +463,16 @@ export class InboxManager {
    * see. The same statement tells whether any is due, so when none is (the
    * common case) it costs no other query. Never called inside a
    * transaction: it reads and wakes on the manager's own connection.
+   *
+   * `{ wake: false }` reads the counts as they are, for the response of a
+   * write: a write is not a read entry point, and waking there would undo
+   * it (a "mark all read" that marked a due row read would bring it back
+   * unread in its own response).
    */
-  async counts(target: NotifiableRef): Promise<InboxCounts> {
+  async counts(target: NotifiableRef, opts: { wake?: boolean } = {}): Promise<InboxCounts> {
     const client = this.db.connection()
     const { counts, due } = await this.#summary(client, target)
-    if (due === 0) return counts
+    if (due === 0 || opts.wake === false) return counts
     await this.wake(target)
     return this.#counts(client, target)
   }
@@ -472,12 +488,15 @@ export class InboxManager {
    * request, which an open tab makes at `counts.wakeAt`. `wakeAll()` (the
    * `inbox:unsnooze` command) does it for every owner, for apps that want
    * it on a schedule. Each row goes in a transaction of its own, never the
-   * caller's.
+   * caller's. At most {@link WAKE_PER_READ} rows per call: the others come
+   * back on the next reads.
    */
   async wake(target: NotifiableRef): Promise<number> {
     return this.#sweep(
       () => whereDue(inboxQuery(target)),
-      () => target
+      () => target,
+      WAKE_PER_READ,
+      false
     )
   }
 
@@ -489,7 +508,9 @@ export class InboxManager {
         type: row.notifiableType,
         id: row.notifiableId,
         tenantId: row.tenantId === '' ? null : row.tenantId,
-      })
+      }),
+      WAKE_BATCH,
+      true
     )
   }
 
@@ -497,11 +518,14 @@ export class InboxManager {
    * Reads due rows a batch at a time, the earliest snooze first (so the
    * latest to end lands on top), and wakes them one by one. A batch where
    * nothing could be woken ends the sweep: those rows changed since they
-   * were read, and reading them again would loop.
+   * were read, and reading them again would loop. `repeat: false` stops
+   * after the first batch.
    */
   async #sweep(
     due: () => InboxQuery,
-    targetOf: (row: InboxNotification) => NotifiableRef
+    targetOf: (row: InboxNotification) => NotifiableRef,
+    batch: number,
+    repeat: boolean
   ): Promise<number> {
     let woken = 0
     for (;;) {
@@ -509,13 +533,13 @@ export class InboxManager {
         .select('id', 'notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until')
         .orderBy('snoozed_until', 'asc')
         .orderBy('id', 'asc')
-        .limit(WAKE_BATCH)
+        .limit(batch)
       let moved = 0
       for (const row of rows) {
         if (await this.#wakeRow(targetOf(row), row)) moved++
       }
       woken += moved
-      if (rows.length < WAKE_BATCH || moved === 0) return woken
+      if (!repeat || rows.length < batch || moved === 0) return woken
     }
   }
 
@@ -560,10 +584,16 @@ export class InboxManager {
       })
     } catch (error) {
       if (error instanceof InboxRowGoneError) return null
-      this.logger?.error(
-        { err: error },
-        'adonis-inertia-notifications: failed to bring a snoozed item back'
-      )
+      // Every read retries the row; logging it each time would flood the
+      // log with one failure. Bounded, so a long-lived process cannot grow it.
+      if (!this.#wakeFailures.has(seen.id)) {
+        if (this.#wakeFailures.size >= WAKE_FAILURES_KEPT) this.#wakeFailures.clear()
+        this.#wakeFailures.add(seen.id)
+        this.logger?.error(
+          { err: error },
+          'adonis-inertia-notifications: failed to bring a snoozed item back'
+        )
+      }
       return null
     }
   }
@@ -754,9 +784,19 @@ export class InboxManager {
    * every database keeps): they leave the inbox and its counts, and come
    * back as new once the time has come (`wake`). Archived items are left
    * out; a snoozed one gets the new time. Returns the ids that changed.
+   * A time more than {@link MAX_SNOOZE_DAYS} days ahead throws a
+   * `RangeError` (MySQL's `TIMESTAMP` ends in 2038), as the route refuses it.
    */
-  snooze(target: NotifiableRef, ids: string[], until: Date, exceptUid?: string): Promise<string[]> {
+  async snooze(
+    target: NotifiableRef,
+    ids: string[],
+    until: Date,
+    exceptUid?: string
+  ): Promise<string[]> {
     if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
+    if (until.getTime() > Date.now() + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
+      throw new RangeError(`snooze: \`until\` must be at most ${MAX_SNOOZE_DAYS} days ahead`)
+    }
     return this.#mark(target, ids, 'snooze', wholeSeconds(until), exceptUid)
   }
 
@@ -1147,8 +1187,9 @@ export class InboxManager {
       // An archived item is out of the way already; a snoozed one moves.
       case 'snooze':
         return query.whereNull('archived_at')
+      // Like snooze: an archived row is left as it is, and never announced.
       case 'unsnooze':
-        return query.whereNotNull('snoozed_until')
+        return query.whereNull('archived_at').whereNotNull('snoozed_until')
     }
   }
 

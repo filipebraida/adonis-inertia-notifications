@@ -251,12 +251,57 @@ test.group('HTTP | snooze', (group) => {
     assert.lengthOf(arrived, 1)
 
     await manager.snooze(me, [second], from(-MINUTE))
-    // The old id is gone by the time the item is read.
-    assert.equal(await status(api.get(`/${second}`)), 404)
+    const moved = await bodyOf(api.get(`/${second}`))
     assert.lengthOf(arrived, 2)
-    const moved = await bodyOf(api.get(`/${arrived[1].id}`))
+    assert.equal(moved.item.id, arrived[1].id)
     assert.isNull(moved.item.readAt)
     assert.equal(moved.counts.unread, 2)
+  })
+
+  // Fails if `show` looks the id up only as it is now: the request that
+  // wakes a row gives it a new id, and the client asked by the old one.
+  test('GET /:id by the id a row had before the same request woke it answers the row', async ({
+    assert,
+  }) => {
+    const { api, seed, manager, arrived } = await setup()
+    const [item] = await seed(me, 2)
+    await manager.mark(me, [item], 'read')
+    await manager.snooze(me, [item], from(-MINUTE))
+
+    const res = await api.get(`/${item}`)
+
+    assert.equal(res.status, 200)
+    assert.lengthOf(arrived, 1)
+    assert.equal(res.body.item.id, arrived[0].id)
+    assert.notEqual(res.body.item.id, item)
+    assert.isNull(res.body.item.readAt)
+    // An id no row ever had is still a 404.
+    assert.equal(await status(api.get(`/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}`)), 404)
+  })
+
+  // Fails if a mutation's response reads the waking counts: "mark all
+  // read" would mark a due row read and its own response bring it back
+  // unread (with realtime off, the client would count a row it never got).
+  test('a mutation response does not wake an ended snooze; the next GET does', async ({
+    assert,
+  }) => {
+    const { api, seed, manager, arrived } = await setup()
+    const [due] = await seed(me, 2)
+    await manager.snooze(me, [due], from(-MINUTE))
+
+    const res = await api.post('/read')
+
+    assert.equal(res.status, 200)
+    assert.equal(res.body.counts.unread, 0)
+    assert.lengthOf(arrived, 0)
+    const row = await InboxNotification.find(due)
+    assert.isNotNull(row, 'the due row was moved to a new id')
+    assert.isNotNull(row!.snoozedUntil)
+
+    const counts = await bodyOf(api.get('/counts'))
+    assert.lengthOf(arrived, 1)
+    assert.equal(arrived[0].replaces, due)
+    assert.equal(counts.counts.unread, 1)
   })
 
   // Fails if the shared prop reads its counts and latest ids without

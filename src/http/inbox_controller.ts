@@ -91,10 +91,12 @@ export class InboxController {
   })
 
   show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
-    // An item that just came back has a new id: the old one is a 404, as
-    // for any item gone, and the arrival names the new one.
+    // An item that just came back has a new id, maybe given by this very
+    // request's wake while the client still knows the old one: the lookup
+    // also goes by previous ids, and the item answered carries the new id.
     const counts = await this.manager.counts(target)
-    const row = await this.#find(ctx, target)
+    const row = await this.manager.findByAnyId(target, ctx.params.id)
+    if (!row) throw new HttpStop(404, 'Not found')
     const muted = await this.manager.mutedFor(target, [row])
     const item = serializeItem(row, translatorOf(ctx), this.manager.config.tabs, {
       muted: row.groupKey !== null && muted.has(row.groupKey),
@@ -332,7 +334,13 @@ export class InboxController {
     return ctx.request.header(TRANSMIT_UID_HEADER) || undefined
   }
 
+  /**
+   * The response of a write. Its counts do not wake ended snoozes: only the
+   * GET reads do, so a write never brings back, in its own response, a row
+   * it just changed (and with realtime off the client would count a row it
+   * never received).
+   */
   async #changed(target: NotifiableRef, change: InboxChange): Promise<ChangeResponse> {
-    return { change, counts: await this.manager.counts(target) }
+    return { change, counts: await this.manager.counts(target, { wake: false }) }
   }
 }

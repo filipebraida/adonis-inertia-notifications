@@ -4,6 +4,7 @@ import { defineConfig as defineInertiaConfig } from '@adonisjs/inertia'
 import { defineConfig as defineSessionConfig, stores } from '@adonisjs/session'
 import { defineConfig as defineI18nConfig, formatters, loaders } from '@adonisjs/i18n'
 import type { ProviderNode } from '@adonisjs/core/types/app'
+import type { Database } from '@adonisjs/lucid/database'
 
 import NotificationsProvider from '../providers/notifications_provider.ts'
 import { defineConfig } from '../src/define_config.ts'
@@ -156,4 +157,33 @@ export async function setupApp(
 
 export async function teardownApp(app: Awaited<ReturnType<typeof setupApp>>['app']) {
   await app.terminate()
+}
+
+/**
+ * Waits until another transaction of the suite's database is blocked, so a
+ * concurrency test can prove that one side waits for the other without a
+ * sleep: on Postgres a backend waiting on a lock (`pg_stat_activity`), on
+ * MySQL a lock wait (`performance_schema.data_lock_waits`), and on SQLite,
+ * whose pool holds its one connection, a pending acquire. Throws after
+ * `timeout` ms, which fails the test.
+ */
+export async function waitUntilBlocked(db: Database, timeout = 5_000): Promise<void> {
+  const deadline = Date.now() + timeout
+  const blocked = async (): Promise<boolean> => {
+    if (DIALECT === 'sqlite') {
+      const knex = (db.connection() as any).getWriteClient()
+      return knex.client.pool.numPendingAcquires() > 0
+    }
+    const sql =
+      DIALECT === 'pg'
+        ? "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        : 'SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits'
+    const result = await db.rawQuery(sql)
+    const rows = DIALECT === 'pg' ? result.rows : result[0]
+    return Number(rows[0].n) > 0
+  }
+  while (!(await blocked())) {
+    if (Date.now() > deadline) throw new Error(`nothing was blocked after ${timeout} ms`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }

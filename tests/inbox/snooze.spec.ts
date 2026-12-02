@@ -5,7 +5,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import type { InboxBroadcaster, InboxConfig, InboxCounts, NotifiableRef } from '../../src/types.js'
-import { DIALECT, setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
  * Snooze on the server, after the reference's snooze tests
@@ -268,12 +268,17 @@ test.group('InboxManager | snooze', (group) => {
       secondDone = true
       return result
     })
-    // The second wake waits on the row (on SQLite, on the one connection).
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    const waited = !secondDone
-    // Released before any assertion, so a failure never leaves a
-    // transaction open (the app's teardown would wait on it forever).
-    release()
+    // The second wake is seen waiting on the row (on SQLite, on the one
+    // connection); a timeout fails the test.
+    let waited = false
+    try {
+      await waitUntilBlocked(db)
+      waited = !secondDone
+    } finally {
+      // Released before any assertion, so a failure never leaves a
+      // transaction open (the app's teardown would wait on it forever).
+      release()
+    }
     const results = await Promise.all([first, second])
     assert.isTrue(waited, 'the second wake did not wait for the first')
 
@@ -451,6 +456,72 @@ test.group('InboxManager | snooze', (group) => {
     assert.equal(await manager.wakeAll(), 205)
     const left = await db.from('inbox_notifications').whereNotNull('snoozed_until').count('* as n')
     assert.equal(Number(left[0].n), 0)
+  })
+
+  // Fails if a read wakes every due row at once (or wakeAll inherits the
+  // read's cap): a read pays for at most a few transactions.
+  test('a read wakes at most 20 rows, the next read the rest', async ({ assert }) => {
+    const { manager, db, seed, arrived } = await setup()
+    await seed(me, 25)
+    const due = sqlDateTime(db.connection(), from(-MINUTE))
+    await db.from('inbox_notifications').update({ snoozed_until: due })
+
+    assert.equal(await manager.wake(me), 20)
+    assert.lengthOf(arrived, 20)
+    await manager.counts(me)
+    assert.lengthOf(arrived, 25)
+    assert.equal(await manager.wake(me), 0)
+  })
+
+  // Fails if a row whose wake keeps failing is logged on every read.
+  test('a row that fails to wake is logged once per process', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const ids = await seed(me, 2)
+    await manager.snooze(me, ids, from(-MINUTE))
+    const errors: unknown[] = []
+    const internals = manager as any
+    const logger = internals.logger
+    internals.logger = { ...logger, error: (...args: unknown[]) => errors.push(args) }
+    const db = internals.db
+    const transaction = db.transaction
+    db.transaction = async () => {
+      throw new Error('the database refuses')
+    }
+    try {
+      assert.equal(await manager.wake(me), 0)
+      assert.equal(await manager.wake(me), 0)
+    } finally {
+      db.transaction = transaction
+    }
+    assert.lengthOf(errors, 2)
+  })
+
+  // Fails without the not-archived filter: an archived row snoozed earlier
+  // would be "unsnoozed" and the change broadcast for an archived id.
+  test('unsnooze leaves archived rows alone', async ({ assert }) => {
+    const { manager, seed, changed, row } = await setup()
+    const [item] = await seed(me, 1)
+    await manager.snooze(me, [item], from(HOUR))
+    await manager.mark(me, [item], 'archive')
+    changed.length = 0
+
+    assert.deepEqual(await manager.unsnooze(me, [item]), [])
+    assert.lengthOf(changed, 0)
+    assert.isNotNull((await row(item))!.snoozedUntil)
+  })
+
+  // Fails if a direct call can snooze past the cap the route enforces
+  // (MySQL's TIMESTAMP ends in 2038).
+  test('snooze() refuses a time more than 366 days ahead', async ({ assert }) => {
+    const { manager, seed, row } = await setup()
+    const [item] = await seed(me, 1)
+    await assert.rejects(
+      () => manager.snooze(me, [item], from(367 * 24 * HOUR)),
+      RangeError,
+      /366 days/
+    )
+    assert.isNull((await row(item))!.snoozedUntil)
+    assert.deepEqual(await manager.snooze(me, [item], from(365 * 24 * HOUR)), [item])
   })
 
   // Fails if `filter: 'snoozed'` lists snoozed rows while snoozing is off.

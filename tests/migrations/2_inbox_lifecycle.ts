@@ -19,6 +19,8 @@ export default class extends BaseSchema {
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until'],
         'inbox_notifications_snoozed'
       )
+      // The sweep of every owner's ended snoozes (the inbox:unsnooze command).
+      table.index(['snoozed_until'], 'inbox_notifications_snoozed_until')
       // The open collapsing item of a group.
       table.index(
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'collapses_until'],
@@ -52,6 +54,7 @@ export default class extends BaseSchema {
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until'],
         'inbox_notifications_snoozed'
       )
+      table.dropIndex(['snoozed_until'], 'inbox_notifications_snoozed_until')
       table.dropColumn('throttled')
     })
   }
