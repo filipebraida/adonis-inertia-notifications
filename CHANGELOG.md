@@ -188,6 +188,35 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   request (`per_page`, up to 100 a request) and merges them; `loadMore()`
   never waits for it, and starts it in the background.
 
+### UI helpers: snooze, mute, actors
+
+May break an app's typecheck: `ItemControl` gains `'snooze' | 'unsnooze' |
+'mute' | 'unmute'` (exhaustive switches, records keyed by it),
+`ItemControls` gains `snooze` and `mute`, `itemControls()` reads
+`snoozedUntil`, `group` and `muted` of the item, `ItemControlActions`
+gains `snooze`, `unsnooze`, `mute` and `unmute` (hand-written mocks), and
+`batchControls()` returns `BatchControl[]`.
+
+- `itemControls(item, allowedActions, { filter, now })`: `snooze` outside
+  the archive, `unsnooze` in the Snoozed list or while the item is snoozed;
+  `mute`/`unmute` for an item with a `group`, by `muted`. Each only when
+  `allowedActions` names it.
+- `runItemControl(actions, control, idOrItem, until?)`: `snooze` needs
+  `until`, `mute`/`unmute` the item (a `TypeError` otherwise).
+- `batchControls(filter, allowedActions)`: snooze after unread (unsnooze in
+  the Snoozed list, none in the archive). Mute is never a batch action.
+- `inboxTabs()` offers the Snoozed tab third while `snooze` is allowed,
+  without a count; a filter the app does not offer selects All.
+- `snoozeOptions(labels, now)` (later today, tomorrow at 9:00, next Monday
+  at 9:00, in the browser's time), `snoozeTime(until, now, locale)`,
+  `stackedActors(item)` and `actorsText(labels, item)`, exported from both
+  client entries with the `SnoozeOption` type.
+- Icons `snooze`, `unsnooze`, `mute`, `unmute`; the `inbox_snooze*`,
+  `inbox_snoozed*`, `inbox_unsnooze*`, `inbox_mute`, `inbox_unmute`,
+  `inbox_muted`, `inbox_empty_snoozed` and `inbox_actors_and_other(s)`
+  translations. The H key's handler (`ListKeyHandlers.snooze`) is the
+  component's to give.
+
 ### Collapsing with actors
 
 - `InboxMessage.collapse(minutes = 60)`: sends of the same group within

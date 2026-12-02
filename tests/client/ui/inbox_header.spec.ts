@@ -77,6 +77,52 @@ test.group('inbox header helpers', () => {
     assert.deepEqual(keys(['read', 'delete']), ['all', 'unread', 'urgent'])
   })
 
+  // Fails if the Snoozed tab is missing, out of place, offered without snoozing, or counted.
+  test('the Snoozed tab sits third while snoozing is allowed, without a count', ({ assert }) => {
+    const tabs = (allowedActions: string[], filter: 'all' | 'snoozed' = 'all') =>
+      inboxTabs(shared({ allowedActions }), { filter, tab: null })
+    assert.deepEqual(
+      tabs([...ALL, 'snooze', 'unsnooze']).map((t) => t.key),
+      ['all', 'unread', 'snoozed', 'archived', 'urgent']
+    )
+    assert.deepEqual(
+      tabs(['read', 'snooze']).map((t) => t.key),
+      ['all', 'unread', 'snoozed', 'urgent']
+    )
+    assert.deepEqual(
+      tabs(ALL).map((t) => t.key),
+      ['all', 'unread', 'archived', 'urgent']
+    )
+    const snoozed = tabs(['snooze'], 'snoozed').find((t) => t.key === 'snoozed')!
+    assert.deepEqual(snoozed, {
+      key: 'snoozed',
+      filter: 'snoozed',
+      tab: null,
+      label: 'Snoozed',
+      selected: true,
+      count: null,
+    })
+    assert.equal(
+      inboxTabs(
+        shared({ allowedActions: ['snooze'] }),
+        { filter: 'all', tab: null },
+        { snoozed: 'Later' }
+      )[2].label,
+      'Later'
+    )
+  })
+
+  // Fails if a Snoozed (or Archived) view the app does not offer leaves no tab selected.
+  test('a view on a tab that is not offered selects All, as the list falls back', ({ assert }) => {
+    const selected = (allowedActions: string[], filter: 'snoozed' | 'archived') =>
+      inboxTabs(shared({ allowedActions }), { filter, tab: null })
+        .filter((t) => t.selected)
+        .map((t) => t.key)
+    assert.deepEqual(selected(['read'], 'snoozed'), ['all'])
+    assert.deepEqual(selected(['read'], 'archived'), ['all'])
+    assert.deepEqual(selected(['snooze'], 'snoozed'), ['snoozed'])
+  })
+
   test('a view on a configured tab selects that tab, whatever its filter', ({ assert }) => {
     const selected = (view: { filter: 'all' | 'unread' | 'archived'; tab: string | null }) =>
       inboxTabs(shared(), view).find((t) => t.selected)?.key
@@ -228,8 +274,36 @@ test.group('inbox header helpers', () => {
     assert.deepEqual(batchControls('archived', ALL), ['read', 'unread', 'unarchive', 'delete'])
     assert.deepEqual(batchControls('all', ['read', 'archive']), ['read', 'archive'])
     assert.deepEqual(batchControls('archived', ['archive']), [])
-    // Names the server may add later (snooze, mute) are never offered here.
-    assert.deepEqual(batchControls('all', ['snooze', 'mute', 'delete']), ['delete'])
+  })
+
+  // Fails if mute becomes a batch action, snooze is offered in the archive or without being
+  // allowed, or the Snoozed list snoozes again instead of unsnoozing.
+  test('batch controls: snooze after unread, unsnooze in the Snoozed list, never mute', ({
+    assert,
+  }) => {
+    const all = [...ALL, 'snooze', 'unsnooze', 'mute', 'unmute']
+    assert.deepEqual(batchControls('all', all), ['read', 'unread', 'snooze', 'archive', 'delete'])
+    assert.deepEqual(batchControls('unread', all), [
+      'read',
+      'unread',
+      'snooze',
+      'archive',
+      'delete',
+    ])
+    assert.deepEqual(batchControls('snoozed', all), [
+      'read',
+      'unread',
+      'unsnooze',
+      'archive',
+      'delete',
+    ])
+    assert.deepEqual(batchControls('archived', all), ['read', 'unread', 'unarchive', 'delete'])
+    assert.deepEqual(batchControls('all', ['snooze', 'mute', 'unmute', 'delete']), [
+      'snooze',
+      'delete',
+    ])
+    assert.deepEqual(batchControls('snoozed', ['snooze']), [])
+    assert.deepEqual(batchControls('all', ['unsnooze', 'mute']), [])
   })
 
   test('tab ids are deterministic from a prefix; a configured tab never meets a built-in one', ({

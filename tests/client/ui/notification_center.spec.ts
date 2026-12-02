@@ -5,6 +5,7 @@ import {
   badgeText,
   bellLabel,
   createNotificationCenterController,
+  emptyText,
   handleListKeydown,
   keepFocus,
   type ListKeyHandlers,
@@ -431,7 +432,10 @@ test.group('notification center: list keys', (group) => {
     assert.deepEqual(t.calls, [])
   })
 
-  test('H is reserved for snoozing: inert without a snooze handler', ({ assert }) => {
+  // Fails if H stops reporting the snooze intent for the focused item (or acts without a handler).
+  test('H reports the snooze intent of the focused item; inert without a snooze handler', ({
+    assert,
+  }) => {
     const t = setup()
     assert.isFalse(t.key(t.item('a'), { key: 'h' }).defaultPrevented)
     assert.deepEqual(t.calls, [])
@@ -1241,5 +1245,20 @@ test.group('notification center: controller', (group) => {
     assert.deepEqual(t.events, ['open'])
     second()
     assert.deepEqual(spy.live(), [])
+  })
+})
+
+test.group('notification center | the empty list', (group) => {
+  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+
+  // Fails if the Snoozed list says the inbox is empty instead of its own text.
+  test('each built-in tab has its own empty text; a configured tab shares the inbox one', ({
+    assert,
+  }) => {
+    assert.equal(emptyText('all'), 'You have no notifications.')
+    assert.equal(emptyText('unread'), 'You have no unread notifications.')
+    assert.equal(emptyText('snoozed'), 'You have no snoozed notifications.')
+    assert.equal(emptyText('archived'), 'You have no archived notifications.')
+    assert.equal(emptyText('snoozed', { emptySnoozed: 'Nothing for later.' }), 'Nothing for later.')
   })
 })

@@ -61,6 +61,33 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_toast_view_alt'), 'Also in your notifications.')
   })
 
+  // Fails if a key of snooze, mute or the actors is missing or its English text differs from the reference.
+  test('has the English texts of snooze, mute and the actors', ({ assert }) => {
+    const texts: Record<string, string> = {
+      inbox_snoozed: 'Snoozed',
+      inbox_snooze: 'Snooze',
+      inbox_unsnooze: 'Unsnooze',
+      inbox_snooze_selected: 'Snooze selected',
+      inbox_unsnooze_selected: 'Unsnooze selected',
+      inbox_snooze_until: 'Snooze until',
+      inbox_snoozed_until: 'Snoozed until {time}',
+      inbox_snooze_later_today: 'Later today',
+      inbox_snooze_tomorrow: 'Tomorrow',
+      inbox_snooze_next_week: 'Next week',
+      inbox_empty_snoozed: 'You have no snoozed notifications.',
+      inbox_mute: 'Mute thread',
+      inbox_unmute: 'Unmute thread',
+      inbox_muted: 'Thread muted',
+      inbox_actors_and_other: '{name} and {other}',
+      inbox_actors_and_others: '{name} and {count} others',
+    }
+    for (const [key, text] of Object.entries(texts)) {
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
+    }
+    assert.equal(trans('inbox_snoozed_until', { time: '9:00 AM' }), 'Snoozed until 9:00 AM')
+    assert.equal(trans('inbox_actors_and_others', { name: 'Liam', count: 5 }), 'Liam and 5 others')
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

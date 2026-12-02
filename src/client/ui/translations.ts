@@ -64,12 +64,32 @@ export const DEFAULT_TRANSLATIONS = {
   // The toggle of a group of items (`{count}`: the hidden ones).
   inbox_show_more: 'Show {count} more',
   inbox_show_less: 'Show less',
+  // Snoozing an item: the controls, the name of the group of times
+  // (`inbox_snooze_until`), the built-in times, and the line that replaces
+  // the relative time of a snoozed item (`{time}`, such as "Tue 9:00 AM").
+  inbox_snooze: 'Snooze',
+  inbox_unsnooze: 'Unsnooze',
+  inbox_snooze_until: 'Snooze until',
+  inbox_snoozed_until: 'Snoozed until {time}',
+  inbox_snooze_later_today: 'Later today',
+  inbox_snooze_tomorrow: 'Tomorrow',
+  inbox_snooze_next_week: 'Next week',
+  // Muting the thread (`group`) of an item, and the note of a muted one.
+  inbox_mute: 'Mute thread',
+  inbox_unmute: 'Unmute thread',
+  inbox_muted: 'Thread muted',
+  // The actors of an item that later ones collapsed into: the newest one's
+  // `{name}` and the other's (`{other}`), or the number of the others
+  // (`{count}`; a function value can pick a plural).
+  inbox_actors_and_other: '{name} and {other}',
+  inbox_actors_and_others: '{name} and {count} others',
 
   // The header of the panel and of the list page: its title (the panel's
   // name), the bulk actions, the tabs and the category chips.
   inbox_title: 'Notifications',
   inbox_all: 'All',
   inbox_unread: 'Unread',
+  inbox_snoozed: 'Snoozed',
   inbox_archived: 'Archived',
   inbox_mark_all_as_read: 'Mark all as read',
   inbox_archive_all: 'Archive all',
@@ -84,6 +104,8 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_selected: '{count} selected',
   inbox_read_selected: 'Mark selected as read',
   inbox_unread_selected: 'Mark selected as unread',
+  inbox_snooze_selected: 'Snooze selected',
+  inbox_unsnooze_selected: 'Unsnooze selected',
   inbox_archive_selected: 'Archive selected',
   inbox_unarchive_selected: 'Move selected to inbox',
   inbox_delete_selected: 'Delete selected',
@@ -95,6 +117,7 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_loading: 'Loading notifications…',
   inbox_empty: 'You have no notifications.',
   inbox_empty_unread: 'You have no unread notifications.',
+  inbox_empty_snoozed: 'You have no snoozed notifications.',
   inbox_empty_archived: 'You have no archived notifications.',
   inbox_error: 'The notifications could not be loaded.',
   inbox_retry: 'Try again',

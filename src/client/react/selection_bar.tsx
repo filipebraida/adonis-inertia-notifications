@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { cn } from '../ui/cn.js'
 import { HEADER_LABEL_KEYS, headerLabel, type SelectionBarLabels } from '../ui/inbox_header.js'
-import { batchControls, type ItemControl } from '../ui/inbox_item.js'
+import { batchControls, type BatchControl } from '../ui/inbox_item.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
 import { useLabels } from './notifications_provider.js'
@@ -34,10 +34,12 @@ export interface SelectionBarProps {
 const BATCH_LABELS = {
   read: 'readSelected',
   unread: 'unreadSelected',
+  snooze: 'snoozeSelected',
+  unsnooze: 'unsnoozeSelected',
   archive: 'archiveSelected',
   unarchive: 'unarchiveSelected',
   delete: 'deleteSelected',
-} as const satisfies Record<ItemControl, keyof SelectionBarLabels>
+} as const satisfies Record<BatchControl, keyof SelectionBarLabels>
 
 /**
  * The bar below a list while items are selected: the select-all checkbox
@@ -70,7 +72,7 @@ export function SelectionBar({
 
   const allSelected = ids.length === state.items.length
 
-  const run = (action: ItemControl) => {
+  const run = (action: BatchControl) => {
     onChange([])
     void state.batch(action, ids)
     onDone?.('batch')
@@ -102,25 +104,28 @@ export function SelectionBar({
         <span aria-live="polite">{t('selected', { count: ids.length })}</span>
       </div>
       <div className={styles.panelActionsClass}>
-        {batchControls(state.filter, state.allowedActions).map((action) => (
-          <button
-            key={action}
-            type="button"
-            data-inbox-batch={action}
-            aria-label={t(BATCH_LABELS[action])}
-            title={t(BATCH_LABELS[action])}
-            className={cn(styles.controlClass, classes.control)}
-            onClick={() => run(action)}
-          >
-            <Icon
-              name={action}
-              context="inbox"
-              icons={icons}
-              resolver={iconResolver}
-              className={styles.controlIconClass}
-            />
-          </button>
-        ))}
+        {/* TODO(etapa-3 task 11): snooze offers its times below the bar; until then it is left out, as it needs one. */}
+        {batchControls(state.filter, state.allowedActions)
+          .filter((action) => action !== 'snooze')
+          .map((action) => (
+            <button
+              key={action}
+              type="button"
+              data-inbox-batch={action}
+              aria-label={t(BATCH_LABELS[action])}
+              title={t(BATCH_LABELS[action])}
+              className={cn(styles.controlClass, classes.control)}
+              onClick={() => run(action)}
+            >
+              <Icon
+                name={action}
+                context="inbox"
+                icons={icons}
+                resolver={iconResolver}
+                className={styles.controlIconClass}
+              />
+            </button>
+          ))}
         <button
           type="button"
           data-inbox-clear-selection=""

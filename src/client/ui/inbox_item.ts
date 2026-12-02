@@ -1,11 +1,16 @@
 // Adapted from inertiaui/notifications (js/inbox.ts, js/notificationCenter.ts), MIT, © Protone Media B.V.
+// The snooze times (`snoozeOptions`, `snoozeTime`) and the actors
+// (`stackedActors`, `actorsText`) follow js/inbox.ts; the controls' order
+// and the batch controls follow js/notificationCenter.ts (`selectionActions`).
 //
 // Framework-free helpers for rendering an inbox item: which controls it
 // offers, the one place where the `delete` of `allowedActions` meets the
-// client's `remove()`, its times, its initials and its group. Pure: no DOM,
-// so components of any framework (and server renders) share them.
+// client's `remove()`, its times, its snooze times, its actors, its initials
+// and its group. Pure: no DOM, so components of any framework (and server
+// renders) share them.
 
-import type { InboxItem } from '../../wire.js'
+import type { InboxActor, InboxItem } from '../../wire.js'
+import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxApi } from '../core/inbox_store.js'
 import {
   formatTranslation,
@@ -17,33 +22,73 @@ import {
 
 /**
  * A control of an item, named as the server names it in `allowedActions`.
- * `delete` runs the client's `remove()` (see `runItemControl`).
+ * `delete` runs the client's `remove()`, `snooze` needs a time and `mute`
+ * the item (see `runItemControl`).
  */
-export type ItemControl = 'read' | 'unread' | 'archive' | 'unarchive' | 'delete'
+export type ItemControl =
+  'read' | 'unread' | 'snooze' | 'unsnooze' | 'mute' | 'unmute' | 'archive' | 'unarchive' | 'delete'
 
-/** The controls an item offers now: each toggle shows the change it would make, or `null`. */
+/** A control of the selection bar: every item control but mute, which is the thread's. */
+export type BatchControl = Exclude<ItemControl, 'mute' | 'unmute'>
+
+/**
+ * The controls an item offers now: each toggle shows the change it would
+ * make, or `null`. The reference draws them in this order: read, snooze,
+ * mute, archive, delete.
+ */
 export interface ItemControls {
   /** `read` for an unread item, `unread` for a read one; `null` when the server does not allow it. */
   read: 'read' | 'unread' | null
+  /**
+   * `snooze` outside the archive, `unsnooze` in the Snoozed view or while
+   * the item is snoozed; `null` on an archived item, or when the server
+   * does not allow it.
+   */
+  snooze: 'snooze' | 'unsnooze' | null
+  /**
+   * `mute` for an item of a thread (`group`), `unmute` once the thread is
+   * muted; `null` for an item without a group, or when the server does
+   * not allow it.
+   */
+  mute: 'mute' | 'unmute' | null
   /** `archive` outside the archive, `unarchive` in it; `null` when the server does not allow it. */
   archive: 'archive' | 'unarchive' | null
   delete: boolean
 }
 
+/** Where an item shows, for `itemControls`. */
+export interface ItemControlsOptions {
+  /** The filter of the list it shows in: in the Snoozed list, snooze becomes unsnooze. */
+  filter?: InboxFilter
+  /** The clock of the list, for whether the item is snoozed; defaults to now. */
+  now?: Date
+}
+
 /**
  * Which controls an item shows, from `allowedActions` of the inbox state and
  * the item's state. Only names the server announced count, so a control the
- * server leaves out (or does not know yet, such as snoozing) never shows.
+ * server leaves out never shows.
  */
 export function itemControls(
-  item: Pick<InboxItem, 'readAt' | 'archivedAt'>,
-  allowedActions: readonly string[]
+  item: Pick<InboxItem, 'readAt' | 'archivedAt' | 'snoozedUntil' | 'group' | 'muted'>,
+  allowedActions: readonly string[],
+  options: ItemControlsOptions = {}
 ): ItemControls {
   const allows = (action: ItemControl) => allowedActions.includes(action)
   const read = item.readAt === null ? 'read' : 'unread'
   const archive = item.archivedAt === null ? 'archive' : 'unarchive'
+  // An archived item stays archived when its snooze ends: nothing to snooze.
+  const snooze =
+    item.archivedAt !== null
+      ? null
+      : options.filter === 'snoozed' || isSnoozed(item, options.now ?? new Date())
+        ? 'unsnooze'
+        : 'snooze'
+  const mute = item.group === null ? null : item.muted ? 'unmute' : 'mute'
   return {
     read: allows(read) ? read : null,
+    snooze: snooze !== null && allows(snooze) ? snooze : null,
+    mute: mute !== null && allows(mute) ? mute : null,
     archive: allows(archive) ? archive : null,
     delete: allows('delete'),
   }
@@ -52,20 +97,39 @@ export function itemControls(
 /** The inbox methods the controls call. */
 export type ItemControlActions = Pick<
   InboxApi,
-  'read' | 'unread' | 'archive' | 'unarchive' | 'remove'
+  'read' | 'unread' | 'archive' | 'unarchive' | 'remove' | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 >
 
 /**
- * Runs a control on an item. The server and `allowedActions` say `delete`;
- * the client's method is `remove()`, as `delete` is a reserved word in
- * plenty of places. This is the one place that maps them.
+ * Runs a control on an item, given by its id or itself. The server and
+ * `allowedActions` say `delete`; the client's method is `remove()`, as
+ * `delete` is a reserved word in plenty of places. This is the one place
+ * that maps them. `snooze` needs `until` (a time of `snoozeOptions`), and
+ * `mute`/`unmute` the item itself, as a thread is muted by its group: both
+ * reject with a `TypeError` without them, before any request.
  */
 export function runItemControl(
   actions: ItemControlActions,
   control: ItemControl,
-  id: string
+  item: string | InboxItem,
+  until?: Date
 ): Promise<void> {
-  return control === 'delete' ? actions.remove(id) : actions[control](id)
+  const id = typeof item === 'string' ? item : item.id
+  switch (control) {
+    case 'delete':
+      return actions.remove(id)
+    case 'snooze':
+      return until === undefined
+        ? Promise.reject(new TypeError('runItemControl: snooze needs a time (`until`)'))
+        : actions.snooze(id, until)
+    case 'mute':
+    case 'unmute':
+      return typeof item === 'string'
+        ? Promise.reject(new TypeError(`runItemControl: ${control} needs the item, not its id`))
+        : actions[control](item)
+    default:
+      return actions[control](id)
+  }
 }
 
 /** The keys of a list of items: `group:` and the group key, or the item's id. */
@@ -207,6 +271,24 @@ export interface InboxItemLabels {
   /** The group toggle; `{count}` is the number of hidden items. */
   showMore?: TranslationValue
   showLess?: TranslationValue
+  snooze?: TranslationValue
+  unsnooze?: TranslationValue
+  /** The accessible name of the group of snooze times. */
+  snoozeUntil?: TranslationValue
+  /** The line of a snoozed item in place of its relative time; `{time}` (`snoozeTime`). */
+  snoozedUntil?: TranslationValue
+  /** The built-in snooze times (`snoozeOptions`). */
+  snoozeLaterToday?: TranslationValue
+  snoozeTomorrow?: TranslationValue
+  snoozeNextWeek?: TranslationValue
+  mute?: TranslationValue
+  unmute?: TranslationValue
+  /** The note of an item whose thread is muted. */
+  muted?: TranslationValue
+  /** Two actors (`actorsText`): `{name}` the newest one's, `{other}` the other's. */
+  actorsAndOther?: TranslationValue
+  /** More actors: `{name}` the newest one's, `{count}` how many others. */
+  actorsAndOthers?: TranslationValue
 }
 
 /** The translation key of each item label. */
@@ -223,6 +305,18 @@ export const ITEM_LABEL_KEYS = {
   resultDone: 'inbox_result_done',
   showMore: 'inbox_show_more',
   showLess: 'inbox_show_less',
+  snooze: 'inbox_snooze',
+  unsnooze: 'inbox_unsnooze',
+  snoozeUntil: 'inbox_snooze_until',
+  snoozedUntil: 'inbox_snoozed_until',
+  snoozeLaterToday: 'inbox_snooze_later_today',
+  snoozeTomorrow: 'inbox_snooze_tomorrow',
+  snoozeNextWeek: 'inbox_snooze_next_week',
+  mute: 'inbox_mute',
+  unmute: 'inbox_unmute',
+  muted: 'inbox_muted',
+  actorsAndOther: 'inbox_actors_and_other',
+  actorsAndOthers: 'inbox_actors_and_others',
 } as const satisfies Record<keyof InboxItemLabels, TranslationKey>
 
 /** The text of an item label: the one given, else the translation. */
@@ -242,25 +336,128 @@ export function controlLabel(labels: InboxItemLabels | undefined, control: ItemC
   const names = {
     read: 'markAsRead',
     unread: 'markAsUnread',
+    snooze: 'snooze',
+    unsnooze: 'unsnooze',
+    mute: 'mute',
+    unmute: 'unmute',
     archive: 'archive',
     unarchive: 'unarchive',
     delete: 'delete',
-  } as const
+  } as const satisfies Record<ItemControl, keyof InboxItemLabels>
   return itemLabel(labels, names[control])
 }
 
 /**
  * The batch controls of the selection bar, in order, for a list of the given
- * filter: read, unread, archive (unarchive in the archive) and delete, each
- * only when `allowedActions` names it, like `itemControls`. Each runs as
- * `batch(control, ids)`: the batch route says `delete` too, so no mapping
- * to `remove()` is needed there.
+ * filter: read, unread, snooze (unsnooze in the Snoozed list; none in the
+ * archive), archive (unarchive in the archive) and delete, each only when
+ * `allowedActions` names it, like `itemControls`. Mute is the thread's, not
+ * a batch action. Each runs as `batch(control, ids)` (`snooze` with
+ * `{ until }`): the batch route says `delete` too, so no mapping to
+ * `remove()` is needed there.
  */
 export function batchControls(
-  filter: 'all' | 'unread' | 'snoozed' | 'archived',
+  filter: InboxFilter,
   allowedActions: readonly string[]
-): ItemControl[] {
+): BatchControl[] {
   const archive = filter === 'archived' ? 'unarchive' : 'archive'
-  const order: ItemControl[] = ['read', 'unread', archive, 'delete']
+  const snooze = filter === 'archived' ? [] : [filter === 'snoozed' ? 'unsnooze' : 'snooze']
+  const order = ['read', 'unread', ...snooze, archive, 'delete'] as BatchControl[]
   return order.filter((control) => allowedActions.includes(control))
+}
+
+// ---- snooze times ---------------------------------------------------------
+
+/** A snooze time to offer: `key` is stable (a React key), `label` its text. */
+export interface SnoozeOption {
+  key: string
+  label: string
+  until: Date
+}
+
+/**
+ * The built-in snooze times from `now`, in the browser's local time:
+ * "Later today" in three hours while that is still today, "Tomorrow" at
+ * 9:00, and "Next week" next Monday at 9:00, left out when Monday is
+ * tomorrow. Each is ahead of `now`, and a week at most (the server takes
+ * up to 366 days). Days are counted on the calendar, so 9:00 stays 9:00
+ * across a change of the clocks. Pure: give it the list's clock.
+ */
+export function snoozeOptions(labels: InboxItemLabels | undefined, now: Date): SnoozeOption[] {
+  const at9 = (days: number): Date => {
+    const date = new Date(now.getTime())
+    date.setDate(date.getDate() + days)
+    date.setHours(9, 0, 0, 0)
+    return date
+  }
+  const options: SnoozeOption[] = []
+  const laterToday = new Date(now.getTime() + 3 * 3_600_000)
+  if (laterToday.toDateString() === now.toDateString()) {
+    options.push({
+      key: 'laterToday',
+      label: itemLabel(labels, 'snoozeLaterToday'),
+      until: laterToday,
+    })
+  }
+  options.push({ key: 'tomorrow', label: itemLabel(labels, 'snoozeTomorrow'), until: at9(1) })
+  // Days to next Monday: 1 on Sunday, 7 on Monday itself.
+  const toMonday = (8 - now.getDay()) % 7 || 7
+  if (toMonday > 1) {
+    options.push({
+      key: 'nextWeek',
+      label: itemLabel(labels, 'snoozeNextWeek'),
+      until: at9(toMonday),
+    })
+  }
+  return options
+}
+
+/**
+ * When a snooze ends, for "Snoozed until …": the time alone when it is
+ * today, else the weekday and the time, such as "Tue 9:00 AM", in the
+ * locale (the browser's when undefined) and the browser's zone. An
+ * unreadable time is `''`.
+ */
+export function snoozeTime(
+  until: string | Date,
+  now: number | Date,
+  locale: string | undefined
+): string {
+  const date = new Date(until)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date(now).toDateString() === date.toDateString()
+  return formatter(today ? 'snooze-time' : 'snooze-day', locale, (tag) =>
+    today
+      ? new Intl.DateTimeFormat(tag, { hour: 'numeric', minute: '2-digit' })
+      : new Intl.DateTimeFormat(tag, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  ).format(date)
+}
+
+// ---- actors ---------------------------------------------------------------
+
+/** The avatars an item that later ones collapsed into stacks: its three newest actors. */
+export const stackedActors = (item: Pick<InboxItem, 'actors'>): InboxActor[] =>
+  item.actors.slice(0, 3)
+
+/**
+ * The actors of an item that later ones collapsed into, such as "Sophie
+ * and Maria" or "Sophie and 3 others" (`{count}` is `actorCount − 1`).
+ * `undefined` for an item with fewer than two actors, or when the names
+ * needed are unknown.
+ */
+export function actorsText(
+  labels: InboxItemLabels | undefined,
+  item: Pick<InboxItem, 'actors' | 'actorCount'>
+): string | undefined {
+  const [newest, other] = item.actors
+  if (item.actorCount < 2 || !newest?.name) return undefined
+  if (item.actorCount > 2) {
+    return itemLabel(labels, 'actorsAndOthers', {
+      name: newest.name,
+      count: item.actorCount - 1,
+    })
+  }
+  return other?.name
+    ? itemLabel(labels, 'actorsAndOther', { name: newest.name, other: other.name })
+    : undefined
 }

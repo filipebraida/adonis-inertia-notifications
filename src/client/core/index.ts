@@ -75,12 +75,17 @@ export type {
 // controls and groups as the built-in components.
 export { groupItems, itemControls, runItemControl } from '../ui/inbox_item.js'
 export type {
+  BatchControl,
   InboxGroup,
   InboxItemLabels,
   ItemControl,
   ItemControlActions,
   ItemControls,
+  ItemControlsOptions,
+  SnoozeOption,
 } from '../ui/inbox_item.js'
+// The snooze times (the default of a `snooze` prop) and the actors' texts.
+export { actorsText, snoozeOptions, snoozeTime, stackedActors } from '../ui/inbox_item.js'
 // The header's tabs and links, and the selection, for a custom header or
 // list on any framework.
 export { batchControls } from '../ui/inbox_item.js'

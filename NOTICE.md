@@ -36,6 +36,12 @@ copyright (c) Protone Media B.V.:
   by-key actions for every recipient (its `update`, `retract`, `complete`
   and `revertResult` without a notifiable, in `ChangesNotifications`), in
   the inbox manager, and their tests;
+- snooze, mute and actors in the browser UI (`src/client/ui`): the snooze
+  times and their text (the reference's `snoozeOptions` and `snoozeTime`),
+  the stacked actors and their text (its `stackedActors` and `actorsText`),
+  the item and selection bar controls for snooze, unsnooze, mute and unmute
+  (its `selectionActions` order), the Snoozed tab, the snooze, unsnooze,
+  mute and unmute icons, and their labels;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

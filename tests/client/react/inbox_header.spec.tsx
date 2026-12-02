@@ -94,6 +94,8 @@ test.group('InboxHeader', (group) => {
       [
         ['all', 'All', 'tab'],
         ['unread', 'Unread 5', 'tab'],
+        // Offered while snoozing is allowed, with no count of its own.
+        ['snoozed', 'Snoozed', 'tab'],
         ['archived', 'Archived', 'tab'],
         ['urgent', 'Urgent 2', 'tab'],
       ]
@@ -619,7 +621,7 @@ test.group('InboxHeader', (group) => {
     assert.isNull(root.querySelector('[data-inbox-menu-button]'))
     assert.equal(root.querySelector('h3')!.id, 'inbox-title')
     assert.equal(root.querySelector('h3')!.textContent, 'Notifications (5)')
-    assert.lengthOf(tabs(), 4)
+    assert.lengthOf(tabs(), 5)
     assert.equal(
       root.querySelector('[role="tablist"]')!.getAttribute('aria-labelledby'),
       'inbox-title'
@@ -653,7 +655,7 @@ test.group('InboxHeader', (group) => {
     })
     assert.isNull(root.querySelector('[data-inbox-read-all]'))
     assert.isNotNull(root.querySelector('[data-custom-archive]'))
-    assert.lengthOf(tabs(), 4)
+    assert.lengthOf(tabs(), 5)
     assert.equal(tabs()[0].tagName, 'A')
   })
 })

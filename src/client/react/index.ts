@@ -22,6 +22,7 @@ import {
 
 export {
   DEFAULT_TRANSLATIONS,
+  actorsText,
   createSeenTracker,
   getNotificationsClient,
   groupItems,
@@ -34,15 +35,21 @@ export {
   runItemControl,
   setIconResolver,
   setTranslations,
+  snoozeOptions,
+  snoozeTime,
+  stackedActors,
   trans,
   transmitAdapter,
 } from '../core/index.js'
 export type {
+  BatchControl,
   InboxGroup,
   InboxItemLabels,
   ItemControl,
   ItemControlActions,
   ItemControls,
+  ItemControlsOptions,
+  SnoozeOption,
   ErrorToastContent,
   ErrorToastEntry,
   ErrorToastKey,

@@ -87,7 +87,12 @@ export interface ListKeyHandlers {
   select?: ListKeyHandler
   /** Enter on the notification itself: open it. */
   open?: ListKeyHandler
-  /** H: snooze. Reserved; inert until the application offers snoozing. */
+  /**
+   * H: the snooze intent. The handler decides: snooze offers the times
+   * (`snoozeOptions`) rather than picking one, unsnooze in the Snoozed list
+   * or on a snoozed item (`itemControls(...).snooze`). Leave it out while
+   * the application does not offer snoozing.
+   */
   snooze?: ListKeyHandler
 }
 
@@ -126,9 +131,8 @@ const FIELDS = [
 /**
  * Keyboard triage in a list of notifications (`[data-inbox-item]` with
  * `data-inbox-id`): J and K, or the arrow keys on a notification, move
- * between notifications. On the focused notification, U, E, X and Enter run
- * `handlers`, H is reserved for snoozing. Keys typed into fields, keys on
- * tabs, keys another listener already handled, and keys with Ctrl, Alt or
+ * between notifications. On the focused notification, U, E, H, X and Enter
+ * run `handlers`. Keys typed into fields, keys on tabs, keys another listener already handled, and keys with Ctrl, Alt or
  * Meta are left alone. Enter and the arrow keys keep their usual meaning on
  * the buttons and links inside a notification.
  *
@@ -850,6 +854,7 @@ export interface InboxListLabels {
   /** The empty All list (and a configured tab). */
   empty?: TranslationValue
   emptyUnread?: TranslationValue
+  emptySnoozed?: TranslationValue
   emptyArchived?: TranslationValue
   /** Loading the list, or its next page, failed. */
   error?: TranslationValue
@@ -874,6 +879,7 @@ export const LIST_LABEL_KEYS = {
   loading: 'inbox_loading',
   empty: 'inbox_empty',
   emptyUnread: 'inbox_empty_unread',
+  emptySnoozed: 'inbox_empty_snoozed',
   emptyArchived: 'inbox_empty_archived',
   error: 'inbox_error',
   retry: 'inbox_retry',
@@ -909,11 +915,15 @@ export function listLabel(
     : formatTranslation(given, params)
 }
 
-/** What the empty list says, by its built-in tab: Unread and Archived have their own text. */
+/** What the empty list says, by its built-in tab: Unread, Snoozed and Archived have their own text. */
 export function emptyText(filter: InboxFilter, labels?: InboxListLabels): string {
-  const name =
-    filter === 'unread' ? 'emptyUnread' : filter === 'archived' ? 'emptyArchived' : 'empty'
-  return listLabel(labels, name)
+  const names = {
+    all: 'empty',
+    unread: 'emptyUnread',
+    snoozed: 'emptySnoozed',
+    archived: 'emptyArchived',
+  } as const satisfies Record<InboxFilter, keyof InboxListLabels>
+  return listLabel(labels, names[filter])
 }
 
 /**

@@ -31,7 +31,7 @@ export interface InboxScope {
 
 /** A tab of the header, as `renderTab` receives it. */
 export interface InboxTabProps {
-  /** `all`, `unread`, `archived`, or the key of a configured tab. */
+  /** `all`, `unread`, `snoozed`, `archived`, or the key of a configured tab. */
   key: string
   /** What selecting it loads: a built-in filter, or a configured tab over `all`. */
   filter: InboxFilter
@@ -40,7 +40,8 @@ export interface InboxTabProps {
   selected: boolean
   /**
    * The unread count it shows: the total on the Unread tab, the tab's own
-   * on a configured tab, `null` on All and Archived.
+   * on a configured tab, `null` on All, Snoozed and Archived (the counts
+   * have no snoozed number).
    */
   count: number | null
 }
@@ -51,6 +52,7 @@ export interface InboxHeaderLabels {
   title?: TranslationValue
   all?: TranslationValue
   unread?: TranslationValue
+  snoozed?: TranslationValue
   archived?: TranslationValue
   markAllAsRead?: TranslationValue
   archiveAll?: TranslationValue
@@ -69,6 +71,8 @@ export interface SelectionBarLabels {
   selected?: TranslationValue
   readSelected?: TranslationValue
   unreadSelected?: TranslationValue
+  snoozeSelected?: TranslationValue
+  unsnoozeSelected?: TranslationValue
   archiveSelected?: TranslationValue
   unarchiveSelected?: TranslationValue
   deleteSelected?: TranslationValue
@@ -80,6 +84,7 @@ export const HEADER_LABEL_KEYS = {
   title: 'inbox_title',
   all: 'inbox_all',
   unread: 'inbox_unread',
+  snoozed: 'inbox_snoozed',
   archived: 'inbox_archived',
   markAllAsRead: 'inbox_mark_all_as_read',
   archiveAll: 'inbox_archive_all',
@@ -91,6 +96,8 @@ export const HEADER_LABEL_KEYS = {
   selected: 'inbox_selected',
   readSelected: 'inbox_read_selected',
   unreadSelected: 'inbox_unread_selected',
+  snoozeSelected: 'inbox_snooze_selected',
+  unsnoozeSelected: 'inbox_unsnooze_selected',
   archiveSelected: 'inbox_archive_selected',
   unarchiveSelected: 'inbox_unarchive_selected',
   deleteSelected: 'inbox_delete_selected',
@@ -114,26 +121,29 @@ export function headerLabel(
 type TabState = Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'counts'>
 
 /**
- * The tabs of the header, in order: All, Unread, Archived (only while the
- * server allows archiving), then the configured tabs. A configured tab
- * lists all of its items (`filter: 'all'`), like the reference, where a
- * configured tab takes the place of the filter. The selected one is the
- * view's configured tab when it has one, else its built-in filter.
+ * The tabs of the header, in order: All, Unread, Snoozed (only while the
+ * server allows snoozing), Archived (only while it allows archiving), then
+ * the configured tabs. A configured tab lists all of its items
+ * (`filter: 'all'`), like the reference, where a configured tab takes the
+ * place of the filter. The selected one is the view's configured tab when
+ * it has one, else its built-in filter; a filter the app does not offer
+ * selects All, the list it falls back to (`fallbackScope`).
  */
 export function inboxTabs(
   state: TabState,
   view: { filter: InboxFilter; tab: string | null },
   labels?: InboxHeaderLabels
 ): InboxTabProps[] {
-  // TODO(etapa-3 task 10): the Snoozed tab joins with its label and empty text.
-  const builtIn: Array<Exclude<InboxFilter, 'snoozed'>> = ['all', 'unread']
+  const builtIn: InboxFilter[] = ['all', 'unread']
+  if (state.allowedActions.includes('snooze')) builtIn.push('snoozed')
   if (state.allowedActions.includes('archive')) builtIn.push('archived')
+  const shown = builtIn.includes(view.filter) ? view.filter : 'all'
   const tabs: InboxTabProps[] = builtIn.map((filter) => ({
     key: filter,
     filter,
     tab: null,
     label: headerLabel(labels, filter),
-    selected: view.tab === null && view.filter === filter,
+    selected: view.tab === null && shown === filter,
     count: filter === 'unread' ? state.counts.unread : null,
   }))
   for (const tab of state.tabs) {

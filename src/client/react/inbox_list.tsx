@@ -253,7 +253,19 @@ export function useSeenTracking(
  */
 export function useListKeyHandlers(
   state: Pick<InboxState, 'items' | 'allowedActions' | 'selectable'> &
-    Pick<InboxActions, 'read' | 'unread' | 'archive' | 'unarchive' | 'remove' | 'open'>,
+    Pick<
+      InboxActions,
+      | 'read'
+      | 'unread'
+      | 'archive'
+      | 'unarchive'
+      | 'remove'
+      | 'open'
+      | 'snooze'
+      | 'unsnooze'
+      | 'mute'
+      | 'unmute'
+    >,
   selection: Pick<Selection, 'selectedIds' | 'toggle'>
 ): ListKeyHandlers {
   const latest = useRef({ state, selection })
