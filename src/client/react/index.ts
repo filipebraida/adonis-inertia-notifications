@@ -125,7 +125,7 @@ export function runAction(action: ActionData): void {
 
 /** The `toast` function: `toast(title, opts?)` shows an info toast; the methods are the client's. */
 export type ToastFunction = ((title: string, opts?: ToastOptions) => string) &
-  Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure' | 'attach'>
+  Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure'>
 
 const noop = () => {}
 

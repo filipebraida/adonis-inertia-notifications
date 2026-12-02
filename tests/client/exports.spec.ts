@@ -85,6 +85,14 @@ export type PublicTypes = [
   VisibleToast,
 ]
 
+/** Compile-time: the store's internal hooks are not part of the public `ToastApi`. */
+export function internalsStayInternal(api: ToastApi) {
+  // @ts-expect-error `attach` is internal (Toaster and useToasts only)
+  api.attach(null)
+  // @ts-expect-error neither is the old name of `runAction`
+  api.runToastAction('id', 0)
+}
+
 test.group('public exports', () => {
   test('./client exposes only the app-facing api', ({ assert }) => {
     // Stores, http and realtime plumbing are internal: changing them must

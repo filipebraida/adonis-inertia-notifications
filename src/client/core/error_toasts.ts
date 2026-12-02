@@ -5,11 +5,12 @@ import type { HttpResponseLike, InertiaBindings } from './inertia.js'
 import type { ToastApi } from './toast_store.js'
 
 /**
- * The statuses with a built-in text: 403, 419, 429, 500, 503, `network`
- * (no answer) and `default` (the other server errors). Any other status
- * can be added with a text of its own, such as `404`.
+ * A key of the `errorToasts` option: any HTTP status (403, 419 and 429 have
+ * a built-in text; any other, such as `404`, is covered once given an
+ * entry), `default` (every server error without an entry of its own, 500
+ * and 503 included) or `network` (no answer).
  */
-export type ErrorToastKey = 403 | 419 | 429 | 500 | 503 | 'network' | 'default' | (number & {})
+export type ErrorToastKey = 403 | 419 | 429 | 'network' | 'default' | (number & {})
 
 /** A title, with an optional description, for one status. */
 export interface ErrorToastContent {

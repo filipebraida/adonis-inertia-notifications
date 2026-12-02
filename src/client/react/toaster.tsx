@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import type { ToastPosition } from '../../wire.js'
 import {
   actionHref,
+  attachToaster,
   type ActionClick,
   type ToastApi,
   type VisibleToast,
@@ -256,7 +257,7 @@ export function Toaster({
   })
 
   // Lets the store warn about toasts sent to a name no Toaster shows.
-  useLayoutEffect(() => api.attach(name || null), [api, name])
+  useLayoutEffect(() => attachToaster(api, name || null), [api, name])
 
   useLayoutEffect(() => {
     if (!host || !hydrated) return

@@ -236,13 +236,6 @@ export interface ToastApi {
    * own way, and a plain one is prevented and runs the action.
    */
   runAction(id: string, index: number, event?: ActionClick): void
-  /**
-   * Records a mounted Toaster (or `useToasts`) showing the toasts of `name`
-   * (`null` for the unnamed one) and returns how to record that it left. A
-   * toast addressed to a name nothing shows is warned about once per name.
-   * @internal
-   */
-  attach(name?: string | null): () => void
   /** Changes the settings of toasts added from now on, and the limit. */
   configure(settings: Partial<ToastSettings>): void
   /** Removes every toast at once, without exit animations, and stops every timer. */
@@ -1181,12 +1174,12 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     resume,
     timer,
     runAction: runToastAction,
-    attach,
     configure,
     clear,
     destroy,
   }
 
+  attachers.set(api, attach)
   deliverers.set(api, (toast) =>
     toast.explicit
       ? void add(toast.title, toast.options)
@@ -1204,6 +1197,19 @@ interface ServerToast {
 
 /** How each store takes a server toast: kept off `ToastApi`, it is not app-facing. */
 const deliverers = new WeakMap<ToastApi, (toast: ServerToast) => void>()
+
+/** Each store's `attach`, kept off `ToastApi` for the same reason. */
+const attachers = new WeakMap<ToastApi, (name?: string | null) => () => void>()
+
+/**
+ * Records a mounted Toaster (or `useToasts`) showing the toasts of `name`
+ * (`null` for the unnamed one) and returns how to record that it left. A
+ * toast addressed to a name nothing shows is warned about once per name.
+ * Internal: used by the Toaster and `useToasts`, not exported publicly.
+ */
+export function attachToaster(api: ToastApi, name?: string | null): () => void {
+  return attachers.get(api)?.(name) ?? (() => {})
+}
 
 /**
  * A toast from the server (flash or header) as `show` arguments. These

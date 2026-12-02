@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 
 import {
+  attachToaster,
   connectToastSources,
   createToastApi,
   defaultDuration,
@@ -1195,7 +1196,7 @@ test.group('toast store: icons, dropped actions and toaster names', () => {
       clock.advance(0)
       assert.lengthOf(warnings, 0)
 
-      const detachDefault = api.attach(null)
+      const detachDefault = attachToaster(api, null)
       clock.advance(0)
       assert.lengthOf(warnings, 1)
       assert.match(warnings[0], /"sidebar"/)
@@ -1208,7 +1209,7 @@ test.group('toast store: icons, dropped actions and toaster names', () => {
 
       // A named Toaster mounted in the same render is not warned about.
       api.show('Panel', { toaster: 'panel' })
-      const detachPanel = api.attach('panel')
+      const detachPanel = attachToaster(api, 'panel')
       clock.advance(0)
       assert.lengthOf(warnings, 2)
 
