@@ -153,6 +153,34 @@ const locationUrl = () => `${window.location.pathname}${window.location.search}`
 const pathOf = (url: string) => new URL(url, 'http://localhost').pathname
 
 /** The browser's time zone, read after hydration. */
+/**
+ * What scrolls the list: the nearest ancestor that scrolls on its own
+ * (`overflow-y: auto | scroll`), as in an app shell with a fixed header and
+ * its content in a box, or else the window.
+ */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let el = element.parentElement; el; el = el.parentElement) {
+    if (el === document.body || el === document.documentElement) break
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) return el
+  }
+  return null
+}
+
+/** How far the list's top is below the top of what scrolls it (negative once scrolled past). */
+function offsetInScroller(element: HTMLElement): number {
+  const scroller = scrollerOf(element)
+  const top = scroller ? scroller.getBoundingClientRect().top : 0
+  return element.getBoundingClientRect().top - top
+}
+
+/** Scrolls what scrolls the list so its top is at the top again. */
+function scrollToList(element: HTMLElement) {
+  const by = { top: offsetInScroller(element) }
+  const scroller = scrollerOf(element)
+  if (scroller) scroller.scrollBy(by)
+  else window.scrollBy(by)
+}
+
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
 /**
@@ -382,29 +410,29 @@ export function NotificationList({
     pushNext.current = true
     // Another tab starts at its top, as a visit to its link would.
     const element = root.current
-    if (element && element.getBoundingClientRect().top < 0) {
-      window.scrollBy({ top: element.getBoundingClientRect().top })
-    }
+    if (element && offsetInScroller(element) < 0) scrollToList(element)
   }, [])
 
-  // ---- the window: arrivals, infinite scroll, seen ---------------------------
+  // ---- the window (or the app's scrolling box): arrivals, infinite scroll, seen
 
   // Arrivals wait behind the "N new" button while the top of the list is
-  // scrolled out of the window, so rows do not move under the reader.
+  // scrolled out of view, so rows do not move under the reader.
   useEffect(() => {
     let holding = false
     const check = () => {
       const element = root.current
-      const scrolled = element !== null && element.getBoundingClientRect().top < 0
+      const scrolled = element !== null && offsetInScroller(element) < 0
       if (scrolled === holding) return
       holding = scrolled
       view.holdArrivals(scrolled)
     }
     check()
-    window.addEventListener('scroll', check, { passive: true })
+    const scroller = root.current ? scrollerOf(root.current) : null
+    const scrolling: HTMLElement | Window = scroller ?? window
+    scrolling.addEventListener('scroll', check, { passive: true })
     window.addEventListener('resize', check, { passive: true })
     return () => {
-      window.removeEventListener('scroll', check)
+      scrolling.removeEventListener('scroll', check)
       window.removeEventListener('resize', check)
       if (holding) view.holdArrivals(false)
     }
@@ -420,7 +448,7 @@ export function NotificationList({
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void view.loadMore()
       },
-      { rootMargin: `0px 0px ${buffer}px 0px` }
+      { root: scrollerOf(sentinel) ?? undefined, rootMargin: `0px 0px ${buffer}px 0px` }
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
@@ -449,7 +477,7 @@ export function NotificationList({
   const showPending = useCallback(() => {
     view.showPending()
     const element = root.current
-    if (element) window.scrollBy({ top: element.getBoundingClientRect().top })
+    if (element) scrollToList(element)
     requestAnimationFrame(focusFirst)
   }, [view, focusFirst])
 

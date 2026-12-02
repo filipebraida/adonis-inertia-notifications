@@ -951,6 +951,79 @@ test.group('NotificationList', (group) => {
     }
   })
 
+  test('inside a layout that scrolls an element of its own, the list follows that element, not the window', async ({
+    assert,
+  }) => {
+    // An app shell with a fixed header and its content in an overflow-y: auto box.
+    const { adapter } = await boot({ items: { [ID0]: row(ID0, { title: 'Fresh' }) } })
+    let box!: HTMLDivElement
+    const m = mount({}, (node) => (
+      <div ref={(el) => void (el && (box = el))} style={{ overflowY: 'auto', height: '500px' }}>
+        {node}
+      </div>
+    ))
+    await settle()
+    box.getBoundingClientRect = () => ({ top: 64 }) as DOMRect
+    let top = 64
+    m.page().getBoundingClientRect = () => ({ top }) as DOMRect
+    const boxScrolls: number[] = []
+    box.scrollBy = ((opts: ScrollToOptions) => {
+      boxScrolls.push(opts.top!)
+      top = 64
+    }) as typeof box.scrollBy
+    const windowScrolls: number[] = []
+    const original = window.scrollBy
+    window.scrollBy = ((opts: ScrollToOptions) => {
+      windowScrolls.push(opts.top!)
+    }) as typeof window.scrollBy
+    restore.push(() => (window.scrollBy = original))
+
+    // Scrolled inside the box: the top of the list went under its top edge (still below the window's).
+    top = 20
+    await act(async () => fireEvent.scroll(box))
+    assert.isTrue(view().holding)
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.notInclude(m.titles(), 'Fresh')
+    await act(async () =>
+      fireEvent.click(m.page().querySelector<HTMLElement>('[data-inbox-show-new]')!)
+    )
+    await act(
+      async () => await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    )
+    assert.equal(m.titles()[0], 'Fresh')
+    // The box scrolls back to the list's top; the window is left alone.
+    assert.deepEqual(boxScrolls, [-44])
+    assert.deepEqual(windowScrolls, [])
+    await act(async () => fireEvent.scroll(box))
+    assert.isFalse(view().holding)
+  })
+
+  test('inside a scrolling box, the next page loads as the end nears the box’s bottom', async ({
+    assert,
+  }) => {
+    await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        { items: [row(ID2)], nextCursor: null },
+      ],
+    })
+    let box!: HTMLDivElement
+    const m = mount({ buffer: 400 }, (node) => (
+      <div ref={(el) => void (el && (box = el))} style={{ overflowY: 'scroll' }}>
+        {node}
+      </div>
+    ))
+    await settle()
+    const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
+    assert.lengthOf(watching, 1)
+    assert.strictEqual(watching[0].options.root, box)
+    assert.equal(watching[0].options.rootMargin, '0px 0px 400px 0px')
+  })
+
   test('a resize that moves the list off the top holds arrivals too', async ({ assert }) => {
     await boot()
     const m = mount()
