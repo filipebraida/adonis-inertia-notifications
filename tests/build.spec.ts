@@ -139,6 +139,8 @@ test.group('build output', (group) => {
     const theme = await readFile(new URL('theme.css', BASE_URL), 'utf8')
     const shadcn = await readFile(new URL('shadcn.css', BASE_URL), 'utf8')
     assert.include(theme, '--color-toast-surface')
+    // The item's controls are placed by the theme (hover devices and touch screens).
+    assert.include(theme, '.notifications-inbox-controls {')
     assert.include(shadcn, '--color-toast-surface: var(--popover)')
     assert.notInclude(theme, 'iui-')
   })
@@ -174,6 +176,8 @@ test.group('build output', (group) => {
     const entry = join(OUT_DIR, 'src/client/react/index.js')
     const built = await import(pathToFileURL(entry).href)
     assert.isFunction(built.Toaster)
+    assert.isFunction(built.NotificationItem)
+    assert.isFunction(built.ItemGroup)
     const { files, packages } = await reachable(entry)
     const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
     const source = scanned.map(([, code]) => code).join('\n')
@@ -188,6 +192,12 @@ test.group('build output', (group) => {
       'hover:bg-toast-action/10',
       'notifications-toast-progress',
       'notifications-toast-list',
+      // The notification center's items.
+      'notifications-inbox-controls border-inbox-border',
+      'bg-inbox-unread ring-inbox-surface',
+      'border-inbox-accent text-inbox-accent hover:bg-inbox-accent-subtle',
+      'bg-inbox-tooltip text-inbox-tooltip-foreground',
+      'group-data-[read=false]/item:font-semibold',
     ]) {
       assert.include(source, name)
     }

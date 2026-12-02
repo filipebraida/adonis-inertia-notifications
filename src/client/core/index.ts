@@ -64,5 +64,15 @@ export type {
   TranslationParams,
   TranslationValue,
 } from '../ui/translations.js'
+// What a custom item or list on any framework needs to offer the same
+// controls and groups as the built-in components.
+export { groupItems, itemControls, runItemControl } from '../ui/inbox_item.js'
+export type {
+  InboxGroup,
+  InboxItemLabels,
+  ItemControl,
+  ItemControlActions,
+  ItemControls,
+} from '../ui/inbox_item.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'
 export type { IconContext, IconResolverFn } from '../ui/icon_resolver.js'

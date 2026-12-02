@@ -46,6 +46,24 @@ export const DEFAULT_TRANSLATIONS = {
   // What a completed item shows when its result has no text (`result.message`
   // is null: completed by the server API without a message).
   inbox_result_done: 'Done',
+
+  // An item. The controls' accessible names are `inbox_item_control` with
+  // `{action}` (one of the control texts below) and `{title}`; their
+  // tooltips show the control text alone.
+  inbox_item_control: '{action}: {title}',
+  inbox_mark_as_read: 'Mark as read',
+  inbox_mark_as_unread: 'Mark as unread',
+  inbox_archive: 'Archive',
+  inbox_unarchive: 'Move to inbox',
+  inbox_delete: 'Delete',
+  inbox_select: 'Select: {title}',
+  // Read by screen readers before the title of an unread item.
+  inbox_unread_state: 'Unread',
+  // The relative time of an item less than a minute old.
+  inbox_just_now: 'Just now',
+  // The toggle of a group of items (`{count}`: the hidden ones).
+  inbox_show_more: 'Show {count} more',
+  inbox_show_less: 'Show less',
 } satisfies Record<string, string>
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS

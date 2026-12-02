@@ -1,0 +1,319 @@
+// Adapted from inertiaui/notifications (react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
+import { useCallback, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+
+import type { InboxItem } from '../../wire.js'
+import { isImageUrl } from '../../url_rule.js'
+import { itemHref } from '../core/inbox_store.js'
+import { claimActionClick } from '../core/toast_store.js'
+import { cn } from '../ui/cn.js'
+import {
+  absoluteTime,
+  controlLabel,
+  initials,
+  itemControls,
+  itemLabel,
+  relativeTime,
+  runItemControl,
+  type InboxItemLabels,
+  type ItemControl,
+} from '../ui/inbox_item.js'
+import * as styles from './classes.js'
+import type { InboxClasses } from './classes.js'
+import { resolveClientStores, type ClientStores } from './client.js'
+import {
+  ActionControl,
+  Icon,
+  customIconNode,
+  type IconValue,
+  type ReactIconResolver,
+} from './parts.js'
+import { Tooltip } from './tooltip.js'
+import { sharedActionsOf } from './use_notifications.js'
+
+export interface NotificationItemProps {
+  item: InboxItem
+  /**
+   * The current time in milliseconds, for the relative time. The list that
+   * renders the items owns one clock for all of them (an item starts no
+   * timer); keep it current, or "Just now" stays.
+   */
+  now: number
+  /** The locale of the times (`Intl`); the browser's by default. */
+  locale?: string
+  /**
+   * The server's action names that the item shows controls for: `read`,
+   * `unread`, `archive`, `unarchive`, `delete`. Defaults to `allowedActions`
+   * of the inbox state, which is what the server allows.
+   */
+  allowedActions?: readonly string[]
+  /** Whether the item has a selection checkbox. */
+  selectable?: boolean
+  /** Whether the checkbox is checked. */
+  selected?: boolean
+  /** Called when the user checks or unchecks the item. */
+  onSelect?: (selected: boolean) => void
+  /**
+   * Called on a click on the item (its title link included) before it opens
+   * (`open(item, event)`: marks it read and visits its url). Call
+   * `event.preventDefault()` to handle the click instead.
+   */
+  onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
+  /**
+   * Called on a click on one of the item's actions before it runs
+   * (`runItemAction`). Call `event.preventDefault()` to handle it instead.
+   */
+  onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+  /** Texts of the item, in place of the `inbox_*` translations. */
+  labels?: InboxItemLabels
+  /** Class names added to the parts of the item. */
+  classes?: InboxClasses
+  /**
+   * Icons by name: for an item's `icon`, or replacing a built-in one
+   * (`notification`, `read`, `unread`, `archive`, `unarchive`, `delete`,
+   * `result`, `spinner`).
+   */
+  icons?: Readonly<Record<string, IconValue>>
+  /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
+  iconResolver?: ReactIconResolver | null
+}
+
+/** What a click inside the item that is not the title (a control, an action, the checkbox) leaves alone. */
+const INTERACTIVE = 'a, button, input, label, select, textarea, [role="button"]'
+
+/** The client's stores, held like the hooks hold them. */
+function useStores(): ClientStores {
+  const held = useRef<ClientStores | null>(null)
+  return (held.current = resolveClientStores(held.current))
+}
+
+/**
+ * One notification: its avatar or icon, title (a link when it has a safe
+ * url), body, image and time, its actions or the result of the one that
+ * ran, and the read, archive and delete controls the server allows. Render
+ * it inside a focusable list item (`ItemGroup` does).
+ */
+export function NotificationItem({
+  item,
+  now,
+  locale,
+  allowedActions,
+  selectable = false,
+  selected = false,
+  onSelect,
+  onItemClick,
+  onAction,
+  labels,
+  classes = {},
+  icons,
+  iconResolver,
+}: NotificationItemProps) {
+  const stores = useStores()
+  const { inbox } = stores
+  const actions = sharedActionsOf(stores)
+  const id = item.id
+  // Only this item's running action, so an item re-renders when its own changes.
+  const pending = useSyncExternalStore(
+    inbox.store.subscribe,
+    () => inbox.store.getSnapshot().pendingActions[id],
+    () => inbox.store.getServerSnapshot().pendingActions[id]
+  )
+  const allowedByServer = useSyncExternalStore(
+    inbox.store.subscribe,
+    () => inbox.store.getSnapshot().allowedActions,
+    () => inbox.store.getServerSnapshot().allowedActions
+  )
+  const controls = itemControls(item, allowedActions ?? allowedByServer)
+  const running = pending ?? null
+  const unread = item.readAt === null
+  const href = itemHref(item)
+
+  const onClick = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      const target = event.target instanceof Element ? event.target : null
+      const control = target?.closest(INTERACTIVE)
+      // The title link is the item; any other control does its own thing.
+      if (control && !control.hasAttribute('data-inbox-link')) return
+      onItemClick?.(item, event)
+      actions.open(item, event.nativeEvent)
+    },
+    [actions, item, onItemClick]
+  )
+
+  const control = (
+    name: ItemControl,
+    attribute: string,
+    icon: string,
+    shortcut: string | undefined
+  ) => {
+    const text = controlLabel(labels, name)
+    return (
+      <Tooltip text={text} shortcut={shortcut}>
+        <button
+          type="button"
+          {...{ [attribute]: '' }}
+          aria-keyshortcuts={shortcut}
+          aria-label={itemLabel(labels, 'itemControl', { action: text, title: item.title })}
+          className={cn(styles.controlClass, classes.control)}
+          onClick={() => void runItemControl(actions, name, id)}
+        >
+          <Icon
+            name={icon}
+            context="inbox"
+            icons={icons}
+            resolver={iconResolver}
+            className={styles.controlIconClass}
+          />
+        </button>
+      </Tooltip>
+    )
+  }
+
+  // An avatar first, then the item's own icon, then the actor's initials,
+  // then the bell.
+  let media: ReactNode
+  const custom = item.icon
+    ? customIconNode(item.icon, 'inbox', icons, iconResolver, styles.mediaIconClass)
+    : undefined
+  if (item.actor?.avatar && isImageUrl(item.actor.avatar)) {
+    media = <img src={item.actor.avatar} alt="" className={styles.mediaImageClass} />
+  } else if (custom !== undefined) {
+    media = custom
+  } else if (item.actor?.name) {
+    media = initials(item.actor.name)
+  } else {
+    media = (
+      <Icon
+        name="notification"
+        context="inbox"
+        icons={icons}
+        resolver={iconResolver}
+        className={styles.mediaIconClass}
+      />
+    )
+  }
+
+  const Leading = selectable ? 'label' : 'span'
+  const showsControls = controls.read !== null || controls.archive !== null || controls.delete
+
+  return (
+    // The click handler is a convenience for pointer users: keyboard users
+    // reach the title link, or the list's Enter shortcut.
+    <div
+      data-read={String(!unread)}
+      data-archived={String(item.archivedAt !== null)}
+      data-selected={selectable ? String(selected) : undefined}
+      className={cn(styles.itemClass, classes.item)}
+      onClick={onClick}
+    >
+      <Leading className={cn(styles.leadingClass, selectable && styles.selectableLeadingClass)}>
+        <span
+          aria-hidden="true"
+          data-inbox-media=""
+          className={cn(styles.mediaClass, classes.media)}
+        >
+          {media}
+        </span>
+        {selectable && (
+          <span className={styles.checkboxOverlayClass}>
+            <input
+              type="checkbox"
+              data-inbox-select=""
+              aria-keyshortcuts="X"
+              checked={selected}
+              aria-label={itemLabel(labels, 'select', { title: item.title })}
+              className={styles.checkboxClass}
+              onChange={(event) => onSelect?.(event.target.checked)}
+            />
+          </span>
+        )}
+        {unread && (
+          <span aria-hidden="true" data-inbox-unread-dot="" className={styles.unreadDotClass} />
+        )}
+      </Leading>
+      <div className={styles.itemContentClass}>
+        <p className={cn(styles.itemTitleClass, classes.title)}>
+          {unread && (
+            <span className={styles.srOnlyClass}>{itemLabel(labels, 'unreadState')}: </span>
+          )}
+          {href === undefined ? (
+            <span data-inbox-title="">{item.title}</span>
+          ) : (
+            <a data-inbox-link="" data-inbox-title="" href={href} className={styles.linkClass}>
+              {item.title}
+            </a>
+          )}
+        </p>
+        {item.body && <p className={cn(styles.itemBodyClass, classes.body)}>{item.body}</p>}
+        {item.image && isImageUrl(item.image) && (
+          <img src={item.image} alt="" className={styles.itemImageClass} />
+        )}
+        <time
+          dateTime={item.createdAt}
+          title={absoluteTime(item.createdAt, locale)}
+          // The server's clock, time zone and locale may differ from the browser's.
+          suppressHydrationWarning
+          className={cn(styles.timeClass, classes.time)}
+        >
+          {relativeTime(item.createdAt, now, locale, itemLabel(labels, 'justNow'))}
+        </time>
+        {item.result !== null ? (
+          <p data-inbox-result="" className={cn(styles.itemResultClass, classes.result)}>
+            <Icon
+              name="result"
+              context="inbox"
+              icons={icons}
+              resolver={iconResolver}
+              className={styles.resultIconClass}
+            />
+            {item.result.message ?? itemLabel(labels, 'resultDone')}
+          </p>
+        ) : (
+          item.actions.length > 0 && (
+            <div className={styles.itemActionsClass}>
+              {item.actions.map((action, index) => (
+                <ActionControl
+                  key={index}
+                  action={action}
+                  index={index}
+                  pending={running}
+                  attributes={{ 'data-inbox-action': String(index) }}
+                  className={cn(
+                    index === 0 ? styles.itemPrimaryActionClass : styles.itemSecondaryActionClass,
+                    classes.action
+                  )}
+                  spinner={
+                    <Icon
+                      name="spinner"
+                      context="inbox"
+                      icons={icons}
+                      resolver={iconResolver}
+                      className={styles.actionSpinnerClass}
+                    />
+                  }
+                  onClick={(event) => {
+                    onAction?.(item, index, event)
+                    if (event.defaultPrevented) return
+                    // Synchronously, within the click: a new tab opened
+                    // later would be blocked as a popup.
+                    if (claimActionClick(action, event, running !== null)) {
+                      void actions.runItemAction(item, index)
+                    }
+                  }}
+                />
+              ))}
+            </div>
+          )
+        )}
+      </div>
+      {showsControls && (
+        <div data-inbox-controls="" className={styles.controlsClass}>
+          {controls.read !== null &&
+            control(controls.read, 'data-inbox-toggle-read', unread ? 'read' : 'unread', 'U')}
+          {controls.archive !== null &&
+            control(controls.archive, 'data-inbox-toggle-archive', controls.archive, 'E')}
+          {controls.delete && control('delete', 'data-inbox-delete', 'delete', undefined)}
+        </div>
+      )}
+    </div>
+  )
+}

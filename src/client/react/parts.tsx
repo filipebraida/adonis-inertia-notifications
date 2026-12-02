@@ -2,11 +2,14 @@
 import {
   isValidElement,
   type ComponentType,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type SVGProps,
 } from 'react'
 
+import type { ActionData } from '../../wire.js'
+import { actionHref } from '../core/toast_store.js'
 import { customIcon, type IconContext } from '../ui/icon_resolver.js'
 import { icons as builtInIcons, own } from '../ui/icons.js'
 
@@ -102,4 +105,64 @@ export function Icon({
   if (name === 'spinner') return <Spinner className={className} />
   const path = own(builtInIcons, name)
   return path === undefined ? null : <PathIcon path={path} className={className} />
+}
+
+/**
+ * One action of a toast or an inbox item: a link for a GET action with a
+ * safe url (so the browser offers "open in new tab" and the like), a button
+ * otherwise. While an action of the same toast or item runs (`pending`),
+ * every control is aria-disabled and the running one aria-busy with a
+ * spinner. The click handler decides what runs (`claimActionClick`).
+ */
+export function ActionControl({
+  action,
+  index,
+  pending,
+  className,
+  attributes,
+  spinner,
+  onClick,
+}: {
+  action: Pick<ActionData, 'label' | 'method' | 'url' | 'newTab'>
+  index: number
+  /** The index of the action of this toast or item that is running, or `null`. */
+  pending: number | null
+  className: string
+  /** The `data-*` attributes that mark the control, such as `data-toast-action`. */
+  attributes: Readonly<Record<`data-${string}`, string>>
+  spinner: ReactNode
+  onClick: (event: MouseEvent) => void
+}) {
+  const props = {
+    ...attributes,
+    'aria-disabled': pending !== null || undefined,
+    'aria-busy': pending === index || undefined,
+    className,
+    onClick,
+    // A middle click fires auxclick, which also opens a link.
+    'onAuxClick': (event: MouseEvent) => {
+      if (pending !== null) event.preventDefault()
+    },
+  }
+  const children = (
+    <>
+      {pending === index && spinner}
+      {action.label}
+    </>
+  )
+  const href = actionHref(action)
+  return href === undefined ? (
+    <button type="button" {...props}>
+      {children}
+    </button>
+  ) : (
+    <a
+      href={href}
+      target={action.newTab ? '_blank' : undefined}
+      rel={action.newTab ? 'noopener noreferrer' : undefined}
+      {...props}
+    >
+      {children}
+    </a>
+  )
 }

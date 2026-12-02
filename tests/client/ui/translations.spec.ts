@@ -23,6 +23,18 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_result_done'), 'Feito')
   })
 
+  test('has the English texts of an item', ({ assert }) => {
+    assert.equal(
+      trans('inbox_item_control', { action: trans('inbox_unarchive'), title: 'Invoice' }),
+      'Move to inbox: Invoice'
+    )
+    assert.equal(trans('inbox_select', { title: 'Invoice' }), 'Select: Invoice')
+    assert.equal(trans('inbox_show_more', { count: 2 }), 'Show 2 more')
+    assert.equal(trans('inbox_show_less'), 'Show less')
+    assert.equal(trans('inbox_unread_state'), 'Unread')
+    assert.equal(trans('inbox_just_now'), 'Just now')
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

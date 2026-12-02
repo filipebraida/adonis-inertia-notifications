@@ -57,7 +57,8 @@ export interface UseNotificationsOptions {
 const sharedCache = new WeakMap<InboxApi, InboxSharedActions>()
 const viewCache = new WeakMap<InboxView, InboxViewActions>()
 
-function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions {
+/** Internal (components): the shared actions of a client, bound once. */
+export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions {
   let actions = sharedCache.get(inbox)
   if (!actions) {
     actions = {

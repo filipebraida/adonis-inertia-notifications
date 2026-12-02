@@ -5,14 +5,12 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentType,
-  type MouseEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 
 import type { ToastPosition } from '../../wire.js'
 import {
-  actionHref,
   attachToaster,
   type ActionClick,
   type ToastApi,
@@ -33,7 +31,14 @@ import { formatTranslation, trans, type TranslationValue } from '../ui/translati
 import * as styles from './classes.js'
 import type { ToastClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
-import { Icon, PathIcon, customIconNode, type IconValue, type ReactIconResolver } from './parts.js'
+import {
+  ActionControl,
+  Icon,
+  PathIcon,
+  customIconNode,
+  type IconValue,
+  type ReactIconResolver,
+} from './parts.js'
 
 /** What `renderToast` and the `components` receive to act on their toast. */
 export interface ToastRenderHelpers {
@@ -346,52 +351,29 @@ export function Toaster({
           )}
           {toast.actions.length > 0 && (
             <div className={cn(styles.actionsClass, classes.actions)}>
-              {toast.actions.map((action, index) => {
-                const props = {
-                  'aria-disabled': toast.pendingAction !== null || undefined,
-                  'aria-busy': toast.pendingAction === index || undefined,
-                  'data-toast-action': '',
-                  'className': cn(
+              {toast.actions.map((action, index) => (
+                <ActionControl
+                  key={index}
+                  action={action}
+                  index={index}
+                  pending={toast.pendingAction}
+                  attributes={{ 'data-toast-action': '' }}
+                  className={cn(
                     index === 0 ? styles.primaryActionClass : styles.secondaryActionClass,
                     classes.action
-                  ),
-                  'onClick': (event: MouseEvent) => helpers.runAction(index, event),
-                  // A middle click fires auxclick, which also opens a link.
-                  'onAuxClick': (event: MouseEvent) => {
-                    if (toast.pendingAction !== null) event.preventDefault()
-                  },
-                }
-                const children = (
-                  <>
-                    {toast.pendingAction === index && (
-                      <Icon
-                        name="spinner"
-                        context="toast"
-                        icons={icons}
-                        resolver={iconResolver}
-                        className={styles.actionSpinnerClass}
-                      />
-                    )}
-                    {action.label}
-                  </>
-                )
-                const href = actionHref(action)
-                return href === undefined ? (
-                  <button key={index} type="button" {...props}>
-                    {children}
-                  </button>
-                ) : (
-                  <a
-                    key={index}
-                    href={href}
-                    target={action.newTab ? '_blank' : undefined}
-                    rel={action.newTab ? 'noopener noreferrer' : undefined}
-                    {...props}
-                  >
-                    {children}
-                  </a>
-                )
-              })}
+                  )}
+                  spinner={
+                    <Icon
+                      name="spinner"
+                      context="toast"
+                      icons={icons}
+                      resolver={iconResolver}
+                      className={styles.actionSpinnerClass}
+                    />
+                  }
+                  onClick={(event) => helpers.runAction(index, event)}
+                />
+              ))}
             </div>
           )}
         </div>

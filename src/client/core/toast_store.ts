@@ -47,6 +47,32 @@ export function actionHref(action: Pick<ActionData, 'method' | 'url'>): string |
   return action.method === 'get' && isSafeUrl(action.url) ? action.url : undefined
 }
 
+/**
+ * Decides what a click on an action control does, for toasts and inbox
+ * items alike. Returns whether the action should run now; it then has
+ * prevented the click's default (a link must not also navigate).
+ * - While an action of the same toast or item runs (`busy`), every click is
+ *   swallowed, modified ones included: the controls are aria-disabled, but a
+ *   link would still navigate, so nothing runs twice or leaves the page.
+ * - A modified or non-primary click on a link (`actionHref`) is left to the
+ *   browser (new tab, new window…) and runs nothing.
+ * - Without an event (called from code), the action runs.
+ */
+export function claimActionClick(
+  action: Pick<ActionData, 'method' | 'url'> | undefined,
+  event: ActionClick | undefined,
+  busy: boolean
+): boolean {
+  if (!event) return true
+  if (busy) {
+    event.preventDefault()
+    return false
+  }
+  if (action && actionHref(action) !== undefined && isModifiedClick(event)) return false
+  event.preventDefault()
+  return true
+}
+
 /** A toast action as the client holds it: the wire shape, plus a callback for browser-made toasts. */
 export interface ToastAction extends ActionData {
   /**
@@ -912,19 +938,9 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     if (destroyed) return
     const toast = entries.get(id)?.toast
     const action = toast?.actions[index]
-    if (event) {
-      // While an action runs the links are aria-disabled, but a link still
-      // navigates: whatever the click (modified ones included) is
-      // swallowed, so nothing runs twice or leaves the page.
-      if (toast && toast.pendingAction !== null) {
-        event.preventDefault()
-        return
-      }
-      // As the reference: the browser opens a link its own way (new tab,
-      // new window…), and the toast stays as it is.
-      if (action && actionHref(action) !== undefined && isModifiedClick(event)) return
-      event.preventDefault()
-    }
+    // As the reference: the browser opens a link its own way (new tab, new
+    // window…), and the toast stays as it is.
+    if (!claimActionClick(action, event, !!toast && toast.pendingAction !== null)) return
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
 
     const run = {}

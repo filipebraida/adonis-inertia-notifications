@@ -167,6 +167,36 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - The per-item record of local steps drops the ones nothing can replay
   anymore, so overlapping actions on one item no longer grow it.
 
+### Notification center items (React)
+
+- `<NotificationItem>`, `<ItemGroup>` and `<Tooltip>` from `./react`,
+  adapted from inertiaui/notifications: an item's avatar, icon or initials,
+  title (a link only for a safe url), body, safe image and relative time;
+  its actions (GET links as in the Toaster; `runItemAction`, `aria-busy` on
+  the running one) or its result text; the read/unread, archive/unarchive
+  and delete controls the server's `allowedActions` names, with tooltips
+  showing the shortcut (a `title` without the Popover API); a selection
+  checkbox; `onItemClick` / `onAction` that may `preventDefault()`;
+  `labels` (`InboxItemLabels`) and `classes` (`InboxClasses`). `ItemGroup`
+  renders the focusable `<li data-inbox-item data-inbox-id>` and folds the
+  items of one `group` behind "Show N more". Both render on the server.
+- `groupItems(items, group?)`, `itemControls(item, allowedActions)` and
+  `runItemControl(inbox, control, id)` (`./client`, `./react`), with the
+  `InboxGroup`, `ItemControl`, `ItemControls` and `ItemControlActions`
+  types: the one place where `allowedActions`' `delete` maps to `remove()`.
+- Translation keys `inbox_item_control`, `inbox_mark_as_read`,
+  `inbox_mark_as_unread`, `inbox_archive`, `inbox_unarchive`,
+  `inbox_delete`, `inbox_select`, `inbox_unread_state`, `inbox_just_now`,
+  `inbox_show_more` and `inbox_show_less`.
+- Built-in icons `notification`, `read`, `unread`, `archive`, `unarchive`,
+  `delete` and `result` (a toast's `icon` may name them too).
+- `theme.css` places an item's controls (`.notifications-inbox-controls`):
+  over the end of the title on devices that hover, in a row below the text
+  on touch screens.
+- Fix: logging out (`hydrate(null)`) while an item's action runs keeps that
+  item locked in `pendingActions` until the action settles, so a second
+  click cannot run it again.
+
 ### UI foundation
 
 - `adonis-inertia-notifications/theme.css`: the toast design tokens

@@ -1437,6 +1437,68 @@ actions are disabled.
   shows the time left without moving.
 - `progress` (0 to 1) renders a `progressbar` named after the toast.
 
+### `<NotificationItem>` and `<ItemGroup>`
+
+The parts the notification center and the notifications page are built
+from (the panel and the page themselves come next), for a list of your own:
+
+```tsx
+import { ItemGroup, groupItems, useNotifications } from 'adonis-inertia-notifications/react'
+
+function Inbox({ now }: { now: number }) {
+  const { items } = useNotifications({ view: 'page' })
+  return (
+    <ul data-inbox-list="">
+      {groupItems(items).map((group) => (
+        <ItemGroup key={group.key} group={group} now={now} />
+      ))}
+    </ul>
+  )
+}
+```
+
+- `<NotificationItem item now />` renders one item: avatar (a safe
+  `actor.avatar`), else the item's `icon` from `icons` / `iconResolver` /
+  `setIconResolver`, else the actor's initials, else a bell; the title (a
+  link only when `itemHref(item)` accepts its url), body, image (rooted
+  path or http(s) only) and `<time>` (relative text, full date in `title`);
+  its actions, or `item.result.message` (else `inbox_result_done`) once one
+  completed; and the read/unread, archive/unarchive and delete controls.
+- Controls come strictly from `allowedActions` (the inbox state's, or the
+  `allowedActions` prop): what the server does not allow never shows.
+  `itemControls(item, allowedActions)` and `runItemControl(inbox, control,
+id)` (`./client`, `./react`) do the same for a custom item; `delete` runs
+  `remove()`.
+- A click on the item runs `open(item, event)` (marks it read, visits its
+  url; a modified click on the link is left to the browser).
+  `onItemClick(item, event)` runs first: `event.preventDefault()` handles it
+  instead. An action click runs `runItemAction` (`onAction(item, index,
+event)` first, same rule); while it runs, the item's actions are
+  `aria-disabled` and the running one `aria-busy`. GET actions with a safe
+  url are links, as in the Toaster.
+- `now` (ms) comes from the parent: the item starts no timer, so one clock
+  ticking every minute serves the whole list. `locale` sets the `Intl`
+  formats.
+- `selectable`, `selected` and `onSelect(selected)` add a checkbox named
+  "Select: {title}".
+- `labels` (`InboxItemLabels`: `itemControl`, `markAsRead`, `markAsUnread`,
+  `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
+  `resultDone`, `showMore`, `showLess`) replace the translations; `classes`
+  (`InboxClasses`: `item`, `media`, `title`, `body`, `time`, `action`,
+  `result`, `control`) are merged over the built-in classes.
+- `<ItemGroup group now />` renders the focusable `<li data-inbox-item
+data-inbox-id>` of an item and, for a group from `groupItems(items)`
+  (items sharing `group`, gathered at the place of the newest one), the
+  others behind a "Show N more" toggle (`aria-expanded`, `aria-controls`).
+  It takes the item's props plus `selectedIds`, `onSelect(id, selected)`,
+  `renderItem(item, now, props)` (fall back with `<NotificationItem
+{...props} />`) and `itemRef(item)` (a ref for the seen tracker; keep it
+  stable per id).
+- The icon-only controls show a tooltip with their name and shortcut
+  (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
+- The title starts with a screen-reader-only "Unread:" on unread items, so
+  in tests query the title by `[data-inbox-title]`, not by its text.
+
 ### Translations and icons
 
 Everything a custom toast component (`components`, `renderToast`) needs comes
@@ -1492,14 +1554,27 @@ The keys and their English defaults:
 | `inbox_bell`                      | `Notifications`                        |
 | `inbox_bell_new`                  | `Notifications, {count} new`           |
 | `inbox_result_done`               | `Done`                                 |
+| `inbox_item_control`              | `{action}: {title}`                    |
+| `inbox_mark_as_read`              | `Mark as read`                         |
+| `inbox_mark_as_unread`            | `Mark as unread`                       |
+| `inbox_archive`                   | `Archive`                              |
+| `inbox_unarchive`                 | `Move to inbox`                        |
+| `inbox_delete`                    | `Delete`                               |
+| `inbox_select`                    | `Select: {title}`                      |
+| `inbox_unread_state`              | `Unread`                               |
+| `inbox_just_now`                  | `Just now`                             |
+| `inbox_show_more`                 | `Show {count} more`                    |
+| `inbox_show_less`                 | `Show less`                            |
 
 `setIconResolver(fn)` answers the icon of every name for every component:
 `fn(name, context)` returns a component (it receives the built-in icon's
 `className`), an element, or `null`/`undefined`/`false` to keep the built-in
 icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
 `error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
-(`dismiss`, `spinner`). A Toaster's `icons` and `iconResolver` props win over
-it. `resolveIcon(name, context)` returns what a component would use. With
+(`dismiss`, `spinner`, and for the notification center `notification`,
+`read`, `unread`, `archive`, `unarchive`, `delete`, `result`), with the
+context `toast` or `inbox`. A component's `icons` and `iconResolver` props
+win over it. `resolveIcon(name, context)` returns what a component would use. With
 Lucide:
 
 ```tsx

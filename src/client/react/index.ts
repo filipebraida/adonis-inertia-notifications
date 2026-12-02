@@ -24,16 +24,24 @@ export {
   DEFAULT_TRANSLATIONS,
   createSeenTracker,
   getNotificationsClient,
+  groupItems,
+  itemControls,
   itemHref,
   unreadCount,
   resolveIcon,
   runItemAction,
+  runItemControl,
   setIconResolver,
   setTranslations,
   trans,
   transmitAdapter,
 } from '../core/index.js'
 export type {
+  InboxGroup,
+  InboxItemLabels,
+  ItemControl,
+  ItemControlActions,
+  ItemControls,
   ErrorToastContent,
   ErrorToastEntry,
   ErrorToastKey,
@@ -103,7 +111,13 @@ export type {
   ToasterProps,
   ToastRenderHelpers,
 } from './toaster.js'
-export type { ToastClasses } from './classes.js'
+export { NotificationItem } from './notification_item.js'
+export type { NotificationItemProps } from './notification_item.js'
+export { ItemGroup } from './item_group.js'
+export type { ItemGroupProps } from './item_group.js'
+export { Tooltip } from './tooltip.js'
+export type { TooltipProps } from './tooltip.js'
+export type { InboxClasses, ToastClasses } from './classes.js'
 export type { IconComponent, IconValue, ReactIconResolver } from './parts.js'
 export type { ToastPosition } from '../../wire.js'
 
