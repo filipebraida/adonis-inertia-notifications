@@ -74,38 +74,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
   or write, instead of a raw database error at insert time.
 - **Requirements:** Inertia `^3.11.0`.
-- **`key()` re-sends:** a send with the key of an existing item replaces it
-  as a new notification: it moves to the top under a **new id**, unread,
-  unseen, unarchived, unsnoozed and without a result, and `arrived`
-  carries `replaces: <old id>` (it used to keep the id and its place). Use
-  `inbox.update(key, ...)` for an edit in place. `key()` and `once()` are
-  separate fields (the last call no longer wins) and can be combined: a
-  keyed item remembers the once keys that replaced it and skips them
-  later. An item stored with `once()` alone is never replaced by a `key()`
-  of the same string. `InboxMessage.getUniqueKey()` is deprecated in favour
-  of `getKey()` and `getOnce()`. `withInboxRules()` skips every channel of a
-  send the once rules skip (a check before the write; see the README). It
-  fails open: a check that throws is logged and the send goes on. A class
-  with Facteur's `critical` goes through a muted thread even when its
-  builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw
-  `E_INBOX_FIELD_TOO_LONG` for a group over 255 characters (MySQL would
-  have stored it cut short), and so does `InboxMessage.group()`; the mute
-  routes answer 404 for an item whose group is longer (a row SQLite kept). `store()` throws `E_INBOX_FIELD_TOO_LONG` for a key, once
-  key, type, category or group over 255 characters, before writing, and
-  `inbox.update(key, message)` for a type, category or group.
-  A `once()` item stored before this version can still be replaced by a
-  `key()` of the same string: it has no state that tells it from a keyed
-  item.
-- **`GET /:id/open`** brings back ended snoozes first, so a link to an
-  item whose snooze ended opens the woken item and marks it read (it used
-  to mark the old row read, and the next page woke it back as unread).
-- **`quiet()`:** a quiet message arrives quietly (`arrived` with
-  `quiet: true`: counted and listed, no toast, no `onArrival`) instead of
-  not being announced at all.
-- **`{actors}` in titles and bodies:** every item's title and body values
-  get an `actors` value (the localized names of its actors, "Sophie and
-  2 others"), unless the message set one. A text that already used
-  `{actors}` with no value now shows the names (or '' without an actor).
+- **Item lifecycle** (snooze, mute, collapse, `key()` + `once()`,
+  throttle, import): the behaviour and type changes are listed under
+  "Changed" in [its section](#item-lifecycle-snooze-mute-collapse-key--once-throttle-import),
+  and an existing install has a migration to run.
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
   `allowedActions`, `counts`, `revision`, `categories`, `tabs`,
@@ -134,190 +106,236 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
-### Client: snooze, mute, request timeout, tail check
+### Item lifecycle: snooze, mute, collapse, key + once, throttle, import
 
-May break an app's typecheck: `InboxView` gains `verify()` and
-`InboxViewState` gains `verifyFrom` (hand-written mocks of them),
-`InboxBatchAction` gains `'snooze' | 'unsnooze'` (exhaustive switches), and
-`batch()` resolves with `string[]` instead of `void`.
+#### Added
 
-- `inbox.snooze(id, until)`, `unsnooze(id)`, `batch('snooze', ids, {
-until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
-  `useNotifications()`): optimistic in every view, rolled back on failure.
-  A snooze takes the item out of the inbox lists and counts (unread and
-  unseen − 1 when so) and into a loaded `snoozed` view, and closes its
-  arrival toast; muting changes `muted` on every loaded item of the group,
-  with no count, and a fetch read around it does not undo it.
-- `isSnoozed(item, now)` (client entries): the browser's clock, for drawing.
-  List membership follows `snoozedUntil` as the server sent it.
-- `counts.wakeAt` is the earliest snooze, ended or not: while snoozes that
-  ended are still waiting to be brought back (a read brings back at most
-  20), it is that past instant, so an open tab reads again (backing off
-  while it stays the same) instead of waiting for the next visit.
-- The store wakes at the next snooze end (`counts.wakeAt`), immediately
-  when it already passed, in steps of at most 24 days: a counts request
-  with realtime connected, a full `refresh()` without. A snooze still due
-  after a wake that brought nothing back waits 5 s, doubling up to 5
-  minutes, whatever `wakeAt` says; a loaded row still due after three wakes
-  stops counting until it changes. The page coming back to the front arms
-  it again. A failure says nothing; `destroy()` and another inbox cancel it.
-- `snooze()` and `batch('snooze')` refuse an `until` not in the future
-  (`RangeError`, nothing changed); so does `inbox.snooze()` on the server,
-  beyond the 60 s of clock skew the route allows.
-- A `snoozed` view loads `all` when `snooze` is not in `allowedActions`.
-- `isRealtimeMessage` (and the cross-tab reader) accept `snooze` (with a
-  valid `until`), `unsnooze`, and `mute`/`unmute` with a non-empty `group`
-  and `ids: []`; `ids: []` is also accepted for the bulk and batch actions
-  (a "mark all" that found no row), not for `complete`, `update`, `retract`.
-- **Behaviour change:** the "seen" reports and `markAllSeen()` fail silently:
-  no `actionError` (no banner, no toast), and they leave an earlier failure
-  on screen.
-- `initNotifications({ requestTimeout })` (default 30000 ms, at most
-  2147483647): an inbox request without an answer is aborted
-  (`InertiaBindings.request` takes an optional `{ signal }`) and fails with
-  `InboxTimeoutError`. A timed-out action is rolled back, then its items
-  and the counts are read again, since the server may have applied it (the
-  error clears when it did; more than 25 items reload the lists instead).
-- `batch()` resolves with the ids of the requests the server took.
+- **Snooze.** `inbox.snooze(target, ids, until)` and `unsnooze(target, ids)`;
+  `POST /:id/snooze` (`{ until }`, ISO 8601 with `Z` or `±HH:MM`),
+  `POST /:id/unsnooze`, `POST /batch` with `snooze` (and `until`) or
+  `unsnooze`, `GET /?filter=snoozed` (the Snoozed list). A snoozed item
+  leaves the inbox lists and every count; when its time comes it comes back
+  as a new notification, on top, unread and unseen, under a new id
+  (`arrived { replaces }`). No scheduler: every read of the user's inbox
+  (the GET routes, the shared prop, `inbox.page()`, `inbox.counts()`) first
+  brings back their ended snoozes, at most 20 per read
+  (`inbox.wake(target)`), and the counts carry `wakeAt`, the earliest
+  snooze (ended or not), at which an open tab reads again. Optional
+  `node ace inbox:unsnooze` (`inbox.wakeAll()`) for a cron. A snooze is at
+  most 366 days long (422 on the route, `RangeError` from `inbox.snooze()`,
+  which also refuses a time in the past beyond the route's 60 s of clock
+  skew). `actions.snooze` (default `true`).
+- **Mute.** `inbox.mute(target, group)`, `unmute`, `isMuted`,
+  `mutedGroups`; `POST /:id/mute` and `POST /:id/unmute` (404 for an item
+  without a group). A muted thread (the `group()` of the items) stores
+  nothing new for that user **in that tenant**; the items already there
+  stay, marked `muted`. `InboxMessage.mention()` and Facteur's `critical`
+  go through. `actions.mute` (default `true`; off, the stored mutes stay
+  but are neither applied nor shown) and `mutesTable` (default
+  `inbox_mutes`).
+- **`withInboxRules(NotificationClass)`**: skips every channel (mail,
+  push...) of a send the inbox would skip, a muted thread or a once key
+  already sent, through the class's `shouldSend()`. It is a check before
+  the write (two racing sends can both pass it); it fails open, logging
+  the error; it does not see a target given only through `.via({ inbox })`.
+  `inbox.wouldStore(target, message)` is that check.
+- **Collapse with actors.** `InboxMessage.collapse(minutes = 60)` (at most
+  366 days): sends of the same `group()` within the window, for the same
+  recipient and tenant, become one item that comes back on top, unread,
+  under a new id, with its newest 5 actors. The window starts with the
+  first send and does not slide; archived, snoozed and other tenants' items
+  are not joined. `actor({ name, avatar?, key? })` and `toInboxActor()`
+  may give a `key` (`name:<name>` by default) that tells actors apart.
+  `{actors}` in a title or body names them ("Sophie and 2 others"), from the
+  translation keys `inbox.actors_one`, `inbox.actors_two` and
+  `inbox.actors_many`, with English ICU fallbacks. Known limits: a retried
+  job counts twice; two first sends racing can open two items; inside a
+  transaction of yours, on MySQL, concurrent sends can split into a second
+  item.
+- **`key()` and `once()` together.** `.key(k).once(o)` replaces the keyed
+  item unless a send with that once key already replaced it (each once
+  key is remembered on the item). `InboxMessage.getKey()` and `getOnce()`.
+- **Throttle per category.** `throttle: { [category]: { limit, seconds } }`
+  and `throttleStore` in `config/inbox.ts`, counted per owner and tenant
+  with `@adonisjs/limiter` (a new optional peer, `^3.1`). Deliveries past
+  the limit are stored with `throttled = true` and arrive quietly
+  (`arrived { quiet: true }`: counted and listed, no toast, no
+  `onArrival`). Each stored delivery counts (a new item, a `key()`
+  replacement, a collapsed send); skipped sends and imports do not. A
+  limiter that fails, or does not answer within 2 seconds, stores
+  unthrottled and logs once, and is left alone for 30 seconds. Type
+  `InboxThrottleConfig`.
+- **Import.** `inbox.import(target, message, { sourceId, sentAt, readAt? })`
+  stores a past notification as it happened (dated `sentAt`, seen, read at
+  `readAt`), never announced, throttled, muted or collapsed. Its id is a
+  UUID v7 of `sentAt` whose random part is a SHA-256 of the recipient, its
+  tenant and `sourceId`: imports sort by their original date and a
+  re-import for the same recipient is skipped (`null`). An id held by
+  another recipient's row throws `E_INBOX_IMPORT_ID_TAKEN`. A `key()` /
+  `once()` the target already has is not imported.
+  `inbox.importMany(target, rows)` does 200 per insert and returns how
+  many it stored. Types `InboxImportSource` and `InboxImportRow`.
+- **By key, for every recipient.** `inbox.updateAll(key, message | (row)
+=> message)`, `retractAll(key)`, `completeAll(key, result)` and
+  `revertResultAll(key)` act on every row with the key, across all owners
+  and tenants, 200 at a time, each owner told with its own counts; they
+  return how many rows changed. They match `once()` rows too:
+  `retractAll('x')` lets `once('x')` be delivered again to everyone.
+  `inbox.revertResult(target, { id } | { key })` removes one item's result
+  (announced as an `update`).
+- `inbox.findByAnyId(target, id)`: an item also by one of its 20 previous
+  ids. `inbox.counts(target, { wake: false })` reads without bringing
+  snoozes back.
+- **Errors.** `E_INBOX_INVALID_MESSAGE` (`collapse()` without `group()`, or
+  with `key()` or `once()`), `E_INBOX_FIELD_TOO_LONG` (a key, once key,
+  type, category or group over 255 characters), `E_INBOX_IMPORT_ID_TAKEN`;
+  `E_INBOX_INVALID_CONFIG` also for an invalid `throttle`, a `throttle`
+  without `@adonisjs/limiter`, and a `throttleStore` that
+  `config/limiter.ts` does not have (at boot).
+- **Wire.** `InboxItem.snoozedUntil`, `muted`, `actors` (`InboxActor[]`,
+  `{ name, avatar }`, at most 5), `actorCount` and `total`;
+  `InboxCounts.wakeAt`; `InboxChange` actions `snooze` (with `until`),
+  `unsnooze`, `mute` and `unmute` (with `group` and `ids: []`); the
+  `arrived` message's `replaces` and `quiet: true`;
+  `NotificationListPageProps.filter` takes `snoozed`. `isRealtimeMessage`
+  and the cross-tab reader accept them, and `ids: []` for the bulk and
+  batch actions (a "mark all" that found no row).
+- **Client store.** `snooze(id, until)`, `unsnooze(id)`, `mute(item)`,
+  `unmute(item)`, `batch('snooze', ids, { until })` and
+  `batch('unsnooze', ids)` (also on `useNotifications()`), optimistic in
+  every view and rolled back on failure; a snooze in the past is a
+  `RangeError` before any change. A `snoozed` view (`load({ filter:
+'snoozed' })`, `all` when snoozing is off); `isSnoozed(item, now)`. The
+  store reads again at the next snooze end (`counts.wakeAt`), with a
+  backoff (5 s doubling to 5 minutes) while a snooze stays due, and when
+  the page comes back to the front. `initNotifications({ requestTimeout })`
+  (default 30000 ms): a request without an answer fails with
+  `InboxTimeoutError`; a timed-out action's items and counts are read again
+  before it is rolled back, since the server may have applied it.
+  `view.verify()` and `verifyFrom`: after realtime messages may have been
+  lost, the rows below a merged first page are read again in one request.
+  `batch()` resolves with the ids of the requests the server took.
+- **UI helpers** (`./client`, `./react`). `itemControls()` gives `snooze`
+  and `mute`; `runItemControl(actions, control, idOrItem, until?)`;
+  `batchControls()` gives `snooze`/`unsnooze` and
+  `runBatchControl(actions, control, ids, until?)` runs one;
+  `snoozeOptions(labels, now)` (later today, tomorrow and next Monday at
+  9:00), `snoozeTime(until, now, locale)`, `stackedActors(item)` and
+  `actorsText(labels, item)`; types `SnoozeOption`, `BatchControl`,
+  `BatchControlActions`, `ItemControlsOptions`. `inboxTabs()` offers the
+  Snoozed tab while snoozing is allowed. Icons `snooze`, `unsnooze`, `mute`,
+  `unmute`, and 16 translation keys (`inbox_snoozed`, `inbox_snooze`,
+  `inbox_unsnooze`, `inbox_snooze_selected`, `inbox_unsnooze_selected`,
+  `inbox_snooze_until`, `inbox_snoozed_until`, `inbox_snooze_later_today`,
+  `inbox_snooze_tomorrow`, `inbox_snooze_next_week`,
+  `inbox_empty_snoozed`, `inbox_mute`, `inbox_unmute`, `inbox_muted`,
+  `inbox_actors_and_other`, `inbox_actors_and_others`).
+- **Components.** `NotificationItem`: a snooze button (H) that opens the
+  snooze times in the row (Escape closes them without closing the panel),
+  unsnooze in the Snoozed list and on a snoozed item, "Snoozed until
+  {time}" in place of the relative time, a mute button and a "Thread
+  muted" note, and up to three stacked avatars with the actors' text; new
+  props `filter` and `snooze`. `SelectionBar`: batch snooze with its times
+  below the bar (unsnooze in the Snoozed list); new props `snooze` and
+  `locale`, `labels` for the times, `classes.action`. `NotificationCenter`
+  and `NotificationList`: a `snooze?: (now: Date) => SnoozeOption[]` prop,
+  the Snoozed tab and `?filter=snoozed`, and the rows to verify read again
+  once the first of them is in view. `InboxClasses.actors`. Nothing of it
+  renders while the server does not allow the action.
+- **Testing.** `assertSnoozed(assert, inbox, target, id)`,
+  `assertNotSnoozed`, `assertMuted(assert, inbox, target, group)` and
+  `assertNotMuted` in `adonis-inertia-notifications/testing`, given the
+  inbox manager (`services/main`).
+
+#### Changed
+
+- **`key()` re-sends move to the top under a new id.** A send with the key
+  of an existing item replaces it as a new notification: on top, unread,
+  unseen, unarchived, unsnoozed and without a result, under a **new id**,
+  and `arrived` carries `replaces: <old id>` (it used to keep the id and its
+  place). Use `inbox.update(key, ...)` for an edit in place. `GET /:id/open`
+  follows the 20 previous ids of an item, so old links still open it.
+- **`key()` and `once()` are separate fields** (the last call no longer
+  wins). An item stored with `once()` alone is never replaced by a `key()`
+  of the same string; one stored with `once()` before this version still
+  can be, since nothing tells it from a keyed item.
+  `InboxMessage.getUniqueKey()` is deprecated in favour of `getKey()` and
+  `getOnce()`.
+- **`quiet()` arrives quietly.** A quiet message is announced as
+  `arrived { quiet: true }` on every path (new, `once()`, `key()` and its
+  replacement, collapse): counted and listed, no toast, no `onArrival`. It
+  used to announce nothing, so other open tabs kept stale counts.
+- **`{actors}` is filled in every title and body.** Every item's title and
+  body values get an `actors` value (the localized names of its actors),
+  unless the message set one: a text that already used `{actors}` with no
+  value now shows the names (or `''` without an actor).
+- **Stricter lengths.** `store()` throws `E_INBOX_FIELD_TOO_LONG` before
+  writing a key, once key, type, category or group over 255 characters
+  (MySQL stored them cut short: a key no later send matched), and so do
+  `InboxMessage.group()`, `inbox.update(key, message)`, `import()`,
+  `mute()` and `unmute()`. The mute routes answer 404 for an item whose
+  group is longer (a row SQLite kept).
+- **Reads bring snoozes back.** `GET /`, `GET /counts`, `GET /:id`,
+  `GET /:id/open`, the shared prop and `inbox.page()` bring back the
+  user's ended snoozes first; `GET /:id` and `GET /:id/open` answer an id
+  the item had before it came back. Write responses never do.
+- **Silent automatic reports.** The seen reports and `markAllSeen()` fail
+  silently: no `actionError` (no banner, no toast), and they leave an
+  earlier failure on screen.
 - A poll (`refresh({ list: false })`) that finds unread rising reloads the
   loaded views.
-- When realtime messages may have been lost (a reconnect after a
-  disconnect, or a moved revision without realtime) and a background reload
-  merged only the first page of a deep list, the rows below it are "to
-  verify" (`verifyFrom`). `view.verify()` reads them all again in one
-  request (`per_page`, up to 100 a request) and merges them; `loadMore()`
-  never waits for it, and starts it in the background.
-
-### UI helpers: snooze, mute, actors
-
-May break an app's typecheck: `ItemControl` gains `'snooze' | 'unsnooze' |
-'mute' | 'unmute'` (exhaustive switches, records keyed by it),
-`ItemControls` gains `snooze` and `mute`, `itemControls()` reads
-`snoozedUntil`, `group` and `muted` of the item, `ItemControlActions`
-gains `snooze`, `unsnooze`, `mute` and `unmute` (hand-written mocks), and
-`batchControls()` returns `BatchControl[]`, and `itemControls()` requires
-its options with `now` (the list's clock: no hidden `new Date()`).
-
-- `itemControls(item, allowedActions, { filter, now })`: `snooze` outside
-  the archive, `unsnooze` in the Snoozed list or while the item is snoozed;
-  `mute`/`unmute` for an item with a `group`, by `muted`. Each only when
-  `allowedActions` names it.
-- `runItemControl(actions, control, idOrItem, until?)`: `snooze` needs
-  `until`, `mute`/`unmute` the item (a `TypeError` otherwise).
-- `batchControls(filter, allowedActions)`: snooze after unread (unsnooze in
-  the Snoozed list, none in the archive). Mute is never a batch action.
-  `runBatchControl(actions, control, ids, until?)` runs one through
-  `batch()`; `snooze` needs `until` (a `TypeError` otherwise).
-- `inboxTabs()` offers the Snoozed tab third while `snooze` is allowed,
-  without a count; a filter the app does not offer, or a configured tab it
-  no longer offers, selects All.
-- `snoozeTime()` formats in the zone in effect at each call (no formatter
-  kept from another zone).
-- `snoozeOptions(labels, now)` (later today, tomorrow at 9:00, next Monday
-  at 9:00, in the browser's time), `snoozeTime(until, now, locale)`,
-  `stackedActors(item)` and `actorsText(labels, item)`, exported from both
-  client entries with the `SnoozeOption` type.
-- Icons `snooze`, `unsnooze`, `mute`, `unmute`; the `inbox_snooze*`,
-  `inbox_snoozed*`, `inbox_unsnooze*`, `inbox_mute`, `inbox_unmute`,
-  `inbox_muted`, `inbox_empty_snoozed` and `inbox_actors_and_other(s)`
-  translations. The H key's handler (`ListKeyHandlers.snooze`) is the
-  component's to give.
-
-### Notification center: snooze, mute and actors (React)
-
-- `NotificationItem`: a snooze button (H, `aria-expanded`) opens the
-  snooze times in the row, which take the focus; Escape closes them and
-  gives the focus back to the button without closing the panel; a choice
-  snoozes from the time of the click. In the Snoozed list, and on a
-  snoozed item, the button unsnoozes at once. "Snoozed until {time}"
-  replaces the relative time of a snoozed item. A mute button for an item
-  of a thread, and a "Thread muted" note. Up to three stacked avatars and
-  the actors' text for an item later ones collapsed into. None of it
-  renders while the server does not allow the action. New props: `filter`
-  (the list's) and `snooze`.
-- `SelectionBar`: batch snooze with its times below the bar (unsnooze in
-  the Snoozed list), through `runBatchControl`. New props: `snooze` and
-  `locale`; `labels` takes the snooze times' texts, `classes.action`.
-- `NotificationCenter` and `NotificationList`: a `snooze?: (now: Date) =>
-SnoozeOption[]` prop for the times of the rows and the bar (the built-in
-  `snoozeOptions` by default). The rows to verify after realtime messages
-  may have been lost are read again (`view.verify()`) once the first of
-  them is in view, and on a later scroll when that failed.
-- `NotificationList`: `?filter=snoozed` in the url; its minute clock runs
-  while the page is visible.
-- "Mark all as read" is not offered in the Snoozed list (it would change
-  the inbox's items, not the snoozed ones). The reference keeps it there.
+- **No "Mark all as read" in the Snoozed list** (it would change the
+  inbox's items, not the snoozed ones); the reference keeps it there.
 - The item renders its controls on the server from the provider's inbox
   prop, so the server markup has them too.
-- The seen tracker reports again, after a growing wait, the ids the server
-  did not take.
-- `InboxClasses` gains `actors`.
+- **May break an app's typecheck:**
+  - `InboxItem` gains the required `snoozedUntil`, `muted`, `actors`,
+    `actorCount` and `total` (hand-written fixtures);
+  - `InboxChange['action']` gains `snooze`, `unsnooze`, `mute` and
+    `unmute`, `InboxFilter` and `NotificationListPageProps['filter']` gain
+    `snoozed` (exhaustive switches);
+  - `InboxView` gains `verify()` and `InboxViewState` gains `verifyFrom`
+    (hand-written mocks); `InboxBatchAction` gains `'snooze' |
+'unsnooze'`, and `batch()` resolves with `string[]` instead of `void`;
+  - `ItemControl` gains `'snooze' | 'unsnooze' | 'mute' | 'unmute'`
+    (records keyed by it), `ItemControls` gains `snooze` and `mute`,
+    `ItemControlActions` gains `snooze`, `unsnooze`, `mute` and `unmute`,
+    `batchControls()` returns `BatchControl[]`, and `itemControls()`
+    requires its options with `now` (the list's clock);
+  - `ResolvedInboxConfig` gains `actions.snooze`, `actions.mute`,
+    `mutesTable`, `throttle` and `throttleStore`;
+  - `InboxBroadcaster.arrived`'s payload gains `replaces?` and `quiet?`;
+    `InertiaBindings.request` takes an optional fifth argument
+    `{ signal }`.
 
-### Collapsing with actors
+#### Migration steps for an existing install
 
-- `InboxMessage.collapse(minutes = 60)`: sends of the same group within
-  the window become one item that comes back on top, unread, under a new
-  id (`arrived` with `replaces`), with its newest 5 actors, `actorCount`
-  and `total` on the wire. The window starts with the first send and does
-  not slide; archived, snoozed and other tenants' items are not joined.
-  At most 366 days (`RangeError` above). Concurrent deliveries outside a
-  transaction of yours are not split into a second item: after a few lost
-  attempts a delivery waits for the window (a deadlock of that wait is
-  retried). Inside one, on MySQL, they can split under contention.
-- `actor({ name, avatar?, key? })` and `toInboxActor()` may give a `key`
-  (`name:<name>` by default), which tells actors apart.
-- `{actors}` in a title or body: translation keys `inbox.actors_one`,
-  `inbox.actors_two`, `inbox.actors_many`, with English ICU fallbacks.
-- `E_INBOX_INVALID_MESSAGE`: `collapse()` without `group()`, or with
-  `key()` or `once()`.
-- Known limits: a retried job counts twice; two first sends racing can open
-  two windows.
-
-### Throttling per category, quiet arrivals
-
-- `throttle: { [category]: { limit, seconds } }` and `throttleStore` in
-  `config/inbox.ts`: the deliveries of a category past `limit` every
-  `seconds`, per owner and tenant, are stored with `throttled = true` and
-  arrive quietly (`arrived { quiet: true }`: counted and listed, no toast,
-  no `onArrival`). Each stored delivery counts: a new item, a `key()`
-  replacement, a collapsed send; skipped sends do not. Counted with
-  `@adonisjs/limiter` (new optional peer, `^3.1`): a `throttle` without it,
-  or with a `throttleStore` it does not have, fails the boot with
-  `E_INBOX_INVALID_CONFIG`. A failing limiter, or one that does not answer
-  within 2 seconds, stores unthrottled and logs once; it is then left alone
-  for 30 seconds before it is asked again.
-- **Behaviour change, `quiet()`:** a quiet message now arrives quietly
-  (`arrived { quiet: true }`) on every path (new, `once()`, `key()` and its
-  replacement, collapse). It used to announce nothing, so other open tabs
-  kept stale counts until their next event.
-
-### Importing past notifications, by-key actions for every recipient
-
-- `inbox.import(target, message, { sourceId, sentAt, readAt? })` stores a
-  past notification as it happened (`created_at` and `seen_at` = `sentAt`,
-  `read_at` = `readAt`): not announced, not throttled, not muted, never
-  collapsed. Its id is a UUID v7 of `sentAt` whose random part is a
-  SHA-256 of the recipient, its tenant and `sourceId`, so imports sort by
-  their original date, a re-import for the same recipient is skipped,
-  keeping the user's changes, and recipients sharing one `sourceId` (a
-  broadcast copied per user) each get their row. An id held by another
-  recipient's row throws `E_INBOX_IMPORT_ID_TAKEN`. A `key()` / `once()` the target
-  already has is not imported. Returns the row, or `null` when skipped.
-  `inbox.importMany(target, rows)` does it 200 per insert and returns how
-  many it stored. A `sentAt` / `readAt` in the future or before 1970 is a
-  `RangeError`. Types `InboxImportSource` and `InboxImportRow`.
-- `inbox.updateAll(key, message | (row) => message)`, `retractAll(key)`,
-  `completeAll(key, result)` and `revertResultAll(key)` act on every row
-  with the key, **across all owners and tenants**, 200 at a time, each
-  owner told with its own counts; they return how many rows changed.
-  They match `once()` rows too: `retractAll('x')` lets `once('x')` be
-  delivered again to everyone.
-  They walk the new index `inbox_notifications_key` (`unique_key, id`),
-  added to the create stub and to the `inbox_lifecycle` alter stub: apps
-  that already published `inbox_lifecycle` add it in a migration of their
-  own (`table.index(['unique_key', 'id'], 'inbox_notifications_key')`).
-- `inbox.revertResult(target, { id } | { key })` removes an item's result
-  (announced as an `update`).
+1. **MySQL tables of the first release** (255-character owner columns,
+   no indexes): fix them first, as the "Migration" entry of the breaking
+   changes above says. The new indexes include the owner columns and would
+   not fit MySQL's key limit otherwise.
+2. Run `node ace configure adonis-inertia-notifications` again: next to a
+   create migration that lacks the `throttled` column it publishes
+   `database/migrations/<time>_inbox_lifecycle.ts`, once (or copy
+   `stubs/make/migration/inbox_lifecycle.stub` from the package). Then
+   `node ace migration:run`. It adds `inbox_notifications.throttled`
+   (boolean, default `false`), the indexes `inbox_notifications_snoozed`,
+   `inbox_notifications_snoozed_until`, `inbox_notifications_collapse` and
+   `inbox_notifications_key`, and the `inbox_mutes` table (unique index
+   `inbox_mutes_unique`). A new app gets all of it from the create
+   migration and no alter.
+3. With another `table` or `mutesTable` in `config/inbox.ts`, edit the
+   table names of the published migration before running it.
+4. On MySQL every new index fits the 3072-byte limit (the widest,
+   `inbox_notifications_key`, is 2040 bytes in utf8mb4). Sends with
+   `key()` inside a transaction of yours can deadlock with a concurrent
+   send of the same key to the same recipient: retry your transaction
+   (the package does not).
+5. Optional: schedule `node ace inbox:unsnooze` every minute, and
+   `node ace add @adonisjs/limiter` before configuring a `throttle` (use a
+   shared store, redis or database, with more than one process).
+6. Apps that build `InboxItem` fixtures, mock the inbox store or switch
+   over its unions: see "May break an app's typecheck" above.
 
 ### Identity, per-request texts, deep lists, MySQL
 
@@ -454,8 +472,8 @@ SnoozeOption[]` prop for the times of the rows and the bar (the built-in
   old content (the item is fetched again when something else touched it
   meanwhile), and a failed `remove()` puts the row back. An action still
   waiting for its answer is kept on a copy fetched after it.
-- A completion elsewhere during an arrival's fetch keeps the arrival. A
-  `key()` re-send of an item older than the loaded pages waits for its page
+- A completion elsewhere during an arrival's fetch keeps the arrival. An
+  arrival whose id is older than the loaded pages waits for its page
   (`loadMore()`), so lists stay in order.
 - `markAllSeen()` from a category view moves the unseen count by that
   category's rows only, ahead of the answer.

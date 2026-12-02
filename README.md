@@ -57,6 +57,10 @@ What you get:
 - **Inbox** — list with cursor pagination, unread / unseen counts, read, unread,
   archive, delete, completion of actionable items, upserts (`key`) and
   idempotent sends (`once`), all scoped to the user (and tenant).
+- **Item lifecycle** — snooze an item until later (it comes back as new,
+  with no scheduler to run), mute a thread, collapse a burst of sends into
+  one item with its actors ("Sophie and 3 others"), throttle a noisy
+  category, and import the notifications you already have.
 - **Shared prop** — every Inertia page receives the counts and the newest ids;
   the list itself is fetched as JSON when the panel opens.
 - **Toasts** — `ctx.toast` survives redirects (session flash), shows on the
@@ -87,7 +91,9 @@ node ace add adonis-inertia-notifications
 
 `add` installs the package and runs its `configure` hook, which:
 
-- publishes `config/inbox.ts` and the `create_inbox_notifications_table` migration;
+- publishes `config/inbox.ts` and the `create_inbox_notifications_table`
+  migration (or, in an app that already has an older one, the
+  `inbox_lifecycle` migration: see [Upgrading an existing install](#upgrading-an-existing-install-inbox_lifecycle));
 - registers the provider and the commands in `adonisrc.ts`;
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps below.
@@ -113,6 +119,48 @@ and was not recorded: `key()` and `once()` do not dedupe there. Narrow the
 three columns to 100 and add the indexes of the current migration, or drop
 the table and migrate again; the
 [CHANGELOG](CHANGELOG.md) has the steps.
+
+The migrations create the default table names (`inbox_notifications`,
+`inbox_mutes`). With another `table` or `mutesTable` in `config/inbox.ts`,
+edit the published migrations before running them.
+
+### Upgrading an existing install (`inbox_lifecycle`)
+
+The create migration of this version already holds everything snoozing,
+muting, collapsing and throttling need. An app that ran the **first**
+create migration gets the rest from a second one: run configure again,
+
+```sh
+node ace configure adonis-inertia-notifications
+node ace migration:run
+```
+
+and it publishes `database/migrations/<time>_inbox_lifecycle.ts` (only
+when a create migration exists, lacks the `throttled` column and no
+`*_inbox_lifecycle.ts` is there yet, so running it twice publishes it
+once; a new app never gets it). Or copy
+`stubs/make/migration/inbox_lifecycle.stub` of the package by hand. It:
+
+- adds `inbox_notifications.throttled` (boolean, not null, default
+  `false`): the item arrived over its category's throttle;
+- adds four indexes to `inbox_notifications`:
+  `inbox_notifications_snoozed` (owner, tenant, `snoozed_until`: the
+  Snoozed list and the due check of a read),
+  `inbox_notifications_snoozed_until` (`snoozed_until`: the
+  `inbox:unsnooze` sweep), `inbox_notifications_collapse` (owner, tenant,
+  `group_key`, `collapses_until`: the open collapsing item of a group) and
+  `inbox_notifications_key` (`unique_key`, `id`: the by-key operations for
+  every recipient);
+- creates `inbox_mutes` (`id`; `notifiable_type`, `notifiable_id` and
+  `tenant_id`, 100 characters, the tenant `''` when there is none;
+  `group_key`, 255 characters; `created_at`) with the unique index
+  `inbox_mutes_unique` over the owner, the tenant and the group.
+
+Its `down()` drops all of it again. The columns `snoozed_until`,
+`collapses_until` and `collapsed` were already in the first create
+migration. On MySQL every index fits the 3072-byte key limit (the widest,
+`inbox_notifications_key`, is 2040 bytes in utf8mb4), and `TIMESTAMP`
+columns end in 2038, which is why a snooze is at most 366 days long.
 
 ## Setup
 
@@ -213,12 +261,13 @@ Returned from `asInboxMessage()`. Every method is chainable.
 | `.icon(name)` / `.image(src)`           | Icon name (resolved by the client) or image URL.                                                                                                         |
 | `.actor(actor)`                         | `{ name, avatar?, key? }`, or any object with `toInboxActor()`. The `key` tells actors apart when items collapse (`name:<name>` by default).             |
 | `.collapse(minutes = 60)`               | Collapses the recipient's items of the same `group()` within the window into one ("Sophie and 3 others"). See [below](#collapsing-with-actors-collapse). |
-| `.category(name)` / `.group(name)`      | Category (filterable) and group label.                                                                                                                   |
+| `.category(name)` / `.group(name)`      | Category (filterable) and group: the thread the item belongs to, which is what a user mutes and what `collapse()` joins.                                 |
 | `.key(key)`                             | Replaces the recipient's item with the same key: it comes back on top, unread, under a new id. See [below](#replacing-and-sending-once-key-and-once).    |
 | `.once(key)`                            | Idempotent: skips the send when an item with this key exists, even under concurrent sends. Combines with `.key()`.                                       |
 | `.with(meta)`                           | Free-form metadata for the client.                                                                                                                       |
 | `.toast(type)`                          | Ask the client to also show the item as a toast when it arrives.                                                                                         |
 | `.quiet()`                              | Store it and arrive quietly: counted and listed, no toast, no `onArrival`. See [below](#throttling-per-category-throttle).                               |
+| `.mention(flag = true)`                 | The notification is about the recipient (a mention, a reply to them): it reaches them in a thread they muted. See [Muting threads](#muting-threads).     |
 | `.from(this)`                           | Takes the type (`options.identifier` or the class name) and `options.category` from the notification.                                                    |
 | `.type(id)`                             | Explicit type, instead of `.from(this)`.                                                                                                                 |
 | `.useTransaction(trx)`                  | Store inside your transaction; the "arrived" event waits for the commit.                                                                                 |
@@ -278,6 +327,24 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 
 - An item stored with `once()` alone holds its key: a `key()` send with the
   same string is skipped, it never replaces that item.
+- An item stored with `once()` **before this version** carries nothing that
+  tells it from a keyed one, so a `key()` send of the same string still
+  replaces it.
+- Two first sends of the same key or once key racing store one item: the
+  unique index (owner, tenant, key) decides, and the loser stores nothing.
+  On MySQL, two sends of the same key to the same recipient, both inside
+  transactions of yours, can deadlock: retry your transaction (see the
+  `.useTransaction()` note above).
+
+Put together, for a recipient who already has an item with the string:
+
+| The send has     | The item was stored with            | What happens                                              |
+| ---------------- | ----------------------------------- | --------------------------------------------------------- |
+| `key(k)`         | `key(k)`                            | Replaced: on top, unread, new id, `arrived { replaces }`. |
+| `key(k).once(o)` | `key(k)`, never replaced with `o`   | Replaced, and `o` is remembered on the item.              |
+| `key(k).once(o)` | `key(k)`, already replaced with `o` | Skipped.                                                  |
+| `key(k)`         | `once(k)` alone                     | Skipped (stored before this version: replaced).           |
+| `once(k)` alone  | `key(k)` or `once(k)`               | Skipped.                                                  |
 
 To change an item **in place** (progress, a status), keeping its id, its
 position and its read/seen state, use `inbox.update(key, ...)` instead of a
@@ -285,33 +352,9 @@ new send with the key (see [Inbox manager](#inbox-manager-servicesmain)).
 
 The rules above decide what the inbox stores. To skip the notification's
 other channels (mail, push...) by the same rules, extend the class with
-`withInboxRules()` (exported from the package root):
-
-```ts
-export default class ExportStatus extends withInboxRules(Notification<User, Params>) {
-  asInboxMessage() { ... }
-  asMailMessage() { ... }
-}
-```
-
-Its `shouldSend()` asks the inbox before anything is sent. That is a check
-before the write: two sends of the same once key racing can both pass it,
-and while the inbox keeps only one, the other channels may send twice.
-
-- It **fails open**: if the check throws (the database is down, the builder
-  throws), the error is logged through the app's logger and the send goes
-  on, on every channel. The inbox channel then fails on its own. Losing a
-  critical notification is worse than one mail too many in a muted thread.
-  The log names the notification class and the recipient (`notification`,
-  `target`); a builder that returns something else than an `InboxMessage`
-  is logged as such.
-- A class with Facteur's `critical` goes through a muted thread, whether or
-  not its `asInboxMessage()` calls `.from(this)`.
-- The inbox it checks is the notifiable's own (`notificationTargets().inbox`)
-  in the send's tenant. Facteur calls `shouldSend()` before it resolves the
-  channels, so a target given only through `.via({ inbox: {...} })` is not
-  seen: such a send goes out on every channel, and only the inbox channel
-  skips.
+[`withInboxRules()`](#every-channel-withinboxrules). It asks before the
+send, so two sends of the same once key racing can both pass it: the inbox
+keeps one, and the other channels may send twice.
 
 #### Collapsing with actors (`collapse`)
 
@@ -407,8 +450,9 @@ export default defineConfig({
 - What counts: every stored delivery of the category: a new item, a
   `key()` replacement, each send that joins a collapsed item. A send that
   stores nothing (a muted thread, a repeated `once()`, the loser of a
-  race) does not count. The item keeps the flag of its **latest**
-  delivery: a replacement or collapse under the limit clears it.
+  race) does not count, nor does `inbox.import()`. The item keeps the flag
+  of its **latest** delivery: a replacement or collapse under the limit
+  clears it.
 - Counted after the write. Inside your transaction (`.useTransaction()`)
   it is counted, and the flag written, in it; a rollback afterwards still
   counts. Outside one, after the inbox's own transaction commits.
@@ -422,6 +466,149 @@ export default defineConfig({
 - **`.quiet()`** arrives the same way, throttle or not: before this
   version it was not announced at all, so other open tabs kept stale
   counts.
+
+### Snoozing
+
+A user snoozes an item until a time: it leaves the inbox lists (All,
+Unread, the tabs) and every count at once, and shows in the **Snoozed**
+list (`?filter=snoozed`) until then. When its time comes it **comes back as
+a new notification**: on top of the list, unread and unseen, under a **new
+id** (the realtime `arrived` event carries `replaces: <old id>`, and a link
+with the old id still opens it through `GET /:id/open`).
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+
+const target = await inbox.targetFor(ctx)
+if (target) {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  await inbox.snooze(target, [id], tomorrow) // the ids that changed
+  await inbox.unsnooze(target, [id]) // back in its place now, as it was
+}
+```
+
+- **No scheduler needed.** Every read of the inbox (the list and counts
+  routes, `GET /:id`, `GET /:id/open`, the shared prop, `inbox.page()`,
+  `inbox.counts()`) first brings back the user's own snoozes that ended, at
+  most 20 per read (the next read takes the rest). The counts carry
+  `wakeAt`, the earliest snooze of the inbox (one that ended and still
+  waits included), and an open tab reads again at that time by itself, so
+  the item shows up on time with no page visit. Without an open tab it
+  comes back on the user's next request. Writes never wake: the answer of
+  a POST reads the counts as they are.
+- **Optional cron.** `node ace inbox:unsnooze` brings back every user's
+  ended snoozes (200 at a time), for apps whose other channels or open
+  tabs on other devices should hear of it on time; schedule it every
+  minute with your scheduler of choice. Each item is brought back once,
+  however many reads, tabs or commands race for it.
+- **What a snooze does.** An archived item cannot be snoozed (it is left
+  out of the ids), and an archived + snoozed item shows in Archived only;
+  unarchiving it keeps the snooze. Snoozing a snoozed item sets the new
+  time. `unsnooze` ends a snooze at once and leaves the item where it was,
+  read or not. "Mark all" and "archive all" leave snoozed items alone.
+- **Limits.** `until` is cut to the second and must be in the future (the
+  route allows 60 s of clock skew; `inbox.snooze()` throws a `RangeError`
+  for an older time) and at most **366 days** ahead (MySQL's `TIMESTAMP`
+  ends in 2038): the route answers 422, `inbox.snooze()` throws a
+  `RangeError`.
+- **Turning it off.** `actions: { snooze: false }` in `config/inbox.ts`
+  answers 404 on the snooze routes, hides the controls (`snooze` and
+  `unsnooze` leave `allowedActions`) and lists `?filter=snoozed` as All.
+  Snoozes already made still end on time.
+
+The routes (see [Routes](#routes)): `POST /:id/snooze` with `{ until }`,
+`POST /:id/unsnooze`, `POST /batch` with `{ action: 'snooze', ids, until }`
+or `{ action: 'unsnooze', ids }`, and `GET /?filter=snoozed`. `until` is an
+ISO 8601 time with its zone (`Z` or `±HH:MM`): a time without one would be
+read in the server's zone.
+
+### Muting threads
+
+A user mutes a thread, the `group()` of an item: later notifications of
+that group are **not stored** for them. A mute belongs to the user **in
+one tenant**: muting `issue:42` in one tenant leaves it unmuted in
+another, as every inbox read is per tenant.
+
+```ts
+await inbox.mute(target, 'issue:42')
+await inbox.isMuted(target, 'issue:42') // true
+await inbox.mutedGroups(target, ['issue:42', 'issue:43']) // Set { 'issue:42' }
+await inbox.unmute(target, 'issue:42')
+```
+
+- **What is skipped:** every new send of the group for that user and
+  tenant, collapsing ones included, and nothing is remembered of it (a
+  later `once()` with the same key still goes through once unmuted).
+- **What is not:** the items the user already has stay, marked `muted`
+  on the wire (the list shows "Thread muted"); a message marked
+  `.mention()` (someone wrote to the user) and a notification class with
+  Facteur's `critical` option (read by `.from(this)`, or by
+  `withInboxRules()`) go through a muted thread; `inbox.import()` ignores
+  mutes. A send without a group is never muted.
+- **Other channels.** The `inbox` channel always respects a mute. Mail,
+  push and the rest only do with [`withInboxRules()`](#every-channel-withinboxrules)
+  on the notification class.
+- **Limits.** A group is at most 255 characters: `mute()`, `unmute()` and
+  `InboxMessage.group()` throw `E_INBOX_FIELD_TOO_LONG` above it. Muting
+  twice is muting once. There is no batch mute.
+- **Turning it off.** `actions: { mute: false }` answers 404 on the mute
+  routes, hides the controls, and stops applying the stored mutes (sends
+  are stored again, items show as not muted); the rows of `inbox_mutes`
+  stay, and come back into force when it is turned on.
+
+The routes: `POST /:id/mute` and `POST /:id/unmute` mute the thread of that
+item. They answer 404 for an item without a group (or with a group over
+255 characters), and `{ change: { action: 'mute', ids: [], group }, counts }`
+otherwise; the realtime `changed` event carries the same change to the
+user's other tabs.
+
+#### Every channel: `withInboxRules()`
+
+Facteur has no global hook before a send, so the inbox can only skip its
+own channel. To skip the notification's other channels (mail, push...)
+for a muted thread, a once key already sent or a key held by a `once()`
+item, extend the class with `withInboxRules()` (exported from the package
+root):
+
+```ts
+import { Notification } from '@facteurjs/adonisjs/types'
+import { InboxMessage, withInboxRules } from 'adonis-inertia-notifications'
+
+export default class ReplyPosted extends withInboxRules(Notification<User, { issue: Issue }>) {
+  asInboxMessage() {
+    return InboxMessage.make('New reply on #{number}', { number: this.params.issue.number })
+      .from(this)
+      .group(`issue:${this.params.issue.id}`)
+  }
+  // asMailMessage() { ... }: skipped too while the thread is muted
+}
+```
+
+Its `shouldSend()` builds the inbox message once (the `inbox` channel
+reuses it) and asks the inbox whether it would store it
+(`inbox.wouldStore(target, message)`); `false` skips the send on every
+channel.
+
+- It is a check **before** the write: two sends of the same once key
+  racing can both pass it, and while the inbox keeps only one, the other
+  channels may send twice.
+- A class that defines `shouldSend()` itself must call
+  `super.shouldSend()`; its own `false` wins before anything is built.
+- The inbox it checks is the notifiable's own (`notificationTargets().inbox`)
+  in the send's tenant. Facteur calls `shouldSend()` before it resolves the
+  channels, so a target given only through `.via({ inbox: {...} })` is not
+  seen: such a send goes out on every channel, and only the inbox channel
+  skips. A notifiable without an inbox target, or a class without
+  `asInboxMessage()`, is sent as usual.
+- It **fails open**: if the check throws (the database is down, the builder
+  throws), the error is logged through the app's logger and the send goes
+  on, on every channel. The inbox channel then fails on its own. Losing a
+  critical notification is worse than one mail too many in a muted thread.
+  The log names the notification class and the recipient (`notification`,
+  `target`); a builder that returns something else than an `InboxMessage`
+  is logged as such.
+- A class with Facteur's `critical` goes through a muted thread, whether or
+  not its `asInboxMessage()` calls `.from(this)`.
 
 ### `ToastAction`
 
@@ -589,12 +776,18 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 
 | Method                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `tab` is a configured tab key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `counts(target)`                                                   | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured), archived excluded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `filter` is `all`, `unread`, `snoozed` (the running snoozes) or `archived`; `tab` is a configured tab key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `counts(target, { wake? })`                                        | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured, and `wakeAt` while a snooze is set), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `query(target)`                                                    | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `find(target, id)`                                                 | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `findByAnyId(target, id)`                                          | Like `find`, also by an id the item had before it moved to the top (a wake, a `key()` re-send, a collapse): its 20 previous ids, among the owner's 200 newest items.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `mark(target, ids, action)`                                        | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `markAll(target, action, { before?, category?, tab?, onlyRead? })` | `read`, `seen` or `archive` over the visible list, up to the `before` id, narrowed to a tab and/or a category. `onlyRead` (archive only) leaves the unread items alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `snooze(target, ids, until)` / `unsnooze(target, ids)`             | Snooze until a `Date`, or end the snooze now. Returns the ids that changed. See [Snoozing](#snoozing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `wake(target)` / `wakeAll()`                                       | Bring back the ended snoozes of the target (at most 20), or of everyone (`inbox:unsnooze`). Returns how many came back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `mute(target, group)` / `unmute(target, group)`                    | Mute or unmute a thread for the target in its tenant. See [Muting threads](#muting-threads).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `isMuted(target, group)` / `mutedGroups(target, groups)`           | Whether the target muted the group, or which of the groups (a `Set`), as stored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `wouldStore(target, message)`                                      | Whether `store()` would store the message now (mute and once rules): what `withInboxRules()` asks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `complete(target, { id } \| { key }, { action?, message? })`       | Record the outcome of an actionable item (also marks it read).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `update(target, key, message \| (data) => data)`                   | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `retract(target, key)`                                             | Delete a keyed item that stopped being true.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -827,20 +1020,24 @@ the routes (at boot). Everything is scoped to the authenticated user
 
 | Route                               | Description                                                                                                                                                                                                                                                                                   |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                                       |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `snoozed`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                            |
 | `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                 |
 | `GET /_notifications/:id`           | One item.                                                                                                                                                                                                                                                                                     |
-| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                                                                                                                                                                 |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe). Also takes an id the item had before it moved to the top (its 20 previous ids); an id no item has or had answers 404.                                                                                           |
 | `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                              |
 | `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored. |
+| `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                    |
+| `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                     |
 | `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.         |
 | `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                               |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                                                                                                                                                             |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                        |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
 
-Actions turned off in the config answer 404.
+Actions turned off in the config answer 404 (`actions.snooze: false` for
+the snooze routes and a batch snooze, `actions.mute: false` for the mute
+routes).
 
 The list's `filter`, `tab` and `category` compose. A tab lists its
 not-archived items; `filter=unread` narrows it to the unread ones and
@@ -877,7 +1074,19 @@ partial reloads. The key is typed, so the page props know it; if you change
   "url": "/_notifications",
   "channel": null,
   "identity": "Zr0c1X3vJ1o0mVQ0C1yq5w",
-  "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
+  "allowedActions": [
+    "read",
+    "seen",
+    "unread",
+    "archive",
+    "unarchive",
+    "delete",
+    "complete",
+    "snooze",
+    "unsnooze",
+    "mute",
+    "unmute"
+  ],
   "counts": { "unread": 1, "unseen": 1, "at": 1796140800000 },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
   "revision": "2026-12-01T13:22:42.000Z#1",
@@ -925,6 +1134,10 @@ everywhere counts do (every route response, realtime `arrived` and `changed`),
 which is how a client keeps the chips and tabs current after the page loaded;
 the `unread` inside `categories[]` and `tabs[]` is the reading at page load.
 
+`counts.wakeAt` (an ISO time) is there while the inbox has a snooze set:
+the earliest one, already ended or not. The client reads the counts again
+at that time, which brings the item back (see [Snoozing](#snoozing)).
+
 `revision` is **opaque**: compare it, never parse it. It changes when items are
 added, updated or removed, so a client can tell whether its cached list is
 stale (timestamps have second precision on SQLite and MySQL). It is `null` when
@@ -964,6 +1177,14 @@ import type { InboxItem, InboxSharedProp } from 'adonis-inertia-notifications/wi
 ```
 
 The same types are also exported from the package root and from `./types`.
+The item lifecycle shows on the wire as: `InboxItem.snoozedUntil` (ISO or
+`null`), `muted` (its thread is muted for the reader), `actors` (up to 5
+`{ name, avatar }`, newest first), `actorCount` and `total` (see
+[Collapsing](#collapsing-with-actors-collapse)); `InboxCounts.wakeAt`;
+`InboxChange` actions `snooze` (with `until`), `unsnooze`, `mute` and
+`unmute` (with `group`); and the `arrived` message's `replaces` (the id
+an item had before it moved to the top) and `quiet: true` (counted and
+listed, no toast).
 The module also exports the two header names the client needs:
 `TRANSMIT_UID_HEADER` (`x-transmit-uid`, the realtime connection id of the tab
 making a change, left out of the broadcast) and `TOASTS_HEADER`
@@ -979,16 +1200,45 @@ A custom broadcaster's methods may be sync or async; a failure is logged and
 never fails the send. When it implements `channelFor(target)`, the shared
 prop's `channel` carries that channel name (otherwise `null`).
 
-> A `.key()` send that replaces an existing item fires `arrived` with the
-> item's **new id** and `replaces: <old id>`: clients drop the old id and put
-> the new one on top, instead of adding a duplicate.
+> An item that moves to the top (a `.key()` replacement, a collapsed send, a
+> snooze that ended) fires `arrived` with the item's **new id** and
+> `replaces: <old id>`: clients drop the old id and put the new one on top,
+> instead of adding a duplicate. A throttled or `.quiet()` delivery fires
+> `arrived` with `quiet: true`. A custom broadcaster gets both in the
+> payload of its `arrived(target, payload)`.
 
 ### Commands
 
-| Command                                   | Description                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------ |
-| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.      |
-| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept). |
+| Command                                   | Description                                                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                      |
+| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept).                                                                 |
+| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)). |
+
+### Errors
+
+Every error the package throws is exported as `errors` from the package
+root (`import { errors } from 'adonis-inertia-notifications'`), so a test or
+an exception handler can tell them apart (`error instanceof errors.E_INBOX_FIELD_TOO_LONG`).
+
+| Code                                               | Status | Thrown when                                                                                                                                                                                                |
+| -------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_INBOX_MISSING_TYPE`                             | 500    | A message without `.from(this)` or `.type()` is stored (or imported).                                                                                                                                      |
+| `E_INBOX_MISSING_TARGET`                           | 500    | The `inbox` channel gets a send without targets.                                                                                                                                                           |
+| `E_INBOX_INVALID_CONFIG`                           | 500    | `config/inbox.ts` is wrong (`defineConfig`, at boot), or a `throttle` is configured without `@adonisjs/limiter`, or with a `throttleStore` that `config/limiter.ts` does not have (the provider, at boot). |
+| `E_INBOX_INVALID_MESSAGE`                          | 500    | `store()` gets a message whose options cannot go together: `collapse()` without `group()`, or with `key()` or `once()`. Nothing is written.                                                                |
+| `E_INBOX_OWNER_TOO_LONG`                           | 500    | A notifiable type, notifiable id or tenant id is over 100 characters (any read or write of that inbox).                                                                                                    |
+| `E_INBOX_FIELD_TOO_LONG`                           | 500    | A key, once key, type, category or group is over 255 characters: `store()`, `import()`, `update()`, `InboxMessage.group()`, `mute()` and `unmute()`, before anything is written.                           |
+| `E_INBOX_IMPORT_ID_TAKEN`                          | 500    | `import()` / `importMany()` meets its id on another recipient's row.                                                                                                                                       |
+| `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY` | 500    | The app's own code passes a tab or category the config does not have (`list()`, `page()`). Request input answers 422 instead.                                                                              |
+| `E_INBOX_UNAUTHENTICATED`                          | 401    | `inbox.page(ctx)` without a logged-in notifiable.                                                                                                                                                          |
+| `E_INBOX_NO_ROUTER`                                | 500    | `toRoute()` before the app booted.                                                                                                                                                                         |
+
+Invalid arguments of the manager are plain errors: a `TypeError` for a
+snooze `until` that is not a date or an empty import `sourceId`, a
+`RangeError` for a snooze in the past or beyond 366 days, a `collapse()`
+window that is not between 0 and 366 days, and import dates in the future
+or before 1970.
 
 ### Running it in production
 
@@ -1028,7 +1278,7 @@ export default defineConfig({
   perPage: 20,
   maxPerPage: 100,
   pruneAfterDays: 90,
-  actions: { unread: true, archive: true, delete: true, complete: true },
+  actions: { unread: true, archive: true, delete: true, complete: true, snooze: true, mute: true },
   // false: toast and inbox texts are sent as written, never through ctx.i18n
   translate: true,
   categories: {},
@@ -1036,6 +1286,8 @@ export default defineConfig({
   categoryFilter: false,
   tabs: [],
   selectable: true,
+  // the table of muted threads (see "Muting threads")
+  mutesTable: 'inbox_mutes',
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,
@@ -1179,19 +1431,19 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option           | Default           | Description                                                                                                                                                                                                                                                                                                        |
-| ---------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `realtime`       | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                                                                                                                                                                                                              |
-| `poll`           | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                                                                                                                                                                                                      |
-| `fallbackPoll`   | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on.                                                                                                                                                                                      |
-| `crossTab`       | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                                                                                                                                                                                                                  |
-| `toasts`         | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                                                                                                                                                                                                                |
-| `maxToasts`      | `5`               | Alias of `toasts.limit` (which wins).                                                                                                                                                                                                                                                                              |
-| `errorToasts`    | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                                                                                                                                                                                                               |
-| `arrivalToasts`  | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).                                                                                                                                                                                                  |
-| `requestTimeout` | `30000`           | Ms an inbox request may wait for its answer (at most 2147483647); then it is aborted and fails. A load ends in the list's `error`; an action rolls back with `actionError`, and since the server may have applied it anyway, its items and the counts are read again (the error clears when they show it applied). |
-| `flashKey`       | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                                                                                                                                                                                                        |
-| `sharedProp`     | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                                                                                                                                                                                                      |
+| Option           | Default           | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `realtime`       | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `poll`           | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `fallbackPoll`   | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `crossTab`       | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `toasts`         | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `maxToasts`      | `5`               | Alias of `toasts.limit` (which wins).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `errorToasts`    | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `arrivalToasts`  | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `requestTimeout` | `30000`           | Ms an inbox request may wait for its answer (at most 2147483647); then it is aborted and fails with an `InboxTimeoutError` (`.timeout`, from `./client` and `./react`). A load ends in the list's `error`. An action's outcome is unknown: the server may have applied it, so the rows keep the change while its items and the counts are read again (more than 25 items roll back and reload the lists instead), once more 4 s later when the first read says "not applied"; applied, it ends with no error, otherwise it rolls back with `actionError`. |
+| `flashKey`       | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `sharedProp`     | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -1646,22 +1898,23 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
 - Without the Popover API the bell is a plain link to `href` (or, without
   `href`, an `aria-disabled` button): the page takes the panel's place.
 
-| Prop                           | Default        | Description                                                                                                                                                                                                                |
-| ------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `view`                         | `'center'`     | The store view the panel reads: its list, tab, pages, held arrivals and seen tracking. See "Two bells" below.                                                                                                              |
-| `href`                         |                | The url of the page with every notification; the footer links to it.                                                                                                                                                       |
-| `badge`                        | `'count'`      | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                       |
-| `count`                        | `'unseen'`     | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                           |
-| `maxCount`                     | `99`           | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                            |
-| `group`                        | `true`         | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                  |
-| `placement`                    | `'bottom-end'` | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                     |
-| `open` / `onOpenChange`        |                | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                |
-| `onItemClick(item, event)`     |                | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                    |
-| `onAction(item, index, event)` |                | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                 |
-| `labels`                       |                | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
-| `classes`                      |                | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                   |
-| `icons` / `iconResolver`       |                | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                             |
-| `locale`                       | the browser's  | Relative times and numbers. Defaults to the provider's `locale`, then the browser's.                                                                                                                                       |
+| Prop                           | Default         | Description                                                                                                                                                                                                                                |
+| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `view`                         | `'center'`      | The store view the panel reads: its list, tab, pages, held arrivals and seen tracking. See "Two bells" below.                                                                                                                              |
+| `href`                         |                 | The url of the page with every notification; the footer links to it.                                                                                                                                                                       |
+| `badge`                        | `'count'`       | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                                       |
+| `count`                        | `'unseen'`      | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                                           |
+| `maxCount`                     | `99`            | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                                            |
+| `group`                        | `true`          | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                                  |
+| `placement`                    | `'bottom-end'`  | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                                     |
+| `open` / `onOpenChange`        |                 | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                                |
+| `onItemClick(item, event)`     |                 | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                                    |
+| `onAction(item, index, event)` |                 | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                                 |
+| `labels`                       |                 | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptySnoozed`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
+| `classes`                      |                 | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                                   |
+| `icons` / `iconResolver`       |                 | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                                             |
+| `locale`                       | the browser's   | Relative times and numbers. Defaults to the provider's `locale`, then the browser's.                                                                                                                                                       |
+| `snooze`                       | `snoozeOptions` | `(now: Date) => SnoozeOption[]`: the snooze times of the rows and of the selection bar (`{ key, label, until }`). Keep it stable.                                                                                                          |
 
 **Two bells.** Two `<NotificationCenter>` on the same `view` share one list
 on purpose: the same component rendered in two places (a header and a
@@ -1746,7 +1999,13 @@ screen-reader-only "Unread:"), and the parts by `[data-inbox-bell]`,
 `[data-inbox-badge]`, `[data-inbox-panel]`, `[data-inbox-scroller]`,
 `[data-inbox-list]`, `[data-inbox-empty]`, `[data-inbox-error]`,
 `[data-inbox-retry]`, `[data-inbox-more-failed]`, `[data-inbox-show-new]`,
-`[data-inbox-action-error]` and `[data-inbox-view-all]`.
+`[data-inbox-action-error]` and `[data-inbox-view-all]`; an item's snooze
+parts by `[data-inbox-snooze]` (the button), `[data-inbox-snooze-options]`
+and `[data-inbox-snooze-option="tomorrow"]` (its times),
+`[data-inbox-snoozed-until]`, the mute parts by `[data-inbox-mute]` and
+`[data-inbox-muted]`, the actors by `[data-inbox-actors]`, and the
+selection bar's times by `[data-inbox-batch-snooze-options]` and
+`[data-inbox-batch-snooze-option="<key>"]`.
 
 #### Arrival toasts
 
@@ -1784,8 +2043,9 @@ the item read but never completes it nor locks it.
 
 The toast's id is the item's id, so a toast the server flashed for the same
 notification with that id (`ctx.toast.success(...).id(notification.id)`)
-is kept rather than shown twice (an open toast with other text, from the
-message a `key()` re-send replaced, takes the new one). While a
+is kept rather than shown twice. When the item moves to the top under a
+new id (a `key()` re-send, a collapse, a wake), the old id's toast closes
+at once and the new one shows; a snoozed item's toast closes. While a
 `<NotificationCenter>` panel is open no arrival toast shows (the panel lists
 the item), and opening the
 panel closes the arrival toasts on screen (except one whose action is
@@ -1888,28 +2148,33 @@ export default function Notifications() {
   out of view; the button shows them, scrolls back to the list and
   focuses the first item. Items count as seen once in the window for a
   second. As in the reference, the page does not hold arrival toasts.
-- **Selection**, [keyboard](#keyboard) (J/K, U/E, X, Enter; Escape does nothing here)
+- **Snoozed.** `?filter=snoozed` opens the Snoozed tab (with snoozing
+  off, every item, and the url follows). Its rows show when they come back
+  ("Snoozed until …", in the browser's zone), and the list's minute clock
+  runs only while the page is visible.
+- **Selection**, [keyboard](#keyboard) (J/K, U/E, H, X, Enter; Escape does nothing here)
   and the failed-action message (cleared when the page unmounts) work as
   in the panel.
 
-| Prop                                                                     | Default     | Description                                                                                                                |
-| ------------------------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `view`                                                                   | `'page'`    | The store view the page reads.                                                                                             |
-| `syncUrl`                                                                | `true`      | Read and write the scope in the url.                                                                                       |
-| `pageName`                                                               | `'cursor'`  | The cursor parameter dropped from the links.                                                                               |
-| `loadMore`                                                               | `'scroll'`  | `'scroll'` or `'button'`.                                                                                                  |
-| `buffer`                                                                 | `250`       | Pixels below the window where the next page starts loading.                                                                |
-| `scrollRoot`                                                             | found       | `() => HTMLElement \| null`: what scrolls the list (`null`: the window), in place of the nearest scrolling ancestor.       |
-| `groupByDay`                                                             | `true`      | Day headings.                                                                                                              |
-| `timeZone`                                                               | the browser | The time zone of the days (UTC until hydrated when not given).                                                             |
-| `initial`                                                                |             | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
-| `group`, `maxCount`, `locale`                                            |             | As on `<NotificationCenter>`.                                                                                              |
-| `labels`                                                                 |             | `NotificationListLabels`: the center's labels without `bell`, `bellNew`, `viewAll`; plus `loadMore`, `today`, `yesterday`. |
-| `classes`                                                                |             | `NotificationListClasses`: the item and header parts, plus `page`, `list`, `day`, `dayHeading`.                            |
-| `icons`, `iconResolver`                                                  |             | As on `<NotificationCenter>`.                                                                                              |
-| `onItemClick`, `onAction`                                                |             | As on `<NotificationCenter>`.                                                                                              |
-| `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |             | As on `<NotificationCenter>`.                                                                                              |
-| `renderHeader`                                                           |             | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay.                                      |
+| Prop                                                                     | Default         | Description                                                                                                                |
+| ------------------------------------------------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `view`                                                                   | `'page'`        | The store view the page reads.                                                                                             |
+| `syncUrl`                                                                | `true`          | Read and write the scope in the url.                                                                                       |
+| `pageName`                                                               | `'cursor'`      | The cursor parameter dropped from the links.                                                                               |
+| `loadMore`                                                               | `'scroll'`      | `'scroll'` or `'button'`.                                                                                                  |
+| `buffer`                                                                 | `250`           | Pixels below the window where the next page starts loading.                                                                |
+| `scrollRoot`                                                             | found           | `() => HTMLElement \| null`: what scrolls the list (`null`: the window), in place of the nearest scrolling ancestor.       |
+| `groupByDay`                                                             | `true`          | Day headings.                                                                                                              |
+| `timeZone`                                                               | the browser     | The time zone of the days (UTC until hydrated when not given).                                                             |
+| `initial`                                                                |                 | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
+| `group`, `maxCount`, `locale`                                            |                 | As on `<NotificationCenter>`.                                                                                              |
+| `labels`                                                                 |                 | `NotificationListLabels`: the center's labels without `bell`, `bellNew`, `viewAll`; plus `loadMore`, `today`, `yesterday`. |
+| `snooze`                                                                 | `snoozeOptions` | As on `<NotificationCenter>`.                                                                                              |
+| `classes`                                                                |                 | `NotificationListClasses`: the item and header parts, plus `page`, `list`, `day`, `dayHeading`.                            |
+| `icons`, `iconResolver`                                                  |                 | As on `<NotificationCenter>`.                                                                                              |
+| `onItemClick`, `onAction`                                                |                 | As on `<NotificationCenter>`.                                                                                              |
+| `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |                 | As on `<NotificationCenter>`.                                                                                              |
+| `renderHeader`                                                           |                 | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay.                                      |
 
 To render the first page of items too, return `inbox.page(ctx)` from the
 route and hand its props to the list as they are:
@@ -1981,18 +2246,19 @@ In tests, the page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
 
 In the panel and on the list page:
 
-| Key                         | Where                          | What it does                                                                                                            |
-| --------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| <kbd>J</kbd> / <kbd>K</kbd> | the panel, the list, an item   | Next / previous item (focus moves; it starts at the first item).                                                        |
-| <kbd>↓</kbd> / <kbd>↑</kbd> | an item                        | Next / previous item.                                                                                                   |
-| <kbd>U</kbd>                | an item                        | Mark read / unread (only when the item shows that control).                                                             |
-| <kbd>E</kbd>                | an item                        | Archive / move to the inbox (only when shown; never delete).                                                            |
-| <kbd>X</kbd>                | an item                        | Check / uncheck it (only while items are selectable).                                                                   |
-| <kbd>Enter</kbd>            | an item                        | Open it: mark read and visit its url.                                                                                   |
-| <kbd>Escape</kbd>           | the panel                      | Close the panel, focus back on the bell; stops there (a modal around the bell stays open, and so does a menu's parent). |
-| <kbd>Escape</kbd>           | a nested menu ("More actions") | Close the menu only.                                                                                                    |
-| <kbd>F8</kbd>               | anywhere                       | Focus the newest toast (the Toaster's `hotkey`).                                                                        |
-| <kbd>Escape</kbd>           | a focused toast                | Dismiss that toast only.                                                                                                |
+| Key                         | Where                          | What it does                                                                                                                                                                             |
+| --------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <kbd>J</kbd> / <kbd>K</kbd> | the panel, the list, an item   | Next / previous item (focus moves; it starts at the first item).                                                                                                                         |
+| <kbd>↓</kbd> / <kbd>↑</kbd> | an item                        | Next / previous item.                                                                                                                                                                    |
+| <kbd>U</kbd>                | an item                        | Mark read / unread (only when the item shows that control).                                                                                                                              |
+| <kbd>E</kbd>                | an item                        | Archive / move to the inbox (only when shown; never delete).                                                                                                                             |
+| <kbd>H</kbd>                | an item                        | Snooze: opens its snooze times, which take the focus (<kbd>Escape</kbd> closes them only); in the Snoozed list, or on a snoozed item, unsnoozes at once. Only while snoozing is allowed. |
+| <kbd>X</kbd>                | an item                        | Check / uncheck it (only while items are selectable).                                                                                                                                    |
+| <kbd>Enter</kbd>            | an item                        | Open it: mark read and visit its url.                                                                                                                                                    |
+| <kbd>Escape</kbd>           | the panel                      | Close the panel, focus back on the bell; stops there (a modal around the bell stays open, and so does a menu's parent).                                                                  |
+| <kbd>Escape</kbd>           | a nested menu ("More actions") | Close the menu only.                                                                                                                                                                     |
+| <kbd>F8</kbd>               | anywhere                       | Focus the newest toast (the Toaster's `hotkey`).                                                                                                                                         |
+| <kbd>Escape</kbd>           | a focused toast                | Dismiss that toast only.                                                                                                                                                                 |
 
 Keys typed into fields, on the tabs or inside a menu, keys another listener
 already handled, and keys with <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or
@@ -2146,6 +2412,18 @@ The keys and their English defaults:
 | `inbox_archive`                   | `Archive`                                |
 | `inbox_unarchive`                 | `Move to inbox`                          |
 | `inbox_delete`                    | `Delete`                                 |
+| `inbox_snooze`                    | `Snooze`                                 |
+| `inbox_unsnooze`                  | `Unsnooze`                               |
+| `inbox_snooze_until`              | `Snooze until`                           |
+| `inbox_snoozed_until`             | `Snoozed until {time}`                   |
+| `inbox_snooze_later_today`        | `Later today`                            |
+| `inbox_snooze_tomorrow`           | `Tomorrow`                               |
+| `inbox_snooze_next_week`          | `Next week`                              |
+| `inbox_mute`                      | `Mute thread`                            |
+| `inbox_unmute`                    | `Unmute thread`                          |
+| `inbox_muted`                     | `Thread muted`                           |
+| `inbox_actors_and_other`          | `{name} and {other}`                     |
+| `inbox_actors_and_others`         | `{name} and {count} others`              |
 | `inbox_select`                    | `Select: {title}`                        |
 | `inbox_unread_state`              | `Unread`                                 |
 | `inbox_just_now`                  | `Just now`                               |
@@ -2154,6 +2432,7 @@ The keys and their English defaults:
 | `inbox_title`                     | `Notifications`                          |
 | `inbox_all`                       | `All`                                    |
 | `inbox_unread`                    | `Unread`                                 |
+| `inbox_snoozed`                   | `Snoozed`                                |
 | `inbox_archived`                  | `Archived`                               |
 | `inbox_mark_all_as_read`          | `Mark all as read`                       |
 | `inbox_archive_all`               | `Archive all`                            |
@@ -2165,6 +2444,8 @@ The keys and their English defaults:
 | `inbox_selected`                  | `{count} selected`                       |
 | `inbox_read_selected`             | `Mark selected as read`                  |
 | `inbox_unread_selected`           | `Mark selected as unread`                |
+| `inbox_snooze_selected`           | `Snooze selected`                        |
+| `inbox_unsnooze_selected`         | `Unsnooze selected`                      |
 | `inbox_archive_selected`          | `Archive selected`                       |
 | `inbox_unarchive_selected`        | `Move selected to inbox`                 |
 | `inbox_delete_selected`           | `Delete selected`                        |
@@ -2172,6 +2453,7 @@ The keys and their English defaults:
 | `inbox_loading`                   | `Loading notifications…`                 |
 | `inbox_empty`                     | `You have no notifications.`             |
 | `inbox_empty_unread`              | `You have no unread notifications.`      |
+| `inbox_empty_snoozed`             | `You have no snoozed notifications.`     |
 | `inbox_empty_archived`            | `You have no archived notifications.`    |
 | `inbox_error`                     | `The notifications could not be loaded.` |
 | `inbox_retry`                     | `Try again`                              |
@@ -2185,14 +2467,25 @@ The keys and their English defaults:
 | `inbox_toast_view`                | `View`                                   |
 | `inbox_toast_view_alt`            | `Also in your notifications.`            |
 
+`{time}` in `inbox_snoozed_until` is `snoozeTime()`'s text ("9:00 AM"
+today, "Tue 9:00 AM" otherwise). `{count}` in `inbox_actors_and_others` is
+the number of the other actors (`actorCount - 1`); give it a function for
+plurals.
+
+The names of actors in a **title or body** ("Sophie and 2 others" through
+`{actors}`) are made on the server, from the translation keys
+`inbox.actors_one`, `inbox.actors_two` and `inbox.actors_many` of your
+`@adonisjs/i18n` messages (English ICU fallbacks without them): see
+[Collapsing with actors](#collapsing-with-actors-collapse).
+
 `setIconResolver(fn)` answers the icon of every name for every component:
 `fn(name, context)` returns a component (it receives the built-in icon's
 `className`), an element, or `null`/`undefined`/`false` to keep the built-in
 icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
 `error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
 (`dismiss`, `spinner`, and for the notification center `notification`,
-`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`, `bell`,
-`empty`), with the
+`read`, `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`,
+`unarchive`, `delete`, `result`, `more`, `bell`, `empty`), with the
 context `toast` or `inbox`. A component's `icons` and `iconResolver` props
 win over it. `resolveIcon(name, context)` returns what a component would use. With
 Lucide:
@@ -2239,10 +2532,12 @@ function Inbox({ now }: { now: number }) {
   `actor.avatar`), else the item's `icon` from `icons` / `iconResolver` /
   `setIconResolver`, else the actor's initials, else a bell; the title (a
   link only when `itemHref(item)` accepts its url), body, image (rooted
-  path or http(s) only) and `<time>` (relative text, full date in `title`);
+  path or http(s) only) and `<time>` (relative text, full date in `title`;
+  "Snoozed until Tue 9:00 AM" in its place while the item is snoozed);
   its actions, or `item.result.message` (else `inbox_result_done`) once one
-  completed; and the read/unread, archive/unarchive and delete controls.
-  The signatures, for reference:
+  completed; and the read/unread, snooze/unsnooze, mute/unmute,
+  archive/unarchive and delete controls, in that order. The signatures, for
+  reference:
 
 ```ts
 // Props of <NotificationItem> (all memo-friendly: keep the objects and callbacks stable)
@@ -2256,10 +2551,24 @@ onSelect?: (id: string, selected: boolean) => void
 renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
 itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
 
+// Props of <NotificationItem> for snoozing
+filter?: InboxFilter // the list's: in 'snoozed' the snooze button unsnoozes
+snooze?: (now: Date) => SnoozeOption[] // the times it offers (snoozeOptions by default)
+
 // Helpers (./client and ./react)
-itemControls(item, allowedActions): { read: 'read' | 'unread' | null; archive: 'archive' | 'unarchive' | null; delete: boolean }
-runItemControl(inbox, control, id): Promise<void> // 'delete' runs remove()
+itemControls(item, allowedActions, { filter?, now }): {
+  read: 'read' | 'unread' | null
+  snooze: 'snooze' | 'unsnooze' | null // null in the archive or when not allowed
+  mute: 'mute' | 'unmute' | null // null without a group or when not allowed
+  archive: 'archive' | 'unarchive' | null
+  delete: boolean
+}
+runItemControl(inbox, control, idOrItem, until?): Promise<void> // 'delete' runs remove(); snooze needs until, mute the item
 runItemAction(inbox, item, index, bindings, event?): Promise<void>
+snoozeOptions(labels, now): SnoozeOption[] // { key, label, until }: later today, tomorrow and next Monday at 9:00
+snoozeTime(until, now, locale): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, in the browser's zone
+stackedActors(item): InboxActor[] // the 3 newest actors, for stacked avatars
+actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined for fewer than 2 actors
 ```
 
 - Controls come strictly from `allowedActions` (the inbox state's, or the
@@ -2283,11 +2592,30 @@ runItemAction(inbox, item, index, bindings, event?): Promise<void>
   a locale `Intl` rejects falls back to the default one.
 - `selectable`, `selected` and `onSelect` add a checkbox named
   "Select: {title}".
+- **Snooze.** The snooze button (<kbd>H</kbd>) opens the item's snooze
+  times in the row (a group named "Snooze until"), which take the focus;
+  <kbd>Escape</kbd> closes them and gives the focus back to the button,
+  without closing the panel. A choice snoozes from the time of the click.
+  In the Snoozed list, and on a snoozed item, the button unsnoozes at once.
+  The `snooze` prop (also on `<NotificationCenter>`, `<NotificationList>`
+  and `<SelectionBar>`) gives the times: a function of the current time
+  that returns `{ key, label, until }[]`; the built-in times
+  (`snoozeOptions`) are later today (in three hours, while still today),
+  tomorrow at 9:00 and next Monday at 9:00, in the browser's time.
+- **Mute.** An item of a thread (with a `group`) has a mute button; a
+  muted one shows "Thread muted" and an unmute button.
+- **Actors.** An item that later sends collapsed into shows up to three
+  stacked avatars (newest on top) and "Sophie and 3 others"
+  (`actorsText`).
+- Nothing of snooze or mute renders while `allowedActions` lacks it.
 - `labels` (`InboxItemLabels`: `itemControl`, `markAsRead`, `markAsUnread`,
   `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
-  `resultDone`, `showMore`, `showLess`) replace the translations; `classes`
-  (`InboxClasses`: `item`, `media`, `title`, `body`, `time`, `action`,
-  `result`, `control`) are merged over the built-in classes.
+  `resultDone`, `showMore`, `showLess`, `snooze`, `unsnooze`,
+  `snoozeUntil`, `snoozedUntil`, `snoozeLaterToday`, `snoozeTomorrow`,
+  `snoozeNextWeek`, `mute`, `unmute`, `muted`, `actorsAndOther`,
+  `actorsAndOthers`) replace the translations; `classes` (`InboxClasses`:
+  `item`, `media`, `title`, `body`, `actors`, `time`, `action`, `result`,
+  `control`) are merged over the built-in classes.
 - Both components are memoized: an item renders again only when its props
   (or its own running action) change. Keep `labels`, `classes`, `icons`,
   `onItemClick`, `onAction`, `onSelect` and `renderItem` stable (module
@@ -2372,13 +2700,16 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   (`useNotifications({ view })`): the panel's title (`<h2 id={titleId}>`,
   so the panel's `aria-labelledby` can point at it), "Mark all as read"
   (the view's `markAllRead()`, scoped to its tab and category;
-  `aria-disabled` when that scope has no unread, hidden in the archive), a
+  `aria-disabled` when that scope has no unread, hidden in the archive and
+  in the Snoozed list, where it would change the inbox's items, not the
+  snoozed ones), a
   "More actions" menu with "Archive all" (only while `archive` is allowed,
   in All or a configured tab; disabled while the view shows nothing), the
   tabs and, with `categoryFilter`, the category chips ("All categories",
   then one per configured category with its unread count).
-- The tabs: All, Unread (with the unread count), Archived (while archiving
-  is allowed), then the configured tabs with their counts. A configured tab
+- The tabs: All, Unread (with the unread count), Snoozed (while snoozing is
+  allowed, without a count), Archived (while archiving is allowed), then
+  the configured tabs with their counts. A configured tab
   lists all of its items (`load({ filter: 'all', tab })`); a built-in one
   leaves the configured tab (`tab: null`); both keep the category, and a
   chip keeps the tab.
@@ -2411,7 +2742,7 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   `listScope(url, state)` reads the scope back from a url, with the
   header's fallback for what the app does not offer (`state.ready: false`:
   the url as it asks).
-- `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
+- `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `snoozed`, `archived`,
   `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
   `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
   `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
@@ -2428,15 +2759,22 @@ canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
   the select-all checkbox (all the view's loaded items; indeterminate on a
   partial selection), "N selected" in a live region, a button per batch
   action from `batchControls(filter, allowedActions)` (read, unread,
-  archive, or unarchive in the archive, delete: only what the server
-  allows), run through `batch(action, ids)`, and a clear button. A batch
+  snooze, archive, delete; unsnooze in place of snooze in the Snoozed list;
+  unarchive and no snooze in the archive: only what the server allows),
+  run through `runBatchControl(inbox, control, ids, until?)`, and a clear
+  button. Batch snooze opens its times below the bar (a group that takes
+  the focus; <kbd>Escape</kbd> closes it and focuses the button again), from
+  the bar's `snooze` prop; they close with the selection. A batch
   clears the selection (`onChange([])`), then calls `onDone('batch')`; the
   clear button and unchecking "select all" call `onDone('clear')`. The bar
   then unmounts with the focused button: move focus to the list in
   `onDone`. `labels` (`SelectionBarLabels`:
   `selection`, `selectAll`, `selected` with `{count}`, `readSelected`,
-  `unreadSelected`, `archiveSelected`, `unarchiveSelected`,
-  `deleteSelected`, `clearSelection`).
+  `unreadSelected`, `snoozeSelected`, `unsnoozeSelected`,
+  `archiveSelected`, `unarchiveSelected`, `deleteSelected`,
+  `clearSelection`, and the snooze times' `snoozeUntil`,
+  `snoozeLaterToday`, `snoozeTomorrow`, `snoozeNextWeek`), `locale` (the
+  times' format) and `classes` (plus `action`, the snooze time buttons).
 - `useSelection(view?)` keeps the selection of one view: `selected` (ids in
   the order chosen), `selectedIds` (a set, new only when the selection
   changes), `selecting`, `isSelected(id)`, `onChange(ids)`,
@@ -2485,20 +2823,20 @@ Shared state (the same in every view):
 
 View state:
 
-| State        | Type                              | Description                                                                                                                                                                                                                    |
-| ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `filter`     | `'all' \| 'unread' \| 'archived'` | The built-in filter of the list.                                                                                                                                                                                               |
-| `category`   | `string \| null`                  | The category the list is narrowed to.                                                                                                                                                                                          |
-| `tab`        | `string \| null`                  | A configured tab key.                                                                                                                                                                                                          |
-| `items`      | `InboxItem[]`                     | The loaded page(s) of the list; empty until `load()`.                                                                                                                                                                          |
-| `pending`    | `InboxItem[]`                     | Arrivals held behind a "N new" pill (`holdArrivals`), newest first.                                                                                                                                                            |
-| `loaded`     | `boolean`                         | `load()` ran at least once for the current filter, category and tab.                                                                                                                                                           |
-| `loading`    | `boolean`                         | A list request of this view is in flight.                                                                                                                                                                                      |
-| `nextCursor` | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                                                                                                                                                                            |
-| `moreFailed` | `boolean`                         | `error` came from `loadMore()`: the loaded rows are still the list.                                                                                                                                                            |
-| `error`      | `Error \| null`                   | The last failed load of this view.                                                                                                                                                                                             |
-| `holding`    | `boolean`                         | `holdArrivals(true)` is on.                                                                                                                                                                                                    |
-| `verifyFrom` | `string \| null`                  | Rows with an id below it are "to verify": realtime messages may have been lost (a reconnect after a disconnect, or a moved revision without realtime) and a background reload read only the first page again (see `verify()`). |
+| State        | Type                                           | Description                                                                                                                                                                                                                    |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `filter`     | `'all' \| 'unread' \| 'snoozed' \| 'archived'` | The built-in filter of the list (`'all'` when `'snoozed'` was asked for and snoozing is off).                                                                                                                                  |
+| `category`   | `string \| null`                               | The category the list is narrowed to.                                                                                                                                                                                          |
+| `tab`        | `string \| null`                               | A configured tab key.                                                                                                                                                                                                          |
+| `items`      | `InboxItem[]`                                  | The loaded page(s) of the list; empty until `load()`.                                                                                                                                                                          |
+| `pending`    | `InboxItem[]`                                  | Arrivals held behind a "N new" pill (`holdArrivals`), newest first.                                                                                                                                                            |
+| `loaded`     | `boolean`                                      | `load()` ran at least once for the current filter, category and tab.                                                                                                                                                           |
+| `loading`    | `boolean`                                      | A list request of this view is in flight.                                                                                                                                                                                      |
+| `nextCursor` | `string \| null`                               | Non-null while there is a next page (`loadMore()`).                                                                                                                                                                            |
+| `moreFailed` | `boolean`                                      | `error` came from `loadMore()`: the loaded rows are still the list.                                                                                                                                                            |
+| `error`      | `Error \| null`                                | The last failed load of this view.                                                                                                                                                                                             |
+| `holding`    | `boolean`                                      | `holdArrivals(true)` is on.                                                                                                                                                                                                    |
+| `verifyFrom` | `string \| null`                               | Rows with an id below it are "to verify": realtime messages may have been lost (a reconnect after a disconnect, or a moved revision without realtime) and a background reload read only the first page again (see `verify()`). |
 
 | Action                                 | Description                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2533,7 +2871,7 @@ How a view decides membership:
   archived, `archived` what is, `unread` what is unread and not archived (an
   item read while listed stays until the next load, so rows do not jump), and
   a category matches `item.category`. An item older than the pages loaded so
-  far (a `key()` re-send of an old one too) is left for `loadMore()` to
+  far (an id older than the loaded pages) is left for `loadMore()` to
   bring, so the list stays in order.
 - A view on a configured tab uses the item's `tabs` (the keys of the tabs
   it matches, which the server computes, since a tab's meta stays there),
@@ -2623,9 +2961,45 @@ a laptop asleep) arms a timer that slept through its time. With `snooze`
 not in `allowedActions`, a view asked for `'snoozed'` loads `'all'`, as
 the server does.
 
+A snooze menu of your own takes the built-in times (or your own) and the
+hook's `snooze`:
+
+```tsx
+import { snoozeOptions, useNotifications, type InboxItem } from 'adonis-inertia-notifications/react'
+
+function SnoozeMenu({ item }: { item: InboxItem }) {
+  const { snooze, allowedActions } = useNotifications()
+  if (!allowedActions.includes('snooze')) return null
+  // Computed at render: recompute at the click for a menu left open long.
+  return snoozeOptions(undefined, new Date()).map((option) => (
+    <button key={option.key} type="button" onClick={() => void snooze(item.id, option.until)}>
+      {option.label}
+    </button>
+  ))
+}
+```
+
 Muting is by thread: `mute(item)` marks every loaded item of `item.group`,
 and a page or an item fetched around the mute (read before the server had
 it) still shows it muted; one read after it shows what the server says.
+
+**A list of your own: the rows to verify.** After realtime messages may
+have been lost (a reconnect after a disconnect, or a moved revision without
+realtime), a background reload reads only the first page again, and the
+rows below it are "to verify": `verifyFrom` is set, and those rows have a
+lower id. The built-in lists read them again (`verify()`) once the first
+of them scrolls into view; a list of your own does the same, with an
+`IntersectionObserver` rather than a scroll handler, and calls `verify()`
+again on a later scroll while `verifyFrom` stays set (a check that failed):
+
+```tsx
+const { items, verifyFrom, verify } = useNotifications({ view: 'page' })
+// The newest row to verify: observe its element, and call verify() when it shows.
+const firstToVerify = verifyFrom === null ? undefined : items.find((item) => item.id < verifyFrom)
+```
+
+`verify()` is cheap to call again: a second call joins the running check,
+and it does nothing while no row is to verify.
 
 `itemHref(item)` returns the url a row may render as `<a href>`, or
 `undefined` when there is none or the url rule refuses it. Render the row as
@@ -2649,11 +3023,13 @@ inbox.categories.map((c) => `${c.label} (${unreadCount(inbox, { category: c.key 
 per arrival message, with the item (fetched once and shared with every
 view and listener). It runs once the views that are not loading a page
 show the item; a view that is loading one shows it when that page lands.
-Every arrival message counts: a `key()` re-send (the same id, a new
-message, even with the same stamp) is fetched and announced again, and its
-new content replaces the old row in every view, or moves it when its
-category, tab or state no longer fits (a re-sent archived item leaves the
-archive). The wire carries no message id, so a duplicate delivery would be
+Every arrival message counts. An item that moves to the top (a `key()`
+re-send, a collapsed send, a snooze that ended) arrives under a new id with
+`replaces: <old id>`: the old row leaves every view (and its arrival toast
+closes) while the new one is fetched, placed on top and announced; an
+action still in flight on the old id ends quietly. A quiet arrival
+(`quiet: true`: a throttled or `.quiet()` delivery) is counted and placed
+but not announced. The wire carries no message id, so a duplicate delivery would be
 announced twice; Transmit delivers each message once, and other tabs never
 relay arrivals. An edit (`update`) is never announced, nor are items a page or `loadMore()` brings, replays, or an item
 deleted (or retracted) before it could be fetched, for any pending
@@ -3097,8 +3473,7 @@ Notes:
 
 ### Coming next
 
-Snoozing, muting and grouping by actor (the markup is ready; the controls show
-once the server offers them), and the Vue client.
+The Vue client.
 
 ## Testing
 
@@ -3162,6 +3537,74 @@ it. The header, the page flash and the session flash are read together, and
 a toast found in several of them counts once (by `id`). If the app changed
 `flashKey`, pass `{ flashKey }` as the last argument.
 
+The same entry checks snoozes and mutes in the database, through the inbox
+manager you hand it (the app's, from `services/main`: the entry itself
+imports no AdonisJS module). They are async: await them.
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+import { assertMuted, assertNotSnoozed, assertSnoozed } from 'adonis-inertia-notifications/testing'
+
+// The inbox of a user: the target the manager takes (see "Inbox manager").
+const target = { type: 'users', id: String(user.id), tenantId: null }
+
+test('snoozing until tomorrow', async ({ client, assert }) => {
+  const until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+  const response = await client
+    .post(`/_notifications/${id}/snooze`)
+    .json({ until })
+    .accept('json')
+    .loginAs(user)
+  response.assertStatus(200)
+  await assertSnoozed(assert, inbox, target, id)
+})
+
+test('muting the thread of an item', async ({ client, assert }) => {
+  await client.post(`/_notifications/${id}/mute`).accept('json').loginAs(user)
+  await assertMuted(assert, inbox, target, 'issue:42')
+  await assertNotSnoozed(assert, inbox, target, id)
+})
+```
+
+| Helper                                         | Fails unless                                                                                                                                                                                                                  |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assertSnoozed(assert, inbox, target, id)`     | The item exists for that owner and tenant, is not archived, and its snooze ends in the future. A snooze that ended but was not brought back yet is **not** snoozed (it is in the inbox lists again), and the message says so. |
+| `assertNotSnoozed(assert, inbox, target, id)`  | The item exists and is not snoozed (never was, ended, or archived). A missing item fails too.                                                                                                                                 |
+| `assertMuted(assert, inbox, target, group)`    | The target muted the group in its tenant, as stored (`inbox.isMuted()`), whatever `actions.mute` says (the message notes it when muting is off).                                                                              |
+| `assertNotMuted(assert, inbox, target, group)` | The target did not mute it in its tenant.                                                                                                                                                                                     |
+
+`id` may be an id the item had before it moved to the top (a wake, a
+`key()` re-send): the helpers follow it, like `GET /:id/open`, and the
+message names the current id. They only read: a check never brings a
+snooze back. A failure names what was expected and what was found ("it is
+archived", "it was not found", "its snooze ended at …").
+
+## Differences from inertiaui/notifications
+
+Where this package behaves differently from the reference, on purpose:
+
+- **Moving to the top changes the id.** A `key()` replacement, a collapsed
+  send and a snooze that ended come back on top under a **new id**, with
+  `arrived { replaces: <old id> }` (the reference changes `created_at`;
+  the list here sorts by id). `inbox.update(key)` still edits in place.
+  The 20 previous ids of an item still open it through `GET /:id/open`;
+  an older one answers 404.
+- **No scheduler needed for snoozes.** The user's own reads bring their
+  ended snoozes back and an open tab reads at `counts.wakeAt`;
+  `node ace inbox:unsnooze` is optional.
+- **Mutes are per tenant.** Muting a thread in one tenant does not mute it
+  in another (the reference mutes it for the user everywhere).
+- **Quiet arrivals.** A throttled delivery, and a `.quiet()` one, is
+  announced as `arrived { quiet: true }`: counted and listed by every open
+  tab, without a toast or `onArrival` (the reference announces nothing, so
+  other tabs keep stale counts).
+- **No bulk actions in the Snoozed list.** "Mark all as read" and "Archive
+  all" are hidden there: they would act on the inbox's items, which that
+  list does not show.
+- **Other channels.** Mutes and `once()` skip mail and the other channels
+  only through `withInboxRules()` on the notification class (Facteur has no
+  global hook); see [Every channel](#every-channel-withinboxrules).
+
 ## Credits
 
 Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)
@@ -3173,7 +3616,13 @@ Parts of the UI layer are adapted from inertiaui/notifications, MIT, copyright
 notification center (`NotificationCenter`, `NotificationList`,
 `NotificationItem`, `ItemGroup`, `InboxHeader`, `SelectionBar`, `Tooltip` and
 their DOM controllers, the seen tracker, the handling of item actions, the
-arrival toasts). Each adapted file names its source at the top. The built-in
+arrival toasts, the snooze, mute and actors controls). So are the rules of
+the item lifecycle on the server: bringing an ended snooze back and the
+`inbox:unsnooze` command, the delivery rule of muted threads
+(`withInboxRules()`), the replacement rules of `key()` and `once()`,
+collapsing with actors, the per-category throttle, the import and the
+by-key actions for every recipient. Each adapted file names its source at
+the top. The built-in
 icons are [Heroicons](https://heroicons.com), MIT, copyright (c) Tailwind Labs,
 Inc. The full license texts are in [NOTICE.md](NOTICE.md).
 

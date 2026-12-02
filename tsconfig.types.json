@@ -5,6 +5,6 @@
     "moduleResolution": "bundler",
     "noEmit": true
   },
-  "include": ["tests/types/**/*.ts"],
+  "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
   "exclude": ["build", "node_modules", "coverage", "playground"]
 }
