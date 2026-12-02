@@ -213,9 +213,19 @@ test.group('build output', (group) => {
     const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc')
     await promisify(execFile)(
       process.execPath,
-      [tsc, '--emitDeclarationOnly', '--declaration', '--outDir', dts],
+      [tsc, '-p', 'tsconfig.build.json', '--emitDeclarationOnly', '--declaration', '--outDir', dts],
       { cwd: fileURLToPath(BASE_URL) }
     )
+    // The build's own config is not part of the package (`pnpm compile` uses
+    // the same tsconfig.build.json), neither in the bundle nor in the types.
+    for (const dir of [OUT_DIR, dts]) {
+      const shipped = await readdir(dir, { recursive: true })
+      assert.deepEqual(
+        shipped.filter((name) => /(^|[\\/])tsdown\.config\./.test(name)),
+        [],
+        dir
+      )
+    }
     const root = join(dts, 'src', 'client')
     const entries = await readdir(root, { recursive: true })
     const declarations = entries.filter((name) => name.endsWith('.d.ts'))

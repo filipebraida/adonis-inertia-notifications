@@ -65,7 +65,7 @@
     "pretest": "npm run lint",
     "test": "c8 npm run quick:test",
     "precompile": "npm run lint",
-    "compile": "tsdown && tsc --emitDeclarationOnly --declaration",
+    "compile": "tsdown && tsc -p tsconfig.build.json --emitDeclarationOnly --declaration",
     "postcompile": "npm run copy:templates",
     "copy:templates": "copyfiles \"stubs/**/*.stub\" build",
     "build": "npm run compile",
