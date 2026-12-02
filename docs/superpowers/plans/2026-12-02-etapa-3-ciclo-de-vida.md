@@ -285,7 +285,7 @@
 
 **Interfaces — Produces:**
 - Prop `snooze?: (now: Date) => SnoozeOption[]` em `NotificationCenter`, `NotificationList` e `SelectionBar` (padrão `snoozeOptions`).
-- `NotificationItem`: botão de soneca (`aria-expanded`) abre um grupo de opções na própria linha, que recebe o foco; Esc fecha o grupo e devolve o foco ao botão, sem fechar o painel; na aba `snoozed` o botão tira da soneca; linha "Em soneca até {time}" no lugar do tempo relativo, com `suppressHydrationWarning`; botão de silenciar e nota "Conversa silenciada"; avatares empilhados e texto de atores.
+- `NotificationItem`: botão de soneca (`aria-expanded`) abre um grupo de opções na própria linha, que recebe o foco; Tab passa de um horário ao outro (as setas não fazem parte do padrão; emendado em 2026-12-02 após a revisão final); Esc fecha o grupo e devolve o foco ao botão, sem fechar o painel; na aba `snoozed` o botão tira da soneca; linha "Em soneca até {time}" no lugar do tempo relativo, com `suppressHydrationWarning`; botão de silenciar e nota "Conversa silenciada"; avatares empilhados e texto de atores.
 - `NotificationList` ganha relógio por minuto (o do painel já existe) e aceita `?filter=snoozed` na URL.
 
 - [ ] Testes: abrir opções, escolher uma chama `snooze(id, until)` com a data da opção; Esc no grupo não fecha o painel; teclado `H`; lote com soneca; aba Soneca com estado vazio; silenciar alterna rótulo e nota; sem `snooze`/`mute` em `allowedActions` nenhum controle aparece; atores empilhados; SSR da linha de soneca sem diferença de marcação além do texto de hora.
@@ -307,11 +307,11 @@
 **Ler:** levantamento §9.
 
 **Files (kit):**
-- Create: `apps/web/app/notifications/database/migrations/<ts>_inbox_lifecycle.ts`
+- Create: `apps/web/app/notifications/database/migrations/<ts>_inbox_lifecycle.ts` (emendado em 2026-12-02 após a revisão final: o kit segue a própria regra — a migração de criação é atualizada, sem migração de alteração)
 - Modify: `apps/web/config/inbox.ts`, `apps/web/app/users/models/user.ts` (`toInboxActor()` com `key`), as notificações existentes (grupo onde fizer sentido), `apps/web/app/core/ui/app/notifications.tsx` e `apps/web/app/notifications/resources/lang/{en,pt}/notifications.json` (textos novos e `inbox.actors_*`), `apps/web/app/notifications/tests/functional/**`, `apps/storybook/stories/screens/notifications.stories.tsx`, `packages/skills/notifications/SKILL.md`
 - Create: uma notificação real com grupo e agrupamento (por exemplo, "fulano entrou no time", `group('team:<id>')`, `collapse()`, `actor(user)`), com teste.
 
-- [ ] Reinjetar o pacote; migrar; typecheck, lint e testes do kit.
+- [ ] Reinjetar o pacote; migrar (`migration:fresh`, com a migração de criação atualizada); typecheck, lint e testes do kit.
 - [ ] Testes funcionais: rotas de soneca e silenciar; filtro `snoozed`; contagem sem os itens em soneca; soneca vencida volta na leitura; grupo silenciado não grava; `key` + `once` (atualiza o teste existente).
 - [ ] Stories: item em soneca, conversa silenciada, item agrupado com atores, aba Soneca.
 - [ ] Cenários de navegador (inglês e pt-BR), salvos em `run-etapa3.log`:
