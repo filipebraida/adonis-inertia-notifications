@@ -2263,9 +2263,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
         close(true)
         if (epoch !== startEpoch) return false
+        // Before the check: counts that came meanwhile may lack its change.
+        const base = backOut(appliedCounts, beforeCounts)
         // No newer counts came since the guess: the server's word replaces it.
         if (get().counts === appliedCounts) {
-          const base = backOut(appliedCounts, beforeCounts)
           try {
             const fresh = await http.counts()
             if (epoch === startEpoch) takeAnswerCounts(fresh.counts, base())
@@ -2830,14 +2831,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * is to be judged against are given. While the counts are still the
    * optimistic ones (`applied`), those are the counts from before it
    * (`before`), exactly. Once other counts came, whether they hold its
-   * change is not known: a raising write (unread, unsnooze) is taken out
-   * of them as an owed expectation, and a lowering one is left in. Either
-   * way a mistake costs one more reload, never a missed arrival.
+   * change is not known: a lowering one is left in. A raising write
+   * (unread, unsnooze) is taken out of the counts at hand as an owed
+   * expectation either way: while they are untouched that is `before`,
+   * and an answer landing before the fresh counts, level with the
+   * failed +1, is judged against it too. Either way a mistake costs one
+   * more reload, never a missed arrival.
    */
   function backOut(applied: InboxCounts, before: InboxCounts): () => InboxCounts {
     const delta = applied.unread - before.unread
     if (owedUnread !== null) owedUnread -= delta
-    else if (get().counts !== applied && delta > 0) owedUnread = get().counts.unread - delta
+    else if (delta > 0) owedUnread = get().counts.unread - delta
     return () => (get().counts === applied ? before : get().counts)
   }
 

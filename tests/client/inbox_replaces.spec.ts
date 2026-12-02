@@ -309,6 +309,116 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.notInclude(urls(), `get ${BASE}`)
   })
 
+  // A failed `unread` (a raising write) with no realtime. ID1 and ID2 read; ID2 moves to
+  // NEW by an item fetch, which brings no counts: the counts stay the optimistic object.
+  const readOne = (over: Partial<InboxItem> = {}) => ({ readAt: 'r', seenAt: 'r', ...over })
+  async function failedUnread(answers: InboxCounts[]) {
+    const answer = deferred<HttpResponseLike>()
+    const fresh = deferred<HttpResponseLike>()
+    let reads = 0
+    const ctx = await loaded({
+      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], counts(0, 0)),
+      [`post ${BASE}/${ID1}/unread`]: () => answer.promise,
+      [`get ${BASE}/${ID2}`]: one(NEW, readOne()),
+      // The first counts read is the fresh one after the failure (held); a poll's comes next.
+      [`get ${BASE}/counts`]: () =>
+        reads++ === 0 ? fresh.promise : ok({ counts: answers[reads - 2] }),
+    })
+    ctx.bindings.requests.length = 0
+    return { ...ctx, answer, fresh }
+  }
+
+  // Fails if a raising write that fails while the counts are still its optimistic ones owes
+  // no rise: an answer that lands before the fresh counts, level with the +1 (an arrival,
+  // the unread not applied), and the fresh counts after it, both look like no rise.
+  test('a failed unread, an answer level with its +1 before the fresh counts: the lists reload once', async ({
+    assert,
+  }) => {
+    const { api, state, table, urls, answer, fresh } = await failedUnread([counts(1, 1, 20)])
+    const writing = api.unread(ID1)
+    assert.equal(state().counts.unread, 1)
+    await fetchInboxItem(api, ID2)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    table[`get ${BASE}`] = list(
+      [item(NEWER), item(NEW, readOne()), item(ID1, readOne())],
+      counts(1, 1, 30)
+    )
+    answer.resolve({ status: 500, headers: {}, data: {} })
+    await tick()
+    await tick()
+    assert.include(urls(), `get ${BASE}/counts`)
+    // A poll lands while the fresh counts are out.
+    await api.refresh({ list: false })
+    await tick()
+    fresh.resolve(ok({ counts: counts(1, 1, 40) }))
+    await writing
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(state().items), [NEWER, NEW, ID1])
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}`),
+      1
+    )
+  })
+
+  // Fails if the rise owed for that failed unread is not settled by fresh counts that show
+  // nothing arrived (judged against the counts before it): a later poll would reload.
+  test('a failed unread, nothing arrived: no reload', async ({ assert }) => {
+    const { api, urls, answer, fresh } = await failedUnread([counts(0, 0, 30)])
+    const writing = api.unread(ID1)
+    await fetchInboxItem(api, ID2)
+    answer.resolve({ status: 500, headers: {}, data: {} })
+    await tick()
+    fresh.resolve(ok({ counts: counts(0, 0, 20) }))
+    await writing
+    await tick()
+    await api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}/counts`),
+      2
+    )
+    assert.notInclude(urls(), `get ${BASE}`)
+  })
+
+  // Fails if a failed raising action on a moved id leaves its +1 in what is expected once
+  // other counts came meanwhile: a poll level with the +1 brought an arrival, the failure
+  // reads no fresh counts, and the next poll (level again) finds nothing rising.
+  test('a failed unread on a moved id, counts moved meanwhile: the next poll reloads once', async ({
+    assert,
+  }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, table, urls } = await loaded({
+      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], counts(0, 0)),
+      [`post ${BASE}/${ID2}/unread`]: () => answer.promise,
+      [`get ${BASE}/${ID2}`]: one(NEW, readOne()),
+      // NEWER arrived; the unread was not applied: 1, level with the optimistic counts.
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 20) }),
+    })
+    const writing = api.unread(ID2)
+    assert.equal(state().counts.unread, 1)
+    await fetchInboxItem(api, ID2)
+    await api.refresh({ list: false })
+    await tick()
+    assert.notInclude(urls(), `get ${BASE}`)
+    answer.resolve({ status: 404, headers: {}, data: {} })
+    await writing
+    await tick()
+    table[`get ${BASE}`] = list(
+      [item(NEWER), item(NEW, readOne()), item(ID1, readOne())],
+      counts(1, 1, 30)
+    )
+    await api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(state().items), [NEWER, NEW, ID1])
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}`),
+      1
+    )
+  })
+
   // Fails if the clear looks at any replaced id instead of the failed action's own ids.
   test('a 404 stays when another id is replaced', async ({ assert }) => {
     const { api, state } = await loaded({
