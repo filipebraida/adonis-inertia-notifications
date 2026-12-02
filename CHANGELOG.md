@@ -701,7 +701,11 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `empty`; the types `NotificationCenterProps`, `NotificationCenterLabels`,
   `NotificationCenterClasses`, the render props' types and
   `ArrivalToastsOption`.
-- `shadcn.css` maps the inbox tokens to the shadcn/ui variables too.
+- `shadcn.css` maps the inbox tokens to the shadcn/ui variables too. Its
+  inbox muted text is `--muted-foreground` mixed 85% with `--foreground`
+  (oklab), so small muted text on `--accent` (a hovered snooze option)
+  reaches WCAG AA 4.5:1 in shadcn's default palette (5.64:1 light, 6.78:1
+  dark; `--muted-foreground` as it is measured 4.34:1 in light mode).
 
 ### Notification list page (React) and the server snapshot
 

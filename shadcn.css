@@ -22,7 +22,13 @@
 
   --color-inbox-surface: var(--popover);
   --color-inbox-foreground: var(--popover-foreground);
-  --color-inbox-muted-foreground: var(--muted-foreground);
+  /* A little darker (lighter in dark mode) than --muted-foreground: small muted text on the hovered --accent
+   * (a snooze time in a hovered snooze option) measures 4.34:1 in shadcn's light palette, under WCAG AA. */
+  --color-inbox-muted-foreground: color-mix(
+    in oklab,
+    var(--muted-foreground) 85%,
+    var(--foreground)
+  );
   --color-inbox-border: var(--border);
   --color-inbox-icon: var(--muted-foreground);
   --color-inbox-icon-hover: var(--accent-foreground);
