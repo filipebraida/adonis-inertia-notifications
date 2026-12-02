@@ -291,14 +291,17 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 >
 > With `.key()` on **MySQL**, two concurrent sends of the **same key** for
 > the same recipient inside callers' transactions can deadlock (the shared
-> lock a skipped insert keeps, then the row lock): InnoDB rolls the
+> lock a skipped insert keeps, then the row lock), and so can such a send
+> and a snooze of that row waking at the same moment: InnoDB rolls the
 > victim's transaction back, and its error surfaces from `notify()` (or
-> `inbox.store()`). The package does not retry: retry your transaction, as
-> for any deadlock. First sends of different keys or recipients, and
-> `.collapse()` sends, take no locking read that can match nothing (short
-> of a window closing at the very moment another delivery moves it), so
-> they do not deadlock each other. Sends outside a transaction of yours never deadlock
-> there.
+> `inbox.store()`). The package does not retry inside your transaction:
+> retry it, as for any deadlock. First sends of different keys or
+> recipients, and `.collapse()` sends, take no locking read that can match
+> nothing (short of a window closing at the very moment another delivery
+> moves it), so they do not deadlock each other. Sends outside a
+> transaction of yours never fail on a deadlock: the package runs its own
+> transaction again (and a wake rolled back that way is left for the next
+> read).
 >
 > The key, the once key, the type, the category and the group are stored
 > in columns of **255 characters**: `store()` throws `E_INBOX_FIELD_TOO_LONG`,

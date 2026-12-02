@@ -767,8 +767,9 @@ export class InboxManager {
    * In the caller's transaction everything runs in it: an unlocked read,
    * the insert when there was no row, then the row lock. Two sends of the
    * same key racing in apps' transactions can still deadlock on MySQL (the
-   * skipped insert's shared lock, as above); different keys and
-   * recipients never do.
+   * skipped insert's shared lock, as above), and so can such a send and a
+   * wake of its row; different keys and recipients never do. Outside one,
+   * a deadlock of the replace transaction runs it again (`#replaceKeyedOwn`).
    */
   async #storeKeyed(
     target: NotifiableRef,
@@ -796,10 +797,32 @@ export class InboxManager {
     const id = await this.#insertIgnore(client, target, message, type, key, keyedState(message))
     const row = await inboxQuery(target, client).where('unique_key', key).first()
     if (row?.id === id) return this.#deliver(target, message, { row }, null)
-    const written = await this.db.transaction((t) =>
-      this.#replaceKeyed(t, target, message, type, key)
-    )
+    const written = await this.#replaceKeyedOwn(target, message, type, key)
     return written && this.#deliver(target, message, written, null)
+  }
+
+  /**
+   * `#replaceKeyed` in a transaction of the manager's own, run again when
+   * the database kills it as a deadlock (up to {@link COLLAPSE_ATTEMPTS_MAX}
+   * times, as a collapsing send does). On MySQL it locks the row through
+   * the key's index and then the primary key, while a wake locks the
+   * primary key and then rewrites the index entries as the id changes: the
+   * two crossing on one row can deadlock, and the database rolls one back.
+   * A re-send outside the app's transaction must not fail for it.
+   */
+  async #replaceKeyedOwn(
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    key: string
+  ): Promise<Written | null> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.transaction((t) => this.#replaceKeyed(t, target, message, type, key))
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+      }
+    }
   }
 
   /**
@@ -1397,7 +1420,8 @@ export class InboxManager {
    * fail because a wake did.
    *
    * A row that is gone by the time it is moved is skipped like one that
-   * changed: nothing is announced and nothing is logged.
+   * changed: nothing is announced and nothing is logged. So is a wake the
+   * database rolled back as a deadlock: the next read brings the row back.
    *
    * `pause` is for the package's tests: it runs while the row is held.
    */
@@ -1427,6 +1451,10 @@ export class InboxManager {
       })
     } catch (error) {
       if (error instanceof InboxRowGoneError) return null
+      // Crossing a key() re-send of the same row (see `#replaceKeyedOwn`),
+      // MySQL may roll the wake back: nothing was written, and the next
+      // read wakes the row. Not a failure, so not logged as one.
+      if (isDeadlock(error)) return null
       // Every read retries the row; logging it each time would flood the
       // log with one failure. Bounded, so a long-lived process cannot grow it.
       if (!this.#wakeFailures.has(seen.id)) {
