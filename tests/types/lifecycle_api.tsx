@@ -1,7 +1,8 @@
 /**
- * Compile-only mirror of the README's client examples of the item
- * lifecycle (a snooze menu of your own, the rows to verify), checked by
- * `pnpm typecheck` (tsconfig.types.json). Never executed.
+ * Compile-only check of the client API the README documents for the item
+ * lifecycle (the `snooze` prop, the item and batch helpers), beyond its
+ * mirrored examples (tests/types/readme). Checked by `pnpm typecheck`
+ * (tsconfig.types.json). Never executed.
  */
 import {
   NotificationCenter,
@@ -17,24 +18,6 @@ import {
   type InboxItem,
   type SnoozeOption,
 } from '../../src/client/react/index.js'
-
-export function SnoozeMenu({ item }: { item: InboxItem }) {
-  const { snooze, allowedActions } = useNotifications()
-  if (!allowedActions.includes('snooze')) return null
-  // Computed at render: recompute at the click for a menu left open long.
-  return snoozeOptions(undefined, new Date()).map((option) => (
-    <button key={option.key} type="button" onClick={() => void snooze(item.id, option.until)}>
-      {option.label}
-    </button>
-  ))
-}
-
-export function TailCheck() {
-  const { items, verifyFrom, verify } = useNotifications({ view: 'page' })
-  // The newest row to verify: observe its element, and call verify() when it shows.
-  const firstToVerify = verifyFrom === null ? undefined : items.find((item) => item.id < verifyFrom)
-  return firstToVerify ? <button onClick={() => void verify()}>{firstToVerify.title}</button> : null
-}
 
 // The `snooze` prop: the times of the rows and of the selection bar.
 const times = (now: Date): SnoozeOption[] => [

@@ -126,6 +126,12 @@ edit the published migrations before running them.
 
 ### Upgrading an existing install (`inbox_lifecycle`)
 
+> **Required before you deploy this version.** Run the `inbox_lifecycle`
+> migration first: every inbox insert writes the new `throttled` column, and
+> every send with a `group()` (with `actions.mute` on, the default) and every
+> list holding grouped items reads `inbox_mutes`. Until it runs, every inbox
+> send fails, and so do those reads.
+
 The create migration of this version already holds everything snoozing,
 muting, collapsing and throttling need. An app that ran the **first**
 create migration gets the rest from a second one: run configure again,
@@ -159,7 +165,8 @@ once; a new app never gets it). Or copy
 Its `down()` drops all of it again. The columns `snoozed_until`,
 `collapses_until` and `collapsed` were already in the first create
 migration. On MySQL every index fits the 3072-byte key limit (the widest,
-`inbox_notifications_key`, is 2040 bytes in utf8mb4), and `TIMESTAMP`
+`inbox_notifications_collapse`: three 100-character owner columns, the
+255-character group and a timestamp, about 2.2 KB in utf8mb4), and `TIMESTAMP`
 columns end in 2038, which is why a snooze is at most 366 days long.
 
 ## Setup
@@ -309,7 +316,8 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
   it comes back **on top of the list, unread and unseen**, unarchived,
   unsnoozed and without a result, with the new type, category, group and
   data, under a **new id**. The realtime `arrived` event names the id it
-  `replaces`, and the old id still opens through `GET /:id/open`. A
+  `replaces`, and a link with the old id still opens it through
+  `GET /:id/open` within limits (see [Routes](#routes)). A
   `.quiet()` replacement arrives quietly (counted, no toast).
 - **`.once('invoice-7-overdue')`** alone: the send is skipped when the
   recipient has any item with that key (stored with `key()` or `once()`).
@@ -317,6 +325,8 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
   unless a send with that once key already replaced it. Each once key is
   remembered on the item, so a webhook that arrives twice, or a job that
   runs again, never brings an older status back:
+
+  <!-- mirror: tests/types/readme/key_once.ts -->
 
   ```ts
   InboxMessage.make('Exporting your files…').key('export-7').once('export-7:started')
@@ -359,6 +369,8 @@ keeps one, and the other channels may send twice.
 #### Collapsing with actors (`collapse`)
 
 Several notifications of the same group within a window become one item:
+
+<!-- mirror: tests/types/readme/collapse.ts -->
 
 ```ts
 asInboxMessage() {
@@ -426,6 +438,8 @@ At most `limit` notifications of a category reach a recipient every
 `throttled`, and **arrive quietly**: the bell counts them and the list
 shows them, but no toast pops and `onArrival` is not called.
 
+<!-- mirror: tests/types/readme/throttle_config.ts -->
+
 ```ts
 // config/inbox.ts
 export default defineConfig({
@@ -473,8 +487,12 @@ A user snoozes an item until a time: it leaves the inbox lists (All,
 Unread, the tabs) and every count at once, and shows in the **Snoozed**
 list (`?filter=snoozed`) until then. When its time comes it **comes back as
 a new notification**: on top of the list, unread and unseen, under a **new
-id** (the realtime `arrived` event carries `replaces: <old id>`, and a link
-with the old id still opens it through `GET /:id/open`).
+id** (the realtime `arrived` event carries `replaces: <old id>`; a link
+with the old id still opens it through `GET /:id/open` while the old id is
+among the item's last 20 and the item among the user's 200 newest, and
+answers 404 otherwise).
+
+<!-- mirror: tests/types/readme/snoozing.ts -->
 
 ```ts
 import inbox from 'adonis-inertia-notifications/services/main'
@@ -497,9 +515,10 @@ if (target) {
   comes back on the user's next request. Writes never wake: the answer of
   a POST reads the counts as they are.
 - **Optional cron.** `node ace inbox:unsnooze` brings back every user's
-  ended snoozes (200 at a time), for apps whose other channels or open
-  tabs on other devices should hear of it on time; schedule it every
-  minute with your scheduler of choice. Each item is brought back once,
+  ended snoozes (200 at a time) and announces each on realtime, so a user
+  with no tab reading at that moment (on another device, say) sees the
+  count and the item on time. It sends nothing on mail or the other
+  channels. Schedule it every minute with your scheduler of choice. Each item is brought back once,
   however many reads, tabs or commands race for it.
 - **What a snooze does.** An archived item cannot be snoozed (it is left
   out of the ids), and an archived + snoozed item shows in Archived only;
@@ -519,8 +538,8 @@ if (target) {
 The routes (see [Routes](#routes)): `POST /:id/snooze` with `{ until }`,
 `POST /:id/unsnooze`, `POST /batch` with `{ action: 'snooze', ids, until }`
 or `{ action: 'unsnooze', ids }`, and `GET /?filter=snoozed`. `until` is an
-ISO 8601 time with its zone (`Z` or `±HH:MM`): a time without one would be
-read in the server's zone.
+ISO 8601 time with its zone (`Z` or `±HH:MM`): a time without one is
+refused with a 422.
 
 ### Muting threads
 
@@ -528,6 +547,8 @@ A user mutes a thread, the `group()` of an item: later notifications of
 that group are **not stored** for them. A mute belongs to the user **in
 one tenant**: muting `issue:42` in one tenant leaves it unmuted in
 another, as every inbox read is per tenant.
+
+<!-- mirror: tests/types/readme/muting.ts -->
 
 ```ts
 await inbox.mute(target, 'issue:42')
@@ -569,6 +590,8 @@ own channel. To skip the notification's other channels (mail, push...)
 for a muted thread, a once key already sent or a key held by a `once()`
 item, extend the class with `withInboxRules()` (exported from the package
 root):
+
+<!-- mirror: tests/types/readme/reply_posted.ts -->
 
 ```ts
 import { Notification } from '@facteurjs/adonisjs/types'
@@ -776,11 +799,11 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 
 | Method                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `filter` is `all`, `unread`, `snoozed` (the running snoozes) or `archived`; `tab` is a configured tab key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `filter` is `all`, `unread`, `snoozed` (the running snoozes) or `archived`; `tab` is a configured tab key. It does **not** bring ended snoozes back (they stay in their old place until a read that wakes: `counts()` (and the model's `inboxCounts()`), `page()`, `wake()`, the GET routes or the shared prop).                                                                                                                                                                                                                                                                                                          |
 | `counts(target, { wake? })`                                        | `{ unread, unseen, at }` (plus `categories` / `tabs` when configured, and `wakeAt` while a snooze is set), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `query(target)`                                                    | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `find(target, id)`                                                 | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `findByAnyId(target, id)`                                          | Like `find`, also by an id the item had before it moved to the top (a wake, a `key()` re-send, a collapse): its 20 previous ids, among the owner's 200 newest items.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `findByAnyId(target, id)`                                          | Like `find`, also by an id the item had before it moved to the top (a wake, a `key()` re-send, a collapse): found while that id is among the item's last 20 and the item among the owner's 200 newest, `null` otherwise. Does not wake.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `mark(target, ids, action)`                                        | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `markAll(target, action, { before?, category?, tab?, onlyRead? })` | `read`, `seen` or `archive` over the visible list, up to the `before` id, narrowed to a tab and/or a category. `onlyRead` (archive only) leaves the unread items alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `snooze(target, ids, until)` / `unsnooze(target, ids)`             | Snooze until a `Date`, or end the snooze now. Returns the ids that changed. See [Snoozing](#snoozing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -877,6 +900,8 @@ from the package root, is the type of `inbox.page()`'s result.)
 in every tenant**: the build status each member of a team got, the
 approval request each admin got, an invite revoked for everyone.
 
+<!-- mirror: tests/types/readme/by_key.ts -->
+
 ```ts
 // Everyone who got the build-42 notification sees it pass, in place.
 await inbox.updateAll('build-42', InboxMessage.make('Build #42 passed').type('build'))
@@ -917,6 +942,8 @@ target's.
 A loop over Facteur's own `notifications` table (the `database` channel:
 `id`, `notifiable_id`, `tenant_id`, `type`, `content`, `read_at`,
 `created_at`...), mapping its `content` to a message:
+
+<!-- mirror: tests/types/readme/import_loop.ts -->
 
 ```ts
 import db from '@adonisjs/lucid/services/db'
@@ -1018,19 +1045,19 @@ the routes (at boot). Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
 `counts`; the POSTs also carry the `change` they made.
 
-| Route                               | Description                                                                                                                                                                                                                                                                                   |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `snoozed`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                            |
-| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                 |
-| `GET /_notifications/:id`           | One item.                                                                                                                                                                                                                                                                                     |
-| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe). Also takes an id the item had before it moved to the top (its 20 previous ids); an id no item has or had answers 404.                                                                                           |
-| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                              |
-| `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored. |
-| `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                    |
-| `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                     |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.         |
-| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                               |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                        |
+| Route                               | Description                                                                                                                                                                                                                                                                                         |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `snoozed`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                                  |
+| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                       |
+| `GET /_notifications/:id`           | One item. Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest (404 otherwise).                                                                                                                             |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe). Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest; otherwise (and for an id never seen) 404, with no redirect to the list. |
+| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                                    |
+| `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored.       |
+| `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                          |
+| `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                           |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.               |
+| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                                     |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                              |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
@@ -1265,6 +1292,8 @@ or before 1970.
 ## Configuration
 
 `config/inbox.ts` (the key is `inbox`; `notifications` belongs to Facteur):
+
+<!-- mirror: tests/types/readme/config.ts -->
 
 ```ts
 import { defineConfig } from 'adonis-inertia-notifications'
@@ -2568,7 +2597,7 @@ itemControls(item, allowedActions, { filter?, now }): {
 }
 runItemControl(inbox, control, idOrItem, until?): Promise<void> // 'delete' runs remove(); snooze needs until, mute the item
 runItemAction(inbox, item, index, bindings, event?): Promise<void>
-snoozeOptions(labels, now): SnoozeOption[] // { key, label, until }: later today, tomorrow and next Monday at 9:00
+snoozeOptions(labels, now): SnoozeOption[] // { key, label, until }: later today (if now + 3 h is still today), tomorrow at 9:00, next Monday at 9:00 (not when Monday is tomorrow)
 snoozeTime(until, now, locale): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, in the browser's zone
 stackedActors(item): InboxActor[] // the 3 newest actors, for stacked avatars
 actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined for fewer than 2 actors
@@ -2603,8 +2632,9 @@ actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined
   The `snooze` prop (also on `<NotificationCenter>`, `<NotificationList>`
   and `<SelectionBar>`) gives the times: a function of the current time
   that returns `{ key, label, until }[]`; the built-in times
-  (`snoozeOptions`) are later today (in three hours, while still today),
-  tomorrow at 9:00 and next Monday at 9:00, in the browser's time.
+  (`snoozeOptions`) are later today (in three hours, offered only while
+  that is still today), tomorrow at 9:00 and next Monday at 9:00 (left
+  out on Sundays, when Monday is tomorrow), in the browser's time.
 - **Mute.** An item of a thread (with a `group`) has a mute button; a
   muted one shows "Thread muted" and an unmute button.
 - **Actors.** An item that later sends collapsed into shows up to three
@@ -2968,6 +2998,8 @@ the server does.
 A snooze menu of your own takes the built-in times (or your own) and the
 hook's `snooze`:
 
+<!-- mirror: tests/types/readme/snooze_menu.tsx -->
+
 ```tsx
 import { snoozeOptions, useNotifications, type InboxItem } from 'adonis-inertia-notifications/react'
 
@@ -2995,6 +3027,8 @@ lower id. The built-in lists read them again (`verify()`) once the first
 of them scrolls into view; a list of your own does the same, with an
 `IntersectionObserver` rather than a scroll handler, and calls `verify()`
 again on a later scroll while `verifyFrom` stays set (a check that failed):
+
+<!-- mirror: tests/types/readme/verify.tsx -->
 
 ```tsx
 const { items, verifyFrom, verify } = useNotifications({ view: 'page' })
@@ -3545,14 +3579,15 @@ The same entry checks snoozes and mutes in the database, through the inbox
 manager you hand it (the app's, from `services/main`: the entry itself
 imports no AdonisJS module). They are async: await them.
 
+<!-- mirror: tests/types/readme/testing.ts -->
+
 ```ts
 import inbox from 'adonis-inertia-notifications/services/main'
 import { assertMuted, assertNotSnoozed, assertSnoozed } from 'adonis-inertia-notifications/testing'
 
-// The inbox of a user: the target the manager takes (see "Inbox manager").
-const target = { type: 'users', id: String(user.id), tenantId: null }
-
 test('snoozing until tomorrow', async ({ client, assert }) => {
+  // The user's inbox: the target the manager takes (see "Inbox manager").
+  const target = { type: 'users', id: String(user.id), tenantId: null }
   const until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
   const response = await client
     .post(`/_notifications/${id}/snooze`)
@@ -3564,6 +3599,7 @@ test('snoozing until tomorrow', async ({ client, assert }) => {
 })
 
 test('muting the thread of an item', async ({ client, assert }) => {
+  const target = { type: 'users', id: String(user.id), tenantId: null }
   await client.post(`/_notifications/${id}/mute`).accept('json').loginAs(user)
   await assertMuted(assert, inbox, target, 'issue:42')
   await assertNotSnoozed(assert, inbox, target, id)
@@ -3591,8 +3627,7 @@ Where this package behaves differently from the reference, on purpose:
   send and a snooze that ended come back on top under a **new id**, with
   `arrived { replaces: <old id> }` (the reference changes `created_at`;
   the list here sorts by id). `inbox.update(key)` still edits in place.
-  The 20 previous ids of an item still open it through `GET /:id/open`;
-  an older one answers 404.
+  Through `GET /:id/open` and `GET /:id`, an old id leads to the item while it is among the item's last 20 ids **and** the item is among the user's 200 newest; otherwise it answers 404 (there is no redirect to the list).
 - **No scheduler needed for snoozes.** The user's own reads bring their
   ended snoozes back and an open tab reads at `counts.wakeAt`;
   `node ace inbox:unsnooze` is optional.

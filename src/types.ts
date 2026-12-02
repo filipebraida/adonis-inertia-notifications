@@ -175,11 +175,11 @@ declare module '@adonisjs/core/http' {
  */
 export interface InboxBroadcaster {
   /**
-   * A new item, or a `key()` send that replaced an existing one: then `id`
-   * is an id the client may already hold, and it updates that item in place.
-   * `replaces` names the id a row had before it moved to the top under
-   * `id`; `quiet` marks an arrival that counts without a toast. Both are
-   * left out when they do not apply.
+   * A new item, or one that moved to the top under a new `id` (a `key()`
+   * replacement, a collapsed send, a snooze that ended): then `replaces`
+   * names the id it had before, which the client drops as it puts `id` on
+   * top. `quiet` marks an arrival that counts without a toast (a throttled
+   * or `quiet()` delivery). Both are left out when they do not apply.
    */
   arrived(
     target: NotifiableRef,

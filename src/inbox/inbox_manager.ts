@@ -1,3 +1,6 @@
+// Parts adapted from inertiaui/notifications, MIT, © Protone Media B.V. (the wake of a snooze,
+// the mute rule, the key/once replacement, collapsing, the throttle count, the import and the
+// by-key actions): each function cites its source file in its doc comment.
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Inertia } from '@adonisjs/inertia'

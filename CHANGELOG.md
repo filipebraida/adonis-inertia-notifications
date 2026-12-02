@@ -77,7 +77,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **Item lifecycle** (snooze, mute, collapse, `key()` + `once()`,
   throttle, import): the behaviour and type changes are listed under
   "Changed" in [its section](#item-lifecycle-snooze-mute-collapse-key--once-throttle-import),
-  and an existing install has a migration to run.
+  and an existing install **must** run the `inbox_lifecycle` migration
+  before deploying it (every inbox send fails without it).
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,
   `allowedActions`, `counts`, `revision`, `categories`, `tabs`,
@@ -219,8 +220,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   and `mute`; `runItemControl(actions, control, idOrItem, until?)`;
   `batchControls()` gives `snooze`/`unsnooze` and
   `runBatchControl(actions, control, ids, until?)` runs one;
-  `snoozeOptions(labels, now)` (later today, tomorrow and next Monday at
-  9:00), `snoozeTime(until, now, locale)`, `stackedActors(item)` and
+  `snoozeOptions(labels, now)` (later today, while now + 3 h is still
+  today; tomorrow at 9:00; next Monday at 9:00, left out when Monday is
+  tomorrow), `snoozeTime(until, now, locale)`, `stackedActors(item)` and
   `actorsText(labels, item)`; types `SnoozeOption`, `BatchControl`,
   `BatchControlActions`, `ItemControlsOptions`. `inboxTabs()` offers the
   Snoozed tab while snoozing is allowed. Icons `snooze`, `unsnooze`, `mute`,
@@ -262,7 +264,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   unseen, unarchived, unsnoozed and without a result, under a **new id**,
   and `arrived` carries `replaces: <old id>` (it used to keep the id and its
   place). Use `inbox.update(key, ...)` for an edit in place. `GET /:id/open`
-  follows the 20 previous ids of an item, so old links still open it.
+  and `GET /:id` follow an old id while it is among the item's last 20 ids
+  and the item is among the user's 200 newest; otherwise they answer 404
+  (no redirect to the list).
 - **`key()` and `once()` are separate fields** (the last call no longer
   wins). An item stored with `once()` alone is never replaced by a `key()`
   of the same string; one stored with `once()` before this version still
@@ -318,6 +322,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 
 #### Migration steps for an existing install
 
+**The `inbox_lifecycle` migration is required.** Run it before you deploy
+this version: every inbox insert writes the new `throttled` column, and
+every send with a `group()` (with `actions.mute` on, the default) reads
+`inbox_mutes`. Until it runs, every inbox send fails.
+
 1. **MySQL tables of the first release** (255-character owner columns,
    no indexes): fix them first, as the "Migration" entry of the breaking
    changes above says. The new indexes include the owner columns and would
@@ -335,7 +344,7 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 3. With another `table` or `mutesTable` in `config/inbox.ts`, edit the
    table names of the published migration before running it.
 4. On MySQL every new index fits the 3072-byte limit (the widest,
-   `inbox_notifications_key`, is 2040 bytes in utf8mb4). Sends with
+   `inbox_notifications_collapse`, about 2.2 KB in utf8mb4). Sends with
    `key()` inside a transaction of yours can deadlock with a concurrent
    send of the same key to the same recipient: retry your transaction
    (the package does not).

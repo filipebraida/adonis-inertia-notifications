@@ -1,0 +1,33 @@
+/**
+ * Compile-only mirror of the README's configuration example, checked by
+ * `pnpm typecheck` (tsconfig.types.json) and kept equal to the README block
+ * tagged `<!-- mirror: tests/types/readme/<this file> -->` by
+ * tests/readme_mirrors.spec.ts. Never executed.
+ */
+// #region readme
+import { defineConfig } from 'adonis-inertia-notifications'
+
+export default defineConfig({
+  table: 'inbox_notifications',
+  notifiableType: 'users',
+  routePrefix: '/_notifications',
+  sharedProp: 'inbox',
+  flashKey: 'notifications',
+  perPage: 20,
+  maxPerPage: 100,
+  pruneAfterDays: 90,
+  actions: { unread: true, archive: true, delete: true, complete: true, snooze: true, mute: true },
+  // false: toast and inbox texts are sent as written, never through ctx.i18n
+  translate: true,
+  categories: {},
+  // true: a chip per category; or a chosen subset: ['billing', { key: 'deploys', label: 'Releases' }]
+  categoryFilter: false,
+  tabs: [],
+  selectable: true,
+  // the table of muted threads (see "Muting threads")
+  mutesTable: 'inbox_mutes',
+  // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
+  throttle: {},
+  throttleStore: null,
+})
+// #endregion

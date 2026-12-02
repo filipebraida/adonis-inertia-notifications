@@ -1,3 +1,5 @@
+// `actorsText` is adapted from inertiaui/notifications, MIT, © Protone Media B.V.
+// (its doc comment cites the source).
 import type { HttpContext } from '@adonisjs/core/http'
 
 import { activeConfig } from './registry.js'
