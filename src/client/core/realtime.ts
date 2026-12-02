@@ -1,6 +1,6 @@
 import type { RealtimeMessage } from '../../wire.js'
 import { isAppliedAction } from './inbox_reducers.js'
-import type { InboxApi } from './inbox_store.js'
+import { refreshAfterLoss, setInboxRealtime, type InboxApi } from './inbox_store.js'
 
 /**
  * What the inbox needs from a realtime transport. Transmit is the one the
@@ -434,6 +434,7 @@ export function connectRealtime(
   function drop() {
     const off = unsubscribe
     unsubscribe = null
+    setInboxRealtime(inbox, false)
     off?.()
   }
 
@@ -455,7 +456,9 @@ export function connectRealtime(
           if (live && isRealtimeMessage(msg)) void inbox.receive(msg, 'realtime')
         },
         () => {
-          if (live) opts.onLive?.()
+          if (!live) return
+          setInboxRealtime(inbox, true)
+          opts.onLive?.()
         }
       )
       unsubscribe = () => {
@@ -468,7 +471,15 @@ export function connectRealtime(
   }
 
   const offStore = inbox.store.subscribe(sync)
-  const offReconnect = adapter.onReconnect?.(() => void inbox.refresh())
+  // Back after a disconnect: messages may have been lost meanwhile, so the
+  // lists reload and the rows below a merged first page are to verify.
+  const offReconnect = adapter.onReconnect?.(() => {
+    if (unsubscribe !== null) setInboxRealtime(inbox, true)
+    void refreshAfterLoss(inbox)
+  })
+  const offStatus = adapter.onStatus?.((up) => {
+    if (!up) setInboxRealtime(inbox, false)
+  })
   sync()
 
   return () => {
@@ -476,6 +487,7 @@ export function connectRealtime(
     disposed = true
     offStore()
     offReconnect?.()
+    offStatus?.()
     drop()
     channel = null
   }

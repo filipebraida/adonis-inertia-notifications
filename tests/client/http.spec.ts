@@ -206,6 +206,10 @@ test.group('InboxHttp | request timeout', () => {
     assert.deepEqual(api.store.getSnapshot().pendingActions, { [ID1]: 0 })
     assert.isNotNull(view.store.getSnapshot().items[0].result)
     clock.advance(1000)
+    // The outcome is unknown: the item and the counts are read again, and
+    // those requests get no answer either.
+    await tick()
+    clock.advance(1000)
     await running
 
     assert.instanceOf(api.store.getSnapshot().actionError, InboxTimeoutError)

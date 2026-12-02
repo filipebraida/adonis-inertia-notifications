@@ -3,9 +3,12 @@ import { test } from '@japa/runner'
 
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { connectRealtime } from '../../src/client/core/realtime.ts'
+import { fakeAdapter } from './fake_adapter.ts'
 import {
   inboxStats,
   itemHref,
+  refreshAfterLoss,
   serverSharedState,
   serverViewState,
   unreadCount,
@@ -13,6 +16,7 @@ import {
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
+const CHANNEL = 'notifications/users/1'
 const id = (n: number) => `0192f1c0-7a3b-7c1e-9d4f-${String(n).padStart(12, '0')}`
 const A = id(3)
 const B = id(2)
@@ -2751,14 +2755,17 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
   const rows = (list_: string[], over: Partial<InboxItem> = {}) => list_.map((i) => item(i, over))
 
   /** A view with three pages loaded and a subscriber; `first` answers the next first page. */
-  async function deep(routes: Parameters<typeof inboxWith>[0] = {}) {
+  async function deep(
+    routes: Parameters<typeof inboxWith>[0] = {},
+    over: Parameters<typeof prop>[0] = {}
+  ) {
     const ctx = inboxWith({
       [`get ${BASE}`]: list(rows(P1), counts(9, 9), id(7)),
       [`get ${BASE}?cursor=${id(7)}`]: list(rows(P2), counts(9, 9), id(4)),
       [`get ${BASE}?cursor=${id(4)}`]: list(rows(P3), counts(9, 9), id(1)),
       ...routes,
     })
-    ctx.api.hydrate(prop({ counts: counts(9, 9), revision: 'r1' }))
+    ctx.api.hydrate(prop({ counts: counts(9, 9), revision: 'r1', ...over }))
     const view = ctx.api.view()
     const off = view.store.subscribe(() => {})
     await view.load()
@@ -2811,15 +2818,11 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
       // The rows beyond the fresh page are the very objects that were listed.
       assert.lengthOf(kept, 6)
       for (const row of kept) assert.include(d.snap().items, row)
-      // The rows below the fresh page were not read again: to verify.
-      assert.equal(d.snap().verifyFrom, id(7))
-      // `loadMore` reads them again first, a page at a time, then the next
-      // page still follows the tail.
-      await d.view.loadMore()
-      await d.view.loadMore()
-      assert.isNull(d.snap().verifyFrom)
-      assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3])
-      assert.equal(d.snap().nextCursor, id(1))
+      // Whether the rows below the fresh page are to verify depends on
+      // whether messages may have been lost (see the tail tests below):
+      // only the revision moved without realtime marks them.
+      assert.equal(d.snap().verifyFrom, name.startsWith('a server page') ? id(7) : null)
+      // Either way, the next page still follows the tail at once.
       d.table[`get ${BASE}?cursor=${id(1)}`] = list([item(id(0))], counts(9, 9, 6))
       await d.view.loadMore()
       assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3, id(0)])
@@ -2828,60 +2831,116 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
     })
   }
 
-  // Fails if the tail is never read again after a reconnect: a row deleted or archived
-  // elsewhere while realtime was down would stay listed below the first page.
-  test('after a reconnect the tail is read again page by page, and missed changes show', async ({
-    assert,
-  }) => {
-    const d = await deep()
+  /** `deep()` with realtime on: a reconnect after a disconnect is the trigger that marks the tail. */
+  async function deepLive() {
+    const d = await deep({}, { channel: CHANNEL })
+    const adapter = fakeAdapter()
+    const offRealtime = connectRealtime(d.api, adapter)
+    await tick()
+    d.bindings.requests.length = 0
+    return { ...d, adapter, offRealtime }
+  }
+
+  // Fails if a reconnect (messages may have been lost) leaves the tail unmarked, or a wake,
+  // an app's reload() or a poll marks it (each would cost the user extra requests).
+  test('only a reconnect after a disconnect marks the tail to verify', async ({ assert }) => {
+    const d = await deepLive()
     d.first(rows(P1), id(7))
-    // While realtime was down: 5 was deleted, 2 archived, 6 read elsewhere.
-    d.table[`get ${BASE}?cursor=${id(7)}`] = list(
-      [item(id(6), { readAt: 'r', seenAt: 'r' }), item(id(4)), item(id(3))],
-      counts(7, 7, 6),
-      id(3)
-    )
-    d.table[`get ${BASE}?cursor=${id(3)}`] = list([item(id(1))], counts(7, 7, 7), id(1))
+    await d.view.reload()
     await d.api.refresh()
+    await d.api.refresh({ list: false })
+    assert.isNull(d.snap().verifyFrom)
+
+    d.adapter.reconnect()
+    await tick()
     await tick()
     assert.equal(d.snap().verifyFrom, id(7))
-    assert.deepEqual(d.shown(), ALL)
+    d.offRealtime()
+    d.off()
+  })
 
-    // The rows of the first tail page come into view: they are read again.
-    await d.view.verify()
-    assert.deepEqual(d.shown(), [...P1, id(6), id(4), id(3), id(2), id(1)])
-    assert.equal(d.snap().items[3].readAt, 'r')
-    assert.equal(d.snap().verifyFrom, id(3))
-    // The next one through `loadMore`, which verifies before it pages on.
+  // Fails if verifying a tail of several pages takes a request per page, or a row deleted
+  // elsewhere while realtime was down stays listed.
+  test('one request verifies a three-page tail, and missed changes show', async ({ assert }) => {
+    const d = await deep({
+      [`get ${BASE}?cursor=${id(4)}`]: list(rows(P3), counts(9, 9), id(1)),
+      [`get ${BASE}?cursor=${id(1)}`]: list([item(id(0))], counts(9, 9), null),
+    })
     await d.view.loadMore()
-    assert.deepEqual(d.shown(), [...P1, id(6), id(4), id(3), id(1)])
+    d.bindings.requests.length = 0
+    d.first(rows(P1), id(7))
+    // While realtime was down: 5 was deleted, 2 archived, 6 read elsewhere.
+    const tail = [item(id(6), { readAt: 'r', seenAt: 'r' }), item(id(4)), item(id(3))]
+    d.table[`get ${BASE}?cursor=${id(7)}&per_page=7`] = list(
+      [...tail, item(id(1)), item(id(0))],
+      counts(7, 7, 6),
+      null
+    )
+    await refreshAfterLoss(d.api)
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(7))
+
+    await d.view.verify()
+    assert.deepEqual(d.shown(), [...P1, id(6), id(4), id(3), id(1), id(0)])
+    assert.equal(d.snap().items[3].readAt, 'r')
     assert.isNull(d.snap().verifyFrom)
-    assert.equal(d.snap().nextCursor, id(1))
+    assert.isNull(d.snap().nextCursor)
     assert.deepEqual(
       d.urls().filter((u) => u.includes('cursor=')),
-      [`get ${BASE}?cursor=${id(7)}`, `get ${BASE}?cursor=${id(3)}`]
+      [`get ${BASE}?cursor=${id(7)}&per_page=7`]
     )
     // Nothing left to verify: verify() sends nothing.
     await d.view.verify()
     assert.lengthOf(
       d.urls().filter((u) => u.includes('cursor=')),
-      2
+      1
     )
     d.off()
   })
 
-  // Fails if a tail page that turns out to be the end of the list leaves a cursor to rows
-  // that no longer exist.
-  test('a tail page that ends the list ends the cursor too', async ({ assert }) => {
-    const d = await deep()
+  // Fails if `loadMore` waits for (or is replaced by) the tail check: the user would wait
+  // for pages already on screen before any new row.
+  test('loadMore brings the next page without waiting for the tail check', async ({ assert }) => {
+    const check = deferred<HttpResponseLike>()
+    const d = await deep({
+      // The check starts once the next page is in: 7 rows below 7 then.
+      [`get ${BASE}?cursor=${id(7)}&per_page=7`]: () => check.promise,
+      [`get ${BASE}?cursor=${id(1)}`]: list([item(id(0))], counts(9, 9, 6), null),
+    })
     d.first(rows(P1), id(7))
-    // Everything below 7 but 6 was deleted elsewhere.
-    d.table[`get ${BASE}?cursor=${id(7)}`] = list([item(id(6))], counts(4, 4, 6), null)
-    await d.view.reload()
+    await refreshAfterLoss(d.api)
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(7))
+
     await d.view.loadMore()
-    assert.deepEqual(d.shown(), [...P1, id(6)])
-    assert.isNull(d.snap().nextCursor)
+    assert.deepEqual(d.shown(), [...ALL, id(0)])
+    // The check runs behind it, and lands by the same rules.
+    assert.include(d.urls(), `get ${BASE}?cursor=${id(7)}&per_page=7`)
+    check.resolve(list([...rows(P2), ...rows(P3), item(id(0))], counts(9, 9, 7), null))
+    await tick()
+    await tick()
     assert.isNull(d.snap().verifyFrom)
+    assert.deepEqual(d.shown(), [...ALL, id(0)])
+    d.off()
+  })
+
+  // Fails if a tail check ignores a held list: a held arrival must stay behind the pill.
+  test('a tail check with arrivals held keeps them behind the pill', async ({ assert }) => {
+    const d = await deep({
+      [`get ${BASE}?cursor=${id(7)}&per_page=6`]: list(rows(P2), counts(9, 9, 7), null),
+      [`get ${BASE}/${TOP}`]: ok({ item: item(TOP), counts: counts(10, 10) }),
+    })
+    d.first(rows(P1), id(7))
+    await refreshAfterLoss(d.api)
+    await tick()
+    d.view.holdArrivals(true)
+    await d.api.receive({ event: 'arrived', id: TOP, counts: counts(10, 10, 9) })
+    assert.deepEqual(ids(d.snap().pending), [TOP])
+
+    await d.view.verify()
+    // 1 to 3 were deleted elsewhere: the list ends at 4.
+    assert.deepEqual(d.shown(), [...P1, ...P2])
+    assert.deepEqual(ids(d.snap().pending), [TOP])
     d.off()
   })
 
