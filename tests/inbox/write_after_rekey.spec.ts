@@ -5,7 +5,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { ToastAction } from '../../src/toast/toast_action.js'
 import type { InboxBroadcaster, InboxChange, NotifiableRef } from '../../src/types.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The by-id and by-key actions when the row moves to the top under a new
@@ -304,5 +304,44 @@ test.group('InboxManager | the *All walk meets a row that moved to the top', (gr
       pascals.map((c) => c.change),
       [{ action: 'retract', ids: [await newId()] }]
     )
+  })
+
+  // MySQL (REPEATABLE READ): a plain read inside the batch's transaction
+  // fixes its snapshot. A second row that moves after the first one was
+  // looked up again would be looked up under its old id in that snapshot,
+  // lock nothing and be skipped: in the last batch, never written nor
+  // counted. Fails if #lockByKey looks a moved row up inside the batch's
+  // transaction instead of on a connection of its own.
+  test('two rows moved during one batch are both written under their new ids (MySQL)', async ({
+    assert,
+  }) => {
+    if (DIALECT !== 'mysql') return
+    const { manager, hooks, rekeyOnFirstLookup, byKey, db } = await setup()
+    const rows = await seedAll(manager)
+    rekeyOnFirstLookup(rows[0].id)
+    let second: Promise<string> | null = null
+    // Once the batch has looked up and locked the first (moved) row, the
+    // second one moves, from another connection, inside the same batch.
+    hooks.setAfterLock(async () => {
+      if (second) return
+      second = db
+        .transaction(async (trx) => {
+          const row = await InboxNotification.query({ client: trx })
+            .where('id', rows[1].id)
+            .firstOrFail()
+          return hooks.bump(trx, row, {})
+        })
+        .then((result) => result.id)
+      await second
+    })
+
+    assert.equal(await manager.completeAll('build-42', { message: 'Approved' }), 3)
+
+    const sophies = await byKey(sophie, 'build-42')
+    assert.equal(sophies.id, await second!)
+    assert.equal(sophies.result?.message, 'Approved')
+    for (const owner of owners) {
+      assert.equal((await byKey(owner, 'build-42')).result?.message, 'Approved')
+    }
   })
 })

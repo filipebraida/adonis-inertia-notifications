@@ -461,6 +461,8 @@ export class InboxManager {
    * row to the top in between.
    */
   #afterLookup: ((ids: string[]) => Promise<void>) | null = null
+  /** Test hook: runs in a `*All` batch's transaction each time `#lockByKey` locked a row. */
+  #afterLock: ((id: string) => Promise<void>) | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -826,6 +828,9 @@ export class InboxManager {
       },
       setAfterLookup: (hook: ((ids: string[]) => Promise<void>) | null) => {
         this.#afterLookup = hook
+      },
+      setAfterLock: (hook: ((id: string) => Promise<void>) | null) => {
+        this.#afterLock = hook
       },
     }
   }
@@ -2242,10 +2247,20 @@ export class InboxManager {
       if (!isSqlite(trx)) query.forUpdate()
       return query.first()
     }
-    const row = await locked(seen.id)
-    if (row) return row
-    const moved = await inboxQuery(owner, trx).where('unique_key', key).select('id').first()
-    return moved ? locked(moved.id) : null
+    let row = await locked(seen.id)
+    if (!row) {
+      // On a connection of its own, as `#onLockedRow` does: inside the
+      // batch's transaction a plain read on MySQL (REPEATABLE READ) sees the
+      // snapshot of the batch's first one, where a row that moved since is
+      // still under its old id, which would lock nothing. SQLite runs the
+      // app on one connection, held by this transaction, and every write
+      // there is serialized: the transaction itself sees the latest state.
+      const reader = isSqlite(trx) ? trx : this.db.connection()
+      const moved = await inboxQuery(owner, reader).where('unique_key', key).select('id').first()
+      row = moved ? await locked(moved.id) : null
+    }
+    if (row) await this.#afterLock?.(row.id)
+    return row
   }
 
   /**
