@@ -1489,6 +1489,8 @@ The keys and their English defaults:
 | `error_toast_5xx_description`     | `Try again later.`                     |
 | `error_toast_network`             | `You appear to be offline.`            |
 | `error_toast_network_description` | `Check your connection and try again.` |
+| `inbox_bell`                      | `Notifications`                        |
+| `inbox_bell_new`                  | `Notifications, {count} new`           |
 | `inbox_result_done`               | `Done`                                 |
 
 `setIconResolver(fn)` answers the icon of every name for every component:

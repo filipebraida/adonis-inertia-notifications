@@ -3,6 +3,7 @@ import { createAnnouncer, prefersReducedMotion, type Announcer } from '@inertiau
 
 import type { ToastPosition } from '../../wire.js'
 import type { ToastApi, VisibleToast } from '../core/toast_store.js'
+import { matchesSafely } from './dom.js'
 import { own } from './icons.js'
 import {
   hasTranslation,
@@ -176,19 +177,6 @@ export function toastsByPosition<T extends { position: ToastPosition | null }>(
 }
 
 let controllerCounter = 0
-
-/**
- * `element.matches()` for selectors a browser may not know, such as `:modal`
- * or `:popover-open` in older engines: an unknown one matches nothing
- * instead of throwing inside an observer or event callback.
- */
-function matchesSafely(element: Element, selector: string): boolean {
-  try {
-    return element.matches(selector)
-  } catch {
-    return false
-  }
-}
 
 /**
  * The DOM behaviour of a Toaster, for any framework: measuring and stacking

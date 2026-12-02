@@ -1,0 +1,719 @@
+// Adapted from inertiaui/notifications (js/notificationCenter.ts), MIT, © Protone Media B.V.
+import {
+  autoUpdateTopLayerPopover,
+  positionTopLayerPopover,
+  type Placement,
+} from '@inertiaui/vanilla'
+
+import type { InboxCounts } from '../../wire.js'
+import { matchesSafely } from './dom.js'
+import { formatTranslation, trans, type TranslationValue } from './translations.js'
+
+export type { Placement }
+
+/** The badge text for a count: the count, or the maximum with a plus, such as "99+". */
+export function badgeText(count: number, max: number, locale?: string): string {
+  const number = new Intl.NumberFormat(locale)
+  return count > max ? `${number.format(max)}+` : number.format(count)
+}
+
+export interface BellLabelOptions {
+  /** Which count the bell announces: `unseen` (the default, as the badge) or `unread`. */
+  count?: 'unseen' | 'unread'
+  /** The highest number said; larger counts read as this number with a plus. Defaults to 99. */
+  max?: number
+  /** The locale of the number; defaults to the browser's. */
+  locale?: string
+  /** Text in place of the `inbox_bell` and `inbox_bell_new` translations. */
+  labels?: { bell?: TranslationValue; bellNew?: TranslationValue }
+}
+
+/**
+ * The accessible name of the bell, with the count when there are new
+ * notifications, such as "Notifications, 3 new". `{count}` is the count as
+ * the badge shows it ("99+"); a function translation also receives
+ * `number`, the count itself, for plurals.
+ */
+export function bellLabel(
+  counts: Pick<InboxCounts, 'unread' | 'unseen'>,
+  options: BellLabelOptions = {}
+): string {
+  const { count = 'unseen', max = 99, locale, labels = {} } = options
+  const value = counts[count]
+  if (value <= 0) {
+    return labels.bell === undefined ? trans('inbox_bell') : formatTranslation(labels.bell)
+  }
+  const values = { count: badgeText(value, max, locale), number: value }
+  return labels.bellNew === undefined
+    ? trans('inbox_bell_new', values)
+    : formatTranslation(labels.bellNew, values)
+}
+
+/** What a list shortcut runs: the id of the focused notification, and its element. */
+export type ListKeyHandler = (id: string, item: HTMLElement) => void
+
+/**
+ * What the shortcuts of a list run. A key whose handler is missing does
+ * nothing, so leave out the actions the application does not offer.
+ */
+export interface ListKeyHandlers {
+  /** U: toggle read and unread. */
+  read?: ListKeyHandler
+  /** E: archive, or unarchive in the archived list (the handler decides). */
+  archive?: ListKeyHandler
+  /** X: select or unselect. */
+  select?: ListKeyHandler
+  /** Enter on the notification itself: open it. */
+  open?: ListKeyHandler
+  /** H: snooze. Reserved; inert until the application offers snoozing. */
+  snooze?: ListKeyHandler
+}
+
+type Shortcut = 'next' | 'previous' | keyof ListKeyHandlers
+
+const SHORTCUTS: Readonly<Record<string, Shortcut>> = {
+  j: 'next',
+  arrowdown: 'next',
+  k: 'previous',
+  arrowup: 'previous',
+  u: 'read',
+  e: 'archive',
+  h: 'snooze',
+  x: 'select',
+  enter: 'open',
+}
+
+// Keys typed into these keep their meaning. A selection checkbox is not a
+// field, so X still selects from it; tabs move with their own arrow keys.
+const FIELDS =
+  'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="tab"]'
+
+/**
+ * Keyboard triage in a list of notifications (`[data-inbox-item]` with
+ * `data-inbox-id`): J and K, or the arrow keys on a notification, move
+ * between notifications. On the focused notification, U, E, X and Enter run
+ * `handlers`, H is reserved for snoozing. Keys typed into fields, keys on
+ * tabs, keys another listener already handled, and keys with Ctrl, Alt or
+ * Meta are left alone. Enter and the arrow keys keep their usual meaning on
+ * the buttons and links inside a notification.
+ *
+ * `root` holds the notifications, such as the panel; without it, the
+ * nearest `[data-inbox-panel]` or `[data-inbox-list]` around the target.
+ * Use `keepFocus()` on the same element, so focus moves on when a
+ * notification leaves.
+ */
+export function handleListKeydown(
+  event: KeyboardEvent,
+  handlers: ListKeyHandlers,
+  root?: HTMLElement | null
+): void {
+  const shortcut = SHORTCUTS[event.key.toLowerCase()]
+  const target = event.target instanceof HTMLElement ? event.target : null
+
+  if (
+    !shortcut ||
+    !target ||
+    event.defaultPrevented ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    target.closest(FIELDS)
+  ) {
+    return
+  }
+
+  const scope = root ?? target.closest<HTMLElement>('[data-inbox-panel], [data-inbox-list]')
+  if (!scope) return
+
+  const items = Array.from(scope.querySelectorAll<HTMLElement>('[data-inbox-item]'))
+  const current = target.closest<HTMLElement>('[data-inbox-item]')
+  const index = current ? items.indexOf(current) : -1
+
+  if (
+    (shortcut === 'open' || event.key.startsWith('Arrow')) &&
+    target !== current &&
+    target !== scope
+  ) {
+    return
+  }
+
+  if (shortcut === 'next' || shortcut === 'previous') {
+    const next = items[shortcut === 'next' ? index + 1 : index - 1]
+    if (next) {
+      event.preventDefault()
+      next.focus()
+    }
+    return
+  }
+
+  const handler = handlers[shortcut]
+  const id = current?.dataset.inboxId
+  if (!current || id === undefined || !handler) return
+
+  event.preventDefault()
+  handler(id, current)
+}
+
+const escapeId = (id: string): string =>
+  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(id)
+    : id.replace(/["\\]/g, '\\$&')
+
+/**
+ * Keeps keyboard focus in a list of notifications when the focused element
+ * leaves the page, however it left: archived or deleted with a shortcut or a
+ * button, filtered out, or changed in another tab. Focus moves to the same
+ * notification when it rendered anew, else to the next one, the previous
+ * one, or `fallback` (the root by default). Focus elsewhere on the page
+ * stays where it is. Returns a function that stops it.
+ */
+export function keepFocus(
+  root: HTMLElement,
+  fallback: () => HTMLElement | null = () => root
+): () => void {
+  // The focused notification, and the order of the notifications around it.
+  let focused: { id: string; order: string[] } | undefined
+
+  // Found by id, because a notification may render anew as another element.
+  const itemOf = (id: string): HTMLElement | null =>
+    root.querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${escapeId(id)}"]`)
+  const ids = (): string[] =>
+    Array.from(
+      root.querySelectorAll<HTMLElement>('[data-inbox-item]'),
+      (item) => item.dataset.inboxId ?? ''
+    )
+
+  const track = (): void => {
+    const active = document.activeElement
+    const id =
+      active instanceof HTMLElement && root.contains(active)
+        ? active.closest<HTMLElement>('[data-inbox-item]')?.dataset.inboxId
+        : undefined
+    focused = id === undefined ? undefined : { id, order: ids() }
+  }
+
+  const onFocusOut = (event: FocusEvent): void => {
+    const target = event.target as Node
+    // The user moved focus out of the list, rather than its notification leaving the page.
+    if (!(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) {
+      queueMicrotask(() => {
+        if (target.isConnected && !root.contains(document.activeElement)) focused = undefined
+      })
+    }
+  }
+
+  const observer =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver(() => {
+          const active = document.activeElement
+          if (focused && (active === null || active === document.body)) {
+            const { id, order } = focused
+            const index = order.indexOf(id)
+            const next = [id, ...order.slice(index + 1), ...order.slice(0, index).reverse()]
+              .map(itemOf)
+              .find((item) => item !== null)
+            ;(next ?? fallback())?.focus({ preventScroll: next === undefined })
+          }
+          track()
+        })
+      : undefined
+
+  root.addEventListener('focusin', track)
+  root.addEventListener('focusout', onFocusOut)
+  observer?.observe(root, { childList: true, subtree: true })
+
+  return () => {
+    root.removeEventListener('focusin', track)
+    root.removeEventListener('focusout', onFocusOut)
+    observer?.disconnect()
+  }
+}
+
+export interface NotificationCenterOptions {
+  /** The bell button. */
+  trigger: () => HTMLElement | null
+  /** The panel: an element with `popover="auto"`, `tabindex="-1"` and `data-inbox-panel`. */
+  panel: () => HTMLElement | null
+  /**
+   * The portal target holding the panel, which the framework does not place
+   * itself. The controller keeps it in the open modal `<dialog>` around the
+   * bell, or in the body, so the panel is never inert under a modal. Leave
+   * it out when the panel renders next to the bell.
+   */
+  host?: () => HTMLElement | null
+  /** Where the panel opens next to the bell; it flips when there is no room. Defaults to `bottom-end`. */
+  placement?: Placement | (() => Placement)
+  /** Runs after the panel opened or closed. */
+  onOpenChange?: (open: boolean) => void
+  /** Runs when the sentinel given to `observe()` comes within 160px of the end of the list. */
+  onEnd?: () => void
+  /**
+   * Runs when the list (`[data-inbox-scroller]`) scrolls away from its top,
+   * or back to it, and with `false` when the panel closes. Call the view's
+   * `holdArrivals(scrolled)`, so new notifications do not push the list.
+   */
+  onScrolledChange?: (scrolled: boolean) => void
+  /**
+   * Subscribes to page visits, such as `(fn) => router.on('navigate', fn)`.
+   * A visit to another URL than the one the panel opened on closes it.
+   */
+  onNavigate?: (listener: () => void) => () => void
+  /** The current URL, compared on each visit. Defaults to `window.location.href`. */
+  location?: () => string
+  /** For tests; `null` turns infinite scroll off. Defaults to the global. */
+  IntersectionObserver?: typeof IntersectionObserver | null
+  /** For tests: the positioning of `@inertiaui/vanilla`. */
+  positioning?: {
+    position: typeof positionTopLayerPopover
+    autoUpdate: typeof autoUpdateTopLayerPopover
+  }
+}
+
+export interface NotificationCenterController {
+  /** Wires the elements; returns the disposer. Mounting again disposes the previous mount. */
+  mount(): () => void
+  open(): void
+  close(): void
+  toggle(): void
+  isOpen(): boolean
+  /**
+   * Watches the element at the end of the list for `onEnd`, while the panel
+   * is open. Call again after the list changed, because a sentinel that
+   * stays in view does not report again; `null` stops watching.
+   */
+  observe(sentinel: Element | null): void
+  /** Places the open panel again, such as after its placement changed. */
+  place(): void
+  /** Whether the list is scrolled away from its top. */
+  isScrolled(): boolean
+  /** Scrolls the list to its top; with `focusFirst`, focuses its first notification on the next frame. */
+  scrollToTop(options?: { focusFirst?: boolean }): void
+}
+
+/** Distance in pixels from the end of the list at which the next page starts loading. */
+const LOAD_MARGIN = 160
+
+/** The inline styles that placing the panel sets, which the sheet layout of theme.css replaces. */
+const PLACEMENT_STYLES = [
+  'position',
+  'box-sizing',
+  'inset',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'margin',
+  'max-width',
+  'max-height',
+  'height',
+  'overflow-x',
+  'overflow-y',
+  'overscroll-behavior',
+]
+
+interface Mounted {
+  open(): void
+  close(): void
+  isOpen(): boolean
+  observe(sentinel: Element | null): void
+  place(): void
+  isScrolled(): boolean
+  scrollToTop(options?: { focusFirst?: boolean }): void
+  dispose(): void
+}
+
+/**
+ * The DOM behaviour of the notification center, for any framework: the
+ * panel is a popover (`popover="auto"`, so the browser also closes it on
+ * outside presses) placed next to the bell in the top layer, or a sheet at
+ * the bottom of narrow screens (theme.css). Focus moves into it when it
+ * opens; it closes on Escape (returning focus to the bell), when focus
+ * leaves it and the bell, on a visit to another page, and when a modal
+ * dialog opens over it. It reports the end of the list and whether the list
+ * is scrolled away from its top.
+ *
+ * Nothing touches the DOM before `mount()`.
+ */
+export function createNotificationCenterController(
+  options: NotificationCenterOptions
+): NotificationCenterController {
+  let mounted: Mounted | null = null
+
+  return {
+    mount() {
+      const previous = mounted
+      mounted = null
+      previous?.dispose()
+      const trigger = options.trigger()
+      const panel = options.panel()
+      if (!trigger || !panel) return () => {}
+      const instance = mountController(options, trigger, panel)
+      mounted = instance
+      return () => {
+        if (mounted === instance) mounted = null
+        instance.dispose()
+      }
+    },
+    open: () => mounted?.open(),
+    close: () => mounted?.close(),
+    toggle() {
+      if (mounted?.isOpen()) mounted.close()
+      else mounted?.open()
+    },
+    isOpen: () => mounted?.isOpen() ?? false,
+    observe: (sentinel) => mounted?.observe(sentinel),
+    place: () => mounted?.place(),
+    isScrolled: () => mounted?.isScrolled() ?? false,
+    scrollToTop: (opts) => mounted?.scrollToTop(opts),
+  }
+}
+
+function mountController(
+  options: NotificationCenterOptions,
+  trigger: HTMLElement,
+  panel: HTMLElement
+): Mounted {
+  const { position, autoUpdate } = options.positioning ?? {
+    position: positionTopLayerPopover,
+    autoUpdate: autoUpdateTopLayerPopover,
+  }
+  const Observer =
+    options.IntersectionObserver === undefined
+      ? typeof IntersectionObserver === 'function'
+        ? IntersectionObserver
+        : null
+      : options.IntersectionObserver
+  const location = options.location ?? (() => window.location.href)
+  const host = options.host?.() ?? null
+
+  let disposed = false
+  let stopFollowing: (() => void) | undefined
+  let observer: IntersectionObserver | undefined
+  let observedRoot: Element | null = null
+  let sentinel: Element | null = null
+  let scrolled = false
+  let openedAt: string | undefined
+  const frames = new Set<number>()
+
+  // Engines without `:popover-open` throw on the selector; there the state
+  // of the last beforetoggle event (dispatched synchronously) stands in.
+  let shown = false
+  let knowsPopoverOpen = true
+  try {
+    panel.matches(':popover-open')
+  } catch {
+    knowsPopoverOpen = false
+  }
+  const isOpen = (): boolean => (knowsPopoverOpen ? matchesSafely(panel, ':popover-open') : shown)
+
+  const frame = (callback: () => void): void => {
+    if (typeof requestAnimationFrame !== 'function') return
+    const id = requestAnimationFrame(() => {
+      frames.delete(id)
+      if (!disposed) callback()
+    })
+    frames.add(id)
+  }
+
+  const scroller = (): HTMLElement | null =>
+    panel.querySelector<HTMLElement>('[data-inbox-scroller]')
+
+  const placement = (): Placement =>
+    typeof options.placement === 'function'
+      ? options.placement()
+      : (options.placement ?? 'bottom-end')
+
+  // A length from theme.css, which registers these variables as lengths, so they compute to pixels.
+  const length = (name: string, fallback: number): number => {
+    const value = Number.parseFloat(getComputedStyle(panel).getPropertyValue(name))
+    return Number.isFinite(value) ? value : fallback
+  }
+
+  const follow = (): void => {
+    if (disposed || !isOpen()) return
+
+    // On narrow screens, theme.css shows the panel as a sheet at the bottom of the screen instead.
+    if (getComputedStyle(panel).getPropertyValue('--inbox-layout').trim() === 'sheet') {
+      stopFollowing?.()
+      stopFollowing = undefined
+      PLACEMENT_STYLES.forEach((property) => panel.style.removeProperty(property))
+      panel.removeAttribute('data-inbox-side')
+      return
+    }
+
+    // Placed with numbers rather than CSS anchors, so the panel keeps its place while it fades out.
+    const result = position(trigger, panel, {
+      placement: placement(),
+      offset: length('--inbox-gap', 8),
+      viewportMargin: length('--inbox-offset', 8),
+      anchorPositioning: false,
+    })
+    panel.setAttribute('data-inbox-side', result.placement.split('-')[0]!)
+    stopFollowing ??= autoUpdate(trigger, panel, follow)
+  }
+
+  // A resize may move a sheet back next to the bell, which a panel that follows the bell notices by itself.
+  const onResize = (): void => {
+    if (stopFollowing === undefined) follow()
+  }
+
+  let resizing = false
+  const listenResize = (on: boolean): void => {
+    if (on === resizing) return
+    resizing = on
+    if (on) window.addEventListener('resize', onResize)
+    else window.removeEventListener('resize', onResize)
+  }
+
+  const setScrolled = (next: boolean): void => {
+    if (next === scrolled) return
+    scrolled = next
+    options.onScrolledChange?.(next)
+  }
+
+  const watchEnd = (): void => {
+    observer?.disconnect()
+    if (!Observer || !sentinel || !isOpen()) return
+    const root = sentinel.closest('[data-inbox-scroller]')
+    if (!observer || root !== observedRoot) {
+      observedRoot = root
+      observer = new Observer(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) options.onEnd?.()
+        },
+        { root, rootMargin: `0px 0px ${LOAD_MARGIN}px 0px` }
+      )
+    }
+    observer.observe(sentinel)
+  }
+
+  // The height of the list, which theme.css gives the spinner while another
+  // list loads, so the panel keeps its size. A hidden panel has no height, so
+  // it keeps the height it had when it closed.
+  const list = scroller()
+  const listSize =
+    list !== null && typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          if (list.offsetHeight > 0 && list.querySelector(':scope > [role="status"]') === null) {
+            panel.style.setProperty('--inbox-list-height', `${list.offsetHeight}px`)
+          }
+        })
+      : undefined
+  if (list !== null) listSize?.observe(list)
+
+  // The panel follows the bell into an open modal dialog: everything outside
+  // the modal is inert, the top layer included.
+  const modalAround = (): HTMLDialogElement | null => {
+    let dialog = trigger.parentElement?.closest('dialog') ?? null
+    while (dialog && !(dialog.open && matchesSafely(dialog, ':modal'))) {
+      dialog = dialog.parentElement?.closest('dialog') ?? null
+    }
+    return dialog
+  }
+
+  const placeHost = (): void => {
+    if (!host) return
+    const parent = modalAround() ?? document.body
+    if (host.parentElement !== parent) parent.append(host)
+  }
+
+  const show = (): void => {
+    if (isOpen()) return
+    placeHost()
+    try {
+      // `source` ties the popover to the bell, as `popovertarget` does.
+      ;(panel.showPopover as (options?: { source?: HTMLElement }) => void)({ source: trigger })
+    } catch {
+      // Not a connected popover (yet): nothing to show.
+    }
+  }
+
+  const hide = (): void => {
+    if (!isOpen()) return
+    try {
+      panel.hidePopover()
+    } catch {
+      // Already hidden.
+    }
+  }
+
+  // The toggle event may come after the first frame of the open panel, so the panel is also placed before that frame.
+  const onBeforeToggle = (event: Event): void => {
+    if (event.target !== panel) return
+    shown = (event as ToggleEvent).newState === 'open'
+    if (shown) frame(() => stopFollowing === undefined && follow())
+  }
+
+  const onToggle = (event: Event): void => {
+    if (event.target !== panel) return
+    const open = (event as ToggleEvent).newState === 'open'
+    if (open) {
+      if (stopFollowing === undefined) follow()
+      listenResize(true)
+      openedAt = location()
+      // The panel's accessible name is announced; the first control is not focused, so a stray Enter does nothing.
+      if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+      watchEnd()
+      setScrolled((scroller()?.scrollTop ?? 0) > 0)
+    } else {
+      stopFollowing?.()
+      stopFollowing = undefined
+      listenResize(false)
+      observer?.disconnect()
+      // A hidden panel has no scroll position.
+      setScrolled(false)
+    }
+    trigger.setAttribute('aria-expanded', String(open))
+    options.onOpenChange?.(open)
+  }
+
+  // A non-modal panel closes when keyboard focus moves on to the rest of the page.
+  const onFocusOut = (event: FocusEvent): void => {
+    const next = event.relatedTarget
+    if (next instanceof Node && !panel.contains(next) && !trigger.contains(next)) hide()
+  }
+
+  // Escape closes the panel and returns focus to the bell. It stops here:
+  // a modal library listening on the document (adonis-inertia-modal does,
+  // without checking defaultPrevented) must not close around the bell too.
+  // An open popover inside the panel, such as a menu, takes its own Escape.
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !isOpen()) return
+    const inner = event.target instanceof Element ? event.target.closest('[popover]') : null
+    if (
+      inner &&
+      inner !== panel &&
+      panel.contains(inner) &&
+      matchesSafely(inner, ':popover-open')
+    ) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    hide()
+    trigger.focus()
+  }
+
+  const onScroll = (event: Event): void => {
+    const target = event.target
+    if (target instanceof HTMLElement && target.matches('[data-inbox-scroller]') && isOpen()) {
+      setScrolled(target.scrollTop > 0)
+    }
+  }
+
+  // A dialog that opens over the panel would cover it: the panel closes.
+  // Dialogs and popovers inside the panel, or around the bell, do not count.
+  const opensOver = (element: Element): boolean =>
+    element !== panel && !panel.contains(element) && !element.contains(trigger)
+
+  const isDialogPopover = (target: EventTarget | null): target is HTMLElement =>
+    target instanceof HTMLElement &&
+    target.hasAttribute('popover') &&
+    /^(alert)?dialog$/.test(target.getAttribute('role') ?? '')
+
+  const onDocumentToggle = (event: Event): void => {
+    if ((event as ToggleEvent).newState !== 'open' || !isOpen()) return
+    const target = event.target
+    if (
+      (isDialogPopover(target) ||
+        (target instanceof HTMLDialogElement && matchesSafely(target, ':modal'))) &&
+      opensOver(target)
+    ) {
+      hide()
+    }
+  }
+
+  const dialogObserver =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver((records) => {
+          if (disposed) return
+          let changed = false
+          for (const record of records) {
+            // An open dialog removed with the host inside takes the host along.
+            if (record.type === 'childList') {
+              if (host && !host.isConnected) changed = true
+              continue
+            }
+            const dialog = record.target
+            if (!(dialog instanceof HTMLDialogElement)) continue
+            changed = true
+            if (isOpen() && dialog.open && matchesSafely(dialog, ':modal') && opensOver(dialog)) {
+              hide()
+            }
+          }
+          if (!changed || !host) return
+          // The modal around the bell closed, or another one now holds it:
+          // the panel closes with its old place, then the host moves.
+          const parent = modalAround() ?? document.body
+          if (host.parentElement !== parent || !host.isConnected) {
+            hide()
+            placeHost()
+          }
+        })
+      : undefined
+
+  const stopNavigating = options.onNavigate?.(() => {
+    if (isOpen() && location() !== openedAt) hide()
+  })
+
+  placeHost()
+  dialogObserver?.observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['open'],
+  })
+  trigger.setAttribute('aria-expanded', String(isOpen()))
+  panel.addEventListener('beforetoggle', onBeforeToggle)
+  panel.addEventListener('toggle', onToggle)
+  panel.addEventListener('focusout', onFocusOut)
+  panel.addEventListener('keydown', onKeyDown)
+  panel.addEventListener('scroll', onScroll, { capture: true, passive: true })
+  trigger.addEventListener('focusout', onFocusOut)
+  trigger.addEventListener('keydown', onKeyDown)
+  document.addEventListener('toggle', onDocumentToggle, true)
+
+  return {
+    open: show,
+    close: hide,
+    isOpen,
+    observe(next) {
+      sentinel = next
+      if (next) watchEnd()
+      else observer?.disconnect()
+    },
+    place: follow,
+    isScrolled: () => scrolled,
+    scrollToTop({ focusFirst = false } = {}) {
+      const element = scroller()
+      if (element) element.scrollTop = 0
+      setScrolled(false)
+      if (focusFirst) {
+        frame(() =>
+          panel.querySelector<HTMLElement>('[data-inbox-item]')?.focus({ preventScroll: true })
+        )
+      }
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      stopNavigating?.()
+      observer?.disconnect()
+      listSize?.disconnect()
+      dialogObserver?.disconnect()
+      stopFollowing?.()
+      stopFollowing = undefined
+      frames.forEach((id) => cancelAnimationFrame(id))
+      frames.clear()
+      panel.removeEventListener('beforetoggle', onBeforeToggle)
+      panel.removeEventListener('toggle', onToggle)
+      panel.removeEventListener('focusout', onFocusOut)
+      panel.removeEventListener('keydown', onKeyDown)
+      panel.removeEventListener('scroll', onScroll, { capture: true })
+      trigger.removeEventListener('focusout', onFocusOut)
+      trigger.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('toggle', onDocumentToggle, true)
+      listenResize(false)
+    },
+  }
+}

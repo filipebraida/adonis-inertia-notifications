@@ -2,13 +2,13 @@
 import { extendTailwindMerge } from 'tailwind-merge'
 
 // Teaches tailwind-merge our own theme tokens, so a part class such as
-// rounded-none replaces the built-in rounded-toast. Colors need no entry:
+// rounded-none replaces the built-in rounded-toast or rounded-inbox. Colors need no entry:
 // tailwind-merge takes any name after bg-, text- or border- as a color, so
 // bg-toast-surface and bg-toast-error already conflict with each other.
 export const tailwindMergeConfig = {
   extend: {
     theme: {
-      radius: ['toast'],
+      radius: ['toast', 'inbox'],
     },
   },
 }

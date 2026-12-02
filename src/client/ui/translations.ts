@@ -37,6 +37,12 @@ export const DEFAULT_TRANSLATIONS = {
   error_toast_network: 'You appear to be offline.',
   error_toast_network_description: 'Check your connection and try again.',
 
+  // The accessible name of the bell. `{count}` is the count as the badge
+  // shows it, such as "99+"; a function value also receives `number`, the
+  // count itself, for plurals.
+  inbox_bell: 'Notifications',
+  inbox_bell_new: 'Notifications, {count} new',
+
   // What a completed item shows when its result has no text (`result.message`
   // is null: completed by the server API without a message).
   inbox_result_done: 'Done',

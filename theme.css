@@ -1,7 +1,7 @@
 /* Adapted from inertiaui/notifications (react/theme.css), MIT, © Protone Media B.V. */
 /**
- * Semantic toast tokens and the toast stack layout. Import after Tailwind and override the tokens in
- * :root, .dark, or a local wrapper. Dark defaults follow the application's Tailwind dark variant: the media query
+ * Semantic toast and inbox tokens, the toast stack layout and the notification center panel. Import after
+ * Tailwind and override the tokens in :root, .dark, or a local wrapper. Dark defaults follow the application's Tailwind dark variant: the media query
  * by default, or a configured selector such as &:where(.dark, .dark *) or &:is(.dark *).
  */
 @theme {
@@ -22,6 +22,24 @@
   --color-toast-loading: var(--color-gray-500);
 
   --radius-toast: 0.5rem;
+
+  --color-inbox-surface: #ffffff;
+  --color-inbox-foreground: var(--color-gray-900);
+  --color-inbox-muted-foreground: var(--color-gray-600);
+  --color-inbox-border: var(--color-gray-200);
+  --color-inbox-icon: var(--color-gray-500);
+  --color-inbox-icon-hover: var(--color-gray-700);
+  --color-inbox-control-hover: var(--color-gray-100);
+  --color-inbox-ring: var(--color-blue-500);
+  --color-inbox-accent: var(--color-blue-600);
+  --color-inbox-accent-subtle: var(--color-blue-50);
+  --color-inbox-badge: var(--color-red-600);
+  --color-inbox-badge-foreground: #ffffff;
+  --color-inbox-unread: var(--color-blue-600);
+  --color-inbox-tooltip: var(--color-gray-900);
+  --color-inbox-tooltip-foreground: #ffffff;
+
+  --radius-inbox: 0.5rem;
 }
 
 /*
@@ -51,9 +69,41 @@
         --color-toast-warning: var(--color-amber-400);
         --color-toast-error: var(--color-red-400);
         --color-toast-loading: var(--color-zinc-400);
+
+        --color-inbox-surface: var(--color-zinc-900);
+        --color-inbox-foreground: var(--color-zinc-100);
+        --color-inbox-muted-foreground: var(--color-zinc-400);
+        --color-inbox-border: var(--color-zinc-700);
+        --color-inbox-icon: var(--color-zinc-500);
+        --color-inbox-icon-hover: var(--color-zinc-200);
+        --color-inbox-control-hover: var(--color-zinc-800);
+        --color-inbox-ring: var(--color-blue-400);
+        --color-inbox-accent: var(--color-blue-400);
+        --color-inbox-accent-subtle: color-mix(in oklab, var(--color-blue-400) 15%, transparent);
+        --color-inbox-badge: var(--color-red-500);
+        --color-inbox-badge-foreground: #ffffff;
+        --color-inbox-unread: var(--color-blue-400);
+        --color-inbox-tooltip: var(--color-zinc-700);
+        --color-inbox-tooltip-foreground: var(--color-zinc-100);
       }
     }
   }
+}
+
+/*
+ * The distance between the bell and the notification center panel, and the panel's smallest distance from the edges of
+ * the screen. Registered as lengths, so the notification center controller reads them in pixels.
+ */
+@property --inbox-gap {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 8px;
+}
+
+@property --inbox-offset {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 8px;
 }
 
 /*
@@ -200,6 +250,115 @@
     .notifications-toast,
     .notifications-toast-list {
       transition-property: opacity;
+    }
+  }
+
+  /*
+   * The notification center panel, a popover in the top layer. The controller places it next to the bell with inline
+   * styles and sets data-inbox-side to the side it opened on. On narrow screens, where --inbox-layout is sheet, it is a
+   * sheet at the bottom of the screen and the controller leaves its position to these rules. Its body caps the height
+   * at --inbox-max-height, since the placement sets the panel's max-height to the room it has.
+   */
+  .notifications-inbox-panel {
+    --inbox-offset: 0.5rem;
+    --inbox-gap: 0.5rem;
+    --inbox-width: min(26rem, 100vw - 2 * var(--inbox-offset));
+    --inbox-max-height: 36rem;
+    --inbox-duration: 150ms;
+    --inbox-enter: translateY(-0.25rem);
+
+    position: fixed;
+    inset: auto;
+    width: var(--inbox-width);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border-width: 1px;
+    border-radius: var(--radius-inbox);
+    flex-direction: column;
+    /* Native scrollbars follow the tokens. */
+    color-scheme: var(--notifications-color-scheme, light);
+    opacity: 0;
+    transform: var(--inbox-enter);
+    transition:
+      opacity var(--inbox-duration) ease-out,
+      transform var(--inbox-duration) ease-out,
+      display var(--inbox-duration) allow-discrete,
+      overlay var(--inbox-duration) allow-discrete;
+  }
+
+  .notifications-inbox-panel[data-inbox-side='top'] {
+    --inbox-enter: translateY(0.25rem);
+  }
+
+  .notifications-inbox-panel[data-inbox-side='left'] {
+    --inbox-enter: translateX(0.25rem);
+  }
+
+  .notifications-inbox-panel[data-inbox-side='right'] {
+    --inbox-enter: translateX(-0.25rem);
+  }
+
+  .notifications-inbox-panel:popover-open {
+    display: flex;
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    .notifications-inbox-panel:popover-open {
+      opacity: 0;
+      transform: var(--inbox-enter);
+    }
+  }
+
+  .notifications-inbox-panel-body {
+    max-height: var(--inbox-max-height);
+  }
+
+  /*
+   * While another list loads with nothing to show yet, its spinner keeps the height of the list before it, which the
+   * controller keeps in --inbox-list-height, so the panel does not shrink and grow back.
+   */
+  .notifications-inbox-panel [data-inbox-scroller] > [role='status'] {
+    min-height: var(--inbox-list-height, auto);
+    justify-content: center;
+  }
+
+  @media (width < 40rem) {
+    .notifications-inbox-panel {
+      --inbox-layout: sheet;
+      --inbox-enter: translateY(1rem);
+
+      inset-inline: 0;
+      top: auto;
+      bottom: 0;
+      width: 100%;
+      /* A fixed height, so the tabs at its top stay under the finger when the next list is shorter. */
+      height: 85dvh;
+      /* Clear of the home indicator in applications with viewport-fit=cover. */
+      padding-bottom: env(safe-area-inset-bottom);
+      border-bottom-width: 0;
+      border-radius: calc(var(--radius-inbox) * 2) calc(var(--radius-inbox) * 2) 0 0;
+    }
+
+    .notifications-inbox-panel-body {
+      max-height: none;
+    }
+
+    /* The loading, empty, and error states sit in the middle of the sheet. */
+    .notifications-inbox-panel
+      [data-inbox-scroller]
+      > :is([role='status'], [data-inbox-empty], [data-inbox-error]) {
+      min-height: 100%;
+      justify-content: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notifications-inbox-panel,
+    .notifications-inbox-panel[data-inbox-side] {
+      --inbox-enter: none;
     }
   }
 }
