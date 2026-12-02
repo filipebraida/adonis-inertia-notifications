@@ -109,13 +109,15 @@ export class InboxController {
   /**
    * Single item state changes. The item is looked up first, so an item that
    * is the user's but already in the requested state answers 200 with no
-   * ids, while a foreign one answers 404.
+   * ids, while a foreign one answers 404. So does one that moved to the top
+   * under a new id between the lookup and the write (`#stillThere`).
    */
   mark(action: Exclude<MarkAction, 'seen'>) {
     return this.#handle(async (ctx, target) => {
       this.#ensureEnabled(action)
       const row = await this.#find(ctx, target)
       const ids = await this.manager.mark(target, [row.id], action, this.#exceptUid(ctx))
+      if (ids.length === 0) await this.#stillThere(target, row.id)
       return this.#changed(target, { action, ids })
     })
   }
@@ -129,13 +131,16 @@ export class InboxController {
     this.#ensureEnabled('snooze')
     const row = await this.#find(ctx, target)
     const { until } = await snoozeValidator.validate(ctx.request.all())
-    return this.#snooze(ctx, target, [row.id], until)
+    const answer = await this.#snooze(ctx, target, [row.id], until)
+    if (answer.change.ids.length === 0) await this.#stillThere(target, row.id)
+    return answer
   })
 
   unsnooze = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('unsnooze')
     const row = await this.#find(ctx, target)
     const ids = await this.manager.unsnooze(target, [row.id], this.#exceptUid(ctx))
+    if (ids.length === 0) await this.#stillThere(target, row.id)
     return this.#changed(target, { action: 'unsnooze', ids })
   })
 
@@ -226,7 +231,12 @@ export class InboxController {
       { action: payload.action },
       this.#exceptUid(ctx)
     )
-    return this.#changed(target, { action: 'complete', ids: done ? [row.id] : [] })
+    // Not applied: the row moved to the top under a new id after the
+    // lookup (completing always writes a row it finds). A 404, which the
+    // client reads as "replaced" once the arrival says so, rather than a
+    // 200 with nothing that would lose the click silently.
+    if (!done) throw new HttpStop(404, 'Not found')
+    return this.#changed(target, { action: 'complete', ids: [row.id] })
   })
 
   /**
@@ -350,6 +360,16 @@ export class InboxController {
     const row = await this.manager.find(target, ctx.params.id)
     if (!row) throw new HttpStop(404, 'Not found')
     return row
+  }
+
+  /**
+   * After a single-item change that changed nothing: a 404 when the item
+   * no longer has the id the route found it by (it moved to the top under
+   * a new one meanwhile, or was deleted), as if the lookup had missed it.
+   * An item still there was already in the requested state: a no-op, 200.
+   */
+  async #stillThere(target: NotifiableRef, id: string) {
+    if (!(await this.manager.find(target, id))) throw new HttpStop(404, 'Not found')
   }
 
   /**

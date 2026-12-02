@@ -1078,7 +1078,11 @@ one group named `inbox.*` (`inbox.index`, `inbox.read`, ...), which leaves
 your app already uses makes the router refuse the duplicate when it commits
 the routes (at boot). Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
-`counts`; the POSTs also carry the `change` they made.
+`counts`; the POSTs also carry the `change` they made. A single-item POST on
+an item already in the requested state answers 200 with no ids; on an item
+that moved to the top under a new id while the request ran (a wake, a
+`key()` re-send, a collapse), it answers 404, and the item's arrival names
+the id it replaces.
 
 | Route                               | Description                                                                                                                                                                                                                                                                                         |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
