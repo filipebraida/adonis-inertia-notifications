@@ -2,25 +2,60 @@
 
 ## Unreleased
 
+### Breaking changes in this release
+
+Each is described in its section below; listed here once.
+
+- **Wire (`ToastData`):** gains `explicitId`, `icon` (`string | false |
+null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
+  `toaster` and `data`; `duration` is left out unless the toast set one.
+  `ToastType` accepts custom types.
+- **Wire (`ActionData`, toasts and inbox):** gains `preserveScroll`,
+  `preserveState` (`null` when unset), `only`, `keepOpen`, `altText` and
+  `result`.
+- **Server delivery:** toasts queued for any non-Inertia response that is
+  not a redirect now ride the `X-Notifications-Toasts` header (they were
+  only sent with JSON bodies and dropped otherwise).
+- **Routes:** the inbox routes are named `inbox.*` (they were
+  `notifications.*`).
+- **Counts:** `InboxCounts` carries `at`; Inertia `^3.11.0` is required.
+- **Client toast API:** `show(title, opts)` instead of a `ToastData`-like
+  object; the store state is `{ toasts, queued }`; queued instead of dropped
+  beyond the limit; `runAction(id, index, event?)` runs a toast's action
+  (`toast.runAction`, `useToasts().runAction`, as the reference).
+- **`useToasts(name?)`:** returns the toasts of one Toaster (the unnamed one
+  by default) instead of every toast (`state` still has them all), and the
+  same functions as `toast`: no `configure`, and no `runAction(action)` for
+  arbitrary actions (use the top-level `runAction(action)`).
+- **`errorToasts`:** off by default; `500` and `503` are no longer keys of
+  their own by default but covered by `default`.
+
+### UI foundation
+
+- `adonis-inertia-notifications/theme.css`: the toast design tokens
+  (`--color-toast-*`, `--radius-toast`, `--toast-*` variables) for Tailwind
+  v4.1+, light and dark. `adonis-inertia-notifications/shadcn.css` maps them
+  to the shadcn/ui variables (`--popover`, `--border`…).
+- Translations: `setTranslations`, `trans`, `DEFAULT_TRANSLATIONS` and the
+  `TranslationKey` / `TranslationParams` / `TranslationValue` types, from
+  `./client` and `./react`. A custom toast type is announced with a
+  `toast_type_<type>` translation the app registers.
+- Icons: the built-in Heroicons paths, `setIconResolver` and `resolveIcon`
+  (with `IconContext`, `IconResolverFn`), from `./client` and `./react`.
+- `./react` also exports what a custom toast component needs: `ToastType`,
+  `VisibleToast`, `ToastComponentProps`, `ToastRenderHelpers`, `ActionClick`
+  and the error toast types.
+
 ### Testing
 
 - `adonis-inertia-notifications/testing`: `readToasts`, `assertToast` and
-  `assertNoToasts` read the toasts of a response (the `X-Notifications-Toasts`
-  header or an Inertia page's flash), for `@japa/api-client` responses and
-  plain `{ headers, body }` objects. Malformed headers fail with a clear
-  message, toasts found twice are deduplicated by `id`, and `ToastData` and
+  `assertNoToasts` read the toasts of a response: the `X-Notifications-Toasts`
+  header, an Inertia page's flash, and, with the `@adonisjs/session` Japa
+  plugin, the session flash a redirect wrote (`response.flashMessages()`),
+  for `@japa/api-client` responses and plain `{ headers, body,
+flashMessages? }` objects. Malformed headers fail with a clear message,
+  toasts found in several places count once (by `id`), and `ToastData` and
   `ActionData` are re-exported.
-
-### Fixed
-
-- Server toasts are counted as repeats ("×2") again: the server always sends
-  a `data` object, `{}` when the app set none, and the client took that empty
-  object for data and showed each repeat as a toast of its own (two identical
-  `ctx.toast` calls in one request showed two toasts). Only data with a key
-  keeps a toast apart now.
-- A toast link with an action in progress ignores every click (modified and
-  middle clicks included), and the Toaster prunes its ref callbacks in a
-  layout effect instead of during render.
 
 ### Client (React)
 
@@ -34,7 +69,10 @@
   `iconResolver`, `classes`, `components`, `renderToast` and `renderIcon`
   props. The limit stays an app setting (`initNotifications({ toasts:
 { limit } })`). GET actions with a safe url render as links, so modified
-  and middle clicks are left to the browser. An icon from `icons`, a
+  and middle clicks are left to the browser; while an action runs, every
+  click on a link (modified ones included) is ignored. A toast with `icon:
+false` shows no icon. A toast sent to a Toaster name that nothing mounted
+  is warned about once per name. An icon from `icons`, a
   resolver or the global resolver that is neither a React element nor a
   component falls back to the built-in icon. Styled with Tailwind v4.1 or
   newer: import `theme.css` (and optionally `shadcn.css`) and add an
@@ -46,9 +84,10 @@
 - `adonis-inertia-notifications/react`: `initNotifications()` (call once in the
   browser entry, before `createInertiaApp`), `useNotifications()` (counts,
   paginated list, optimistic read/unread/archive/delete/complete, bulk actions,
-  `refresh`, bound `runAction`) and `useToasts()` (visible toasts, `dismiss`,
-  `pause`/`resume`, bound `runAction`), plus the `toast` and `runAction` helpers
-  for code outside components.
+  `refresh`, bound `runAction(action)`) and `useToasts(name?)` (the toasts of
+  one Toaster, the whole `state`, and the `toast` functions bound to the
+  client, `runAction(id, index, event?)` included), plus the `toast` and
+  `runAction(action)` helpers for code outside components.
 - `adonis-inertia-notifications/client`: the framework-agnostic core
   (`initNotifications`, `getNotificationsClient`, `createInertiaBindings`,
   `transmitAdapter`, `runAction`, `InboxHttpError` and their types).
@@ -66,8 +105,8 @@
   moving through an outage, including one the browser does not recover from
   and a Transmit client that never loaded.
 - The suite also runs on Postgres (`pnpm test:pg`, and in CI).
-- Fixed: an action that failed could put back an item deleted elsewhere in
-  the meantime.
+- An action that fails never puts back an item deleted elsewhere in the
+  meantime.
 - Only a page that came from the server carries fresh counts. Client-side
   visits (`router.replace`, `router.push`, `replaceProp`), history entries
   (back/forward) and prefetched pages reuse props rendered earlier, so they
@@ -97,8 +136,9 @@
   instead of throwing.
 - Error toasts (adapted from inertiaui/notifications), opt-in:
   `InitOptions.errorToasts` is `false` by default. Use `true` for the
-  defaults, or an object with a string per status to replace its text and
-  `false` per status to leave it to Inertia. The README recommends
+  defaults, or an object with, per status, a title, `{ title, description }`
+  or `false` to leave it to Inertia; any status can be added (`404: 'Not
+found'`), and a status's own entry wins over `default` (every 5xx). The README recommends
   `errorToasts: import.meta.env.PROD`. A failed request through Inertia's
   http client (visits, `useHttp`, the `http` helpers) with 403, 419, 429,
   5xx or no answer (`ERR_NETWORK` only) shows an error toast, and for a
@@ -114,7 +154,8 @@
     rejection), `track(msgs, visit?)` (Inertia visit options with the
     callbacks filled in, with the upload progress on the loading toast:
     `router.post(url, data, toast.track({ loading: 'Saving…' }))`), `fromHeaders`,
-    `pause`/`resume(id?, reason?)`, `timer(id)` and `runToastAction(id, index)`.
+    `pause`/`resume(id?, reason?)`, `timer(id)` and `runAction(id, index,
+event?)` (a modified click on a link action is left to the browser).
     `show` now takes `(title, opts)` instead of a `ToastData`-like object.
   - Options: every `ToastData` field, `action` shorthand, `politeness`,
     `onClose(reason)`, `onRemove()`; browser actions may have an `onClick`
@@ -132,7 +173,7 @@
     `persistentErrors`, `durationScale`, `autoDismiss`, `removeDelay`,
     `dedupe`); `maxToasts` stays as an alias of `toasts.limit`.
   - `useToasts()` also returns `state`, `update`, `promise`, `track`, `timer`,
-    `runToastAction` and the typed helpers.
+    `runAction` and the typed helpers.
   - `runAction` honours `preserveScroll`, `preserveState` and `only`. Unset
     (`null`), a POST/PUT/PATCH/DELETE action keeps state and scroll when it
     lands on the current page; GET visits start fresh. Another method than
@@ -140,7 +181,9 @@
     with an `event` and a url now dispatches the event and still runs.
   - Client toasts vet `image` with the same rule as the server, and every
     action field gets its default (hand-made header payloads may omit them);
-    an action with nothing to run is dropped.
+    an action with nothing to run is dropped, with one console warning.
+  - `initNotifications()` called again with different options (`fallbackPoll`
+    included) warns once that they are ignored.
   - `client.destroy()` removes the toasts at once and leaves no timer behind;
     a promise or visit that settles afterwards, or a later `show()`, does
     nothing.
@@ -151,9 +194,10 @@
   - **Breaking (wire):** `ToastData` gains `explicitId`, `true` only when the
     app set the id (`.id()` on the server, `id` in the browser). Server toasts
     without one are counted like browser toasts ("×2", actions included when
-    they match); the same delivery arriving in the flash and the header still
-    shows once, and a dismissed toast does not come back when its delivery
-    id arrives again. A payload without the flag counts as explicit.
+    they match; the empty `data` object the server sends is no data); the
+    same delivery arriving in the flash and the header still shows once, and
+    a dismissed toast does not come back when its delivery id arrives again.
+    A payload without the flag counts as explicit.
   - A plain toast is never counted into an open toast with an explicit id:
     the id's owner may replace or dismiss it, which would take the repeat
     along with it.
@@ -167,9 +211,20 @@
   still means persistent. `ToastType` adds `default` and `loading` and accepts
   the app's own types (`Toast.make(title, 'deployment')`).
 - `Toast.default()`, `Toast.loading()` (persistent by default) and the same on
-  `ctx.toast`; `.icon()`, `.image()`, `.progress()`, `.dismissible()`,
-  `.position()`, `.toaster()`, `.with(data)`; `Toast.configureUsing(fn)` for
-  defaults applied to every new toast (process-wide, `null` removes it).
+  `ctx.toast`; `.icon()` (`false` for no icon), `.image()`, `.progress()`,
+  `.dismissible()`, `.position()`, `.toaster()`, `.with(data)`,
+  `.action(label, url)` next to `.action(ToastAction)`;
+  `Toast.configureUsing(fn)` for defaults applied to every new toast
+  (process-wide, `null` removes it).
+- **Breaking:** the toast middleware sends the toasts of any non-Inertia
+  response that is not a redirect in the `X-Notifications-Toasts` header (a
+  204, an empty or text body, a file), not only JSON ones, so
+  `ctx.toast.success('Deleted'); return response.noContent()` shows its
+  toast. A toast sent in the header is never also flashed. The encoded value
+  is kept under 8 KB (`MAX_TOASTS_HEADER_BYTES`): the newest toasts that fit
+  are sent and the rest are dropped with a warning in the log.
+- `translate: false` in the config sends toast and inbox texts as written
+  (placeholders still filled), as the reference's `translate` switch.
 - Toast titles and descriptions are translated like inbox items (a
   translation key, or literal text with `{placeholders}`), with `ctx.i18n`
   when the toast is delivered: `.values({ ... })` for the title,
