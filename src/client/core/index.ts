@@ -78,6 +78,7 @@ export type {
 // list on any framework.
 export { batchControls } from '../ui/inbox_item.js'
 export { inboxTabs, listHref, listScope, tabForKey, toggleSelected } from '../ui/inbox_header.js'
+export { inboxTabId } from '../ui/inbox_header.js'
 export type {
   InboxHeaderLabels,
   InboxScope,

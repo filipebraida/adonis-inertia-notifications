@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/SelectionBar.tsx behaviour, js/notificationCenter.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
+import { useMemo } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import {
@@ -8,7 +9,9 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import {
+  NotificationItem,
   SelectionBar,
+  useNotifications,
   useSelection,
   type SelectionBarProps,
 } from '../../../src/client/react/index.ts'
@@ -140,6 +143,39 @@ test.group('SelectionBar', (group) => {
     assert.deepEqual(mount([ID1]).batches(), ['read', 'delete'])
   })
 
+  test('onDone tells the parent the bar is leaving, to move focus to the list', async ({
+    assert,
+  }) => {
+    await boot()
+    const done: string[] = []
+    const changes: string[][] = []
+    const { container, rerender } = render(
+      <SelectionBar
+        view="center"
+        selected={[ID1]}
+        onChange={(next) => changes.push(next)}
+        onDone={(reason) => done.push(`${reason}:${changes.length}`)}
+      />
+    )
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-inbox-batch="read"]')!)
+      await tick()
+    })
+    fireEvent.click(container.querySelector('[data-inbox-clear-selection]')!)
+    rerender(
+      <SelectionBar
+        view="center"
+        selected={[ID1, ID2, ID3]}
+        onChange={(next) => changes.push(next)}
+        onDone={(reason) => done.push(`${reason}:${changes.length}`)}
+      />
+    )
+    // Unchecking "select all" empties the selection too.
+    fireEvent.click(container.querySelector('[data-inbox-select-all]')!)
+    // After the selection changed.
+    assert.deepEqual(done, ['batch:1', 'clear:2', 'clear:3'])
+  })
+
   test('the clear button empties the selection', async ({ assert }) => {
     await boot()
     const { root, changes } = mount([ID1])
@@ -269,5 +305,78 @@ test.group('useSelection', (group) => {
       bindings.emitPage({ inbox: prop({ selectable: false }) })
     })
     assert.deepEqual(result.current.selected, [])
+  })
+
+  test('keeps its identities across unrelated renders; selectedIds changes with the content', async ({
+    assert,
+  }) => {
+    await boot()
+    const { result, rerender } = renderHook(() => useSelection('center'))
+    const first = result.current
+    rerender()
+    for (const name of [
+      'selectedIds',
+      'isSelected',
+      'select',
+      'toggle',
+      'onChange',
+      'clear',
+    ] as const) {
+      assert.strictEqual(result.current[name], first[name], name)
+    }
+    act(() => result.current.select(true, item(ID2)))
+    assert.notStrictEqual(result.current.selectedIds, first.selectedIds)
+    assert.isTrue(result.current.selectedIds.has(ID2))
+    assert.isTrue(result.current.isSelected(ID2))
+    assert.strictEqual(result.current.select, first.select)
+    const after = result.current.selectedIds
+    rerender()
+    assert.strictEqual(result.current.selectedIds, after)
+    act(() => result.current.select(false, item(ID2)))
+    assert.isFalse(result.current.selectedIds.has(ID2))
+  })
+
+  test('with the memoized item, selecting one renders only that one again', async ({ assert }) => {
+    await boot()
+    const renders = new Map<string, number>()
+    // The item's custom icon renders with the item: it counts them.
+    const counting = (id: string) =>
+      function Counted({ className }: { className?: string }) {
+        renders.set(id, (renders.get(id) ?? 0) + 1)
+        return <svg className={className} />
+      }
+    const icons = Object.fromEntries([ID1, ID2, ID3].map((id) => [`icon-${id}`, counting(id)]))
+    function List() {
+      const { items } = useNotifications({ view: 'center' })
+      const shown = useMemo(
+        () => items.map((it) => ({ ...it, icon: `icon-${it.id}`, actor: null })),
+        [items]
+      )
+      const selection = useSelection('center')
+      return (
+        <ul>
+          {shown.map((it) => (
+            <li key={it.id}>
+              <NotificationItem
+                item={it}
+                now={0}
+                icons={icons}
+                selectable
+                selected={selection.selectedIds.has(it.id)}
+                onSelect={selection.select}
+              />
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    const { container } = render(<List />)
+    const before = new Map(renders)
+    const box = container.querySelectorAll<HTMLInputElement>('[data-inbox-select]')[1]
+    fireEvent.click(box)
+    assert.isTrue(box.checked)
+    assert.equal(renders.get(ID2), before.get(ID2)! + 1)
+    assert.equal(renders.get(ID1), before.get(ID1))
+    assert.equal(renders.get(ID3), before.get(ID3))
   })
 })

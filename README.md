@@ -1541,15 +1541,55 @@ The top of the notification center and of the notifications page, and the
 bar shown while items are selected:
 
 ```tsx
-import { InboxHeader, SelectionBar, useSelection } from 'adonis-inertia-notifications/react'
+import { useRef } from 'react'
+import {
+  InboxHeader,
+  ItemGroup,
+  SelectionBar,
+  groupItems,
+  inboxTabId,
+  useNotifications,
+  useSelection,
+} from 'adonis-inertia-notifications/react'
 
-function Panel({ titleId }: { titleId: string }) {
+function Panel({ titleId, now }: { titleId: string; now: number }) {
+  const { items, filter, tab, selectable } = useNotifications({ view: 'center' })
   const selection = useSelection('center')
+  const list = useRef<HTMLUListElement>(null)
   return (
     <>
-      <InboxHeader variant="panel" titleId={titleId} view="center" />
-      {/* the list: selectable items read selection.isSelected / selection.toggle */}
-      <SelectionBar view="center" selected={selection.selected} onChange={selection.onChange} />
+      <InboxHeader
+        variant="panel"
+        view="center"
+        titleId={titleId}
+        idPrefix="inbox"
+        listId="inbox-list"
+      />
+      <ul
+        id="inbox-list"
+        ref={list}
+        tabIndex={-1}
+        role="tabpanel"
+        aria-labelledby={inboxTabId('inbox', { filter, tab })}
+        data-inbox-selecting={selection.selecting ? '' : undefined}
+      >
+        {groupItems(items).map((group) => (
+          <ItemGroup
+            key={group.key}
+            group={group}
+            now={now}
+            selectable={selectable}
+            selectedIds={selection.selectedIds}
+            onSelect={selection.toggle}
+          />
+        ))}
+      </ul>
+      <SelectionBar
+        view="center"
+        selected={selection.selected}
+        onChange={selection.onChange}
+        onDone={() => list.current?.focus()}
+      />
     </>
   )
 }
@@ -1571,16 +1611,30 @@ function Panel({ titleId }: { titleId: string }) {
   chip keeps the tab.
 - `variant="panel"`: `role="tablist"` / `role="tab"` with `aria-selected`,
   one tab stop, and Left/Right (reversed right to left), Home and End,
-  which select and focus a tab; chips are toggles (`aria-pressed`). Pass
-  `listId` for the tabs' `aria-controls` and `open` so the menu closes with
-  the panel.
+  which select and focus a tab (the tab stop falls back to the first tab
+  when the view's scope matches none); chips are toggles (`aria-pressed`).
+  Pass `listId` for the tabs' `aria-controls`, `idPrefix` so the list can
+  be the `tabpanel` named by `inboxTabId(idPrefix, { filter, tab })` of the
+  view, and `open` so the menu closes with the panel.
+- When the view's scope is no longer offered (a configured tab removed,
+  the archive without archiving, a dropped category), the header loads All
+  (keeping a category that is still valid) instead of leaving the list on
+  a 422. "Mark all as read" ignores clicks (`aria-disabled`, `aria-busy`)
+  while one is in flight.
 - `variant="page"`: no title (the page has its heading); the tabs and chips
   are links with `aria-current="page"` to `?filter=` (left out for All),
   `?tab=` and `?category=`, so they work without JavaScript and open in a
   new tab. Pass the page's `url` (such as `usePage().url`) to keep its other
   query parameters (`pageName` names a cursor parameter to drop), or build
   them with `hrefFor(scope)`. A plain click switches the view in place and
-  calls `onNavigate(scope, href)`, where the page syncs the address bar.
+  calls `onNavigate(scope, href)`: the header does not touch the address
+  bar, so the list page syncs it there (such as an Inertia visit with
+  `preserveState`, or `history.replaceState`).
+- On the server, the header renders from the store's server snapshot,
+  which has no shared prop yet: only the built-in tabs (All, Unread) and
+  "Mark all as read" are in the server markup; Archived, the configured
+  tabs, the chips and the menu appear after hydration. (A server snapshot
+  for the page variant comes with the list page.)
   `listScope(url, state)` reads the scope back from a url (what the server
   would refuse falls back to every item).
 - `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
@@ -1596,13 +1650,20 @@ function Panel({ titleId }: { titleId: string }) {
   action from `batchControls(filter, allowedActions)` (read, unread,
   archive, or unarchive in the archive, delete: only what the server
   allows), run through `batch(action, ids)`, and a clear button. A batch
-  clears the selection (`onChange([])`). `labels` (`SelectionBarLabels`:
+  clears the selection (`onChange([])`), then calls `onDone('batch')`; the
+  clear button and unchecking "select all" call `onDone('clear')`. The bar
+  then unmounts with the focused button: move focus to the list in
+  `onDone`. `labels` (`SelectionBarLabels`:
   `selection`, `selectAll`, `selected` with `{count}`, `readSelected`,
   `unreadSelected`, `archiveSelected`, `unarchiveSelected`,
   `deleteSelected`, `clearSelection`).
 - `useSelection(view?)` keeps the selection of one view: `selected` (ids in
-  the order chosen), `selecting`, `isSelected(id)`, `onChange(ids)`,
-  `toggle(id, checked)` and `clear()`. Items that leave the view leave the
+  the order chosen), `selectedIds` (a set, new only when the selection
+  changes), `selecting`, `isSelected(id)`, `onChange(ids)`,
+  `select(selected, item)` (`NotificationItem`'s `onSelect`),
+  `toggle(id, checked)` (`ItemGroup`'s `onSelect`) and `clear()`; the
+  functions keep their identity, so with the memoized items selecting one
+  renders only that one again. Items that leave the view leave the
   selection; a change of filter, tab or category, or `selectable` turning
   off, empties it.
 

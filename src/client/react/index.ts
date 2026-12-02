@@ -127,6 +127,7 @@ export type { Selection } from './use_selection.js'
 export type { InboxHeaderClasses } from './classes.js'
 export {
   batchControls,
+  inboxTabId,
   inboxTabs,
   listHref,
   listScope,

@@ -16,6 +16,13 @@ export interface SelectionBarProps {
   selected: ReadonlySet<string> | readonly string[]
   /** Called with the new selection: every loaded item, none (after a batch, or the clear button). */
   onChange: (selected: string[]) => void
+  /**
+   * Called after the bar emptied the selection (`batch` after a batch
+   * action, `clear` after the clear button or unchecking "select all"). The
+   * bar then unmounts with the button that had focus: move focus to the
+   * list here, or it falls to the page.
+   */
+  onDone?: (reason: 'batch' | 'clear') => void
   labels?: SelectionBarLabels
   classes?: InboxHeaderClasses
   /** Icons by name, replacing the built-in `read`, `unread`, `archive`, `unarchive`, `delete` and `dismiss`. */
@@ -44,6 +51,7 @@ export function SelectionBar({
   view,
   selected,
   onChange,
+  onDone,
   labels,
   classes = {},
   icons,
@@ -62,6 +70,11 @@ export function SelectionBar({
   const run = (action: ItemControl) => {
     onChange([])
     void state.batch(action, ids)
+    onDone?.('batch')
+  }
+  const clear = () => {
+    onChange([])
+    onDone?.('clear')
   }
 
   return (
@@ -81,7 +94,7 @@ export function SelectionBar({
           checked={allSelected}
           aria-label={t('selectAll')}
           className={styles.selectAllCheckboxClass}
-          onChange={() => onChange(allSelected ? [] : state.items.map((item) => item.id))}
+          onChange={() => (allSelected ? clear() : onChange(state.items.map((item) => item.id)))}
         />
         <span aria-live="polite">{t('selected', { count: ids.length })}</span>
       </div>
@@ -111,7 +124,7 @@ export function SelectionBar({
           aria-label={t('clearSelection')}
           title={t('clearSelection')}
           className={cn(styles.controlClass, classes.control)}
-          onClick={() => onChange([])}
+          onClick={clear}
         >
           <Icon
             name="dismiss"

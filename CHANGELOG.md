@@ -251,6 +251,17 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `inbox_clear_selection`; the built-in icon `more`.
 - `theme.css`: the tabs and chips scroll sideways and fade at their edges
   (`.notifications-inbox-fade`).
+- `InboxHeader` takes `idPrefix` and `inboxTabId(prefix, { filter, tab })`
+  (`./client`, `./react`) gives the tab ids, so the list can be a
+  `tabpanel` named by the selected tab. The tab list keeps a tab stop when
+  the view's scope matches no tab, and a scope no longer offered (removed
+  tab, archive without archiving, dropped category) loads All. "Mark all as
+  read" ignores clicks while one is in flight; the menu closes when "Archive
+  all" stops being offered.
+- `useSelection` returns `selectedIds` (a set) and `select(selected, item)`
+  for `NotificationItem`'s `onSelect`, with stable identities;
+  `SelectionBar` takes `onDone(reason)` to restore focus after it empties
+  the selection.
 
 ### UI foundation
 

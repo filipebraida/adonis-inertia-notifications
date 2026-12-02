@@ -16,7 +16,9 @@ import { cn } from '../ui/cn.js'
 import {
   canArchiveAll,
   canMarkAllRead,
+  fallbackScope,
   headerLabel,
+  inboxTabId,
   inboxTabs,
   listHref,
   scopeUnread,
@@ -46,8 +48,15 @@ export interface InboxHeaderProps {
   titleId?: string
   /** The view the header shows and changes (`useNotifications({ view })`). */
   view: string
-  /** The id of the list the panel's tabs control (`aria-controls`). */
+  /** The id of the list the panel's tabs control (`aria-controls`): render it as the `tabpanel`. */
   listId?: string
+  /**
+   * The prefix of the tab ids (`inboxTabId(idPrefix, tab)`), so the parent
+   * can name its tabpanel after the selected tab:
+   * `aria-labelledby={inboxTabId(idPrefix, { filter, tab })}` of the view.
+   * Defaults to an id of the header's own, which the parent cannot know.
+   */
+  idPrefix?: string
   /**
    * The page's current url (such as `usePage().url`), whose other query
    * parameters the page's links keep. Without it, the links are the query
@@ -90,6 +99,7 @@ export function InboxHeader({
   titleId,
   view: viewName,
   listId,
+  idPrefix,
   url,
   pageName,
   hrefFor,
@@ -105,7 +115,8 @@ export function InboxHeader({
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
   const ownTitleId = useId()
-  const tabIdPrefix = useId()
+  const ownIdPrefix = useId()
+  const tabIdPrefix = idPrefix ?? ownIdPrefix
   const menuId = useId()
   const title = titleId ?? ownTitleId
   const panel = variant === 'panel'
@@ -146,10 +157,30 @@ export function InboxHeader({
     return () => controller.cleanup()
   }, [menuOpen])
 
-  // The menu closes with the panel.
+  // The menu closes with the panel, and when "Archive all" is no longer
+  // offered (another tab, or the server stopped allowing archiving): its
+  // button leaves, and the menu must not come back already open with it.
   useEffect(() => {
-    if (!open) menuController.current?.close(false)
-  }, [open])
+    if (open && archivable) return
+    menuController.current?.close(false)
+    setMenuOpen(false)
+  }, [open, archivable])
+
+  // A view on a scope nobody offers anymore (a tab removed from the config,
+  // the archive without archiving, a dropped category) would sit on a 422
+  // or an empty list with no tab selected: it moves to All.
+  const fallback = state.ready ? fallbackScope(state, scope) : null
+  const fallbackKey = fallback && JSON.stringify(fallback)
+  const load = state.load
+  useEffect(() => {
+    if (fallbackKey) void load(JSON.parse(fallbackKey) as InboxScope)
+  }, [fallbackKey, load])
+
+  // One "mark all as read" at a time per header: a second click while the
+  // first is in flight (the counts of a tab or category wait for the
+  // server, so the button stays enabled) would send a second bulk request.
+  const marking = useRef(false)
+  const [markPending, setMarkPending] = useState(false)
 
   const select = (next: InboxScope): Promise<void> => state.load(next)
   const scopeOf = (tab: Pick<InboxTabProps, 'filter' | 'tab'>): InboxScope => ({
@@ -169,19 +200,25 @@ export function InboxHeader({
   }
 
   const markAllRead = () => {
-    if (unread > 0) void state.markAllRead()
+    if (unread === 0 || marking.current) return
+    marking.current = true
+    setMarkPending(true)
+    void state.markAllRead().finally(() => {
+      marking.current = false
+      setMarkPending(false)
+    })
   }
   const archiveAll = () => {
     if (state.items.length > 0) void state.archiveAll()
   }
 
-  // A configured tab may share its key with a built-in filter: the id tells them apart.
-  const tabId = (tab: InboxTabProps) =>
-    tab.tab === null ? `${tabIdPrefix}-${tab.filter}` : `${tabIdPrefix}-tab-${tab.tab}`
+  const tabId = (tab: InboxTabProps) => inboxTabId(tabIdPrefix, tab)
+  // The roving tab stop: the selected tab, or the first when the view's
+  // scope matches none (so the tab list stays reachable).
+  const stop = tabs.find((tab) => tab.selected) ?? tabs[0]
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const current = tabs.find((tab) => tab.selected) ?? tabs[0]
-    const next = tabForKey(event.key, current, tabs, isRightToLeft(event.currentTarget))
+    const next = tabForKey(event.key, stop, tabs, isRightToLeft(event.currentTarget))
     if (next === undefined) return
     event.preventDefault()
     // Selection follows focus, as in the reference.
@@ -225,7 +262,8 @@ export function InboxHeader({
         <button
           type="button"
           data-inbox-read-all=""
-          aria-disabled={unread === 0 || undefined}
+          aria-disabled={unread === 0 || markPending || undefined}
+          aria-busy={markPending || undefined}
           className={styles.textButtonClass}
           onClick={markAllRead}
         >
@@ -327,7 +365,7 @@ export function InboxHeader({
                 role="tab"
                 aria-selected={tab.selected}
                 aria-controls={listId}
-                tabIndex={tab.selected ? 0 : -1}
+                tabIndex={tab === stop ? 0 : -1}
                 data-inbox-tab={tab.key}
                 className={cn(styles.tabClass, classes.tab)}
                 onClick={() => void select(scopeOf(tab))}

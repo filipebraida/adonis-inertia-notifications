@@ -260,3 +260,39 @@ export function toggleSelected(
   const others = selected.filter((other) => other !== id)
   return checked ? [...others, id] : others
 }
+
+/**
+ * The element id of a header tab, from a prefix the parent owns (the
+ * header's `idPrefix`), so the list it controls can be the tabpanel named
+ * by the selected tab: `aria-labelledby={inboxTabId(prefix, view)}`. A view
+ * on a configured tab is that tab, whatever its filter; a configured tab
+ * never shares an id with a built-in one, even with the same key.
+ */
+export function inboxTabId(
+  prefix: string,
+  tab: { filter: InboxFilter; tab: string | null }
+): string {
+  return tab.tab === null ? `${prefix}-${tab.filter}` : `${prefix}-tab-${tab.tab}`
+}
+
+/**
+ * The scope to load instead when the view's is no longer offered (a tab
+ * removed from the config, the archive without archiving, a category the
+ * config dropped): every item, keeping a category that is still valid.
+ * `null` when the view's scope is fine.
+ */
+export function fallbackScope(
+  state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'>,
+  scope: InboxScope
+): InboxScope | null {
+  const tabGone = scope.tab !== null && !state.tabs.some((t) => t.key === scope.tab)
+  const archiveGone = scope.filter === 'archived' && !state.allowedActions.includes('archive')
+  const categoryGone =
+    scope.category !== null &&
+    state.categories.length > 0 &&
+    !state.categories.some((c) => c.key === scope.category)
+  if (!tabGone && !archiveGone && !categoryGone) return null
+  return tabGone || archiveGone
+    ? { filter: 'all', tab: null, category: categoryGone ? null : scope.category }
+    : { ...scope, category: null }
+}

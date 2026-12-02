@@ -4,6 +4,7 @@ import { test } from '@japa/runner'
 import {
   canArchiveAll,
   canMarkAllRead,
+  inboxTabId,
   inboxTabs,
   listHref,
   listScope,
@@ -190,5 +191,17 @@ test.group('inbox header helpers', () => {
     assert.deepEqual(batchControls('archived', ['archive']), [])
     // Names the server may add later (snooze, mute) are never offered here.
     assert.deepEqual(batchControls('all', ['snooze', 'mute', 'delete']), ['delete'])
+  })
+
+  test('tab ids are deterministic from a prefix; a configured tab never meets a built-in one', ({
+    assert,
+  }) => {
+    assert.equal(inboxTabId('inbox', { filter: 'unread', tab: null }), 'inbox-unread')
+    assert.equal(inboxTabId('inbox', { filter: 'all', tab: 'all' }), 'inbox-tab-all')
+    // A view on a configured tab is that tab, whatever its filter.
+    assert.equal(
+      inboxTabId('inbox', { filter: 'unread', tab: 'urgent' }),
+      inboxTabId('inbox', { filter: 'all', tab: 'urgent' })
+    )
   })
 })

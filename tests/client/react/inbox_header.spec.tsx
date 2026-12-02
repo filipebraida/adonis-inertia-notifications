@@ -7,7 +7,7 @@ import {
   getNotificationsClient,
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
-import { InboxHeader, type InboxHeaderProps } from '../../../src/client/react/index.ts'
+import { InboxHeader, inboxTabId, type InboxHeaderProps } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -406,5 +406,110 @@ test.group('InboxHeader', (group) => {
     )
     assert.include(html, 'role="tablist"')
     assert.include(html, 'Mark all as read')
+  })
+
+  test('the parent owns the tab ids (idPrefix), so its tabpanel can name the selected tab', async ({
+    assert,
+  }) => {
+    await boot()
+    const { tab, tabs } = mount({ idPrefix: 'inbox', listId: 'inbox-list' })
+    assert.equal(tab('all').id, inboxTabId('inbox', { filter: 'all', tab: null }))
+    assert.equal(tab('urgent').id, inboxTabId('inbox', { filter: 'all', tab: 'urgent' }))
+    for (const t of tabs()) assert.equal(t.getAttribute('aria-controls'), 'inbox-list')
+    // Without idPrefix: an internal one, still unique per tab.
+    cleanup()
+    const own = mount()
+    const ids = own.tabs().map((t) => t.id)
+    assert.lengthOf(new Set(ids), ids.length)
+    assert.isTrue(ids.every((id) => id.length > 0))
+  })
+
+  test('a tab the view is on but no longer offered: a tab stop stays, then All loads', async ({
+    assert,
+  }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ok({ items: [], nextCursor: null, counts: fullCounts(5) }))
+    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    // Before the shared prop: the view sits on a tab nothing offers.
+    void client.inbox.view('center').load({ tab: 'gone', category: 'billing' })
+    const { tab, tabs } = mount()
+    assert.isTrue(tabs().every((t) => t.getAttribute('aria-selected') === 'false'))
+    assert.equal(tab('all').tabIndex, 0)
+    assert.lengthOf(
+      tabs().filter((t) => t.tabIndex === 0),
+      1
+    )
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: fullCounts(5) }) })
+    })
+    await settle()
+    const gets = bindings.requests.filter((r) => r.method === 'get').map((r) => r.url)
+    // All, keeping the category the config still has.
+    assert.equal(gets.at(-1), `${BASE}?category=billing`)
+    assert.equal(tab('all').getAttribute('aria-selected'), 'true')
+  })
+
+  test('the archive when archiving is no longer allowed falls back to All', async ({ assert }) => {
+    const { client, gets } = await boot({ allowedActions: ['read'], categories: [] })
+    await act(async () => {
+      await client.inbox.view('center').load({ filter: 'archived', category: 'misc' })
+    })
+    const { tab } = mount()
+    await settle()
+    // Without configured categories, any category stays.
+    assert.equal(gets().at(-1), `${BASE}?category=misc`)
+    assert.equal(tab('all').getAttribute('aria-selected'), 'true')
+  })
+
+  test('the menu closes when archiving stops being offered, and does not come back open', async ({
+    assert,
+  }) => {
+    const { client } = await boot()
+    const view = client.inbox.view('center')
+    await act(async () => {
+      await view.load()
+    })
+    const { menuButton, menu } = mount()
+    await act(async () => fireEvent.click(menuButton()!))
+    assert.isNotNull(menu())
+    await act(async () => {
+      await view.load({ filter: 'unread' })
+    })
+    assert.isNull(menuButton())
+    await act(async () => {
+      await view.load({ filter: 'all' })
+    })
+    await settle()
+    assert.isNull(menu())
+    assert.equal(menuButton()!.getAttribute('aria-expanded'), 'false')
+  })
+
+  test('mark all as read ignores clicks while one is in flight', async ({ assert }) => {
+    const { bindings, posts } = await boot()
+    let finish: () => void = () => {}
+    bindings.respond((req) =>
+      req.method === 'post'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve(ok({ change: { action: 'read', ids: [] }, counts: fullCounts(5) }))
+          })
+        : ok({ items: [], nextCursor: null, counts: fullCounts(5) })
+    )
+    const { readAll, tab } = mount()
+    // From a tab, the counts wait for the server: only the guard stops a second request.
+    await act(async () => fireEvent.click(tab('urgent')))
+    await settle()
+    await act(async () => fireEvent.click(readAll()!))
+    await act(async () => fireEvent.click(readAll()!))
+    assert.lengthOf(posts(), 1)
+    assert.equal(readAll()!.getAttribute('aria-disabled'), 'true')
+    assert.equal(readAll()!.getAttribute('aria-busy'), 'true')
+    await act(async () => {
+      finish()
+      await tick()
+    })
+    assert.isNull(readAll()!.getAttribute('aria-disabled'))
+    await act(async () => fireEvent.click(readAll()!))
+    assert.lengthOf(posts(), 2)
   })
 })
