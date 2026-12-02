@@ -696,6 +696,12 @@ export class InboxManager {
   ): Promise<boolean> {
     const throttled = await this.#throttled(target, message.getCategory())
     if (!throttled) return false
+    // The count of rows written is not checked, on purpose: a row that
+    // moved to the top under a new id between the send and this write (a
+    // re-send of its key, a collapse, after the caller's commit) is not
+    // flagged. The flag only marks the delivery in the list; the new row
+    // was itself counted, and flagged if it was over. Accepted, and in the
+    // README's throttle section.
     await client
       .from(this.config.table)
       .where('id', row.id)
