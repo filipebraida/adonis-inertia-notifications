@@ -178,10 +178,10 @@ test.group('serializeItem', () => {
     const { translator, calls } = fakeTranslator(['invoices.paid'])
     const item = serializeItem(makeRow({ ...baseData, title: 'invoices.paid' }), translator)
     assert.equal(item.title, 'T(invoices.paid)')
-    // The values carry the `{actors}` text too (here the fixture's one actor).
+    // The values carry the `{actors}` text and `{count}` too (here the fixture's one actor).
     assert.deepEqual(
       calls.find((c) => c[1] === 'invoices.paid'),
-      ['formatMessage', 'invoices.paid', { actors: 'R({name})', number: 42 }]
+      ['formatMessage', 'invoices.paid', { actors: 'R({name})', count: 1, number: 42 }]
     )
   })
 
@@ -202,7 +202,7 @@ test.group('serializeItem', () => {
     assert.equal(item.body, 'T(invoices.body)')
     assert.deepEqual(
       calls.find((c) => c[1] === 'invoices.body'),
-      ['formatMessage', 'invoices.body', { actors: 'R({name})', name: 'Ana' }]
+      ['formatMessage', 'invoices.body', { actors: 'R({name})', count: 1, name: 'Ana' }]
     )
   })
 
@@ -371,6 +371,42 @@ test.group('serializeItem | collapsed actors', () => {
     assert.equal(title(['Sophie']), 'Sophie comentou')
     assert.equal(title(['Maria', 'Sophie']), 'Maria e Sophie comentou')
     assert.equal(title(['A', 'B', 'C', 'D', 'E']), 'A e 4 outros comentou')
+  })
+
+  // Fails if `{count}` (how many actors: `actorCount`, exact past the names kept) is not
+  // passed next to `{actors}`, so a title cannot choose its form by it (a plural that
+  // names one actor and leaves the many to the actors line).
+  test('{count} is how many actors, for a title that pluralizes by it', async ({ assert }) => {
+    const plural = '{count, plural, one {{actors} commented} other {# people commented}}'
+    const title = (row: ReturnType<typeof collapsedRow>, translator: Translator = null) =>
+      serializeItem(row, translator).title
+    const en = await icuTranslator('en', { comment: plural })
+    assert.equal(title(collapsedRow(['Sophie'], 'comment'), en), 'Sophie commented')
+    assert.equal(title(collapsedRow(['A', 'B', 'C'], 'comment'), en), '3 people commented')
+    // More actors than the row keeps names of: `actorTotal` counts them all.
+    const many = collapsedRow(['A', 'B', 'C', 'D', 'E', 'F'], 'comment')
+    many.collapsed = { ...many.collapsed!, actorTotal: 250 }
+    assert.equal(title(many, en), '250 people commented')
+    const pt = await icuTranslator('pt', {
+      ...PT,
+      comment: '{count, plural, one {Convite de {actors}} other {# convites}}',
+    })
+    assert.equal(title(collapsedRow(['Sophie'], 'comment'), pt), 'Convite de Sophie')
+    assert.equal(title(collapsedRow(['A', 'B'], 'comment'), pt), '2 convites')
+    // A plain row: its one actor.
+    const plain = makeRow({ ...baseData, title: 'comment', titleValues: {} })
+    assert.equal(title(plain, en), 'Ana commented')
+    // The body too, and without a translator (the placeholder filled in).
+    const row = collapsedRow(['A', 'B'])
+    row.data = { ...row.data, body: '{count} wrote' }
+    assert.equal(serializeItem(row, null).body, '2 wrote')
+  })
+
+  // Fails if the injected count overrides one the message set itself.
+  test('a message that set its own count value keeps it', ({ assert }) => {
+    const row = collapsedRow(['Maria', 'Sophie'], '{actors} and {count} files')
+    row.data = { ...row.data, titleValues: { count: 7 } }
+    assert.equal(serializeItem(row, null).title, 'Maria and Sophie and 7 files')
   })
 
   // Fails if the injected value overrides one the message set itself.

@@ -152,7 +152,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   may give a `key` (`name:<name>` by default) that tells actors apart.
   `{actors}` in a title or body names them ("Sophie and 2 others"), from the
   translation keys `inbox.actors_one`, `inbox.actors_two` and
-  `inbox.actors_many`, with English ICU fallbacks. Known limits: a retried
+  `inbox.actors_many`, with English ICU fallbacks. `{count}` goes with it
+  (how many actors, `actorCount`), so a title can pluralize by it and leave
+  the names of many to the actors line; a `count` the message set wins. Known limits: a retried
   job counts twice; two first sends racing can open two items; inside a
   transaction of yours, on MySQL, concurrent sends can split into a second
   item; an item remembers who was counted for its newest 200 actors only,

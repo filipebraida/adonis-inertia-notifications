@@ -423,6 +423,20 @@ avatar }`), `actorCount` (every distinct actor of the window) and
   }
   ```
 
+- **`{count}`** goes with `{actors}`: how many actors there are
+  (`actorCount`, exact past the names kept; 1 for a plain item with an
+  actor, 0 without). It is passed to a title or body that uses `{actors}`
+  or `{count}`, unless the message set a `count` value itself, so a text
+  can choose its form by it. The built-in rows show the actors line
+  (`actorsText`) only from two actors on, so a title that leaves the names
+  to that line for many still names the one:
+
+  ```json
+  {
+    "team.invited": "{count, plural, one {Invited to the team: {actors}} other {New invitations to the team}}"
+  }
+  ```
+
 - `collapse()` needs `group()` and cannot be combined with `key()` or
   `once()`: `store()` throws `E_INBOX_INVALID_MESSAGE` before writing.
 - A muted group takes nothing, collapsing or not.

@@ -61,18 +61,27 @@ export function serializeItem(
   const { actors, actorCount, total } = actorsOf(row)
   // `{actors}` in a title or body names them ("Sophie and 2 others"), in the
   // reader's locale, unless the message set an `actors` value itself. Only
-  // computed for a text that uses it.
+  // computed for a text that uses it. `{count}` goes with it: how many
+  // actors (`actorCount`, 1 for a single one), for a text that chooses its
+  // form by it (a plural), unless the message set a `count` value itself.
   let named: string | undefined
   const withActors = (text: string, values: Record<string, unknown>) => {
-    if (Object.hasOwn(values, 'actors') || !usesPlaceholder(text, 'actors', translator)) {
-      return values
+    let given = values
+    if (!Object.hasOwn(values, 'actors') && usesPlaceholder(text, 'actors', translator)) {
+      named ??= actorsText(
+        actors.map((actor) => actor.name),
+        actorCount,
+        translator
+      )
+      given = { actors: named, ...given }
     }
-    named ??= actorsText(
-      actors.map((actor) => actor.name),
-      actorCount,
-      translator
-    )
-    return { actors: named, ...values }
+    if (
+      !Object.hasOwn(values, 'count') &&
+      (given !== values || usesPlaceholder(text, 'count', translator))
+    ) {
+      given = { count: actorCount, ...given }
+    }
+    return given
   }
   // Rows written by older versions may lack the values objects.
   const titleValues = withActors(data.title, data.titleValues ?? {})
