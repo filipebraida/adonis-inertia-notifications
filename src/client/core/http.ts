@@ -69,7 +69,10 @@ export class InboxHttp {
     return this.send('post', this.path(`${encodeURIComponent(id)}/${action}`), body)
   }
 
-  bulk(action: BulkAction, body?: { before?: string; category?: string }): Promise<ChangeResponse> {
+  bulk(
+    action: BulkAction,
+    body?: { before?: string; category?: string; tab?: string }
+  ): Promise<ChangeResponse> {
     return this.send('post', this.path(action), body)
   }
 

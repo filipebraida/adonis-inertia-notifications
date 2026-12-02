@@ -952,17 +952,26 @@ Views live as long as something renders them:
   later calls do nothing.
 
 The bulk changes of the hook (`markAllRead`, `archiveAll`, `markAllSeen`)
-are bound to its view: the `before` bound is the newest row that view shows.
-When it shows none (empty, or the archive), or on the core API without
-`view`, the bound is the newest row of every loaded list outside the
-archive, then the newest id the bell counted. Either way, an item a view
-holds in `pending` was not seen and never sets the bound. From a tab view,
-the counts are not zeroed ahead of the answer: the change reaches items of
-other tabs and categories the browser cannot count, so only the rows it
-changes move the badge until the server answers.
+are bound to its view and act on the list on screen: they send that view's
+`tab` and `category` (a `category` given to the call wins), and the
+`before` bound is the newest row that view shows. When it shows none
+(empty, or the archive), or on the core API without `view`, the bound is the
+newest row of every loaded list outside the archive, then the newest id the
+bell counted. Either way, an item a view holds in `pending` was not seen and
+never sets the bound. From a tab view, only the rows of that tab change at
+once, and the counts are not zeroed ahead of the answer: the browser cannot
+count a tab's unread items in other categories, so only the rows it changes
+move the badge until the server answers.
 
-A held view (`holdArrivals(true)`) also holds what an edit brings into it:
-it goes to `pending`, not into `items`.
+A held view (`holdArrivals(true)`) also holds what enters it otherwise: an
+edit, or an `unread` / `unarchive` made in another list, another tab or
+another device goes to `pending`, not into `items`. Items always enter where
+their id sorts (on top when newest), and `showPending()` merges the same way.
+
+An item being fetched (an arrival or an edit) keeps the state changes made
+meanwhile: reading, seeing or archiving it while its new content loads
+gives the new content in that state. An older answer never replaces a newer
+one.
 
 `itemHref(item)` returns the url a row may render as `<a href>`, or
 `undefined` when there is none or the url rule refuses it. Render the row as

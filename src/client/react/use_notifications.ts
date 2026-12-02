@@ -31,7 +31,10 @@ export type InboxViewActions = Pick<
 export type InboxActions = InboxSharedActions & InboxViewActions
 
 export interface UseNotificationsOptions {
-  /** Which list to read; created on first use. Defaults to `'default'`. */
+  /**
+   * Which list to read; created on first use, released when the last
+   * component reading it unmounts. Defaults to `'default'` (never released).
+   */
   view?: string
 }
 

@@ -115,6 +115,13 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   subscriber are reloaded in place; `releaseView('default')` does nothing.
 - `markAll` from an empty acting view falls back to the other lists' rows;
   from a tab view the counts wait for the server.
+- `markAll` sends the acting view's `tab` and `category` and only touches
+  the rows of that tab; the `latestIds` fallback skips held ids.
+- A fetched item (arrival, edit) keeps the read / seen / archive changes
+  made while it loaded; only a newer fetch event supersedes it.
+- Items entering a held view through an action or another tab wait in
+  `pending`; entries and `showPending()` keep id order.
+- Subscribing to a released view whose name is free brings it back.
 
 ### UI foundation
 

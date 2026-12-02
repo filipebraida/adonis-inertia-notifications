@@ -114,7 +114,13 @@ export type OpenClick = ActionClick & { defaultPrevented?: boolean }
 export interface InboxApi {
   /** What every view shares; each view has its own store (`view(name).store`). */
   store: ExternalStore<InboxSharedState>
-  /** The view of that name, created on first use. `'default'` when omitted. */
+  /**
+   * The view of that name, created on first use; `'default'` when omitted.
+   * A view other than the default one is released on the microtask after
+   * its last subscriber leaves (StrictMode's unmount/remount keeps it). A
+   * reference kept across a release is dead until something subscribes to
+   * it again while its name is free; call `view(name)` again to be sure.
+   */
   view(name?: string): InboxView
   /**
    * Feeds the store from the shared prop; `null` clears it (logout). Only a
@@ -157,20 +163,26 @@ export interface InboxApi {
    */
   open(item: InboxItem, event?: OpenClick): void
   /**
-   * Called once per item that arrives in real time, with the item (fetched
-   * once and shared with every view). Not for items a page or `loadMore`
-   * brings, nor for replays. Returns a function that stops it.
+   * Called once per arrival message received in real time (a `key()`
+   * re-send is a new message), with the item, fetched once and shared with
+   * every view. Not for edits, items a page or `loadMore` brings, replays,
+   * or an item deleted before it could be fetched. Returns a function that
+   * stops it.
    */
   onArrival(listener: (item: InboxItem) => void): () => void
   /** Clears `actionError`. */
   clearError(): void
   /**
-   * Forgets a view: its answers in flight are ignored and its functions do
-   * nothing from then on. `view(name)` creates a fresh one.
+   * Forgets a view now (the hook's views release themselves): its answers
+   * in flight are ignored and its functions do nothing from then on;
+   * `view(name)` creates a fresh one. Does nothing for `'default'`, which
+   * is never released.
    */
   releaseView(name: string): void
   /** Stops everything: answers in flight are ignored, later calls do nothing. */
   destroy(): void
+  /** @internal For tests: items with a fetch being tracked, and cached item fetches. */
+  stats(): { tracked: number; cached: number }
   /** Applies a change that happened elsewhere (realtime channel or another tab). */
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
@@ -343,6 +355,16 @@ function linkTo(url: string): ActionData {
 
 type Scope = Pick<InboxViewState, 'filter' | 'category' | 'tab'>
 
+/** A local state change, replayed on a copy of the item fetched meanwhile. */
+interface StateStep {
+  action: 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete'
+  now: string
+  result?: InboxResult
+}
+
+const STATE_ACTIONS = new Set(['read', 'unread', 'seen', 'archive', 'unarchive', 'complete'])
+const isStateAction = (action: string): action is StateStep['action'] => STATE_ACTIONS.has(action)
+
 /**
  * A message held for a view whose page is in flight, with the items the
  * other views listed when it came (an item archived in one list may enter
@@ -379,8 +401,9 @@ interface ViewCtl {
   // effect can run before Inertia reports the first page. It runs once the
   // prop arrives (the last scope asked wins), or ends with a logout prop.
   waiting: { scope: Scope; done: Array<() => void> } | null
-  // Who renders it. A view nobody subscribes to is not reloaded in the
-  // background: it unloads, and its next `load()` fetches it fresh.
+  // Who renders it. When the last subscriber leaves, the view is dormant
+  // (no changes, no reloads) and released on the next microtask; a view
+  // nobody ever subscribed to (a prefetch) stays live.
   subscribers: number
   everSubscribed: boolean
   released: boolean
@@ -432,11 +455,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // retract meanwhile cancels every one of them.
   const announcing = new Map<string, Set<{ cancelled: boolean }>>()
 
-  // Bumped for an item each time something says it changed (an arrival, an
-  // edit, an action). A fetch that started before the last bump is older
-  // than what a later fetch brings: it must not be placed after it.
-  const versions = new Map<string, number>()
-  const versionOf = (id: string) => versions.get(id) ?? 0
+  // Items with a fetch in flight that will be placed (an arrival, an edit):
+  // `gen` moves with every later event that fetches the item again (so an
+  // older answer is never placed after a newer one), and `log` keeps the
+  // state changes made meanwhile (read, seen, archive...), applied on top
+  // of the fetched copy so they are not lost. Dropped once no fetch of the
+  // item is pending, so nothing grows without bound.
+  const tracking = new Map<string, { count: number; gen: number; log: StateStep[] }>()
 
   const vget = (v: ViewCtl) => v.core.get()
   const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
@@ -477,16 +502,53 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return entry
   }
 
-  /** Forgets what is known about these items: they changed. */
-  function touched(ids: Iterable<string>, removed: boolean) {
+  /**
+   * Forgets the cached copy of these items: they changed. `fetch` is an
+   * event that fetches them again (arrival, edit, completion elsewhere): a
+   * fetch already in flight is now the older one. `state` is a change the
+   * store applies locally (`step`): a fetch in flight gets it on top.
+   * `removed` (delete, retract) also cancels their announcements.
+   */
+  function touched(
+    ids: Iterable<string>,
+    kind: 'fetch' | 'state' | 'removed' | 'drop',
+    step?: StateStep
+  ) {
     for (const id of ids) {
       itemCache.delete(id)
-      versions.set(id, versionOf(id) + 1)
-      if (removed) {
+      const tracked = tracking.get(id)
+      if (kind === 'fetch' && tracked) tracked.gen++
+      if (kind === 'state' && tracked && step) tracked.log.push(step)
+      if (kind === 'removed') {
         for (const token of announcing.get(id) ?? []) token.cancelled = true
         announcing.delete(id)
       }
     }
+  }
+
+  /**
+   * Fetches an item to place it: `null` when the fetch failed or a newer
+   * event fetches it again; otherwise the server's copy with the local state
+   * changes made since the fetch started applied on top.
+   */
+  async function fetchToPlace(id: string): Promise<InboxItem | null> {
+    let tracked = tracking.get(id)
+    if (!tracked) tracking.set(id, (tracked = { count: 0, gen: 0, log: [] }))
+    tracked.count++
+    const gen = tracked.gen
+    const mark = tracked.log.length
+    let item: InboxItem | null
+    try {
+      item = await fetchItem(id)
+    } finally {
+      tracked.count--
+      if (tracked.count === 0 && tracking.get(id) === tracked) tracking.delete(id)
+    }
+    if (!item || tracked.gen !== gen || destroyed) return null
+    for (const step of tracked.log.slice(mark)) {
+      item = transitionItem(item, step.action, step.now, step.result)
+    }
+    return item
   }
 
   // ---- buffering --------------------------------------------------------
@@ -598,7 +660,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const dormant = (v: ViewCtl) => v.everSubscribed && v.subscribers === 0 && v.name !== DEFAULT_VIEW
   const liveViews = () => [...views.values()].filter((v) => !dormant(v))
 
-  /** Forgets a view's list and fetch bookkeeping; its next `load()` starts over. */
+  /** Forgets a view's list and fetch bookkeeping (on release). */
   function unload(v: ViewCtl) {
     v.seq++
     v.buffered = null
@@ -710,7 +772,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const s = vget(v)
     const match = (i: InboxItem) => ids.has(i.id)
     let items = applyToList(s.items, s.filter, action, match, now, result)
-    const pending = applyToList(s.pending, s.filter, action, match, now, result)
+    let pending = applyToList(s.pending, s.filter, action, match, now, result)
     if (s.loaded && action !== 'delete' && action !== 'retract') {
       const listed = new Set([...items, ...pending].map((i) => i.id))
       const oldest = s.nextCursor === null ? undefined : items[items.length - 1]?.id
@@ -721,7 +783,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           action === 'update' ? original : transitionItem(original, action, now, result)
         if (!entersView(candidate, s)) continue
         if (oldest !== undefined && candidate.id < oldest) continue
-        items = restoreItem(items, candidate)
+        // A held list keeps its rows still: what enters waits behind the pill.
+        if (s.holding) pending = restoreItem(pending, candidate)
+        else items = restoreItem(items, candidate)
       }
     }
     if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
@@ -753,9 +817,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         })
       }
     } else if (entersView(item, s) && (arrival || withinLoaded(s, item.id))) {
-      // A held list keeps its rows still: whatever enters waits behind the pill.
+      // Where it sorts (on top when it is the newest). A held list keeps its
+      // rows still: whatever enters waits behind the pill.
       if (s.holding) vpatch(v, { pending: restoreItem(s.pending, item) })
-      else vpatch(v, { items: arrival ? [item, ...s.items] : restoreItem(s.items, item) })
+      else vpatch(v, { items: restoreItem(s.items, item) })
     }
   }
 
@@ -764,12 +829,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = v.seq
     await Promise.all(
       ids.map(async (id) => {
-        const version = versionOf(id)
-        const item = await fetchItem(id)
-        // A newer change of the item started another fetch: that one places it.
-        if (item && mine === v.seq && versionOf(id) === version && !destroyed) {
-          placeItem(v, item)
-        }
+        // `null` when a newer event fetches it again: that fetch places it.
+        const item = await fetchToPlace(id)
+        if (item && mine === v.seq) placeItem(v, item)
       })
     )
   }
@@ -785,9 +847,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const listed = s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
     if (!listed && s.filter === 'archived') return
     const mine = v.seq
-    const version = versionOf(id)
-    const item = await fetchItem(id)
-    if (!item || mine !== v.seq || versionOf(id) !== version || destroyed) return
+    const item = await fetchToPlace(id)
+    if (!item || mine !== v.seq) return
     // In place when it still belongs, out when it no longer does, on top
     // (or behind the pill) when it enters.
     placeItem(v, item, true)
@@ -861,7 +922,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const originals = [...known.values()].filter(match)
     const ids = new Set(originals.map((i) => i.id))
     const now = new Date().toISOString()
-    touched(ids, false)
+    if (action === 'delete') touched(ids, 'removed')
+    else if (isStateAction(action)) touched(ids, 'state', { action, now, result: opts.result })
 
     for (const v of all) changeView(v, action, ids, known, now, opts.result)
     patch({
@@ -881,7 +943,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           for (const id of res.change.ids) v.tombstones.add(id)
         }
       }
-      touched(res.change.ids, removed)
+      // The local step was logged when it was applied; the answer only
+      // makes the cached copies stale.
+      touched(res.change.ids, removed ? 'removed' : 'drop')
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
       // Last writer wins: with overlapping actions, each answer's counts
       // replace the previous ones, and the final answer is the freshest.
@@ -935,6 +999,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           } else if (items.some((i) => i.id === original.id)) {
             // It entered this list with the action: it leaves with it.
             items = items.filter((i) => i.id !== original.id)
+          } else if (pending.some((i) => i.id === original.id)) {
+            pending = pending.filter((i) => i.id !== original.id)
           }
         }
         if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
@@ -965,11 +1031,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     itemCache.clear()
     for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
-    versions.clear()
+    tracking.clear()
   }
 
   function markAll(kind: 'read' | 'seen' | 'archive', scope: MarkAllScope = {}) {
-    const category = scope.category ?? null
+    const actingView = scope.view === undefined ? undefined : views.get(scope.view)
+    const category =
+      scope.category !== undefined ? scope.category : actingView ? vget(actingView).category : null
     // The newest id the user could see bounds the bulk change, so whatever
     // arrived after that is left alone: the newest row of the acting view,
     // or of every list outside the archive, or the newest id of the shared
@@ -990,7 +1058,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // ids the bell counted (the reference bounds by "now" when no list
     // showed anything; the prop's newest id is the closer equivalent here).
     const own = acting?.loaded && acting.filter !== 'archived' ? seen([acting]) : undefined
-    const before = own ?? seen(shown) ?? latestIds[0]
+    const before = own ?? seen(shown) ?? latestIds.find((id) => !held.has(id))
+    // The list on screen: the acting view's tab, and its category unless
+    // the call names one.
+    const tab = acting?.tab ?? null
     // The bound covers every counted item (they all sort at or below the
     // newest one the user could see), including those on pages not loaded
     // yet: counting down only the loaded rows would leave the bell showing
@@ -1001,7 +1072,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // From a tab, the counts the change touches are not known here (which
     // items of other tabs and categories it reaches is the server's to
     // say): only the rows it changes move them, and the answer settles it.
-    if (!acting?.tab && (lists.length === 0 || shown.length > 0)) {
+    if (tab === null && (lists.length === 0 || shown.length > 0)) {
       if (kind === 'seen') {
         counts = { ...c, unseen: 0 }
       } else if (category === null) {
@@ -1017,15 +1088,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (c.categories) counts.categories = { ...c.categories, [category]: 0 }
       }
     }
-    const body: { before?: string; category?: string } = {}
+    const body: { before?: string; category?: string; tab?: string } = {}
     if (before !== undefined) body.before = before
     if (category !== null) body.category = category
+    if (tab !== null) body.tab = tab
     return optimistic(
       kind,
       (i) =>
         i.archivedAt === null &&
         (before === undefined || i.id <= before) &&
-        (category === null || i.category === category),
+        (category === null || i.category === category) &&
+        (tab === null || (i.tabs ?? []).includes(tab)),
       () => http.bulk(kind, Object.keys(body).length > 0 ? body : undefined),
       { counts }
     )
@@ -1071,6 +1144,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const store: ExternalStore<InboxViewState> = {
       ...core.store,
       subscribe(fn) {
+        // A component that kept the reference across a release (its name
+        // is free again) brings the view back rather than watching a dead one.
+        if (v.released && !views.has(name) && !destroyed) {
+          v.released = false
+          views.set(name, v)
+        }
         v.subscribers++
         v.everSubscribed = true
         const off = core.store.subscribe(fn)
@@ -1093,8 +1172,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const showPending = () => {
       const s = vget(v)
       if (s.pending.length === 0) return
-      const held = new Set(s.pending.map((i) => i.id))
-      vpatch(v, { items: [...s.pending, ...s.items.filter((i) => !held.has(i.id))], pending: [] })
+      // Each held item goes where it sorts (newest on top).
+      vpatch(v, { items: s.pending.reduce(restoreItem, s.items), pending: [] })
     }
     v.api = {
       name,
@@ -1285,6 +1364,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (get().actionError !== null) patch({ actionError: null })
     },
 
+    stats: () => ({ tracked: tracking.size, cached: itemCache.size }),
+
     releaseView(name) {
       // The default view is what `useNotifications()` and code reading
       // `view().store` without subscribing rely on: it is never released.
@@ -1321,15 +1402,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       setCounts(msg.counts)
       const known = collectKnown()
       if (msg.event === 'changed') {
-        const removed = msg.change.action === 'delete' || msg.change.action === 'retract'
-        touched(msg.change.ids, removed)
+        const { action } = msg.change
+        if (action === 'delete' || action === 'retract') touched(msg.change.ids, 'removed')
+        else if (action === 'update' || action === 'complete') touched(msg.change.ids, 'fetch')
+        else if (isStateAction(action)) {
+          touched(msg.change.ids, 'state', { action, now: new Date().toISOString() })
+        }
       } else {
         // Every arrival message is a new one: a `key()` re-send reuses the id
         // (with the same stamp, or none, when it comes fast) and its new
         // content must be fetched. The wire carries no message id, so a
         // duplicate delivery cannot be told from a re-send; Transmit
         // delivers each message once and other tabs never relay arrivals.
-        touched([msg.id], false)
+        touched([msg.id], 'fetch')
       }
       const work: Array<Promise<void>> = []
       for (const v of liveViews()) {
