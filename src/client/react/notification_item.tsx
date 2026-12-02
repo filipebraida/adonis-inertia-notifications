@@ -335,14 +335,16 @@ export const NotificationItem = memo(function NotificationItemComponent({
   )
   // Marked busy only once the change waited BUSY_DELAY_MS, and no longer
   // the moment it settles. The timer runs in an effect: none on the server.
-  const [late, setLate] = useState(false)
-  if (inFlight === undefined && late) setLate(false)
+  // The change that waited that long: another one that follows it waits
+  // again, even with no render in between where nothing was in flight.
+  const [lateFor, setLateFor] = useState<string | undefined>(undefined)
+  if (lateFor !== undefined && lateFor !== inFlight) setLateFor(undefined)
   useEffect(() => {
     if (inFlight === undefined) return undefined
-    const timer = setTimeout(() => setLate(true), BUSY_DELAY_MS)
+    const timer = setTimeout(() => setLateFor(inFlight), BUSY_DELAY_MS)
     return () => clearTimeout(timer)
   }, [inFlight])
-  const busy = inFlight !== undefined && late
+  const busy = inFlight !== undefined && lateFor === inFlight
   const busyControl = busy ? CONTROL_OF[inFlight] : undefined
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =

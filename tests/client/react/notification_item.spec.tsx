@@ -858,6 +858,35 @@ test.group('NotificationItem', (group) => {
     assert.isNull(control('toggle-archive')!.getAttribute('aria-busy'))
   })
 
+  // Fails if `late` outlives the change it was armed for: a second change that follows a
+  // slow one with no settled render in between would show busy at once.
+  test('a new change after a slow one waits BUSY_DELAY_MS again before marking the row', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    bindings.respond(() => new Promise(() => {}) as never)
+    const { root, control } = mount()
+    await act(async () => {
+      fireEvent.click(control('toggle-archive')!)
+      await tick()
+    })
+    await act(async () => {
+      await tick(BUSY_DELAY_MS + 20)
+    })
+    assert.equal(root.getAttribute('aria-busy'), 'true')
+    await act(async () => {
+      fireEvent.click(control('toggle-read')!)
+      await tick()
+    })
+    assert.isNull(root.getAttribute('aria-busy'))
+    assert.isNull(control('toggle-read')!.getAttribute('aria-busy'))
+    await act(async () => {
+      await tick(BUSY_DELAY_MS + 20)
+    })
+    assert.equal(root.getAttribute('aria-busy'), 'true')
+    assert.equal(control('toggle-read')!.getAttribute('aria-busy'), 'true')
+  })
+
   // Fails if a fast change marks the row busy at all (the busy mark flickers on every
   // click), or the timer of a change in flight outlives the item that unmounts.
   test('a change answered before BUSY_DELAY_MS never marks the row; unmounting clears the timer', async ({
@@ -874,9 +903,16 @@ test.group('NotificationItem', (group) => {
         seen.push('control')
     })
     observer.observe(root, { attributes: true, subtree: true })
+    // The click and the answer in separate acts, 50 ms apart: the change in flight renders
+    // in between, so a row marked busy at once (no delay) is seen.
     await act(async () => {
       fireEvent.click(control('toggle-archive')!)
       await tick()
+    })
+    await act(async () => {
+      await tick(50)
+    })
+    await act(async () => {
       answer(ok({ change: { action: 'archive', ids: [ID1] }, counts: counts(0, 0, 9) }))
       await tick()
     })
