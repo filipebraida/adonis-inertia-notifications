@@ -6,6 +6,7 @@ import {
   itemHref,
   listedItem,
   onInboxReplace,
+  onInboxSnooze,
   onInboxReset,
   setPendingAction,
   type InboxApi,
@@ -266,6 +267,10 @@ export function connectArrivalToasts(
   // new id's arrival shows the toast again. One toast, never two.
   const stopReplace = onInboxReplace(inbox, ({ replaces }) => closeAll([replaces]))
 
+  // A snoozed notification left the inbox: its toast closes at once (an own
+  // snooze before the server answers, or one made elsewhere).
+  const stopSnooze = onInboxSnooze(inbox, closeAll)
+
   // Another user's toasts must not stay on screen, nor their runs reach the next inbox.
   const stopReset = onInboxReset(inbox, () => {
     generation++
@@ -326,6 +331,7 @@ export function connectArrivalToasts(
     stopReceive()
     stopChange()
     stopReplace()
+    stopSnooze()
     stopReset()
     if (trackers.get(inbox) === tracker) trackers.delete(inbox)
     shown.clear()

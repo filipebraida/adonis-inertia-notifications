@@ -23,7 +23,7 @@ export { runAction, runItemAction } from './actions.js'
 // any framework reach it from the same entry as the inbox it feeds.
 export { createSeenTracker } from '../ui/seen_tracker.js'
 export type { SeenTracker, SeenTrackerOptions, VisibilitySource } from '../ui/seen_tracker.js'
-export { InboxHttpError } from './http.js'
+export { InboxHttpError, InboxTimeoutError } from './http.js'
 // A custom list that shows `actionError` itself says so, and the failed
 // action's toast stays away while it is on screen.
 export { claimActionErrors } from './action_error_toasts.js'
@@ -41,6 +41,7 @@ export type {
   OpenClick,
 } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
+export { isSnoozed } from './inbox_reducers.js'
 export type {
   ActionClick,
   PromiseMessages,

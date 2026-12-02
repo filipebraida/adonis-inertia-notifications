@@ -1,6 +1,6 @@
 // Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
 import { trans } from '../ui/translations.js'
-import { isRetiredFailure, isUnpromptedFailure, type InboxApi } from './inbox_store.js'
+import { isRetiredFailure, type InboxApi } from './inbox_store.js'
 import type { ToastApi } from './toast_store.js'
 
 /**
@@ -50,8 +50,9 @@ export function actionErrorAnnounced(error: unknown): boolean {
  * the panel closed, a custom bell, a keyboard shortcut of the app. As in
  * the reference, the text is the `inbox_update_failed` translation, read at
  * the time of the failure. Load failures are each list's own (`error`) and
- * raise nothing; neither does a failed "seen" report, which nobody asked
- * for. Returns the disposer.
+ * raise nothing; automatic actions (the "seen" reports, the snooze wake)
+ * never set `actionError` at all, so they raise nothing either. Returns the
+ * disposer.
  */
 export function connectActionErrorToasts(inbox: InboxApi, toast: ToastApi): () => void {
   let last = inbox.store.getSnapshot().actionError
@@ -72,9 +73,6 @@ export function connectActionErrorToasts(inbox: InboxApi, toast: ToastApi): () =
       return
     }
     if (error === null || (claims.get(inbox) ?? 0) > 0) return
-    // A "seen" report the tracker sent on its own (often as its list goes
-    // away): the user did nothing that failed.
-    if (isUnpromptedFailure(error)) return
     announced.add(error)
     toast.error(trans('inbox_update_failed'), { id: ACTION_ERROR_TOAST_ID })
   })

@@ -25,6 +25,7 @@ export {
   createSeenTracker,
   getNotificationsClient,
   groupItems,
+  isSnoozed,
   itemControls,
   itemHref,
   unreadCount,
@@ -171,7 +172,7 @@ export type {
 } from './notifications_provider.js'
 export type { InboxViewInitial } from '../core/inbox_store.js'
 export type { NotificationListPageProps } from '../../wire.js'
-export { InboxHttpError, claimActionErrors } from '../core/index.js'
+export { InboxHttpError, InboxTimeoutError, claimActionErrors } from '../core/index.js'
 export type { TranslationOverrides } from '../core/index.js'
 export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'

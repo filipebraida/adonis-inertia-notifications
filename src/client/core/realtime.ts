@@ -83,12 +83,20 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   }
   if (m.event !== 'changed' || typeof m.change !== 'object' || m.change === null) return false
   const change = m.change as Record<string, unknown>
-  return (
-    typeof change.action === 'string' &&
-    isAppliedAction(change.action) &&
-    Array.isArray(change.ids) &&
-    change.ids.every((id) => typeof id === 'string')
-  )
+  if (typeof change.action !== 'string' || !isAppliedAction(change.action)) return false
+  if (!Array.isArray(change.ids) || !change.ids.every((id) => typeof id === 'string')) return false
+  // Muting changes a group: its `ids` are empty and its group must be named,
+  // or the store would apply a change to nothing it can find. Every other
+  // change names the items it changed.
+  const byGroup = change.action === 'mute' || change.action === 'unmute'
+  if (byGroup) return typeof change.group === 'string' && change.group !== ''
+  if (change.ids.length === 0) return false
+  if (change.group !== undefined && typeof change.group !== 'string') return false
+  // A snooze without its time is not one the store can apply.
+  if (change.action === 'snooze') {
+    return typeof change.until === 'string' && !Number.isNaN(Date.parse(change.until))
+  }
+  return true
 }
 
 interface ChannelEntry {

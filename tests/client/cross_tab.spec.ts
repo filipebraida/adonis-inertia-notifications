@@ -121,6 +121,41 @@ test.group('connectCrossTab', (group) => {
     disposeB()
   })
 
+  // Fails if the cross-tab reader lets a group change without its group (or a snooze
+  // without its time) reach the store, or drops the well-formed ones.
+  test('lifecycle changes from another tab: well-formed ones apply, malformed ones do not', async ({
+    assert,
+  }) => {
+    const b = await tab()
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    const raw = new FakeBroadcastChannel('adonis-inertia-notifications')
+    const scope = `${b.state().identity}||${BASE}`
+    const send = (change: object) =>
+      raw.postMessage({
+        tab: 'other',
+        scope,
+        msg: { event: 'changed', change, counts: counts(2, 2) },
+      })
+    send({ action: 'mute', ids: [] })
+    send({ action: 'snooze', ids: [ID1] })
+    await tick()
+    assert.isFalse(b.state().items[0].muted)
+    assert.deepEqual(
+      b.state().items.map((i) => i.id),
+      [ID1, ID2]
+    )
+
+    send({ action: 'mute', ids: [], group: item(ID1).group })
+    send({ action: 'snooze', ids: [ID1], until: new Date(Date.now() + 3_600_000).toISOString() })
+    await tick()
+    assert.deepEqual(
+      b.state().items.map((i) => [i.id, i.muted]),
+      [[ID2, true]]
+    )
+    raw.close()
+    disposeB()
+  })
+
   test('tabs of different inboxes ignore each other', async ({ assert }) => {
     // Same browser, two tenants (or a stale tab of a previous user).
     const a = await tab({ channel: 'notifications/tenants/a/users/1' })

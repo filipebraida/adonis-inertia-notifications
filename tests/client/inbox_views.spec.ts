@@ -77,6 +77,7 @@ test.group('Inbox views | independent lists', () => {
         moreFailed: false,
         pending: [],
         holding: false,
+        verifyFrom: null,
       }
     )
     assert.isTrue(Object.isFrozen(api.view('panel').store.getServerSnapshot()))
@@ -2810,7 +2811,15 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
       // The rows beyond the fresh page are the very objects that were listed.
       assert.lengthOf(kept, 6)
       for (const row of kept) assert.include(d.snap().items, row)
-      // The next page still follows the tail.
+      // The rows below the fresh page were not read again: to verify.
+      assert.equal(d.snap().verifyFrom, id(7))
+      // `loadMore` reads them again first, a page at a time, then the next
+      // page still follows the tail.
+      await d.view.loadMore()
+      await d.view.loadMore()
+      assert.isNull(d.snap().verifyFrom)
+      assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3])
+      assert.equal(d.snap().nextCursor, id(1))
       d.table[`get ${BASE}?cursor=${id(1)}`] = list([item(id(0))], counts(9, 9, 6))
       await d.view.loadMore()
       assert.deepEqual(d.shown(), [TOP, id(8), id(7), ...P2, ...P3, id(0)])
@@ -2818,6 +2827,63 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
       d.off()
     })
   }
+
+  // Fails if the tail is never read again after a reconnect: a row deleted or archived
+  // elsewhere while realtime was down would stay listed below the first page.
+  test('after a reconnect the tail is read again page by page, and missed changes show', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    d.first(rows(P1), id(7))
+    // While realtime was down: 5 was deleted, 2 archived, 6 read elsewhere.
+    d.table[`get ${BASE}?cursor=${id(7)}`] = list(
+      [item(id(6), { readAt: 'r', seenAt: 'r' }), item(id(4)), item(id(3))],
+      counts(7, 7, 6),
+      id(3)
+    )
+    d.table[`get ${BASE}?cursor=${id(3)}`] = list([item(id(1))], counts(7, 7, 7), id(1))
+    await d.api.refresh()
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(7))
+    assert.deepEqual(d.shown(), ALL)
+
+    // The rows of the first tail page come into view: they are read again.
+    await d.view.verify()
+    assert.deepEqual(d.shown(), [...P1, id(6), id(4), id(3), id(2), id(1)])
+    assert.equal(d.snap().items[3].readAt, 'r')
+    assert.equal(d.snap().verifyFrom, id(3))
+    // The next one through `loadMore`, which verifies before it pages on.
+    await d.view.loadMore()
+    assert.deepEqual(d.shown(), [...P1, id(6), id(4), id(3), id(1)])
+    assert.isNull(d.snap().verifyFrom)
+    assert.equal(d.snap().nextCursor, id(1))
+    assert.deepEqual(
+      d.urls().filter((u) => u.includes('cursor=')),
+      [`get ${BASE}?cursor=${id(7)}`, `get ${BASE}?cursor=${id(3)}`]
+    )
+    // Nothing left to verify: verify() sends nothing.
+    await d.view.verify()
+    assert.lengthOf(
+      d.urls().filter((u) => u.includes('cursor=')),
+      2
+    )
+    d.off()
+  })
+
+  // Fails if a tail page that turns out to be the end of the list leaves a cursor to rows
+  // that no longer exist.
+  test('a tail page that ends the list ends the cursor too', async ({ assert }) => {
+    const d = await deep()
+    d.first(rows(P1), id(7))
+    // Everything below 7 but 6 was deleted elsewhere.
+    d.table[`get ${BASE}?cursor=${id(7)}`] = list([item(id(6))], counts(4, 4, 6), null)
+    await d.view.reload()
+    await d.view.loadMore()
+    assert.deepEqual(d.shown(), [...P1, id(6)])
+    assert.isNull(d.snap().nextCursor)
+    assert.isNull(d.snap().verifyFrom)
+    d.off()
+  })
 
   test('a buffer overflow during a next page: the reload it asks for keeps the pages', async ({
     assert,

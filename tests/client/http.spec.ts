@@ -1,8 +1,11 @@
 import { test } from '@japa/runner'
 
-import { InboxHttp, InboxHttpError } from '../../src/client/core/http.ts'
+import { runItemAction } from '../../src/client/core/actions.ts'
+import { InboxHttp, InboxHttpError, InboxTimeoutError } from '../../src/client/core/http.ts'
+import { createInboxApi } from '../../src/client/core/inbox_store.ts'
 import { TRANSMIT_UID_HEADER } from '../../src/wire.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, fakeClock } from './helpers.ts'
+import { BASE, ID1, counts, item, prop, tick } from './inbox_setup.ts'
 
 const ID = '0190b6e2-7c1a-7b3e-9a4f-1d2c3b4a5e6f'
 
@@ -121,5 +124,122 @@ test.group('InboxHttp', () => {
       bindings.requests.map((r) => r.url),
       ['/notifications/counts', '/t/acme/notifications/counts']
     )
+  })
+})
+
+/**
+ * Bindings whose requests answer only when the test says so (or never),
+ * recording the abort signal each one was given.
+ */
+function hangingBindings() {
+  const bindings = fakeBindings()
+  const signals: Array<AbortSignal | undefined> = []
+  const answers: Array<(res: { status: number; headers: {}; data: unknown }) => void> = []
+  bindings.request = (method, url, data, headers = {}, opts = {}) => {
+    bindings.requests.push({ method, url, data, headers })
+    signals.push(opts.signal)
+    return new Promise((resolve) => answers.push(resolve))
+  }
+  return { bindings, signals, answers }
+}
+
+test.group('InboxHttp | request timeout', () => {
+  // Fails if a request without an answer waits for good, or is left running.
+  test('a request with no answer fails after the timeout, and is aborted', async ({ assert }) => {
+    const clock = fakeClock()
+    const { bindings, signals } = hangingBindings()
+    const http = new InboxHttp(bindings, {
+      baseUrl: () => BASE,
+      uid: () => null,
+      timeout: 1000,
+      timers: clock,
+    })
+    const counting = http.counts()
+    clock.advance(999)
+    assert.isFalse(signals[0]!.aborted)
+    clock.advance(1)
+    await assert.rejects(() => counting, InboxTimeoutError)
+    assert.isTrue(signals[0]!.aborted)
+  })
+
+  // Fails if the timer outlives an answered request.
+  test('an answer in time clears the timer', async ({ assert }) => {
+    const clock = fakeClock()
+    const { bindings, answers } = hangingBindings()
+    const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null, timers: clock })
+    const counting = http.counts()
+    assert.equal(clock.pending(), 1)
+    answers[0]({ status: 200, headers: {}, data: { counts: counts(1, 1) } })
+    assert.deepEqual(await counting, { counts: counts(1, 1) })
+    assert.equal(clock.pending(), 0)
+  })
+
+  // Fails if a timed-out action keeps its item locked, stays applied or says nothing.
+  test('a timed-out action rolls back, sets actionError and releases pendingActions', async ({
+    assert,
+  }) => {
+    const clock = fakeClock()
+    const { bindings, answers } = hangingBindings()
+    const http = new InboxHttp(bindings, {
+      baseUrl: () => BASE,
+      uid: () => null,
+      timeout: 1000,
+      timers: clock,
+    })
+    const api = createInboxApi(http, { bindings })
+    api.hydrate(prop({ counts: counts(1, 1) }))
+    const action = { ...item(ID1).actions[0], url: null, result: 'Done' }
+    // Read already, so the action sends one request: its completion.
+    const read = '2026-12-01T10:00:00.000Z'
+    const target = item(ID1, { actions: [action], readAt: read, seenAt: read })
+    const view = api.view()
+    const loading = view.load()
+    answers[0]({
+      status: 200,
+      headers: {},
+      data: { items: [target], nextCursor: null, counts: counts(1, 1) },
+    })
+    await loading
+
+    const running = runItemAction(api, target, 0, bindings)
+    await tick()
+    assert.deepEqual(api.store.getSnapshot().pendingActions, { [ID1]: 0 })
+    assert.isNotNull(view.store.getSnapshot().items[0].result)
+    clock.advance(1000)
+    await running
+
+    assert.instanceOf(api.store.getSnapshot().actionError, InboxTimeoutError)
+    assert.deepEqual(api.store.getSnapshot().pendingActions, {})
+    assert.isNull(view.store.getSnapshot().items[0].result)
+  })
+
+  // Fails if a timed-out load leaves the list loading for good instead of an error a retry clears.
+  test('a timed-out load ends in the list error, and a retry loads', async ({ assert }) => {
+    const clock = fakeClock()
+    const { bindings, answers } = hangingBindings()
+    const http = new InboxHttp(bindings, {
+      baseUrl: () => BASE,
+      uid: () => null,
+      timeout: 1000,
+      timers: clock,
+    })
+    const api = createInboxApi(http, { bindings })
+    api.hydrate(prop({ counts: counts(1, 1) }))
+    const view = api.view()
+    const loading = view.load()
+    clock.advance(1000)
+    await loading
+    assert.instanceOf(view.store.getSnapshot().error, InboxTimeoutError)
+    assert.isFalse(view.store.getSnapshot().loading)
+
+    const again = view.load()
+    answers[1]({
+      status: 200,
+      headers: {},
+      data: { items: [item(ID1)], nextCursor: null, counts: counts(1, 1) },
+    })
+    await again
+    assert.isNull(view.store.getSnapshot().error)
+    assert.lengthOf(view.store.getSnapshot().items, 1)
   })
 })

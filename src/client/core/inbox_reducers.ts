@@ -9,15 +9,14 @@ export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
  * when nothing changes, so React rows keep their identity.
  */
 
+/** The change actions the store applies: every one of the wire. */
+export type AppliedAction = InboxChange['action']
+
 /**
- * The change actions the store applies. Snoozing and muting are in the
- * wire before the store learns them; until then `isRealtimeMessage` drops
- * them and nothing here sees them.
+ * The actions that change items by id. Muting changes a group (`ids` is
+ * empty), which the store applies on its own (see `applyMute`).
  */
-export type AppliedAction = Exclude<
-  InboxChange['action'],
-  'snooze' | 'unsnooze' | 'mute' | 'unmute'
->
+export type IdAction = Exclude<AppliedAction, 'mute' | 'unmute'>
 
 /**
  * Every action of the wire, `true` when the store knows how to apply it.
@@ -35,11 +34,10 @@ const ACTIONS = {
   delete: true,
   update: true,
   retract: true,
-  // TODO(etapa-3 task 9): the store applies these four.
-  snooze: false,
-  unsnooze: false,
-  mute: false,
-  unmute: false,
+  snooze: true,
+  unsnooze: true,
+  mute: true,
+  unmute: true,
 } satisfies Record<InboxChange['action'], boolean>
 
 /**
@@ -51,13 +49,36 @@ export function isAppliedAction(action: string): action is AppliedAction {
 }
 
 /** Item state changes, without the ones that remove the item or need a refetch. */
-export type ItemTransition = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete'
+export type ItemTransition =
+  'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete' | 'snooze' | 'unsnooze'
 
+/**
+ * Whether the item's snooze is still running at `now`, by this clock. For
+ * drawing only (a "snoozed until" line, a timer): which list an item is in
+ * is the server's to say, so the lists go by `snoozedUntil` being set (see
+ * `belongsTo`), and an item the server lists as snoozed stays in the
+ * snoozed list even when this clock says its time passed, until a refresh
+ * brings it back.
+ */
+export function isSnoozed(item: Pick<InboxItem, 'snoozedUntil'>, now: Date): boolean {
+  if (item.snoozedUntil === null || item.snoozedUntil === undefined) return false
+  const until = Date.parse(item.snoozedUntil)
+  return Number.isNaN(until) || until > now.getTime()
+}
+
+/** `snoozedUntil` set: held out of the inbox (the server's word, see `isSnoozed`). */
+const held = (item: InboxItem) => item.snoozedUntil !== null && item.snoozedUntil !== undefined
+
+/**
+ * Applies a state change to one item. `until` is the time a `snooze` lasts
+ * until (ISO); the change from the server carries it.
+ */
 export function transitionItem(
   item: InboxItem,
   action: ItemTransition,
   now: string,
-  result?: InboxResult
+  result?: InboxResult,
+  until?: string
 ): InboxItem {
   switch (action) {
     case 'read':
@@ -81,18 +102,56 @@ export function transitionItem(
         seenAt: item.seenAt ?? now,
         result: result ?? item.result,
       }
+    case 'snooze':
+      // The server leaves archived items alone, and a snooze needs its time.
+      if (item.archivedAt !== null || until === undefined || item.snoozedUntil === until) {
+        return item
+      }
+      return { ...item, snoozedUntil: until }
+    case 'unsnooze':
+      return held(item) ? { ...item, snoozedUntil: null } : item
   }
 }
 
-/** What one item adds to the counts: only items outside the archive count. */
-function weight(item: InboxItem | null): Pick<InboxCounts, 'unread' | 'unseen'> {
-  if (item === null || item.archivedAt !== null) return { unread: 0, unseen: 0 }
+/**
+ * What one item adds to the counts: only active items count, outside the
+ * archive and not snoozed. A snooze whose time passed by this clock counts,
+ * as the server counts it (its row is active again before it is woken):
+ * a guess the server's answer settles either way.
+ */
+function weight(item: InboxItem | null, now: Date): Pick<InboxCounts, 'unread' | 'unseen'> {
+  if (item === null || item.archivedAt !== null || isSnoozed(item, now)) {
+    return { unread: 0, unseen: 0 }
+  }
   return { unread: item.readAt === null ? 1 : 0, unseen: item.seenAt === null ? 1 : 0 }
 }
 
-/** Whether an item belongs in the list of a filter. `unread` keeps read items on purpose. */
+/**
+ * Whether an item belongs in the list of a filter. `unread` keeps read items
+ * on purpose. The snoozed list holds the items with a `snoozedUntil` that
+ * are not archived (an archived one shows only in the archive); the others
+ * the items without one.
+ */
 export function belongsTo(item: InboxItem, filter: InboxFilter): boolean {
-  return filter === 'archived' ? item.archivedAt !== null : item.archivedAt === null
+  if (filter === 'archived') return item.archivedAt !== null
+  if (item.archivedAt !== null) return false
+  return filter === 'snoozed' ? held(item) : !held(item)
+}
+
+/**
+ * Whether a listed item stays in a list once it became `next`. As
+ * `belongsTo`, except that a row the server listed with a snooze that
+ * already ended (a due row it had not woken yet: it wakes a few per read)
+ * stays in an inbox list as long as nothing snoozes it again.
+ */
+export function staysAfter(item: InboxItem, next: InboxItem, filter: InboxFilter): boolean {
+  if (belongsTo(next, filter)) return true
+  return (
+    filter !== 'archived' &&
+    filter !== 'snoozed' &&
+    next.archivedAt === null &&
+    next.snoozedUntil === item.snoozedUntil
+  )
 }
 
 /** What decides whether a new item enters a list, for the lists the client can judge alone. */
@@ -113,10 +172,11 @@ function inScope(item: InboxItem, scope: ViewScope): boolean {
 /**
  * Whether an item already listed stays after it changed (an edit can move
  * it to another category or tab). Like `belongsTo`, `unread` keeps a read
- * item, so rows do not jump out under the cursor.
+ * item, so rows do not jump out under the cursor. `listed` is the copy the
+ * list shows (see `staysAfter`).
  */
-export function staysInView(item: InboxItem, scope: ViewScope): boolean {
-  return inScope(item, scope) && belongsTo(item, scope.filter)
+export function staysInView(item: InboxItem, scope: ViewScope, listed: InboxItem = item): boolean {
+  return inScope(item, scope) && staysAfter(listed, item, scope.filter)
 }
 
 /**
@@ -130,6 +190,10 @@ export function entersView(item: InboxItem, scope: ViewScope): boolean {
   if (!inScope(item, scope)) return false
   if (scope.filter === 'archived') return item.archivedAt !== null
   if (item.archivedAt !== null) return false
+  // A snoozed item enters only the snoozed list, and only while it is held
+  // there: never an inbox list, whatever this clock says of its time.
+  if (scope.filter === 'snoozed') return held(item)
+  if (held(item)) return false
   return scope.filter !== 'unread' || item.readAt === null
 }
 
@@ -139,16 +203,22 @@ export interface ListState {
   filter: InboxFilter
 }
 
+/** What a change brings with it besides the action: a completion's result, a snooze's time. */
+export interface ChangeDetail {
+  result?: InboxResult
+  until?: string
+}
+
 /** What a change makes of one item: `null` when it removes it. */
 function nextOf(
   item: InboxItem,
-  action: AppliedAction,
+  action: IdAction,
   now: string,
-  result?: InboxResult
+  detail: ChangeDetail = {}
 ): InboxItem | null {
   if (action === 'delete' || action === 'retract') return null
   if (action === 'update') return item
-  return transitionItem(item, action, now, result)
+  return transitionItem(item, action, now, detail.result, detail.until)
 }
 
 /**
@@ -159,10 +229,10 @@ function nextOf(
 export function applyToList(
   items: InboxItem[],
   filter: InboxFilter,
-  action: AppliedAction,
+  action: IdAction,
   match: (item: InboxItem) => boolean,
   now: string,
-  result?: InboxResult
+  detail: ChangeDetail = {}
 ): InboxItem[] {
   let changed = false
   const out: InboxItem[] = []
@@ -171,9 +241,9 @@ export function applyToList(
       out.push(item)
       continue
     }
-    const next = nextOf(item, action, now, result)
+    const next = nextOf(item, action, now, detail)
     if (next !== item) changed = true
-    if (next !== null && belongsTo(next, filter)) out.push(next)
+    if (next !== null && staysAfter(item, next, filter)) out.push(next)
     else changed = true
   }
   return changed ? out : items
@@ -189,16 +259,17 @@ export function applyToList(
 export function adjustCounts(
   counts: InboxCounts,
   originals: InboxItem[],
-  action: AppliedAction,
+  action: IdAction,
   now: string,
-  result?: InboxResult
+  detail: ChangeDetail = {}
 ): InboxCounts {
   let unread = 0
   let unseen = 0
   const byCategory = new Map<string, number>()
+  const clock = new Date(now)
   for (const item of originals) {
-    const before = weight(item)
-    const after = weight(nextOf(item, action, now, result))
+    const before = weight(item, clock)
+    const after = weight(nextOf(item, action, now, detail), clock)
     const delta = after.unread - before.unread
     unread += delta
     unseen += after.unseen - before.unseen
@@ -228,15 +299,29 @@ export function adjustCounts(
  */
 export function applyChange(
   state: ListState,
-  action: AppliedAction,
+  action: IdAction,
   match: (item: InboxItem) => boolean,
   now: string,
-  result?: InboxResult
+  detail: ChangeDetail = {}
 ): { items: InboxItem[]; counts: InboxCounts } {
   return {
-    items: applyToList(state.items, state.filter, action, match, now, result),
-    counts: adjustCounts(state.counts, state.items.filter(match), action, now, result),
+    items: applyToList(state.items, state.filter, action, match, now, detail),
+    counts: adjustCounts(state.counts, state.items.filter(match), action, now, detail),
   }
+}
+
+/**
+ * Sets `muted` on every item of `group` (a thread): muting changes a group,
+ * not ids, and moves no count. The same array when nothing changes.
+ */
+export function applyMute(items: InboxItem[], group: string, muted: boolean): InboxItem[] {
+  let changed = false
+  const out = items.map((item) => {
+    if (item.group !== group || item.muted === muted) return item
+    changed = true
+    return { ...item, muted }
+  })
+  return changed ? out : items
 }
 
 /** Replaces an item in place by id; returns the same array when the id is absent. */

@@ -168,20 +168,38 @@ test.group('isRealtimeMessage', () => {
     }
   })
 
-  // The wire has these actions, the store cannot apply them yet: each is
-  // accepted by the task that teaches the store to apply it (fails if one is
-  // accepted before that, where the store would throw on it).
-  test('drops snooze and mute changes until the store applies them', ({ assert }) => {
-    for (const action of ['snooze', 'unsnooze', 'mute', 'unmute']) {
-      assert.isFalse(
-        isRealtimeMessage({ event: 'changed', change: { action, ids: [ID1] }, counts: c }),
-        action
-      )
+  // Fails if the validator drops the lifecycle changes the server sends, in their real shapes.
+  test('accepts snooze, unsnooze, mute and unmute in the shapes the server sends', ({ assert }) => {
+    const until = '2026-12-02T09:00:00.000Z'
+    for (const change of [
+      { action: 'snooze', ids: [ID1], until },
+      { action: 'unsnooze', ids: [ID1] },
+      { action: 'mute', ids: [], group: 'thread:7' },
+      { action: 'unmute', ids: [], group: 'thread:7' },
+    ]) {
+      assert.isTrue(isRealtimeMessage({ event: 'changed', change, counts: c }), change.action)
     }
-    // The shape the server sends for a group (no ids, the group) is dropped too, for now.
-    for (const action of ['mute', 'unmute']) {
-      const change = { action, ids: [], group: 'thread:7' }
-      assert.isFalse(isRealtimeMessage({ event: 'changed', change, counts: c }), action)
+  })
+
+  // Fails if a change the store cannot apply gets through: a group change without its
+  // group, an id change without ids, a snooze without a valid time.
+  test('refuses malformed lifecycle changes', ({ assert }) => {
+    for (const change of [
+      { action: 'mute', ids: [] },
+      { action: 'mute', ids: [], group: '' },
+      { action: 'unmute', ids: [], group: 7 },
+      { action: 'snooze', ids: [ID1] },
+      { action: 'snooze', ids: [ID1], until: 'tomorrow' },
+      { action: 'snooze', ids: [ID1], until: 1764666000000 },
+      // Only a group change may name no item.
+      { action: 'read', ids: [] },
+      { action: 'unsnooze', ids: [] },
+      { action: 'read', ids: [ID1], group: 7 },
+    ]) {
+      assert.isFalse(
+        isRealtimeMessage({ event: 'changed', change, counts: c }),
+        JSON.stringify(change)
+      )
     }
   })
 
@@ -905,10 +923,12 @@ test.group('startPolling', (group) => {
     dispose()
   })
 
-  test('never reloads the list, and skips before the shared prop', async ({ assert }) => {
+  test('does not reload the list while unread does not rise, and skips before the shared prop', async ({
+    assert,
+  }) => {
     const { api, urls, bindings } = inboxWith({
       ...countsRoute,
-      [`get ${BASE}`]: listOf([ID1]),
+      [`get ${BASE}`]: listOf([ID1], counts(4, 4)),
     })
     const dispose = startPolling(api, 15)
     await tick(40)
@@ -921,5 +941,27 @@ test.group('startPolling', (group) => {
     assert.isTrue(urls().length > 0)
     assert.isTrue(urls().every((u) => u === `get ${BASE}/counts`))
     dispose()
+  })
+
+  // Fails if a poll that finds more unread items (an arrival no message announced, a
+  // snooze the read brought back) leaves the open list without them, as without realtime
+  // nothing else would bring them.
+  test('a poll that finds unread rising reloads the loaded lists', async ({ assert }) => {
+    const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+    const { api, state, table } = inboxWith({
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 10) }),
+      [`get ${BASE}`]: listOf([ID1, ID2], counts(2, 2)),
+    })
+    api.hydrate(prop({ counts: counts(2, 2) }))
+    await api.view().load()
+    table[`get ${BASE}`] = listOf([NEW, ID1, ID2], counts(3, 3, 20))
+    table[`get ${BASE}/counts`] = ok({ counts: counts(3, 3, 20) })
+
+    await api.refresh({ list: false })
+
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [NEW, ID1, ID2]
+    )
   })
 })

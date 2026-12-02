@@ -134,6 +134,36 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
+### Client: snooze, mute, request timeout, tail check
+
+- `inbox.snooze(id, until)`, `unsnooze(id)`, `batch('snooze', ids, {
+until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
+  `useNotifications()`): optimistic in every view, rolled back on failure.
+  A snooze takes the item out of the inbox lists and counts (unread and
+  unseen − 1 when so) and into a loaded `snoozed` view, and closes its
+  arrival toast; muting changes `muted` on every loaded item of the group,
+  with no count, and a fetch read around it does not undo it.
+- `isSnoozed(item, now)` (client entries): the browser's clock, for drawing.
+  List membership follows `snoozedUntil` as the server sent it.
+- The store refreshes at the next snooze end (`counts.wakeAt`), immediately
+  when it already passed, in steps of at most 24 days; a snooze still due
+  after the refresh waits 5 s, doubling up to 5 minutes. A failure says
+  nothing. `destroy()` cancels it.
+- `isRealtimeMessage` (and the cross-tab reader) accept `snooze` (with a
+  valid `until`), `unsnooze`, and `mute`/`unmute` with a non-empty `group`
+  and `ids: []`; any other change must name ids.
+- **Behaviour change:** the "seen" reports and `markAllSeen()` fail silently:
+  no `actionError` (no banner, no toast), and they leave an earlier failure
+  on screen.
+- `initNotifications({ requestTimeout })` (default 30000 ms): an inbox
+  request without an answer is aborted (`InertiaBindings.request` takes an
+  optional `{ signal }`) and fails with `InboxTimeoutError`.
+- A poll (`refresh({ list: false })`) that finds unread rising reloads the
+  loaded views.
+- After a background reload merges the first page of a deep list, the rows
+  below it are "to verify" (`verifyFrom`): `view.verify()`, and `loadMore()`
+  first, read them again page by page through the same paged request.
+
 ### Collapsing with actors
 
 - `InboxMessage.collapse(minutes = 60)`: sends of the same group within

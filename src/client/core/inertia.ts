@@ -87,11 +87,16 @@ export interface InertiaBindings {
    * bindings without it leave the url to `history.replaceState`.
    */
   setUrl?(url: string, opts?: { replace?: boolean }): void
+  /**
+   * `opts.signal` aborts the request (the inbox's timeout); bindings that
+   * cannot abort may ignore it: the caller stops waiting anyway.
+   */
   request(
     method: 'get' | 'post',
     url: string,
     data?: Record<string, unknown>,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    opts?: { signal?: AbortSignal }
   ): Promise<HttpResponseLike>
 }
 
@@ -163,6 +168,7 @@ interface HttpLike {
       data?: unknown
       params?: Record<string, unknown>
       headers?: Record<string, unknown>
+      signal?: AbortSignal
     }): Promise<RawResponse>
   }
   onResponse(handler: (response: RawResponse) => RawResponse | Promise<RawResponse>): () => void
@@ -419,7 +425,7 @@ export function createInertiaBindings(
       else router.push(params)
     },
 
-    async request(method, url, data, headers = {}) {
+    async request(method, url, data, headers = {}, opts = {}) {
       // Inertia's client sends the XSRF cookie back as a header, which is
       // why we use it instead of fetch.
       const config = {
@@ -427,6 +433,7 @@ export function createInertiaBindings(
         url,
         headers: { Accept: 'application/json', ...headers },
         ...(method === 'get' ? { params: data } : { data }),
+        ...(opts.signal ? { signal: opts.signal } : {}),
       }
       let settle!: () => void
       const settled = new Promise<void>((resolve) => (settle = resolve))

@@ -21,7 +21,19 @@ import { InboxSnapshotContext, ViewInitialContext } from './notifications_provid
 /** The actions every view shares (they apply to all of them). */
 export type InboxSharedActions = Pick<
   InboxApi,
-  'read' | 'unread' | 'archive' | 'unarchive' | 'remove' | 'complete' | 'batch' | 'open' | 'refresh'
+  | 'read'
+  | 'unread'
+  | 'archive'
+  | 'unarchive'
+  | 'remove'
+  | 'complete'
+  | 'snooze'
+  | 'unsnooze'
+  | 'mute'
+  | 'unmute'
+  | 'batch'
+  | 'open'
+  | 'refresh'
 > & {
   /** Runs a notification action (visit, external link or DOM event) through this client. */
   runAction(action: ActionData): void
@@ -42,9 +54,10 @@ export type InboxSharedActions = Pick<
  */
 export type InboxViewActions = Pick<
   InboxView,
-  'load' | 'loadMore' | 'reload' | 'clearError' | 'holdArrivals' | 'showPending'
+  'load' | 'loadMore' | 'verify' | 'reload' | 'clearError' | 'holdArrivals' | 'showPending'
 > & {
   markAllRead(scope?: { category?: string | null }): Promise<void>
+  /** Silent: a failure sets no `actionError` (no banner, no toast). */
   markAllSeen(): Promise<void>
   /** With `onlyRead`, archives only what was read (the reference's "archive read"). */
   archiveAll(scope?: { category?: string | null; onlyRead?: boolean }): Promise<void>
@@ -97,6 +110,10 @@ export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedA
       unarchive: inbox.unarchive,
       remove: inbox.remove,
       complete: inbox.complete,
+      snooze: inbox.snooze,
+      unsnooze: inbox.unsnooze,
+      mute: inbox.mute,
+      unmute: inbox.unmute,
       batch: inbox.batch,
       open: inbox.open,
       refresh: inbox.refresh,
@@ -119,6 +136,7 @@ function viewActionsOf(inbox: InboxApi, view: InboxView): InboxViewActions {
       archiveAll: (scope) => inbox.archiveAll({ ...scope, ...scoped }),
       load: view.load,
       loadMore: view.loadMore,
+      verify: view.verify,
       reload: view.reload,
       clearError: view.clearError,
       holdArrivals: view.holdArrivals,

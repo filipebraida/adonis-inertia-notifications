@@ -3,7 +3,7 @@ import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts
 import { connectActionErrorToasts } from './action_error_toasts.js'
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
-import { InboxHttp } from './http.js'
+import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from './http.js'
 import { createInboxApi, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
@@ -62,6 +62,13 @@ export interface InitOptions {
    * center's panel is open, none shows, and opening it closes them.
    */
   arrivalToasts?: ArrivalToastsOption
+  /**
+   * How long an inbox request may wait for its answer, in ms (default
+   * 30000). Past it the request is aborted and fails: an action rolls back
+   * and sets `actionError` (its item's `pendingActions` lock is released),
+   * a load ends in the list's `error`, which a retry loads again.
+   */
+  requestTimeout?: number
 }
 
 /** Options that can change while the client runs. */
@@ -108,6 +115,7 @@ const OPTION_KEYS: Array<keyof InitOptions> = [
   'toasts',
   'errorToasts',
   'arrivalToasts',
+  'requestTimeout',
 ]
 
 /** `toasts` is usually an inline object: compared by its entries, not by reference. */
@@ -170,6 +178,10 @@ export function initNotifications(
   const adapter = opts.realtime || null
   const poll = opts.poll
   const crossTab = opts.crossTab ?? true
+  const requestTimeout = opts.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT
+  if (!(requestTimeout > 0) || !Number.isFinite(requestTimeout)) {
+    throw new RangeError(`${LOG_PREFIX} requestTimeout must be a positive number of ms`)
+  }
 
   const toast = createToastApi({
     settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
@@ -180,6 +192,7 @@ export function initNotifications(
   const http = new InboxHttp(bindings, {
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
+    timeout: requestTimeout,
   })
   const inbox = createInboxApi(http, { bindings })
 

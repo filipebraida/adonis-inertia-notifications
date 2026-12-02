@@ -481,6 +481,25 @@ test.group('initNotifications | setup errors', () => {
     assert.isNull(getNotificationsClient())
   })
 
+  // Fails if a request timeout that cannot work (none, negative, NaN) is taken silently.
+  test('a request timeout that is not a positive number throws', ({ assert }) => {
+    for (const requestTimeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => init(routedBindings(), { requestTimeout }), RangeError)
+    }
+    assert.isNull(getNotificationsClient())
+  })
+
+  // Fails if `requestTimeout` does not reach the inbox's requests.
+  test('requestTimeout bounds the inbox requests', async ({ assert }) => {
+    const bindings = routedBindings()
+    bindings.respond(() => new Promise(() => {}))
+    const client = init(bindings, { requestTimeout: 20 })
+    bindings.emitPage({ inbox: prop() })
+    await client.inbox.read(ID1)
+    assert.equal(client.inbox.store.getSnapshot().actionError?.name, 'InboxTimeoutError')
+    client.destroy()
+  })
+
   test('0, false, null or unset turn polling off', async ({ assert }) => {
     for (const poll of [0, false, null, undefined] as Array<number | false | null | undefined>) {
       const bindings = routedBindings()
@@ -797,6 +816,36 @@ test.group('initNotifications | arrival toasts', (group) => {
     await send()
     assert.lengthOf(toasts(), 1)
     await change('delete', 13)
+    assert.lengthOf(toasts(), 0)
+  })
+
+  // Fails if a snoozed notification keeps its arrival toast until the server answers, or
+  // a snooze made elsewhere leaves it open.
+  test('snoozing the notification closes its toast at once, here or elsewhere', async ({
+    assert,
+  }) => {
+    const { client, send, toasts, bindings } = await arrive({}, { toast: 'success' })
+    await send()
+    assert.lengthOf(toasts(), 1)
+    const snoozing = client.inbox.snooze(ID1, new Date(Date.now() + 3_600_000))
+    assert.lengthOf(toasts(), 0)
+    await snoozing
+    assert.include(
+      bindings.requests.map((r) => r.url),
+      `${BASE}/${ID1}/snooze`
+    )
+
+    await send()
+    assert.lengthOf(toasts(), 1)
+    await client.inbox.receive({
+      event: 'changed',
+      change: {
+        action: 'snooze',
+        ids: [ID1],
+        until: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+      counts: counts(0, 0, 90),
+    })
     assert.lengthOf(toasts(), 0)
   })
 
@@ -1235,18 +1284,30 @@ test.group('initNotifications | a failed inbox action with no list on screen', (
     assert.deepEqual(toasts(), [])
   })
 
-  test('a failed "seen" report (the tracker sends it; nobody asked) raises no toast', async ({
+  // Fails if an automatic action's failure (the "seen" reports, `markAllSeen()`) shows
+  // the banner (`actionError`) or a toast.
+  test('a failed "seen" report (the tracker sends it; nobody asked) raises nothing', async ({
     assert,
   }) => {
     const { client, toasts, error } = failing()
     await client.inbox.batch('seen', [ID1])
     await client.inbox.markAllSeen()
-    // Still an action error for whoever shows them, but not worth interrupting anyone.
-    assert.isNotNull(error())
+    // No banner either: nobody asked, and the next report tries again.
+    assert.isNull(error())
     assert.deepEqual(toasts(), [])
     // A change the user did ask for, right after, does raise it.
     await client.inbox.batch('read', [ID1])
     assert.lengthOf(toasts(), 1)
+  })
+
+  // Fails if an automatic "seen" report clears the failure of an action the user asked for.
+  test('a "seen" report leaves the user’s last failure on screen', async ({ assert }) => {
+    const { client, error } = failing()
+    await client.inbox.read(ID1)
+    const mine = error()
+    assert.isNotNull(mine)
+    await client.inbox.batch('seen', [ID1])
+    assert.strictEqual(error(), mine)
   })
 
   test('destroy() stops it', async ({ assert }) => {

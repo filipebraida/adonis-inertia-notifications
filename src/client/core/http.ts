@@ -7,10 +7,24 @@ import {
 } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 
-export type ItemAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'delete' | 'complete'
+export type ItemAction =
+  | 'read'
+  | 'unread'
+  | 'archive'
+  | 'unarchive'
+  | 'delete'
+  | 'complete'
+  | 'snooze'
+  | 'unsnooze'
+  | 'mute'
+  | 'unmute'
 export type BulkAction = 'read' | 'seen' | 'archive'
 /** What `POST {url}/batch` takes; `'seen'` has its own route (`seenItems`). */
-export type BatchRouteAction = 'read' | 'unread' | 'archive' | 'unarchive' | 'delete'
+export type BatchRouteAction =
+  'read' | 'unread' | 'archive' | 'unarchive' | 'delete' | 'snooze' | 'unsnooze'
+
+/** How long an inbox request may take before it fails, by default (ms). */
+export const DEFAULT_REQUEST_TIMEOUT = 30_000
 
 export interface ListQuery {
   filter?: string
@@ -18,6 +32,30 @@ export interface ListQuery {
   category?: string | null
   cursor?: string | null
   perPage?: number
+}
+
+/**
+ * An inbox request that got no answer within the timeout
+ * (`initNotifications({ requestTimeout })`). The request is aborted; the
+ * action it carried fails like any other (rolled back, `actionError`), a
+ * load ends in the list's `error`.
+ */
+export class InboxTimeoutError extends Error {
+  constructor(readonly timeout: number) {
+    super(`Inbox request got no answer within ${timeout} ms`)
+    this.name = 'InboxTimeoutError'
+  }
+}
+
+/** The timers a request's timeout runs on; tests pass their own. */
+export interface HttpTimers {
+  setTimer(fn: () => void, ms: number): unknown
+  clearTimer(handle: unknown): void
+}
+
+const realTimers: HttpTimers = {
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
 /** A response outside 2xx from the inbox routes. */
@@ -38,7 +76,13 @@ export class InboxHttpError extends Error {
 export class InboxHttp {
   constructor(
     private bindings: InertiaBindings,
-    private opts: { baseUrl: () => string; uid: () => string | null }
+    private opts: {
+      baseUrl: () => string
+      uid: () => string | null
+      /** Ms before a request without an answer fails ({@link DEFAULT_REQUEST_TIMEOUT}). */
+      timeout?: number
+      timers?: HttpTimers
+    }
   ) {}
 
   list(q: ListQuery): Promise<ListResponse> {
@@ -76,9 +120,12 @@ export class InboxHttp {
     return this.send('post', this.path(action), body)
   }
 
-  /** At most 100 ids per call (the server's limit). 404 when the app turned `selectable` off. */
-  batch(action: BatchRouteAction, ids: string[]): Promise<ChangeResponse> {
-    return this.send('post', this.path('batch'), { action, ids })
+  /**
+   * At most 100 ids per call (the server's limit). 404 when the app turned
+   * `selectable` off. `until` (ISO) is the time of a `snooze`.
+   */
+  batch(action: BatchRouteAction, ids: string[], until?: string): Promise<ChangeResponse> {
+    return this.send('post', this.path('batch'), until ? { action, ids, until } : { action, ids })
   }
 
   /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */
@@ -101,12 +148,35 @@ export class InboxHttp {
     const uid = this.opts.uid()
     if (uid !== null) headers[TRANSMIT_UID_HEADER] = uid
 
-    const res = await this.bindings.request(
-      method,
-      url,
-      body as Record<string, unknown> | undefined,
-      headers
-    )
+    // A request the server never answers would keep its action open (the
+    // item's lock, its step) or its list loading for good: past the timeout
+    // it fails, and the request is aborted where the transport allows it.
+    const timeout = this.opts.timeout ?? DEFAULT_REQUEST_TIMEOUT
+    const timers = this.opts.timers ?? realTimers
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    let timer: unknown = null
+    const expired = new Promise<never>((_, reject) => {
+      timer = timers.setTimer(() => {
+        timer = null
+        reject(new InboxTimeoutError(timeout))
+        controller?.abort()
+      }, timeout)
+    })
+    let res: Awaited<ReturnType<InertiaBindings['request']>>
+    try {
+      res = await Promise.race([
+        this.bindings.request(
+          method,
+          url,
+          body as Record<string, unknown> | undefined,
+          headers,
+          controller ? { signal: controller.signal } : undefined
+        ),
+        expired,
+      ])
+    } finally {
+      if (timer !== null) timers.clearTimer(timer)
+    }
     if (res.status < 200 || res.status >= 300) throw new InboxHttpError(res.status, res.data)
     return res.data as T
   }

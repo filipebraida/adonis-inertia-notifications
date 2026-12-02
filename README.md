@@ -742,7 +742,9 @@ for (;;) {
     if (!byOwner.has(owner)) byOwner.set(owner, { target, rows: [] })
     byOwner.get(owner)!.rows.push({
       // Your mapping: whatever your toDatabase() stored.
-      message: InboxMessage.make(content.title).body(content.body ?? '').type(row.type),
+      message: InboxMessage.make(content.title)
+        .body(content.body ?? '')
+        .type(row.type),
       sourceId: `facteur:${row.id}`,
       sentAt: new Date(row.created_at),
       readAt: row.read_at ? new Date(row.read_at) : null,
@@ -1141,18 +1143,19 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option          | Default           | Description                                                                                                                   |
-| --------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `realtime`      | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                         |
-| `poll`          | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                 |
-| `fallbackPoll`  | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on. |
-| `crossTab`      | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
-| `toasts`        | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
-| `maxToasts`     | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
-| `errorToasts`   | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                          |
-| `arrivalToasts` | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).             |
-| `flashKey`      | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
-| `sharedProp`    | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
+| Option           | Default           | Description                                                                                                                                             |
+| ---------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `realtime`       | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                                                   |
+| `poll`           | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                                           |
+| `fallbackPoll`   | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on.                           |
+| `crossTab`       | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                                                       |
+| `toasts`         | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                                                     |
+| `maxToasts`      | `5`               | Alias of `toasts.limit` (which wins).                                                                                                                   |
+| `errorToasts`    | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                                                    |
+| `arrivalToasts`  | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).                                       |
+| `requestTimeout` | `30000`           | Ms an inbox request may wait for its answer; then it is aborted and fails (an action rolls back with `actionError`, a load ends in the list's `error`). |
+| `flashKey`       | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                                             |
+| `sharedProp`     | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                                           |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -2446,24 +2449,26 @@ Shared state (the same in every view):
 
 View state:
 
-| State        | Type                              | Description                                                          |
-| ------------ | --------------------------------- | -------------------------------------------------------------------- |
-| `filter`     | `'all' \| 'unread' \| 'archived'` | The built-in filter of the list.                                     |
-| `category`   | `string \| null`                  | The category the list is narrowed to.                                |
-| `tab`        | `string \| null`                  | A configured tab key.                                                |
-| `items`      | `InboxItem[]`                     | The loaded page(s) of the list; empty until `load()`.                |
-| `pending`    | `InboxItem[]`                     | Arrivals held behind a "N new" pill (`holdArrivals`), newest first.  |
-| `loaded`     | `boolean`                         | `load()` ran at least once for the current filter, category and tab. |
-| `loading`    | `boolean`                         | A list request of this view is in flight.                            |
-| `nextCursor` | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                  |
-| `moreFailed` | `boolean`                         | `error` came from `loadMore()`: the loaded rows are still the list.  |
-| `error`      | `Error \| null`                   | The last failed load of this view.                                   |
-| `holding`    | `boolean`                         | `holdArrivals(true)` is on.                                          |
+| State        | Type                              | Description                                                                                                                       |
+| ------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `filter`     | `'all' \| 'unread' \| 'archived'` | The built-in filter of the list.                                                                                                  |
+| `category`   | `string \| null`                  | The category the list is narrowed to.                                                                                             |
+| `tab`        | `string \| null`                  | A configured tab key.                                                                                                             |
+| `items`      | `InboxItem[]`                     | The loaded page(s) of the list; empty until `load()`.                                                                             |
+| `pending`    | `InboxItem[]`                     | Arrivals held behind a "N new" pill (`holdArrivals`), newest first.                                                               |
+| `loaded`     | `boolean`                         | `load()` ran at least once for the current filter, category and tab.                                                              |
+| `loading`    | `boolean`                         | A list request of this view is in flight.                                                                                         |
+| `nextCursor` | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                                                                               |
+| `moreFailed` | `boolean`                         | `error` came from `loadMore()`: the loaded rows are still the list.                                                               |
+| `error`      | `Error \| null`                   | The last failed load of this view.                                                                                                |
+| `holding`    | `boolean`                         | `holdArrivals(true)` is on.                                                                                                       |
+| `verifyFrom` | `string \| null`                  | Rows with an id below it are "to verify": a background reload read the first page again but not the pages below (see `verify()`). |
 
 | Action                                 | Description                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `load({ filter?, category?, tab? })`   | Fetch the first page of this view. Omitted fields keep their value, `null` clears. Changing one clears the list while it loads; a new `load()` supersedes a `load`/`loadMore` in flight. `load('unread')` still works. Waits for the shared prop when called before it.                                                                         |
-| `loadMore()`                           | Fetch the next page of this view.                                                                                                                                                                                                                                                                                                               |
+| `loadMore()`                           | Fetch the next page of this view. While rows are to verify (`verifyFrom`), it reads their next page again first (`verify()`).                                                                                                                                                                                                                   |
+| `verify()`                             | Read again the next page of the rows to verify, through the same paged request, and merge it: a row deleted, archived or changed elsewhere while realtime was down leaves or updates, nothing is listed twice, the cursor stays right. Call it when the first such row scrolls into view.                                                       |
 | `reload()`                             | Load this view's scope again in the background (also on the hook). The rows stay on screen until the fresh first page lands: with one page loaded it replaces the list; with several it is merged (its rows replace their copies, a listed row within its range that it lacks leaves, new ones enter, the rows below and the next cursor stay). |
 | `prime(initial, { hydrating? })`       | Start a view nothing renders yet on a scope and, with `items`, on a page the server rendered (`useNotifications({ view, initial })` does it). The rows stay only if the server's page event follows with their `revision` (or, with `hydrating`, on the first page load); otherwise the view reloads once in the background.                    |
 | `holdArrivals(hold)` / `showPending()` | While held, new arrivals wait in `pending` instead of entering `items` (rows stay still under the reader); `showPending()` puts them on top, `holdArrivals(false)` too. Counts move regardless.                                                                                                                                                 |
@@ -2474,10 +2479,12 @@ View state:
 | `complete(id, action)`                 | Completes an item with the `result` of its action at that index (422, rolled back, when the action declares none).                                                                                                                                                                                                                              |
 | `markAllRead({ category? })`           | Marks every item read, or one category's, up to the newest row this view shows.                                                                                                                                                                                                                                                                 |
 | `archiveAll({ category?, onlyRead? })` | Archives every item, or one category's, up to the newest row this view shows. With `onlyRead: true`, only the read ones (the unread stay, and so do the counts). No built-in control calls it with `onlyRead`: wire it to a menu item of your own (`renderHeader`).                                                                             |
-| `markAllSeen()`                        | Call when the panel opens.                                                                                                                                                                                                                                                                                                                      |
-| `batch(action, ids)`                   | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete'` on the given ids, in requests of 100, each optimistic with its own rollback. `'seen'` always works; the others answer 404 (an `actionError`) when `selectable` is off.                                                                                                   |
+| `markAllSeen()`                        | Call when the panel opens. Silent, like the seen reports of the lists: a failure rolls back and sets no `actionError` (no banner, no toast); the next call or report tries again.                                                                                                                                                               |
+| `snooze(id, until)` / `unsnooze(id)`   | Snooze an item until a `Date` (out of the inbox lists and counts at once, into a loaded `'snoozed'` list), or end its snooze. An invalid `until` rejects with a `TypeError` and sends nothing. The item comes back by itself, on top and unread: the store refreshes when `counts.wakeAt` comes.                                                |
+| `mute(item)` / `unmute(item)`          | Mute or unmute the item's thread (`item.group`): every loaded item of the group shows `muted` at once, in every list; no count moves. Nothing is sent for an item without a group or a thread already in that state.                                                                                                                            |
+| `batch(action, ids, { until? })`       | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete' \| 'snooze' \| 'unsnooze'` on the given ids, in requests of 100, each optimistic with its own rollback. `'snooze'` needs `until`. `'seen'` always works and fails silently; the others answer 404 (an `actionError`) when `selectable` is off.                            |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                                                                                                      |
-| `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`).                                                                                                                                                                                                                                                                               |
+| `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`; with it, the views still reload when the counts show more unread items than the store knew). A failure shows nothing.                                                                                                                                                          |
 | `runItemAction(item, index, event?)`   | Run an item's action and save its `result` once it succeeded; see Action results.                                                                                                                                                                                                                                                               |
 | `runAction(action)`                    | Run an item action: Inertia visit, external link or DOM event.                                                                                                                                                                                                                                                                                  |
 
@@ -2554,6 +2561,29 @@ than the copy from before the action.
 `markAllSeen()` from a view on a category marks that category's items only,
 so the unseen count moves by the rows changed, not to zero, until the
 server answers.
+
+Actions nobody asked for are silent: the "seen" reports the lists send as
+rows come into view, `markAllSeen()` (also when your own code calls it) and
+the snooze wake below. Their failure rolls back without setting
+`actionError`, so neither a list's banner nor a toast says anything, and an
+earlier failure of the user's stays on screen; they try again at the next
+report, call or wake.
+
+Snoozed items: a view on `filter: 'snoozed'` lists the running snoozes (the
+server decides: an item it lists there stays, even when the browser's clock
+says its time passed, until a refresh brings it back). `isSnoozed(item, now)`
+compares with the browser's clock, for drawing only. The store arms one
+timer at the next snooze end (`counts.wakeAt`, or an earlier `snoozedUntil`
+of a loaded item), at most 24 days ahead at a time, and calls `refresh()`:
+the read on the server brings the item back on top under a new id. A snooze
+still due after that refresh is tried again after 5 s, then a wait that
+doubles up to 5 minutes. Without realtime, that refresh (and a poll that
+finds more unread items than the store knew) is what brings the item to an
+open list.
+
+Muting is by thread: `mute(item)` marks every loaded item of `item.group`,
+and a page or an item fetched around the mute (read before the server had
+it) still shows it muted; one read after it shows what the server says.
 
 `itemHref(item)` returns the url a row may render as `<a href>`, or
 `undefined` when there is none or the url rule refuses it. Render the row as
