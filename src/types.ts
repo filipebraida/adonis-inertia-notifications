@@ -26,6 +26,13 @@ export interface InboxConfig {
    * installed and registered; `false` keeps the inbox offline even then.
    */
   realtime?: 'auto' | false
+  /**
+   * Toast titles, descriptions and action texts (and the inbox's) go through
+   * `ctx.i18n` when the app has it, so a translation key can stand for the
+   * text. `false` sends them as written, only filling the `{placeholders}`:
+   * for apps whose literal texts could clash with a key. Defaults to true.
+   */
+  translate?: boolean
 }
 
 export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {

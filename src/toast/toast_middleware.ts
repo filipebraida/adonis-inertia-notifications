@@ -1,12 +1,39 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 
-import { TOASTS_HEADER } from '../wire.js'
+import { TOASTS_HEADER, type ToastData } from '../wire.js'
 import { translatorOf } from '../i18n.js'
 import { previousToasts, toastFlashKey } from './flash.js'
 
 // Kept here too, where it was first exported.
 export { TOASTS_HEADER }
+
+/**
+ * The largest header value the middleware sends. Servers and proxies
+ * commonly refuse a header block over 8 KB (nginx and Node's defaults are
+ * 8 or 16 KB for all headers together), and a response refused there loses
+ * far more than its toasts.
+ */
+export const MAX_TOASTS_HEADER_BYTES = 8192
+
+const encode = (toasts: ToastData[]) =>
+  Buffer.from(JSON.stringify(toasts), 'utf8').toString('base64')
+
+/**
+ * The newest toasts whose encoded list fits in the header, in the order
+ * they were queued, and how many were left out.
+ */
+function fitHeader(toasts: ToastData[]): { value: string; dropped: number } {
+  const kept: ToastData[] = []
+  let value = encode(kept)
+  for (let index = toasts.length - 1; index >= 0; index--) {
+    const next = encode([toasts[index], ...kept])
+    if (next.length > MAX_TOASTS_HEADER_BYTES) break
+    kept.unshift(toasts[index])
+    value = next
+  }
+  return { value, dropped: toasts.length - kept.length }
+}
 
 /**
  * Delivers the toasts nobody rendered. Register it after the session
@@ -17,10 +44,14 @@ export { TOASTS_HEADER }
  *   `flashToasts` picks them up. Toasts flashed by the previous request and
  *   not rendered yet go along, since flash messages only last one request
  *   and a redirect chain would otherwise lose them.
- * - A JSON response to a non-Inertia request (a fetch from the client) gets
- *   them in a header, base64 so any UTF-8 title survives as a header value.
- * - Anything else has no way to show them, and they are dropped rather than
- *   resurfacing on some unrelated later page.
+ * - Any other response to a non-Inertia request (a fetch or `useHttp` call
+ *   answered with JSON, a 204, text, a file…) gets them in a header, base64
+ *   so any UTF-8 title survives as a header value. They are not flashed as
+ *   well, so a toast never shows twice. The header is kept under
+ *   `MAX_TOASTS_HEADER_BYTES`: the newest toasts that fit are sent, and the
+ *   rest are dropped with a warning in the log.
+ * - An Inertia response that is not a page has no way to show them, and
+ *   they are dropped rather than resurfacing on some unrelated later page.
  * - An error that escapes the handler keeps them in the flash, like a
  *   redirect, and is rethrown as is.
  */
@@ -77,9 +108,16 @@ export default class ToastMiddleware {
 
     if (queue.isEmpty()) return
 
-    if (!request.header('X-Inertia') && this.#isJson(ctx)) {
-      const json = JSON.stringify(queue.drain(translatorOf(ctx)))
-      response.header(TOASTS_HEADER, Buffer.from(json, 'utf8').toString('base64'))
+    if (!request.header('X-Inertia')) {
+      // Whatever the body (JSON, none, text, a file), the caller reads
+      // headers: `fromHeaders()` for a fetch, the http client on its own.
+      const { value, dropped } = fitHeader(queue.drain(translatorOf(ctx)))
+      if (dropped > 0) {
+        ctx.logger.warn(
+          `adonis-inertia-notifications: ${dropped} toast(s) dropped, the header would exceed ${MAX_TOASTS_HEADER_BYTES} bytes`
+        )
+      }
+      response.header(TOASTS_HEADER, value)
       return
     }
 
@@ -87,23 +125,5 @@ export default class ToastMiddleware {
     // middleware's `flash()`, which is worth spotting when debugging.
     ctx.logger.debug('adonis-inertia-notifications: toasts discarded, nothing could deliver them')
     queue.drain()
-  }
-
-  #isJson(ctx: HttpContext): boolean {
-    const type = ctx.response.getHeader('Content-Type')
-    if (typeof type === 'string' && type.includes('application/json')) return true
-
-    // The content type of a returned value is only set when the body is
-    // written, after this middleware, so the body is checked with the same
-    // rule the response serializer uses: any object except bytes, RegExp
-    // and Date goes out as JSON (models, paginators and DTOs included).
-    const body: unknown = ctx.response.content?.[0]
-    return (
-      body !== null &&
-      typeof body === 'object' &&
-      !(body instanceof Uint8Array) &&
-      !(body instanceof RegExp) &&
-      !(body instanceof Date)
-    )
   }
 }

@@ -14,6 +14,7 @@ test.group('defineConfig', () => {
       pruneAfterDays: 90,
       actions: { unread: true, archive: true, delete: true, complete: true },
       realtime: 'auto',
+      translate: true,
     })
   })
 

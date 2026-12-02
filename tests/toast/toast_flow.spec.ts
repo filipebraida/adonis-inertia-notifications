@@ -94,6 +94,27 @@ async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
     return '<p>hi</p>'
   })
   router.get('/plain', () => ({ ok: true }))
+  router.get('/no-content', (ctx: HttpContext) => {
+    ctx.toast.success('Deleted')
+    return ctx.response.noContent()
+  })
+  router.get('/empty', (ctx: HttpContext) => {
+    ctx.toast.success('Empty')
+  })
+  router.get('/text', (ctx: HttpContext) => {
+    ctx.toast.info('Text')
+    ctx.response.header('Content-Type', 'text/plain')
+    return 'done'
+  })
+  router.get('/error-text', (ctx: HttpContext) => {
+    ctx.toast.error('Nope')
+    return ctx.response.status(422).send('nope')
+  })
+  router.get('/many', (ctx: HttpContext) => {
+    // Each toast is about 1.5 KB once encoded: together far over the limit.
+    for (let i = 0; i < 12; i++) ctx.toast.info(`Toast ${i} ${'x'.repeat(900)}`)
+    return ctx.response.noContent()
+  })
   router.get('/dto', (ctx: HttpContext) => {
     ctx.toast.success('X')
     return new (class Dto {
@@ -249,10 +270,51 @@ test.group('Toast flow', (group) => {
     assert.deepEqual(await rendered(agent), {})
   })
 
-  test('other responses discard the queue', async ({ assert }) => {
+  test('any other response carries the toasts in the header too, never also flashed', async ({
+    assert,
+  }) => {
     const { agent } = await setup()
-    const res = await agent.get('/html')
+    for (const [url, title, code] of [
+      ['/no-content', 'Deleted', 204],
+      ['/empty', 'Empty', 200],
+      ['/text', 'Text', 200],
+      ['/html', 'lost', 200],
+      ['/error-text', 'Nope', 422],
+    ] as const) {
+      const res = await agent.get(url)
+      assert.equal(res.status, code, url)
+      const header = res.headers['x-notifications-toasts']
+      assert.isString(header, url)
+      assert.deepEqual(
+        decode(header).map((t: ToastData) => t.title),
+        [title],
+        url
+      )
+      assert.deepEqual(await rendered(agent), {}, url)
+    }
+  })
+
+  test('an Inertia request answered without a page discards the queue', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/no-content').set('X-Inertia', 'true')
     assert.isUndefined(res.headers['x-notifications-toasts'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('the header stays under 8 KB: the newest toasts that fit are kept', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/many')
+    const header: string = res.headers['x-notifications-toasts']
+    assert.isAtMost(header.length, 8192)
+    const kept = decode(header).map((t: ToastData) => t.title.split(' ').slice(0, 2).join(' '))
+    assert.isAbove(kept.length, 0)
+    assert.isBelow(kept.length, 12)
+    // The newest, in the order they were queued.
+    assert.deepEqual(
+      kept,
+      Array.from({ length: kept.length }, (_, i) => `Toast ${12 - kept.length + i}`)
+    )
+    // Dropped, not carried to the next page.
     assert.deepEqual(await rendered(agent), {})
   })
 
@@ -335,6 +397,15 @@ test.group('Toast flow', (group) => {
     const { agent } = await setup()
     const res = await agent.get('/i18n/render')
     assert.equal(res.body.notifications.toasts[0].title, 'Salvo: Fatura')
+  })
+
+  test('translate: false sends texts as written, placeholders still filled', async ({ assert }) => {
+    const { agent } = await setup({ translate: false })
+    const res = await agent.get('/i18n/json')
+    const [toast] = decode(res.headers['x-notifications-toasts'])
+    assert.equal(toast.title, 'toasts.saved')
+    assert.equal(toast.description, 'toasts.saved_body')
+    assert.equal(toast.actions[0].label, 'toasts.open')
   })
 
   test('i18n keys are translated in the JSON header', async ({ assert }) => {

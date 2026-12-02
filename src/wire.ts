@@ -185,10 +185,11 @@ export interface ToastData {
   duration?: number | null
   actions: ActionData[]
   /**
-   * An icon name the client resolves; `null` uses the type's icon. A name,
-   * never a url: it must not be used as an image `src`.
+   * An icon name the client resolves; `null` uses the type's icon and
+   * `false` shows no icon (nor image). A name, never a url: it must not be
+   * used as an image `src`.
    */
-  icon: string | null
+  icon: string | false | null
   /**
    * Image url shown in place of the icon, such as an avatar. Only rooted
    * paths and http(s) urls reach the client; anything else is `null`.

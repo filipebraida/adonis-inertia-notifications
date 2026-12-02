@@ -5,7 +5,7 @@ import { v7 } from 'uuid'
 import { translate, type Translator } from '../i18n.js'
 import { isImageUrl } from '../url_rule.js'
 import type { ToastData, ToastPosition, ToastType } from '../types.js'
-import type { ToastAction } from './toast_action.js'
+import { ToastAction } from './toast_action.js'
 
 export type { ToastData, ToastPosition, ToastType }
 
@@ -47,7 +47,7 @@ export class Toast {
   /** `undefined` leaves the choice to the client, `null` is persistent. */
   #duration: number | null | undefined = undefined
   #actions: ToastAction[] = []
-  #icon: string | null = null
+  #icon: string | false | null = null
   #image: string | null = null
   #progress: number | null = null
   #dismissible = true
@@ -152,16 +152,26 @@ export class Toast {
     return this
   }
 
-  action(action: ToastAction): this {
+  /**
+   * Adds a button: a `ToastAction`, or a label with a url for the common
+   * case of a GET visit, `.action('View', '/invoices/1')`.
+   */
+  action(action: ToastAction | string, url?: string): this {
+    if (typeof action === 'string') {
+      const made = ToastAction.make(action)
+      if (url !== undefined) made.url(url)
+      action = made
+    }
     this.#actions.push(action)
     return this
   }
 
   /**
-   * An icon name the client resolves, in place of the type's icon. It is a
-   * name, never a url: the client must not use it as an image `src`.
+   * An icon name the client resolves, in place of the type's icon; `false`
+   * shows no icon at all, `null` goes back to the type's icon. It is a name,
+   * never a url: the client must not use it as an image `src`.
    */
-  icon(name: string | null): this {
+  icon(name: string | false | null): this {
     this.#icon = name
     return this
   }

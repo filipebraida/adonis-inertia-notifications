@@ -104,6 +104,30 @@ test.group('Toast', (group) => {
     assert.deepEqual(json.actions, [ToastAction.make('Ver').url('/a').toJSON()])
   })
 
+  test("icon(false) asks for no icon at all, null for the type's icon", ({ assert }) => {
+    assert.isFalse(Toast.info('x').icon(false).toJSON().icon)
+    assert.isFalse(JSON.parse(JSON.stringify(Toast.info('x').icon(false))).icon)
+    assert.isNull(Toast.info('x').icon(false).icon(null).toJSON().icon)
+    assert.equal(Toast.info('x').icon('bell').toJSON().icon, 'bell')
+  })
+
+  test('action(label, url) is a shorthand for a GET action', ({ assert }) => {
+    const json = Toast.info('x').action('Ver', '/invoices/1').toJSON()
+    assert.deepEqual(json.actions, [ToastAction.make('Ver').url('/invoices/1').toJSON()])
+    // Mixed with full actions, in the order given.
+    const mixed = Toast.info('x')
+      .action(ToastAction.make('Undo').post('/undo'))
+      .action('Open', '/open')
+      .toJSON()
+    assert.deepEqual(
+      mixed.actions.map((a) => [a.label, a.method, a.url]),
+      [
+        ['Undo', 'post', '/undo'],
+        ['Open', 'get', '/open'],
+      ]
+    )
+  })
+
   test('loading is persistent unless given a duration', ({ assert }) => {
     const json = Toast.loading('Importing').toJSON()
     assert.equal(json.type, 'loading')

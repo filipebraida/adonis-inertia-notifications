@@ -22,6 +22,7 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
       complete: config.actions?.complete ?? true,
     },
     realtime: config.realtime ?? 'auto',
+    translate: config.translate ?? true,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {

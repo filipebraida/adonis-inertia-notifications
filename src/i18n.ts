@@ -1,5 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 
+import { activeConfig } from './registry.js'
+
 /**
  * Translation helpers shared by inbox items and toasts. Both store or keep
  * their texts untranslated, with placeholder values, and resolve them when
@@ -18,9 +20,12 @@ export type Translator = {
 
 /**
  * The request's `ctx.i18n`. It only exists when the app installed
- * @adonisjs/i18n (and its locale middleware), so it is read loosely.
+ * @adonisjs/i18n (and its locale middleware), so it is read loosely. With
+ * `translate: false` in the config there is none, so texts go out as
+ * written (as the reference's `translate` switch).
  */
 export function translatorOf(ctx: HttpContext): Translator {
+  if (activeConfig().translate === false) return null
   return (ctx as { i18n?: Translator }).i18n ?? null
 }
 
