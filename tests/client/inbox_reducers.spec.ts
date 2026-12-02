@@ -3,7 +3,7 @@ import { test } from '@japa/runner'
 
 import {
   adjustCounts,
-  applyChange,
+  applyToList,
   entersView,
   restoreItem,
   transitionItem,
@@ -35,34 +35,25 @@ test.group('Inbox reducers', () => {
     assert.equal(next.seenAt, 's')
   })
 
+  // The store applies a change with `applyToList` (each list) and `adjustCounts` (once,
+  // over the items it changes): these exercise the two as the store calls them.
   test('archived items do not count', ({ assert }) => {
-    const state = {
-      items: [item('a', { archivedAt: 'x' })],
-      counts: { unread: 1, unseen: 1, at: 0 },
-      filter: 'archived' as const,
-    }
-    const out = applyChange(state, 'read', () => true, NOW)
-    assert.strictEqual(out.counts, state.counts)
+    const c = { unread: 1, unseen: 1, at: 0 }
+    assert.strictEqual(adjustCounts(c, [item('a', { archivedAt: 'x' })], 'read', NOW), c)
   })
 
-  test('no match keeps the same arrays', ({ assert }) => {
-    const state = {
-      items: [item('a')],
-      counts: { unread: 1, unseen: 1, at: 0 },
-      filter: 'all' as const,
-    }
-    const out = applyChange(state, 'read', () => false, NOW)
-    assert.strictEqual(out.items, state.items)
-    assert.strictEqual(out.counts, state.counts)
+  test('no match keeps the same array', ({ assert }) => {
+    const items = [item('a')]
+    assert.strictEqual(
+      applyToList(items, 'all', 'read', () => false, NOW),
+      items
+    )
+    const c = { unread: 1, unseen: 1, at: 0 }
+    assert.strictEqual(adjustCounts(c, [], 'read', NOW), c)
   })
 
   test('counts never go below zero', ({ assert }) => {
-    const state = {
-      items: [item('a')],
-      counts: { unread: 0, unseen: 0, at: 0 },
-      filter: 'all' as const,
-    }
-    assert.deepEqual(applyChange(state, 'delete', () => true, NOW).counts, {
+    assert.deepEqual(adjustCounts({ unread: 0, unseen: 0, at: 0 }, [item('a')], 'delete', NOW), {
       unread: 0,
       unseen: 0,
       at: 0,

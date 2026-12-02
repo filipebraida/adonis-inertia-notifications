@@ -21,8 +21,9 @@ export type IdAction = Exclude<AppliedAction, 'mute' | 'unmute'>
 /**
  * Every action of the wire, `true` when the store knows how to apply it.
  * `satisfies` makes the build fail when the wire type gains an action this
- * list misses. The ones still `false` are dropped like unknown actions:
- * each turns `true` with the store code that applies it.
+ * list misses. Today the store applies them all; an action added to the wire
+ * starts `false` (dropped like an unknown action) until the store code that
+ * applies it turns it `true`.
  */
 const ACTIONS = {
   read: true,
@@ -239,12 +240,6 @@ export function entersView(item: InboxItem, scope: ViewScope): boolean {
   return scope.filter !== 'unread' || item.readAt === null
 }
 
-export interface ListState {
-  items: InboxItem[]
-  counts: InboxCounts
-  filter: InboxFilter
-}
-
 /** What a change brings with it besides the action: a completion's result, a snooze's time. */
 export interface ChangeDetail {
   result?: InboxResult
@@ -333,23 +328,6 @@ export function adjustCounts(
     next.categories = categories
   }
   return next
-}
-
-/**
- * Applies a change to one list and adjusts the counts by what the matching
- * items of that list contributed before and after.
- */
-export function applyChange(
-  state: ListState,
-  action: IdAction,
-  match: (item: InboxItem) => boolean,
-  now: string,
-  detail: ChangeDetail = {}
-): { items: InboxItem[]; counts: InboxCounts } {
-  return {
-    items: applyToList(state.items, state.filter, action, match, now, detail),
-    counts: adjustCounts(state.counts, state.items.filter(match), action, now, detail),
-  }
 }
 
 /**
