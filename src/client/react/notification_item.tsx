@@ -353,7 +353,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
   const onItemBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (options === null) return
     const next = event.relatedTarget
-    const itemElement = event.currentTarget.closest('[data-inbox-item]') ?? event.currentTarget
+    const itemElement =
+      event.currentTarget.closest<HTMLElement>('[data-inbox-item]') ?? event.currentTarget
     if (
       next instanceof Node &&
       itemElement !== event.currentTarget &&
