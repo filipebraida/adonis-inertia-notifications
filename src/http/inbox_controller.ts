@@ -151,9 +151,13 @@ export class InboxController {
   batch = this.#handle(async (ctx, target) => {
     if (!this.manager.config.selectable) throw new HttpStop(404, 'Not found')
     const payload = await batchValidator.validate(ctx.request.all())
-    this.#ensureEnabled(payload.action)
-    const ids = await this.manager.mark(target, payload.ids, payload.action, this.#exceptUid(ctx))
-    return this.#changed(target, { action: payload.action, ids })
+    const { action } = payload
+    // The validator already knows snoozing; the manager learns it with the
+    // snooze routes. Until then the batch answers as for a disabled action.
+    if (action === 'snooze' || action === 'unsnooze') throw new HttpStop(404, 'Not found')
+    this.#ensureEnabled(action)
+    const ids = await this.manager.mark(target, payload.ids, action, this.#exceptUid(ctx))
+    return this.#changed(target, { action, ids })
   })
 
   /**

@@ -118,8 +118,17 @@ export type InboxResult = {
 }
 
 /**
+ * Someone behind an item, as the client receives it. An alias, not an
+ * interface: it is nested in page props (see `ActionData`).
+ */
+export type InboxActor = { name: string; avatar: string | null }
+
+/**
  * One item as the client receives it, already translated. An alias, not an
  * interface: `inbox.page()` sends items as page props (see `ActionData`).
+ *
+ * The lifecycle fields (`snoozedUntil`, `muted`, `actors`, `actorCount`,
+ * `total`) are always present, so a client never has to default them.
  */
 export type InboxItem = {
   id: string
@@ -146,6 +155,22 @@ export type InboxItem = {
   archivedAt: string | null
   result: InboxResult | null
   createdAt: string
+  /**
+   * When a snoozed item comes back; `null` when it is not snoozed. A past
+   * time means it is due: the server wakes it on the next read.
+   */
+  snoozedUntil: string | null
+  /** The item's `group` is muted for this notifiable (in this tenant). */
+  muted: boolean
+  /**
+   * Who is behind the item, newest first, at most a few: the actors of a
+   * collapsed item, or `[actor]` for a plain one (`[]` without an actor).
+   */
+  actors: InboxActor[]
+  /** How many distinct actors the item has, `actors` being only the first of them. */
+  actorCount: number
+  /** How many notifications the item stands for: 1, or more once collapsed. */
+  total: number
 }
 
 /**
@@ -170,6 +195,12 @@ export type InboxCounts = {
   categories?: Record<string, number>
   /** Same as `categories`, for each configured tab. Only present with `tabs`. */
   tabs?: Record<string, number>
+  /**
+   * The earliest time a snoozed item comes back (ISO), so the client can
+   * set one timer and reload then, without the snoozed items loaded. Only
+   * present while something is snoozed.
+   */
+  wakeAt?: string
 }
 
 /**
@@ -208,7 +239,16 @@ export interface InboxChange {
     | 'delete'
     | 'update'
     | 'retract'
+    | 'snooze'
+    | 'unsnooze'
+    | 'mute'
+    | 'unmute'
+  /** The items changed; `[]` for `mute` and `unmute`, which change a group. */
   ids: string[]
+  /** `snooze`: when the items come back (ISO). */
+  until?: string
+  /** `mute` and `unmute`: the group muted or unmuted. */
+  group?: string
 }
 
 /**
@@ -320,7 +360,7 @@ export type InboxSharedProp = {
  * `await inbox.page(ctx)` for it without a cast.
  */
 export type NotificationListPageProps = {
-  filter: 'all' | 'unread' | 'archived'
+  filter: 'all' | 'unread' | 'snoozed' | 'archived'
   /** The configured tab the list was read with, or `null`. */
   tab: string | null
   /** The category the list was read with, or `null`. */
@@ -334,7 +374,8 @@ export type NotificationListPageProps = {
 }
 
 /**
- * `GET /`. Query string: `filter` (`all`, `unread`, `archived`), `tab` (a
+ * `GET /`. Query string: `filter` (`all`, `unread`, `snoozed`, `archived`;
+ * `all` and `unread` leave snoozed items out until they come back), `tab` (a
  * configured tab key), `category` (a configured category key, or any stored
  * value when none are configured), `cursor` and `per_page`. They compose:
  * a tab narrows the filter, a category narrows the tab. An unknown tab or
@@ -366,7 +407,11 @@ export interface CountsResponse {
 /**
  * What the server publishes on a notifiable's realtime channel. `arrived`
  * carries only the id: the client fetches the item when it needs it.
+ * `replaces` names the id the item had before it moved to the top under a
+ * new one (a collapse, a `key()` replace, a snooze waking up): the client
+ * drops the old one. `quiet` arrivals (a throttled or `quiet()` send) are
+ * counted and listed, without a toast or `onArrival`.
  */
 export type RealtimeMessage =
-  | { event: 'arrived'; id: string; counts: InboxCounts }
+  | { event: 'arrived'; id: string; counts: InboxCounts; replaces?: string; quiet?: true }
   | { event: 'changed'; change: InboxChange; counts: InboxCounts }

@@ -1,0 +1,223 @@
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { test } from '@japa/runner'
+import { compile } from 'tempura'
+
+import { stubsRoot } from '../../stubs/main.js'
+import { BASE_URL, DIALECT, setupApp, teardownApp } from '../helpers.js'
+
+type Db = Awaited<ReturnType<typeof setupApp>>['db']
+
+const TABLES = ['inbox_notifications', 'inbox_mutes']
+
+/** The body of a migration stub as `make` publishes it, without its export header. */
+async function renderStub(name: string): Promise<string> {
+  const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
+  const data = {
+    app: { migrationsPath: (file: string) => `database/migrations/${file}` },
+    time: 1700000000000,
+    exports: () => '',
+  }
+  return `${compile(source, { props: Object.keys(data) })(data).trim()}\n`
+}
+
+/** Writes migrations into a scratch directory of tests/tmp and returns its relative path. */
+async function migrationsDir(name: string, files: Record<string, string>): Promise<string> {
+  const dir = `tests/tmp/${name}`
+  await rm(new URL(`${dir}/`, BASE_URL), { recursive: true, force: true })
+  await mkdir(new URL(`${dir}/`, BASE_URL), { recursive: true })
+  for (const [file, contents] of Object.entries(files)) {
+    await writeFile(new URL(`${dir}/${file}`, BASE_URL), contents)
+  }
+  return dir
+}
+
+/** better-sqlite3 answers rows, pg `{ rows }` and mysql2 `[rows, fields]`. */
+function rowsOf(result: any): Record<string, any>[] {
+  if (Array.isArray(result)) return Array.isArray(result[0]) ? result[0] : result
+  return result.rows
+}
+
+const byName = <T extends { name: string }>(list: T[]) =>
+  [...list].sort((a, b) => a.name.localeCompare(b.name))
+
+/**
+ * What the database itself says about a table: every column (type,
+ * nullability, default) and every index (unique or not, columns in order).
+ * Sorted by name, since `ALTER TABLE ADD COLUMN` appends where a create puts
+ * the column elsewhere, and column order changes nothing.
+ */
+async function describeTable(db: Db, table: string) {
+  const raw = async (sql: string, bindings: unknown[] = []) =>
+    rowsOf(await db.rawQuery(sql, bindings as any[]))
+
+  if (DIALECT === 'sqlite') {
+    const info = await raw(`pragma table_info(${table})`)
+    const columns = info.map((c) => ({
+      name: c.name,
+      type: c.type,
+      nullable: c.notnull === 0,
+      default: c.dflt_value,
+      primary: c.pk > 0,
+    }))
+    const indexes = []
+    for (const index of await raw(`pragma index_list(${table})`)) {
+      const parts = await raw(`pragma index_info(${JSON.stringify(index.name)})`)
+      indexes.push({
+        name: index.name,
+        unique: index.unique === 1,
+        columns: parts.sort((a, b) => a.seqno - b.seqno).map((p) => p.name),
+      })
+    }
+    return { columns: byName(columns), indexes: byName(indexes) }
+  }
+
+  if (DIALECT === 'pg') {
+    const info = await raw(
+      `select column_name, data_type, is_nullable, column_default, character_maximum_length
+         from information_schema.columns
+        where table_schema = current_schema() and table_name = ?`,
+      [table]
+    )
+    const columns = info.map((c) => ({
+      name: c.column_name,
+      type: c.data_type,
+      nullable: c.is_nullable === 'YES',
+      default: c.column_default,
+      length: c.character_maximum_length,
+    }))
+    const defined = await raw(
+      `select indexname, indexdef from pg_indexes
+        where schemaname = current_schema() and tablename = ?`,
+      [table]
+    )
+    const indexes = defined.map((i) => ({ name: i.indexname, definition: i.indexdef }))
+    return { columns: byName(columns), indexes: byName(indexes) }
+  }
+
+  const info = await raw(
+    `select column_name as name, column_type as type, is_nullable as nullable,
+            column_default as dflt
+       from information_schema.columns
+      where table_schema = database() and table_name = ?`,
+    [table]
+  )
+  const columns = info.map((c) => ({
+    name: c.name,
+    type: c.type,
+    nullable: c.nullable === 'YES',
+    default: c.dflt,
+  }))
+  const parts = await raw(
+    `select index_name as name, non_unique as nonUnique, seq_in_index as seq,
+            column_name as col, sub_part as sub
+       from information_schema.statistics
+      where table_schema = database() and table_name = ?`,
+    [table]
+  )
+  const indexes = new Map<string, { name: string; unique: boolean; columns: string[] }>()
+  for (const part of parts.sort((a, b) => a.seq - b.seq)) {
+    const index = indexes.get(part.name) ?? {
+      name: part.name as string,
+      unique: Number(part.nonUnique) === 0,
+      columns: [] as string[],
+    }
+    index.columns.push(part.sub ? `${part.col}(${part.sub})` : part.col)
+    indexes.set(part.name, index)
+  }
+  return { columns: byName(columns), indexes: byName([...indexes.values()]) }
+}
+
+async function describeSchema(db: Db) {
+  const schema: Record<string, Awaited<ReturnType<typeof describeTable>>> = {}
+  for (const table of TABLES) schema[table] = await describeTable(db, table)
+  return schema
+}
+
+async function schemaOf(migrations: string) {
+  const { app, db } = await setupApp({ migrations: [migrations] })
+  try {
+    return await describeSchema(db)
+  } finally {
+    await teardownApp(app)
+  }
+}
+
+test.group('lifecycle migration', (group) => {
+  group.each.timeout(30_000)
+  group.teardown(async () => {
+    for (const dir of ['schema-fresh', 'schema-legacy']) {
+      await rm(new URL(`tests/tmp/${dir}/`, BASE_URL), { recursive: true, force: true })
+    }
+  })
+
+  // Fails if the suite's alter migration drifts from the stub apps get, so
+  // the tests below would prove the schema of a file nobody publishes.
+  test('the suite runs the published alter stub', async ({ assert }) => {
+    const suite = await readFile(new URL('tests/migrations/2_inbox_lifecycle.ts', BASE_URL), 'utf8')
+    assert.equal(suite, await renderStub('inbox_lifecycle'))
+  })
+
+  // Fails if the alter stub and the create stub disagree on any column,
+  // default or index: an upgraded app would run on another schema than a
+  // new one.
+  test('the old table plus the alter one is the new create stub, column by column', async ({
+    assert,
+  }) => {
+    const upgraded = await schemaOf('tests/migrations')
+    const fresh = await schemaOf(
+      await migrationsDir('schema-fresh', {
+        '1_create_inbox_notifications_table.ts': await renderStub('inbox_notifications'),
+      })
+    )
+    assert.deepEqual(upgraded, fresh)
+
+    // And the schema has what the lifecycle needs, so two empty or equally
+    // wrong descriptions cannot pass.
+    const notifications = upgraded.inbox_notifications
+    const throttled = notifications.columns.find((c) => c.name === 'throttled')
+    assert.isDefined(throttled)
+    assert.isFalse(throttled!.nullable)
+    const names = notifications.indexes.map((i) => i.name)
+    assert.includeMembers(names, ['inbox_notifications_snoozed', 'inbox_notifications_collapse'])
+    assert.includeMembers(
+      upgraded.inbox_mutes.columns.map((c) => c.name),
+      ['id', 'notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'created_at']
+    )
+    assert.include(
+      upgraded.inbox_mutes.indexes.map((i) => i.name),
+      'inbox_mutes_unique'
+    )
+  })
+
+  // Fails if the alter migration's down() leaves anything behind (or fails),
+  // so a rollback would not give back the first release's table.
+  test('rolling the alter one back gives the old table back', async ({ assert }) => {
+    const legacy = await schemaOf(
+      await migrationsDir('schema-legacy', {
+        '1_create_inbox_notifications_table.ts': await readFile(
+          new URL('tests/migrations/1_create_inbox_notifications_table.ts', BASE_URL),
+          'utf8'
+        ),
+      })
+    )
+
+    const { app, db } = await setupApp()
+    try {
+      const { MigrationRunner } = await import('@adonisjs/lucid/migration')
+      const down = new MigrationRunner(db, app, {
+        direction: 'down',
+        step: 1,
+        connectionName: 'primary',
+      })
+      await down.run()
+      if (down.error) throw down.error
+      const rolledBack = await describeSchema(db)
+      assert.deepEqual(rolledBack.inbox_notifications, legacy.inbox_notifications)
+      assert.isFalse(await db.connection().schema.hasTable('inbox_mutes'))
+    } finally {
+      await teardownApp(app)
+    }
+  })
+})

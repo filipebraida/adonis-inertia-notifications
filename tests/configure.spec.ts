@@ -32,10 +32,13 @@ const APP_DIR = new URL('./tests/tmp/configure-app/', BASE_URL)
  * Runs the real Configure command against a scratch app, so the codemods
  * actually rewrite adonisrc.ts and start/kernel.ts.
  */
-async function runConfigure(times = 1) {
+async function runConfigure(times = 1, migrations: Record<string, string> = {}) {
   await rm(APP_DIR, { recursive: true, force: true })
   await mkdir(new URL('start/', APP_DIR), { recursive: true })
   await mkdir(new URL('database/migrations/', APP_DIR), { recursive: true })
+  for (const [name, contents] of Object.entries(migrations)) {
+    await writeFile(new URL(`database/migrations/${name}`, APP_DIR), contents)
+  }
   await writeFile(new URL('adonisrc.ts', APP_DIR), ADONISRC)
   await writeFile(new URL('start/kernel.ts', APP_DIR), KERNEL)
   await writeFile(new URL('package.json', APP_DIR), JSON.stringify({ type: 'module' }))
@@ -72,6 +75,20 @@ async function runConfigure(times = 1) {
 }
 
 const read = (path: string) => readFile(new URL(path, APP_DIR), 'utf8')
+
+/**
+ * The create migration as the first release published it: no lifecycle
+ * schema, which is what tells configure the app needs the alter one.
+ */
+const LEGACY_CREATE = readFile(
+  new URL('tests/migrations/1_create_inbox_notifications_table.ts', BASE_URL),
+  'utf8'
+)
+
+async function published(suffix: string) {
+  const files = await readdir(new URL('database/migrations/', APP_DIR))
+  return files.filter((file) => file.endsWith(suffix))
+}
 
 test.group('configure', (group) => {
   // The codemods load ts-morph, which is slow to start (more so under c8).
@@ -119,6 +136,33 @@ test.group('configure', (group) => {
       migrations.filter((file) => file.endsWith('_create_inbox_notifications_table.ts')),
       1
     )
+  })
+
+  // Fails if configure stops adding the alter migration to apps that ran the
+  // first create migration, or adds it on every run.
+  test('publishes the lifecycle migration once for an app with the old table', async ({
+    assert,
+  }) => {
+    await runConfigure(2, {
+      '1700000000000_create_inbox_notifications_table.ts': await LEGACY_CREATE,
+    })
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
+    const lifecycle = await published('_inbox_lifecycle.ts')
+    assert.lengthOf(lifecycle, 1)
+    assert.match(lifecycle[0], /^\d+_inbox_lifecycle\.ts$/)
+    // After the create one, so it runs on an existing table.
+    assert.isAbove(Number.parseInt(lifecycle[0]), 1700000000000)
+    assert.include(await read(`database/migrations/${lifecycle[0]}`), 'alterTable')
+  })
+
+  // Fails if a new app gets the alter migration on top of a create one that
+  // already has the lifecycle schema (its migrate would fail).
+  test('a new app gets only the create migration, however often it runs', async ({ assert }) => {
+    await runConfigure(2)
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
+    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
   })
 
   test('prints the next steps', async ({ assert }) => {

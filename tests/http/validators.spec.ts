@@ -1,0 +1,122 @@
+import { test } from '@japa/runner'
+
+import { defineConfig } from '../../src/define_config.js'
+import {
+  batchValidator,
+  listValidator,
+  MAX_SNOOZE_DAYS,
+  snoozeValidator,
+} from '../../src/http/validators.js'
+
+const DAY = 24 * 60 * 60 * 1000
+const at = (offset: number) => new Date(Date.now() + offset).toISOString()
+const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
+
+/** Resolves to the validation messages, or `[]` when the payload passes. */
+async function errorsOf(run: () => Promise<unknown>): Promise<string[]> {
+  try {
+    await run()
+    return []
+  } catch (error) {
+    return ((error as { messages?: Array<{ field: string }> }).messages ?? []).map(
+      (message) => message.field
+    )
+  }
+}
+
+test.group('snoozeValidator', () => {
+  // Fails if the rule stops bounding `until` from below (with the clock skew).
+  test('refuses a time in the past, beyond a minute of clock skew', async ({ assert }) => {
+    assert.deepEqual(await errorsOf(() => snoozeValidator.validate({ until: at(-5 * 60_000) })), [
+      'until',
+    ])
+    // Half a minute behind: a client clock running slow still snoozes.
+    const skewed = await snoozeValidator.validate({ until: at(-30_000) })
+    assert.instanceOf(skewed.until, Date)
+  })
+
+  // Fails if the cap goes, which MySQL's TIMESTAMP (ending in 2038) needs.
+  test(`refuses more than ${MAX_SNOOZE_DAYS} days ahead`, async ({ assert }) => {
+    assert.equal(MAX_SNOOZE_DAYS, 366)
+    assert.deepEqual(
+      await errorsOf(() => snoozeValidator.validate({ until: at(MAX_SNOOZE_DAYS * DAY + 60_000) })),
+      ['until']
+    )
+    assert.deepEqual(
+      await errorsOf(() => snoozeValidator.validate({ until: '2040-01-01T00:00:00Z' })),
+      ['until']
+    )
+    const edge = await snoozeValidator.validate({ until: at(MAX_SNOOZE_DAYS * DAY - 60_000) })
+    assert.instanceOf(edge.until, Date)
+  })
+
+  // Fails if an offset is ignored or turned into the server's local time.
+  test('accepts ISO with a time zone and reads it as that instant', async ({ assert }) => {
+    const target = new Date(Date.now() + DAY)
+    target.setUTCMilliseconds(0)
+    const shifted = new Date(target.getTime() - 3 * 60 * 60 * 1000)
+    // The same instant, written at UTC-03:00.
+    const local = shifted.toISOString().replace('Z', '-03:00')
+    const { until } = await snoozeValidator.validate({ until: local })
+    assert.equal(until.getTime(), target.getTime())
+    const utc = await snoozeValidator.validate({ until: target.toISOString() })
+    assert.equal(utc.until.getTime(), target.getTime())
+  })
+
+  // Fails if a date without a zone is accepted: it would be read in the
+  // server's zone, which is not the user's.
+  test('refuses a date without a time zone, or not a date at all', async ({ assert }) => {
+    const local = at(DAY).replace('Z', '')
+    for (const until of [local, 'tomorrow', '', 3, null]) {
+      assert.deepEqual(
+        await errorsOf(() => snoozeValidator.validate({ until })),
+        ['until'],
+        String(until)
+      )
+    }
+    assert.deepEqual(await errorsOf(() => snoozeValidator.validate({})), ['until'])
+  })
+})
+
+test.group('batchValidator', () => {
+  // Fails if snoozing in bulk can go without a time.
+  test('requires `until` only when the action is snooze', async ({ assert }) => {
+    assert.deepEqual(
+      await errorsOf(() => batchValidator.validate({ action: 'snooze', ids: [ID] })),
+      ['until']
+    )
+    const snooze = await batchValidator.validate({ action: 'snooze', ids: [ID], until: at(DAY) })
+    assert.instanceOf(snooze.until, Date)
+    const unsnooze = await batchValidator.validate({ action: 'unsnooze', ids: [ID] })
+    assert.equal(unsnooze.action, 'unsnooze')
+    const read = await batchValidator.validate({ action: 'read', ids: [ID] })
+    assert.equal(read.action, 'read')
+  })
+
+  // Fails if the batch `until` skips the snooze bounds.
+  test('holds a batch `until` to the snooze bounds', async ({ assert }) => {
+    assert.deepEqual(
+      await errorsOf(() =>
+        batchValidator.validate({ action: 'snooze', ids: [ID], until: at(-DAY) })
+      ),
+      ['until']
+    )
+  })
+
+  // Fails if mute slips into the batch actions: it is per group, not per id.
+  test('does not take mute', async ({ assert }) => {
+    assert.deepEqual(await errorsOf(() => batchValidator.validate({ action: 'mute', ids: [ID] })), [
+      'action',
+    ])
+  })
+})
+
+test.group('listValidator', () => {
+  // Fails if the list route refuses the Snoozed tab's filter.
+  test('accepts filter=snoozed', async ({ assert }) => {
+    const validator = listValidator(defineConfig())
+    const { filter } = await validator.validate({ filter: 'snoozed' })
+    assert.equal(filter, 'snoozed')
+    assert.deepEqual(await errorsOf(() => validator.validate({ filter: 'muted' })), ['filter'])
+  })
+})

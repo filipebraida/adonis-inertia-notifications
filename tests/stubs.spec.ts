@@ -43,6 +43,22 @@ test.group('stubs', () => {
     assert.notInclude(output, 'table.json(')
   })
 
+  // Fails if the alter stub stops rendering (tempura chokes on a backtick
+  // in a comment) or loses its destination.
+  test('lifecycle migration stub renders its destination and alters the table', async ({
+    assert,
+  }) => {
+    for (const name of ['inbox_notifications', 'inbox_lifecycle']) {
+      const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
+      assert.notInclude(source, '`', name)
+    }
+    const source = await readFile(join(stubsRoot, 'make/migration/inbox_lifecycle.stub'), 'utf8')
+    const output = render(source)
+    assert.include(output, '"to":"database/migrations/1700000000000_inbox_lifecycle.ts"')
+    assert.include(output, 'alterTable(this.tableName')
+    assert.include(output, 'createTable(this.mutesTableName')
+  })
+
   test('notification stub renders an inbox-aware notification class', async ({ assert }) => {
     const source = await readFile(join(stubsRoot, 'make/notification.stub'), 'utf8')
     const output = render(source)

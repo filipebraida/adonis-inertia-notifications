@@ -141,6 +141,39 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
 }
 
 /**
+ * The throttle of each category: a category the inbox can store (a
+ * configured one, once any is configured) and a window that can count.
+ * Whether `@adonisjs/limiter` is installed is checked at boot, where the
+ * container is known.
+ */
+function throttleProblems(config: ResolvedInboxConfig): string[] {
+  const problems: string[] = []
+  const categories = Object.keys(config.categories)
+  const positive = (value: unknown) => Number.isInteger(value) && (value as number) > 0
+  for (const [key, rule] of Object.entries(config.throttle)) {
+    if (!KEY.test(key)) {
+      problems.push(
+        `throttle "${key}" must start with a letter and only use letters, digits, "-" and "_"`
+      )
+    }
+    // Without configured categories any stored category may be throttled,
+    // as tabs may name any.
+    if (categories.length > 0 && !categories.includes(key)) {
+      problems.push(`throttle uses the category "${key}", which is not configured`)
+    }
+    if (typeof rule !== 'object' || rule === null) {
+      problems.push(`throttle "${key}" must be { limit, seconds }`)
+      continue
+    }
+    if (!positive(rule.limit)) problems.push(`throttle "${key}": limit must be a positive integer`)
+    if (!positive(rule.seconds)) {
+      problems.push(`throttle "${key}": seconds must be a positive integer`)
+    }
+  }
+  return problems
+}
+
+/**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
@@ -162,6 +195,8 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
       archive: config.actions?.archive ?? true,
       delete: config.actions?.delete ?? true,
       complete: config.actions?.complete ?? true,
+      snooze: config.actions?.snooze ?? true,
+      mute: config.actions?.mute ?? true,
     },
     realtime: config.realtime ?? 'auto',
     translate: config.translate ?? true,
@@ -169,6 +204,9 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     categoryFilter: chips,
     tabs: [...(config.tabs ?? [])],
     selectable: config.selectable ?? true,
+    mutesTable: config.mutesTable ?? 'inbox_mutes',
+    throttle: { ...config.throttle },
+    throttleStore: config.throttleStore ?? null,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -177,7 +215,7 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     ])
   }
 
-  const problems = [...centerProblems(resolved), ...chipProblems]
+  const problems = [...centerProblems(resolved), ...chipProblems, ...throttleProblems(resolved)]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   return resolved

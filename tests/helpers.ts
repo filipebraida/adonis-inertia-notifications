@@ -22,11 +22,19 @@ export const BASE_URL = new URL('../', import.meta.url)
 const usePg = process.env.DB === 'pg'
 const useMysql = process.env.DB === 'mysql'
 
+/**
+ * The suite's migrations: the create migration as the first release
+ * published it, then the lifecycle alter one, so every test runs on the
+ * schema an upgraded app has. `tests/inbox/schema.spec.ts` proves it is the
+ * schema a new app gets from the current create stub.
+ */
+const MIGRATIONS = ['tests/migrations']
+
 const sqlite = {
   client: 'better-sqlite3' as const,
   connection: { filename: ':memory:' },
   useNullAsDefault: true,
-  migrations: { paths: ['tests/migrations'] },
+  migrations: { paths: MIGRATIONS },
 }
 
 const server = usePg
@@ -39,7 +47,7 @@ const server = usePg
         password: process.env.PG_PASSWORD ?? 'root',
         database: process.env.PG_DATABASE ?? 'inbox_pkg_test',
       },
-      migrations: { paths: ['tests/migrations'] },
+      migrations: { paths: MIGRATIONS },
     }
   : useMysql
     ? {
@@ -55,11 +63,12 @@ const server = usePg
           // fetches when told to. Never copy this to an app's config.
           allowPublicKeyRetrieval: true,
         },
-        migrations: { paths: ['tests/migrations'] },
+        migrations: { paths: MIGRATIONS },
       }
     : null
 
-const connections = { primary: server ?? sqlite }
+/** The database the suite runs on: `sqlite`, `pg` or `mysql`. */
+export const DIALECT: 'sqlite' | 'pg' | 'mysql' = usePg ? 'pg' : useMysql ? 'mysql' : 'sqlite'
 
 /**
  * Boots a real app with SQLite in memory, session, i18n and inertia, then
@@ -71,8 +80,14 @@ export async function setupApp(
     providers?: ProviderNode['file'][]
     /** `memory` stores sessions where a test can read them, as the Japa session plugin does. */
     sessionStore?: 'cookie' | 'memory'
+    /** Migration directories, relative to the package root; `tests/migrations` by default. */
+    migrations?: string[]
   } = {}
 ) {
+  const base = server ?? sqlite
+  const connections = {
+    primary: { ...base, migrations: { paths: opts.migrations ?? MIGRATIONS } },
+  }
   const ignitor = new IgnitorFactory()
     .withCoreConfig()
     .withCoreProviders()
@@ -126,8 +141,8 @@ export async function setupApp(
     // memory gives for free.
     await db.rawQuery(
       usePg
-        ? 'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions CASCADE'
-        : 'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions'
+        ? 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, adonis_schema, adonis_schema_versions CASCADE'
+        : 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, adonis_schema, adonis_schema_versions'
     )
   }
   const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'primary' })

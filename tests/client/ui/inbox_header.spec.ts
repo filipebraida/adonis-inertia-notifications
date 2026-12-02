@@ -209,7 +209,7 @@ test.group('inbox header helpers', () => {
       category: null,
     })
     assert.equal(listScope('/inbox?filter=bogus', { ...s, ready: false }).filter, 'all')
-    assert.deepEqual(INBOX_FILTERS, ['all', 'unread', 'archived'])
+    assert.deepEqual(INBOX_FILTERS, ['all', 'unread', 'snoozed', 'archived'])
   })
 
   test('adds an item the user selects at the end, and leaves out one the user unselects', ({
@@ -247,7 +247,10 @@ test.group('inbox header helpers', () => {
   test('listScope reads the shared table of urls as the server does', ({ assert }) => {
     for (const c of SCOPE_CASES) {
       const state = shared({
-        allowedActions: c.archive ? ALL : ['read', 'unread'],
+        allowedActions: [
+          ...(c.archive ? ALL : ['read', 'unread']),
+          ...(c.snooze === false ? [] : ['snooze', 'unsnooze']),
+        ],
       })
       assert.deepEqual(listScope(`/inbox?${c.query}`, state), c.scope, c.query)
     }

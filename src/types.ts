@@ -52,7 +52,22 @@ export interface InboxConfig {
   perPage?: number
   maxPerPage?: number
   pruneAfterDays?: number
-  actions?: { unread?: boolean; archive?: boolean; delete?: boolean; complete?: boolean }
+  actions?: {
+    unread?: boolean
+    archive?: boolean
+    delete?: boolean
+    complete?: boolean
+    /**
+     * Snoozing and the Snoozed tab. Turned off, snoozes already made still
+     * end on time. Defaults to true.
+     */
+    snooze?: boolean
+    /**
+     * Muting a group (a thread). Turned off, the stored mutes stay but are
+     * neither applied nor shown. Defaults to true.
+     */
+    mute?: boolean
+  }
   /**
    * `'auto'` plugs in the Transmit broadcaster when @adonisjs/transmit is
    * installed and registered; `false` keeps the inbox offline even then.
@@ -86,6 +101,28 @@ export interface InboxConfig {
   tabs?: InboxTabConfig[]
   /** Let users select items to change them together (`/batch`). Defaults to true. */
   selectable?: boolean
+  /** The table of muted groups. Defaults to `inbox_mutes`. */
+  mutesTable?: string
+  /**
+   * At most `limit` notifications of a category reach a notifiable every
+   * `seconds`; the rest are stored as throttled and arrive quietly (counted
+   * and listed, no toast). Keys are category keys (configured ones, once
+   * any is configured). Needs `@adonisjs/limiter`.
+   */
+  throttle?: Record<string, InboxThrottleConfig>
+  /**
+   * The `@adonisjs/limiter` store the throttle counts in; its default store
+   * when left out or `null`.
+   */
+  throttleStore?: string | null
+}
+
+/** The throttle of one category: at most `limit` notifications every `seconds`. */
+export interface InboxThrottleConfig {
+  /** A positive integer. */
+  limit: number
+  /** The window, a positive integer of seconds. */
+  seconds: number
 }
 
 export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions' | 'categoryFilter'>> & {

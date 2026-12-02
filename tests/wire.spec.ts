@@ -21,6 +21,33 @@ const checks: Array<true> = [
   true as Same<types.ChangeResponse, wire.ChangeResponse>,
 ]
 
+/**
+ * Compile-time: the lifecycle fields (snooze, mute, collapse, throttle).
+ * Each line stops compiling if its field leaves the contract.
+ */
+const counts: wire.InboxCounts = { unread: 0, unseen: 0, at: 0, wakeAt: '2026-12-03T00:00:00.000Z' }
+export const lifecycle = {
+  snooze: { action: 'snooze', ids: ['a'], until: counts.wakeAt } satisfies wire.InboxChange,
+  unsnooze: { action: 'unsnooze', ids: ['a'] } satisfies wire.InboxChange,
+  mute: { action: 'mute', ids: [], group: 'discussion:3' } satisfies wire.InboxChange,
+  unmute: { action: 'unmute', ids: [], group: 'discussion:3' } satisfies wire.InboxChange,
+  arrived: {
+    event: 'arrived',
+    id: 'b',
+    replaces: 'a',
+    quiet: true,
+    counts,
+  } satisfies wire.RealtimeMessage,
+  item: {
+    snoozedUntil: null,
+    muted: false,
+    actors: [{ name: 'Ana', avatar: null }],
+    actorCount: 1,
+    total: 1,
+  } satisfies Pick<wire.InboxItem, 'snoozedUntil' | 'muted' | 'actors' | 'actorCount' | 'total'>,
+  filter: 'snoozed' satisfies wire.NotificationListPageProps['filter'],
+}
+
 test.group('wire module', () => {
   test('imports and augments nothing, so a browser build can use it', async ({ assert }) => {
     assert.lengthOf(checks, 6)

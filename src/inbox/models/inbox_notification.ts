@@ -11,6 +11,36 @@ function parseJson<T>(value: unknown): T {
   return (typeof value === 'string' ? JSON.parse(value) : value) as T
 }
 
+/** An actor as a collapsed row keeps it: `key` tells two actors apart. */
+export interface StoredActor {
+  key: string
+  name: string
+  avatar: string | null
+}
+
+/**
+ * What the `collapsed` JSON column holds. Read and written in JS (after a
+ * locked select), never with JSON SQL functions, which differ per dialect.
+ *
+ * - A collapsing row: `actors` (the newest few, newest first), `actorKeys`
+ *   (a short hash of every actor key seen in the window) and `total`.
+ * - A keyed row (`key()`): `keyed: true` and `once`, the `once()` keys it
+ *   was already sent with.
+ * - Either: `ids`, the ids the row had before it moved to the top under a
+ *   new one (the newest few).
+ *
+ * The two shapes never mix: a collapsing message cannot have a key.
+ */
+export type CollapsedState = {
+  v: 1
+  actors?: StoredActor[]
+  actorKeys?: string[]
+  total?: number
+  keyed?: true
+  once?: string[]
+  ids?: string[]
+} | null
+
 export class InboxNotification extends BaseModel {
   // Overridden by the provider's boot() with the configured table name.
   static table = 'inbox_notifications'
@@ -51,6 +81,10 @@ export class InboxNotification extends BaseModel {
   @column({ consume: (value: unknown) => Boolean(value) })
   declare quiet: boolean
 
+  /** Stored past its category's throttle: it arrived quietly. */
+  @column({ consume: (value: unknown) => Boolean(value) })
+  declare throttled: boolean
+
   @column.dateTime()
   declare readAt: DateTime | null
 
@@ -73,10 +107,10 @@ export class InboxNotification extends BaseModel {
   declare collapsesUntil: DateTime | null
 
   @column({
-    prepare: (value: unknown) => (value === null ? null : JSON.stringify(value)),
-    consume: (value: unknown) => (value === null ? null : parseJson<unknown>(value)),
+    prepare: (value: CollapsedState) => (value === null ? null : JSON.stringify(value)),
+    consume: (value: unknown) => (value === null ? null : parseJson<CollapsedState>(value)),
   })
-  declare collapsed: unknown | null
+  declare collapsed: CollapsedState
 
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime

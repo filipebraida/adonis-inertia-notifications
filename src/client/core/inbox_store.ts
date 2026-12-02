@@ -2,7 +2,6 @@ import type {
   ActionData,
   ChangeResponse,
   InboxCategory,
-  InboxChange,
   InboxCounts,
   InboxItem,
   InboxResult,
@@ -23,6 +22,8 @@ import {
   restoreItem,
   staysInView,
   transitionItem,
+  isAppliedAction,
+  type AppliedAction,
   type InboxFilter,
 } from './inbox_reducers.js'
 import { createStore, type ExternalStore } from './store.js'
@@ -1263,7 +1264,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   function changeView(
     v: ViewCtl,
-    action: InboxChange['action'],
+    action: AppliedAction,
     ids: Set<string>,
     known: Map<string, InboxItem>,
     now: string,
@@ -1360,6 +1361,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
     if (msg.event === 'arrived') return arrivedInView(v, msg.id)
     const { change } = msg
+    // Never true today: `isRealtimeMessage` already dropped these.
+    if (!isAppliedAction(change.action)) return
     const ids = new Set(change.ids)
     if (change.action === 'delete' || change.action === 'retract') {
       for (const id of ids) v.tombstones.add(id)
@@ -1422,7 +1425,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * batch), so the action also reaches a copy of one that no list shows yet.
    */
   async function optimistic(
-    action: Exclude<ChangeResponse['change']['action'], 'retract' | 'update'>,
+    action: Exclude<AppliedAction, 'retract' | 'update'>,
     match: (item: InboxItem) => boolean,
     call: () => Promise<ChangeResponse>,
     opts: { result?: InboxResult; counts?: InboxCounts; ids?: string[] } = {}

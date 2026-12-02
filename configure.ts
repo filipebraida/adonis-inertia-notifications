@@ -1,8 +1,36 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import type Configure from '@adonisjs/core/commands/configure'
 
 import { stubsRoot } from './stubs/main.js'
+
+/**
+ * An app that ran the first create migration lacks the lifecycle schema
+ * (snooze, mute, collapse, throttle): it gets the alter migration, once. A
+ * create migration published since already has that schema (its
+ * `throttled` column tells), and gets nothing.
+ */
+async function publishLifecycle(
+  command: Configure,
+  codemods: Awaited<ReturnType<Configure['createCodemods']>>,
+  createPath: string,
+  published: string[]
+) {
+  const action = 'create database/migrations/*_inbox_lifecycle.ts'
+  if (published.some((file) => file.endsWith('_inbox_lifecycle.ts'))) {
+    command.logger.action(action).skipped('already exists')
+    return
+  }
+  const contents = await readFile(createPath, 'utf8').catch(() => '')
+  if (contents.includes("'throttled'")) {
+    command.logger.action(action).skipped('the create migration already has it')
+    return
+  }
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_lifecycle.stub', {
+    time: Date.now(),
+  })
+}
 
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
@@ -15,10 +43,12 @@ export async function configure(command: Configure) {
    */
   const migrationsDir = command.app.migrationsPath()
   const published = await readdir(migrationsDir).catch(() => [] as string[])
-  if (published.some((file) => file.endsWith('_create_inbox_notifications_table.ts'))) {
+  const create = published.find((file) => file.endsWith('_create_inbox_notifications_table.ts'))
+  if (create) {
     command.logger
       .action('create database/migrations/*_create_inbox_notifications_table.ts')
       .skipped('already exists')
+    await publishLifecycle(command, codemods, join(migrationsDir, create), published)
   } else {
     await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
       time: Date.now(),

@@ -5,6 +5,7 @@ import { BaseSchema } from '@adonisjs/lucid/schema'
 
 export default class extends BaseSchema {
   protected tableName = 'inbox_notifications'
+  protected mutesTableName = 'inbox_mutes'
 
   async up() {
     this.schema.createTable(this.tableName, (table) => {
@@ -23,12 +24,17 @@ export default class extends BaseSchema {
       table.string('unique_key').nullable()
       table.jsonb('data').notNullable()
       table.boolean('quiet').notNullable().defaultTo(false)
+      // Stored past its category's throttle, so it arrived without a toast.
+      table.boolean('throttled').notNullable().defaultTo(false)
       table.timestamp('read_at').nullable()
       table.timestamp('seen_at').nullable()
       table.timestamp('archived_at').nullable()
       table.jsonb('result').nullable()
-      // Reserved for later phases; unused in v1 to avoid extra migrations.
+      // A snoozed item comes back at this time. A TIMESTAMP on MySQL, which
+      // ends in 2038: snoozes are capped at a year ahead.
       table.timestamp('snoozed_until').nullable()
+      // A collapsing item takes in the next ones of its group until this
+      // time; the collapsed column keeps their actors and count (JSON, read in JS).
       table.timestamp('collapses_until').nullable()
       table.jsonb('collapsed').nullable()
       table.timestamp('created_at').notNullable()
@@ -42,10 +48,35 @@ export default class extends BaseSchema {
         'inbox_notifications_list'
       )
       table.index(['notifiable_type', 'notifiable_id', 'read_at'], 'inbox_notifications_read')
+      // The Snoozed tab and the check for snoozes that are due.
+      table.index(
+        ['notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until'],
+        'inbox_notifications_snoozed'
+      )
+      // The open collapsing item of a group.
+      table.index(
+        ['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'collapses_until'],
+        'inbox_notifications_collapse'
+      )
+    })
+
+    // The groups each notifiable muted, per tenant like every inbox read.
+    this.schema.createTable(this.mutesTableName, (table) => {
+      table.increments('id')
+      table.string('notifiable_type', 100).notNullable()
+      table.string('notifiable_id', 100).notNullable()
+      table.string('tenant_id', 100).notNullable().defaultTo('')
+      table.string('group_key', 255).notNullable()
+      table.timestamp('created_at').notNullable()
+
+      table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key'], {
+        indexName: 'inbox_mutes_unique',
+      })
     })
   }
 
   async down() {
+    this.schema.dropTable(this.mutesTableName)
     this.schema.dropTable(this.tableName)
   }
 }

@@ -1,6 +1,6 @@
 import type { InboxChange, InboxCounts, InboxItem, InboxResult } from '../../wire.js'
 
-export type InboxFilter = 'all' | 'unread' | 'archived'
+export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
 
 /**
  * Pure state transitions of the inbox, mirroring what the server does to a
@@ -8,6 +8,46 @@ export type InboxFilter = 'all' | 'unread' | 'archived'
  * (realtime) asking the server. Every function returns its input untouched
  * when nothing changes, so React rows keep their identity.
  */
+
+/**
+ * The change actions the store applies. Snoozing and muting are in the
+ * wire before the store learns them; until then `isRealtimeMessage` drops
+ * them and nothing here sees them.
+ */
+export type AppliedAction = Exclude<
+  InboxChange['action'],
+  'snooze' | 'unsnooze' | 'mute' | 'unmute'
+>
+
+/**
+ * Every action of the wire, `true` when the store knows how to apply it.
+ * `satisfies` makes the build fail when the wire type gains an action this
+ * list misses. The ones still `false` are dropped like unknown actions:
+ * each turns `true` with the store code that applies it.
+ */
+const ACTIONS = {
+  read: true,
+  unread: true,
+  seen: true,
+  archive: true,
+  unarchive: true,
+  complete: true,
+  delete: true,
+  update: true,
+  retract: true,
+  snooze: false,
+  unsnooze: false,
+  mute: false,
+  unmute: false,
+} satisfies Record<InboxChange['action'], boolean>
+
+/**
+ * Whether the store applies this action. Own keys only, so a name such as
+ * `toString` from the network is not taken for one.
+ */
+export function isAppliedAction(action: string): action is AppliedAction {
+  return Object.hasOwn(ACTIONS, action) && ACTIONS[action as keyof typeof ACTIONS]
+}
 
 /** Item state changes, without the ones that remove the item or need a refetch. */
 export type ItemTransition = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete'
@@ -101,7 +141,7 @@ export interface ListState {
 /** What a change makes of one item: `null` when it removes it. */
 function nextOf(
   item: InboxItem,
-  action: InboxChange['action'],
+  action: AppliedAction,
   now: string,
   result?: InboxResult
 ): InboxItem | null {
@@ -118,7 +158,7 @@ function nextOf(
 export function applyToList(
   items: InboxItem[],
   filter: InboxFilter,
-  action: InboxChange['action'],
+  action: AppliedAction,
   match: (item: InboxItem) => boolean,
   now: string,
   result?: InboxResult
@@ -148,7 +188,7 @@ export function applyToList(
 export function adjustCounts(
   counts: InboxCounts,
   originals: InboxItem[],
-  action: InboxChange['action'],
+  action: AppliedAction,
   now: string,
   result?: InboxResult
 ): InboxCounts {
@@ -187,7 +227,7 @@ export function adjustCounts(
  */
 export function applyChange(
   state: ListState,
-  action: InboxChange['action'],
+  action: AppliedAction,
   match: (item: InboxItem) => boolean,
   now: string,
   result?: InboxResult

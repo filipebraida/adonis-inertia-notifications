@@ -24,6 +24,8 @@ export function allowedActions(config: ResolvedInboxConfig): string[] {
     ...(actions.archive ? ['archive', 'unarchive'] : []),
     ...(actions.delete ? ['delete'] : []),
     ...(actions.complete ? ['complete'] : []),
+    ...(actions.snooze ? ['snooze', 'unsnooze'] : []),
+    ...(actions.mute ? ['mute', 'unmute'] : []),
   ]
 }
 

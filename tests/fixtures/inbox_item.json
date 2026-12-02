@@ -50,5 +50,10 @@
   "seenAt": "2026-12-01T10:01:00.000Z",
   "archivedAt": null,
   "result": { "action": 1, "message": "ok", "completedAt": "2026-12-01T10:06:00.000Z" },
-  "createdAt": "2026-12-01T10:00:00.000Z"
+  "createdAt": "2026-12-01T10:00:00.000Z",
+  "snoozedUntil": null,
+  "muted": false,
+  "actors": [{ "name": "Ana", "avatar": null }],
+  "actorCount": 1,
+  "total": 1
 }

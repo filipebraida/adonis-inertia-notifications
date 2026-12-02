@@ -2,7 +2,19 @@
   "url": "/_notifications",
   "channel": null,
   "identity": "{identity}",
-  "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
+  "allowedActions": [
+    "read",
+    "seen",
+    "unread",
+    "archive",
+    "unarchive",
+    "delete",
+    "complete",
+    "snooze",
+    "unsnooze",
+    "mute",
+    "unmute"
+  ],
   "counts": {
     "unread": 5,
     "unseen": 5,

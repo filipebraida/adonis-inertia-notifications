@@ -37,6 +37,9 @@ export type PageResultRenders = Assignable<InboxPageProps, AsPageProps<Notificat
 // The component reads the same props as its first page.
 export type PagePropsAreInitial = Assignable<NotificationListPageProps, NotificationListInitial>
 
+// The list page can be the Snoozed tab (fails if `'snoozed'` leaves the union).
+export const SnoozedFilter: NotificationListPageProps['filter'] = 'snoozed'
+
 export function renders(
   render: (props: AsPageProps<NotificationListPageProps>) => void,
   page: InboxPageProps

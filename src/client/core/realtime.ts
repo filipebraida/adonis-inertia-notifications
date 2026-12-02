@@ -1,4 +1,5 @@
-import type { InboxChange, RealtimeMessage } from '../../wire.js'
+import type { RealtimeMessage } from '../../wire.js'
+import { isAppliedAction } from './inbox_reducers.js'
 import type { InboxApi } from './inbox_store.js'
 
 /**
@@ -62,24 +63,6 @@ function isCounts(value: unknown): boolean {
 }
 
 /**
- * Every action the store knows how to apply. `satisfies` makes the build
- * fail when the wire type gains an action this list misses.
- */
-const CHANGE_ACTIONS = new Set<string>(
-  Object.keys({
-    read: true,
-    unread: true,
-    seen: true,
-    archive: true,
-    unarchive: true,
-    complete: true,
-    delete: true,
-    update: true,
-    retract: true,
-  } satisfies Record<InboxChange['action'], true>)
-)
-
-/**
  * Payloads come from the network or from other tabs, possibly running an
  * older or newer build: anything that does not look like a message this
  * build can apply (an unknown action, ids that are not strings) is dropped
@@ -94,7 +77,7 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   const change = m.change as Record<string, unknown>
   return (
     typeof change.action === 'string' &&
-    CHANGE_ACTIONS.has(change.action) &&
+    isAppliedAction(change.action) &&
     Array.isArray(change.ids) &&
     change.ids.every((id) => typeof id === 'string')
   )

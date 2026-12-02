@@ -65,6 +65,24 @@ test.group('serializeItem', () => {
     assert.deepEqual(serializeItem(makeRow(), null), fixture('inbox_item.json'))
   })
 
+  // Fails if the lifecycle fields go missing or stop following the row:
+  // the wire promises them on every item, so clients never default them.
+  test('a plain row carries its snooze and neutral mute and collapse fields', ({ assert }) => {
+    const row = makeRow({ ...baseData, actor: null })
+    row.snoozedUntil = DateTime.fromISO('2026-12-02T09:00:00.000-03:00')
+    assert.deepInclude(serializeItem(row, null), {
+      snoozedUntil: '2026-12-02T12:00:00.000Z',
+      muted: false,
+      actors: [],
+      actorCount: 0,
+      total: 1,
+    })
+    const withActor = serializeItem(makeRow(), null)
+    assert.deepEqual(withActor.actors, [{ name: 'Ana', avatar: null }])
+    assert.equal(withActor.actorCount, 1)
+    assert.isNull(withActor.snoozedUntil)
+  })
+
   test('actions stored before the newer fields existed get their defaults', ({ assert }) => {
     const old = {
       label: 'View',

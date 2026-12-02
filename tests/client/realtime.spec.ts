@@ -168,6 +168,18 @@ test.group('isRealtimeMessage', () => {
     }
   })
 
+  // The wire has these actions, the store cannot apply them yet: each is
+  // accepted by the task that teaches the store to apply it (fails if one is
+  // accepted before that, where the store would throw on it).
+  test('drops snooze and mute changes until the store applies them', ({ assert }) => {
+    for (const action of ['snooze', 'unsnooze', 'mute', 'unmute']) {
+      assert.isFalse(
+        isRealtimeMessage({ event: 'changed', change: { action, ids: [ID1] }, counts: c }),
+        action
+      )
+    }
+  })
+
   test('refuses unknown actions and ids that are not strings', ({ assert }) => {
     for (const change of [
       { action: 'pin', ids: [ID1] },

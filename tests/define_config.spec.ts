@@ -12,13 +12,23 @@ test.group('defineConfig', () => {
       perPage: 20,
       maxPerPage: 100,
       pruneAfterDays: 90,
-      actions: { unread: true, archive: true, delete: true, complete: true },
+      actions: {
+        unread: true,
+        archive: true,
+        delete: true,
+        complete: true,
+        snooze: true,
+        mute: true,
+      },
       realtime: 'auto',
       translate: true,
       categories: {},
       categoryFilter: [],
       tabs: [],
       selectable: true,
+      mutesTable: 'inbox_mutes',
+      throttle: {},
+      throttleStore: null,
     })
   })
 
@@ -26,7 +36,74 @@ test.group('defineConfig', () => {
     const config = defineConfig({ perPage: 50, actions: { delete: false } })
     assert.equal(config.perPage, 50)
     assert.equal(config.maxPerPage, 100)
-    assert.deepEqual(config.actions, { unread: true, archive: true, delete: false, complete: true })
+    assert.deepEqual(config.actions, {
+      unread: true,
+      archive: true,
+      delete: false,
+      complete: true,
+      snooze: true,
+      mute: true,
+    })
+  })
+
+  // Fails if snooze or mute stop defaulting to on, or stop following the config.
+  test('snooze and mute are on by default and can be turned off', ({ assert }) => {
+    assert.include(defineConfig({ actions: { delete: false } }).actions, {
+      snooze: true,
+      mute: true,
+    })
+    assert.include(defineConfig({ actions: { snooze: false, mute: false } }).actions, {
+      snooze: false,
+      mute: false,
+    })
+  })
+
+  // Fails if the mutes table name stops defaulting or ignores the config.
+  test('the mutes table defaults to inbox_mutes', ({ assert }) => {
+    assert.equal(defineConfig().mutesTable, 'inbox_mutes')
+    assert.equal(defineConfig({ mutesTable: 'app_mutes' }).mutesTable, 'app_mutes')
+  })
+
+  // Fails if a valid throttle or its store stop reaching the resolved config.
+  test('keeps a valid throttle and its store', ({ assert }) => {
+    const config = defineConfig({
+      categories: { team: { label: 'Team' } },
+      throttle: { team: { limit: 3, seconds: 60 } },
+      throttleStore: 'redis',
+    })
+    assert.deepEqual(config.throttle, { team: { limit: 3, seconds: 60 } })
+    assert.equal(config.throttleStore, 'redis')
+  })
+
+  // Fails if defineConfig stops validating the throttle entries.
+  test('rejects a throttle on an unknown category or with a bad limit or window', ({ assert }) => {
+    const categories = { team: { label: 'Team' } }
+    const invalid = (throttle: Record<string, unknown>) => {
+      try {
+        defineConfig({ categories, throttle: throttle as any })
+      } catch (error) {
+        assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
+        return (error as Error).message
+      }
+      assert.fail(`accepted ${JSON.stringify(throttle)}`)
+    }
+    assert.match(
+      invalid({ billing: { limit: 3, seconds: 60 } })!,
+      /throttle.*"billing".*not configured/
+    )
+    assert.match(invalid({ team: { limit: 0, seconds: 60 } })!, /throttle "team".*limit/)
+    assert.match(invalid({ team: { limit: 1.5, seconds: 60 } })!, /throttle "team".*limit/)
+    assert.match(invalid({ team: { limit: 3, seconds: -1 } })!, /throttle "team".*seconds/)
+    assert.match(invalid({ team: { limit: 3 } })!, /throttle "team".*seconds/)
+    assert.match(invalid({ team: null })!, /throttle "team"/)
+    assert.match(invalid({ '1x': { limit: 1, seconds: 1 } })!, /throttle "1x".*letter/)
+  })
+
+  // Fails if a throttle without configured categories is refused: then any
+  // stored category may be limited, as tabs may name any.
+  test('a throttle may name any category while none are configured', ({ assert }) => {
+    const config = defineConfig({ throttle: { team: { limit: 3, seconds: 60 } } })
+    assert.deepEqual(Object.keys(config.throttle), ['team'])
   })
 
   test('throws when perPage is greater than maxPerPage', ({ assert }) => {

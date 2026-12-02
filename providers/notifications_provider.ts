@@ -3,6 +3,7 @@ import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig } from '../src/define_config.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
+import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
@@ -23,6 +24,7 @@ export default class NotificationsProvider {
   async boot() {
     const manager = await this.app.container.make('inbox.manager')
     InboxNotification.table = manager.config.table
+    InboxMute.table = manager.config.mutesTable
     await this.#checkTabMeta(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its

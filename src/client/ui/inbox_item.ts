@@ -257,7 +257,7 @@ export function controlLabel(labels: InboxItemLabels | undefined, control: ItemC
  * to `remove()` is needed there.
  */
 export function batchControls(
-  filter: 'all' | 'unread' | 'archived',
+  filter: 'all' | 'unread' | 'snoozed' | 'archived',
   allowedActions: readonly string[]
 ): ItemControl[] {
   const archive = filter === 'archived' ? 'unarchive' : 'archive'

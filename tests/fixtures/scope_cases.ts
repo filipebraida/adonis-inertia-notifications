@@ -7,6 +7,8 @@ export interface ScopeCase {
   query: string
   /** Whether the app allows archiving. */
   archive: boolean
+  /** Whether the app allows snoozing; left out, it does (the default). */
+  snooze?: boolean
   scope: Scope
 }
 
@@ -43,6 +45,21 @@ export const SCOPE_CASES: ScopeCase[] = [
   // A padded category is trimmed on both sides (and by the list route).
   { query: 'category=%20billing%20', archive: true, scope: scope('all', null, 'billing') },
   { query: 'filter=unread&category=%20%20', archive: true, scope: scope('unread', null, null) },
+  // The Snoozed tab exists only while snoozing is allowed (fails if
+  // `scopeFallback` stops checking it, or `INBOX_FILTERS` drops it).
+  { query: 'filter=snoozed', archive: true, scope: scope('snoozed', null, null) },
+  {
+    query: 'filter=snoozed&category=billing',
+    archive: false,
+    scope: scope('snoozed', null, 'billing'),
+  },
+  { query: 'filter=snoozed', archive: true, snooze: false, scope: scope('all', null, null) },
+  {
+    query: 'filter=snoozed&category=billing',
+    archive: true,
+    snooze: false,
+    scope: scope('all', null, 'billing'),
+  },
   // A repeated key: its first value on both sides.
   {
     query: 'filter=unread&filter=archived&category=billing&category=security',

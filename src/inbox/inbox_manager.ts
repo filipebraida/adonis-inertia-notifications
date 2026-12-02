@@ -41,7 +41,8 @@ import { serializeItem } from './serializer.js'
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
 export type ListOptions = {
-  filter?: 'all' | 'unread' | 'archived'
+  /** `snoozed` reads like `all` until snoozing is implemented. */
+  filter?: InboxFilter
   /** The key of a configured tab; it narrows the filter. */
   tab?: string
   category?: string
@@ -49,7 +50,7 @@ export type ListOptions = {
   perPage?: number
 }
 
-export type InboxFilter = 'all' | 'unread' | 'archived'
+export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
 
 export type InboxPageProps = {
   filter: InboxFilter
@@ -625,6 +626,7 @@ export class InboxManager {
         tabs: this.config.tabs.map((t) => t.key),
         categories,
         archive: this.config.actions.archive,
+        snooze: this.config.actions.snooze,
       },
       qs
     )

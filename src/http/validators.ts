@@ -1,9 +1,18 @@
 import vine from '@vinejs/vine'
 
-import { MAX_CATEGORY } from '../inbox_scope.js'
+import { INBOX_FILTERS, MAX_CATEGORY } from '../inbox_scope.js'
 import type { ResolvedInboxConfig } from '../types.js'
 
-export const BATCH_ACTIONS = ['read', 'unread', 'archive', 'unarchive', 'delete'] as const
+/** Mute is not here: it acts on a group, not on the selected ids. */
+export const BATCH_ACTIONS = [
+  'read',
+  'unread',
+  'archive',
+  'unarchive',
+  'delete',
+  'snooze',
+  'unsnooze',
+] as const
 export type BatchAction = (typeof BATCH_ACTIONS)[number]
 
 /**
@@ -11,6 +20,49 @@ export type BatchAction = (typeof BATCH_ACTIONS)[number]
  * small enough to keep a single request cheap.
  */
 export const MAX_BATCH = 100
+
+/**
+ * The furthest a snooze may reach. MySQL's `TIMESTAMP` columns end in
+ * 2038, and nobody snoozes a notification for years; the UI offers a week.
+ */
+export const MAX_SNOOZE_DAYS = 366
+
+/** How far in the past `until` may be, for a client whose clock runs behind. */
+export const SNOOZE_CLOCK_SKEW_MS = 60_000
+
+/**
+ * An ISO 8601 date and time with its zone (`Z` or an offset). A time
+ * without a zone would be read in the server's zone, not the user's.
+ */
+const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/i
+
+const snoozeWindow = vine.createRule((value, _options, field) => {
+  if (typeof value !== 'string') return
+  const time = ISO_WITH_ZONE.test(value) ? Date.parse(value) : Number.NaN
+  if (Number.isNaN(time)) {
+    field.report('The {{ field }} field must be an ISO 8601 date with a time zone', 'date', field)
+    return
+  }
+  // Read at validation time, not when the validator was compiled.
+  const now = Date.now()
+  if (time < now - SNOOZE_CLOCK_SKEW_MS) {
+    field.report('The {{ field }} field must be in the future', 'after', field)
+  } else if (time > now + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
+    field.report(
+      `The {{ field }} field must be at most ${MAX_SNOOZE_DAYS} days ahead`,
+      'before',
+      field
+    )
+  }
+})
+
+/** When a snoozed item comes back: a `Date`, from now (give or take a minute) to a year ahead. */
+const snoozeUntil = () =>
+  vine
+    .string()
+    .trim()
+    .use(snoozeWindow())
+    .transform((value) => new Date(value))
 
 /**
  * A configured category key once any is configured; any stored value
@@ -37,7 +89,7 @@ export function listValidator(
   const tabs = config.tabs.map((tab) => tab.key)
   return vine.compile(
     vine.object({
-      filter: vine.enum(['all', 'unread', 'archived'] as const).optional(),
+      filter: vine.enum(INBOX_FILTERS).optional(),
       tab: vine.string().in(tabs).optional(),
       category: categoryRule(config),
       cursor: vine.string().uuid().optional(),
@@ -83,9 +135,18 @@ export const completeValidator = vine.compile(
   })
 )
 
+/** `POST /:id/snooze`. */
+export const snoozeValidator = vine.compile(
+  vine.object({
+    until: snoozeUntil(),
+  })
+)
+
+/** `until` is only read, and then required, when the action is `snooze`. */
 export const batchValidator = vine.compile(
   vine.object({
     action: vine.enum(BATCH_ACTIONS),
     ids: vine.array(vine.string().uuid()).minLength(1).maxLength(MAX_BATCH),
+    until: snoozeUntil().optional().requiredWhen('action', '=', 'snooze'),
   })
 )

@@ -92,5 +92,12 @@ export function serializeItem(
     archivedAt: iso(row.archivedAt),
     result,
     createdAt: iso(row.createdAt) as string,
+    snoozedUntil: iso(row.snoozedUntil),
+    // Neutral until mutes and collapsing are read: a plain row stands for
+    // one notification, by its own actor.
+    muted: false,
+    actors: data.actor ? [data.actor] : [],
+    actorCount: data.actor ? 1 : 0,
+    total: 1,
   }
 }

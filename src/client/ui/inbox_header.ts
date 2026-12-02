@@ -125,7 +125,8 @@ export function inboxTabs(
   view: { filter: InboxFilter; tab: string | null },
   labels?: InboxHeaderLabels
 ): InboxTabProps[] {
-  const builtIn: InboxFilter[] = ['all', 'unread']
+  // The Snoozed tab joins with its label and empty text.
+  const builtIn: Array<Exclude<InboxFilter, 'snoozed'>> = ['all', 'unread']
   if (state.allowedActions.includes('archive')) builtIn.push('archived')
   const tabs: InboxTabProps[] = builtIn.map((filter) => ({
     key: filter,
@@ -294,6 +295,7 @@ export function fallbackScope(
       tabs: state.tabs.map((t) => t.key),
       categories: state.categories.map((c) => c.key),
       archive: state.allowedActions.includes('archive'),
+      snooze: state.allowedActions.includes('snooze'),
     },
     scope
   )

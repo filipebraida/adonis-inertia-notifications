@@ -408,8 +408,32 @@ test.group('shareInbox', (group) => {
     await setup({ routePrefix: '/inbox', actions: { archive: false, complete: false } })
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.equal(value.url, '/inbox')
-    assert.deepEqual(value.allowedActions, ['read', 'seen', 'unread', 'delete'])
+    assert.deepEqual(value.allowedActions, [
+      'read',
+      'seen',
+      'unread',
+      'delete',
+      'snooze',
+      'unsnooze',
+      'mute',
+      'unmute',
+    ])
     assert.isNull(value.channel)
+  })
+
+  // Fails if snooze or mute are announced while the config turns them off.
+  test('allowedActions leaves out snooze and mute when they are off', async ({ assert }) => {
+    await setup({ actions: { snooze: false, mute: false } })
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.allowedActions, [
+      'read',
+      'seen',
+      'unread',
+      'archive',
+      'unarchive',
+      'delete',
+      'complete',
+    ])
   })
 
   test('url follows the prefix the routes were registered with', async ({ assert }) => {
@@ -798,8 +822,9 @@ test.group('InboxManager.page', (group) => {
   test('reads the shared table of urls as the browser does', async ({ assert }) => {
     const archiving = await setup(CENTER)
     const without = await setup({ ...CENTER, actions: { archive: false } })
+    const noSnooze = await setup({ ...CENTER, actions: { snooze: false } })
     for (const c of SCOPE_CASES) {
-      const { manager } = c.archive ? archiving : without
+      const { manager } = c.snooze === false ? noSnooze : c.archive ? archiving : without
       const props = await manager.page(makeCtx({ auth: withUser(), url: `/?${c.query}` }))
       assert.deepEqual(
         { filter: props.filter, tab: props.tab, category: props.category },
