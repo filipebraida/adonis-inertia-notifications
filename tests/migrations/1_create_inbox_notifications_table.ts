@@ -6,11 +6,14 @@ export default class extends BaseSchema {
   async up() {
     this.schema.createTable(this.tableName, (table) => {
       table.string('id').primary()
-      table.string('notifiable_type').notNullable().defaultTo('users')
-      table.string('notifiable_id').notNullable()
+      // The three owner columns are bounded: together with unique_key they
+      // make one index, and MySQL refuses an index key over 3072 bytes
+      // (four utf8mb4 columns of 255 characters are 4080).
+      table.string('notifiable_type', 100).notNullable().defaultTo('users')
+      table.string('notifiable_id', 100).notNullable()
       // Never null: a unique index treats NULLs as distinct, so "no tenant"
       // is stored as '' to make the unique key work the same on every database.
-      table.string('tenant_id').notNullable().defaultTo('')
+      table.string('tenant_id', 100).notNullable().defaultTo('')
       table.string('type').notNullable()
       table.string('category').nullable()
       table.string('group_key').nullable()

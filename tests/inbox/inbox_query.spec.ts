@@ -18,11 +18,33 @@ test.group('tabCondition', () => {
     })
   })
 
-  test('mysql: category IN and JSON_CONTAINS on the meta object', ({ assert }) => {
-    assert.deepEqual(tabCondition(client('mysql'), tab), {
-      sql: `category IN (?, ?) AND JSON_CONTAINS(data, ?, '$.meta')`,
-      bindings: ['deploys', 'billing', '{"env":"prod","size":3,"urgent":true}'],
-    })
+  test('mysql: typed JSON_TYPE / JSON_EXTRACT per key, paths bound (never JSON_CONTAINS)', ({
+    assert,
+  }) => {
+    const { sql, bindings } = tabCondition(client('mysql'), tab)
+    assert.equal(
+      sql,
+      `category IN (?, ?)` +
+        ` AND JSON_TYPE(JSON_EXTRACT(data, ?)) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(data, ?)) = ?` +
+        ` AND JSON_TYPE(JSON_EXTRACT(data, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')` +
+        ` AND JSON_EXTRACT(data, ?) = ?` +
+        ` AND JSON_TYPE(JSON_EXTRACT(data, ?)) = 'BOOLEAN' AND JSON_EXTRACT(data, ?) = ?`
+    )
+    assert.deepEqual(bindings, [
+      'deploys',
+      'billing',
+      '$.meta.env',
+      '$.meta.env',
+      'prod',
+      '$.meta.size',
+      '$.meta.size',
+      3,
+      '$.meta.urgent',
+      '$.meta.urgent',
+      true,
+    ])
+    // It would match a scalar inside an array, unlike every other dialect.
+    assert.notInclude(sql, 'JSON_CONTAINS')
   })
 
   test('sqlite: typed json_type / json_extract per key, paths bound', ({ assert }) => {

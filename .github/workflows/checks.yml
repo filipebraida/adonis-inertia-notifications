@@ -74,3 +74,30 @@ jobs:
         run: npm install
       - name: Run tests on Postgres
         run: npm run test:pg
+
+  # MySQL has its own JSON functions (the tab meta conditions), its own
+  # upsert syntax and a limit on index keys, so the suite runs there too.
+  tests-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: inbox_pkg_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install
+        run: npm install
+      - name: Run tests on MySQL
+        run: npm run test:mysql

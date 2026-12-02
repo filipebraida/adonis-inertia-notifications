@@ -105,8 +105,29 @@ export function tabCondition(
       parts.push(`data->'meta' @> CAST(? AS jsonb)`)
       bindings.push(JSON.stringify(Object.fromEntries(meta)))
     } else if (dialect === 'mysql') {
-      parts.push(`JSON_CONTAINS(data, ?, '$.meta')`)
-      bindings.push(JSON.stringify(Object.fromEntries(meta)))
+      // Not JSON_CONTAINS: it finds a scalar inside an array ([3] contains
+      // 3), which no other dialect nor `matchesTab` does. Each value is
+      // compared by JSON type and value instead; a missing key extracts as
+      // SQL NULL, which matches nothing. Strings compare as utf8mb4_bin
+      // (JSON_UNQUOTE's collation): exact, like the other dialects.
+      for (const [key, value] of meta) {
+        const path = `$.meta.${key}`
+        if (typeof value === 'boolean') {
+          parts.push(`JSON_TYPE(JSON_EXTRACT(data, ?)) = 'BOOLEAN' AND JSON_EXTRACT(data, ?) = ?`)
+          bindings.push(path, path, value)
+        } else if (typeof value === 'number') {
+          parts.push(
+            `JSON_TYPE(JSON_EXTRACT(data, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')` +
+              ` AND JSON_EXTRACT(data, ?) = ?`
+          )
+          bindings.push(path, path, value)
+        } else {
+          parts.push(
+            `JSON_TYPE(JSON_EXTRACT(data, ?)) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(data, ?)) = ?`
+          )
+          bindings.push(path, path, value)
+        }
+      }
     } else if (SQLITE_DIALECTS.has(dialect)) {
       // SQLite: json_extract turns JSON true into 1 and leaves "3" and 3
       // apart only by storage class, so the JSON type is checked as well.

@@ -13,34 +13,53 @@ export const BASE_URL = new URL('../', import.meta.url)
 
 /**
  * The suite runs on SQLite in memory by default. `DB=pg` points it at a
- * Postgres instead (PG_HOST, PG_PORT, PG_USER, PG_PASSWORD, PG_DATABASE),
- * because that is what most apps run and the package writes some SQL by
- * hand: the upserts, the date formats, the JSON columns.
+ * Postgres instead (PG_HOST, PG_PORT, PG_USER, PG_PASSWORD, PG_DATABASE)
+ * and `DB=mysql` at a MySQL (MYSQL_HOST, MYSQL_PORT, MYSQL_USER,
+ * MYSQL_PASSWORD, MYSQL_DATABASE), because those are what most apps run and
+ * the package writes some SQL by hand: the upserts, the date formats, the
+ * JSON columns and the tab meta conditions.
  */
 const usePg = process.env.DB === 'pg'
+const useMysql = process.env.DB === 'mysql'
 
-const connections = usePg
+const sqlite = {
+  client: 'better-sqlite3' as const,
+  connection: { filename: ':memory:' },
+  useNullAsDefault: true,
+  migrations: { paths: ['tests/migrations'] },
+}
+
+const server = usePg
   ? {
-      primary: {
-        client: 'pg' as const,
+      client: 'pg' as const,
+      connection: {
+        host: process.env.PG_HOST ?? '127.0.0.1',
+        port: Number(process.env.PG_PORT ?? 5432),
+        user: process.env.PG_USER ?? 'root',
+        password: process.env.PG_PASSWORD ?? 'root',
+        database: process.env.PG_DATABASE ?? 'inbox_pkg_test',
+      },
+      migrations: { paths: ['tests/migrations'] },
+    }
+  : useMysql
+    ? {
+        client: 'mysql2' as const,
         connection: {
-          host: process.env.PG_HOST ?? '127.0.0.1',
-          port: Number(process.env.PG_PORT ?? 5432),
-          user: process.env.PG_USER ?? 'root',
-          password: process.env.PG_PASSWORD ?? 'root',
-          database: process.env.PG_DATABASE ?? 'inbox_pkg_test',
+          host: process.env.MYSQL_HOST ?? '127.0.0.1',
+          port: Number(process.env.MYSQL_PORT ?? 3306),
+          user: process.env.MYSQL_USER ?? 'root',
+          password: process.env.MYSQL_PASSWORD ?? 'root',
+          database: process.env.MYSQL_DATABASE ?? 'inbox_pkg_test',
+          // A throwaway test server reached without TLS: MySQL 8's default
+          // authentication then needs the server's key, which mysql2 only
+          // fetches when told to. Never copy this to an app's config.
+          allowPublicKeyRetrieval: true,
         },
         migrations: { paths: ['tests/migrations'] },
-      },
-    }
-  : {
-      primary: {
-        client: 'better-sqlite3' as const,
-        connection: { filename: ':memory:' },
-        useNullAsDefault: true,
-        migrations: { paths: ['tests/migrations'] },
-      },
-    }
+      }
+    : null
+
+const connections = { primary: server ?? sqlite }
 
 /**
  * Boots a real app with SQLite in memory, session, i18n and inertia, then
@@ -98,19 +117,24 @@ export async function setupApp(
 
   const db = await app.container.make('lucid.db')
   const { MigrationRunner } = await import('@adonisjs/lucid/migration')
-  if (usePg) {
-    const database = String(connections.primary.connection.database)
+  if (server) {
+    const database = String(server.connection.database)
     if (!database.endsWith('_test')) {
       throw new Error(`Refusing to reset "${database}": the test database name must end in _test`)
     }
     // Every app of the suite expects an empty database, which SQLite in
     // memory gives for free.
     await db.rawQuery(
-      'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions CASCADE'
+      usePg
+        ? 'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions CASCADE'
+        : 'DROP TABLE IF EXISTS inbox_notifications, adonis_schema, adonis_schema_versions'
     )
   }
   const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'primary' })
   await migrator.run()
+  // The runner records a failed migration instead of throwing: a table
+  // left half made (no indexes) would fail tests far from the cause.
+  if (migrator.error) throw migrator.error
 
   return { app, db }
 }
