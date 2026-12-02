@@ -144,6 +144,9 @@ test.group('build output', (group) => {
     // The tabs and chips fade at their edges (the header).
     assert.include(theme, '.notifications-inbox-fade {')
     assert.include(shadcn, '--color-toast-surface: var(--popover)')
+    // The notification center follows the shadcn variables too.
+    assert.include(shadcn, '--color-inbox-surface: var(--popover)')
+    assert.include(shadcn, '--radius-inbox:')
     assert.notInclude(theme, 'iui-')
   })
 
@@ -185,6 +188,7 @@ test.group('build output', (group) => {
     assert.isFunction(built.InboxHeader)
     assert.isFunction(built.SelectionBar)
     assert.isFunction(built.useSelection)
+    assert.isFunction(built.NotificationCenter)
     const { files, packages } = await reachable(entry)
     const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
     const source = scanned.map(([, code]) => code).join('\n')
@@ -211,6 +215,13 @@ test.group('build output', (group) => {
       'aria-pressed:border-inbox-accent aria-pressed:bg-inbox-accent-subtle',
       'border-inbox-border bg-inbox-surface text-inbox-foreground rounded-inbox',
       'accent-inbox-accent size-4 cursor-pointer',
+      // The bell, the panel and its list.
+      'bg-inbox-badge text-inbox-badge-foreground',
+      'notifications-inbox-panel border-inbox-border bg-inbox-surface',
+      'notifications-inbox-panel-body flex min-h-0 flex-1 flex-col',
+      'min-h-0 flex-1 overflow-y-auto overscroll-contain',
+      'border-inbox-accent bg-inbox-surface text-inbox-accent',
+      'divide-inbox-border divide-y',
     ]) {
       assert.include(source, name)
     }

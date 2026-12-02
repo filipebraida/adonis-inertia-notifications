@@ -5,6 +5,7 @@
  */
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient, RuntimeOptions } from './init.js'
+export type { ArrivalToastsOption } from './arrival_toasts.js'
 export type {
   ErrorToastContent,
   ErrorToastEntry,

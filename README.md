@@ -755,17 +755,18 @@ to move on their own:
 initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 ```
 
-| Option         | Default           | Description                                                                                                                   |
-| -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `realtime`     | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                         |
-| `poll`         | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                 |
-| `fallbackPoll` | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on. |
-| `crossTab`     | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
-| `toasts`       | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
-| `maxToasts`    | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
-| `errorToasts`  | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                          |
-| `flashKey`     | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
-| `sharedProp`   | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
+| Option          | Default           | Description                                                                                                                   |
+| --------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `realtime`      | `null`            | A realtime adapter (`transmitAdapter(...)`). `null`/`false`/unset turns realtime off.                                         |
+| `poll`          | off               | Counts refresh interval in ms, also usable next to `realtime` as a fallback. `0`/`false`/`null`/unset is off.                 |
+| `fallbackPoll`  | `30000`           | Counts refresh interval in ms while `realtime` is disconnected. `0`, `false` or `null` turn it off; unused when `poll` is on. |
+| `crossTab`      | `true`            | Relays this tab's actions to the other tabs (`BroadcastChannel`).                                                             |
+| `toasts`        | see below         | Toast durations, limit and queue (`ToastSettings`).                                                                           |
+| `maxToasts`     | `5`               | Alias of `toasts.limit` (which wins).                                                                                         |
+| `errorToasts`   | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                          |
+| `arrivalToasts` | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).             |
+| `flashKey`      | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                   |
+| `sharedProp`    | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                 |
 
 Polling pauses while the tab is hidden and catches up when it comes back.
 `initNotifications()` returns the client; `client.destroy()` detaches it (for
@@ -1527,7 +1528,9 @@ runItemAction(inbox, item, index, bindings, event?): Promise<void>
   newest one), the others behind a "Show N more" toggle (`aria-expanded`,
   `aria-controls`). A custom `renderItem` may fall back to the built-in
   item with `<NotificationItem {...props} />`; `itemRef` hands each list
-  item to the seen tracker (return the same callback for an id).
+  item to the seen tracker (return the same callback for an id). Memoize
+  `groupItems(items)` in a real list (`useMemo(() => groupItems(items),
+[items])`): each call builds new groups, which renders every group again.
 - The icon-only controls show a tooltip with their name and shortcut
   (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
   The control's accessible name already says it, so the tooltip is not
@@ -1667,6 +1670,128 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   selection; a change of filter, tab or category, or `selectable` turning
   off, empties it.
 
+### `<NotificationCenter>`
+
+A bell that opens a panel with the user's notifications. Render it once in
+your layout (the header), next to `<Toaster>`:
+
+```tsx
+import { NotificationCenter } from 'adonis-inertia-notifications/react'
+
+;<NotificationCenter href="/notifications" />
+```
+
+- The bell counts the unseen notifications (`count="unread"` counts the
+  unread ones). Its accessible name says it ("Notifications, 3 new",
+  `inbox_bell` / `inbox_bell_new`); the badge is `aria-hidden`.
+- The panel is a `popover="auto"` dialog named by its title, placed next to
+  the bell (`placement`, flipped when there is no room) and shown as a sheet
+  at the bottom of screens narrower than 40rem (theme.css). It closes on an
+  outside click, on Escape (focus back on the bell), when focus leaves it,
+  on a visit to another page, and when a modal dialog opens over it.
+- Opening it loads its list once (the view `'center'`; arrivals and changes
+  keep it current while it is closed, so reopening does not fetch again).
+  As in the reference, it does **not** mark everything seen when it opens:
+  an item counts as seen once it was in view in the panel for a second
+  (`createSeenTracker` rooted at the panel's list). A failed first load
+  shows "Try again"; reopening after a failed load tries again.
+- The list scrolls inside the panel and loads the next page at its end. A
+  failed next page keeps the loaded rows with its own "Try again". While the
+  list is scrolled away from its top, arrivals wait behind a "N new" button
+  (`holdArrivals`); the button shows them, scrolls to the top and focuses
+  the first one. Another tab or category starts at the top.
+- The header is `<InboxHeader variant="panel">` (tabs, category chips, "Mark
+  all as read", "Archive all"); the list is the header's `tabpanel`, named
+  by the selected tab. A failed action shows "The notification could not be
+  updated." above the list until dismissed (`clearActionError()`).
+- The selection bar shows while items are selected (`selectable` in the
+  config); closing the panel clears the selection. After a batch, focus goes
+  back to the list.
+- `href` adds a "View all notifications" footer link (an Inertia visit on a
+  plain click).
+- Without the Popover API the bell is a plain link to `href` (or, without
+  `href`, an `aria-disabled` button): the page takes the panel's place.
+
+| Prop                           | Default        | Description                                                                                                                                                                                                                |
+| ------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `href`                         |                | The url of the page with every notification; the footer links to it.                                                                                                                                                       |
+| `badge`                        | `'count'`      | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                       |
+| `count`                        | `'unseen'`     | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                           |
+| `maxCount`                     | `99`           | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                            |
+| `group`                        | `true`         | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                  |
+| `placement`                    | `'bottom-end'` | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                     |
+| `open` / `onOpenChange`        |                | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                |
+| `onItemClick(item, event)`     |                | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                    |
+| `onAction(item, index, event)` |                | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                 |
+| `labels`                       |                | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
+| `classes`                      |                | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                   |
+| `icons` / `iconResolver`       |                | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                             |
+| `locale`                       | the browser's  | Relative times and numbers.                                                                                                                                                                                                |
+
+Render props (each replaces one part; `renderItem` should stay stable, the
+items are memoized):
+
+```ts
+renderTrigger?: (p: { open: boolean; count: number; counts: InboxCounts }) => ReactNode // bell content
+renderBadge?: (p: { count: number; text: string }) => ReactNode   // only while the count is above 0
+renderHeader?: (p: NotificationCenterHeaderProps) => ReactNode     // the whole header (see below)
+renderTab?: (tab: InboxTabProps) => ReactNode
+renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
+renderLoading?: () => ReactNode
+renderEmpty?: (p: { filter; tab; category }) => ReactNode
+renderError?: (p: { more: boolean; error: Error; retry(): void }) => ReactNode // first page, or `more`
+renderFooter?: (p: { href: string | undefined; close(): void }) => ReactNode
+```
+
+`renderHeader` receives `{ titleId, title, filter, tab, category, unread,
+markAllRead(), canArchiveAll, archiveAll(), allowedActions, load(scope),
+close() }` and replaces the whole header, tabs included (the reference keeps
+its tabs; see the CHANGELOG): give your heading `id={titleId}`, so the panel
+keeps its name. Without the built-in tabs the list is not a `tabpanel`.
+
+Keyboard (in the panel): <kbd>J</kbd>/<kbd>K</kbd> (and <kbd>↓</kbd>/<kbd>↑</kbd>
+on an item) move between items; on an item, <kbd>U</kbd> and <kbd>E</kbd>
+run its read and archive controls (only what the item shows, so never what
+the server does not allow, and never delete), <kbd>X</kbd> toggles its
+checkbox (only while items are selectable) and <kbd>Enter</kbd> opens it.
+Keys typed into fields, on the tabs or inside a menu are left alone.
+<kbd>Escape</kbd> closes the panel and stops there: a modal around the bell
+stays open.
+
+Server rendering: the bell renders on the server from the empty server
+snapshot (no badge, the plain "Notifications" name); the badge shows right
+after hydration, so the markup matches. The panel renders only in the
+browser, through a portal into an element of its own (moved into an open
+modal `<dialog>` around the bell). Render the component in `inertia/ssr.tsx`
+too, at the same tree position, as for `<Toaster>`.
+
+In tests, query item titles by `[data-inbox-title]` (they start with a
+screen-reader-only "Unread:"), and the parts by `[data-inbox-bell]`,
+`[data-inbox-badge]`, `[data-inbox-panel]`, `[data-inbox-scroller]`,
+`[data-inbox-list]`, `[data-inbox-empty]`, `[data-inbox-error]`,
+`[data-inbox-retry]`, `[data-inbox-more-failed]`, `[data-inbox-show-new]`,
+`[data-inbox-action-error]` and `[data-inbox-view-all]`.
+
+#### Arrival toasts
+
+A notification that arrives in real time shows a toast when its message
+asked for one (`InboxMessage.toast('success')`): the `arrivalToasts` option
+of `initNotifications` (`'requested'` by default, `'all'` for every unread
+arrival, as a `default` toast when none was asked for, or `'none'`;
+`configure({ arrivalToasts })` changes it at runtime). The toast shows the
+item's title, body, icon and actor avatar, and its actions, or a "View" link
+to its url (`inbox_toast_view`, with `inbox_toast_view_alt` for screen
+readers); running one marks the item read. An item already read or archived
+shows none.
+
+The toast's id is the item's id, so a toast the server flashed for the same
+notification with that id (`ctx.toast.success(...).id(notification.id)`)
+is kept rather than shown twice. While a `<NotificationCenter>` panel is
+open no arrival toast shows (the panel lists the item), and opening the
+panel closes the arrival toasts on screen (except one whose action is
+running). Remember that a flashed toast only reaches the client through a
+page visit or a response it reads the headers of (`fetch`/XHR).
+
 ### Translations and icons
 
 Everything a custom toast component (`components`, `renderToast`) needs comes
@@ -1693,64 +1818,76 @@ A custom type gets the word screen readers announce before its title with a
 `toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.
 The keys and their English defaults:
 
-| Key                               | Default                                |
-| --------------------------------- | -------------------------------------- |
-| `toaster_label`                   | `Notifications`                        |
-| `toaster_label_with_hotkey`       | `{label} ({hotkey})`                   |
-| `toaster_hotkey_alt`              | `Alt`                                  |
-| `toaster_hotkey_ctrl`             | `Ctrl`                                 |
-| `toaster_hotkey_meta`             | `Meta`                                 |
-| `toaster_hotkey_shift`            | `Shift`                                |
-| `toaster_hotkey_separator`        | `+`                                    |
-| `toast_dismiss`                   | `Dismiss: {title}`                     |
-| `toast_count`                     | `×{count}`                             |
-| `toast_type_default`              | (empty: no word)                       |
-| `toast_type_success`              | `Success`                              |
-| `toast_type_info`                 | `Info`                                 |
-| `toast_type_warning`              | `Warning`                              |
-| `toast_type_error`                | `Error`                                |
-| `toast_type_loading`              | (empty: no word)                       |
-| `error_toast_403`                 | `This action is unauthorized.`         |
-| `error_toast_419`                 | `This page has expired.`               |
-| `error_toast_419_description`     | `Refresh the page and try again.`      |
-| `error_toast_429`                 | `Too many requests.`                   |
-| `error_toast_429_description`     | `Wait a moment and try again.`         |
-| `error_toast_5xx`                 | `Something went wrong.`                |
-| `error_toast_5xx_description`     | `Try again later.`                     |
-| `error_toast_network`             | `You appear to be offline.`            |
-| `error_toast_network_description` | `Check your connection and try again.` |
-| `inbox_bell`                      | `Notifications`                        |
-| `inbox_bell_new`                  | `Notifications, {count} new`           |
-| `inbox_result_done`               | `Done`                                 |
-| `inbox_item_control`              | `{action}: {title}`                    |
-| `inbox_mark_as_read`              | `Mark as read`                         |
-| `inbox_mark_as_unread`            | `Mark as unread`                       |
-| `inbox_archive`                   | `Archive`                              |
-| `inbox_unarchive`                 | `Move to inbox`                        |
-| `inbox_delete`                    | `Delete`                               |
-| `inbox_select`                    | `Select: {title}`                      |
-| `inbox_unread_state`              | `Unread`                               |
-| `inbox_just_now`                  | `Just now`                             |
-| `inbox_show_more`                 | `Show {count} more`                    |
-| `inbox_show_less`                 | `Show less`                            |
-| `inbox_title`                     | `Notifications`                        |
-| `inbox_all`                       | `All`                                  |
-| `inbox_unread`                    | `Unread`                               |
-| `inbox_archived`                  | `Archived`                             |
-| `inbox_mark_all_as_read`          | `Mark all as read`                     |
-| `inbox_archive_all`               | `Archive all`                          |
-| `inbox_more_actions`              | `More actions`                         |
-| `inbox_categories`                | `Categories`                           |
-| `inbox_all_categories`            | `All categories`                       |
-| `inbox_selection`                 | `Selected notifications`               |
-| `inbox_select_all`                | `Select all`                           |
-| `inbox_selected`                  | `{count} selected`                     |
-| `inbox_read_selected`             | `Mark selected as read`                |
-| `inbox_unread_selected`           | `Mark selected as unread`              |
-| `inbox_archive_selected`          | `Archive selected`                     |
-| `inbox_unarchive_selected`        | `Move selected to inbox`               |
-| `inbox_delete_selected`           | `Delete selected`                      |
-| `inbox_clear_selection`           | `Clear selection`                      |
+| Key                               | Default                                  |
+| --------------------------------- | ---------------------------------------- |
+| `toaster_label`                   | `Notifications`                          |
+| `toaster_label_with_hotkey`       | `{label} ({hotkey})`                     |
+| `toaster_hotkey_alt`              | `Alt`                                    |
+| `toaster_hotkey_ctrl`             | `Ctrl`                                   |
+| `toaster_hotkey_meta`             | `Meta`                                   |
+| `toaster_hotkey_shift`            | `Shift`                                  |
+| `toaster_hotkey_separator`        | `+`                                      |
+| `toast_dismiss`                   | `Dismiss: {title}`                       |
+| `toast_count`                     | `×{count}`                               |
+| `toast_type_default`              | (empty: no word)                         |
+| `toast_type_success`              | `Success`                                |
+| `toast_type_info`                 | `Info`                                   |
+| `toast_type_warning`              | `Warning`                                |
+| `toast_type_error`                | `Error`                                  |
+| `toast_type_loading`              | (empty: no word)                         |
+| `error_toast_403`                 | `This action is unauthorized.`           |
+| `error_toast_419`                 | `This page has expired.`                 |
+| `error_toast_419_description`     | `Refresh the page and try again.`        |
+| `error_toast_429`                 | `Too many requests.`                     |
+| `error_toast_429_description`     | `Wait a moment and try again.`           |
+| `error_toast_5xx`                 | `Something went wrong.`                  |
+| `error_toast_5xx_description`     | `Try again later.`                       |
+| `error_toast_network`             | `You appear to be offline.`              |
+| `error_toast_network_description` | `Check your connection and try again.`   |
+| `inbox_bell`                      | `Notifications`                          |
+| `inbox_bell_new`                  | `Notifications, {count} new`             |
+| `inbox_result_done`               | `Done`                                   |
+| `inbox_item_control`              | `{action}: {title}`                      |
+| `inbox_mark_as_read`              | `Mark as read`                           |
+| `inbox_mark_as_unread`            | `Mark as unread`                         |
+| `inbox_archive`                   | `Archive`                                |
+| `inbox_unarchive`                 | `Move to inbox`                          |
+| `inbox_delete`                    | `Delete`                                 |
+| `inbox_select`                    | `Select: {title}`                        |
+| `inbox_unread_state`              | `Unread`                                 |
+| `inbox_just_now`                  | `Just now`                               |
+| `inbox_show_more`                 | `Show {count} more`                      |
+| `inbox_show_less`                 | `Show less`                              |
+| `inbox_title`                     | `Notifications`                          |
+| `inbox_all`                       | `All`                                    |
+| `inbox_unread`                    | `Unread`                                 |
+| `inbox_archived`                  | `Archived`                               |
+| `inbox_mark_all_as_read`          | `Mark all as read`                       |
+| `inbox_archive_all`               | `Archive all`                            |
+| `inbox_more_actions`              | `More actions`                           |
+| `inbox_categories`                | `Categories`                             |
+| `inbox_all_categories`            | `All categories`                         |
+| `inbox_selection`                 | `Selected notifications`                 |
+| `inbox_select_all`                | `Select all`                             |
+| `inbox_selected`                  | `{count} selected`                       |
+| `inbox_read_selected`             | `Mark selected as read`                  |
+| `inbox_unread_selected`           | `Mark selected as unread`                |
+| `inbox_archive_selected`          | `Archive selected`                       |
+| `inbox_unarchive_selected`        | `Move selected to inbox`                 |
+| `inbox_delete_selected`           | `Delete selected`                        |
+| `inbox_clear_selection`           | `Clear selection`                        |
+| `inbox_loading`                   | `Loading notifications…`                 |
+| `inbox_empty`                     | `You have no notifications.`             |
+| `inbox_empty_unread`              | `You have no unread notifications.`      |
+| `inbox_empty_archived`            | `You have no archived notifications.`    |
+| `inbox_error`                     | `The notifications could not be loaded.` |
+| `inbox_retry`                     | `Try again`                              |
+| `inbox_show_new`                  | `{count} new`                            |
+| `inbox_view_all`                  | `View all notifications`                 |
+| `inbox_update_failed`             | `The notification could not be updated.` |
+| `inbox_dismiss_error`             | `Dismiss`                                |
+| `inbox_toast_view`                | `View`                                   |
+| `inbox_toast_view_alt`            | `Also in your notifications.`            |
 
 `setIconResolver(fn)` answers the icon of every name for every component:
 `fn(name, context)` returns a component (it receives the built-in icon's
@@ -1758,7 +1895,8 @@ The keys and their English defaults:
 icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
 `error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
 (`dismiss`, `spinner`, and for the notification center `notification`,
-`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`), with the
+`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`, `bell`,
+`empty`), with the
 context `toast` or `inbox`. A component's `icons` and `iconResolver` props
 win over it. `resolveIcon(name, context)` returns what a component would use. With
 Lucide:
@@ -1979,7 +2117,7 @@ Notes:
 
 ### Coming next
 
-`<NotificationCenter>`, `<NotificationList>` and the Vue client are
+`<NotificationList>` (the notifications page) and the Vue client are
 **coming in the next release**.
 
 ## Testing

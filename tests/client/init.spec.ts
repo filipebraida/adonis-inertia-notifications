@@ -5,7 +5,8 @@ import {
   initNotifications,
   type InitOptions,
 } from '../../src/client/core/init.ts'
-import { TOASTS_HEADER, TRANSMIT_UID_HEADER } from '../../src/wire.ts'
+import { openPanel } from '../../src/client/core/arrival_toasts.ts'
+import { TOASTS_HEADER, TRANSMIT_UID_HEADER, type InboxItem } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
 import { fakeBindings } from './helpers.ts'
@@ -483,5 +484,190 @@ test.group('initNotifications | setup errors', () => {
       assert.lengthOf(bindings.requests, 0)
       client.destroy()
     }
+  })
+})
+
+// Adapted from inertiaui/notifications (js/toast.ts arrival toasts, js/pushArrivals.test.ts), MIT, © Protone Media B.V.
+test.group('initNotifications | arrival toasts', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  /** A client whose arriving item is `over` applied to the fixture (unread, unseen). */
+  async function arrive(opts: InitOptions = {}, over: Partial<InboxItem> = {}) {
+    const bindings = fakeBindings()
+    let current = item(ID1, over)
+    bindings.respond((req) => {
+      if (req.method === 'get' && req.url === `${BASE}/${ID1}`) return ok({ item: current })
+      if (req.method === 'post' && req.url === `${BASE}/${ID1}/read`) {
+        return ok({ change: { action: 'read', ids: [ID1] }, counts: counts(0, 0) })
+      }
+      return { status: 404, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const client = init(bindings, { realtime: adapter, ...opts })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick()
+    let at = 1
+    const send = async (next: Partial<InboxItem> = {}) => {
+      current = item(ID1, { ...over, ...next })
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: counts(1, 1, at++) })
+      await tick()
+      await tick()
+    }
+    const toasts = () =>
+      client.toast.store.getSnapshot().toasts.filter((t) => t.state !== 'closing')
+    return { bindings, client, send, toasts }
+  }
+
+  test("'requested' (the default): an item that asked for a toast shows one, with the item's id", async ({
+    assert,
+  }) => {
+    const { send, toasts } = await arrive({}, { toast: 'success' })
+    await send()
+    assert.lengthOf(toasts(), 1)
+    const [shown] = toasts()
+    assert.equal(shown.id, ID1)
+    assert.isTrue(shown.explicitId)
+    assert.equal(shown.type, 'success')
+    assert.equal(shown.title, 'Invoice 42 paid')
+    assert.equal(shown.description, 'Paid by Ana')
+    assert.equal(shown.icon, 'receipt')
+    // The item's own actions, as the server sent them.
+    assert.deepEqual(
+      shown.actions.map((a) => [a.label, a.url]),
+      [
+        ['View invoice 42', '/invoices/42'],
+        ['Archive', '/invoices/42/archive'],
+      ]
+    )
+  })
+
+  test("'requested': an item without a toast type shows none", async ({ assert }) => {
+    const { send, toasts } = await arrive({}, { toast: null })
+    await send()
+    assert.lengthOf(toasts(), 0)
+  })
+
+  test("'all' shows every unread arrival, as a default toast when none was asked for", async ({
+    assert,
+  }) => {
+    const { send, toasts } = await arrive({ arrivalToasts: 'all' }, { toast: null })
+    await send()
+    assert.equal(toasts()[0]?.type, 'default')
+  })
+
+  test("'none' shows no toast, even when the item asked for one", async ({ assert }) => {
+    const { send, toasts } = await arrive({ arrivalToasts: 'none' }, { toast: 'success' })
+    await send()
+    assert.lengthOf(toasts(), 0)
+  })
+
+  test('an arrival that is already read or archived shows no toast', async ({ assert }) => {
+    const read = await arrive(
+      { arrivalToasts: 'all' },
+      { toast: 'success', readAt: '2026-12-01T10:00:00.000Z' }
+    )
+    await read.send()
+    assert.lengthOf(read.toasts(), 0)
+    read.client.destroy()
+
+    const archived = await arrive({}, { toast: 'success', archivedAt: '2026-12-01T10:00:00.000Z' })
+    await archived.send()
+    assert.lengthOf(archived.toasts(), 0)
+  })
+
+  test('without actions, a "View" link to the item’s url marks it read when it runs', async ({
+    assert,
+  }) => {
+    const { bindings, client, send, toasts } = await arrive({}, { toast: 'info', actions: [] })
+    await send()
+    const [shown] = toasts()
+    assert.deepEqual(
+      shown.actions.map((a) => [a.label, a.url, a.altText]),
+      [['View', '/invoices/42', 'Also in your notifications.']]
+    )
+    client.toast.runAction(ID1, 0)
+    await tick()
+    assert.isTrue(
+      bindings.requests.some((r) => r.method === 'post' && r.url === `${BASE}/${ID1}/read`)
+    )
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/invoices/42']
+    )
+  })
+
+  test('an item without actions or a safe url shows no link', async ({ assert }) => {
+    const { send, toasts } = await arrive({}, { toast: 'info', actions: [], url: null })
+    await send()
+    assert.deepEqual(toasts()[0].actions, [])
+  })
+
+  test('a toast already open with the same id and content (flashed by the server) is kept as is', async ({
+    assert,
+  }) => {
+    const { client, send, toasts } = await arrive({}, { toast: 'success', actions: [] })
+    client.toast.success('Invoice 42 paid', { id: ID1, description: 'Paid by Ana', duration: null })
+    const before = toasts()[0]
+    await send()
+    assert.lengthOf(toasts(), 1)
+    assert.strictEqual(toasts()[0], before)
+    assert.deepEqual(toasts()[0].actions, [])
+
+    // A re-send with other content (`key()`) replaces it in place.
+    await send({ title: 'Invoice 42 paid again' })
+    assert.lengthOf(toasts(), 1)
+    assert.equal(toasts()[0].title, 'Invoice 42 paid again')
+  })
+
+  test('while a panel is open no arrival toast shows, and opening one closes them', async ({
+    assert,
+  }) => {
+    const { client, send, toasts } = await arrive({}, { toast: 'success' })
+    await send()
+    client.toast.info('Unrelated', { duration: null })
+    assert.lengthOf(toasts(), 2)
+
+    const release = openPanel(client.inbox)
+    // The arrival toast closes; other toasts stay.
+    assert.deepEqual(
+      toasts().map((t) => t.title),
+      ['Unrelated']
+    )
+    await send({ title: 'While open' })
+    assert.deepEqual(
+      toasts().map((t) => t.title),
+      ['Unrelated']
+    )
+
+    // Two panels: toasts come back once both closed.
+    const second = openPanel(client.inbox)
+    release()
+    release()
+    await send({ title: 'Still one open' })
+    assert.lengthOf(toasts(), 1)
+    second()
+    await send({ title: 'All closed' })
+    assert.deepEqual(
+      toasts().map((t) => t.title),
+      ['Unrelated', 'All closed']
+    )
+  })
+
+  test('configure() changes arrivalToasts at runtime', async ({ assert }) => {
+    const { client, send, toasts } = await arrive({}, { toast: null })
+    client.configure({ arrivalToasts: 'all' })
+    await send()
+    assert.lengthOf(toasts(), 1)
+    client.configure({ arrivalToasts: 'none' })
+    client.toast.dismiss()
+    await send({ toast: 'error' })
+    assert.lengthOf(toasts(), 0)
+  })
+
+  test('openPanel after destroy does nothing', ({ assert }) => {
+    const client = init(routedBindings())
+    const inbox = client.inbox
+    client.destroy()
+    assert.doesNotThrow(() => openPanel(inbox)())
   })
 })

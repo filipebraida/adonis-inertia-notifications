@@ -1,0 +1,946 @@
+// Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx behaviour, js/notificationCenterSlots.test.ts, docs/notification-center/component.md), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { hydrateRoot } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+  type InitOptions,
+} from '../../../src/client/core/init.ts'
+import {
+  NotificationCenter,
+  inboxTabId,
+  type NotificationCenterProps,
+} from '../../../src/client/react/index.ts'
+import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
+
+const CHANNEL = 'notifications/users/1'
+const ID0 = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+
+const row = (id: string, over: Partial<InboxItem> = {}) =>
+  item(id, { group: null, toast: null, ...over })
+
+const countsOf = (unread: number, unseen = unread, at = 1): InboxCounts => ({
+  unread,
+  unseen,
+  at,
+})
+
+// ---- happy-dom stand-ins ------------------------------------------------------
+
+const elementProto = Element.prototype as unknown as Record<string, unknown> & {
+  matches(this: Element, selector: string): boolean
+}
+
+/** happy-dom has no Popover API: show/hide fire the toggle events and `:popover-open` follows them. */
+function emulatePopover() {
+  const open = new WeakSet<Element>()
+  const element = HTMLElement.prototype as unknown as Record<string, unknown>
+  const original = elementProto.matches
+  const toggle = (target: HTMLElement, type: string, newState: string) =>
+    target.dispatchEvent(Object.assign(new Event(type), { newState }))
+  element.showPopover = function (this: HTMLElement) {
+    if (!this.hasAttribute('popover') || !this.isConnected) {
+      throw new DOMException('not a popover')
+    }
+    if (open.has(this)) return
+    toggle(this, 'beforetoggle', 'open')
+    open.add(this)
+    toggle(this, 'toggle', 'open')
+  }
+  element.hidePopover = function (this: HTMLElement) {
+    if (!open.has(this)) return
+    toggle(this, 'beforetoggle', 'closed')
+    open.delete(this)
+    toggle(this, 'toggle', 'closed')
+  }
+  elementProto.matches = function (this: Element, selector: string) {
+    if (selector === ':popover-open') return open.has(this)
+    if (selector === ':modal') return false
+    return original.call(this, selector)
+  }
+  return () => {
+    elementProto.matches = original
+    delete element.showPopover
+    delete element.hidePopover
+  }
+}
+
+/** An IntersectionObserver whose entries the test sends by hand (happy-dom has none). */
+class FakeObserver {
+  static instances: FakeObserver[] = []
+  observed = new Set<Element>()
+  constructor(
+    public callback: (entries: Partial<IntersectionObserverEntry>[]) => void,
+    public options: IntersectionObserverInit = {}
+  ) {
+    FakeObserver.instances.push(this)
+  }
+  observe(el: Element) {
+    this.observed.add(el)
+  }
+  unobserve(el: Element) {
+    this.observed.delete(el)
+  }
+  disconnect() {
+    this.observed.clear()
+  }
+  takeRecords() {
+    return []
+  }
+  show(el: Element) {
+    this.callback([
+      {
+        target: el,
+        isIntersecting: true,
+        intersectionRatio: 1,
+        rootBounds: null,
+        intersectionRect: { height: 0 } as DOMRectReadOnly,
+      },
+    ])
+  }
+}
+
+function stubObserver() {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver')
+  FakeObserver.instances = []
+  Object.defineProperty(globalThis, 'IntersectionObserver', {
+    value: FakeObserver,
+    configurable: true,
+    writable: true,
+  })
+  return () => {
+    if (original) Object.defineProperty(globalThis, 'IntersectionObserver', original)
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+  }
+}
+
+/** Runs `fn` as if on a server: no `window` and no `document` globals. */
+function withoutWindow<T>(fn: () => T): T {
+  const names = ['window', 'document'] as const
+  const descriptors = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name)!)
+  for (const name of names) Reflect.deleteProperty(globalThis, name)
+  try {
+    return fn()
+  } finally {
+    names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
+  }
+}
+
+// ---- the inbox --------------------------------------------------------------
+
+type ListAnswer = { items: InboxItem[]; nextCursor: string | null } | 'fail' | Promise<unknown>
+
+async function boot({
+  shared = {},
+  pages = [
+    { items: [row(ID1), row(ID2, { readAt: '2026-12-01T10:01:00.000Z' })], nextCursor: null },
+  ],
+  items = {},
+  init = {},
+}: {
+  shared?: Partial<InboxSharedProp>
+  pages?: ListAnswer[]
+  items?: Record<string, InboxItem>
+  init?: InitOptions
+} = {}) {
+  const bindings = fakeBindings()
+  const c = shared.counts ?? countsOf(5)
+  const queue = [...pages]
+  bindings.respond(async (req: RecordedRequest) => {
+    const path = req.url.split('?')[0]
+    if (req.method === 'get' && path === BASE) {
+      const answer = queue.length > 1 ? queue.shift()! : queue[0]
+      if (answer === 'fail') return { status: 500, headers: {}, data: {} }
+      if (answer instanceof Promise) return answer as never
+      return ok({ ...answer, counts: c })
+    }
+    if (req.method === 'get' && items[path.slice(BASE.length + 1)]) {
+      return ok({ item: items[path.slice(BASE.length + 1)] })
+    }
+    if (req.method === 'post' && path.endsWith('/fail'))
+      return { status: 500, headers: {}, data: {} }
+    if (req.method === 'post') {
+      const action = path.split('/').at(-1)
+      const ids = (req.data?.ids as string[] | undefined) ?? [path.split('/').at(-2)!]
+      return ok({ change: { action, ids }, counts: c })
+    }
+    return { status: 404, headers: {}, data: {} }
+  })
+  const adapter = fakeAdapter()
+  const client = initCore(bindings, { realtime: adapter, crossTab: false, ...init })
+  await act(async () => {
+    bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL, ...shared }) })
+  })
+  const gets = () =>
+    bindings.requests.filter((r) => r.method === 'get' && r.url.split('?')[0] === BASE)
+  const posts = () => bindings.requests.filter((r) => r.method === 'post').map((r) => r.url)
+  return { bindings, adapter, client, gets, posts }
+}
+
+function mount(props: NotificationCenterProps = {}) {
+  const view = render(<NotificationCenter {...props} />)
+  const bell = () => view.container.querySelector<HTMLElement>('[data-inbox-bell]')!
+  const panel = () => document.querySelector<HTMLElement>('[data-inbox-panel]')!
+  const scroller = () => panel().querySelector<HTMLElement>('[data-inbox-scroller]')!
+  const items = () => [...panel().querySelectorAll<HTMLElement>('[data-inbox-item]')]
+  const titles = () =>
+    [...panel().querySelectorAll<HTMLElement>('[data-inbox-title]')].map((t) => t.textContent)
+  const itemEl = (id: string) =>
+    panel().querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${id}"]`)!
+  return { view, bell, panel, scroller, items, titles, itemEl }
+}
+
+const settle = () =>
+  act(async () => {
+    await tick()
+    await tick()
+  })
+
+async function openPanel(m: ReturnType<typeof mount>) {
+  await act(async () => m.panel().showPopover())
+  await settle()
+}
+
+/** A direct child of `parent` (happy-dom has no `:scope`). */
+const child = (parent: Element, selector: string) =>
+  ([...parent.children].find((el) => el.matches(selector)) as HTMLElement | undefined) ?? null
+
+const key = (target: HTMLElement, k: string) =>
+  act(async () => {
+    fireEvent.keyDown(target, { key: k })
+  })
+
+test.group('NotificationCenter', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [emulatePopover(), stubObserver()]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.forEach((fn) => fn())
+  })
+
+  test('the bell: a popover trigger named after the count, with the badge', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    const bell = m.bell()
+    assert.equal(bell.tagName, 'BUTTON')
+    assert.equal(bell.getAttribute('type'), 'button')
+    assert.equal(bell.getAttribute('aria-haspopup'), 'dialog')
+    assert.equal(bell.getAttribute('aria-controls'), m.panel().id)
+    assert.equal(bell.getAttribute('popovertarget'), m.panel().id)
+    assert.equal(bell.getAttribute('aria-label'), 'Notifications, 5 new')
+    // The controller owns aria-expanded.
+    assert.equal(bell.getAttribute('aria-expanded'), 'false')
+    const badge = bell.querySelector('[data-inbox-badge]')!
+    assert.equal(badge.textContent, '5')
+    assert.equal(badge.getAttribute('aria-hidden'), 'true')
+  })
+
+  test('the badge: "99+" above maxCount, a dot, none, and the unread count', async ({ assert }) => {
+    await boot({ shared: { counts: countsOf(150, 120) } })
+    const m = mount()
+    assert.equal(m.bell().querySelector('[data-inbox-badge]')!.textContent, '99+')
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 99+ new')
+
+    m.view.rerender(<NotificationCenter maxCount={9} count="unread" />)
+    assert.equal(m.bell().querySelector('[data-inbox-badge]')!.textContent, '9+')
+
+    m.view.rerender(<NotificationCenter badge="dot" />)
+    const dot = m.bell().querySelector('[data-inbox-badge]')!
+    assert.equal(dot.textContent, '')
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 99+ new')
+
+    m.view.rerender(<NotificationCenter badge="none" />)
+    assert.isNull(m.bell().querySelector('[data-inbox-badge]'))
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 99+ new')
+  })
+
+  test('no badge without unseen notifications', async ({ assert }) => {
+    await boot({ shared: { counts: countsOf(3, 0) } })
+    const m = mount()
+    assert.isNull(m.bell().querySelector('[data-inbox-badge]'))
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications')
+    // Counting the unread ones instead.
+    m.view.rerender(<NotificationCenter count="unread" />)
+    assert.equal(m.bell().querySelector('[data-inbox-badge]')!.textContent, '3')
+  })
+
+  test('the panel: a labelled popover dialog with one scroller, the tabpanel of the selected tab', async ({
+    assert,
+  }) => {
+    await boot()
+    const m = mount()
+    const panel = m.panel()
+    assert.equal(panel.getAttribute('popover'), 'auto')
+    assert.equal(panel.getAttribute('role'), 'dialog')
+    assert.equal(panel.tabIndex, -1)
+    assert.isTrue(panel.classList.contains('notifications-inbox-panel'))
+    assert.isFalse(panel.classList.contains('flex'))
+    const title = document.getElementById(panel.getAttribute('aria-labelledby')!)!
+    assert.equal(title.textContent, 'Notifications')
+    assert.lengthOf(panel.querySelectorAll('[data-inbox-scroller]'), 1)
+    // Rendered by portal into a host of its own, outside the component's tree.
+    assert.isFalse(m.view.container.contains(panel))
+    assert.equal((panel.parentElement as HTMLElement).style.display, 'contents')
+
+    const scroller = m.scroller()
+    assert.equal(scroller.getAttribute('role'), 'tabpanel')
+    const tab = document.getElementById(scroller.getAttribute('aria-labelledby')!)!
+    assert.equal(tab.dataset.inboxTab, 'all')
+    assert.equal(tab.getAttribute('aria-controls'), scroller.id)
+
+    // The same scroller element on another tab, named by that tab.
+    await openPanel(m)
+    await act(async () => fireEvent.click(panel.querySelector('[data-inbox-tab="unread"]')!))
+    await settle()
+    assert.strictEqual(m.scroller(), scroller)
+    assert.equal(
+      document.getElementById(scroller.getAttribute('aria-labelledby')!)!.dataset.inboxTab,
+      'unread'
+    )
+    // The id follows `inboxTabId(prefix, view)`, as the header names its tabs.
+    const prefix = scroller.getAttribute('aria-labelledby')!.replace(/-unread$/, '')
+    assert.equal(
+      document.getElementById(inboxTabId(prefix, { filter: 'archived', tab: null }))!.dataset
+        .inboxTab,
+      'archived'
+    )
+  })
+
+  test('opening loads the list once, reports the change, and keeps it on reopening', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const changes: boolean[] = []
+    const m = mount({ onOpenChange: (open) => changes.push(open) })
+    // Nothing loads before the panel opens.
+    assert.lengthOf(gets(), 0)
+    await openPanel(m)
+    assert.lengthOf(gets(), 1)
+    assert.deepEqual(changes, [true])
+    assert.equal(m.bell().getAttribute('aria-expanded'), 'true')
+    assert.deepEqual(m.titles(), ['Invoice 42 paid', 'Invoice 42 paid'])
+    assert.lengthOf(m.items(), 2)
+
+    await act(async () => m.panel().hidePopover())
+    await openPanel(m)
+    assert.lengthOf(gets(), 1)
+    assert.deepEqual(changes, [true, false, true])
+  })
+
+  test('an item in view for a second is marked seen, through a tracker rooted at the scroller', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const m = mount()
+    await openPanel(m)
+    const tracker = FakeObserver.instances.find(
+      (o) => o.options.root === m.scroller() && o.observed.has(m.itemEl(ID1))
+    )
+    assert.isDefined(tracker)
+    // The read item ID2 is also unseen: both are observed.
+    assert.isTrue(tracker!.observed.has(m.itemEl(ID2)))
+    // Not every item when the panel opens (the reference's strategy).
+    assert.deepEqual(posts(), [])
+    await act(async () => tracker!.show(m.itemEl(ID1)))
+    await act(async () => await tick(1300))
+    assert.deepEqual(posts(), [`${BASE}/seen/items`])
+
+    // Closing stops tracking.
+    await act(async () => m.panel().hidePopover())
+    assert.equal(tracker!.observed.size, 0)
+  })
+
+  test('the loading state, then the empty text of the tab', async ({ assert }) => {
+    let answer!: (value: unknown) => void
+    const pending = new Promise((resolve) => (answer = resolve))
+    await boot({ pages: [pending, { items: [], nextCursor: null }] })
+    const m = mount()
+    await openPanel(m)
+    const status = child(m.scroller(), '[role="status"]')!
+    assert.isNotNull(status)
+    assert.equal(status.textContent, 'Loading notifications…')
+    assert.equal(m.scroller().getAttribute('aria-busy'), 'true')
+
+    await act(async () => answer(ok({ items: [], nextCursor: null, counts: countsOf(0) })))
+    await settle()
+    const empty = child(m.scroller(), '[data-inbox-empty]')!
+    assert.equal(empty.textContent, 'You have no notifications.')
+
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="unread"]')!))
+    await settle()
+    assert.equal(
+      m.scroller().querySelector('[data-inbox-empty]')!.textContent,
+      'You have no unread notifications.'
+    )
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="archived"]')!))
+    await settle()
+    assert.equal(
+      m.scroller().querySelector('[data-inbox-empty]')!.textContent,
+      'You have no archived notifications.'
+    )
+  })
+
+  test('a failed load shows the error, and "Try again" loads it again', async ({ assert }) => {
+    const { gets } = await boot({ pages: ['fail', { items: [row(ID1)], nextCursor: null }] })
+    const m = mount()
+    await openPanel(m)
+    const error = child(m.scroller(), '[data-inbox-error]')!
+    assert.equal(
+      error.querySelector('[role="alert"]')!.textContent,
+      'The notifications could not be loaded.'
+    )
+    await act(async () => fireEvent.click(error.querySelector('[data-inbox-retry]')!))
+    await settle()
+    assert.lengthOf(gets(), 2)
+    assert.deepEqual(m.titles(), ['Invoice 42 paid'])
+    assert.isNull(m.scroller().querySelector('[data-inbox-error]'))
+  })
+
+  test('the next page loads at the sentinel; when it fails, the loaded rows stay with a retry', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        'fail',
+        { items: [row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    const sentinel = m.scroller().querySelector('[aria-hidden="true"][data-inbox-sentinel]')!
+    assert.isNotNull(sentinel)
+    const end = FakeObserver.instances.find((o) => o.observed.has(sentinel))!
+    assert.equal(end.options.root, m.scroller())
+    await act(async () => end.show(sentinel))
+    await settle()
+    assert.include(gets().at(-1)!.url, 'cursor=c2')
+    assert.lengthOf(m.items(), 1)
+    const more = m.scroller().querySelector<HTMLElement>('[data-inbox-more-failed]')!
+    assert.isNotNull(more)
+    assert.isNull(m.scroller().querySelector('[data-inbox-sentinel]'))
+    await act(async () => fireEvent.click(more.querySelector('[data-inbox-retry]')!))
+    await settle()
+    assert.include(gets().at(-1)!.url, 'cursor=c2')
+    assert.lengthOf(m.items(), 2)
+    assert.isNull(m.scroller().querySelector('[data-inbox-more-failed]'))
+  })
+
+  test('a failed action shows its message above the list until dismissed', async ({ assert }) => {
+    await boot({ shared: { allowedActions: ['read', 'unread', 'archive', 'unarchive', 'delete'] } })
+    const m = mount()
+    await openPanel(m)
+    const { client } = { client: getNotificationsClient()! }
+    // A delete the server refuses.
+    const bindings = client.bindings as ReturnType<typeof fakeBindings>
+    bindings.respond(() => ({ status: 500, headers: {}, data: {} }))
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-delete]')!))
+    await settle()
+    const banner = m.panel().querySelector<HTMLElement>('[data-inbox-action-error]')!
+    assert.equal(banner.getAttribute('role'), 'alert')
+    assert.include(banner.textContent, 'The notification could not be updated.')
+    await act(async () => fireEvent.click(banner.querySelector('button')!))
+    assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
+  })
+
+  test('keyboard: J/K move, U and E run the visible controls, X selects, Enter opens, Escape closes', async ({
+    assert,
+  }) => {
+    const { posts } = await boot({
+      shared: { allowedActions: ['read', 'unread', 'archive', 'unarchive', 'delete'] },
+    })
+    const m = mount()
+    await openPanel(m)
+    const panel = m.panel()
+
+    await key(panel, 'j')
+    assert.strictEqual(document.activeElement, m.itemEl(ID1))
+    await key(m.itemEl(ID1), 'j')
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+    await key(m.itemEl(ID2), 'k')
+    assert.strictEqual(document.activeElement, m.itemEl(ID1))
+
+    await key(m.itemEl(ID1), 'u')
+    await settle()
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/read`])
+    // ID2 is read: U marks it unread.
+    await key(m.itemEl(ID2), 'u')
+    await settle()
+    assert.equal(posts().at(-1), `${BASE}/${ID2}/unread`)
+
+    // X selects (the server's prop says selectable), and the list shows it.
+    await key(m.itemEl(ID1), 'x')
+    assert.isTrue(m.itemEl(ID1).querySelector<HTMLInputElement>('[data-inbox-select]')!.checked)
+    assert.isTrue(panel.querySelector('[data-inbox-list]')!.hasAttribute('data-inbox-selecting'))
+    assert.isNotNull(panel.querySelector('[data-inbox-selection]'))
+    await key(m.itemEl(ID1), 'x')
+    assert.isFalse(panel.querySelector('[data-inbox-list]')!.hasAttribute('data-inbox-selecting'))
+
+    await key(m.itemEl(ID1), 'e')
+    await settle()
+    assert.equal(posts().at(-1), `${BASE}/${ID1}/archive`)
+
+    // Enter opens the focused item: its url is visited.
+    const bindings = getNotificationsClient()!.bindings as ReturnType<typeof fakeBindings>
+    await key(m.itemEl(ID2), 'Enter')
+    assert.equal(bindings.visits.at(-1)?.url, '/invoices/42')
+
+    // Escape closes the panel, returns focus to the bell, and stops there.
+    let outer = 0
+    const count = () => outer++
+    document.addEventListener('keydown', count)
+    try {
+      await key(m.itemEl(ID2), 'Escape')
+    } finally {
+      document.removeEventListener('keydown', count)
+    }
+    assert.isFalse(panel.matches(':popover-open'))
+    assert.strictEqual(document.activeElement, m.bell())
+    assert.equal(outer, 0)
+  })
+
+  test('keys never do what no control offers', async ({ assert }) => {
+    const { posts } = await boot({ shared: { allowedActions: ['read'], selectable: false } })
+    const m = mount()
+    await openPanel(m)
+    // ID2 is read and `unread` is not allowed; E has no archive control; X has no checkbox.
+    await key(m.itemEl(ID2), 'u')
+    await key(m.itemEl(ID2), 'e')
+    await key(m.itemEl(ID2), 'x')
+    await settle()
+    assert.deepEqual(posts(), [])
+    assert.isNull(m.panel().querySelector('[data-inbox-selection]'))
+    await key(m.itemEl(ID1), 'u')
+    await settle()
+    assert.deepEqual(posts(), [`${BASE}/${ID1}/read`])
+  })
+
+  test('the selection bar: a batch empties it and focus goes back to the list', async ({
+    assert,
+  }) => {
+    const { posts } = await boot({
+      shared: { allowedActions: ['read', 'unread', 'archive', 'unarchive', 'delete'] },
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID2).querySelector('[data-inbox-select]')!))
+    const bar = m.panel().querySelector<HTMLElement>('[data-inbox-selection]')!
+    await act(async () => fireEvent.click(bar.querySelector('[data-inbox-batch="read"]')!))
+    await settle()
+    assert.deepEqual(posts(), [`${BASE}/batch`])
+    assert.isNull(m.panel().querySelector('[data-inbox-selection]'))
+    assert.isTrue(m.panel().contains(document.activeElement))
+    assert.isNotNull(document.activeElement!.closest('[data-inbox-item]'))
+  })
+
+  test('closing the panel clears the selection', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-select]')!))
+    assert.isNotNull(m.panel().querySelector('[data-inbox-selection]'))
+    await act(async () => m.panel().hidePopover())
+    assert.isNull(m.panel().querySelector('[data-inbox-selection]'))
+  })
+
+  test('arrivals while scrolled wait behind the "N new" button, which shows them and goes to the top', async ({
+    assert,
+  }) => {
+    const { adapter } = await boot({ items: { [ID0]: row(ID0, { title: 'Fresh' }) } })
+    const m = mount()
+    await openPanel(m)
+    const scroller = m.scroller()
+    scroller.scrollTop = 200
+    await act(async () => fireEvent.scroll(scroller))
+    assert.isTrue(getNotificationsClient()!.inbox.view('center').store.getSnapshot().holding)
+
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.notInclude(m.titles(), 'Fresh')
+    const pill = m.scroller().querySelector<HTMLElement>('[data-inbox-show-new]')!
+    assert.equal(pill.textContent, '1 new')
+    assert.equal(pill.parentElement!.getAttribute('aria-live'), 'polite')
+
+    await act(async () => fireEvent.click(pill))
+    await act(
+      async () => await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    )
+    assert.equal(m.titles()[0], 'Fresh')
+    assert.equal(scroller.scrollTop, 0)
+    assert.isNull(m.scroller().querySelector('[data-inbox-show-new]'))
+    assert.strictEqual(document.activeElement, m.itemEl(ID0))
+    assert.isFalse(getNotificationsClient()!.inbox.view('center').store.getSnapshot().holding)
+  })
+
+  test('another tab starts at the top and stops holding', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await openPanel(m)
+    m.scroller().scrollTop = 200
+    await act(async () => fireEvent.scroll(m.scroller()))
+    const view = () => getNotificationsClient()!.inbox.view('center').store.getSnapshot()
+    assert.isTrue(view().holding)
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="unread"]')!))
+    await settle()
+    assert.equal(m.scroller().scrollTop, 0)
+    assert.isFalse(view().holding)
+  })
+
+  test('Escape on the bell closes the open panel and stops there', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await openPanel(m)
+    let outer = 0
+    const count = () => outer++
+    document.addEventListener('keydown', count)
+    try {
+      await key(m.bell(), 'Escape')
+    } finally {
+      document.removeEventListener('keydown', count)
+    }
+    assert.isFalse(m.panel().matches(':popover-open'))
+    assert.equal(outer, 0)
+  })
+
+  test('closing the panel stops holding arrivals', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await openPanel(m)
+    m.scroller().scrollTop = 200
+    await act(async () => fireEvent.scroll(m.scroller()))
+    const view = () => getNotificationsClient()!.inbox.view('center').store.getSnapshot()
+    assert.isTrue(view().holding)
+    await act(async () => m.panel().hidePopover())
+    assert.isFalse(view().holding)
+  })
+
+  test('arrival toasts: none while the panel is open, and opening it closes them', async ({
+    assert,
+  }) => {
+    const { adapter, client } = await boot({
+      items: { [ID0]: row(ID0, { title: 'Ping', toast: 'success' }) },
+    })
+    const toasts = () =>
+      client.toast.store.getSnapshot().toasts.filter((t) => t.state !== 'closing')
+    const m = mount()
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.deepEqual(
+      toasts().map((t) => t.id),
+      [ID0]
+    )
+
+    await openPanel(m)
+    assert.deepEqual(toasts(), [])
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 3) })
+    )
+    await settle()
+    assert.deepEqual(toasts(), [])
+
+    await act(async () => m.panel().hidePopover())
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 4) })
+    )
+    await settle()
+    assert.deepEqual(
+      toasts().map((t) => t.id),
+      [ID0]
+    )
+  })
+
+  test('the open prop opens and closes the panel', async ({ assert }) => {
+    const { gets } = await boot()
+    const m = mount({ open: true })
+    await settle()
+    assert.isTrue(m.panel().matches(':popover-open'))
+    assert.lengthOf(gets(), 1)
+    m.view.rerender(<NotificationCenter open={false} />)
+    assert.isFalse(m.panel().matches(':popover-open'))
+  })
+
+  test('the footer links to href, through an Inertia visit on a plain click', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const m = mount({ href: '/notifications' })
+    const link = m.panel().querySelector<HTMLAnchorElement>('[data-inbox-view-all]')!
+    assert.equal(link.getAttribute('href'), '/notifications')
+    assert.equal(link.textContent, 'View all notifications')
+    await act(async () => fireEvent.click(link))
+    assert.equal(bindings.visits.at(-1)?.url, '/notifications')
+    // A modified click is the browser's.
+    const before = bindings.visits.length
+    await act(async () => fireEvent.click(link, { ctrlKey: true }))
+    assert.lengthOf(bindings.visits, before)
+    m.view.rerender(<NotificationCenter />)
+    assert.isNull(m.panel().querySelector('[data-inbox-view-all]'))
+  })
+
+  test('render props replace each part', async ({ assert }) => {
+    await boot({ pages: ['fail', { items: [row(ID1)], nextCursor: null }] })
+    const seen: Record<string, unknown> = {}
+    const m = mount({
+      href: '/all',
+      renderTrigger: ({ open, count, counts }) => {
+        seen.trigger = { open, count, unread: counts.unread }
+        return (
+          <span data-custom-trigger="">{`bell ${open ? 'open' : 'closed'}, ${count} new`}</span>
+        )
+      },
+      renderHeader: (props) => {
+        seen.header = props
+        return <h2 id={props.titleId}>{`${props.title} (${props.filter}, ${props.unread})`}</h2>
+      },
+      renderLoading: () => 'custom loading',
+      renderError: ({ more, retry }) => (
+        <button type="button" data-custom-error="" onClick={retry}>
+          {`failed ${more ? 'more' : 'first'}`}
+        </button>
+      ),
+      renderItem: (it) => <p data-custom-item="">{it.title}</p>,
+      renderFooter: ({ href, close }) => (
+        <button type="button" data-custom-footer="" onClick={close}>
+          {`footer ${href ?? 'none'}`}
+        </button>
+      ),
+    })
+    assert.equal(m.bell().textContent, 'bell closed, 5 new')
+    // The bell keeps its name.
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new')
+    // The custom header names the panel.
+    const title = document.getElementById(m.panel().getAttribute('aria-labelledby')!)!
+    assert.equal(title.textContent, 'Notifications (all, 5)')
+    assert.isNull(m.panel().querySelector('[data-inbox-read-all]'))
+    assert.equal(m.scroller().querySelector('[role="status"]')!.textContent, 'custom loading')
+
+    await openPanel(m)
+    assert.deepEqual(seen.trigger, { open: true, count: 5, unread: 5 })
+    const error = m.panel().querySelector<HTMLElement>('[data-custom-error]')!
+    assert.equal(error.textContent, 'failed first')
+    await act(async () => fireEvent.click(error))
+    await settle()
+    assert.deepEqual(
+      [...m.panel().querySelectorAll('[data-custom-item]')].map((el) => el.textContent),
+      ['Invoice 42 paid']
+    )
+    const footer = m.panel().querySelector<HTMLElement>('[data-custom-footer]')!
+    assert.equal(footer.textContent, 'footer /all')
+    await act(async () => fireEvent.click(footer))
+    assert.isFalse(m.panel().matches(':popover-open'))
+  })
+
+  test('renderBadge, renderTab and renderEmpty', async ({ assert }) => {
+    await boot({ pages: [{ items: [], nextCursor: null }] })
+    const m = mount({
+      renderBadge: ({ count, text }) => <b data-custom-badge="">{`${count}/${text}`}</b>,
+      renderTab: (tab) => `[${tab.label}${tab.selected ? '*' : ''}]`,
+      renderEmpty: ({ filter }) => `nothing in ${filter}`,
+    })
+    assert.equal(m.bell().querySelector('[data-custom-badge]')!.textContent, '5/5')
+    assert.isNull(m.bell().querySelector('[data-inbox-badge]'))
+    assert.equal(m.panel().querySelector('[data-inbox-tab="all"]')!.textContent, '[All*]')
+    await openPanel(m)
+    assert.equal(m.scroller().querySelector('[data-inbox-empty]')!.textContent, 'nothing in all')
+  })
+
+  test('labels, classes and icons', async ({ assert }) => {
+    await boot()
+    const m = mount({
+      labels: { bell: 'Inbox', bellNew: 'Inbox ({count})', title: 'Avisos', viewAll: 'Tudo' },
+      classes: {
+        bell: 'my-bell',
+        badge: 'my-badge',
+        panel: 'my-panel',
+        list: 'my-list',
+        footer: 'my-footer',
+      },
+      icons: { bell: <i data-custom-bell="" /> },
+      href: '/all',
+    })
+    assert.equal(m.bell().getAttribute('aria-label'), 'Inbox (5)')
+    assert.isTrue(m.bell().classList.contains('my-bell'))
+    assert.isNotNull(m.bell().querySelector('[data-custom-bell]'))
+    assert.isTrue(m.bell().querySelector('[data-inbox-badge]')!.classList.contains('my-badge'))
+    assert.isTrue(m.panel().classList.contains('my-panel'))
+    assert.equal(
+      document.getElementById(m.panel().getAttribute('aria-labelledby')!)!.textContent,
+      'Avisos'
+    )
+    assert.equal(m.panel().querySelector('[data-inbox-view-all]')!.textContent, 'Tudo')
+    assert.isTrue(m.panel().querySelector('[data-inbox-view-all]')!.classList.contains('my-footer'))
+    await openPanel(m)
+    assert.isTrue(m.panel().querySelector('[data-inbox-list]')!.classList.contains('my-list'))
+  })
+
+  test('onItemClick and onAction see the clicks first', async ({ assert }) => {
+    const { bindings } = await boot()
+    const clicks: string[] = []
+    const m = mount({
+      onItemClick: (it, event) => {
+        clicks.push(`item ${it.id}`)
+        event.preventDefault()
+      },
+      onAction: (_it, index, event) => {
+        clicks.push(`action ${index}`)
+        event.preventDefault()
+      },
+    })
+    await openPanel(m)
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-title]')!))
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-action="1"]')!))
+    assert.deepEqual(clicks, [`item ${ID1}`, 'action 1'])
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('without the Popover API the bell is a link to href, or a harmless button', async ({
+    assert,
+  }) => {
+    // This test runs without the emulated Popover API.
+    restore[0]()
+    restore[0] = () => {}
+    await boot()
+    const m = mount({ href: '/notifications' })
+    assert.equal(m.bell().tagName, 'A')
+    assert.equal(m.bell().getAttribute('href'), '/notifications')
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new')
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+
+    m.view.rerender(<NotificationCenter />)
+    assert.equal(m.bell().tagName, 'BUTTON')
+    assert.equal(m.bell().getAttribute('aria-disabled'), 'true')
+    assert.isNull(m.bell().getAttribute('popovertarget'))
+  })
+
+  test('unmounting removes the host and releases the view', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await openPanel(m)
+    assert.isNotNull(document.querySelector('[data-inbox-panel]'))
+    m.view.unmount()
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+  })
+
+  test('StrictMode mounts once and leaves a single host', async ({ assert }) => {
+    const { gets } = await boot()
+    const view = render(
+      <StrictMode>
+        <NotificationCenter />
+      </StrictMode>
+    )
+    assert.lengthOf(document.querySelectorAll('[data-inbox-panel]'), 1)
+    const panel = document.querySelector<HTMLElement>('[data-inbox-panel]')!
+    await act(async () => panel.showPopover())
+    await settle()
+    assert.lengthOf(gets(), 1)
+    assert.equal(document.querySelector('[data-inbox-bell]')!.getAttribute('aria-expanded'), 'true')
+    view.unmount()
+    assert.lengthOf(document.querySelectorAll('[data-inbox-panel]'), 0)
+  })
+
+  test('items re-render only when they change: labels and handlers are kept stable', async ({
+    assert,
+  }) => {
+    await boot()
+    let renders = 0
+    const Counting = () => {
+      renders++
+      return null
+    }
+    // A component (not an element): each render of an item renders it again.
+    const icon = Counting
+    const props = (): NotificationCenterProps => ({
+      // Inline objects and functions, as an app writes them.
+      labels: { markAsRead: 'Read' },
+      classes: { item: 'x' },
+      icons: { receipt: icon },
+      onItemClick: () => {},
+    })
+    const m = mount(props())
+    await openPanel(m)
+    const before = renders
+    assert.isAbove(before, 0)
+    m.view.rerender(<NotificationCenter {...props()} />)
+    await settle()
+    assert.equal(renders, before)
+
+    // Without classes or labels either.
+    const bare = (): NotificationCenterProps => ({ icons: { receipt: icon } })
+    m.view.rerender(<NotificationCenter {...bare()} />)
+    await settle()
+    const after = renders
+    m.view.rerender(<NotificationCenter {...bare()} />)
+    await settle()
+    assert.equal(renders, after)
+  })
+})
+
+test.group('NotificationCenter | server render', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('renderToString without window renders the bell only, and does not throw', ({ assert }) => {
+    const html = withoutWindow(() => renderToString(<NotificationCenter href="/all" />))
+    assert.include(html, 'data-inbox-bell')
+    assert.include(html, 'aria-label="Notifications"')
+    assert.notInclude(html, 'data-inbox-panel')
+    assert.notInclude(html, 'data-inbox-badge')
+  })
+
+  test('the server and the first client render agree: the badge shows once hydrated', async ({
+    assert,
+  }) => {
+    const restorePopover = emulatePopover()
+    try {
+      await boot()
+      // The server renders from the server snapshot: no counts yet.
+      const html = withoutWindow(() =>
+        renderToString(<NotificationCenter renderTrigger={({ count }) => `n=${count}`} />)
+      )
+      assert.include(html, 'n=0')
+      assert.include(html, 'aria-label="Notifications"')
+
+      const container = document.createElement('div')
+      document.body.append(container)
+      container.innerHTML = withoutWindow(() => renderToString(<NotificationCenter />))
+      const errors: unknown[][] = []
+      const original = console.error
+      console.error = (...args: unknown[]) => errors.push(args)
+      let root: ReturnType<typeof hydrateRoot> | undefined
+      try {
+        await act(async () => {
+          root = hydrateRoot(container, <NotificationCenter />)
+        })
+      } finally {
+        console.error = original
+      }
+      assert.deepEqual(errors, [])
+      const bell = container.querySelector<HTMLElement>('[data-inbox-bell]')!
+      assert.equal(bell.querySelector('[data-inbox-badge]')!.textContent, '5')
+      assert.equal(
+        bell.getAttribute('aria-controls'),
+        document.querySelector('[data-inbox-panel]')!.id
+      )
+      await act(async () => root!.unmount())
+      container.remove()
+    } finally {
+      restorePopover()
+    }
+  })
+})

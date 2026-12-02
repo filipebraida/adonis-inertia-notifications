@@ -6,8 +6,16 @@ import {
 } from '@inertiaui/vanilla'
 
 import type { InboxCounts } from '../../wire.js'
+import type { InboxFilter } from '../core/inbox_reducers.js'
+import type { InboxViewState } from '../core/inbox_store.js'
 import { matchesSafely } from './dom.js'
-import { formatTranslation, trans, type TranslationValue } from './translations.js'
+import {
+  formatTranslation,
+  trans,
+  type TranslationKey,
+  type TranslationParams,
+  type TranslationValue,
+} from './translations.js'
 
 export type { Placement }
 export { supportsPopover } from './dom.js'
@@ -818,4 +826,74 @@ function mountController(
       if (reported) report(false)
     },
   }
+}
+
+// ---- the list inside the panel (and the list page) ------------------------
+
+/** Texts of the list's states, in place of the `inbox_*` translations. */
+export interface InboxListLabels {
+  /** Read by screen readers while the list loads. */
+  loading?: TranslationValue
+  /** The empty All list (and a configured tab). */
+  empty?: TranslationValue
+  emptyUnread?: TranslationValue
+  emptyArchived?: TranslationValue
+  /** Loading the list, or its next page, failed. */
+  error?: TranslationValue
+  retry?: TranslationValue
+  /** The button of the items that arrived while the list was scrolled; `{count}`. */
+  showNew?: TranslationValue
+  /** An action on an item failed (`actionError`). */
+  updateFailed?: TranslationValue
+  /** The button that clears the failed action's message. */
+  dismissError?: TranslationValue
+  /** The panel's link to the full page (`href`). */
+  viewAll?: TranslationValue
+}
+
+const LIST_LABEL_KEYS = {
+  loading: 'inbox_loading',
+  empty: 'inbox_empty',
+  emptyUnread: 'inbox_empty_unread',
+  emptyArchived: 'inbox_empty_archived',
+  error: 'inbox_error',
+  retry: 'inbox_retry',
+  showNew: 'inbox_show_new',
+  updateFailed: 'inbox_update_failed',
+  dismissError: 'inbox_dismiss_error',
+  viewAll: 'inbox_view_all',
+} as const satisfies Record<keyof InboxListLabels, TranslationKey>
+
+/** The text of a list label: the one given, else the translation. */
+export function listLabel(
+  labels: InboxListLabels | undefined,
+  name: keyof InboxListLabels,
+  params: TranslationParams = {}
+): string {
+  const given = labels?.[name]
+  return given === undefined
+    ? trans(LIST_LABEL_KEYS[name], params)
+    : formatTranslation(given, params)
+}
+
+/** What the empty list says, by its built-in tab: Unread and Archived have their own text. */
+export function emptyText(filter: InboxFilter, labels?: InboxListLabels): string {
+  const name =
+    filter === 'unread' ? 'emptyUnread' : filter === 'archived' ? 'emptyArchived' : 'empty'
+  return listLabel(labels, name)
+}
+
+/**
+ * What a list shows: the spinner until its first page (or a page of another
+ * tab) landed, the error when that failed, the empty text, or its items.
+ * Items already shown stay while the list reloads, and a failed next page
+ * or reload keeps them (`moreFailed`).
+ */
+export function listState(
+  view: Pick<InboxViewState, 'loaded' | 'loading' | 'error' | 'items'>
+): 'loading' | 'error' | 'empty' | 'items' {
+  if (view.items.length > 0) return 'items'
+  if (view.error !== null && !view.loading) return 'error'
+  if (!view.loaded || view.loading) return 'loading'
+  return 'empty'
 }

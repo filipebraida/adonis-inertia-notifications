@@ -10,7 +10,11 @@ export interface ItemGroupProps extends Omit<
   NotificationItemProps,
   'item' | 'selected' | 'onSelect'
 > {
-  /** An item and the others of its group, from `groupItems(items)`. */
+  /**
+   * An item and the others of its group, from `groupItems(items)`. Memoize
+   * that call (`useMemo(() => groupItems(items), [items])`): each call
+   * builds new groups, which would render every group again.
+   */
   group: InboxGroup
   /** The ids of the selected items (with `selectable`). */
   selectedIds?: readonly string[]

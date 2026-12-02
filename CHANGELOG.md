@@ -263,6 +263,43 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `SelectionBar` takes `onDone(reason)` to restore focus after it empties
   the selection.
 
+### Notification center (React) and arrival toasts
+
+- `<NotificationCenter />` from `./react`, adapted from
+  inertiaui/notifications: a bell (`popovertarget`, named "Notifications, N
+  new"; badge `count`, `dot` or `none`, counting `unseen` or `unread`, up to
+  `maxCount`) and a `popover="auto"` dialog panel rendered by portal into a
+  host the controller moves into a modal around the bell. The panel has the
+  `InboxHeader`, the list (its own view `'center'`, loaded on the first
+  opening, infinite scroll, a "N new" button for arrivals while scrolled,
+  loading / empty / error states with "Try again", a failed next page that
+  keeps the rows, the failed-action message), the `SelectionBar` and a
+  "View all notifications" link to `href`. Items count as seen once in view
+  for a second (the reference's strategy, not "all seen on open"). Props
+  `href`, `badge`, `count`, `maxCount`, `group`, `placement`, `open`,
+  `onOpenChange`, `labels`, `classes`, `icons`, `iconResolver`, `locale`,
+  `onItemClick`, `onAction`, and the render props `renderTrigger`,
+  `renderBadge`, `renderHeader`, `renderTab`, `renderItem`,
+  `renderLoading`, `renderEmpty`, `renderError`, `renderFooter`. Keyboard:
+  J/K, U/E (only the controls the item shows), X (while selectable), Enter,
+  Escape (stops there). The bell renders on the server without its badge;
+  without the Popover API it is a link to `href`.
+- Differs from the reference: `renderHeader` replaces the whole header,
+  tabs included (the reference keeps its tabs below a custom header).
+- Arrival toasts: `initNotifications({ arrivalToasts })` (`'requested'` by
+  default, `'all'`, `'none'`; also `configure({ arrivalToasts })`). The
+  toast's id is the item's id, so a toast flashed for the notification with
+  that id is not shown twice; none shows while a panel is open, and opening
+  the panel closes them. Running a toast action marks the item read.
+- Translation keys `inbox_loading`, `inbox_empty`, `inbox_empty_unread`,
+  `inbox_empty_archived`, `inbox_error`, `inbox_retry`, `inbox_show_new`,
+  `inbox_view_all`, `inbox_update_failed`, `inbox_dismiss_error`,
+  `inbox_toast_view`, `inbox_toast_view_alt`; the built-in icons `bell` and
+  `empty`; the types `NotificationCenterProps`, `NotificationCenterLabels`,
+  `NotificationCenterClasses`, the render props' types and
+  `ArrivalToastsOption`.
+- `shadcn.css` maps the inbox tokens to the shadcn/ui variables too.
+
 ### UI foundation
 
 - `adonis-inertia-notifications/theme.css`: the toast design tokens

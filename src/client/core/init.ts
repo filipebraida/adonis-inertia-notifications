@@ -1,4 +1,5 @@
 import type { InboxSharedProp } from '../../wire.js'
+import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
 import { InboxHttp } from './http.js'
@@ -51,12 +52,23 @@ export interface InitOptions {
    * nor do the inbox's own requests: the store has `error`.
    */
   errorToasts?: ErrorToastsOption
+  /**
+   * Which notifications arriving in real time show a toast: `'requested'`
+   * (the default) only those whose message called `.toast(type)`, `'all'`
+   * every unread one (a `default` toast when none was asked for), `'none'`
+   * none. The toast's id is the notification's id, so a toast the server
+   * flashed for it with that id is not shown twice. While the notification
+   * center's panel is open, none shows, and opening it closes them.
+   */
+  arrivalToasts?: ArrivalToastsOption
 }
 
 /** Options that can change while the client runs. */
 export interface RuntimeOptions {
   /** See `InitOptions.errorToasts`; `undefined` leaves the current setting. */
   errorToasts?: ErrorToastsOption
+  /** See `InitOptions.arrivalToasts`; `undefined` leaves the current setting. */
+  arrivalToasts?: ArrivalToastsOption
 }
 
 export interface NotificationsClient {
@@ -94,6 +106,7 @@ const OPTION_KEYS: Array<keyof InitOptions> = [
   'maxToasts',
   'toasts',
   'errorToasts',
+  'arrivalToasts',
 ]
 
 /** `toasts` is usually an inline object: compared by its entries, not by reference. */
@@ -172,6 +185,7 @@ export function initNotifications(
   let lastProp: InboxSharedProp | null = null
   const disposers: Array<() => void> = []
   let offErrorToasts: () => void = () => {}
+  let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.
   try {
@@ -179,6 +193,8 @@ export function initNotifications(
     offErrorToasts = connectErrorToasts(toast, bindings, opts.errorToasts)
     // Read at dispose time: `configure()` may have swapped it.
     disposers.push(() => offErrorToasts())
+    // The mode is read at each arrival, so `configure()` changes it in place.
+    disposers.push(connectArrivalToasts(inbox, toast, () => arrivalToasts))
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)
@@ -254,6 +270,10 @@ export function initNotifications(
         // compares against: keeping them current avoids a spurious
         // "options ignored" warning after a runtime change.
         if (active?.client === client) active.opts.errorToasts = changes.errorToasts
+      }
+      if (changes.arrivalToasts !== undefined) {
+        arrivalToasts = changes.arrivalToasts
+        if (active?.client === client) active.opts.arrivalToasts = changes.arrivalToasts
       }
     },
     destroy() {

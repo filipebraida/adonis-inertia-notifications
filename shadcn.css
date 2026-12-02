@@ -1,6 +1,6 @@
 /* Adapted from inertiaui/notifications (react/shadcn.css), MIT, © Protone Media B.V. */
 /**
- * Maps the toast tokens to the shadcn/ui variables of the Laravel starter kits, such as --popover, --border,
+ * Maps the toast and inbox tokens to the shadcn/ui variables of the Laravel starter kits, such as --popover, --border,
  * and --radius. Import after theme.css. The variables switch under .dark, so the tokens switch with them, and an
  * override in :root still wins, as :where() has no specificity. The info, success, and warning colors have no shadcn
  * equivalent and keep the theme's values. So does the focus ring, as --ring is too faint on the surface for a 2px ring.
@@ -19,4 +19,20 @@
   --color-toast-loading: var(--muted-foreground);
 
   --radius-toast: var(--radius);
+
+  --color-inbox-surface: var(--popover);
+  --color-inbox-foreground: var(--popover-foreground);
+  --color-inbox-muted-foreground: var(--muted-foreground);
+  --color-inbox-border: var(--border);
+  --color-inbox-icon: var(--muted-foreground);
+  --color-inbox-icon-hover: var(--accent-foreground);
+  --color-inbox-control-hover: var(--accent);
+  --color-inbox-accent: var(--primary);
+  --color-inbox-accent-subtle: var(--accent);
+  --color-inbox-badge: var(--destructive);
+  --color-inbox-unread: var(--primary);
+  --color-inbox-tooltip: var(--foreground);
+  --color-inbox-tooltip-foreground: var(--background);
+
+  --radius-inbox: calc(var(--radius) - 2px);
 }

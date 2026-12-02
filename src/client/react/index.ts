@@ -141,6 +141,19 @@ export type {
   SelectionBarLabels,
 } from '../core/index.js'
 export type { IconComponent, IconValue, ReactIconResolver } from './parts.js'
+export { NotificationCenter } from './notification_center.js'
+export type {
+  NotificationCenterBadgeProps,
+  NotificationCenterEmptyProps,
+  NotificationCenterErrorProps,
+  NotificationCenterFooterProps,
+  NotificationCenterHeaderProps,
+  NotificationCenterLabels,
+  NotificationCenterProps,
+  NotificationCenterTriggerProps,
+} from './notification_center.js'
+export type { NotificationCenterClasses } from './classes.js'
+export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'
 
 /**

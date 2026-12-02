@@ -88,6 +88,25 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_unarchive_selected: 'Move selected to inbox',
   inbox_delete_selected: 'Delete selected',
   inbox_clear_selection: 'Clear selection',
+
+  // The notification center's panel: its list states (`inbox_empty_*` by
+  // tab), the button of the items that arrived while the list was scrolled
+  // (`{count}`), the link to the full page, and a failed action.
+  inbox_loading: 'Loading notifications…',
+  inbox_empty: 'You have no notifications.',
+  inbox_empty_unread: 'You have no unread notifications.',
+  inbox_empty_archived: 'You have no archived notifications.',
+  inbox_error: 'The notifications could not be loaded.',
+  inbox_retry: 'Try again',
+  inbox_show_new: '{count} new',
+  inbox_view_all: 'View all notifications',
+  inbox_update_failed: 'The notification could not be updated.',
+  inbox_dismiss_error: 'Dismiss',
+
+  // The link of a notification's arrival toast when the notification has no
+  // actions of its own, and what it tells screen readers.
+  inbox_toast_view: 'View',
+  inbox_toast_view_alt: 'Also in your notifications.',
 } satisfies Record<string, string>
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS

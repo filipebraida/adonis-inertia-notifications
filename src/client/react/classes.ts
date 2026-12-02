@@ -260,3 +260,64 @@ export const selectionBarClass =
 export const selectAllClass = 'text-inbox-foreground flex items-center gap-2 text-sm font-medium'
 
 export const selectAllCheckboxClass = 'accent-inbox-accent size-4 cursor-pointer'
+
+// The notification center: the bell, the panel and the list inside it.
+
+/**
+ * Class names added to the parts of the notification center, merged over
+ * the built-in ones: the bell and its badge, the panel, the list, the
+ * footer link, plus the parts of its items, header and selection bar.
+ */
+export type NotificationCenterClasses = InboxClasses &
+  InboxHeaderClasses &
+  Partial<Record<'bell' | 'badge' | 'panel' | 'list' | 'footer', string>>
+
+export const bellClass =
+  'rounded-inbox text-inbox-icon hover:bg-inbox-control-hover hover:text-inbox-icon-hover focus-visible:ring-inbox-ring aria-expanded:bg-inbox-control-hover aria-expanded:text-inbox-icon-hover aria-disabled:cursor-default aria-disabled:opacity-60 relative inline-flex size-9 items-center justify-center focus-visible:ring-2 focus-visible:outline-hidden'
+
+export const bellIconClass = 'size-5'
+
+/** The count on the bell, half over its top end. */
+export const badgeClass =
+  'bg-inbox-badge text-inbox-badge-foreground absolute -end-0.5 -top-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[0.6875rem] leading-none font-semibold tabular-nums'
+
+/** The bell's dot (`badge="dot"`). */
+export const badgeDotClass =
+  'bg-inbox-badge absolute end-1.5 top-1.5 size-2 rounded-full forced-color-adjust-none forced-colors:bg-[Highlight]'
+
+/**
+ * theme.css shows the panel (`display: none` until it is open) and sets its
+ * border width and corners, which change when it is a sheet on narrow
+ * screens: no display utility here.
+ */
+export const panelClass =
+  'notifications-inbox-panel border-inbox-border bg-inbox-surface text-inbox-foreground shadow-xl focus-visible:outline-hidden'
+
+/** Everything inside the panel; theme.css caps its height at --inbox-max-height. */
+export const panelBodyClass = 'notifications-inbox-panel-body flex min-h-0 flex-1 flex-col'
+
+/** The element that scrolls, rather than the panel. */
+export const scrollerClass = 'min-h-0 flex-1 overflow-y-auto overscroll-contain'
+
+/** Keeps the button of the held notifications at the top of the scrolled list, without taking room in it. */
+export const newPillRowClass = 'sticky top-0 z-20 flex h-0 justify-center'
+
+export const newPillClass =
+  'border-inbox-accent bg-inbox-surface text-inbox-accent focus-visible:ring-inbox-ring mt-2 h-fit rounded-full border px-3 py-1 text-xs font-medium shadow-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden'
+
+export const inboxListClass = 'divide-inbox-border divide-y'
+
+/** The spinner, the empty text and the error, centered in the list. */
+export const stateClass =
+  'text-inbox-muted-foreground flex flex-col items-center gap-3 px-6 py-12 text-center text-sm'
+
+export const stateIconClass = 'text-inbox-icon size-8'
+
+export const loadingMoreClass = 'text-inbox-muted-foreground flex justify-center py-3'
+
+/** The message of a failed action, above the list, with its dismiss button. */
+export const actionErrorClass =
+  'border-inbox-border text-inbox-foreground flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-sm'
+
+export const footerClass =
+  'border-inbox-border text-inbox-accent hover:bg-inbox-control-hover focus-visible:ring-inbox-ring block border-t px-4 py-2.5 text-center text-sm font-medium focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset'

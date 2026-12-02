@@ -57,6 +57,16 @@ import type {
   ErrorToastMessages,
   ToastFunction,
   VisibleToast,
+  ArrivalToastsOption,
+  NotificationCenterBadgeProps,
+  NotificationCenterClasses,
+  NotificationCenterEmptyProps,
+  NotificationCenterErrorProps,
+  NotificationCenterFooterProps,
+  NotificationCenterHeaderProps,
+  NotificationCenterLabels,
+  NotificationCenterProps,
+  NotificationCenterTriggerProps,
 } from '../../src/client/react/index.ts'
 
 // Compile-time only: the public types must stay importable.
@@ -113,6 +123,16 @@ export type PublicTypes = [
   ErrorToastMessages,
   ToastFunction,
   VisibleToast,
+  ArrivalToastsOption,
+  NotificationCenterBadgeProps,
+  NotificationCenterClasses,
+  NotificationCenterEmptyProps,
+  NotificationCenterErrorProps,
+  NotificationCenterFooterProps,
+  NotificationCenterHeaderProps,
+  NotificationCenterLabels,
+  NotificationCenterProps,
+  NotificationCenterTriggerProps,
 ]
 
 /** Compile-time: the store's internal hooks are not part of the public `ToastApi`. */
@@ -161,6 +181,7 @@ test.group('public exports', () => {
       'DEFAULT_TRANSLATIONS',
       'InboxHeader',
       'ItemGroup',
+      'NotificationCenter',
       'NotificationItem',
       'SelectionBar',
       'Toaster',

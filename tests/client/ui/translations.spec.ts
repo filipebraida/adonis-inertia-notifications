@@ -46,6 +46,21 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_clear_selection'), 'Clear selection')
   })
 
+  test('has the English texts of the panel and the arrival toasts', ({ assert }) => {
+    assert.equal(trans('inbox_loading'), 'Loading notifications…')
+    assert.equal(trans('inbox_empty'), 'You have no notifications.')
+    assert.equal(trans('inbox_empty_unread'), 'You have no unread notifications.')
+    assert.equal(trans('inbox_empty_archived'), 'You have no archived notifications.')
+    assert.equal(trans('inbox_error'), 'The notifications could not be loaded.')
+    assert.equal(trans('inbox_retry'), 'Try again')
+    assert.equal(trans('inbox_show_new', { count: 2 }), '2 new')
+    assert.equal(trans('inbox_view_all'), 'View all notifications')
+    assert.equal(trans('inbox_update_failed'), 'The notification could not be updated.')
+    assert.equal(trans('inbox_dismiss_error'), 'Dismiss')
+    assert.equal(trans('inbox_toast_view'), 'View')
+    assert.equal(trans('inbox_toast_view_alt'), 'Also in your notifications.')
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')
