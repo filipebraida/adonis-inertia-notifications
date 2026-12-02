@@ -900,6 +900,7 @@ View state:
 | `loaded`     | `boolean`                         | `load()` ran at least once for the current filter, category and tab. |
 | `loading`    | `boolean`                         | A list request of this view is in flight.                            |
 | `nextCursor` | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                  |
+| `moreFailed` | `boolean`                         | `error` came from `loadMore()`: the loaded rows are still the list.  |
 | `error`      | `Error \| null`                   | The last failed load of this view.                                   |
 
 | Action                                 | Description                                                                                                                                                                                                                                                             |
@@ -1023,6 +1024,11 @@ Each tab gets the realtime message itself; another tab's actions are never
 announced as arrivals.
 A listener that throws does not stop the others: its error is rethrown on
 a microtask, so it shows in the console without affecting the inbox.
+
+`inbox.onReceive(listener)` hears every message the inbox received in real
+time or from another tab (`arrived` and `changed`: a remote delete, an
+edit…), once the views took it, with the same isolation. It returns a
+function that stops it.
 
 #### Action results
 
@@ -1482,6 +1488,7 @@ onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
 onSelect?: (selected: boolean, item: InboxItem) => void
 
 // Props of <ItemGroup>, on top of the item's
+selectedIds?: ReadonlySet<string> // useSelection().selectedIds
 onSelect?: (id: string, selected: boolean) => void
 renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
 itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
@@ -1646,6 +1653,12 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
   `{ key, filter, tab, label, selected, count }`), `maxCount` (default 99)
   and `locale`.
+- `renderHeader(props)` replaces the header row only: in the panel, the
+  title with "Mark all as read" and the menu; on the page, those actions.
+  The tabs and the chips stay. It receives `{ titleId, title, filter, tab,
+category, unread, canMarkAllRead, markAllRead(), markAllReadPending,
+canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
+  panel, give your heading `id={titleId}`.
 - `<SelectionBar view selected onChange />` renders nothing until an item
   the view lists is selected, and never with `selectable: false`. It has
   the select-all checkbox (all the view's loaded items; indeterminate on a
@@ -1704,6 +1717,8 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
   all as read", "Archive all"); the list is the header's `tabpanel`, named
   by the selected tab. A failed action shows "The notification could not be
   updated." above the list until dismissed (`clearActionError()`).
+  `actionError` belongs to the store, so every list shows the same message;
+  closing the panel clears it.
 - The selection bar shows while items are selected (`selectable` in the
   config); closing the panel clears the selection. After a batch, focus goes
   back to the list.
@@ -1734,7 +1749,7 @@ items are memoized):
 ```ts
 renderTrigger?: (p: { open: boolean; count: number; counts: InboxCounts }) => ReactNode // bell content
 renderBadge?: (p: { count: number; text: string }) => ReactNode   // only while the count is above 0
-renderHeader?: (p: NotificationCenterHeaderProps) => ReactNode     // the whole header (see below)
+renderHeader?: (p: NotificationCenterHeaderProps) => ReactNode     // the header row (see below)
 renderTab?: (tab: InboxTabProps) => ReactNode
 renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
 renderLoading?: () => ReactNode
@@ -1744,10 +1759,15 @@ renderFooter?: (p: { href: string | undefined; close(): void }) => ReactNode
 ```
 
 `renderHeader` receives `{ titleId, title, filter, tab, category, unread,
-markAllRead(), canArchiveAll, archiveAll(), allowedActions, load(scope),
-close() }` and replaces the whole header, tabs included (the reference keeps
-its tabs; see the CHANGELOG): give your heading `id={titleId}`, so the panel
-keeps its name. Without the built-in tabs the list is not a `tabpanel`.
+canMarkAllRead, markAllRead(), markAllReadPending, canArchiveAll,
+archiveAll(), allowedActions, load(scope), close() }` and replaces the
+header row (the title, "Mark all as read" and the "More actions" menu); the
+tabs and the category chips stay below it, as in the reference. Give your
+heading `id={titleId}`: it names the panel and its tab list.
+
+`iconResolver` and the render props are called while rendering: keep them
+stable (module functions or `useCallback`), as the items are memoized. A
+new one takes effect in the same render.
 
 Keyboard (in the panel): <kbd>J</kbd>/<kbd>K</kbd> (and <kbd>↓</kbd>/<kbd>↑</kbd>
 on an item) move between items; on an item, <kbd>U</kbd> and <kbd>E</kbd>
@@ -1781,13 +1801,24 @@ arrival, as a `default` toast when none was asked for, or `'none'`;
 `configure({ arrivalToasts })` changes it at runtime). The toast shows the
 item's title, body, icon and actor avatar, and its actions, or a "View" link
 to its url (`inbox_toast_view`, with `inbox_toast_view_alt` for screen
-readers); running one marks the item read. An item already read or archived
-shows none.
+readers). Running one marks the item read, and an action that declares a
+`result` completes the item once it succeeded, as in the panel. A modified
+or middle click on a link action is the browser's (a new tab): it still
+marks the item read, and completes it when the action has a result. An item
+already read or archived shows none.
+
+The toast follows its notification: it closes when the notification is
+deleted or retracted (here, in another tab or on the server), takes the new
+text when the notification is edited, and stays when it is read or
+archived, as in the reference. When the inbox becomes someone else's (a
+logout, another user or tenant), every arrival toast closes.
 
 The toast's id is the item's id, so a toast the server flashed for the same
 notification with that id (`ctx.toast.success(...).id(notification.id)`)
-is kept rather than shown twice. While a `<NotificationCenter>` panel is
-open no arrival toast shows (the panel lists the item), and opening the
+is kept rather than shown twice (an open toast with other text, from the
+message a `key()` re-send replaced, takes the new one). While a
+`<NotificationCenter>` panel is open no arrival toast shows (the panel lists
+the item), and opening the
 panel closes the arrival toasts on screen (except one whose action is
 running). Remember that a flashed toast only reaches the client through a
 page visit or a response it reads the headers of (`fetch`/XHR).

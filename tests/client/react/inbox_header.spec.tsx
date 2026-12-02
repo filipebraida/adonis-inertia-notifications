@@ -512,4 +512,113 @@ test.group('InboxHeader', (group) => {
     await act(async () => fireEvent.click(readAll()!))
     assert.lengthOf(posts(), 2)
   })
+
+  test('a failed mark all as read frees the button again', async ({ assert }) => {
+    const { bindings, posts } = await boot()
+    bindings.respond((req) =>
+      req.method === 'post'
+        ? { status: 500, headers: {}, data: {} }
+        : ok({ items: [], nextCursor: null, counts: fullCounts(5) })
+    )
+    const { readAll, tab } = mount()
+    await act(async () => fireEvent.click(tab('urgent')))
+    await settle()
+    await act(async () => fireEvent.click(readAll()!))
+    await settle()
+    assert.lengthOf(posts(), 1)
+    assert.isNull(readAll()!.getAttribute('aria-busy'))
+    assert.isNull(readAll()!.getAttribute('aria-disabled'))
+    await act(async () => fireEvent.click(readAll()!))
+    await settle()
+    assert.lengthOf(posts(), 2)
+  })
+
+  test('a mark all as read that settles after the header left touches nothing', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    let finish: () => void = () => {}
+    bindings.respond((req) =>
+      req.method === 'post'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve(ok({ change: { action: 'read', ids: [] }, counts: fullCounts(5) }))
+          })
+        : ok({ items: [], nextCursor: null, counts: fullCounts(5) })
+    )
+    const { view, readAll } = mount()
+    await act(async () => fireEvent.click(readAll()!))
+    const errors: unknown[][] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      view.unmount()
+      await act(async () => {
+        finish()
+        await tick()
+      })
+    } finally {
+      console.error = original
+    }
+    assert.deepEqual(errors, [])
+  })
+
+  test('renderHeader replaces the header row only: the tabs and chips stay', async ({ assert }) => {
+    await boot()
+    const seen: Array<Record<string, unknown>> = []
+    const { root, tabs, chip } = mount({
+      renderHeader: (props) => {
+        seen.push({ ...props })
+        return (
+          <div data-custom-row="">
+            <h3 id={props.titleId}>{`${props.title} (${props.unread})`}</h3>
+            <button type="button" data-custom-read="" onClick={props.markAllRead}>
+              read
+            </button>
+          </div>
+        )
+      },
+    })
+    assert.isNull(root.querySelector('h2'))
+    assert.isNull(root.querySelector('[data-inbox-read-all]'))
+    assert.isNull(root.querySelector('[data-inbox-menu-button]'))
+    assert.equal(root.querySelector('h3')!.id, 'inbox-title')
+    assert.equal(root.querySelector('h3')!.textContent, 'Notifications (5)')
+    assert.lengthOf(tabs(), 4)
+    assert.equal(
+      root.querySelector('[role="tablist"]')!.getAttribute('aria-labelledby'),
+      'inbox-title'
+    )
+    assert.isNotNull(chip('billing'))
+    const last = seen.at(-1)!
+    assert.include(last, {
+      titleId: 'inbox-title',
+      filter: 'all',
+      tab: null,
+      category: null,
+      canMarkAllRead: true,
+      canArchiveAll: true,
+      markAllReadPending: false,
+    })
+  })
+
+  test('renderHeader on the page replaces the actions, next to the tab links', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, tabs } = mount({
+      variant: 'page',
+      view: 'page',
+      renderHeader: ({ canArchiveAll, archiveAll }) =>
+        canArchiveAll && (
+          <button type="button" data-custom-archive="" onClick={archiveAll}>
+            archive
+          </button>
+        ),
+    })
+    assert.isNull(root.querySelector('[data-inbox-read-all]'))
+    assert.isNotNull(root.querySelector('[data-custom-archive]'))
+    assert.lengthOf(tabs(), 4)
+    assert.equal(tabs()[0].tagName, 'A')
+  })
 })

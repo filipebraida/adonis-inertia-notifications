@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 
+import type { InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import {
@@ -85,6 +86,38 @@ export interface InboxHeaderProps {
   iconResolver?: ReactIconResolver | null
   /** The content of each tab, in place of its label and count. */
   renderTab?: (tab: InboxTabProps) => ReactNode
+  /**
+   * Replaces the header row: in the panel, the title with "Mark all as
+   * read" and the "More actions" menu; on the page, those actions. The tabs
+   * and the category chips stay. In the panel, give your heading
+   * `id={titleId}`: it names the panel and its tab list.
+   */
+  renderHeader?: (props: InboxHeaderRenderProps) => ReactNode
+}
+
+/** What `renderHeader` receives to build the header row. */
+export interface InboxHeaderRenderProps {
+  /** The id the panel's title must carry (`aria-labelledby` of the panel and of the tab list). */
+  titleId: string
+  title: string
+  filter: InboxFilter
+  tab: string | null
+  category: string | null
+  /** The unread items of the shown tab or category, which `markAllRead()` changes. */
+  unread: number
+  /** Whether the built-in header offers "Mark all as read" (not in the archive). */
+  canMarkAllRead: boolean
+  /** Marks the shown tab or category read; ignored while one is in flight or nothing is unread. */
+  markAllRead(): void
+  /** Whether a "Mark all as read" is in flight. */
+  markAllReadPending: boolean
+  /** Whether the built-in header offers "Archive all" (All or a configured tab, archiving allowed). */
+  canArchiveAll: boolean
+  /** Archives the shown tab or category; ignored when it shows nothing. */
+  archiveAll(): void
+  allowedActions: readonly string[]
+  /** Loads another scope in the view, as the tabs and chips do. */
+  load(scope: Partial<InboxScope>): void
 }
 
 /**
@@ -112,6 +145,7 @@ export function InboxHeader({
   icons,
   iconResolver,
   renderTab,
+  renderHeader,
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
   const ownTitleId = useId()
@@ -181,6 +215,15 @@ export function InboxHeader({
   // server, so the button stays enabled) would send a second bulk request.
   const marking = useRef(false)
   const [markPending, setMarkPending] = useState(false)
+  // A request that settles after the header left (the panel unmounted)
+  // touches nothing of it.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const select = (next: InboxScope): Promise<void> => state.load(next)
   const scopeOf = (tab: Pick<InboxTabProps, 'filter' | 'tab'>): InboxScope => ({
@@ -205,11 +248,27 @@ export function InboxHeader({
     setMarkPending(true)
     void state.markAllRead().finally(() => {
       marking.current = false
-      setMarkPending(false)
+      if (mounted.current) setMarkPending(false)
     })
   }
   const archiveAll = () => {
     if (state.items.length > 0) void state.archiveAll()
+  }
+
+  const rowProps: InboxHeaderRenderProps = {
+    titleId: title,
+    title: t('title'),
+    filter: state.filter,
+    tab: state.tab,
+    category: state.category,
+    unread,
+    canMarkAllRead: readable,
+    markAllRead,
+    markAllReadPending: markPending,
+    canArchiveAll: archivable,
+    archiveAll,
+    allowedActions: state.allowedActions,
+    load: (next) => void state.load(next),
   }
 
   const tabId = (tab: InboxTabProps) => inboxTabId(tabIdPrefix, tab)
@@ -345,12 +404,16 @@ export function InboxHeader({
     <div data-inbox-header="" className={cn(styles.headerClass, classes.header)}>
       {panel ? (
         <>
-          <div className={styles.panelHeaderClass}>
-            <h2 id={title} className={styles.panelTitleClass}>
-              {t('title')}
-            </h2>
-            {actions}
-          </div>
+          {renderHeader ? (
+            renderHeader(rowProps)
+          ) : (
+            <div className={styles.panelHeaderClass}>
+              <h2 id={title} className={styles.panelTitleClass}>
+                {t('title')}
+              </h2>
+              {actions}
+            </div>
+          )}
           <div
             role="tablist"
             aria-labelledby={title}
@@ -394,7 +457,7 @@ export function InboxHeader({
               )
             })}
           </div>
-          {actions}
+          {renderHeader ? renderHeader(rowProps) : actions}
         </div>
       )}
       {categories.length > 1 && (

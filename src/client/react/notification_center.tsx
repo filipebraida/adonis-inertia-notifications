@@ -14,14 +14,10 @@ import { createPortal } from 'react-dom'
 
 import type { InboxCounts } from '../../wire.js'
 import { openPanel } from '../core/arrival_toasts.js'
-import type { InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import {
-  canArchiveAll,
-  headerLabel,
   inboxTabId,
-  scopeUnread,
   type InboxHeaderLabels,
   type InboxScope,
   type InboxTabProps,
@@ -42,7 +38,7 @@ import {
 import * as styles from './classes.js'
 import type { NotificationCenterClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
-import { InboxHeader } from './inbox_header.js'
+import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
   InboxListBody,
@@ -96,25 +92,12 @@ export interface NotificationCenterBadgeProps {
 }
 
 /**
- * What `renderHeader` receives. It replaces the whole header (title, bulk
- * actions, tabs and category chips). Give your heading `id={titleId}`, so
- * the panel keeps its accessible name.
+ * What `renderHeader` receives: everything the header row (the title, "Mark
+ * all as read" and the "More actions" menu) needs, plus `close()`. The tabs
+ * and the category chips stay below it. Give your heading `id={titleId}`:
+ * it names the panel and its tab list.
  */
-export interface NotificationCenterHeaderProps {
-  titleId: string
-  title: string
-  filter: InboxFilter
-  tab: string | null
-  category: string | null
-  /** The unread items of the shown tab or category, which `markAllRead()` changes. */
-  unread: number
-  markAllRead(): void
-  /** Whether the built-in header offers "Archive all" (All or a configured tab, archiving allowed). */
-  canArchiveAll: boolean
-  archiveAll(): void
-  allowedActions: readonly string[]
-  /** Switches the list to another scope (the built-in tabs and chips do this). */
-  load(scope: Partial<InboxScope>): void
+export interface NotificationCenterHeaderProps extends InboxHeaderRenderProps {
   close(): void
 }
 
@@ -147,7 +130,11 @@ export interface NotificationCenterProps extends InboxListRenderProps {
   classes?: NotificationCenterClasses
   /** Icons by name: for the items' `icon`, or replacing a built-in one (`bell`, `empty`, `spinner`…). */
   icons?: Readonly<Record<string, IconValue>>
-  /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
+  /**
+   * Resolves the icons that `icons` does not have, in place of the global
+   * `setIconResolver()`. Keep it stable (a module function or `useCallback`):
+   * the items are memoized.
+   */
   iconResolver?: ReactIconResolver | null
   /** The locale of the relative times and the numbers; the browser's by default. */
   locale?: string
@@ -245,7 +232,10 @@ export function NotificationCenter({
   const labels = useShallowStable(labelsProp)
   const classes = useShallowStable(classesProp) ?? NO_CLASSES
   const icons = useShallowStable(iconsProp)
-  const resolver = useEventHandler(iconResolver ?? undefined)
+  // Called while rendering, so passed as given (keep it stable): a wrapper
+  // reading a ref would lag one render behind. Only event handlers go
+  // through `useEventHandler`.
+  const resolver = iconResolver
   const itemClick = useEventHandler(onItemClick)
   const action = useEventHandler(onAction)
 
@@ -253,6 +243,9 @@ export function NotificationCenter({
   const panel = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
   const sentinel = useRef<HTMLDivElement | null>(null)
+  const bellRef = useCallback((el: HTMLElement | null) => {
+    trigger.current = el
+  }, [])
 
   // What the controller's callbacks read: the latest render's values.
   const latest = useRef({ state, selection, onOpenChange, placement, stores })
@@ -275,6 +268,9 @@ export function NotificationCenter({
       releasePanel.current = null
       // The selection lasts while the panel shows (as the reference).
       current.selection.clear()
+      // A failed action's message is the store's (every list shows the same
+      // one): it is dealt with once the panel that showed it closes.
+      if (current.state.actionError !== null) current.state.clearActionError()
     }
     current.onOpenChange?.(next)
   }, [])
@@ -406,9 +402,7 @@ export function NotificationCenter({
   if (popover) {
     bell = (
       <button
-        ref={(el) => {
-          trigger.current = el
-        }}
+        ref={bellRef}
         type="button"
         popoverTarget={ids.panel}
         aria-haspopup="dialog"
@@ -445,24 +439,7 @@ export function NotificationCenter({
   // ---- the panel ----------------------------------------------------------
 
   const scope: InboxScope = { filter: state.filter, tab: state.tab, category: state.category }
-  const header = renderHeader ? (
-    renderHeader({
-      titleId: ids.title,
-      title: headerLabel(labels, 'title'),
-      filter: state.filter,
-      tab: state.tab,
-      category: state.category,
-      unread: scopeUnread(state, scope),
-      markAllRead: () => void state.markAllRead(),
-      canArchiveAll: canArchiveAll(scope, state.allowedActions),
-      archiveAll: () => {
-        if (state.items.length > 0) void state.archiveAll()
-      },
-      allowedActions: state.allowedActions,
-      load: (next) => void state.load(next),
-      close,
-    })
-  ) : (
+  const header = (
     <InboxHeader
       variant="panel"
       view={VIEW}
@@ -477,6 +454,7 @@ export function NotificationCenter({
       icons={icons}
       iconResolver={resolver}
       renderTab={renderTab}
+      renderHeader={renderHeader && ((props) => renderHeader({ ...props, close }))}
     />
   )
 
@@ -521,9 +499,9 @@ export function NotificationCenter({
           id={ids.list}
           ref={scroller}
           data-inbox-scroller=""
-          // The built-in header's tabs control it; a custom header has none.
-          role={renderHeader ? undefined : 'tabpanel'}
-          aria-labelledby={renderHeader ? undefined : inboxTabId(ids.tabs, scope)}
+          // The header's tabs control it (a custom header row keeps them).
+          role="tabpanel"
+          aria-labelledby={inboxTabId(ids.tabs, scope)}
           aria-busy={state.loading || undefined}
           className={styles.scrollerClass}
         >

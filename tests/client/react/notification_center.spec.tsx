@@ -82,11 +82,15 @@ class FakeObserver {
   ) {
     FakeObserver.instances.push(this)
   }
+  /** `observe:<id>` / `unobserve:<id>` of the rows, in order. */
+  log: string[] = []
   observe(el: Element) {
     this.observed.add(el)
+    this.log.push(`observe:${(el as HTMLElement).dataset.inboxId}`)
   }
   unobserve(el: Element) {
     this.observed.delete(el)
+    this.log.push(`unobserve:${(el as HTMLElement).dataset.inboxId}`)
   }
   disconnect() {
     this.observed.clear()
@@ -360,6 +364,40 @@ test.group('NotificationCenter', (group) => {
     assert.equal(tracker!.observed.size, 0)
   })
 
+  test('each row is watched once while it stays mounted, in StrictMode and across re-renders', async ({
+    assert,
+  }) => {
+    const { adapter } = await boot({ items: { [ID0]: row(ID0, { title: 'Fresh' }) } })
+    render(
+      <StrictMode>
+        <NotificationCenter />
+      </StrictMode>
+    )
+    const panel = document.querySelector<HTMLElement>('[data-inbox-panel]')!
+    await act(async () => panel.showPopover())
+    await settle()
+    const rowOf = (id: string) =>
+      panel.querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${id}"]`)!
+    const tracker = FakeObserver.instances.findLast((o) => o.observed.has(rowOf(ID1)))!
+    assert.isDefined(tracker)
+
+    // Re-renders: a selection on and off, a row that arrives while open.
+    const box = () => rowOf(ID1).querySelector<HTMLInputElement>('[data-inbox-select]')!
+    await act(async () => fireEvent.click(box()))
+    await act(async () => fireEvent.click(box()))
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () => fireEvent.click(box()))
+    await settle()
+
+    const of = (id: string) => tracker.log.filter((entry) => entry.endsWith(`:${id}`))
+    assert.deepEqual(of(ID1), [`observe:${ID1}`])
+    assert.deepEqual(of(ID2), [`observe:${ID2}`])
+    assert.deepEqual(of(ID0), [`observe:${ID0}`])
+  })
+
   test('the loading state, then the empty text of the tab', async ({ assert }) => {
     let answer!: (value: unknown) => void
     const pending = new Promise((resolve) => (answer = resolve))
@@ -451,6 +489,90 @@ test.group('NotificationCenter', (group) => {
     assert.include(banner.textContent, 'The notification could not be updated.')
     await act(async () => fireEvent.click(banner.querySelector('button')!))
     assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
+  })
+
+  test('closing the panel clears the failed action’s message (shared by every list)', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const m = mount()
+    await openPanel(m)
+    bindings.respond(() => ({ status: 500, headers: {}, data: {} }))
+    await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-delete]')!))
+    await settle()
+    assert.isNotNull(m.panel().querySelector('[data-inbox-action-error]'))
+    await act(async () => m.panel().hidePopover())
+    assert.isNull(getNotificationsClient()!.inbox.store.getSnapshot().actionError)
+    assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
+  })
+
+  test('a failed reload of a shown list shows the error in its place; "Try again" loads page one', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        'fail',
+        { items: [row(ID1), row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount()
+    await openPanel(m)
+    // The selected tab again: the same list loads anew, and fails.
+    await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="all"]')!))
+    await settle()
+    assert.isNull(m.scroller().querySelector('[data-inbox-more-failed]'))
+    const error = child(m.scroller(), '[data-inbox-error]')!
+    assert.isNotNull(error)
+    await act(async () => fireEvent.click(error.querySelector('[data-inbox-retry]')!))
+    await settle()
+    assert.notInclude(gets().at(-1)!.url, 'cursor')
+    assert.lengthOf(m.items(), 2)
+  })
+
+  test('a new iconResolver or renderItem takes effect in the same render', async ({ assert }) => {
+    await boot()
+    const m = mount({ iconResolver: () => null })
+    await openPanel(m)
+    m.view.rerender(
+      <NotificationCenter
+        iconResolver={(name) => (name === 'bell' ? <i data-resolved-bell="" /> : null)}
+        renderItem={(it) => <p data-custom-item="">{it.id}</p>}
+      />
+    )
+    assert.isNotNull(m.bell().querySelector('[data-resolved-bell]'))
+    assert.lengthOf(m.panel().querySelectorAll('[data-custom-item]'), 2)
+  })
+
+  test('an arrival toast’s action with a result completes the row in the panel', async ({
+    assert,
+  }) => {
+    const approve = {
+      ...item(ID0).actions[0],
+      label: 'Approve',
+      url: '/approve',
+      method: 'post' as const,
+      result: 'Approved',
+    }
+    const { adapter, bindings, client } = await boot({
+      items: { [ID0]: row(ID0, { title: 'Ping', toast: 'success', actions: [approve] }) },
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => m.panel().hidePopover())
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () => client.toast.runAction(ID0, 0))
+    const visit = bindings.visits.at(-1)!
+    assert.equal(visit.url, '/approve')
+    await act(async () => {
+      visit.onSuccess?.({ url: '/approve' } as never)
+      visit.onFinish?.()
+    })
+    await settle()
+    assert.equal(m.itemEl(ID0).querySelector('[data-inbox-result]')!.textContent, 'Approved')
   })
 
   test('keyboard: J/K move, U and E run the visible controls, X selects, Enter opens, Escape closes', async ({
@@ -726,6 +848,14 @@ test.group('NotificationCenter', (group) => {
     const title = document.getElementById(m.panel().getAttribute('aria-labelledby')!)!
     assert.equal(title.textContent, 'Notifications (all, 5)')
     assert.isNull(m.panel().querySelector('[data-inbox-read-all]'))
+    // Only the header row: the tabs stay, and the list is still their tabpanel.
+    assert.isNotNull(m.panel().querySelector('[data-inbox-tab="unread"]'))
+    assert.equal(m.scroller().getAttribute('role'), 'tabpanel')
+    assert.equal(
+      document.getElementById(m.scroller().getAttribute('aria-labelledby')!)!.dataset.inboxTab,
+      'all'
+    )
+    assert.isFunction((seen.header as { close: unknown }).close)
     assert.equal(m.scroller().querySelector('[role="status"]')!.textContent, 'custom loading')
 
     await openPanel(m)

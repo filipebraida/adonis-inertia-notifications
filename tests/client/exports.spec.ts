@@ -67,6 +67,7 @@ import type {
   NotificationCenterLabels,
   NotificationCenterProps,
   NotificationCenterTriggerProps,
+  InboxHeaderRenderProps,
 } from '../../src/client/react/index.ts'
 
 // Compile-time only: the public types must stay importable.
@@ -133,6 +134,7 @@ export type PublicTypes = [
   NotificationCenterLabels,
   NotificationCenterProps,
   NotificationCenterTriggerProps,
+  InboxHeaderRenderProps,
 ]
 
 /** Compile-time: the store's internal hooks are not part of the public `ToastApi`. */

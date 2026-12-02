@@ -284,13 +284,27 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   J/K, U/E (only the controls the item shows), X (while selectable), Enter,
   Escape (stops there). The bell renders on the server without its badge;
   without the Popover API it is a link to `href`.
-- Differs from the reference: `renderHeader` replaces the whole header,
-  tabs included (the reference keeps its tabs below a custom header).
+- `renderHeader` replaces the header row (title, "Mark all as read", the
+  menu) and keeps the tabs and chips, as the reference: `InboxHeader` takes
+  `renderHeader(props)` (`InboxHeaderRenderProps`), in the panel and on the
+  page. `iconResolver` and the render props are used as given (keep them
+  stable). Closing the panel clears the shared `actionError`.
+- `ItemGroup` takes `selectedIds` as a `ReadonlySet` (`useSelection()`'s).
+- The view state gains `moreFailed`: a failed next page keeps the rows with
+  its own retry, a failed reload shows the load error in the list's place.
+- `InboxApi.onReceive(listener)`: every message `receive()` applied
+  (realtime or another tab), isolated like `onChange`/`onArrival`.
 - Arrival toasts: `initNotifications({ arrivalToasts })` (`'requested'` by
   default, `'all'`, `'none'`; also `configure({ arrivalToasts })`). The
   toast's id is the item's id, so a toast flashed for the notification with
   that id is not shown twice; none shows while a panel is open, and opening
-  the panel closes them. Running a toast action marks the item read.
+  the panel closes them. Running a toast action marks the item read and,
+  when it declares a `result`, completes the item once it succeeded; a
+  modified click on a link action does the same while the browser opens
+  it. The toast closes when its notification is deleted or retracted
+  (here or elsewhere), takes the new text on an edit, and every arrival
+  toast closes when the inbox becomes someone else's. `ToastAction` gains
+  the browser-only `save` and `onFollow`.
 - Translation keys `inbox_loading`, `inbox_empty`, `inbox_empty_unread`,
   `inbox_empty_archived`, `inbox_error`, `inbox_retry`, `inbox_show_new`,
   `inbox_view_all`, `inbox_update_failed`, `inbox_dismiss_error`,
