@@ -231,7 +231,7 @@ test.group('isRealtimeMessage', () => {
   })
 
   // Fails if the validator drops the new arrival fields, or lets a malformed one through to the store.
-  test('accepts an arrival with a string replaces or quiet: true, refuses malformed ones', ({
+  test('accepts an arrival with a string replaces or a boolean quiet, refuses malformed ones', ({
     assert,
   }) => {
     const arrival = (extra: object) => ({ event: 'arrived', id: ID1, counts: c, ...extra })
@@ -239,6 +239,8 @@ test.group('isRealtimeMessage', () => {
     assert.isTrue(isRealtimeMessage(arrival({ replaces: ID2 })))
     assert.isTrue(isRealtimeMessage(arrival({ quiet: true })))
     assert.isTrue(isRealtimeMessage(arrival({ replaces: ID2, quiet: true })))
+    // Fails if `quiet: false` (a server that always sends the flag) drops the arrival.
+    assert.isTrue(isRealtimeMessage(arrival({ quiet: false })))
     for (const extra of [
       { replaces: 7 },
       { replaces: null },

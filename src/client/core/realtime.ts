@@ -77,11 +77,11 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   if (!isCounts(m.counts)) return false
   if (m.event === 'arrived') {
     // `replaces` naming the arriving id itself would take the new item out
-    // with the old one.
+    // with the old one. `quiet` may be any boolean; only `true` is quiet.
     return (
       typeof m.id === 'string' &&
       (m.replaces === undefined || (typeof m.replaces === 'string' && m.replaces !== m.id)) &&
-      (m.quiet === undefined || m.quiet === true)
+      (m.quiet === undefined || typeof m.quiet === 'boolean')
     )
   }
   if (m.event !== 'changed' || typeof m.change !== 'object' || m.change === null) return false
