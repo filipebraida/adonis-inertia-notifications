@@ -233,7 +233,12 @@ export function runItemAction(
 
   if (current.readAt === null) void inbox.read(item.id)
   let saving: Promise<void> | undefined
-  const save = action.result ? () => (saving ??= inbox.complete(item.id, index)) : undefined
+  // Checked again right before completing: an arrival toast (or another
+  // tab) may have completed the item while this action ran.
+  const completed = () => (listedItem(inbox, item.id)?.result ?? null) !== null
+  const save = action.result
+    ? () => (saving ??= completed() ? Promise.resolve() : inbox.complete(item.id, index))
+    : undefined
   return new Promise<void>((resolve) => {
     const release = () => {
       setPendingAction(inbox, item.id, null)

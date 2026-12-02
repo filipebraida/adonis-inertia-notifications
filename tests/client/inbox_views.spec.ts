@@ -227,6 +227,25 @@ test.group('Inbox views | a dropped tab', () => {
     }
   })
 
+  test('a background reload that succeeds clears the error a failed load left', async ({
+    assert,
+  }) => {
+    const { api, table } = inboxWith({ [`get ${BASE}`]: list([item(A)]) })
+    api.hydrate(prop({ counts: counts(2, 2) }))
+    const view = api.view()
+    await view.load()
+    table[`get ${BASE}`] = fail()
+    await view.load()
+    assert.isNotNull(view.store.getSnapshot().error)
+    table[`get ${BASE}`] = list([item(A), item(B)])
+    table[`get ${BASE}/counts`] = ok({ counts: counts(2, 2) })
+    await api.refresh()
+    const s = view.store.getSnapshot()
+    assert.deepEqual(ids(s.items), [A, B])
+    assert.isNull(s.error)
+    assert.isFalse(s.moreFailed)
+  })
+
   test('moreFailed marks a failed next page only; a new load clears it', async ({ assert }) => {
     const { api, table } = inboxWith({ [`get ${BASE}`]: list([item(A)], counts(2, 2), 'c2') })
     api.hydrate(prop({ counts: counts(2, 2) }))

@@ -95,6 +95,9 @@ export interface InboxHeaderProps {
   renderHeader?: (props: InboxHeaderRenderProps) => ReactNode
 }
 
+/** Warned once per page: a custom header row without the title's id. */
+let warnedTitleId = false
+
 /** What `renderHeader` receives to build the header row. */
 export interface InboxHeaderRenderProps {
   /** The id the panel's title must carry (`aria-labelledby` of the panel and of the tab list). */
@@ -270,6 +273,17 @@ export function InboxHeader({
     allowedActions: state.allowedActions,
     load: (next) => void state.load(next),
   }
+
+  // A custom row that drops the title id leaves the panel and the tab list
+  // without a name (their `aria-labelledby` points at nothing).
+  const customPanelRow = panel && renderHeader !== undefined
+  useEffect(() => {
+    if (!customPanelRow || warnedTitleId || document.getElementById(title)) return
+    warnedTitleId = true
+    console.warn(
+      `[adonis-inertia-notifications] renderHeader rendered no element with id={titleId} ("${title}"): the panel and its tabs have no accessible name`
+    )
+  })
 
   const tabId = (tab: InboxTabProps) => inboxTabId(tabIdPrefix, tab)
   // The roving tab stop: the selected tab, or the first when the view's

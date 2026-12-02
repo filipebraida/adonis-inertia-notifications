@@ -575,6 +575,77 @@ test.group('NotificationCenter', (group) => {
     assert.equal(m.itemEl(ID0).querySelector('[data-inbox-result]')!.textContent, 'Approved')
   })
 
+  test('while the toast runs the action, the panel row shows it busy and ignores clicks', async ({
+    assert,
+  }) => {
+    const approve = {
+      ...item(ID0).actions[0],
+      label: 'Approve',
+      url: '/approve',
+      method: 'post' as const,
+      result: 'Approved',
+    }
+    const { adapter, bindings, client, posts } = await boot({
+      items: { [ID0]: row(ID0, { title: 'Ping', toast: 'success', actions: [approve] }) },
+    })
+    const m = mount()
+    await openPanel(m)
+    await act(async () => m.panel().hidePopover())
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    await act(async () => client.toast.runAction(ID0, 0))
+    // Opening the panel keeps the toast whose action runs.
+    await openPanel(m)
+    const button = m.itemEl(ID0).querySelector<HTMLElement>('[data-inbox-action="0"]')!
+    assert.equal(button.getAttribute('aria-busy'), 'true')
+    await act(async () => fireEvent.click(button))
+    assert.lengthOf(bindings.visits, 1)
+    const visit = bindings.visits[0]
+    await act(async () => {
+      visit.onSuccess?.({ url: '/approve' } as never)
+      visit.onFinish?.()
+    })
+    await settle()
+    assert.deepEqual(
+      posts().filter((p) => p.endsWith('/complete')),
+      [`${BASE}/${ID0}/complete`]
+    )
+  })
+
+  test('a removed row has its seen tracking stopped', async ({ assert }) => {
+    await boot({ shared: { allowedActions: ['read', 'unread', 'archive', 'unarchive', 'delete'] } })
+    const m = mount()
+    await openPanel(m)
+    const row1 = m.itemEl(ID1)
+    const tracker = FakeObserver.instances.findLast((o) => o.observed.has(row1))!
+    await act(async () => fireEvent.click(row1.querySelector('[data-inbox-delete]')!))
+    await settle()
+    assert.isNull(m.panel().querySelector(`[data-inbox-id="${ID1}"]`))
+    assert.include(tracker.log, `unobserve:${ID1}`)
+    assert.isFalse(tracker.observed.has(row1))
+  })
+
+  test('a custom header row without the title id warns once', async ({ assert }) => {
+    await boot()
+    const warnings: unknown[][] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => warnings.push(args)
+    try {
+      const m = mount({ renderHeader: () => <h2>No id</h2> })
+      m.view.rerender(<NotificationCenter renderHeader={() => <h2>Still no id</h2>} />)
+      await settle()
+      const named = mount({ renderHeader: (p) => <h2 id={p.titleId}>Named</h2> })
+      await settle()
+      named.view.unmount()
+    } finally {
+      console.warn = original
+    }
+    const mine = warnings.filter((w) => String(w[0]).includes('titleId'))
+    assert.lengthOf(mine, 1)
+  })
+
   test('keyboard: J/K move, U and E run the visible controls, X selects, Enter opens, Escape closes', async ({
     assert,
   }) => {

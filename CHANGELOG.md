@@ -282,8 +282,9 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `renderBadge`, `renderHeader`, `renderTab`, `renderItem`,
   `renderLoading`, `renderEmpty`, `renderError`, `renderFooter`. Keyboard:
   J/K, U/E (only the controls the item shows), X (while selectable), Enter,
-  Escape (stops there). The bell renders on the server without its badge;
-  without the Popover API it is a link to `href`.
+  Escape (stops there). The bell renders on the server (with its badge
+  inside `NotificationsProvider`, without it otherwise); without the
+  Popover API it is a link to `href`.
 - `renderHeader` replaces the header row (title, "Mark all as read", the
   menu) and keeps the tabs and chips, as the reference: `InboxHeader` takes
   `renderHeader(props)` (`InboxHeaderRenderProps`), in the panel and on the
@@ -292,6 +293,15 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
 - `ItemGroup` takes `selectedIds` as a `ReadonlySet` (`useSelection()`'s).
 - The view state gains `moreFailed`: a failed next page keeps the rows with
   its own retry, a failed reload shows the load error in the list's place.
+- Arrival toasts hold their item's lock (`pendingActions`) while an action
+  runs, so the panel row and the toast never run it twice, and both
+  re-check the item's `result` right before completing it; a run that
+  settles after another user signed in does nothing to their inbox. A
+  toast kept open by its running action when the panel opens still follows
+  its notification. A server toast whose explicit id is an item a list
+  shows acts and follows like an arrival toast (the reference recognises
+  them by an id prefix). A background reload that succeeds clears the
+  list's `error`. A custom header row without `id={titleId}` warns once.
 - `InboxApi.onReceive(listener)`: every message `receive()` applied
   (realtime or another tab), isolated like `onChange`/`onArrival`.
 - Arrival toasts: `initNotifications({ arrivalToasts })` (`'requested'` by
@@ -304,7 +314,7 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   it. The toast closes when its notification is deleted or retracted
   (here or elsewhere), takes the new text on an edit, and every arrival
   toast closes when the inbox becomes someone else's. `ToastAction` gains
-  the browser-only `save` and `onFollow`.
+  the client-only `save` and `onFollow`.
 - Translation keys `inbox_loading`, `inbox_empty`, `inbox_empty_unread`,
   `inbox_empty_archived`, `inbox_error`, `inbox_retry`, `inbox_show_new`,
   `inbox_view_all`, `inbox_update_failed`, `inbox_dismiss_error`,

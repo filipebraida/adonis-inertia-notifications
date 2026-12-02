@@ -957,12 +957,19 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     if (destroyed) return
     const toast = entries.get(id)?.toast
     const action = toast?.actions[index]
+    // What the toast's owner (the arrival toasts) adds to this run.
+    const hooks = toast && action ? actionHooks.get(api)?.(toast as VisibleToast, index) : undefined
+    const locked = hooks?.locked?.() === true
+    const busy = (!!toast && toast.pendingAction !== null) || locked
     // As the reference: the browser opens a link its own way (new tab, new
     // window…), and the toast stays as it is.
-    const claim = claimActionClick(action, event, !!toast && toast.pendingAction !== null)
+    const claim = claimActionClick(action, event, busy)
     // The browser opens the link its own way; the toast's owner still hears of it.
-    if (claim === 'browser') action?.onFollow?.()
-    if (claim !== 'run') return
+    if (claim === 'browser') {
+      action?.onFollow?.()
+      hooks?.follow?.()
+    }
+    if (claim !== 'run' || locked) return
     if (!toast || !action || toast.state === 'closing' || toast.pendingAction !== null) return
 
     const run = {}
@@ -974,6 +981,7 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
     // without a pending action and is not this run's to close, and neither
     // is a toast whose next run started.
     const settle = (succeeded: boolean) => {
+      hooks?.settle?.(succeeded)
       if (actionRuns.get(id) !== run) return
       actionRuns.delete(id)
       if (entries.get(id)?.toast.pendingAction === index) {
@@ -981,13 +989,23 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
         else setPendingAction(id, null)
       }
     }
+    const saves = [action.save, hooks?.save].filter((fn) => fn !== undefined)
+    const save = saves.length === 0 ? undefined : () => Promise.all(saves.map((fn) => fn()))
 
-    const outcome = runAction(action, bindings, settle, toast, action.save)
+    hooks?.start?.()
+    let outcome: ReturnType<typeof runAction>
+    try {
+      outcome = runAction(action, bindings, settle, toast, save)
+    } catch (error) {
+      hooks?.settle?.(false)
+      throw error
+    }
     if (outcome === 'pending') {
       actionRuns.set(id, run)
       setPendingAction(id, index)
-    } else if (outcome === 'done') {
-      finish()
+    } else {
+      hooks?.settle?.(outcome === 'done')
+      if (outcome === 'done') finish()
     }
   }
 
@@ -1220,11 +1238,14 @@ export function createToastApi(opts: ToastApiOptions = {}): ToastApi {
   }
 
   attachers.set(api, attach)
-  deliverers.set(api, (toast) =>
-    toast.explicit
-      ? void add(toast.title, toast.options)
-      : void add(toast.title, { ...toast.options, id: undefined }, toast.options.id)
-  )
+  deliverers.set(api, (toast) => {
+    if (!toast.explicit) {
+      add(toast.title, { ...toast.options, id: undefined }, toast.options.id)
+      return
+    }
+    add(toast.title, toast.options)
+    for (const fn of [...(serverListeners.get(api) ?? [])]) fn(toast.options.id)
+  })
   configure({ limit: opts.max, ...opts.settings })
   return api
 }
@@ -1237,6 +1258,50 @@ interface ServerToast {
 
 /** How each store takes a server toast: kept off `ToastApi`, it is not app-facing. */
 const deliverers = new WeakMap<ToastApi, (toast: ServerToast) => void>()
+
+/**
+ * What the owner of a toast adds to a run of one of its actions, decided
+ * when it is clicked: `locked` blocks it (as a running action does);
+ * `start` runs before it, `settle` once it settled (or at once when it ran
+ * at once); `save` stores its outcome once it succeeded (`runAction`'s
+ * save); `follow` runs when a modified click left its link to the browser.
+ */
+export interface ToastActionHooks {
+  locked?(): boolean
+  start?(): void
+  settle?(succeeded: boolean): void
+  save?(): Promise<unknown>
+  follow?(): void
+}
+
+type ActionHooksFor = (toast: VisibleToast, index: number) => ToastActionHooks | undefined
+
+const actionHooks = new WeakMap<ToastApi, ActionHooksFor>()
+const serverListeners = new WeakMap<ToastApi, Set<(id: string) => void>>()
+
+/**
+ * Lets one owner (the arrival toasts) add to the runs of toast actions.
+ * Internal: not exported from the entries. Returns the disposer.
+ */
+export function setToastActionHooks(api: ToastApi, hooks: ActionHooksFor): () => void {
+  actionHooks.set(api, hooks)
+  return () => {
+    if (actionHooks.get(api) === hooks) actionHooks.delete(api)
+  }
+}
+
+/**
+ * Calls `listener` with the id of each toast the server sent with an
+ * explicit id (flash or header), once it is shown. Internal.
+ */
+export function onServerToast(api: ToastApi, listener: (id: string) => void): () => void {
+  let set = serverListeners.get(api)
+  if (!set) serverListeners.set(api, (set = new Set()))
+  set.add(listener)
+  return () => {
+    set.delete(listener)
+  }
+}
 
 /** Each store's `attach`, kept off `ToastApi` for the same reason. */
 const attachers = new WeakMap<ToastApi, (name?: string | null) => () => void>()

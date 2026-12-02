@@ -1806,14 +1806,22 @@ to its url (`inbox_toast_view`, with `inbox_toast_view_alt` for screen
 readers). Running one marks the item read, and an action that declares a
 `result` completes the item once it succeeded, as in the panel. A modified
 or middle click on a link action is the browser's (a new tab): it still
-marks the item read, and completes it when the action has a result. An item
-already read or archived shows none.
+marks the item read, and completes it when the action has a result. While
+an action of the toast runs, the item is locked (`pendingActions`): its row
+in the panel shows it busy and runs nothing, and the toast runs nothing
+while the row's action runs. An item already read or archived shows none.
 
 The toast follows its notification: it closes when the notification is
 deleted or retracted (here, in another tab or on the server), takes the new
 text when the notification is edited, and stays when it is read or
 archived, as in the reference. When the inbox becomes someone else's (a
-logout, another user or tenant), every arrival toast closes.
+logout, another user or tenant), every arrival toast closes, and an action
+still running from one does not touch the next user's inbox.
+
+A toast the server sends with an explicit id that is the id of an item a
+list shows (`ctx.toast.success(...).id(notification.id)`) is treated as that
+notification's toast: its actions mark the item read and complete it, and it
+follows the notification as above. Only ids the inbox already lists count.
 
 The toast's id is the item's id, so a toast the server flashed for the same
 notification with that id (`ctx.toast.success(...).id(notification.id)`)

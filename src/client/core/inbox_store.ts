@@ -889,6 +889,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           nextCursor: res.nextCursor,
           loaded: true,
           loading: false,
+          // A background reload that lands supersedes an earlier failure.
+          error: null,
+          moreFailed: false,
           ...scope,
         })
         setCounts(res.counts)

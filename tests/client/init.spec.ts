@@ -5,6 +5,7 @@ import {
   initNotifications,
   type InitOptions,
 } from '../../src/client/core/init.ts'
+import { runItemAction } from '../../src/client/core/actions.ts'
 import { openPanel } from '../../src/client/core/arrival_toasts.ts'
 import { TOASTS_HEADER, TRANSMIT_UID_HEADER, type InboxItem } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
@@ -497,6 +498,9 @@ test.group('initNotifications | arrival toasts', (group) => {
     let current = item(ID1, over)
     bindings.respond((req) => {
       if (req.method === 'get' && req.url === `${BASE}/${ID1}`) return ok({ item: current })
+      if (req.method === 'get' && req.url === BASE) {
+        return ok({ items: [current], nextCursor: null, counts: counts(1, 1) })
+      }
       const action = req.url.startsWith(`${BASE}/${ID1}/`) ? req.url.split('/').at(-1) : null
       if (req.method === 'post' && action) {
         return ok({ change: { action, ids: [ID1] }, counts: counts(0, 0) })
@@ -843,6 +847,141 @@ test.group('initNotifications | arrival toasts', (group) => {
     assert.lengthOf(toasts(), 1)
     assert.equal(toasts()[0].title, 'Invoice 42 paid')
     release()
+  })
+
+  test('a run from the toast locks the item: the row runs nothing until it settled', async ({
+    assert,
+  }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    const pending = () => client.inbox.store.getSnapshot().pendingActions
+    client.toast.runAction(ID1, 0)
+    assert.deepEqual(pending(), { [ID1]: 0 })
+    // The row's run does nothing while the toast's runs.
+    void runItemAction(client.inbox, item(ID1, { actions: [approve] }), 0, client.bindings)
+    assert.lengthOf(bindings.visits, 1)
+    const visit = bindings.visits[0]
+    visit.onSuccess?.({ url: '/approve' } as never)
+    visit.onFinish?.()
+    await tick()
+    await tick()
+    assert.deepEqual(pending(), {})
+    assert.deepEqual(
+      posts().filter((p) => p.endsWith('/complete')),
+      [`/${ID1}/complete`]
+    )
+  })
+
+  test('a run from the row blocks the toast’s action; one visit, one completion', async ({
+    assert,
+  }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    const running = runItemAction(
+      client.inbox,
+      item(ID1, { actions: [approve] }),
+      0,
+      client.bindings
+    )
+    client.toast.runAction(ID1, 0)
+    assert.lengthOf(bindings.visits, 1)
+    // A modified click while locked is swallowed too.
+    let prevented = false
+    client.toast.runAction(ID1, 0, { ...ctrlClick(), preventDefault: () => (prevented = true) })
+    assert.isTrue(prevented)
+    const visit = bindings.visits[0]
+    visit.onSuccess?.({ url: '/approve' } as never)
+    visit.onFinish?.()
+    await running
+    await tick()
+    assert.lengthOf(bindings.visits, 1)
+    assert.deepEqual(
+      posts().filter((p) => p.endsWith('/complete')),
+      [`/${ID1}/complete`]
+    )
+  })
+
+  test('a toast run that settles after another user signed in touches nothing of theirs', async ({
+    assert,
+  }) => {
+    const { bindings, client, send, posts } = await arrive(
+      {},
+      { toast: 'info', actions: [approve] }
+    )
+    await send()
+    client.toast.runAction(ID1, 0)
+    bindings.emitPage({ inbox: prop({ channel: 'notifications/users/2' }) })
+    const visit = bindings.visits[0]
+    visit.onSuccess?.({ url: '/approve' } as never)
+    visit.onFinish?.()
+    await tick()
+    assert.notInclude(posts(), `/${ID1}/complete`)
+  })
+
+  test('a toast kept open by its running action still follows its notification', async ({
+    assert,
+  }) => {
+    const { client, send, toasts, change } = await arrive({}, { toast: 'info', actions: [approve] })
+    await send()
+    client.toast.runAction(ID1, 0)
+    const release = openPanel(client.inbox)
+    assert.lengthOf(toasts(), 1)
+    await change('retract', 20)
+    assert.lengthOf(toasts(), 0)
+    release()
+  })
+
+  test('a server toast whose explicit id is a listed item acts and follows as an arrival toast', async ({
+    assert,
+  }) => {
+    const { bindings, client, posts, toasts, change } = await arrive(
+      {},
+      { toast: null, actions: [approve] }
+    )
+    await client.inbox.view().load()
+    const flashed = (id: string) => ({
+      id,
+      explicitId: true,
+      type: 'success',
+      title: 'Approve the invoice',
+      description: null,
+      actions: [approve],
+      icon: null,
+      image: null,
+      progress: null,
+      dismissible: true,
+      position: null,
+      toaster: null,
+    })
+    bindings.emitFlash({ notifications: { toasts: [flashed(ID1)] } })
+    client.toast.runAction(ID1, 0)
+    const visit = bindings.visits.at(-1)!
+    visit.onSuccess?.({ url: '/approve' } as never)
+    visit.onFinish?.()
+    await tick()
+    await tick()
+    assert.deepEqual(posts(), [`/${ID1}/read`, `/${ID1}/complete`])
+
+    bindings.emitFlash({ notifications: { toasts: [flashed(ID1)] } })
+    assert.lengthOf(toasts(), 1)
+    await change('delete', 30)
+    assert.lengthOf(toasts(), 0)
+
+    // An id the inbox does not list is a plain toast.
+    const other = '0192f1c0-7a3b-7c1e-9d4f-00000000000f'
+    bindings.emitFlash({ notifications: { toasts: [flashed(other)] } })
+    client.toast.runAction(other, 0)
+    bindings.visits.at(-1)!.onSuccess?.({ url: '/approve' } as never)
+    bindings.visits.at(-1)!.onFinish?.()
+    await tick()
+    assert.notInclude(posts(), `/${other}/read`)
+    assert.notInclude(posts(), `/${other}/complete`)
   })
 
   test('openPanel after destroy does nothing', ({ assert }) => {

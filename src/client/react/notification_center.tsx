@@ -166,8 +166,11 @@ const NO_CLASSES: NotificationCenterClasses = {}
  * actions), the list (infinite scroll, a "N new" button for the arrivals
  * while scrolled), the selection bar and a link to `href`.
  *
- * The bell renders on the server too (without its badge, which shows once
- * the page hydrated); the panel renders only in the browser, through a
+ * The bell renders on the server too. Inside `<NotificationsProvider>` it
+ * renders the count of the page's inbox prop, badge and name included;
+ * without it, the server renders the empty state (no badge) and the badge
+ * shows once the page hydrated. Either way the markup matches. The panel
+ * renders only in the browser, through a
  * portal into an element of its own that follows the bell into an open
  * modal dialog. Without the Popover API the bell is a link to `href`.
  */
