@@ -1674,7 +1674,8 @@ test.group('NotificationList | server render and hydration', (group) => {
             title: 'Server row',
             group: 'thread-1',
             muted: true,
-            snoozedUntil: '2026-12-02T15:00:00.000Z',
+            // Far ahead: the render reads the real clock, and a snooze that ended shows no note.
+            snoozedUntil: '2099-12-02T15:00:00.000Z',
           }),
         ],
       },
@@ -1699,7 +1700,8 @@ test.group('NotificationList | server render and hydration', (group) => {
       process.env.TZ = 'Asia/Tokyo'
     }
     try {
-      assert.include(html, 'Adiada até 15:00')
+      // Another day than today: the weekday, then the time in UTC.
+      assert.match(html, /Adiada até [^<]*15:00/)
       assert.include(html, 'Conversa silenciada')
       assert.include(html, 'aria-label="Tirar da soneca: Server row"')
       const h = await hydrateWith(html, tree)
