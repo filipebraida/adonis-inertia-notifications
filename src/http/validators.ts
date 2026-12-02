@@ -1,6 +1,7 @@
 import vine from '@vinejs/vine'
 
 import { INBOX_FILTERS, MAX_CATEGORY } from '../inbox_scope.js'
+import { isFieldTooLong, MAX_FIELD_LENGTH } from '../inbox/inbox_query.js'
 import type { ResolvedInboxConfig } from '../types.js'
 
 /** Mute is not here: it acts on a group, not on the selected ids. */
@@ -138,6 +139,24 @@ export const seenItemsValidator = vine.compile(
 export const completeValidator = vine.compile(
   vine.object({
     action: vine.number().withoutDecimals().min(0),
+  })
+)
+
+/** A group no longer than its column, counted as `mute()` counts it (code points). */
+const groupLength = vine.createRule((value, _options, field) => {
+  if (typeof value === 'string' && isFieldTooLong(value)) {
+    field.report(
+      `The {{ field }} field must be at most ${MAX_FIELD_LENGTH} characters`,
+      'maxLength',
+      field
+    )
+  }
+})
+
+/** `DELETE /mutes`: the group to unmute, as stored (not trimmed). */
+export const unmuteGroupValidator = vine.compile(
+  vine.object({
+    group: vine.string().minLength(1).use(groupLength()),
   })
 )
 

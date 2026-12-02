@@ -13,6 +13,7 @@ declare const target: NotifiableRef
 await inbox.mute(target, 'issue:42')
 await inbox.isMuted(target, 'issue:42') // true
 await inbox.mutedGroups(target, ['issue:42', 'issue:43']) // Set { 'issue:42' }
+await inbox.mutes(target) // [{ group: 'issue:42', mutedAt: '2026-12-02T10:00:00.000Z' }]
 await inbox.unmute(target, 'issue:42')
 // #endregion
 

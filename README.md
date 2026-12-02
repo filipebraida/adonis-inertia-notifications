@@ -557,6 +557,7 @@ another, as every inbox read is per tenant.
 await inbox.mute(target, 'issue:42')
 await inbox.isMuted(target, 'issue:42') // true
 await inbox.mutedGroups(target, ['issue:42', 'issue:43']) // Set { 'issue:42' }
+await inbox.mutes(target) // [{ group: 'issue:42', mutedAt: '2026-12-02T10:00:00.000Z' }]
 await inbox.unmute(target, 'issue:42')
 ```
 
@@ -572,6 +573,11 @@ await inbox.unmute(target, 'issue:42')
 - **Other channels.** The `inbox` channel always respects a mute. Mail,
   push and the rest only do with [`withInboxRules()`](#every-channel-withinboxrules)
   on the notification class.
+- **Listing.** `inbox.mutes(target)` lists the groups the target muted in
+  its tenant, newest first, at most 500 (`{ group, mutedAt }[]`, `mutedAt`
+  as ISO 8601), as stored: for a "muted threads" screen, which needs no
+  item of the group (the items may have been deleted or pruned, and a
+  mute stays until it is undone).
 - **Limits.** A group is at most 255 characters: `mute()`, `unmute()` and
   `InboxMessage.group()` throw `E_INBOX_FIELD_TOO_LONG` above it. Muting
   twice is muting once. There is no batch mute.
@@ -584,7 +590,11 @@ The routes: `POST /:id/mute` and `POST /:id/unmute` mute the thread of that
 item. They answer 404 for an item without a group (or with a group over
 255 characters), and `{ change: { action: 'mute', ids: [], group }, counts }`
 otherwise; the realtime `changed` event carries the same change to the
-user's other tabs.
+user's other tabs. `GET /mutes` lists the user's mutes in the tenant
+(`{ mutes, counts }`, `MutesResponse`), and `DELETE /mutes` with a body
+`{ group }` ends one without an item of the group (idempotent; 422 for a
+missing, empty or over-255-character group), answered and announced like
+`POST /:id/unmute`.
 
 #### Every channel: `withInboxRules()`
 
@@ -813,6 +823,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `wake(target)` / `wakeAll()`                                       | Bring back the ended snoozes of the target (at most 20), or of everyone (`inbox:unsnooze`). Returns how many came back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `mute(target, group)` / `unmute(target, group)`                    | Mute or unmute a thread for the target in its tenant. See [Muting threads](#muting-threads).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `isMuted(target, group)` / `mutedGroups(target, groups)`           | Whether the target muted the group, or which of the groups (a `Set`), as stored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `mutes(target)`                                                    | The target's mutes in its tenant, newest first, at most 500: `{ group, mutedAt }[]`. See [Muting threads](#muting-threads).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `wouldStore(target, message)`                                      | Whether `store()` would store the message now (mute and once rules): what `withInboxRules()` asks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `complete(target, { id } \| { key }, { action?, message? })`       | Record the outcome of an actionable item (also marks it read).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `update(target, key, message \| (data) => data)`                   | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -1058,6 +1069,8 @@ the routes (at boot). Everything is scoped to the authenticated user
 | `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored.       |
 | `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                          |
 | `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                           |
+| `GET /_notifications/mutes`         | The threads the user muted in the tenant, newest first, at most 500: `{ mutes: [{ group, mutedAt }], counts }`. Named `inbox.mutes`.                                                                                                                                                                |
+| `DELETE /_notifications/mutes`      | Body: `{ group }` (1 to 255 characters). Ends that mute, with no item of the group needed; idempotent. The change is `{ action: 'unmute', ids: [], group }`. Named `inbox.unmute_group`.                                                                                                            |
 | `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.               |
 | `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                                     |
 | `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                              |
@@ -1067,7 +1080,7 @@ the routes (at boot). Everything is scoped to the authenticated user
 
 Actions turned off in the config answer 404 (`actions.snooze: false` for
 the snooze routes and a batch snooze, `actions.mute: false` for the mute
-routes).
+routes and `/mutes`).
 
 The list's `filter`, `tab` and `category` compose. A tab lists its
 not-archived items; `filter=unread` narrows it to the unread ones and

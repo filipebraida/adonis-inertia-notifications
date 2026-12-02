@@ -66,6 +66,10 @@ async function setup(inbox?: InboxConfig) {
   const api = {
     get: (url: string) => request.get(PREFIX + url).set('x-user-id', '1'),
     post: (url: string) => request.post(PREFIX + url).set('x-user-id', '1'),
+    delete: (url: string, body?: object) => {
+      const r = request.delete(PREFIX + url).set('x-user-id', '1')
+      return body ? r.send(body) : r
+    },
   }
   const mutedByTitle = (items: Array<{ title: string; muted: boolean }>) =>
     Object.fromEntries(items.map((item) => [item.title, item.muted]))
@@ -239,3 +243,74 @@ function makeCtx(url: string): HttpContext {
   ;(ctx as any).inertia = new InertiaFactory().merge({ ctx }).create()
   return ctx
 }
+
+test.group('HTTP | mutes by group', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if GET /mutes is missing, lists someone else's mutes, or not newest first.
+  test('GET /mutes lists the user mutes, without needing an item of the group', async ({
+    assert,
+  }) => {
+    const { api, manager } = await setup()
+    await manager.mute(me, 'thread:1')
+    await manager.mute(me, 'thread:2')
+    await manager.mute(sophie, 'thread:3')
+
+    const res = await api.get('/mutes')
+
+    assert.equal(res.status, 200)
+    assert.deepEqual(
+      res.body.mutes.map((m: { group: string }) => m.group),
+      ['thread:2', 'thread:1']
+    )
+    assert.isString(res.body.mutes[0].mutedAt)
+    assert.isNumber(res.body.counts.unread)
+  })
+
+  // Fails if DELETE /mutes is missing, ends someone else's mute, is not
+  // idempotent, or is not announced like an unmute.
+  test('DELETE /mutes ends the mute of a group, once or twice', async ({ assert }) => {
+    const { api, manager, changed } = await setup()
+    await manager.mute(me, 'thread:7')
+    await manager.mute(sophie, 'thread:7')
+    changed.length = 0
+
+    const res = await api.delete('/mutes', { group: 'thread:7' }).set(TRANSMIT_UID_HEADER, 'uid-1')
+
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'unmute', ids: [], group: 'thread:7' })
+    assert.isFalse(await manager.isMuted(me, 'thread:7'))
+    assert.isTrue(await manager.isMuted(sophie, 'thread:7'))
+    assert.deepEqual(changed, [
+      { change: { action: 'unmute', ids: [], group: 'thread:7' }, exceptUid: 'uid-1' },
+    ])
+    assert.equal(await status(api.delete('/mutes', { group: 'thread:7' })), 200)
+  })
+
+  // Fails if the group is not validated: missing, empty or over 255 characters.
+  test('DELETE /mutes refuses a missing, empty or too long group', async ({ assert }) => {
+    const { api } = await setup()
+    for (const body of [{}, { group: '' }, { group: 'g'.repeat(256) }, { group: 7 }]) {
+      assert.equal(await status(api.delete('/mutes', body)), 422, JSON.stringify(body))
+    }
+    // 255 characters counted as the column counts them (code points).
+    assert.equal(await status(api.delete('/mutes', { group: '😀'.repeat(255) })), 200)
+  })
+
+  // Fails if the routes stay open with muting turned off.
+  test('with muting off both answer 404', async ({ assert }) => {
+    const { api } = await setup({ actions: { mute: false } })
+    assert.equal(await status(api.get('/mutes')), 404)
+    assert.equal(await status(api.delete('/mutes', { group: 'thread:7' })), 404)
+  })
+
+  // Fails if the routes read the mutes without a user.
+  test('a guest gets 401', async ({ assert }) => {
+    await setup()
+    const server = servers[servers.length - 1]
+    assert.equal(await status(supertest(server).get(`${PREFIX}/mutes`)), 401)
+  })
+})

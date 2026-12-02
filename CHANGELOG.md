@@ -127,9 +127,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   which also refuses a time in the past beyond the route's 60 s of clock
   skew). `actions.snooze` (default `true`).
 - **Mute.** `inbox.mute(target, group)`, `unmute`, `isMuted`,
-  `mutedGroups`; `POST /:id/mute` and `POST /:id/unmute` (404 for an item
-  without a group). A muted thread (the `group()` of the items) stores
-  nothing new for that user **in that tenant**; the items already there
+  `mutedGroups`, `mutes` (the target's mutes in its tenant, newest first,
+  at most 500); `POST /:id/mute` and `POST /:id/unmute` (404 for an item
+  without a group), `GET /mutes` (`MutesResponse`) and `DELETE /mutes`
+  with `{ group }` (ends a mute with no item of the group; idempotent). A
+  muted thread (the `group()` of the items) stores nothing new for that
+  user **in that tenant**; the items already there
   stay, marked `muted`. `InboxMessage.mention()` and Facteur's `critical`
   go through. `actions.mute` (default `true`; off, the stored mutes stay
   but are neither applied nor shown) and `mutesTable` (default

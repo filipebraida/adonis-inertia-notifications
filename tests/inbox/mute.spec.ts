@@ -284,3 +284,73 @@ test.group('InboxManager | mute', (group) => {
     }
   })
 })
+
+test.group('InboxManager | listing mutes', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if mutes() reads another owner's or tenant's mutes, or misorders them.
+  test('mutes() lists the target own mutes in its tenant, newest first', async ({ assert }) => {
+    const { manager, db } = await setup()
+    await manager.mute(me, 'thread:1')
+    await manager.mute(me, 'thread:2')
+    await manager.mute(sophie, 'thread:3')
+    await manager.mute(meInOrg, 'thread:4')
+    // An older mute of mine, to check the order by date (not by insertion).
+    await db.table('inbox_mutes').insert({
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      tenant_id: '',
+      group_key: 'thread:0',
+      created_at: sqlDateTime(db.connection(), new Date('2026-01-02T03:04:05Z')),
+    })
+
+    const mine = await manager.mutes(me)
+
+    assert.deepEqual(
+      mine.map((m) => m.group),
+      ['thread:2', 'thread:1', 'thread:0']
+    )
+    assert.equal(mine[2].mutedAt, '2026-01-02T03:04:05.000Z')
+    assert.isTrue(mine.every((m) => !Number.isNaN(Date.parse(m.mutedAt))))
+    const inOrg = await manager.mutes(meInOrg)
+    const sophies = await manager.mutes(sophie)
+    assert.deepEqual(
+      inOrg.map((m) => m.group),
+      ['thread:4']
+    )
+    assert.deepEqual(
+      sophies.map((m) => m.group),
+      ['thread:3']
+    )
+  })
+
+  // Fails if mutes() is unbounded: a user with thousands of mutes would read them all.
+  test('mutes() lists at most 500', async ({ assert }) => {
+    const { manager, db } = await setup()
+    const stamp = sqlDateTime(db.connection(), new Date())
+    // By hundreds: SQLite caps the compound SELECT a multi-row insert becomes.
+    for (let start = 0; start <= 500; start += 100) {
+      await db.table('inbox_mutes').multiInsert(
+        Array.from({ length: Math.min(100, 501 - start) }, (_, i) => ({
+          notifiable_type: 'users',
+          notifiable_id: '1',
+          tenant_id: '',
+          group_key: `thread:${start + i}`,
+          created_at: stamp,
+        }))
+      )
+    }
+
+    const listed = await manager.mutes(me)
+
+    assert.lengthOf(listed, 500)
+    // Same date: the latest muted first, so the first one is the one left out.
+    assert.equal(listed[0].group, 'thread:500')
+    assert.notInclude(
+      listed.map((m) => m.group),
+      'thread:0'
+    )
+  })
+})

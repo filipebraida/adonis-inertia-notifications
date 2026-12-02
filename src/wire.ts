@@ -402,6 +402,25 @@ export interface ChangeResponse {
   counts: InboxCounts
 }
 
+/** One thread the user muted, as `GET /mutes` lists it. */
+export type InboxMuteEntry = {
+  /** The muted `group()`. */
+  group: string
+  /** When it was muted, as ISO 8601. */
+  mutedAt: string
+}
+
+/**
+ * `GET /mutes`: the threads the user muted in the current tenant, newest
+ * first, at most 500 (404 with `actions.mute` off). `DELETE /mutes`, with
+ * a body `{ group }`, ends one (idempotent) and answers a `ChangeResponse`
+ * whose change is `{ action: 'unmute', ids: [], group }`.
+ */
+export interface MutesResponse {
+  mutes: InboxMuteEntry[]
+  counts: InboxCounts
+}
+
 /** `GET /counts` */
 export interface CountsResponse {
   counts: InboxCounts

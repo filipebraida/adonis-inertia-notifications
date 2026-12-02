@@ -11,6 +11,7 @@ import type {
   InboxChange,
   ItemResponse,
   ListResponse,
+  MutesResponse,
   NotifiableRef,
 } from '../types.js'
 import { TRANSMIT_UID_HEADER } from '../wire.js'
@@ -23,6 +24,7 @@ import {
   listValidator,
   seenItemsValidator,
   snoozeValidator,
+  unmuteGroupValidator,
 } from './validators.js'
 
 /**
@@ -159,6 +161,28 @@ export class InboxController {
       return this.#changed(target, { action, ids: [], group })
     })
   }
+
+  /**
+   * The threads the user muted in the tenant, newest first (at most 500),
+   * whether or not any item of them is left: for a screen of muted threads.
+   */
+  mutes = this.#handle(async (_ctx, target): Promise<MutesResponse> => {
+    this.#ensureEnabled('mute')
+    const counts = await this.manager.counts(target)
+    return { mutes: await this.manager.mutes(target), counts }
+  })
+
+  /**
+   * Ends the mute of a group named in the body (`{ group }`), with no item
+   * of it needed. Idempotent: a group that was not muted answers the same.
+   * Announced and answered like `POST /:id/unmute`.
+   */
+  unmuteGroup = this.#handle(async (ctx, target) => {
+    this.#ensureEnabled('unmute')
+    const { group } = await unmuteGroupValidator.validate(ctx.request.all())
+    await this.manager.unmute(target, group, this.#exceptUid(ctx))
+    return this.#changed(target, { action: 'unmute', ids: [], group })
+  })
 
   async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
     const stored = wholeSeconds(until)

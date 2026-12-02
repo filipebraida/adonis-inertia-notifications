@@ -76,6 +76,8 @@ export function registerInboxRoutes(
     router.post('/seen/items', controller.seenItems).as('seen_items')
     router.post('/archive', controller.markAll('archive')).as('archive_all')
     router.post('/batch', controller.batch).as('batch')
+    router.get('/mutes', controller.mutes).as('mutes')
+    router.delete('/mutes', controller.unmuteGroup).as('unmute_group')
 
     router.get('/:id', controller.show).where('id', uuid).as('show')
     router.get('/:id/open', controller.open).where('id', uuid).as('open')

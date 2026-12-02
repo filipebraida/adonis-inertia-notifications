@@ -27,6 +27,7 @@ import type {
   InboxCounts,
   InboxData,
   InboxItem,
+  InboxMuteEntry,
   InboxResult,
   NotifiableRef,
   ResolvedInboxConfig,
@@ -149,6 +150,9 @@ const THROTTLE_TIMEOUT_MS = 2000
 
 /** How long a limiter that failed (or timed out) is left alone: those sends are not throttled. */
 const THROTTLE_COOL_DOWN_MS = 30_000
+
+/** How many mutes `mutes()` lists at most. */
+const MUTES_LISTED = 500
 
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
@@ -1547,6 +1551,30 @@ export class InboxManager {
     checkFieldLengths({ group })
     await this.#mutes(this.db.connection(), target).where('group_key', group).delete()
     await this.#changed(target, { action: 'unmute', ids: [], group }, exceptUid)
+  }
+
+  /**
+   * The groups the target muted in its tenant, newest first, at most
+   * {@link MUTES_LISTED}: for a screen of muted threads, which needs no
+   * item of the group (the items may be gone, deleted or pruned). As
+   * stored, like `isMuted`. Two mutes of the same second keep the order
+   * they were made in.
+   */
+  async mutes(target: NotifiableRef): Promise<InboxMuteEntry[]> {
+    const client = this.db.connection()
+    const rows: Array<{ group_key: string; created_at: unknown }> = await this.#mutes(
+      client,
+      target
+    )
+      .select('group_key', 'created_at')
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .limit(MUTES_LISTED)
+    return rows.map((row) => ({
+      group: row.group_key,
+      // Read by the convention the dates were written with (`sqlDateTime`).
+      mutedAt: (parseSqlDateTime(client, row.created_at) ?? new Date(0)).toISOString(),
+    }))
   }
 
   /**
