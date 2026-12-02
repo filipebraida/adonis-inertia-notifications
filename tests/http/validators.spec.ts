@@ -36,6 +36,27 @@ test.group('snoozeValidator', () => {
   })
 
   // Fails if the cap goes, which MySQL's TIMESTAMP (ending in 2038) needs.
+  // The rule alone, with the clock fixed: `until` is 200 ms inside the
+  // skew bound, but its whole second (the value stored and checked again by
+  // the manager) is outside it. Fails if the rule compares the raw time
+  // instead of the time floored to the second (the controller's RangeError
+  // safety net would hide that in the HTTP test).
+  test('compares the time as stored, cut to the second', async ({ assert }) => {
+    const now = 1_800_000_000_500
+    const realNow = Date.now
+    Date.now = () => now
+    try {
+      const bound = now - 60_000
+      const inside = new Date(bound + 200).toISOString()
+      assert.deepEqual(await errorsOf(() => snoozeValidator.validate({ until: inside })), ['until'])
+      // Its whole second is the bound's next one: in.
+      const nextSecond = new Date(Math.ceil(bound / 1000) * 1000).toISOString()
+      assert.deepEqual(await errorsOf(() => snoozeValidator.validate({ until: nextSecond })), [])
+    } finally {
+      Date.now = realNow
+    }
+  })
+
   test(`refuses more than ${MAX_SNOOZE_DAYS} days ahead`, async ({ assert }) => {
     assert.equal(MAX_SNOOZE_DAYS, 366)
     assert.deepEqual(
