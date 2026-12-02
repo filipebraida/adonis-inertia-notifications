@@ -57,17 +57,30 @@ export function serializeItem(
   // Rows written by older versions may lack the values objects.
   const titleValues = data.titleValues ?? {}
   const bodyValues = data.bodyValues ?? {}
+  // Translated in reading order (title, body, actions), as before the
+  // result needed the actions first.
+  const title = translate(data.title, titleValues, translator)
+  const body = data.body === null ? null : translate(data.body, bodyValues, translator)
+  const actions = (data.actions ?? []).map((action) => serializeAction(action, translator))
+  // A completion stored by index (what the client sends) keeps no text: its
+  // message is the action's `result`, translated here like the other action
+  // texts, so each reader gets it in their locale. A message given
+  // explicitly wins.
+  const result =
+    row.result && row.result.message === null && row.result.action !== null
+      ? { ...row.result, message: actions[row.result.action]?.result ?? null }
+      : row.result
   return {
     id: row.id,
     type: row.type,
     category: row.category,
     group: row.groupKey,
-    title: translate(data.title, titleValues, translator),
-    body: data.body === null ? null : translate(data.body, bodyValues, translator),
+    title,
+    body,
     icon: data.icon,
     image: data.image,
     url: sanitizeUrl(data.url),
-    actions: (data.actions ?? []).map((action) => serializeAction(action, translator)),
+    actions,
     actor: data.actor,
     toast: data.toast,
     meta: data.meta,
@@ -75,7 +88,7 @@ export function serializeItem(
     readAt: iso(row.readAt),
     seenAt: iso(row.seenAt),
     archivedAt: iso(row.archivedAt),
-    result: row.result,
+    result,
     createdAt: iso(row.createdAt) as string,
   }
 }

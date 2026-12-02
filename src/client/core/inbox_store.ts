@@ -1503,9 +1503,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       optimistic('unarchive', byId(id), () => http.act(id, 'unarchive'), { ids: [id] }),
     remove: (id) => optimistic('delete', byId(id), () => http.act(id, 'delete'), { ids: [id] }),
     complete(id, action) {
+      // The server reads the message from the action's `result`: the copy
+      // a list shows has that text already, so the row shows it at once.
+      const declared =
+        action === undefined ? undefined : collectKnown().get(id)?.actions[action]?.result
       const result: InboxResult = {
         action: action ?? null,
-        message: null,
+        message: declared ?? null,
         completedAt: new Date().toISOString(),
       }
       return optimistic(
@@ -1638,6 +1642,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     },
   }
+  listed.set(api, (id) => collectKnown().get(id))
   probes.set(api, () => ({
     tracked: tracked.size,
     cached: itemCache.size,
@@ -1653,6 +1658,17 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+}
+
+/** Each store's lookup of a listed item, kept off `InboxApi` like `probes`. */
+const listed = new WeakMap<InboxApi, (id: string) => InboxItem | undefined>()
+
+/**
+ * The copy of an item some view lists (or holds), as it shows now; for the
+ * seen tracker, which is given ids. Internal: not exported from the entries.
+ */
+export function listedItem(api: InboxApi, id: string): InboxItem | undefined {
+  return listed.get(api)?.(id)
 }
 
 /** Each store's bookkeeping sizes, kept off `InboxApi`: it is not app-facing. */

@@ -1021,6 +1021,73 @@ announced as arrivals.
 A listener that throws does not stop the others: its error is rethrown on
 a microtask, so it shows in the console without affecting the inbox.
 
+#### Action results
+
+An action declared with `.result('Approved')` (server, see `ToastAction`)
+replaces the item's actions with that text once it succeeded. Run item
+actions with `runItemAction` (from `./client` or `./react`) to get this:
+
+```ts
+import { getNotificationsClient, runItemAction } from 'adonis-inertia-notifications/react'
+
+const client = getNotificationsClient()!
+await runItemAction(client.inbox, item, index, client.bindings)
+```
+
+It marks the item read, runs the action through `runAction` (url rule,
+visit defaults, `only`, `newTab`) and, when the action declares a `result`
+and succeeded, calls `complete(item.id, index)`. The row shows the result
+at once, in every view; the server stores the index and reads the message
+from the action's `result`, translated for each reader like the other
+action texts (`complete(id)` with an explicit `message` from the server
+API keeps that message). What counts as success:
+
+| Action                                                           | Success                                                                                                   |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Inertia visit (this origin, any method)                          | Its `onSuccess`. A failed visit, one with validation errors (`onError`) or a cancelled one saves nothing. |
+| A url the browser loads in this tab (`external`, another origin) | Leaving: the result is saved first, and the page leaves once the save answered (1.5 s at most).           |
+| `newTab`                                                         | Opening the tab (nothing more can be known); the save is not waited for.                                  |
+| An event only (no url)                                           | Dispatching it.                                                                                           |
+| Refused by the url rule, or a non-GET action without Inertia     | Never.                                                                                                    |
+
+A second call for the same item while its action runs does nothing, so a
+double click runs it once. A failed save does not reject the promise: it rolls
+the row back and lands in `actionError`, like any action.
+
+#### Seen and read
+
+**Seen** means the user had the item in view; **read** means they opened it
+or marked it read (reading also marks seen). The bell counts `unseen`, the
+list's unread markers count `unread`. `markAllSeen()` (when a panel opens)
+marks every item seen at once; a custom list that wants to mark only what
+the user actually saw uses the seen tracker:
+
+```ts
+import { createSeenTracker, getNotificationsClient } from 'adonis-inertia-notifications/react'
+
+const tracker = createSeenTracker(getNotificationsClient()!.inbox, {
+  root: listElement, // the scrolling element; default: the viewport
+})
+// For every rendered row:
+const stop = tracker.observe(rowElement, item) // or item.id
+// When the list unmounts:
+tracker.dispose()
+```
+
+An item at least half visible (`threshold`, default `0.5`; an item taller
+than the root counts once it fills that share of it) for a second (`dwell`,
+default `1000` ms) is marked seen. Items seen within a short delay (`delay`,
+default `250` ms) go out in one `batch('seen', ids)` (`POST /seen/items`, 100
+per request), which moves `counts.unseen` at once. Leaving the viewport
+before the second starts it over, and a hidden tab pauses it. An item
+already seen (its `seenAt`, or the listed copy's for an id) is never
+watched, and each id is sent once per tracker. `observe` returns a function
+that stops watching that element; `dispose()` stops everything, clears
+every timer and sends nothing more (ids still waiting for the delay are
+dropped). Without `IntersectionObserver` (server rendering) the tracker
+does nothing; nothing touches the DOM at import. `IntersectionObserver`,
+`document`, `now`, `setTimer` and `clearTimer` can be passed for tests.
+
 ```ts
 const stop = getNotificationsClient()!.inbox.onArrival((item) => playSound(item))
 ```

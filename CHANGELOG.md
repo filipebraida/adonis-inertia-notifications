@@ -71,6 +71,18 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 
 ### Client inbox: views, batch, archive all, open, arrivals
 
+- `runItemAction(inbox, item, index, bindings)` (`./client`, `./react`):
+  runs an item's action and, when it declares a `result` and succeeded
+  (Inertia `onSuccess`; leaving this tab, after the save; opening a new tab;
+  dispatching an event), completes the item. A link that leaves this tab
+  waits up to 1.5 s for the save. A second call while the item's action
+  runs does nothing.
+- `runAction(action, bindings, onSettled?, target?, save?)`: the new `save`
+  runs once the action succeeded, as above.
+- `complete(id, index)` shows the action's `result` text at once.
+- `createSeenTracker(inbox, { threshold?, dwell?, delay?, root? })`
+  (`./client`, `./react`): marks items seen after a second at least half in
+  view (paused while the tab is hidden), batched into `POST /seen/items`.
 - `useNotifications({ view })` and `inbox.view(name)`: independent lists on
   one page (a panel and a full page, say), each with its own filter,
   category, tab and pages, with the request ordering, the buffer of
@@ -316,6 +328,9 @@ event?)` (a modified click on a link action is left to the browser).
 
 ### Server
 
+- A completion stored by action index (what the client sends) reads its
+  `result.message` from that action's `result`, translated when read; an
+  explicit `message` still wins.
 - Categories, tabs and per-category counts: `categories`, `categoryFilter`,
   `tabs` and `selectable` in the config (validated by `defineConfig`), `?tab=`
   and a validated `?category=` on the list route, and unread counts per

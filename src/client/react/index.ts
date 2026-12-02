@@ -22,10 +22,12 @@ import {
 
 export {
   DEFAULT_TRANSLATIONS,
+  createSeenTracker,
   getNotificationsClient,
   itemHref,
   unreadCount,
   resolveIcon,
+  runItemAction,
   setIconResolver,
   setTranslations,
   trans,
@@ -45,6 +47,9 @@ export type {
   TranslationValue,
   InboxBatchAction,
   InboxFilter,
+  SeenTracker,
+  SeenTrackerOptions,
+  VisibilitySource,
   InboxSharedState,
   InboxState,
   InboxViewState,

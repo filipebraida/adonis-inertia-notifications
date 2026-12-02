@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (js/actions.ts), MIT, © Protone Media B.V.
-import type { ActionData } from '../../wire.js'
+import type { ActionData, InboxItem } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
+import type { InboxApi } from './inbox_store.js'
 import type { InertiaBindings, VisitOptions } from './inertia.js'
 
 /**
@@ -51,6 +52,26 @@ export function landsOnCurrentPage(page: { url: string }): boolean {
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 
+/** How long a link that leaves this tab waits for its result to save. */
+const SAVE_BEFORE_LEAVING = 1500
+
+/**
+ * Leaves once the result saved or failed to: a request may be lost when the
+ * page unloads. A server that does not answer in time does not keep the
+ * user on the page.
+ */
+function leaveAfterSave(saving: Promise<unknown>, leave: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const go = () => {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+    leave()
+  }
+  timer = setTimeout(go, SAVE_BEFORE_LEAVING)
+  void saving.then(go, go)
+}
+
 /**
  * Runs an action the user clicked: dispatches its event, calls its callback,
  * and visits or loads its url. The DOM is only touched here, never at import
@@ -60,12 +81,19 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
  * `onSettled` then reports whether it succeeded; `done` when it ran at once;
  * `failed` when it could not run (an unsafe url, or another method than GET
  * without Inertia bindings, since the browser loads urls only with GET).
+ *
+ * `save` stores the action's outcome once it succeeded (see
+ * `runItemAction`): before `onSettled` reports the success; at once for an
+ * action that ran at once; right after a new tab opened (so the tab still
+ * opens within the click); and before a url loads in this tab, which waits
+ * for the save (1.5 s at most).
  */
 export function runAction(
   action: RunnableAction,
   bindings: InertiaBindings | null | undefined,
   onSettled?: (succeeded: boolean) => void,
-  target?: unknown
+  target?: unknown,
+  save?: () => Promise<unknown>
 ): ActionOutcome {
   if (action.event) {
     window.dispatchEvent(new CustomEvent(action.event, { detail: action.payload }))
@@ -74,13 +102,19 @@ export function runAction(
   const result = action.onClick?.(target as never)
   if (isThenable(result)) {
     result.then(
-      () => onSettled?.(true),
+      () => {
+        void save?.()
+        onSettled?.(true)
+      },
       () => onSettled?.(false)
     )
     return 'pending'
   }
 
-  if (!action.url) return 'done'
+  if (!action.url) {
+    void save?.()
+    return 'done'
+  }
   // Client-created toasts bypass the server's url vetting, so the same rule
   // runs again here: `javascript:` and `data:` urls must never run.
   if (!isSafeUrl(action.url)) {
@@ -95,12 +129,20 @@ export function runAction(
     method === 'get' &&
     (action.external || action.newTab || !bindings || !isSameOrigin(action.url))
   ) {
-    if (action.external || action.newTab) {
+    const url = action.url
+    if (action.newTab) {
       // `noopener` so the opened page cannot reach back through window.opener.
-      window.open(action.url, action.newTab ? '_blank' : '_self', 'noopener')
-    } else {
-      window.location.assign(action.url)
+      window.open(url, '_blank', 'noopener')
+      void save?.()
+      return 'done'
     }
+    const leave = () => {
+      if (action.external) window.open(url, '_self', 'noopener')
+      else window.location.assign(url)
+    }
+    const saving = save?.()
+    if (saving) leaveAfterSave(saving, leave)
+    else leave()
     return 'done'
   }
   if (!bindings) return 'failed'
@@ -122,7 +164,66 @@ export function runAction(
     succeeded = true
   }
   // Inertia calls onFinish for every visit, cancelled and failed ones included.
-  options.onFinish = () => onSettled?.(succeeded)
+  options.onFinish = () => {
+    if (succeeded) void save?.()
+    onSettled?.(succeeded)
+  }
   bindings.visit(action.url, options)
   return 'pending'
+}
+
+/** Items with an action running, per inbox: a second call for one is ignored. */
+const running = new WeakMap<InboxApi, Set<string>>()
+
+/**
+ * Runs one of an inbox item's actions, as a click on it: marks the item read
+ * and runs the action through `runAction` (url rule, visit defaults, `only`,
+ * `newTab`). An action that declares a `result` completes the item once it
+ * succeeded (`inbox.complete(id, index)`), so the item shows that text in
+ * place of its actions, in this tab at once and everywhere once the server
+ * stored it. Success is what the action could confirm:
+ * - an Inertia visit: its `onSuccess` (a failed, invalid or cancelled visit
+ *   saves nothing);
+ * - a url the browser loads in this tab: leaving, which waits for the save;
+ * - a new tab: opening it (nothing more can be known from here);
+ * - an action with only an event: dispatching it.
+ * An action refused by the url rule, or that cannot run, saves nothing.
+ *
+ * While an action of the item runs, another call for the same item does
+ * nothing. The promise settles once the action and its save did; a failed
+ * save does not reject it (it lands in `actionError`, like any action).
+ */
+export function runItemAction(
+  inbox: InboxApi,
+  item: InboxItem,
+  index: number,
+  bindings: InertiaBindings | null | undefined
+): Promise<void> {
+  const action = item.actions[index]
+  if (!action) return Promise.resolve()
+  let busy = running.get(inbox)
+  if (!busy) running.set(inbox, (busy = new Set()))
+  if (busy.has(item.id)) return Promise.resolve()
+  busy.add(item.id)
+  const ids = busy
+
+  if (item.readAt === null) void inbox.read(item.id)
+  let saving: Promise<void> | undefined
+  const save = action.result ? () => (saving ??= inbox.complete(item.id, index)) : undefined
+  return new Promise<void>((resolve) => {
+    const settle = () => {
+      ids.delete(item.id)
+      void (saving ?? Promise.resolve()).then(resolve)
+    }
+    let outcome: ActionOutcome
+    try {
+      outcome = runAction(action, bindings, settle, undefined, save)
+    } catch (error) {
+      // Should running it throw (a browser refusing window.open), the item
+      // must not stay locked; the promise rejects with that error.
+      ids.delete(item.id)
+      throw error
+    }
+    if (outcome !== 'pending') settle()
+  })
 }

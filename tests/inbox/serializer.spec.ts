@@ -114,6 +114,33 @@ test.group('serializeItem', () => {
     assert.equal(plain.altText, 'Approve from Invoices')
   })
 
+  test("a completion stored by index reads its message from the action's result", ({ assert }) => {
+    const stored = {
+      ...baseData.actions[1],
+      result: 'actions.approved',
+      values: { label: {}, altText: {}, result: { by: 'Ana' } },
+    }
+    const row = makeRow({ ...baseData, actions: [baseData.actions[0], stored] })
+    row.result = { action: 1, message: null, completedAt: '2026-12-01T10:06:00.000Z' }
+    const { translator } = fakeTranslator(['actions.approved'])
+    assert.deepEqual(serializeItem(row, translator).result, {
+      action: 1,
+      message: 'T(actions.approved)',
+      completedAt: '2026-12-01T10:06:00.000Z',
+    })
+    // Translated at read: another locale reads its own text.
+    assert.equal(serializeItem(row, null).result!.message, 'actions.approved')
+
+    // A message given explicitly wins; an index without a result, or
+    // without an action, has none.
+    row.result = { action: 1, message: 'Approved by hand', completedAt: 'x' }
+    assert.equal(serializeItem(row, translator).result!.message, 'Approved by hand')
+    for (const action of [0, 7, null]) {
+      row.result = { action, message: null, completedAt: 'x' }
+      assert.isNull(serializeItem(row, translator).result!.message)
+    }
+  })
+
   test('a translator that throws on an action text falls back to the literal', ({ assert }) => {
     const translator: Translator = {
       hasMessage: () => true,

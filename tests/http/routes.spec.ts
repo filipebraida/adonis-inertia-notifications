@@ -321,6 +321,28 @@ test.group('HTTP routes', (group) => {
     assert.equal(await status(api.post(`/${id}/complete`, { action: 'x' })), 422)
   })
 
+  test("POST /:id/complete with an action index reads back that action's result", async ({
+    assert,
+  }) => {
+    const { api, seed, manager } = await setup()
+    const [id] = await seed(me, 1, (m) =>
+      m.action(
+        ToastAction.make('Approve')
+          .post('/expenses/9/approve')
+          .result('Approved by {by}', { by: 'Ana' })
+      )
+    )
+    const res = await api.post(`/${id}/complete`, { action: 0 })
+    assert.equal(res.status, 200)
+    // Stored by index: the text is the action's, resolved when read.
+    const row = await manager.find(me, id)
+    assert.deepInclude(row!.result!, { action: 0, message: null })
+    const shown = await api.get(`/${id}`)
+    assert.deepInclude(shown.body.item.result, { action: 0, message: 'Approved by Ana' })
+    const listed = await api.get('/')
+    assert.equal(listed.body.items[0].result.message, 'Approved by Ana')
+  })
+
   test('the X-Transmit-Uid header is passed on as exceptUid', async ({ assert }) => {
     const { api, seed, manager } = await setup()
     const excepts: Array<string | undefined> = []

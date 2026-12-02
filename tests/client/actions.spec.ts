@@ -1,8 +1,11 @@
+// Adapted from inertiaui/notifications (js/actionResults.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
-import { runAction } from '../../src/client/core/actions.ts'
-import type { ActionData } from '../../src/wire.ts'
-import { fakeBindings } from './helpers.ts'
+import { runAction, runItemAction } from '../../src/client/core/actions.ts'
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import type { ActionData, InboxItem } from '../../src/wire.ts'
+import { fakeBindings, fakeClock } from './helpers.ts'
+import { BASE, counts, inboxWith, item, ok as answered, prop, tick } from './inbox_setup.ts'
 
 const base: ActionData = {
   label: 'Go',
@@ -232,5 +235,286 @@ test.group('runAction', (group) => {
     runAction({ ...base, url: 'https://x.y', external: true }, fakeBindings())
     runAction({ ...base, url: 'mailto:a@b.c', external: true }, fakeBindings())
     assert.lengthOf(opened, 2)
+  })
+})
+
+const A = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+const approve: ActionData = {
+  ...base,
+  label: 'Approve',
+  url: '/expenses/9/approve',
+  method: 'post',
+  result: 'Approved',
+}
+const view: ActionData = { ...base, label: 'Open', url: '/expenses/9' }
+
+type Visit = {
+  url: string
+  method?: string
+  data?: unknown
+  onSuccess?(p: unknown): void
+  onFinish?(): void
+}
+
+/** An inbox with one loaded approval request; the complete route answers on demand. */
+async function approval(actions: ActionData[] = [approve, view], over: Partial<InboxItem> = {}) {
+  const completing = deferred<HttpResponseLike>()
+  const ctx = inboxWith({
+    [`get ${BASE}`]: answered({
+      items: [item(A, { actions, ...over })],
+      nextCursor: null,
+      counts: counts(1, 1),
+    }),
+    [`post ${BASE}/${A}/read`]: answered({
+      change: { action: 'read', ids: [A] },
+      counts: counts(0, 0, 5),
+    }),
+    [`post ${BASE}/${A}/complete`]: () => completing.promise,
+  })
+  ctx.api.hydrate(prop({ counts: counts(1, 1) }))
+  await ctx.api.view().load()
+  ctx.bindings.requests.length = 0
+  const shown = () => ctx.api.view().store.getSnapshot().items[0]
+  const posts = () =>
+    ctx.bindings.requests.filter((r) => r.method === 'post').map((r) => [r.url, r.data])
+  const visits = () => ctx.bindings.visits as unknown as Visit[]
+  const answer = () =>
+    completing.resolve(
+      answered({ change: { action: 'complete', ids: [A] }, counts: counts(0, 0, 6) })
+    )
+  return { ...ctx, shown, posts, visits, answer }
+}
+
+test.group('runItemAction', (group) => {
+  const realOpen = window.open
+  const realAssign = window.location.assign
+  const opened: unknown[][] = []
+  const assigned: string[] = []
+  group.each.setup(() => {
+    opened.length = 0
+    assigned.length = 0
+    window.open = ((...args: unknown[]) => {
+      opened.push(args)
+      return null
+    }) as unknown as typeof window.open
+    window.location.assign = (url: string | URL) => {
+      assigned.push(String(url))
+    }
+    return () => {
+      window.open = realOpen
+      window.location.assign = realAssign
+    }
+  })
+
+  test('keeps the result of an action once its visit succeeded', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits, answer } = await approval()
+    const running = runItemAction(api, shown(), 0, bindings)
+    assert.deepEqual(posts(), [[`${BASE}/${A}/read`, undefined]])
+    assert.isNull(shown().result)
+    visits()[0].onSuccess!({})
+    visits()[0].onFinish!()
+    assert.deepEqual(posts(), [
+      [`${BASE}/${A}/read`, undefined],
+      [`${BASE}/${A}/complete`, { action: 0 }],
+    ])
+    // Shown at once, with the action's own text.
+    assert.include(shown().result!, { action: 0, message: 'Approved' })
+    answer()
+    await running
+    assert.include(shown().result!, { action: 0, message: 'Approved' })
+    assert.isNull(api.store.getSnapshot().actionError)
+  })
+
+  test('keeps no result when the visit failed or was cancelled', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits } = await approval()
+    const running = runItemAction(api, shown(), 0, bindings)
+    // Inertia calls onFinish without onSuccess for a failed, an invalid
+    // (onError) and a cancelled visit alike.
+    visits()[0].onFinish!()
+    await running
+    assert.deepEqual(posts(), [[`${BASE}/${A}/read`, undefined]])
+    assert.isNull(shown().result)
+  })
+
+  test('keeps no result for an action without one', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits } = await approval()
+    const running = runItemAction(api, shown(), 1, bindings)
+    visits()[0].onSuccess!({})
+    visits()[0].onFinish!()
+    await running
+    assert.deepEqual(posts(), [[`${BASE}/${A}/read`, undefined]])
+    assert.isNull(shown().result)
+  })
+
+  test('visits another method than GET with Inertia, also with newTab or external', async ({
+    assert,
+  }) => {
+    const reject = {
+      ...approve,
+      label: 'Reject',
+      method: 'delete' as const,
+      newTab: true,
+      result: 'Rejected',
+    }
+    const patch = { ...approve, method: 'patch' as const, data: { amount: 120 }, external: true }
+    const failing = await approval([reject, patch])
+    const running = runItemAction(failing.api, failing.shown(), 0, failing.bindings)
+    failing.visits()[0].onFinish!()
+    await running
+    assert.deepEqual(
+      failing.visits().map((v) => [v.url, v.method]),
+      [['/expenses/9/approve', 'delete']]
+    )
+    assert.deepEqual(failing.posts(), [[`${BASE}/${A}/read`, undefined]])
+
+    const succeeding = await approval([reject, patch])
+    const again = runItemAction(succeeding.api, succeeding.shown(), 1, succeeding.bindings)
+    succeeding.visits()[0].onSuccess!({})
+    succeeding.visits()[0].onFinish!()
+    succeeding.answer()
+    await again
+    assert.deepEqual(succeeding.visits()[0].data, { amount: 120 })
+    assert.deepEqual(succeeding.posts()[1], [`${BASE}/${A}/complete`, { action: 1 }])
+    assert.lengthOf(opened, 0)
+    assert.lengthOf(assigned, 0)
+  })
+
+  test('a link to another site in this tab leaves once its result saved', async ({ assert }) => {
+    const pay = { ...base, label: 'Pay', url: 'https://billing.test/invoices/9', result: 'Paid' }
+    const { api, bindings, shown, posts, visits, answer } = await approval([pay])
+    const running = runItemAction(api, shown(), 0, bindings)
+    await tick()
+    assert.deepEqual(
+      posts().map(([url]) => url),
+      [`${BASE}/${A}/read`, `${BASE}/${A}/complete`]
+    )
+    assert.lengthOf(assigned, 0)
+    answer()
+    await running
+    assert.deepEqual(assigned, ['https://billing.test/invoices/9'])
+    assert.lengthOf(visits(), 0)
+  })
+
+  test('a link that leaves in this tab does not wait more than 1.5 s for the save', async ({
+    assert,
+  }) => {
+    const download = {
+      ...base,
+      url: '/expenses/9/receipt.pdf',
+      external: true,
+      result: 'Downloaded',
+    }
+    const { api, bindings, shown } = await approval([download])
+    // The timer is set within the call: the fake one is installed only for it.
+    const clock = fakeClock()
+    const realSet = globalThis.setTimeout
+    const realClear = globalThis.clearTimeout
+    globalThis.setTimeout = ((fn: () => void, ms: number) =>
+      clock.setTimer(fn, ms)) as unknown as typeof setTimeout
+    globalThis.clearTimeout = ((h: unknown) => clock.clearTimer(h)) as typeof clearTimeout
+    try {
+      void runItemAction(api, shown(), 0, bindings)
+    } finally {
+      globalThis.setTimeout = realSet
+      globalThis.clearTimeout = realClear
+    }
+    clock.advance(1499)
+    assert.lengthOf(opened, 0)
+    clock.advance(1)
+    assert.deepEqual(opened, [['/expenses/9/receipt.pdf', '_self', 'noopener']])
+  })
+
+  test('a new tab opens at once and its result saves without waiting', async ({ assert }) => {
+    const open = { ...base, url: '/expenses/9/receipt.pdf', newTab: true, result: 'Opened' }
+    const { api, bindings, shown, posts } = await approval([open])
+    void runItemAction(api, shown(), 0, bindings)
+    assert.deepEqual(opened, [['/expenses/9/receipt.pdf', '_blank', 'noopener']])
+    assert.deepEqual(
+      posts().map(([url]) => url),
+      [`${BASE}/${A}/read`, `${BASE}/${A}/complete`]
+    )
+  })
+
+  test('a link without a result leaves at once', async ({ assert }) => {
+    const download = { ...base, url: '/expenses/9/receipt.pdf', external: true }
+    const { api, bindings, shown, posts } = await approval([download])
+    await runItemAction(api, shown(), 0, bindings)
+    assert.deepEqual(opened, [['/expenses/9/receipt.pdf', '_self', 'noopener']])
+    assert.deepEqual(
+      posts().map(([url]) => url),
+      [`${BASE}/${A}/read`]
+    )
+  })
+
+  test('an action that only dispatches an event saves its result at once', async ({ assert }) => {
+    const done = { ...base, url: null, event: 'expense:done', result: 'Done' }
+    const { api, bindings, shown, posts, answer } = await approval([done])
+    const running = runItemAction(api, shown(), 0, bindings)
+    assert.deepEqual(posts()[1], [`${BASE}/${A}/complete`, { action: 0 }])
+    answer()
+    await running
+    assert.include(shown().result!, { message: 'Done' })
+  })
+
+  test('an action refused by the url rule saves nothing', async ({ assert }) => {
+    const bad = { ...base, url: 'javascript:alert(1)', result: 'Never' }
+    const { api, bindings, shown, posts } = await approval([bad])
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      await runItemAction(api, shown(), 0, bindings)
+    } finally {
+      console.warn = warn
+    }
+    assert.deepEqual(
+      posts().map(([url]) => url),
+      [`${BASE}/${A}/read`]
+    )
+    assert.isNull(shown().result)
+  })
+
+  test('a second click while the action runs does nothing', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits, answer } = await approval([approve], {
+      readAt: 'x',
+      seenAt: 'x',
+    })
+    const first = runItemAction(api, shown(), 0, bindings)
+    const second = runItemAction(api, shown(), 0, bindings)
+    await second
+    assert.lengthOf(visits(), 1)
+    visits()[0].onSuccess!({})
+    visits()[0].onFinish!()
+    answer()
+    await first
+    assert.deepEqual(posts(), [[`${BASE}/${A}/complete`, { action: 0 }]])
+    // Once settled, it may run again.
+    void runItemAction(api, shown(), 0, bindings)
+    assert.lengthOf(visits(), 2)
+  })
+
+  test('an index without an action does nothing', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits } = await approval()
+    await runItemAction(api, shown(), 5, bindings)
+    assert.lengthOf(posts(), 0)
+    assert.lengthOf(visits(), 0)
+  })
+
+  test('a read item is not marked read again', async ({ assert }) => {
+    const { api, bindings, shown, posts, visits } = await approval([view], {
+      readAt: 'x',
+      seenAt: 'x',
+    })
+    const running = runItemAction(api, shown(), 0, bindings)
+    visits()[0].onSuccess!({})
+    visits()[0].onFinish!()
+    await running
+    assert.lengthOf(posts(), 0)
   })
 })
