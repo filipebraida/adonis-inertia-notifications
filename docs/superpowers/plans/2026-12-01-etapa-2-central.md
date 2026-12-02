@@ -35,6 +35,23 @@
 5. **Chegadas com o painel rolado:** itens novos não empurram a lista. Aparece o aviso "N novas", que insere os itens ao clicar (Task 4 e Task 7).
 6. **Estados desenhados:** carregando, vazio (por filtro), erro com "tentar de novo", erro ao carregar mais, e tudo lido (Tasks 5 a 8).
 
+## Aprendizados da Etapa 1 (valem como requisitos aqui)
+
+Itens encontrados na execução e nas revisões da Etapa 1. Cada um já está atribuído a uma task desta etapa.
+
+- **SSR (Task 7 e Task 9):** todo componente que renderiza por portal precisa existir também na entrada de SSR, na mesma posição da árvore. Sem isso os `useId` do React mudam nas páginas hidratadas. A validação roda em build de desenvolvimento, onde o aviso aparece.
+- **Host por portal (Tasks 7 e 8):** o painel segue a técnica do `<Toaster>`: elemento criado em `useState`, `createPortal`, anexado no layout effect, nunca renderizado em JSX.
+- **Esc e modais (Task 4):** quando o controlador trata o Esc, ele também chama `stopPropagation()`. O `adonis-inertia-modal` fecha num listener de `document` que não olha `defaultPrevented`.
+- **Seletores não suportados (Task 4):** `matches(':modal')` e `:popover-open` ficam protegidos por try/catch.
+- **Classes do Tailwind (Tasks 5 a 8):** literais completas, e o código do cliente fica sob `build/src/client` (o teste de build confere).
+- **Testes de componente (Tasks 5 a 8):** o título começa com um rótulo só para leitor de tela, então `getByText(título)` não casa. Expor `data-inbox-title` (e `data-toast-title` no toast) no texto do título e documentar. A entrada usa `@starting-style`: esperar com `waitFor` antes de `toBeVisible`.
+- **Temporizadores falsos (Task 4):** os testes do controlador usam timers falsos instalados e restaurados no `setup`, sem esperas reais.
+- **Contrato (Task 2):** enviar `data` só quando definido, como já acontece com `duration`. Campo sempre presente e vazio causou um bug de deduplicação na Etapa 1.
+- **Opções em tempo de execução (Task 1 ou 7):** `configure({ errorToasts })` no cliente, para uma story não precisar destruir e recriar o cliente.
+- **Toasts do servidor (Task 9):** em páginas logadas só `ctx.toast` vira toast. Um `session.flash('error' | 'success')` solto só aparece nos formulários de visitante.
+- **Entrega do toast de chegada (Task 7):** o header de toasts só vai para quem lê headers (fetch/XHR). Stream de eventos, imagens e navegações guardam o toast para a próxima página.
+- **Instalação em monorepo (Task 9):** os `@import` e o `@source` ficam no CSS do app (`apps/web/app/core/ui/css/app.css` no kit), não no pacote de UI compartilhado.
+
 ---
 
 ### Task 1: Store — listas por tela e ações que faltam
