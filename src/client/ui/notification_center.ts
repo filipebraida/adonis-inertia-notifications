@@ -10,6 +10,7 @@ import { matchesSafely } from './dom.js'
 import { formatTranslation, trans, type TranslationValue } from './translations.js'
 
 export type { Placement }
+export { supportsPopover } from './dom.js'
 
 /** The badge text for a count: the count, or the maximum with a plus, such as "99+". */
 export function badgeText(count: number, max: number, locale?: string): string {
@@ -85,8 +86,21 @@ const SHORTCUTS: Readonly<Record<string, Shortcut>> = {
 
 // Keys typed into these keep their meaning. A selection checkbox is not a
 // field, so X still selects from it; tabs move with their own arrow keys.
-const FIELDS =
-  'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="tab"]'
+// Menus, listboxes and comboboxes handle their own letters and arrows.
+const FIELDS = [
+  'input:not([type="checkbox"])',
+  'textarea',
+  'select',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="tab"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="combobox"]',
+].join(', ')
 
 /**
  * Keyboard triage in a list of notifications (`[data-inbox-item]` with
@@ -114,6 +128,7 @@ export function handleListKeydown(
     !shortcut ||
     !target ||
     event.defaultPrevented ||
+    event.isComposing ||
     event.ctrlKey ||
     event.metaKey ||
     event.altKey ||
@@ -238,7 +253,10 @@ export interface NotificationCenterOptions {
    * The portal target holding the panel, which the framework does not place
    * itself. The controller keeps it in the open modal `<dialog>` around the
    * bell, or in the body, so the panel is never inert under a modal. Leave
-   * it out when the panel renders next to the bell.
+   * it out when the panel renders next to the bell. The controller gives it
+   * `display: contents` (unless it has an inline display), so the empty host
+   * never takes part in a dialog's flex or grid layout. The component creates
+   * the host and removes it (`host.remove()`) on unmount.
    */
   host?: () => HTMLElement | null
   /** Where the panel opens next to the bell; it flips when there is no room. Defaults to `bottom-end`. */
@@ -270,8 +288,22 @@ export interface NotificationCenterOptions {
 }
 
 export interface NotificationCenterController {
-  /** Wires the elements; returns the disposer. Mounting again disposes the previous mount. */
+  /**
+   * Wires the elements; returns the disposer. Mounting again disposes the
+   * previous mount. Disposing an open panel hides it and reports
+   * `onScrolledChange(false)` and `onOpenChange(false)`.
+   */
   mount(): () => void
+  /**
+   * Escape for the panel and the bell. Call it from the framework's keydown
+   * handler on both (not a native listener), so handlers inside the panel
+   * run first and can claim the key with `preventDefault()`. Returns `true`
+   * when it handled the key: it closed the panel, prevented the default,
+   * stopped the native event and focused the bell. The component then also
+   * stops its own (synthetic) propagation, so no handler around the bell,
+   * such as a modal's, sees the Escape.
+   */
+  handleKeydown(event: KeyboardEvent): boolean
   open(): void
   close(): void
   toggle(): void
@@ -312,6 +344,7 @@ const PLACEMENT_STYLES = [
 ]
 
 interface Mounted {
+  handleKeydown(event: KeyboardEvent): boolean
   open(): void
   close(): void
   isOpen(): boolean
@@ -354,6 +387,7 @@ export function createNotificationCenterController(
         instance.dispose()
       }
     },
+    handleKeydown: (event) => mounted?.handleKeydown(event) ?? false,
     open: () => mounted?.open(),
     close: () => mounted?.close(),
     toggle() {
@@ -457,13 +491,22 @@ function mountController(
     if (stopFollowing === undefined) follow()
   }
 
-  let resizing = false
-  const listenResize = (on: boolean): void => {
-    if (on === resizing) return
-    resizing = on
-    if (on) window.addEventListener('resize', onResize)
-    else window.removeEventListener('resize', onResize)
+  // The window listeners of an open panel, added once and removed once.
+  let listening = false
+  const listenWhileOpen = (on: boolean): void => {
+    if (on === listening) return
+    listening = on
+    if (on) {
+      window.addEventListener('resize', onResize)
+      window.addEventListener('keydown', onWindowKeydown, true)
+    } else {
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('keydown', onWindowKeydown, true)
+    }
   }
+
+  // Above one pixel, so a sub-pixel scroll at some zoom levels counts as the top.
+  const isAway = (element: HTMLElement | null): boolean => (element?.scrollTop ?? 0) > 1
 
   const setScrolled = (next: boolean): void => {
     if (next === scrolled) return
@@ -490,16 +533,29 @@ function mountController(
   // The height of the list, which theme.css gives the spinner while another
   // list loads, so the panel keeps its size. A hidden panel has no height, so
   // it keeps the height it had when it closed.
-  const list = scroller()
+  // The scroller is found again at each opening, so a list the framework
+  // replaced is followed.
+  let sized: HTMLElement | null = null
   const listSize =
-    list !== null && typeof ResizeObserver === 'function'
+    typeof ResizeObserver === 'function'
       ? new ResizeObserver(() => {
-          if (list.offsetHeight > 0 && list.querySelector(':scope > [role="status"]') === null) {
+          const list = sized
+          if (
+            list &&
+            list.offsetHeight > 0 &&
+            list.querySelector(':scope > [role="status"]') === null
+          ) {
             panel.style.setProperty('--inbox-list-height', `${list.offsetHeight}px`)
           }
         })
       : undefined
-  if (list !== null) listSize?.observe(list)
+  const sizeScroller = (): void => {
+    const list = scroller()
+    if (list === sized) return
+    if (sized) listSize?.unobserve(sized)
+    sized = list
+    if (list) listSize?.observe(list)
+  }
 
   // The panel follows the bell into an open modal dialog: everything outside
   // the modal is inert, the top layer included.
@@ -513,6 +569,7 @@ function mountController(
 
   const placeHost = (): void => {
     if (!host) return
+    if (!host.style.display) host.style.display = 'contents'
     const parent = modalAround() ?? document.body
     if (host.parentElement !== parent) parent.append(host)
   }
@@ -544,27 +601,36 @@ function mountController(
     if (shown) frame(() => stopFollowing === undefined && follow())
   }
 
+  // The state last reported to the component.
+  let reported = false
+  const report = (open: boolean): void => {
+    trigger.setAttribute('aria-expanded', String(open))
+    if (open === reported) return
+    reported = open
+    options.onOpenChange?.(open)
+  }
+
   const onToggle = (event: Event): void => {
     if (event.target !== panel) return
     const open = (event as ToggleEvent).newState === 'open'
     if (open) {
       if (stopFollowing === undefined) follow()
-      listenResize(true)
+      listenWhileOpen(true)
       openedAt = location()
       // The panel's accessible name is announced; the first control is not focused, so a stray Enter does nothing.
       if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
       watchEnd()
-      setScrolled((scroller()?.scrollTop ?? 0) > 0)
+      sizeScroller()
+      setScrolled(isAway(scroller()))
     } else {
       stopFollowing?.()
       stopFollowing = undefined
-      listenResize(false)
+      listenWhileOpen(false)
       observer?.disconnect()
       // A hidden panel has no scroll position.
       setScrolled(false)
     }
-    trigger.setAttribute('aria-expanded', String(open))
-    options.onOpenChange?.(open)
+    report(open)
   }
 
   // A non-modal panel closes when keyboard focus moves on to the rest of the page.
@@ -573,12 +639,24 @@ function mountController(
     if (next instanceof Node && !panel.contains(next) && !trigger.contains(next)) hide()
   }
 
-  // Escape closes the panel and returns focus to the bell. It stops here:
+  // Escape closes the panel and returns focus to the bell. It stops there:
   // a modal library listening on the document (adonis-inertia-modal does,
   // without checking defaultPrevented) must not close around the bell too.
-  // An open popover inside the panel, such as a menu, takes its own Escape.
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !isOpen()) return
+  const claim = (event: KeyboardEvent): boolean => {
+    event.preventDefault()
+    event.stopPropagation()
+    hide()
+    trigger.focus()
+    return true
+  }
+
+  const isEscape = (event: KeyboardEvent): boolean =>
+    event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && isOpen()
+
+  // The framework path, for keys in the panel and on the bell. An open
+  // popover inside the panel, such as a menu, takes its own Escape first.
+  const handleKeydown = (event: KeyboardEvent): boolean => {
+    if (disposed || !isEscape(event)) return false
     const inner = event.target instanceof Element ? event.target.closest('[popover]') : null
     if (
       inner &&
@@ -586,18 +664,38 @@ function mountController(
       panel.contains(inner) &&
       matchesSafely(inner, ':popover-open')
     ) {
-      return
+      return false
     }
-    event.preventDefault()
-    event.stopPropagation()
-    hide()
-    trigger.focus()
+    return claim(event)
+  }
+
+  // Escape with focus elsewhere on the page, such as on the body after a
+  // click: the browser would close the panel, and a modal around the bell
+  // would close on the same key. Keys in the panel and on the bell are left
+  // to `handleKeydown`; keys in another open popover or dialog stacked above
+  // (a toast, a menu, another modal) are left to it. The modal around the
+  // bell is below the panel, so a key there closes the panel only.
+  const onWindowKeydown = (event: KeyboardEvent): void => {
+    if (!isEscape(event)) return
+    const target = event.target instanceof Node ? event.target : null
+    if (target && (panel.contains(target) || trigger.contains(target))) return
+    const element = target instanceof Element ? target : (target?.parentElement ?? null)
+    // A focused toast closes on its own Escape (the Toaster's host listener).
+    if (element?.closest('[data-toaster], [data-toast-id]')) return
+    let layer = element?.closest<HTMLElement>('[popover], dialog') ?? null
+    while (layer) {
+      const open =
+        layer instanceof HTMLDialogElement ? layer.open : matchesSafely(layer, ':popover-open')
+      if (open && !layer.contains(trigger)) return
+      layer = layer.parentElement?.closest<HTMLElement>('[popover], dialog') ?? null
+    }
+    claim(event)
   }
 
   const onScroll = (event: Event): void => {
     const target = event.target
     if (target instanceof HTMLElement && target.matches('[data-inbox-scroller]') && isOpen()) {
-      setScrolled(target.scrollTop > 0)
+      setScrolled(isAway(target))
     }
   }
 
@@ -657,6 +755,7 @@ function mountController(
   })
 
   placeHost()
+  sizeScroller()
   dialogObserver?.observe(document.documentElement, {
     subtree: true,
     childList: true,
@@ -667,13 +766,12 @@ function mountController(
   panel.addEventListener('beforetoggle', onBeforeToggle)
   panel.addEventListener('toggle', onToggle)
   panel.addEventListener('focusout', onFocusOut)
-  panel.addEventListener('keydown', onKeyDown)
   panel.addEventListener('scroll', onScroll, { capture: true, passive: true })
   trigger.addEventListener('focusout', onFocusOut)
-  trigger.addEventListener('keydown', onKeyDown)
   document.addEventListener('toggle', onDocumentToggle, true)
 
   return {
+    handleKeydown,
     open: show,
     close: hide,
     isOpen,
@@ -697,6 +795,7 @@ function mountController(
     dispose() {
       if (disposed) return
       disposed = true
+      const wasOpen = isOpen()
       stopNavigating?.()
       observer?.disconnect()
       listSize?.disconnect()
@@ -708,12 +807,15 @@ function mountController(
       panel.removeEventListener('beforetoggle', onBeforeToggle)
       panel.removeEventListener('toggle', onToggle)
       panel.removeEventListener('focusout', onFocusOut)
-      panel.removeEventListener('keydown', onKeyDown)
       panel.removeEventListener('scroll', onScroll, { capture: true })
       trigger.removeEventListener('focusout', onFocusOut)
-      trigger.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('toggle', onDocumentToggle, true)
-      listenResize(false)
+      listenWhileOpen(false)
+      // The listeners are gone (and the toggle event is async in browsers),
+      // so the closing is reported here: a view must not keep holding arrivals.
+      if (wasOpen) hide()
+      setScrolled(false)
+      if (reported) report(false)
     },
   }
 }

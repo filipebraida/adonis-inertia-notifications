@@ -7,11 +7,9 @@ import {
   type TooltipController,
 } from '@inertiaui/vanilla'
 
-import { matchesSafely } from './dom.js'
+import { matchesSafely, supportsPopover } from './dom.js'
 
-/** Whether the browser shows popovers in the top layer, where menus and tooltips render above the panel. */
-export const supportsPopover = (): boolean =>
-  typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype
+export { supportsPopover }
 
 export interface InboxTooltipOptions {
   reference: () => HTMLElement | null

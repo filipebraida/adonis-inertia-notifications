@@ -9,6 +9,7 @@ import {
   keepFocus,
   type ListKeyHandlers,
   type NotificationCenterOptions,
+  supportsPopover,
 } from '../../../src/client/ui/notification_center.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 
@@ -217,6 +218,32 @@ function buildItem(id: string) {
   return item
 }
 
+/**
+ * A model of React's event delegation: handlers registered on elements run
+ * from one native listener on the root, from the target up, after every
+ * native listener between the target and the root; a synthetic
+ * stopPropagation ends the walk.
+ */
+function frameworkEvents(root: HTMLElement) {
+  type Handler = (event: KeyboardEvent, stop: () => void) => void
+  const handlers = new Map<Element, Handler[]>()
+  root.addEventListener('keydown', (event) => {
+    let stopped = false
+    for (
+      let el = event.target instanceof Element ? event.target : null;
+      el && !stopped;
+      el = el === root ? null : el.parentElement
+    ) {
+      for (const handler of handlers.get(el) ?? []) handler(event, () => (stopped = true))
+    }
+  })
+  return {
+    on(el: Element, handler: Handler) {
+      handlers.set(el, [...(handlers.get(el) ?? []), handler])
+    },
+  }
+}
+
 let cleanups: Array<() => void> = []
 const later = (fn: () => void) => cleanups.push(fn)
 const runCleanups = () => {
@@ -357,6 +384,29 @@ test.group('notification center: list keys', (group) => {
     for (const modifier of ['ctrlKey', 'altKey', 'metaKey']) {
       assert.isFalse(t.key(t.item('b'), { key: 'e', [modifier]: true }).defaultPrevented)
     }
+    assert.deepEqual(t.calls, [])
+  })
+
+  test('keys in menus, listboxes and comboboxes, and keys composing text, are left alone', ({
+    assert,
+  }) => {
+    const t = setup()
+    for (const role of [
+      'menu',
+      'menuitem',
+      'menuitemcheckbox',
+      'menuitemradio',
+      'listbox',
+      'option',
+      'combobox',
+    ]) {
+      const el = document.createElement('div')
+      el.setAttribute('role', role)
+      t.item('b').append(el)
+      assert.isFalse(t.key(el, { key: 'u' }).defaultPrevented, role)
+      assert.isFalse(t.key(el, { key: 'j' }).defaultPrevented, role)
+    }
+    assert.isFalse(t.key(t.item('b'), { key: 'e', isComposing: true }).defaultPrevented)
     assert.deepEqual(t.calls, [])
   })
 
@@ -524,7 +574,12 @@ test.group('notification center: controller', (group) => {
     scroller.append(list, sentinel)
     panel.append(scroller)
     const outside = document.createElement('button')
-    document.body.append(trigger, panel, outside)
+    // The framework's root (React's root or portal container): its handlers
+    // run from one native listener there, after native listeners below it.
+    const root = document.createElement('div')
+    root.append(trigger, panel, outside)
+    document.body.append(root)
+    const framework = frameworkEvents(root)
 
     const io = fakeIntersection()
     const positions: Array<Record<string, unknown>> = []
@@ -565,6 +620,16 @@ test.group('notification center: controller', (group) => {
       events,
       reads,
       controller,
+      root,
+      framework,
+      /** What the components do: the framework's keydown on the panel and the bell. */
+      wireKeys() {
+        for (const el of [panel, trigger]) {
+          framework.on(el, (event, stop) => {
+            if (controller.handleKeydown(event)) stop()
+          })
+        }
+      },
     }
   }
 
@@ -662,6 +727,7 @@ test.group('notification center: controller', (group) => {
 
   test('Escape closes the panel, returns focus to the bell, and stops there', ({ assert }) => {
     const t = setup()
+    t.wireKeys()
     later(t.controller.mount())
     t.controller.open()
     const item = t.list.querySelector<HTMLElement>('[data-inbox-item]')!
@@ -672,13 +738,41 @@ test.group('notification center: controller', (group) => {
     later(() => document.removeEventListener('keydown', listener))
     const event = press(item, { key: 'Escape' })
     assert.isTrue(event.defaultPrevented)
+    // The modal library's document listener never sees it.
     assert.equal(heard, 0)
+    assert.isFalse(t.controller.isOpen())
+    assert.equal(document.activeElement, t.trigger)
+    assert.deepEqual(t.top.calls, ['show', 'hide'])
+  })
+
+  test('handleKeydown: a plain Escape is handled; a prevented one, another key, or a closed panel are not', ({
+    assert,
+  }) => {
+    const t = setup()
+    later(t.controller.mount())
+    const escape = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { cancelable: true, key: 'Escape', ...init })
+      Object.defineProperty(event, 'target', { value: t.panel })
+      return event
+    }
+    assert.isFalse(t.controller.handleKeydown(escape()))
+    t.controller.open()
+    const prevented = escape()
+    prevented.preventDefault()
+    assert.isFalse(t.controller.handleKeydown(prevented))
+    assert.isFalse(t.controller.handleKeydown(escape({ key: 'Enter' })))
+    assert.isFalse(t.controller.handleKeydown(escape({ isComposing: true })))
+    assert.isTrue(t.controller.isOpen())
+    const plain = escape()
+    assert.isTrue(t.controller.handleKeydown(plain))
+    assert.isTrue(plain.defaultPrevented)
     assert.isFalse(t.controller.isOpen())
     assert.equal(document.activeElement, t.trigger)
   })
 
   test('Escape on the bell of an open panel closes it too', ({ assert }) => {
     const t = setup()
+    t.wireKeys()
     later(t.controller.mount())
     t.controller.open()
     t.trigger.focus()
@@ -693,17 +787,138 @@ test.group('notification center: controller', (group) => {
     assert.equal(heard, 1)
   })
 
-  test('an Escape that a menu inside the panel handled leaves the panel open', ({ assert }) => {
+  test('a menu inside the panel claims Escape first, natively or through the framework', ({
+    assert,
+  }) => {
     const t = setup()
+    t.wireKeys()
     later(t.controller.mount())
     t.controller.open()
-    const menu = document.createElement('div')
-    menu.addEventListener('keydown', (event) => {
+    // A native listener on the menu.
+    const native = document.createElement('div')
+    native.tabIndex = -1
+    native.addEventListener('keydown', (event) => event.preventDefault())
+    // A framework handler on the menu: it runs before the panel's, being deeper.
+    const synthetic = document.createElement('div')
+    synthetic.tabIndex = -1
+    t.framework.on(synthetic, (event, stop) => {
       event.preventDefault()
+      stop()
     })
-    t.panel.append(menu)
-    press(menu, { key: 'Escape' })
+    t.panel.append(native, synthetic)
+    for (const menu of [native, synthetic]) {
+      menu.focus()
+      press(menu, { key: 'Escape' })
+      assert.isTrue(t.controller.isOpen())
+    }
+    // An open popover inside the panel takes its own Escape (the browser closes it).
+    const popover = document.createElement('div')
+    popover.setAttribute('popover', 'auto')
+    const option = document.createElement('button')
+    popover.append(option)
+    t.panel.append(popover)
+    popover.showPopover()
+    option.focus()
+    assert.isFalse(press(option, { key: 'Escape' }).defaultPrevented)
     assert.isTrue(t.controller.isOpen())
+  })
+
+  test('Escape with focus outside the panel and the bell closes the panel and stops there', ({
+    assert,
+  }) => {
+    const t = setup()
+    t.wireKeys()
+    later(t.controller.mount())
+    t.controller.open()
+    let heard = 0
+    const listener = () => heard++
+    document.addEventListener('keydown', listener)
+    later(() => document.removeEventListener('keydown', listener))
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const event = press(document.body, { key: 'Escape' })
+    assert.isTrue(event.defaultPrevented)
+    assert.equal(heard, 0)
+    assert.isFalse(t.controller.isOpen())
+    assert.equal(document.activeElement, t.trigger)
+    // Once closed, Escape belongs to the page again.
+    assert.isFalse(press(document.body, { key: 'Escape' }).defaultPrevented)
+    assert.equal(heard, 1)
+  })
+
+  test('the outside path and handleKeydown never both handle one Escape', ({ assert }) => {
+    const t = setup()
+    t.wireKeys()
+    later(t.controller.mount())
+    let handled = 0
+    const handle = t.controller.handleKeydown
+    t.controller.handleKeydown = (event) => {
+      const result = handle(event)
+      if (result) handled++
+      return result
+    }
+    t.controller.open()
+    const item = t.list.querySelector<HTMLElement>('[data-inbox-item]')!
+    item.focus()
+    press(item, { key: 'Escape' })
+    assert.equal(handled, 1)
+    assert.deepEqual(t.top.calls, ['show', 'hide'])
+    t.controller.open()
+    // Pressed without moving focus there, which would close the panel first.
+    press(t.outside, { key: 'Escape' })
+    assert.equal(handled, 1)
+    assert.deepEqual(t.top.calls, ['show', 'hide', 'show', 'hide'])
+  })
+
+  test('Escape in a focused toast or another layer above stays theirs', ({ assert }) => {
+    const t = setup()
+    t.wireKeys()
+    later(t.controller.mount())
+    t.controller.open()
+    // A toast of a Toaster that is not layered: no popover around it.
+    const region = document.createElement('section')
+    region.setAttribute('data-toaster', '')
+    const toast = document.createElement('li')
+    toast.setAttribute('data-toast-id', '1')
+    toast.tabIndex = 0
+    region.append(toast)
+    // A layered Toaster host, a manual popover.
+    const host = document.createElement('div')
+    host.setAttribute('popover', 'manual')
+    const layered = document.createElement('button')
+    host.append(layered)
+    // A modal opened above (focus would close the panel; Escape alone must not).
+    const dialog = document.createElement('dialog')
+    const inDialog = document.createElement('button')
+    dialog.append(inDialog)
+    document.body.append(region, host, dialog)
+    host.showPopover()
+    dialog.setAttribute('open', '')
+    for (const target of [toast, layered, inDialog]) {
+      assert.isFalse(press(target, { key: 'Escape' }).defaultPrevented)
+      assert.isTrue(t.controller.isOpen())
+    }
+  })
+
+  test('Escape in the modal around the bell closes the panel, not the modal', async ({
+    assert,
+  }) => {
+    const t = setup()
+    t.wireKeys()
+    const dialog = document.createElement('dialog')
+    const other = document.createElement('button')
+    dialog.append(t.trigger, other)
+    t.root.append(dialog)
+    dialog.showModal()
+    later(t.controller.mount())
+    t.controller.open()
+    await tick()
+    let heard = 0
+    const listener = () => heard++
+    document.addEventListener('keydown', listener)
+    later(() => document.removeEventListener('keydown', listener))
+    press(other, { key: 'Escape' })
+    assert.isFalse(t.controller.isOpen())
+    assert.equal(heard, 0)
   })
 
   test('closes when focus moves on to the rest of the page', ({ assert }) => {
@@ -930,6 +1145,87 @@ test.group('notification center: controller', (group) => {
     assert.isTrue(t.io.instances.every((o) => o.disconnected))
     assert.deepEqual(t.following, ['start', 'stop'])
     assert.equal(t.timers.pending(), 0)
+  })
+
+  test('disposing an open panel hides it and reports it closed and at the top', ({ assert }) => {
+    const t = setup()
+    const dispose = t.controller.mount()
+    t.controller.open()
+    t.scroller.scrollTop = 50
+    t.scroller.dispatchEvent(new Event('scroll'))
+    dispose()
+    assert.deepEqual(t.events, ['open', 'scrolled', 'top', 'closed'])
+    assert.deepEqual(t.top.calls, ['show', 'hide'])
+    assert.equal(t.trigger.getAttribute('aria-expanded'), 'false')
+    // A closed panel reports nothing more.
+    const again = t.controller.mount()
+    again()
+    assert.deepEqual(t.events, ['open', 'scrolled', 'top', 'closed'])
+  })
+
+  test('a sub-pixel scroll counts as the top', ({ assert }) => {
+    const t = setup()
+    later(t.controller.mount())
+    t.controller.open()
+    t.scroller.scrollTop = 0.5
+    t.scroller.dispatchEvent(new Event('scroll'))
+    assert.isFalse(t.controller.isScrolled())
+    t.scroller.scrollTop = 2
+    t.scroller.dispatchEvent(new Event('scroll'))
+    assert.isTrue(t.controller.isScrolled())
+  })
+
+  test('follows a scroller that the framework replaced, from the next opening', ({ assert }) => {
+    const observed: Element[] = []
+    const unobserved: Element[] = []
+    const proto = ResizeObserver.prototype
+    const real = { observe: proto.observe, unobserve: proto.unobserve }
+    proto.observe = function (this: ResizeObserver, el: Element) {
+      observed.push(el)
+    }
+    proto.unobserve = function (this: ResizeObserver, el: Element) {
+      unobserved.push(el)
+    }
+    later(() => Object.assign(proto, real))
+    const t = setup()
+    later(t.controller.mount())
+    assert.deepEqual(observed, [t.scroller])
+    const fresh = document.createElement('div')
+    fresh.setAttribute('data-inbox-scroller', '')
+    t.scroller.replaceWith(fresh)
+    t.controller.open()
+    assert.deepEqual(observed, [t.scroller, fresh])
+    assert.deepEqual(unobserved, [t.scroller])
+    fresh.scrollTop = 30
+    fresh.dispatchEvent(new Event('scroll'))
+    assert.isTrue(t.controller.isScrolled())
+    fresh.scrollTop = 30
+    t.controller.scrollToTop()
+    assert.equal(fresh.scrollTop, 0)
+  })
+
+  test('gives the host display: contents unless it has a display of its own', ({ assert }) => {
+    const host = document.createElement('div')
+    const t = setup({ host: () => host })
+    host.append(t.panel)
+    later(t.controller.mount())
+    assert.equal(host.style.display, 'contents')
+    const other = document.createElement('div')
+    other.style.display = 'block'
+    const u = setup({ host: () => other })
+    later(u.controller.mount())
+    assert.equal(other.style.display, 'block')
+  })
+
+  test('without the Popover API, open() does nothing and the panel stays closed', ({ assert }) => {
+    const t = setup()
+    t.top.restore()
+    assert.isFalse(supportsPopover())
+    later(t.controller.mount())
+    t.controller.open()
+    t.controller.toggle()
+    assert.isFalse(t.controller.isOpen())
+    assert.deepEqual(t.events, [])
   })
 
   test('mounting again (React StrictMode) leaves one set of listeners', ({ assert }) => {

@@ -10,3 +10,11 @@ export function matchesSafely(element: Element, selector: string): boolean {
     return false
   }
 }
+
+/**
+ * Whether the browser has the Popover API, which shows the notification
+ * center panel, its menus and tooltips in the top layer. Without it, hide or
+ * replace the bell (for example with a link to the notifications page).
+ */
+export const supportsPopover = (): boolean =>
+  typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype

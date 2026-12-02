@@ -275,6 +275,8 @@
     overflow: hidden;
     border-width: 1px;
     border-radius: var(--radius-inbox);
+    /* Hidden until :popover-open shows it, also where the Popover API is missing. */
+    display: none;
     flex-direction: column;
     /* Native scrollbars follow the tokens. */
     color-scheme: var(--notifications-color-scheme, light);
