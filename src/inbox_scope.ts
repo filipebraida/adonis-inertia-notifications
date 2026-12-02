@@ -22,6 +22,9 @@ export interface OfferedScopes {
   archive: boolean
 }
 
+/** The longest category the list route accepts. */
+export const MAX_CATEGORY = 255
+
 /** The built-in filters, in the order of their tabs. */
 export const INBOX_FILTERS: readonly ScopeFilter[] = ['all', 'unread', 'archived']
 
@@ -30,7 +33,13 @@ export const INBOX_FILTERS: readonly ScopeFilter[] = ['all', 'unread', 'archived
  * `all`, an empty tab or category as none.
  */
 export function askedScope(query: { filter?: unknown; tab?: unknown; category?: unknown }): Scope {
-  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null)
+  // A repeated key is an array on the server: its first value, as
+  // `URLSearchParams.get` reads it in the browser.
+  const text = (value: unknown) => {
+    const first = Array.isArray(value) ? value[0] : value
+    return typeof first === 'string' && first !== '' ? first : null
+  }
+  const category = text(query.category)
   const filter = text(query.filter)
   return {
     filter:
@@ -38,7 +47,9 @@ export function askedScope(query: { filter?: unknown; tab?: unknown; category?: 
         ? (filter as ScopeFilter)
         : 'all',
     tab: text(query.tab),
-    category: text(query.category),
+    // The list route's bound on a category (any stored value is one when none
+    // are configured): a longer one would be refused, so it reads as none.
+    category: category !== null && category.length <= MAX_CATEGORY ? category : null,
   }
 }
 

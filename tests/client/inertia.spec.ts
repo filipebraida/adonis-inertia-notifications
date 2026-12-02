@@ -213,6 +213,31 @@ test.group('createInertiaBindings', () => {
     assert.lengthOf(router.visits, 0)
   })
 
+  test('onPage reports a visit answered from the prefetch cache with replace (no start, no navigate) as cached', ({
+    assert,
+  }) => {
+    const { router, bindings } = setup()
+    const seen: string[] = []
+    bindings.onPage((_props, source) => seen.push(source))
+    // A cached visit with replace: before, then success only.
+    router.fire('before', { visit: { id: 1, prefetch: false } })
+    router.fire('success', { page: { props: { a: 1 } }, visitId: 1 })
+    // A normal visit with replace: before, start, success, finish.
+    router.fire('before', { visit: { id: 2, prefetch: false } })
+    router.fire('start', { visit: { id: 2 } })
+    router.fire('success', { page: { props: { a: 2 } }, visitId: 2 })
+    router.fire('finish', { visit: { id: 2 } })
+    // A prefetch is its own visit; the visit that uses it has no start.
+    router.fire('before', { visit: { id: 3, prefetch: true } })
+    router.fire('start', { visit: { id: 3 } })
+    router.fire('finish', { visit: { id: 3 } })
+    router.fire('before', { visit: { id: 4, prefetch: false } })
+    router.fire('success', { page: { props: { a: 4 } }, visitId: 4 })
+    // A success nothing announced (an older Inertia, a partial reload): the server's.
+    router.fire('success', { page: { props: { a: 5 } } })
+    assert.deepEqual(seen, ['cached', 'server', 'cached', 'server'])
+  })
+
   test('onPage tells where each page came from', ({ assert }) => {
     const { router, bindings } = setup()
     const seen: string[] = []

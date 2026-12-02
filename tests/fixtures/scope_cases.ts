@@ -40,4 +40,10 @@ export const SCOPE_CASES: ScopeCase[] = [
     scope: scope('unread', 'urgent', 'security'),
   },
   { query: 'tab=&category=', archive: true, scope: scope('all', null, null) },
+  // A repeated key: its first value on both sides.
+  {
+    query: 'filter=unread&filter=archived&category=billing&category=security',
+    archive: true,
+    scope: scope('unread', null, 'billing'),
+  },
 ]

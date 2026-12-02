@@ -584,8 +584,6 @@ export class InboxManager {
       },
       qs
     )
-    // Without configured categories any stored value is one, within the list route's bound.
-    if (fromUrl.category !== null && fromUrl.category.length > 255) fromUrl.category = null
     // Options win over the query string, as the reference's page does.
     const tab = opts.tab ?? fromUrl.tab ?? undefined
     const category = opts.category ?? fromUrl.category ?? undefined

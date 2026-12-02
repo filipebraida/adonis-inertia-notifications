@@ -877,16 +877,17 @@ enters it.
 
 Shared state (the same in every view):
 
-| State                                          | Type                                         | Description                                                                        |
-| ---------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `ready`                                        | `boolean`                                    | The shared prop was seen (false on a logged-out page).                             |
-| `counts`                                       | `{ unread; unseen; at; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                     |
-| `categories` / `tabs`                          | `{ key; label; unread }[]`                   | The configured categories and tabs (`[]` when none).                               |
-| `categoryFilter`                               | `boolean`                                    | Whether the panel shows category chips (default `false`).                          |
-| `selectable`                                   | `boolean`                                    | Whether items can be selected for `batch()` (default `true`).                      |
-| `actionError`                                  | `Error \| null`                              | The last action that failed (its optimistic change was rolled back in every view). |
-| `pendingActions`                               | `Record<string, number>`                     | Item id → index of the action `runItemAction` is running (see Action results).     |
-| `channel`, `url`, `allowedActions`, `revision` |                                              | From the shared prop.                                                              |
+| State                                          | Type                                         | Description                                                                                                                                                                            |
+| ---------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                                        | `boolean`                                    | The shared prop was seen (false on a logged-out page).                                                                                                                                 |
+| `counts`                                       | `{ unread; unseen; at; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                         |
+| `categories` / `tabs`                          | `{ key; label; unread }[]`                   | The configured categories and tabs (`[]` when none).                                                                                                                                   |
+| `categoryFilter`                               | `boolean`                                    | Whether the panel shows category chips (default `false`).                                                                                                                              |
+| `selectable`                                   | `boolean`                                    | Whether items can be selected for `batch()` (default `true`).                                                                                                                          |
+| `actionError`                                  | `Error \| null`                              | The last action that failed (its optimistic change was rolled back in every view).                                                                                                     |
+| `pendingActions`                               | `Record<string, number>`                     | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                         |
+| `channel`, `url`, `allowedActions`, `revision` |                                              | From the shared prop.                                                                                                                                                                  |
+| `inboxAbsent`                                  | `boolean`                                    | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading. |
 
 View state:
 
@@ -902,11 +903,14 @@ View state:
 | `nextCursor` | `string \| null`                  | Non-null while there is a next page (`loadMore()`).                  |
 | `moreFailed` | `boolean`                         | `error` came from `loadMore()`: the loaded rows are still the list.  |
 | `error`      | `Error \| null`                   | The last failed load of this view.                                   |
+| `holding`    | `boolean`                         | `holdArrivals(true)` is on.                                          |
 
 | Action                                 | Description                                                                                                                                                                                                                                                             |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `load({ filter?, category?, tab? })`   | Fetch the first page of this view. Omitted fields keep their value, `null` clears. Changing one clears the list while it loads; a new `load()` supersedes a `load`/`loadMore` in flight. `load('unread')` still works. Waits for the shared prop when called before it. |
 | `loadMore()`                           | Fetch the next page of this view.                                                                                                                                                                                                                                       |
+| `reload()`                             | Load this view's scope again in the background, the rows on screen until the fresh page replaces them.                                                                                                                                                                  |
+| `prime(initial)`                       | Start a view nothing renders yet on a scope and, with `items`, on a page the server rendered (`useNotifications({ view, initial })` does it); its rows are judged when the page's event arrives (below).                                                                |
 | `holdArrivals(hold)` / `showPending()` | While held, new arrivals wait in `pending` instead of entering `items` (rows stay still under the reader); `showPending()` puts them on top, `holdArrivals(false)` too. Counts move regardless.                                                                         |
 | `clearError()` / `clearActionError()`  | Clear this view's `error` / the shared `actionError`.                                                                                                                                                                                                                   |
 | `read(id)` / `unread(id)`              | Optimistic in every view; the counts (and the category's) update at once.                                                                                                                                                                                               |
@@ -1993,12 +1997,14 @@ and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
 The list takes the rows when their scope is the url's and the url has no
 cursor (`?cursor=` points into the list, not at its top: the list loads its
 first page and drops the cursor from the url). It shows them without a
-request and continues from `nextCursor`. A page the server sent for this visit is trusted as it is. A page restored
-by the browser or Inertia (back, forward, a prefetch) shows its rows at once
-and always reloads them in the background, once; a client-side visit
-reloads them when the store knows another `revision` or saw changes since
-the server's last page (`changes`); rows given without a `revision` reload whenever the list mounts after the
-app hydrated. Without `initial`, the server renders the header and the
+request and continues from `nextCursor`. Whether those rows are current is decided when the page's event arrives
+(Inertia fires it after the page rendered): a page the server sent for this
+visit is trusted as it is; a page restored by the browser or Inertia (back,
+forward, the prefetch cache, with or without `replace`) shows its rows at
+once and always reloads them in the background, once; a client-side visit
+reloads them unless the store is still at their `revision` and saw no
+change (own action, message, moved counts) since the server's last page.
+Without `initial`, the server renders the header and the
 loading state. Server-rendered rows and relative times need the provider
 (its `now`); without it the list falls back to the store's counts.
 

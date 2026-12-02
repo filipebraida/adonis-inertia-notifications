@@ -65,20 +65,6 @@ export interface InboxSharedState {
    * logged out (`null`). A list then has nothing to wait for.
    */
   inboxAbsent: boolean
-  /**
-   * How many changes this store saw since the last page the server sent
-   * (any visit): confirmed own actions, applied realtime or other-tab
-   * messages, counts a refresh found moved. A page restored from history
-   * describes the inbox as it was at its `revision`: its rows are current
-   * only while the revision matches and this is 0.
-   */
-  changes: number
-  /**
-   * Where the last page with the inbox prop came from (`server`, `client`,
-   * `history`, `cached`), `null` before any. A list page restored by the
-   * browser (`history`, `cached`) refreshes the rows it was given.
-   */
-  pageSource: PageSource | null
 }
 
 /** One list of the page (the panel, a full page, a widget), by name. */
@@ -163,6 +149,12 @@ export interface InboxViewInitial {
   items?: InboxItem[]
   /** The cursor of the page after `items` (`null`: there is none). */
   nextCursor?: string | null
+  /**
+   * The inbox's revision when the server read `items` (`inbox.page()`'s).
+   * Decides, when a client-side visit delivers the page, whether the rows
+   * are current; unknown (`undefined`) counts as not current.
+   */
+  revision?: string | null
 }
 
 /** What `batch()` does. `'delete'` is `remove()` in bulk. */
@@ -298,8 +290,6 @@ function initialShared(): InboxSharedState {
     actionError: null,
     pendingActions: {},
     inboxAbsent: false,
-    changes: 0,
-    pageSource: null,
   }
 }
 
@@ -347,7 +337,6 @@ export function serverSharedState(prop: InboxSharedProp | null | undefined): Inb
     tabs: prop.tabs ?? [],
     categoryFilter: prop.categoryFilter ?? false,
     selectable: prop.selectable ?? true,
-    pageSource: 'server',
   }
 }
 
@@ -567,6 +556,11 @@ interface ViewCtl {
   everSubscribed: boolean
   released: boolean
   name: string
+  // Rows `prime()` put in (a page's server-rendered first page) that no
+  // load has replaced yet, with that page's revision. The page event that
+  // follows the render (Inertia fires it after the swap) says whether they
+  // are current: see `settlePrimed`.
+  primed: { revision: string | null | undefined } | null
 }
 
 /**
@@ -609,8 +603,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (counts !== get().counts) patch({ counts })
   }
 
-  /** Something changed the inbox since the last server page (see `changes`). */
-  const changed = () => patch({ changes: get().changes + 1 })
+  // Changes this tab saw since the last page the server sent (any visit):
+  // confirmed own actions, applied messages, counts a refresh found moved.
+  // Not rendered: only the primed rows' check reads it.
+  let changes = 0
+  const changed = () => {
+    changes++
+  }
 
   /** The numbers of two counts, their stamps aside. */
   const sameNumbers = (a: InboxCounts, b: InboxCounts) =>
@@ -878,6 +877,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (destroyed || v.released) return
     const mine = ++v.seq
     pageSeq++
+    // Whatever rows a page primed, this load replaces them.
+    v.primed = null
     const owner = openBuffer(v, true)
     if (!background) {
       // Another list's rows must not show under this one while it loads.
@@ -963,6 +964,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /** Forgets a view's list and fetch bookkeeping (on release). */
   function unload(v: ViewCtl) {
     v.seq++
+    v.primed = null
     v.buffered = null
     v.overflowed = false
     v.owners.clear()
@@ -1018,6 +1020,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (!s.loaded || s.nextCursor === null || s.loading) return
     const mine = v.seq
     const cursor = s.nextCursor
+    v.primed = null
     // The next page is read before whatever arrives meanwhile, exactly
     // like a full page: messages wait for it and are replayed on top.
     const owner = openBuffer(v, false)
@@ -1458,6 +1461,33 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     )
   }
 
+  /**
+   * The page event that follows a render with primed rows says where the
+   * page came from. Inertia fires it after the new page rendered, so this
+   * is the moment to judge them, never earlier:
+   * - `server`: the server read them for this visit: current.
+   * - `history`, `cached`: a page the browser or Inertia kept: they may
+   *   predate any change (here or in another browser): reloaded, always.
+   * - `client`: a client-side visit reusing props in memory: current only
+   *   if the store is still at their revision and saw no change since the
+   *   server's last page.
+   * Once per primed render: a load clears the mark too.
+   */
+  function settlePrimed(source: PageSource) {
+    for (const v of views.values()) {
+      const rows = v.primed
+      if (!rows) continue
+      v.primed = null
+      const current =
+        source === 'server' ||
+        (source === 'client' &&
+          rows.revision !== undefined &&
+          rows.revision === get().revision &&
+          changes === 0)
+      if (!current) void reloadInBackground(v)
+    }
+  }
+
   async function refresh(opts: { list?: boolean } = {}) {
     if (destroyed || !get().ready) return
     const reloads =
@@ -1497,6 +1527,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       everSubscribed: false,
       released: false,
       name,
+      primed: null,
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
@@ -1551,6 +1582,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         const s = vget(v)
         if (destroyed || v.released || v.subscribers > 0 || v.waiting) return
         if (s.loaded || s.loading) return
+        if (initial.items !== undefined) v.primed = { revision: initial.revision }
         vpatch(v, primed(initial))
       },
     }
@@ -1605,7 +1637,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // when they name another inbox.
       const same = s.ready && prop.channel === s.channel && prop.url === s.url
       if (source !== 'server' && same) {
-        if (s.pageSource !== source) patch({ pageSource: source })
+        settlePrimed(source)
         releaseWaiting(true)
         if (old) void refresh({ list: false })
         return
@@ -1631,8 +1663,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (!s.ready) next.ready = true
       if (s.inboxAbsent) next.inboxAbsent = false
       // The server's page is the inbox as it is now: count from here.
-      if (source === 'server' && s.changes !== 0) next.changes = 0
-      if (s.pageSource !== source) next.pageSource = source
       if (prop.url !== s.url) next.url = prop.url
       if (prop.channel !== s.channel) next.channel = prop.channel
       if (prop.revision !== s.revision) next.revision = prop.revision
@@ -1651,6 +1681,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (Object.keys(next).length > 0) patch(next)
       if (switched) {
         for (const v of views.values()) {
+          v.primed = null
           vpatch(v, {
             items: [],
             pending: [],
@@ -1664,11 +1695,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
 
       // The lists are stale: refresh them without clearing what is on screen.
+      // Rows this very page rendered (primed) are its own: settled below.
       if (stale) {
         for (const v of views.values()) {
-          if (vget(v).loaded) void reloadInBackground(v)
+          if (vget(v).loaded && !v.primed) void reloadInBackground(v)
         }
       }
+      if (!switched) settlePrimed(source)
+      // The server's page is the inbox as it is now: count from here.
+      if (source === 'server') changes = 0
       releaseWaiting(true)
       // Adopted for lack of anything better, but old: ask for the counts.
       if (old) void refresh({ list: false })
@@ -1857,6 +1892,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     tracked: tracked.size,
     cached: itemCache.size,
     steps: [...tracked.values()].reduce((n, entry) => n + entry.steps.length, 0),
+    changes,
   }))
   return api
 }
@@ -1868,6 +1904,8 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+  /** Changes seen since the last page the server sent (the primed rows' check). */
+  changes: number
 }
 
 /** Each store's setter of `pendingActions`, for `runItemAction` only. */
@@ -1922,5 +1960,5 @@ const probes = new WeakMap<InboxApi, () => InboxStats>()
  * its fetch or action. Internal: not exported from the package entries.
  */
 export function inboxStats(api: InboxApi): InboxStats {
-  return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0 }
+  return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0, changes: 0 }
 }

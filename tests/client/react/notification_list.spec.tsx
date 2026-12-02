@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationList.tsx behaviour, js/hydration.test.ts, docs/notification-center/notifications-page.md), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
@@ -196,8 +196,11 @@ async function boot({
   return { bindings, adapter, client, gets, posts, urlCalls, inboxProp, emit }
 }
 
-function mount(props: NotificationListProps = {}) {
-  const view = render(<NotificationList {...props} />)
+function mount(
+  props: NotificationListProps = {},
+  wrap: (node: ReactNode) => ReactNode = (node) => node
+) {
+  const view = render(wrap(<NotificationList {...props} />))
   const page = () => view.container.querySelector<HTMLElement>('[data-inbox-page]')!
   const items = () => [...page().querySelectorAll<HTMLElement>('[data-inbox-item]')]
   const titles = () =>
@@ -589,193 +592,129 @@ test.group('NotificationList', (group) => {
     )
   })
 
-  test('rows from a page restored from history: shown at once, reloaded once when the store is newer', async ({
-    assert,
-  }) => {
-    const { gets, inboxProp, bindings } = await boot({
-      shared: { revision: 'r2' },
-      pages: [{ items: [row(ID2, { title: 'Still here' })], nextCursor: null }],
-    })
-    assert.equal(inboxProp.revision, 'r2')
-    // Inertia restored this page from history.
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: {
-        data: [row(ID1, { title: 'Gone since' }), row(ID2, { title: 'Still here' })],
-      },
-      nextCursor: null,
-      revision: 'r1',
-    }
-    const m = mount({ initial })
-    // The rows paint at once…
-    assert.deepEqual(m.titles(), ['Gone since', 'Still here'])
+  /**
+   * Inertia's order: the page renders first (the list mounts and primes the
+   * rows it was given), and only then fires the page event (`navigate`,
+   * `success` or `clientVisit`) that tells where the page came from.
+   */
+  async function arrive(
+    ctx: Awaited<ReturnType<typeof boot>>,
+    source: 'server' | 'history' | 'cached' | 'client',
+    initial: NonNullable<NotificationListProps['initial']>,
+    props: Partial<InboxSharedProp> = {},
+    wrap: (node: ReactNode) => ReactNode = (node) => node
+  ) {
+    const m = mount({ initial }, wrap)
+    await act(async () => ctx.bindings.emitPage({ inbox: { ...ctx.inboxProp, ...props } }, source))
     await settle()
-    // …and one background reload drops what went away.
-    assert.deepEqual(gets(), [''])
-    assert.deepEqual(m.titles(), ['Still here'])
-    await settle()
-    assert.deepEqual(gets(), [''])
+    return m
+  }
+
+  const pageRows = (revision: string | null = 'r1') => ({
+    filter: 'all' as const,
+    tab: null,
+    category: null,
+    notifications: { data: [row(ID1, { title: 'One' }), row(ID2, { title: 'Two' })] },
+    nextCursor: null,
+    revision,
   })
 
-  test('back to the page after an archive from the bell: the restored rows reload once', async ({
+  test('(a) first visit: the server’s rows, no request', async ({ assert }) => {
+    const ctx = await boot({ shared: { revision: 'r1' }, hydrate: false })
+    const m = await arrive(ctx, 'server', pageRows())
+    assert.deepEqual(ctx.gets(), [])
+    assert.deepEqual(m.titles(), ['One', 'Two'])
+  })
+
+  test('(c) archived from the bell while away, then Back: one reload, the item gone', async ({
     assert,
   }) => {
-    const { gets, client, inboxProp, bindings } = await boot({
+    const ctx = await boot({
       shared: { revision: 'r1' },
-      pages: [{ items: [row(ID2, { title: 'Kept' })], nextCursor: null }],
+      pages: [{ items: [row(ID2, { title: 'Two' })], nextCursor: null }],
     })
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: { data: [row(ID1, { title: 'Archived away' }), row(ID2, { title: 'Kept' })] },
-      nextCursor: null,
-      revision: 'r1',
-    }
-    // The first visit: the server's rows, no request.
-    let m = mount({ initial })
-    await settle()
-    assert.deepEqual(gets(), [])
-    // To another page; X is archived from the bell meanwhile.
+    let m = await arrive(ctx, 'server', pageRows())
     m.view.unmount()
     await settle()
+    // /dashboard: a server page.
+    await act(async () => ctx.bindings.emitPage({ inbox: { ...ctx.inboxProp } }, 'server'))
     await act(async () => {
-      await client.inbox.archive(ID1)
+      await ctx.client.inbox.archive(ID1)
     })
-    // Back: Inertia restores the page and its props from history.
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
-    m = mount({ initial })
-    await settle()
-    assert.deepEqual(
-      gets().filter((url) => url === ''),
-      ['']
-    )
-    assert.deepEqual(m.titles(), ['Kept'])
+    // Back: the list renders with the history's rows, then `navigate` (history).
+    m = await arrive(ctx, 'history', pageRows())
+    assert.deepEqual(ctx.gets(), [''])
+    assert.deepEqual(m.titles(), ['Two'])
   })
 
-  test('back to the page: reloaded once after nothing, and after a realtime arrival', async ({
+  test('(d) Back with nothing changed here: still one reload (restored pages always refresh), once in StrictMode', async ({
     assert,
   }) => {
-    const { gets, adapter, inboxProp, bindings } = await boot({
-      shared: { revision: 'r1' },
-      items: { [ID0]: row(ID0, { title: 'Arrived' }) },
-      pages: [{ items: [row(ID0, { title: 'Arrived' }), row(ID1)], nextCursor: null }],
-    })
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: [row(ID1)],
-      nextCursor: null,
-      revision: 'r1',
-    }
-    let m = mount({ initial })
-    await settle()
+    const ctx = await boot({ shared: { revision: 'r1' } })
+    let m = await arrive(ctx, 'server', pageRows())
     m.view.unmount()
     await settle()
-    // Nothing happened here while away: a restored page still refreshes
-    // its rows once (another browser may have changed them).
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
-    m = mount({ initial })
+    m = await arrive(ctx, 'history', pageRows(), {}, (node) => <StrictMode>{node}</StrictMode>)
+    assert.deepEqual(ctx.gets(), [''])
     await settle()
-    assert.deepEqual(gets(), [''])
-    m.view.unmount()
-    await settle()
-    await act(async () =>
-      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
-    )
-    await settle()
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'history'))
-    m = mount({ initial })
-    await settle()
-    assert.deepEqual(gets(), ['', ''])
-    assert.include(m.titles(), 'Arrived')
+    assert.deepEqual(ctx.gets(), [''])
   })
 
-  test('a cached page refreshes too; a client visit with nothing changed does not', async ({
+  test('(b) a visit from a page reached by Back: the server’s page is trusted', async ({
     assert,
   }) => {
-    const { gets, inboxProp, bindings } = await boot({ shared: { revision: 'r1' } })
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: [row(ID1)],
-      nextCursor: null,
-      revision: 'r1',
-    }
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'client'))
-    let m = mount({ initial })
-    await settle()
-    assert.deepEqual(gets(), [])
-    m.view.unmount()
-    await settle()
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp } }, 'cached'))
-    m = mount({ initial })
-    await settle()
-    assert.deepEqual(gets(), [''])
-    // Once per mount.
-    await settle()
-    assert.deepEqual(gets(), [''])
-  })
-
-  test('a page the server sends for this visit is trusted, whatever happened before', async ({
-    assert,
-  }) => {
-    const { gets, client, inboxProp, bindings } = await boot({ shared: { revision: 'r1' } })
+    const ctx = await boot({ shared: { revision: 'r1' } })
     await act(async () => {
-      await client.inbox.read(ID1)
+      await ctx.client.inbox.read(ID1)
     })
-    assert.isAbove(client.inbox.store.getSnapshot().changes, 0)
-    // A visit: the server's page, with its own revision.
-    await act(async () => bindings.emitPage({ inbox: { ...inboxProp, revision: 'r2' } }))
-    const before = gets().length
-    mount({
-      initial: {
-        filter: 'all',
-        tab: null,
-        category: null,
-        notifications: [row(ID2)],
-        nextCursor: null,
-        revision: 'r2',
-      },
-    })
+    // /dashboard reached by Back: the last page event was `history`.
+    await act(async () => ctx.bindings.emitPage({ inbox: { ...ctx.inboxProp } }, 'history'))
     await settle()
-    assert.lengthOf(gets(), before)
+    const before = ctx.gets().length
+    await arrive(ctx, 'server', pageRows('r2'), { revision: 'r2' })
+    assert.lengthOf(ctx.gets(), before)
   })
 
-  test('rows of the same revision are not loaded again', async ({ assert }) => {
-    const { gets } = await boot({ shared: { revision: 'r1' } })
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: { data: [row(ID1, { title: 'Fresh' })] },
-      nextCursor: null,
-      revision: 'r1',
-    }
-    const m = mount({ initial })
-    await settle()
-    assert.deepEqual(gets(), [])
-    assert.deepEqual(m.titles(), ['Fresh'])
+  test('(h) a page from the prefetch cache: one reload', async ({ assert }) => {
+    const ctx = await boot({ shared: { revision: 'r1' } })
+    await arrive(ctx, 'cached', pageRows())
+    assert.deepEqual(ctx.gets(), [''])
   })
 
-  test('rows without a revision, mounted after the app hydrated: reloaded once in the background', async ({
+  test('a client-side visit: trusted at its revision with nothing changed, reloaded otherwise', async ({
     assert,
   }) => {
-    const { gets } = await boot()
-    const initial = {
-      filter: 'all' as const,
-      tab: null,
-      category: null,
-      notifications: [row(ID1)],
-    }
-    mount({ initial })
+    const ctx = await boot({ shared: { revision: 'r1' } })
+    let m = await arrive(ctx, 'client', pageRows())
+    assert.deepEqual(ctx.gets(), [])
+    m.view.unmount()
     await settle()
-    assert.deepEqual(gets(), [''])
+    m = await arrive(ctx, 'client', pageRows(null))
+    assert.deepEqual(ctx.gets(), [''])
+  })
+
+  test('(f) the list’s own tab change (router.push): only the scope’s load', async ({ assert }) => {
+    const ctx = await boot({ shared: { revision: 'r1' } })
+    const m = await arrive(ctx, 'server', pageRows())
+    await act(async () => fireEvent.click(m.tab('unread')))
+    // Inertia's client-side visit announces the same page.
+    await act(async () => ctx.bindings.emitPage({ inbox: { ...ctx.inboxProp } }, 'client'))
+    await settle()
+    assert.deepEqual(ctx.gets(), ['?filter=unread'])
+  })
+
+  test('(g) back and forward between two tabs while mounted: the scope loads only', async ({
+    assert,
+  }) => {
+    const ctx = await boot({ shared: { revision: 'r1' } })
+    const m = await arrive(ctx, 'server', pageRows())
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    window.history.replaceState({ page: 'inertia' }, '', '/notifications')
+    await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
+    await act(async () => ctx.bindings.emitPage({ inbox: { ...ctx.inboxProp } }, 'history'))
+    await settle()
+    assert.deepEqual(ctx.gets(), ['?filter=unread', ''])
   })
 
   test('a url with the cursor: the given rows are not the top, and the cursor leaves the url', async ({

@@ -199,8 +199,6 @@ export function NotificationList({
     () => false
   )
   const shared = useSharedState(stores)
-  // Mounted while the page hydrates: the rows given are the server's, fresh.
-  const [mountedHydrating] = useState(!hydrated)
 
   // The page's url: the provider's on the server and while hydrating (what
   // the server rendered from), the address bar after. Right after this list
@@ -248,6 +246,7 @@ export function NotificationList({
     if (takesGiven && Array.isArray(givenItems)) {
       start.items = givenItems
       start.nextCursor = given?.nextCursor ?? null
+      start.revision = given?.revision
     }
     return start
     // The scope by value, the page by identity: an inline `initial` object
@@ -260,6 +259,7 @@ export function NotificationList({
     given?.category,
     givenItems,
     given?.nextCursor,
+    given?.revision,
   ])
   const scoped = useMemo(() => (initial ? { view: viewName, initial } : null), [viewName, initial])
 
@@ -325,37 +325,9 @@ export function NotificationList({
     // `wanted` changes with `wantedKey`.
   }, [ready, wantedKey, view, inbox])
 
-  // Rows given by a page that may be old (one Inertia restored from the
-  // history after the list left): shown at once, then loaded again in the
-  // background, once. Old when the store knows another revision than the
-  // page's, or saw changes since the server's last page (an action from
-  // the bell, a realtime message while the list was away); without a
-  // revision, whenever the list mounts after the app hydrated.
-  const reloaded = useRef(false)
-  const givenRevision = given?.revision
-  useEffect(() => {
-    if (reloaded.current || !takesGiven || !Array.isArray(givenItems)) return
-    const live = view.store.getSnapshot()
-    // Only rows this mount put in the view.
-    if (live.items !== givenItems) return
-    const store = inbox.store.getSnapshot()
-    if (givenRevision !== undefined) {
-      // Current while the revision matches and nothing changed since the
-      // server's last page: a page the server just sent for this visit
-      // resets `changes`, one restored from history does not.
-      if (!store.ready) return
-      // Restored by the browser or Inertia (back, forward, a prefetch): the
-      // rows may predate changes this tab never heard of. Refreshed always.
-      const restored = store.pageSource === 'history' || store.pageSource === 'cached'
-      // The server's page for this visit is current as it is.
-      if (!restored && store.pageSource === 'server') return
-      if (!restored && store.revision === givenRevision && store.changes === 0) return
-    } else if (mountedHydrating) {
-      return
-    }
-    reloaded.current = true
-    void view.reload()
-  }, [ready, takesGiven, givenItems, givenRevision, mountedHydrating, view, inbox])
+  // Whether the given rows are current is the store's to decide, when the
+  // page event of this visit arrives (Inertia fires it after the render):
+  // a page from the server is, a restored one is reloaded (`prime`).
 
   // ---- the url --------------------------------------------------------------
 

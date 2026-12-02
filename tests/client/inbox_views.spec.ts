@@ -2234,7 +2234,7 @@ test.group('Inbox views | server snapshots and prime', () => {
       [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 9) }),
     })
     api.hydrate(prop({ revision: 'r1' }))
-    const changes = () => api.store.getSnapshot().changes
+    const changes = () => inboxStats(api).changes
     assert.equal(changes(), 0)
     await api.archive(A)
     assert.equal(changes(), 1)
@@ -2256,11 +2256,80 @@ test.group('Inbox views | server snapshots and prime', () => {
     table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 10) })
     await api.refresh({ list: false })
     assert.equal(changes(), 3)
-    assert.equal(api.store.getSnapshot().pageSource, 'history')
     // A page from the server starts over, whatever its revision.
     api.hydrate(prop({ revision: 'r1' }))
     assert.equal(changes(), 0)
-    assert.equal(api.store.getSnapshot().pageSource, 'server')
-    assert.equal(serverSharedState(prop()).changes, 0)
+    // Not rendered: the shared state does not carry it.
+    assert.notProperty(api.store.getSnapshot(), 'changes')
+  })
+
+  /** A view primed with a page's rows, rendered, before its page event (Inertia's order). */
+  async function primedView(
+    source: 'server' | 'history' | 'cached' | 'client',
+    setup?: (api: ReturnType<typeof inboxWith>['api']) => Promise<void>
+  ) {
+    const ctx = inboxWith({
+      [`get ${BASE}`]: list([item(B)]),
+      [`post ${BASE}/${A}/archive`]: change('archive', [A], counts(1, 1, 5)),
+    })
+    ctx.api.hydrate(prop({ revision: 'r1' }))
+    await setup?.(ctx.api)
+    const view = ctx.api.view('page')
+    view.prime({ filter: 'all', items: [item(A), item(B)], nextCursor: null, revision: 'r1' })
+    const off = view.store.subscribe(() => {})
+    const before = ctx.urls().length
+    // The page event comes after the render.
+    ctx.api.hydrate(prop({ revision: 'r1' }), { source })
+    for (let i = 0; i < 5; i++) await tick()
+    const gets = ctx
+      .urls()
+      .slice(before)
+      .filter((u) => u === `get ${BASE}`)
+    const shown = ids(view.store.getSnapshot().items)
+    off()
+    return { ...ctx, view, gets, shown }
+  }
+
+  test('primed rows settle at their page event: server trusted, history and cached reloaded', async ({
+    assert,
+  }) => {
+    const server = await primedView('server')
+    assert.lengthOf(server.gets, 0)
+    const restored = await primedView('history')
+    assert.lengthOf(restored.gets, 1)
+    assert.deepEqual(restored.shown, [B])
+    const cached = await primedView('cached')
+    assert.lengthOf(cached.gets, 1)
+  })
+
+  test('primed rows of a client visit: current only at their revision with no change since', async ({
+    assert,
+  }) => {
+    const client = await primedView('client')
+    assert.lengthOf(client.gets, 0)
+    const changed = await primedView('client', async (api) => {
+      await api.archive(A)
+    })
+    assert.lengthOf(changed.gets, 1)
+  })
+
+  test('a stale server page does not reload the rows it primed; once settled, no second reload', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith({ [`get ${BASE}`]: list([item(B)]) })
+    api.hydrate(prop({ revision: 'r1' }))
+    const view = api.view('page')
+    view.prime({ filter: 'all', items: [item(A)], nextCursor: null, revision: 'r2' })
+    const off = view.store.subscribe(() => {})
+    api.hydrate(prop({ revision: 'r2' }))
+    await tick()
+    assert.deepEqual(urls(), [])
+    api.hydrate(prop({ revision: 'r2' }), { source: 'history' })
+    await tick()
+    assert.deepEqual(
+      urls().filter((u) => u === `get ${BASE}`),
+      []
+    )
+    off()
   })
 })

@@ -131,7 +131,13 @@ interface RouterLike {
   ): () => void
   on(
     type: 'navigate' | 'success' | 'clientVisit',
-    cb: (event: { detail: { page: PageLike; type?: string; cached?: boolean } }) => void
+    cb: (event: {
+      detail: { page: PageLike; type?: string; cached?: boolean; visitId?: unknown }
+    }) => void
+  ): () => void
+  on(
+    type: 'before' | 'start' | 'finish',
+    cb: (event: { detail: { visit: { id?: unknown; prefetch?: boolean } } }) => void
   ): () => void
   visit(
     url: string,
@@ -290,12 +296,41 @@ export function createInertiaBindings(
         const { page, type, cached } = event.detail
         emit(page, type === 'history' ? 'history' : cached ? 'cached' : 'server')
       })
-      const offSuccess = router.on('success', (event) => emit(event.detail.page, 'server'))
+      // A visit Inertia answers from its prefetch cache sends no request, so
+      // it fires `before` but never `start`. With `replace` it fires no
+      // `navigate` either (which carries `cached`), only `success`: that is
+      // where a cached page is told apart. Prefetches have their own visits.
+      const announced = new Set<unknown>()
+      const started = new Set<unknown>()
+      const forget = (id: unknown) => {
+        announced.delete(id)
+        started.delete(id)
+      }
+      const offBefore = router.on('before', (event) => {
+        const visit = event.detail.visit
+        if (visit.prefetch) return
+        // A cancelled visit never reaches `success`: keep the set small.
+        if (announced.size >= 50) forget(announced.values().next().value)
+        announced.add(visit.id)
+      })
+      const offStart = router.on('start', (event) => {
+        if (announced.has(event.detail.visit.id)) started.add(event.detail.visit.id)
+      })
+      const offFinish = router.on('finish', (event) => forget(event.detail.visit.id))
+      const offSuccess = router.on('success', (event) => {
+        const id = event.detail.visitId
+        const cached = announced.has(id) && !started.has(id)
+        forget(id)
+        emit(event.detail.page, cached ? 'cached' : 'server')
+      })
       const offClient = router.on('clientVisit', (event) => emit(event.detail.page, 'client'))
       return () => {
         offNavigate()
         offSuccess()
         offClient()
+        offBefore()
+        offStart()
+        offFinish()
       }
     },
 
