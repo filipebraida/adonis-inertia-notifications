@@ -1168,6 +1168,72 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
+  // Fails if an owed rise outlives a page event whose moved revision reloads every
+  // loaded list: the second answer would reload them all again.
+  test('an owed rise is settled by a page that moved the revision', async ({ assert }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    d.api.hydrate(prop({ counts: counts(1, 1, 5), revision: 'moved' }))
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    d.off()
+  })
+
+  // Fails if an owed rise outlives realtime going live: the messages say what arrives
+  // from then on (and the reconnect reloads), yet the next poll would reload for it.
+  test('an owed rise is forgotten when realtime goes live', async ({ assert }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    setInboxRealtime(d.api, true)
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 0)
+    d.off()
+  })
+
+  // Fails if a rolled-back own write leaves its change in what an owed rise expects: here
+  // the failed unread's +1 would stay, and the arrival owed would never reload the lists.
+  test('an owed rise: an own write that fails and rolls back is taken out of it', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    const answers = heldSeen(d)
+    const a = d.api.batch('seen', [id(9)])
+    const b = d.api.batch('seen', [id(8)])
+    await tick()
+    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    await a
+    d.table[`post ${BASE}/${id(7)}/unread`] = failed
+    await d.api.unread(id(7))
+    assert.isNotNull(d.snap().items.find((i) => i.id === id(7))!.readAt, 'rolled back')
+    assert.equal(firstPageReads(d), 0)
+    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    await b
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(d), 1)
+    d.off()
+  })
+
   // Fails if the next page's answer (no realtime) takes a rise first seen there in
   // silence: the first page is never read again, and the moved row never shows on top.
   test('a next page that first shows the rise reloads the first page, keeping the page loaded', async ({

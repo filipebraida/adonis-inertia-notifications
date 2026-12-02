@@ -416,3 +416,119 @@ test.group('Inbox store | an unmuteGroup that timed out', () => {
     }
   })
 })
+
+test.group('Inbox store | an arrival around an own write that failed, without realtime', () => {
+  // Sorts above ID1 and ID2.
+  const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+  const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
+  const read = (id: string) => item(id, { readAt: 'r', seenAt: 'r' })
+  const firstPageReads = (urls: string[]) => urls.filter((u) => u === `get ${BASE}`).length
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  // Fails if the counts a re-read brings are taken in silence: the read (5 → 4 in the
+  // optimistic counts) was applied and something arrived meanwhile, so the server says
+  // what the counts said before the read; the next poll then compares equal counts and
+  // the arrived item never shows.
+  test('a timed-out read the server applied: an arrival the re-read counts reloads the lists once', async ({
+    assert,
+  }) => {
+    const { api, ids, timeOut, urls, table } = await setup({
+      [`post ${BASE}/${ID1}/read`]: hang,
+      [`get ${BASE}/${ID1}`]: one(read(ID1)),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+    })
+    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], counts(2, 2, 60))
+    await timeOut(() => api.read(ID1))
+    await tick()
+    await tick()
+    assert.deepEqual(ids(), [NEW, ID1, ID2])
+    assert.equal(firstPageReads(urls()), 1)
+    await api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(urls()), 1)
+  })
+
+  // Fails if a raising write that fails leaves its +1 in what the fresh counts are
+  // compared with: another answer already brought the arrival (level with the optimistic
+  // counts, so nothing was owed), and the fresh counts, without the +1, look like no rise.
+  test('a failed unread, an arrival level with its +1 meanwhile: the lists reload once', async ({
+    assert,
+  }) => {
+    const unread = deferred<HttpResponseLike>()
+    const { api, ids, urls, table, state } = await setup({
+      [`get ${BASE}`]: list([read(ID1), read(ID2)], counts(0, 0, 1)),
+      [`post ${BASE}/${ID1}/unread`]: () => unread.promise,
+      // NEW arrived; the unread was not applied: 1, level with the optimistic counts.
+      [`post ${BASE}/${ID2}/archive`]: ok({
+        change: { action: 'archive', ids: [ID2] },
+        counts: counts(1, 1, 10),
+      }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 20) }),
+    })
+    await api.view().load()
+    const writing = api.unread(ID1)
+    assert.equal(state().counts.unread, 1)
+    await api.archive(ID2)
+    await tick()
+    const before = firstPageReads(urls())
+    table[`get ${BASE}`] = list([item(NEW), read(ID1)], counts(1, 1, 30))
+    unread.resolve(failed)
+    await writing
+    await tick()
+    await tick()
+    assert.deepEqual(ids(), [NEW, ID1])
+    assert.equal(firstPageReads(urls()) - before, 1)
+  })
+
+  // Fails if the reload a large timed-out batch starts leaves the rows below a merged
+  // first page unmarked without realtime (they may have missed the arrival too).
+  test('a large timed-out batch: the reload marks the tail to verify', async ({ assert }) => {
+    const { api, state, timeOut, table } = await setup({
+      [`post ${BASE}/batch`]: hang,
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+    })
+    table[`get ${BASE}`] = ok({ items: [item(ID1)], nextCursor: ID1, counts: counts(2, 2) })
+    table[`get ${BASE}?cursor=${ID1}`] = list([item(ID2)], counts(2, 2))
+    await api.view().load()
+    await api.view().loadMore()
+    await timeOut(() => api.batch('read', many))
+    await tick()
+    assert.equal(state().verifyFrom, ID1)
+  })
+
+  // Fails if the reload a large timed-out batch starts does not settle a rise owed: the
+  // next answer would reload every list again for an arrival they already show.
+  test('a large timed-out batch: its reload settles an owed rise', async ({ assert }) => {
+    const first = deferred<HttpResponseLike>()
+    const { api, urls, clock, table } = await setup({
+      [`post ${BASE}/${ID1}/read`]: () => first.promise,
+      [`post ${BASE}/batch`]: hang,
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+      [`post ${BASE}/${ID2}/read`]: ok({
+        change: { action: 'read', ids: [ID2] },
+        counts: counts(1, 1, 70),
+      }),
+    })
+    const a = api.read(ID1)
+    const big = api.batch('read', many)
+    await tick()
+    // The read applied, and NEW arrived: a rise, owed while the batch is out.
+    first.resolve(ok({ change: { action: 'read', ids: [ID1] }, counts: counts(2, 2, 10) }))
+    await a
+    await tick()
+    assert.equal(firstPageReads(urls()), 0)
+    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], counts(2, 2, 60))
+    clock.advance(1000)
+    await big
+    await tick()
+    assert.equal(firstPageReads(urls()), 1)
+    await api.read(ID2)
+    await tick()
+    await tick()
+    assert.equal(firstPageReads(urls()), 1)
+  })
+})

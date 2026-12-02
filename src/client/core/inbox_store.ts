@@ -966,11 +966,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * in flight (`takeAnswerCounts` cannot tell an arrival from that write's
    * change, which the optimistic counts hold and the answer may not): the
    * unread count expected without an arrival, the optimistic one then,
-   * moved by every own change made since. The next answer with no own
-   * write in flight, or the next poll, settles it: above it, something did
-   * arrive and the lists reload, once. A reload of every loaded list
-   * (`refresh()`, a reconnect, a wake without realtime) or a reset forgets
-   * it. `null` when no rise is owed.
+   * moved by every own change made since (and back, when one fails: see
+   * `backOut`). The next answer with no own write in flight, or the next
+   * poll, settles it: above it, something did arrive and the lists reload,
+   * once. A reload of every loaded list (`refresh()`, a reconnect, a wake
+   * without realtime, a page that moved the revision, the reload after a
+   * large timed-out action), realtime going live or a reset forgets it.
+   * `null` when no rise is owed.
    */
   let owedUnread: number | null = null
 
@@ -2263,9 +2265,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (epoch !== startEpoch) return false
         // No newer counts came since the guess: the server's word replaces it.
         if (get().counts === appliedCounts) {
+          const base = backOut(appliedCounts, beforeCounts)
           try {
             const fresh = await http.counts()
-            if (epoch === startEpoch) setCounts(fresh.counts)
+            if (epoch === startEpoch) takeAnswerCounts(fresh.counts, base())
           } catch {
             // Counts stay as they are until the next server answer.
           }
@@ -2346,11 +2349,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       if (!silent) patch(reported)
       armWake()
-      if (unknown) return settleUnknown(truth, again, startEpoch)
+      const base = backOut(appliedCounts, beforeCounts)
+      if (unknown) return settleUnknown(truth, again, startEpoch, base)
       const refetched = again()
       try {
         const fresh = await http.counts()
-        if (epoch === startEpoch) setCounts(fresh.counts)
+        if (epoch === startEpoch) takeAnswerCounts(fresh.counts, base())
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -2416,11 +2420,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * Puts the server's copies a re-read brought into every list (through
    * the shared item fetch, which still holds them, so a step taken since
    * is replayed on top), takes out the items the server no longer has,
-   * and takes the counts read with them.
+   * and takes the counts read with them: the first answer that may show
+   * an arrival (`takeAnswerCounts`), judged against `base` (by default the
+   * counts at that moment).
    */
-  async function settleTruth(truth: Truth, startEpoch: number) {
+  async function settleTruth(truth: Truth, startEpoch: number, base?: () => InboxCounts) {
     const counting = truth.counts.then((counts) => {
-      if (counts !== null && epoch === startEpoch) setCounts(counts)
+      if (counts !== null && epoch === startEpoch) takeAnswerCounts(counts, base?.())
     })
     await Promise.all(
       [...truth.copies].map(async ([id, copy]) => {
@@ -2444,15 +2450,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * page (`truth` is null): the loaded lists reload in the background
    * instead, and the items a copy placed with the failed step on top (or a
    * later change) are fetched again (`again`), since a reload of the first
-   * page does not reach a row below it. `actionError` stays.
+   * page does not reach a row below it. That reload is of every loaded
+   * list, so it settles an owed rise, and without realtime it marks the
+   * tail to verify, like any reload that may follow an arrival. `base`:
+   * what the counts read are judged against (see `backOut`). `actionError`
+   * stays.
    */
   async function settleUnknown(
     truth: Truth | null,
     again: () => Promise<unknown>,
-    startEpoch: number
+    startEpoch: number,
+    base?: () => InboxCounts
   ): Promise<boolean> {
     if (truth !== null) {
-      await Promise.all([settleTruth(truth, startEpoch), again()])
+      await Promise.all([settleTruth(truth, startEpoch, base), again()])
       return false
     }
     const counting = http.counts().then(
@@ -2461,12 +2472,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       },
       () => {}
     )
-    await Promise.all([
-      counting,
-      ...liveViews()
-        .filter((v) => vget(v).loaded)
-        .map((v) => reloadInBackground(v)),
-    ])
+    await Promise.all([counting, ...reloadLoaded(!realtimeLive)])
     // After the reloads: one landing would drop a copy placed before it.
     await again()
     armWake()
@@ -2750,6 +2756,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // rows below the first page may have missed it too.
       if (!keep) void reloadInBackground(v, stale && !realtimeLive)
     }
+    // Every loaded list reloaded, or holds rows this very page vouches for:
+    // whatever rise was owed shows in them.
+    if (stale) owedUnread = null
   }
 
   const refresh = (opts: { list?: boolean } = {}) => refreshLists(opts, false)
@@ -2798,10 +2807,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * in silence, a later poll would find nothing rising, and the lists would
    * never learn of the arrival. With realtime its own message does that.
    * The reload this starts takes its counts plainly, so it never starts
-   * another.
+   * another. `base`: what a rise is judged against, when not the counts
+   * at hand (an own write that failed, see `backOut`).
    */
-  function takeAnswerCounts(next: InboxCounts) {
-    const before = get().counts
+  function takeAnswerCounts(next: InboxCounts, base?: InboxCounts) {
+    const before = base ?? get().counts
     setCounts(next)
     if (realtimeLive) return
     // With another own write in flight, the optimistic counts hold its
@@ -2812,6 +2822,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return
     }
     void Promise.all(catchUp(before, next, true))
+  }
+
+  /**
+   * An own write failed with its optimistic counts left in place: its
+   * change is taken out of an owed rise, and the counts a fresh reading
+   * is to be judged against are given. While the counts are still the
+   * optimistic ones (`applied`), those are the counts from before it
+   * (`before`), exactly. Once other counts came, whether they hold its
+   * change is not known: a raising write (unread, unsnooze) is taken out
+   * of them as an owed expectation, and a lowering one is left in. Either
+   * way a mistake costs one more reload, never a missed arrival.
+   */
+  function backOut(applied: InboxCounts, before: InboxCounts): () => InboxCounts {
+    const delta = applied.unread - before.unread
+    if (owedUnread !== null) owedUnread -= delta
+    else if (get().counts !== applied && delta > 0) owedUnread = get().counts.unread - delta
+    return () => (get().counts === applied ? before : get().counts)
   }
 
   /** Own writes waiting for their answer (`takeAnswerCounts`). */
@@ -3560,6 +3587,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
     setRealtime(live) {
       realtimeLive = live
+      // The messages say what arrives from now on (and the reconnect reloads).
+      if (live) owedUnread = null
     },
     refreshAfterLoss: () => refreshLists({}, true),
   })

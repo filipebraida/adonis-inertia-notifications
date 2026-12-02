@@ -4,7 +4,7 @@ import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
-import { inboxStats, setPendingAction } from '../../src/client/core/inbox_store.ts'
+import { fetchInboxItem, inboxStats, setPendingAction } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
@@ -257,6 +257,56 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.instanceOf(state().actionError, InboxHttpError)
     await tick()
     assert.instanceOf(state().actionError, InboxHttpError)
+  })
+
+  // Fails if the counts read after a failed action on an id that moved are taken in
+  // silence (no realtime): the move came by an item fetch, which carries no counts, so the
+  // fresh counts are the first to show what arrived meanwhile, and the next poll would find
+  // nothing rising. Judged against the counts without the failed read: the move alone
+  // (unread level with them) reloads nothing.
+  test('a failed action on a moved id, without realtime: an arrival the fresh counts show reloads the list once', async ({
+    assert,
+  }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state, table, urls } = await loaded({
+      [`post ${BASE}/${ID2}/read`]: () => answer.promise,
+      // The server follows the old id to the row's new one.
+      [`get ${BASE}/${ID2}`]: one(NEW),
+      // ID1 and NEW unread, plus NEWER, which arrived meanwhile.
+      [`get ${BASE}/counts`]: ok({ counts: counts(3, 3, 20) }),
+    })
+    const reading = api.read(ID2)
+    await fetchInboxItem(api, ID2)
+    table[`get ${BASE}`] = list([item(NEWER), item(NEW), item(ID1)], counts(3, 3, 30))
+    answer.resolve({ status: 404, headers: {}, data: {} })
+    await reading
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(state().items), [NEWER, NEW, ID1])
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}`),
+      1
+    )
+  })
+
+  // Fails if the fresh counts read after a failed action on a moved id are judged against
+  // the optimistic counts, which still hold the failed read: level with the counts before
+  // it, they would look like an arrival and reload the list for nothing.
+  test('a failed action on a moved id, nothing arrived: no reload', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, urls } = await loaded({
+      [`post ${BASE}/${ID2}/read`]: () => answer.promise,
+      [`get ${BASE}/${ID2}`]: one(NEW),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 20) }),
+    })
+    const reading = api.read(ID2)
+    await fetchInboxItem(api, ID2)
+    answer.resolve({ status: 404, headers: {}, data: {} })
+    await reading
+    await tick()
+    await tick()
+    assert.include(urls(), `get ${BASE}/counts`)
+    assert.notInclude(urls(), `get ${BASE}`)
   })
 
   // Fails if the clear looks at any replaced id instead of the failed action's own ids.
