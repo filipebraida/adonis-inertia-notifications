@@ -927,7 +927,8 @@ How a view decides membership:
   archived, `archived` what is, `unread` what is unread and not archived (an
   item read while listed stays until the next load, so rows do not jump), and
   a category matches `item.category`. An item older than the pages loaded so
-  far is left for `loadMore()` to bring.
+  far (a `key()` re-send of an old one too) is left for `loadMore()` to
+  bring, so the list stays in order.
 - A view on a configured tab uses the item's `tabs` (the keys of the tabs
   it matches, which the server computes, since a tab's meta stays there),
   with the same filter and category rules. Pages already loaded stay: an
@@ -969,9 +970,20 @@ another device goes to `pending`, not into `items`. Items always enter where
 their id sorts (on top when newest), and `showPending()` merges the same way.
 
 An item being fetched (an arrival or an edit) keeps the state changes made
-meanwhile: reading, seeing or archiving it while its new content loads
-gives the new content in that state. An older answer never replaces a newer
-one.
+around it: reading, seeing or archiving it while its new content loads, or
+just before (an action whose answer has not come), gives the new content in
+that state, the last change winning. An older answer never replaces a newer
+one: a fetch that a newer event overtook asks again.
+
+A failed action is rolled back in every view, `remove()` included (the row
+comes back). When something else touched the item while the action was in
+flight (its content was fetched, another action or a message changed it),
+the item is fetched once more, so the row shows what the server has rather
+than the copy from before the action.
+
+`markAllSeen()` from a view on a category marks that category's items only,
+so the unseen count moves by the rows changed, not to zero, until the
+server answers.
 
 `itemHref(item)` returns the url a row may render as `<a href>`, or
 `undefined` when there is none or the url rule refuses it. Render the row as

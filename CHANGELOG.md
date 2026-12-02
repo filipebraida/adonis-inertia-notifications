@@ -100,6 +100,16 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   the inbox. The `'default'` view is always kept.
 - `holding` in the view state; `itemHref(item)` (url rule) from `./client`
   and `./react`.
+- A failed action and a fetch of the same item no longer cross: the fetched
+  copy does not show the failed change, the rollback does not bring back
+  old content (the item is fetched again when something else touched it
+  meanwhile), and a failed `remove()` puts the row back. An action still
+  waiting for its answer is kept on a copy fetched after it.
+- A completion elsewhere during an arrival's fetch no longer loses the
+  arrival. A `key()` re-send of an item older than the loaded pages waits
+  for its page (`loadMore()`), so lists stay in order.
+- `markAllSeen()` from a category view no longer zeroes the whole unseen
+  count ahead of the answer.
 - `onArrival` is per message: a `key()` re-send is announced again and shows
   its new content; `update` never.
 - `markAllRead` / `archiveAll` / `markAllSeen` take `view` (the hook passes

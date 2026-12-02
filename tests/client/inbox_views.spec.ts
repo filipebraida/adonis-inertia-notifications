@@ -3,7 +3,7 @@ import { test } from '@japa/runner'
 
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { itemHref, unreadCount } from '../../src/client/core/inbox_store.ts'
+import { inboxStats, itemHref, unreadCount } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -1395,7 +1395,7 @@ test.group('Inbox views | fix round 3', () => {
       counts: counts(3, 3),
     })
     await tick()
-    assert.equal(api.stats().tracked, 0)
+    assert.equal(inboxStats(api).tracked, 0)
   })
 
   test('a view never subscribed is reloaded in place on a revision and on refresh', async ({
@@ -1410,5 +1410,415 @@ test.group('Inbox views | fix round 3', () => {
     await api.refresh()
     assert.sameMembers(urls(), [`get ${BASE}`, `get ${BASE}?filter=unread`, `get ${BASE}/counts`])
     assert.isTrue(snap(unread).loaded)
+  })
+})
+
+test.group('Inbox views | fix round 4', () => {
+  const updated = (itemId: string, at = 5): RealtimeMessage => ({
+    event: 'changed',
+    change: { action: 'update', ids: [itemId] },
+    counts: counts(2, 2, at),
+  })
+  const fresh = (over: Partial<InboxItem> = {}) =>
+    ok({ item: item(A, { title: 'new', ...over }), counts: counts(2, 2) })
+
+  /**
+   * twoViews plus an archived view, with A's item route answering the first
+   * request on demand and the later ones at once, and an update of A received.
+   */
+  async function editing(later: () => HttpResponseLike = () => fresh()) {
+    const answer = deferred<HttpResponseLike>()
+    let asked = 0
+    const ctx = await twoViews({
+      [`get ${BASE}/${A}`]: () => (asked++ === 0 ? answer.promise : later()),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 8) }),
+    })
+    const archived = ctx.api.view('archived')
+    await archived.load({ filter: 'archived' })
+    ctx.bindings.requests.length = 0
+    const editingNow = ctx.api.receive(updated(A))
+    const row = (v: typeof ctx.all) => ctx.snap(v).items.find((i) => i.id === A)
+    const itemRequests = () => ctx.urls().filter((u) => u === `get ${BASE}/${A}`).length
+    return { ...ctx, archived, answer, editingNow, row, itemRequests }
+  }
+
+  test('a read that fails before the fetch in flight lands is not replayed on it', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const { api, all, unread, table, answer, editingNow, row, shared } = await editing()
+    table[`post ${BASE}/${A}/read`] = () => post.promise
+    const reading = api.read(A)
+    post.resolve(fail(500))
+    await reading
+    answer.resolve(fresh())
+    await editingNow
+    await tick()
+    for (const v of [all, unread]) {
+      assert.equal(row(v)!.title, 'new')
+      assert.isNull(row(v)!.readAt)
+    }
+    assert.equal(shared().counts.unread, 2)
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('an archive that fails before the fetch in flight lands keeps the row listed', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const { api, all, unread, archived, table, answer, editingNow, row } = await editing()
+    table[`post ${BASE}/${A}/archive`] = () => post.promise
+    const archiving = api.archive(A)
+    post.resolve(fail(500))
+    await archiving
+    answer.resolve(fresh())
+    await editingNow
+    await tick()
+    for (const v of [all, unread]) {
+      assert.equal(row(v)!.title, 'new')
+      assert.isNull(row(v)!.archivedAt)
+    }
+    assert.isUndefined(row(archived))
+  })
+
+  test('a read that fails after the fetch landed keeps the fetched content', async ({ assert }) => {
+    const post = deferred<HttpResponseLike>()
+    const { api, all, unread, table, answer, editingNow, row, itemRequests } = await editing()
+    table[`post ${BASE}/${A}/read`] = () => post.promise
+    const reading = api.read(A)
+    answer.resolve(fresh())
+    await editingNow
+    await tick()
+    // The fetched copy shows the read the server has not answered yet.
+    assert.equal(row(all)!.title, 'new')
+    assert.isNotNull(row(all)!.readAt)
+    post.resolve(fail(500))
+    await reading
+    await tick()
+    for (const v of [all, unread]) {
+      assert.equal(row(v)!.title, 'new')
+      assert.isNull(row(v)!.readAt)
+    }
+    // The server is asked once more: a copy with the failed read was shown.
+    assert.equal(itemRequests(), 2)
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('an archive that fails after the fetch landed brings the fetched row back', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const { api, all, unread, archived, table, answer, editingNow, row } = await editing()
+    table[`post ${BASE}/${A}/archive`] = () => post.promise
+    const archiving = api.archive(A)
+    answer.resolve(fresh())
+    await editingNow
+    await tick()
+    assert.equal(row(archived)!.title, 'new')
+    post.resolve(fail(500))
+    await archiving
+    await tick()
+    for (const v of [all, unread]) {
+      assert.equal(row(v)!.title, 'new')
+      assert.isNull(row(v)!.archivedAt)
+    }
+    assert.isUndefined(row(archived))
+    assert.deepEqual(ids(all.store.getSnapshot().items), [A, B, C])
+  })
+
+  test('a failed remove puts the row back, with what a fetch brought meanwhile', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const { api, all, unread, table, answer, editingNow, row } = await editing()
+    table[`post ${BASE}/${A}/delete`] = () => post.promise
+    const removing = api.remove(A)
+    assert.isUndefined(row(all))
+    answer.resolve(fresh())
+    await editingNow
+    await tick()
+    // Still on its way out: the fetched copy does not bring it back.
+    assert.isUndefined(row(all))
+    post.resolve(fail(500))
+    await removing
+    await tick()
+    for (const v of [all, unread]) assert.equal(row(v)!.title, 'new')
+    assert.deepEqual(ids(all.store.getSnapshot().items), [A, B, C])
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('a failed remove alone puts the row back', async ({ assert }) => {
+    const { api, all, unread, snap } = await twoViews({ [`post ${BASE}/${A}/delete`]: fail(500) })
+    await api.remove(A)
+    assert.deepEqual(ids(snap(all).items), [A, B, C])
+    assert.deepEqual(ids(snap(unread).items), [A, C])
+  })
+
+  test('a completion elsewhere during an arrival fetch still places the item', async ({
+    assert,
+  }) => {
+    const answer = deferred<HttpResponseLike>()
+    let asked = 0
+    const done = { action: 1, message: null, completedAt: 'x' }
+    const { api, all, unread, snap } = await twoViews({
+      [`get ${BASE}/${NEW}`]: () =>
+        asked++ === 0
+          ? answer.promise
+          : ok({
+              item: item(NEW, { readAt: 'x', seenAt: 'x', result: done }),
+              counts: counts(2, 2),
+            }),
+    })
+    const arriving = api.receive(arrived(NEW, counts(3, 3, 5)))
+    await api.receive({
+      event: 'changed',
+      change: { action: 'complete', ids: [NEW] },
+      counts: counts(2, 2, 6),
+    })
+    // The arrival's own answer predates the completion.
+    answer.resolve(ok({ item: item(NEW), counts: counts(3, 3) }))
+    await arriving
+    await tick()
+    assert.deepEqual(ids(snap(all).items), [NEW, A, B, C])
+    assert.deepEqual(snap(all).items[0].result, done)
+    // Completed means read: it never enters the unread list.
+    assert.notInclude(ids(snap(unread).items), NEW)
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('an own read still unanswered is kept on a copy fetched after it', async ({ assert }) => {
+    const post = deferred<HttpResponseLike>()
+    const answer = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, table, shared } = await twoViews({
+      [`get ${BASE}/${A}`]: () => answer.promise,
+    })
+    table[`post ${BASE}/${A}/read`] = () => post.promise
+    const reading = api.read(A)
+    assert.equal(inboxStats(api).tracked, 1)
+    const editingNow = api.receive(updated(A))
+    // The server read the item before it stored the read.
+    answer.resolve(fresh({ readAt: null, seenAt: null }))
+    await editingNow
+    await tick()
+    post.resolve(change('read', [A], counts(1, 1, 6)))
+    await reading
+    for (const v of [all, unread]) {
+      const row = snap(v).items.find((i) => i.id === A)!
+      assert.equal(row.title, 'new')
+      assert.isNotNull(row.readAt)
+    }
+    assert.equal(shared().counts.unread, 1)
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('a re-send of an id beyond the loaded pages waits for its page', async ({ assert }) => {
+    const { api, urls } = inboxWith({
+      [`get ${BASE}`]: list([item(A, { readAt: 'x', seenAt: 'x' })], counts(0, 0), A),
+      [`get ${BASE}?cursor=${A}`]: list([item(B), item(C, { title: 'again' })], counts(1, 1)),
+      [`get ${BASE}/${C}`]: ok({ item: item(C, { title: 'again' }), counts: counts(1, 1) }),
+    })
+    api.hydrate(prop({ counts: counts(0, 0) }))
+    const v = api.view()
+    await v.load()
+    await api.receive(arrived(C, counts(1, 1, 5)))
+    await tick()
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A])
+    await v.loadMore()
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A, B, C])
+    assert.equal(v.store.getSnapshot().items[2].title, 'again')
+    assert.include(urls(), `get ${BASE}?cursor=${A}`)
+  })
+
+  test('a re-send of a listed id on a paged list is replaced in place', async ({ assert }) => {
+    const { api } = inboxWith({
+      [`get ${BASE}`]: list([item(A), item(B)], counts(2, 2), B),
+      [`get ${BASE}/${B}`]: ok({ item: item(B, { title: 'again' }), counts: counts(2, 2) }),
+    })
+    api.hydrate(prop({ counts: counts(2, 2) }))
+    const v = api.view()
+    await v.load()
+    await api.receive(arrived(B, counts(2, 2, 5)))
+    await tick()
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A, B])
+    assert.equal(v.store.getSnapshot().items[1].title, 'again')
+  })
+
+  test('markAllSeen from a category view leaves the other unseen counted', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const billing = { category: 'billing' }
+    const { api, bindings } = inboxWith({
+      [`get ${BASE}`]: list([item(A, billing), item(B, { category: 'security' })], counts(5, 5)),
+      [`get ${BASE}?category=billing`]: list([item(A, billing)], counts(5, 5)),
+      [`post ${BASE}/seen`]: () => answer.promise,
+    })
+    api.hydrate(prop({ counts: counts(5, 5) }))
+    const all = api.view()
+    await all.load()
+    const cat = api.view('cat')
+    await cat.load({ category: 'billing' })
+    bindings.requests.length = 0
+    const marking = api.markAllSeen({ view: 'cat' })
+    assert.deepEqual(bindings.requests[0].data, { before: A, category: 'billing' })
+    // Only A's own step moves the count until the server answers.
+    assert.deepEqual(api.store.getSnapshot().counts, counts(5, 4))
+    const rows = all.store.getSnapshot().items
+    assert.isNotNull(rows.find((i) => i.id === A)!.seenAt)
+    assert.isNull(rows.find((i) => i.id === B)!.seenAt)
+    answer.resolve(change('seen', [A], counts(5, 3, 9)))
+    await marking
+    assert.deepEqual(api.store.getSnapshot().counts, counts(5, 3, 9))
+  })
+
+  test('markAllSeen without a category still zeroes the unseen count', async ({ assert }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, shared, table } = await twoViews()
+    api.hydrate(prop({ counts: counts(7, 7, 1) }))
+    table[`post ${BASE}/seen`] = () => answer.promise
+    const marking = api.markAllSeen()
+    assert.equal(shared().counts.unseen, 0)
+    answer.resolve(change('seen', [A, C], counts(7, 0, 9)))
+    await marking
+  })
+
+  test('local steps made during a fetch are replayed in order: the last one wins', async ({
+    assert,
+  }) => {
+    const { api, all, unread, archived, table, answer, editingNow, row } = await editing()
+    table[`post ${BASE}/${A}/read`] = change('read', [A], counts(1, 1, 6))
+    table[`post ${BASE}/${A}/unread`] = change('unread', [A], counts(2, 2, 7))
+    table[`post ${BASE}/${A}/archive`] = change('archive', [A], counts(1, 1, 8))
+    table[`post ${BASE}/${A}/unarchive`] = change('unarchive', [A], counts(2, 2, 9))
+    await api.read(A)
+    await api.unread(A)
+    await api.archive(A)
+    await api.unarchive(A)
+    // The server read the item somewhere in between.
+    answer.resolve(fresh({ readAt: 'x', seenAt: 'x', archivedAt: 'x' }))
+    await editingNow
+    await tick()
+    for (const v of [all, unread]) {
+      assert.equal(row(v)!.title, 'new')
+      assert.isNull(row(v)!.readAt)
+      assert.isNull(row(v)!.archivedAt)
+    }
+    assert.isUndefined(row(archived))
+  })
+
+  test('a state change keeps the fetch in flight; a new edit asks again', async ({ assert }) => {
+    // The second request is made after the read reached the server.
+    const { api, all, answer, editingNow, row, itemRequests } = await editing(() =>
+      fresh({ title: 'newer', readAt: 'x', seenAt: 'x' })
+    )
+    await api.receive({
+      event: 'changed',
+      change: { action: 'read', ids: [A] },
+      counts: counts(1, 1, 6),
+    })
+    // The read is replayed on the copy on its way: no second request.
+    assert.equal(itemRequests(), 1)
+    const again = api.receive(updated(A, 7))
+    assert.equal(itemRequests(), 2)
+    await again
+    await tick()
+    assert.equal(row(all)!.title, 'newer')
+    // The older answer lands last and is not shown.
+    answer.resolve(fresh({ title: 'new' }))
+    await editingNow
+    await tick()
+    assert.equal(row(all)!.title, 'newer')
+    assert.isNotNull(row(all)!.readAt)
+    assert.equal(itemRequests(), 2)
+  })
+
+  test('an own read of an item still being fetched reaches the copy that lands', async ({
+    assert,
+  }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, table } = await twoViews({
+      [`get ${BASE}/${NEW}`]: () => answer.promise,
+    })
+    table[`post ${BASE}/${NEW}/read`] = change('read', [NEW], counts(2, 2, 6))
+    const arriving = api.receive(arrived(NEW, counts(3, 3, 5)))
+    // No list shows it yet (a toast's "mark as read", say).
+    await api.read(NEW)
+    answer.resolve(ok({ item: item(NEW), counts: counts(3, 3) }))
+    await arriving
+    await tick()
+    assert.isNotNull(snap(all).items.find((i) => i.id === NEW)!.readAt)
+    assert.notInclude(ids(snap(unread).items), NEW)
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('two actions on one item: the failed one does not undo the other', async ({ assert }) => {
+    const reading = deferred<HttpResponseLike>()
+    const archiving = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, table } = await twoViews({
+      [`get ${BASE}/${A}`]: ok({ item: item(A), counts: counts(2, 2) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 7) }),
+    })
+    const archived = api.view('archived')
+    await archived.load({ filter: 'archived' })
+    table[`post ${BASE}/${A}/read`] = () => reading.promise
+    table[`post ${BASE}/${A}/archive`] = () => archiving.promise
+    const pr = api.read(A)
+    const pa = api.archive(A)
+    reading.resolve(fail(500))
+    await pr
+    await tick()
+    // The archive still stands (its answer has not come), without the read.
+    assert.notInclude(ids(snap(all).items), A)
+    assert.notInclude(ids(snap(unread).items), A)
+    const row = snap(archived).items.find((i) => i.id === A)!
+    assert.isNotNull(row.archivedAt)
+    assert.isNull(row.readAt)
+    archiving.resolve(change('archive', [A], counts(1, 1, 9)))
+    await pa
+    assert.notInclude(ids(snap(all).items), A)
+    assert.deepEqual(ids(snap(archived).items), [A])
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  test('a failed action does not undo a change of the same item made elsewhere', async ({
+    assert,
+  }) => {
+    const reading = deferred<HttpResponseLike>()
+    const { api, all, snap, table } = await twoViews({
+      [`get ${BASE}/${A}`]: ok({ item: item(A, { archivedAt: 'x' }), counts: counts(1, 1) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 7) }),
+    })
+    table[`post ${BASE}/${A}/read`] = () => reading.promise
+    const pr = api.read(A)
+    await api.receive({
+      event: 'changed',
+      change: { action: 'archive', ids: [A] },
+      counts: counts(1, 1, 6),
+    })
+    assert.notInclude(ids(snap(all).items), A)
+    reading.resolve(fail(500))
+    await pr
+    await tick()
+    assert.notInclude(ids(snap(all).items), A)
+  })
+
+  test('a page that comes during a remove that fails does not lose the item', async ({
+    assert,
+  }) => {
+    const removing = deferred<HttpResponseLike>()
+    const { api } = inboxWith({
+      [`get ${BASE}`]: list([item(A)], counts(3, 3), A),
+      [`get ${BASE}?cursor=${A}`]: list([item(B), item(C)], counts(3, 3)),
+      [`get ${BASE}/${B}`]: ok({ item: item(B), counts: counts(3, 3) }),
+      [`post ${BASE}/${B}/delete`]: () => removing.promise,
+    })
+    api.hydrate(prop({ counts: counts(3, 3) }))
+    const v = api.view()
+    await v.load()
+    const pr = api.remove(B)
+    await v.loadMore()
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A, C])
+    removing.resolve(fail(500))
+    await pr
+    await tick()
+    assert.deepEqual(ids(v.store.getSnapshot().items), [A, B, C])
   })
 })

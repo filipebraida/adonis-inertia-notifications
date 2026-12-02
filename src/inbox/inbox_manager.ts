@@ -352,12 +352,6 @@ export class InboxManager {
   }
 
   /**
-   * "Mark all" for the visible (not archived) list. `before` is the newest id
-   * the client had loaded, so items that arrived after it are left alone.
-   * Returns the ids that changed, like `mark()`, so the HTTP response can
-   * carry the same change the other tabs receive.
-   */
-  /**
    * Narrows a query (already scoped to the notifiable and tenant) to a
    * configured tab. The routes validate the key first; a direct call with a
    * stale key is a bug in the caller, not an empty tab.
@@ -369,6 +363,12 @@ export class InboxManager {
     query.whereRaw(`(${sql})`, bindings as any[])
   }
 
+  /**
+   * "Mark all" for the visible (not archived) list. `before` is the newest id
+   * the client had loaded, so items that arrived after it are left alone.
+   * Returns the ids that changed, like `mark()`, so the HTTP response can
+   * carry the same change the other tabs receive.
+   */
   async markAll(
     target: NotifiableRef,
     action: 'read' | 'seen' | 'archive',

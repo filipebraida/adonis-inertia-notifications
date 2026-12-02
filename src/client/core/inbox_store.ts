@@ -146,6 +146,11 @@ export interface InboxApi {
    * were not seen and never set the bound.
    */
   markAllRead(scope?: MarkAllScope): Promise<void>
+  /**
+   * Marks every item seen, bounded like `markAllRead`; from a view on a
+   * category or a tab, only that list's (the unseen count then moves by
+   * the rows changed until the server answers).
+   */
   markAllSeen(scope?: Pick<MarkAllScope, 'view'>): Promise<void>
   /** Archives every item, or those of one category; bounded like `markAllRead`. */
   archiveAll(scope?: MarkAllScope): Promise<void>
@@ -181,8 +186,6 @@ export interface InboxApi {
   releaseView(name: string): void
   /** Stops everything: answers in flight are ignored, later calls do nothing. */
   destroy(): void
-  /** @internal For tests: items with a fetch being tracked, and cached item fetches. */
-  stats(): { tracked: number; cached: number }
   /** Applies a change that happened elsewhere (realtime channel or another tab). */
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
@@ -355,15 +358,41 @@ function linkTo(url: string): ActionData {
 
 type Scope = Pick<InboxViewState, 'filter' | 'category' | 'tab'>
 
-/** A local state change, replayed on a copy of the item fetched meanwhile. */
-interface StateStep {
-  action: 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete'
-  now: string
-  result?: InboxResult
-}
+type StateAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete'
 
 const STATE_ACTIONS = new Set(['read', 'unread', 'seen', 'archive', 'unarchive', 'complete'])
-const isStateAction = (action: string): action is StateStep['action'] => STATE_ACTIONS.has(action)
+const isStateAction = (action: string): action is StateAction => STATE_ACTIONS.has(action)
+
+/**
+ * A local change of one item that the lists already show (an own action,
+ * or a state change received from elsewhere). A copy of the item fetched
+ * around it may have been read before the server stored the change, so the
+ * step is applied again on top of that copy.
+ */
+interface Step {
+  action: StateAction | 'delete'
+  now: string
+  result?: InboxResult
+  /** An own action still waiting for its answer: the server may not have it yet. */
+  open: boolean
+  /** The own action failed: no copy takes it from then on. */
+  cancelled: boolean
+  /** While it was open, a fetched copy took it, or it kept an item out of a list. */
+  shown: boolean
+}
+
+/**
+ * What is going on with one item, kept only while something is: fetches
+ * that will place it, own actions waiting for their answer.
+ */
+interface Pending {
+  /** Placing fetches in flight. */
+  fetches: number
+  /** Moves with every event that makes a fetch in flight the older one. */
+  gen: number
+  /** In the order the lists took them. Never spliced: fetches index into it. */
+  steps: Step[]
+}
 
 /**
  * A message held for a view whose page is in flight, with the items the
@@ -455,13 +484,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // retract meanwhile cancels every one of them.
   const announcing = new Map<string, Set<{ cancelled: boolean }>>()
 
-  // Items with a fetch in flight that will be placed (an arrival, an edit):
-  // `gen` moves with every later event that fetches the item again (so an
-  // older answer is never placed after a newer one), and `log` keeps the
-  // state changes made meanwhile (read, seen, archive...), applied on top
-  // of the fetched copy so they are not lost. Dropped once no fetch of the
-  // item is pending, so nothing grows without bound.
-  const tracking = new Map<string, { count: number; gen: number; log: StateStep[] }>()
+  // The items something is going on with, by id (see `Pending`). The one
+  // place that reconciles a fetched copy with what happened locally:
+  // - a fetch that will be placed (an arrival, an edit) asks again when a
+  //   newer event made it the older one (`gen`), so what it places is never
+  //   older than what a later fetch placed;
+  // - the copy it places gets every step since the first own action that
+  //   was still unanswered when the fetch started (the server may have read
+  //   the item before storing it), failed actions aside;
+  // - a failed action whose step a placed copy took is fetched again.
+  // An entry lasts while a fetch is in flight or an own action waits for
+  // its answer, so nothing grows without bound.
+  const tracked = new Map<string, Pending>()
 
   const vget = (v: ViewCtl) => v.core.get()
   const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
@@ -502,51 +536,110 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return entry
   }
 
+  /** Drops an item's entry once nothing is going on with it. */
+  function prune(id: string) {
+    const entry = tracked.get(id)
+    if (entry && entry.fetches === 0 && !entry.steps.some((s) => s.open)) tracked.delete(id)
+  }
+
+  /** Forgets the cached copy of these items: they changed. */
+  function forget(ids: Iterable<string>) {
+    for (const id of ids) itemCache.delete(id)
+  }
+
   /**
-   * Forgets the cached copy of these items: they changed. `fetch` is an
-   * event that fetches them again (arrival, edit, completion elsewhere): a
-   * fetch already in flight is now the older one. `state` is a change the
-   * store applies locally (`step`): a fetch in flight gets it on top.
-   * `removed` (delete, retract) also cancels their announcements.
+   * These items must be fetched again (an arrival, an edit or a completion
+   * elsewhere, a failed action): a fetch already in flight is the older
+   * one, and asks again when it lands.
    */
-  function touched(
-    ids: Iterable<string>,
-    kind: 'fetch' | 'state' | 'removed' | 'drop',
-    step?: StateStep
-  ) {
+  function supersede(ids: Iterable<string>) {
     for (const id of ids) {
       itemCache.delete(id)
-      const tracked = tracking.get(id)
-      if (kind === 'fetch' && tracked) tracked.gen++
-      if (kind === 'state' && tracked && step) tracked.log.push(step)
-      if (kind === 'removed') {
-        for (const token of announcing.get(id) ?? []) token.cancelled = true
-        announcing.delete(id)
-      }
+      const entry = tracked.get(id)
+      if (entry) entry.gen++
+    }
+  }
+
+  /** These items are gone (delete, retract): nothing announces them anymore. */
+  function unannounce(ids: Iterable<string>) {
+    for (const id of ids) {
+      for (const token of announcing.get(id) ?? []) token.cancelled = true
+      announcing.delete(id)
     }
   }
 
   /**
-   * Fetches an item to place it: `null` when the fetch failed or a newer
-   * event fetches it again; otherwise the server's copy with the local state
-   * changes made since the fetch started applied on top.
+   * Notes a change the lists just took, for the copies fetched around it.
+   * An own action (`open`) is kept until its answer, and its steps are
+   * returned by id; a change from elsewhere is already on the server, so
+   * it only matters to items something is going on with.
+   */
+  function logStep(
+    ids: Iterable<string>,
+    step: Pick<Step, 'action' | 'now' | 'result'>,
+    open: boolean
+  ): Map<string, Step> {
+    const logged = new Map<string, Step>()
+    for (const id of ids) {
+      itemCache.delete(id)
+      let entry = tracked.get(id)
+      if (!entry) {
+        if (!open) continue
+        tracked.set(id, (entry = { fetches: 0, gen: 0, steps: [] }))
+      }
+      const own: Step = { ...step, open, cancelled: false, shown: false }
+      entry.steps.push(own)
+      logged.set(id, own)
+    }
+    return logged
+  }
+
+  /**
+   * Whether a view must not (re)list an item: deleted, or being deleted
+   * from here (an own delete waits for its answer). The second case is
+   * noted on the delete: should it fail, the item is fetched again, since
+   * something was kept out of a list on its account.
+   */
+  function gone(v: ViewCtl, id: string) {
+    if (v.tombstones.has(id)) return true
+    const leaving = tracked.get(id)?.steps.find((s) => s.open && s.action === 'delete')
+    if (leaving) leaving.shown = true
+    return leaving !== undefined
+  }
+
+  /**
+   * Fetches an item to place it: the server's latest copy (a newer event
+   * during the fetch makes it ask again) with the local steps the server
+   * may not have had when it read the item applied on top, in the order the
+   * lists took them. `null` when the fetch failed.
    */
   async function fetchToPlace(id: string): Promise<InboxItem | null> {
-    let tracked = tracking.get(id)
-    if (!tracked) tracking.set(id, (tracked = { count: 0, gen: 0, log: [] }))
-    tracked.count++
-    const gen = tracked.gen
-    const mark = tracked.log.length
+    let entry = tracked.get(id)
+    if (!entry) tracked.set(id, (entry = { fetches: 0, gen: 0, steps: [] }))
+    entry.fetches++
+    // Steps are absolute and idempotent, so taking one the server already
+    // had changes nothing: everything from the first unanswered own action
+    // on is replayed, and so is whatever comes while the fetch is out.
+    const firstOpen = entry.steps.findIndex((s) => s.open)
+    const from = firstOpen === -1 ? entry.steps.length : firstOpen
+    const startEpoch = epoch
     let item: InboxItem | null
     try {
-      item = await fetchItem(id)
+      for (;;) {
+        const gen = entry.gen
+        item = await fetchItem(id)
+        if (entry.gen === gen || epoch !== startEpoch) break
+      }
     } finally {
-      tracked.count--
-      if (tracked.count === 0 && tracking.get(id) === tracked) tracking.delete(id)
+      entry.fetches--
+      if (tracked.get(id) === entry) prune(id)
     }
-    if (!item || tracked.gen !== gen || destroyed) return null
-    for (const step of tracked.log.slice(mark)) {
-      item = transitionItem(item, step.action, step.now, step.result)
+    if (!item || destroyed) return null
+    for (const step of entry.steps.slice(from)) {
+      if (step.cancelled) continue
+      // Should the action fail, this copy showed (or hid) something false.
+      if (step.open) step.shown = true
+      if (step.action !== 'delete') item = transitionItem(item, step.action, step.now, step.result)
     }
     return item
   }
@@ -738,7 +831,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         const current = vget(v)
         const known = new Set([...current.items, ...current.pending].map((i) => i.id))
         // A page read before a delete reached the server may still hold it.
-        const fresh = res.items.filter((i) => !known.has(i.id) && !v.tombstones.has(i.id))
+        const fresh = res.items.filter((i) => !known.has(i.id) && !gone(v, i.id))
         vpatch(v, {
           items: [...current.items, ...fresh],
           nextCursor: res.nextCursor,
@@ -768,7 +861,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     now: string,
     result?: InboxResult
   ) {
-    if (action === 'delete' || action === 'retract') for (const id of ids) v.tombstones.add(id)
     const s = vget(v)
     const match = (i: InboxItem) => ids.has(i.id)
     let items = applyToList(s.items, s.filter, action, match, now, result)
@@ -778,7 +870,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const oldest = s.nextCursor === null ? undefined : items[items.length - 1]?.id
       for (const id of ids) {
         const original = known.get(id)
-        if (!original || listed.has(id) || v.tombstones.has(id)) continue
+        if (!original || listed.has(id) || gone(v, id)) continue
         const candidate =
           action === 'update' ? original : transitionItem(original, action, now, result)
         if (!entersView(candidate, s)) continue
@@ -800,11 +892,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /**
    * Puts the server's copy of an item where it belongs in a view: in place
    * when it stays, out when an edit took it out of the view's category or
-   * tab, in when an edit brought it in.
+   * tab, in when an arrival or an edit brought it in. An item older than
+   * the pages loaded so far stays out (a `key()` re-send keeps its old id):
+   * the page it belongs to brings it, in order.
    */
-  function placeItem(v: ViewCtl, item: InboxItem, arrival = false) {
+  function placeItem(v: ViewCtl, item: InboxItem) {
     const s = vget(v)
-    if (!s.loaded || v.tombstones.has(item.id)) return
+    if (!s.loaded || gone(v, item.id)) return
+    // The very copy is already there (two fetches ended on one answer).
+    if (s.items.includes(item) || s.pending.includes(item)) return
     const inItems = s.items.some((i) => i.id === item.id)
     const inPending = s.pending.some((i) => i.id === item.id)
     if (inItems || inPending) {
@@ -816,7 +912,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           pending: inPending ? s.pending.filter((i) => i.id !== item.id) : s.pending,
         })
       }
-    } else if (entersView(item, s) && (arrival || withinLoaded(s, item.id))) {
+    } else if (entersView(item, s) && withinLoaded(s, item.id)) {
       // Where it sorts (on top when it is the newest). A held list keeps its
       // rows still: whatever enters waits behind the pill.
       if (s.holding) vpatch(v, { pending: restoreItem(s.pending, item) })
@@ -829,7 +925,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = v.seq
     await Promise.all(
       ids.map(async (id) => {
-        // `null` when a newer event fetches it again: that fetch places it.
         const item = await fetchToPlace(id)
         if (item && mine === v.seq) placeItem(v, item)
       })
@@ -851,18 +946,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (!item || mine !== v.seq) return
     // In place when it still belongs, out when it no longer does, on top
     // (or behind the pill) when it enters.
-    placeItem(v, item, true)
+    placeItem(v, item)
   }
 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
     if (msg.event === 'arrived') return arrivedInView(v, msg.id)
     const { change } = msg
     const ids = new Set(change.ids)
+    if (change.action === 'delete' || change.action === 'retract') {
+      for (const id of ids) v.tombstones.add(id)
+    }
     changeView(v, change.action, ids, known, new Date().toISOString())
     // The local guess of a completed or edited item misses its new
     // content (result, title...): ask the server for it.
     // An edit may also move an item into this view (a new category or
-    // tab), so it is fetched even when this view does not list it.
+    // tab), so it is fetched even when this view does not list it. A
+    // completion moves nothing in: only listed items are asked for (one
+    // still on its way in has a fetch out, which asks again by itself).
     const s = vget(v)
     if (change.action === 'update' && s.loaded) await refetch(v, change.ids)
     else if (change.action === 'complete') {
@@ -904,13 +1004,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * - otherwise (overlapping actions, realtime messages) only the items of
    *   this action are put back (and taken out of the lists they entered),
    *   and the counts are fetched again, since undoing a delta over someone
-   *   else's change could drift.
+   *   else's change could drift;
+   * - either way, an item that something else touched while the action
+   *   was open (a copy fetched and placed with the action on top, another
+   *   change of the same item) is fetched again: the row put back is the
+   *   one from before all of it, and the server is the truth.
+   *
+   * `opts.ids` names the items when the caller knows them (one item, a
+   * batch), so the action also reaches a copy of one that no list shows yet.
    */
   async function optimistic(
-    action: ChangeResponse['change']['action'],
+    action: Exclude<ChangeResponse['change']['action'], 'retract' | 'update'>,
     match: (item: InboxItem) => boolean,
     call: () => Promise<ChangeResponse>,
-    opts: { result?: InboxResult; counts?: InboxCounts } = {}
+    opts: { result?: InboxResult; counts?: InboxCounts; ids?: string[] } = {}
   ) {
     if (destroyed) return
     const startEpoch = epoch
@@ -922,8 +1029,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const originals = [...known.values()].filter(match)
     const ids = new Set(originals.map((i) => i.id))
     const now = new Date().toISOString()
-    if (action === 'delete') touched(ids, 'removed')
-    else if (isStateAction(action)) touched(ids, 'state', { action, now, result: opts.result })
+    if (action === 'delete') unannounce(ids)
+    // Open until the answer: a copy fetched meanwhile takes these steps.
+    const steps = logStep(opts.ids ?? ids, { action, now, result: opts.result }, true)
+    const close = (failed: boolean) => {
+      for (const [id, step] of steps) {
+        step.open = false
+        step.cancelled = failed
+        prune(id)
+      }
+    }
 
     for (const v of all) changeView(v, action, ids, known, now, opts.result)
     patch({
@@ -935,17 +1050,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
     try {
       const res = await call()
+      close(false)
       if (epoch !== startEpoch) return
-      const removed = action === 'delete'
-      if (removed) {
+      if (action === 'delete') {
         for (const v of views.values()) {
           for (const id of ids) v.tombstones.add(id)
           for (const id of res.change.ids) v.tombstones.add(id)
         }
+        unannounce(res.change.ids)
       }
-      // The local step was logged when it was applied; the answer only
-      // makes the cached copies stale.
-      touched(res.change.ids, removed ? 'removed' : 'drop')
+      // The answer makes the cached copies stale.
+      forget(res.change.ids)
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
       // Last writer wins: with overlapping actions, each answer's counts
       // replace the previous ones, and the final answer is the freshest.
@@ -963,7 +1078,26 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       emit(msg)
     } catch (error) {
+      // No copy takes the failed steps from here on. The rows put back
+      // below are the ones from before the action, which is not enough for
+      // an item something else touched meanwhile: a copy fetched and placed
+      // with the failed step on top, or a later change of the same item
+      // (another action, a message), which the old row lacks.
+      const crossed = [...steps]
+        .filter(([id, step]) => {
+          const log = tracked.get(id)?.steps
+          return step.shown || log?.[log.length - 1] !== step
+        })
+        .map(([id]) => id)
+      close(true)
       if (epoch !== startEpoch) return
+      supersede(crossed)
+      const again = () =>
+        Promise.all(
+          liveViews()
+            .filter((v) => vget(v).loaded)
+            .map((v) => refetch(v, crossed))
+        )
       // An item deleted elsewhere meanwhile is gone for good, even when
       // that left the lists and the counts looking untouched.
       const deleted = originals.some((o) => all.some((v) => v.tombstones.has(o.id)))
@@ -980,6 +1114,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           vpatch(v, { items: b.items, pending: b.pending })
         }
         patch({ counts: beforeCounts, actionError: toError(error) })
+        await again()
         return
       }
       for (const v of all) {
@@ -1006,12 +1141,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
       }
       patch({ actionError: toError(error) })
+      const refetched = again()
       try {
         const fresh = await http.counts()
         if (epoch === startEpoch) setCounts(fresh.counts)
       } catch {
         // Counts stay as they are until the next server answer.
       }
+      await refetched
     }
   }
 
@@ -1031,13 +1168,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     itemCache.clear()
     for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
-    tracking.clear()
+    tracked.clear()
   }
 
   function markAll(kind: 'read' | 'seen' | 'archive', scope: MarkAllScope = {}) {
     const actingView = scope.view === undefined ? undefined : views.get(scope.view)
-    const category =
-      scope.category !== undefined ? scope.category : actingView ? vget(actingView).category : null
+    const acting = actingView ? vget(actingView) : undefined
+    const category = scope.category !== undefined ? scope.category : (acting?.category ?? null)
     // The newest id the user could see bounds the bulk change, so whatever
     // arrived after that is left alone: the newest row of the acting view,
     // or of every list outside the archive, or the newest id of the shared
@@ -1051,8 +1188,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const held = new Set(lists.flatMap((s) => s.pending.map((i) => i.id)))
     const seen = (ss: InboxViewState[]) =>
       newestId(ss.flatMap((s) => s.items).filter((i) => !held.has(i.id)))
-    const actingCtl = scope.view === undefined ? undefined : views.get(scope.view)
-    const acting = actingCtl ? vget(actingCtl) : undefined
     // The acting view's rows first; a view that shows nothing (empty, or the
     // archive) gives way to what the other lists show, then to the newest
     // ids the bell counted (the reference bounds by "now" when no list
@@ -1072,9 +1207,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // From a tab, the counts the change touches are not known here (which
     // items of other tabs and categories it reaches is the server's to
     // say): only the rows it changes move them, and the answer settles it.
+    // The same goes for the unseen of one category, which no count tells.
     if (tab === null && (lists.length === 0 || shown.length > 0)) {
       if (kind === 'seen') {
-        counts = { ...c, unseen: 0 }
+        if (category === null) counts = { ...c, unseen: 0 }
       } else if (category === null) {
         const zero = (m?: Record<string, number>) =>
           m && Object.fromEntries(Object.keys(m).map((k) => [k, 0]))
@@ -1295,11 +1431,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (old) void refresh({ list: false })
     },
 
-    read: (id) => optimistic('read', byId(id), () => http.act(id, 'read')),
-    unread: (id) => optimistic('unread', byId(id), () => http.act(id, 'unread')),
-    archive: (id) => optimistic('archive', byId(id), () => http.act(id, 'archive')),
-    unarchive: (id) => optimistic('unarchive', byId(id), () => http.act(id, 'unarchive')),
-    remove: (id) => optimistic('delete', byId(id), () => http.act(id, 'delete')),
+    read: (id) => optimistic('read', byId(id), () => http.act(id, 'read'), { ids: [id] }),
+    unread: (id) => optimistic('unread', byId(id), () => http.act(id, 'unread'), { ids: [id] }),
+    archive: (id) => optimistic('archive', byId(id), () => http.act(id, 'archive'), { ids: [id] }),
+    unarchive: (id) =>
+      optimistic('unarchive', byId(id), () => http.act(id, 'unarchive'), { ids: [id] }),
+    remove: (id) => optimistic('delete', byId(id), () => http.act(id, 'delete'), { ids: [id] }),
     complete(id, action) {
       const result: InboxResult = {
         action: action ?? null,
@@ -1310,7 +1447,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         'complete',
         byId(id),
         () => http.act(id, 'complete', action === undefined ? undefined : { action }),
-        { result }
+        { result, ids: [id] }
       )
     },
     markAllRead: (scope) => markAll('read', scope),
@@ -1335,7 +1472,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             () =>
               action === 'seen'
                 ? http.seenItems(chunk)
-                : http.batch(action as BatchRouteAction, chunk)
+                : http.batch(action as BatchRouteAction, chunk),
+            { ids: chunk }
           )
         })
       )
@@ -1363,8 +1501,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     clearError() {
       if (get().actionError !== null) patch({ actionError: null })
     },
-
-    stats: () => ({ tracked: tracking.size, cached: itemCache.size }),
 
     releaseView(name) {
       // The default view is what `useNotifications()` and code reading
@@ -1403,10 +1539,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const known = collectKnown()
       if (msg.event === 'changed') {
         const { action } = msg.change
-        if (action === 'delete' || action === 'retract') touched(msg.change.ids, 'removed')
-        else if (action === 'update' || action === 'complete') touched(msg.change.ids, 'fetch')
+        if (action === 'delete' || action === 'retract') {
+          forget(msg.change.ids)
+          unannounce(msg.change.ids)
+        } else if (action === 'update' || action === 'complete') supersede(msg.change.ids)
         else if (isStateAction(action)) {
-          touched(msg.change.ids, 'state', { action, now: new Date().toISOString() })
+          logStep(msg.change.ids, { action, now: new Date().toISOString() }, false)
         }
       } else {
         // Every arrival message is a new one: a `key()` re-send reuses the id
@@ -1414,7 +1552,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // content must be fetched. The wire carries no message id, so a
         // duplicate delivery cannot be told from a re-send; Transmit
         // delivers each message once and other tabs never relay arrivals.
-        touched([msg.id], 'fetch')
+        supersede([msg.id])
       }
       const work: Array<Promise<void>> = []
       for (const v of liveViews()) {
@@ -1435,5 +1573,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     },
   }
+  probes.set(api, () => ({ tracked: tracked.size, cached: itemCache.size }))
   return api
+}
+
+interface InboxStats {
+  /** Items with a record of fetches in flight or own actions awaiting their answer. */
+  tracked: number
+  /** Cached item fetches. */
+  cached: number
+}
+
+/** Each store's bookkeeping sizes, kept off `InboxApi`: it is not app-facing. */
+const probes = new WeakMap<InboxApi, () => InboxStats>()
+
+/**
+ * How much bookkeeping a store holds, so tests can check nothing outlives
+ * its fetch or action. Internal: not exported from the package entries.
+ */
+export function inboxStats(api: InboxApi): InboxStats {
+  return probes.get(api)?.() ?? { tracked: 0, cached: 0 }
 }
