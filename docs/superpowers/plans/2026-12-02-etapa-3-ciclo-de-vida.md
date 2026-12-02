@@ -16,7 +16,7 @@
 
 ## Decisões de desenho (as marcadas com ⚠ divergem da referência; o autor confirmou as duas em 2026-12-02)
 
-1. **Voltar ao topo = `id` novo.** A referência muda `created_at`; nós ordenamos por `id`. Uma linha que volta ao topo recebe um `v7()` novo no mesmo `UPDATE`, e a mensagem de chegada leva `replaces: <id antigo>`. `inbox.update(key)` continua editando no lugar, sem mexer em lido/visto. Custo: o `id` antigo deixa de existir; `GET /:id/open` com um `id` antigo redireciona para a lista em vez de responder 404. Os últimos 20 ids antigos ficam em `collapsed.ids`.
+1. **Voltar ao topo = `id` novo.** A referência muda `created_at`; nós ordenamos por `id`. Uma linha que volta ao topo recebe um `v7()` novo no mesmo `UPDATE`, e a mensagem de chegada leva `replaces: <id antigo>`. `inbox.update(key)` continua editando no lugar, sem mexer em lido/visto. Custo: o `id` antigo deixa de existir; `GET /:id/open` (e `GET /:id`) com um `id` antigo segue até o item enquanto esse `id` está entre os últimos 20 do item e o item entre os 200 mais novos do usuário; fora disso responde 404 (corpo JSON), sem redirecionar para a lista. Os últimos 20 ids antigos ficam em `collapsed.ids`. (emendado em 2026-12-02 após a revisão final)
 2. **Substituição por `key()` volta ao topo como não lida** (igual à referência; hoje fica no lugar). Quem quer progresso no lugar usa `inbox.update(key)`.
 3. **Fim da soneca sem agendador.** A leitura traz de volta as sonecas vencidas do próprio usuário; o cliente arma um temporizador em `counts.wakeAt` e chama `refresh()`. Há também o comando `node ace inbox:unsnooze`, opcional, para quem quer cron. Sem aba aberta e sem cron, a notificação volta na próxima visita (igual à referência sem o comando).
 4. ⚠ **Silenciar vale por tenant.** Na referência vale para o usuário inteiro. Aqui toda leitura já é por tenant, então silenciar `discussion:3` no tenant A não silencia no B.
@@ -110,7 +110,7 @@
 **Interfaces — Produces:**
 - Manager (privado, usado pelas Tasks 3, 5 e 6): `#bump(trx, row, patch): Promise<{ id: string; replaces: string }>` — grava `patch` com `id = v7()`, `created_at = now`, acrescenta o `id` antigo em `collapsed.ids` (máximo 20) e devolve os dois ids. `#announce(target, id, { replaces?, quiet? })`.
 - Manager (público): `findByAnyId(target, id): Promise<InboxNotification | null>` — procura pelo `id` atual e, se não achar, por `collapsed.ids` nas 200 linhas mais recentes do dono, em JS.
-- `GET /:id/open` com `id` antigo redireciona para o destino da linha atual; sem linha, para a lista (`config.pageUrl` ou `/`), nunca 404 para um `id` que já existiu.
+- `GET /:id/open` com `id` antigo redireciona para o destino da linha atual, enquanto esse `id` está entre os últimos 20 do item e o item entre os 200 mais novos do usuário; fora disso (e para um `id` nunca visto) responde 404 (corpo JSON), sem redirecionar para a lista. Não existe `config.pageUrl`. (emendado em 2026-12-02 após a revisão final)
 - Store: ao receber `arrived { id, replaces }`, remove o `id` antigo de todas as views, encerra o passo e as `pendingActions` dele, e trata o novo como chegada normal (respeita `holdArrivals`). Toast de chegada do `id` antigo é substituído, não duplicado.
 
 - [ ] Teste do manager: `#bump` exercitado por um método de teste interno (`__bumpForTest`, só exportado em `tests/`) — a linha muda de `id`, sobe na ordenação, `collapsed.ids` guarda o antigo e corta em 20.
