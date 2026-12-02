@@ -381,6 +381,53 @@ test.group('InboxManager | throttle', (group) => {
     assert.lengthOf(rows, 0)
   })
 
+  // Fails if a failing limiter is asked on every send (each paying its timeout) instead of
+  // resting for the cool-down, or is never asked again after it.
+  test('a failing limiter is left alone for 30 s, then asked again', async ({ assert }) => {
+    const { manager, flags, limiter } = await setup()
+    const logger = (manager as any).logger
+    const errors: unknown[] = []
+    ;(manager as any).logger = { ...logger, error: (...args: unknown[]) => errors.push(args) }
+    let clock = 1_000_000
+    manager[INBOX_TEST_HOOKS]().setClock(() => clock)
+    let asked = 0
+    const use = limiter.use.bind(limiter)
+    limiter.use = (...args: Parameters<typeof use>) => {
+      const counter = use(...args)
+      return {
+        increment: (key: string) => {
+          asked++
+          return counter.increment(key)
+        },
+      }
+    }
+    limiter.failing = true
+
+    await manager.store(me, comment())
+    assert.equal(asked, 1)
+    clock += 10_000
+    await manager.store(me, comment())
+    clock += 19_000
+    await manager.store(me, comment())
+    assert.equal(asked, 1)
+
+    // The cool-down is over: asked again, still failing, and resting again.
+    clock += 1_001
+    await manager.store(me, comment())
+    assert.equal(asked, 2)
+    await manager.store(me, comment())
+    assert.equal(asked, 2)
+    assert.lengthOf(errors, 1)
+
+    // Back up: counted again from the next try on.
+    limiter.failing = false
+    clock += 30_001
+    await manager.store(me, comment())
+    await manager.store(me, comment())
+    assert.equal(asked, 4)
+    assert.deepEqual(await flags(), [false, false, false, false, false, false, false])
+  })
+
   // Fails if the response fields are misread: the real limiter's `increment` does not throw over the limit.
   test('works with the memory store of @adonisjs/limiter', async ({ assert }) => {
     const limiter = new LimiterManager({

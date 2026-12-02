@@ -199,7 +199,8 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   `@adonisjs/limiter` (new optional peer, `^3.1`): a `throttle` without it,
   or with a `throttleStore` it does not have, fails the boot with
   `E_INBOX_INVALID_CONFIG`. A failing limiter, or one that does not answer
-  within 2 seconds, stores unthrottled and logs once.
+  within 2 seconds, stores unthrottled and logs once; it is then left alone
+  for 30 seconds before it is asked again.
 - **Behaviour change, `quiet()`:** a quiet message now arrives quietly
   (`arrived { quiet: true }`) on every path (new, `once()`, `key()` and its
   replacement, collapse). It used to announce nothing, so other open tabs
@@ -224,6 +225,8 @@ until })`, `batch('unsnooze', ids)`, `mute(item)`, `unmute(item)` (also on
   `completeAll(key, result)` and `revertResultAll(key)` act on every row
   with the key, **across all owners and tenants**, 200 at a time, each
   owner told with its own counts; they return how many rows changed.
+  They match `once()` rows too: `retractAll('x')` lets `once('x')` be
+  delivered again to everyone.
   They walk the new index `inbox_notifications_key` (`unique_key, id`),
   added to the create stub and to the `inbox_lifecycle` alter stub: apps
   that already published `inbox_lifecycle` add it in a migration of their

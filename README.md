@@ -415,6 +415,8 @@ export default defineConfig({
 - A limiter that fails (its store is down), or takes more than 2 seconds
   to answer, never loses a notification: it is stored and announced as not
   throttled, and the failure is logged once until the limiter counts again.
+  After a failure the limiter is left alone for 30 seconds (those sends are
+  not throttled, and do not wait), then asked again.
 - The other channels of the notification (mail, push...) still go out:
   the throttle is the inbox's.
 - **`.quiet()`** arrives the same way, throttle or not: before this
@@ -697,7 +699,9 @@ await inbox.retractAll('invite-9')
 ```
 
 - They match the rows stored with `key()` **or** `once()` under that
-  string, as the single-target versions do.
+  string, as the single-target versions do. So `retractAll('x')` also
+  deletes every user's `once('x')` marker row: a later `once('x')` send is
+  delivered again to everyone.
 - `updateAll` edits in place: same id, same position, read and seen as
   they were. `completeAll` marks the rows read, as `complete` does;
   `revertResultAll` leaves read alone.
@@ -723,6 +727,7 @@ A loop over Facteur's own `notifications` table (the `database` channel:
 
 ```ts
 import db from '@adonisjs/lucid/services/db'
+import logger from '@adonisjs/core/services/logger'
 import inbox from 'adonis-inertia-notifications/services/main'
 import { InboxMessage } from 'adonis-inertia-notifications'
 import type { InboxImportRow, NotifiableRef } from 'adonis-inertia-notifications'
@@ -737,6 +742,10 @@ for (;;) {
   const byOwner = new Map<string, { target: NotifiableRef; rows: InboxImportRow[] }>()
   for (const row of rows) {
     const content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
+    if (!content?.title) {
+      logger.warn({ id: row.id }, 'notification without a title, not imported')
+      continue
+    }
     const target = { type: 'users', id: String(row.notifiable_id), tenantId: row.tenant_id ?? null }
     const owner = `${target.id}|${target.tenantId ?? ''}`
     if (!byOwner.has(owner)) byOwner.set(owner, { target, rows: [] })
@@ -750,7 +759,23 @@ for (;;) {
       readAt: row.read_at ? new Date(row.read_at) : null,
     })
   }
-  for (const { target, rows: page } of byOwner.values()) await inbox.importMany(target, page)
+  for (const { target, rows: page } of byOwner.values()) {
+    try {
+      await inbox.importMany(target, page)
+    } catch {
+      // importMany() checks every row first, so one bad legacy row (a
+      // created_at in the future, a read_at before 1970, a type over 255
+      // characters) refuses the whole group: import its rows one by one,
+      // log the bad ones and go on. Rows already stored are skipped.
+      for (const { message, ...source } of page) {
+        try {
+          await inbox.import(target, message, source)
+        } catch (error) {
+          logger.warn({ err: error, sourceId: source.sourceId }, 'notification not imported')
+        }
+      }
+    }
+  }
 }
 ```
 

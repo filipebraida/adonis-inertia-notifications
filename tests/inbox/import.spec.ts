@@ -23,9 +23,13 @@ import { setupApp, teardownApp } from '../helpers.js'
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 const DAY = 86_400_000
-/** Now, cut to the second: MySQL's `TIMESTAMP` keeps no more. */
-const now = () => new Date(Math.floor(Date.now() / 1000) * 1000)
-const daysAgo = (days: number) => new Date(now().getTime() - days * DAY)
+/**
+ * The suite's "now", cut to the second (MySQL's `TIMESTAMP` keeps no
+ * more) and taken once: two calls of `daysAgo(n)` must give the same date,
+ * or a re-import across a second boundary would get another id.
+ */
+const NOW = Math.floor(Date.now() / 1000) * 1000
+const daysAgo = (days: number) => new Date(NOW - days * DAY)
 
 type Manager = Awaited<ReturnType<typeof setup>>['manager']
 /** The ids of the target's list, newest first. */

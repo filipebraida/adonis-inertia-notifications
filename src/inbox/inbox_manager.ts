@@ -144,6 +144,9 @@ type Written = { row: InboxNotification; replaces?: string }
  */
 const THROTTLE_TIMEOUT_MS = 2000
 
+/** How long a limiter that failed (or timed out) is left alone: those sends are not throttled. */
+const THROTTLE_COOL_DOWN_MS = 30_000
+
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
 
@@ -393,6 +396,10 @@ export class InboxManager {
   #throttleFailing = false
   /** How long the limiter may take to count, in ms ({@link THROTTLE_TIMEOUT_MS}; tests shorten it). */
   #throttleTimeout = THROTTLE_TIMEOUT_MS
+  /** When the limiter last failed, on `#now`'s clock. */
+  #throttleFailedAt = 0
+  /** The clock of the limiter's cool-down (tests set their own). */
+  #now: () => number = Date.now
   /** Whether a collapsing delivery that ran out of attempts was logged: once per process (one manager). */
   #collapseExhaustedWarned = false
 
@@ -599,9 +606,18 @@ export class InboxManager {
     return row
   }
 
-  /** Whether a delivery of `category` is over its throttle; `false` without one, or on a failure. */
+  /**
+   * Whether a delivery of `category` is over its throttle; `false` without
+   * one, or on a failure. After a failure the limiter is left alone for
+   * {@link THROTTLE_COOL_DOWN_MS}: every send would otherwise wait for its
+   * timeout again. The next try after that either counts (and ends the
+   * failure) or starts another cool-down.
+   */
   async #throttled(target: NotifiableRef, category: string | null): Promise<boolean> {
     if (!this.#throttle) return false
+    if (this.#throttleFailing && this.#now() - this.#throttleFailedAt < THROTTLE_COOL_DOWN_MS) {
+      return false
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const hit = this.#throttle.hit(target, category)
@@ -621,6 +637,7 @@ export class InboxManager {
       // A limiter store that is down would fail every send: each one is
       // stored and announced as if not throttled, and the failure is logged
       // once until the limiter counts again.
+      this.#throttleFailedAt = this.#now()
       if (!this.#throttleFailing) {
         this.#throttleFailing = true
         this.logger?.error(
@@ -702,6 +719,9 @@ export class InboxManager {
       ) => this.#wakeRow(target, row, pause),
       setThrottleTimeout: (ms: number) => {
         this.#throttleTimeout = ms
+      },
+      setClock: (now: () => number) => {
+        this.#now = now
       },
     }
   }
