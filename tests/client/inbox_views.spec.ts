@@ -2898,6 +2898,68 @@ test.group('Inbox views | a background reload keeps the pages loaded', () => {
     d.off()
   })
 
+  // Fails if a failed check clears the mark (the UI would have nothing to retry on), if
+  // calls made while one runs send requests of their own, or if a later call does not retry.
+  test('a failed tail check keeps the mark; calls join, and a later call retries', async ({
+    assert,
+  }) => {
+    const check = deferred<HttpResponseLike>()
+    const d = await deep({ [`get ${BASE}?cursor=${id(7)}&per_page=6`]: () => check.promise })
+    d.first(rows(P1), id(7))
+    await refreshAfterLoss(d.api)
+    await tick()
+    const running = [d.view.verify(), d.view.verify(), d.view.verify()]
+    check.resolve(fail())
+    await Promise.all(running)
+    const sent = () => d.urls().filter((u) => u.includes('per_page=')).length
+    assert.equal(sent(), 1)
+    assert.equal(d.snap().verifyFrom, id(7))
+    assert.isNull(d.snap().error)
+
+    d.table[`get ${BASE}?cursor=${id(7)}&per_page=6`] = list(
+      [...rows(P2), ...rows(P3)],
+      counts(9, 9, 7),
+      id(1)
+    )
+    await d.view.verify()
+    assert.equal(sent(), 2)
+    assert.isNull(d.snap().verifyFrom)
+    d.off()
+  })
+
+  // Fails if a server whose `maxPerPage` is below 20, with no page size known (a primed
+  // list), stops the tail check for good after its 422 instead of asking in smaller chunks.
+  test('a small maxPerPage and no known page size: the check goes on in smaller chunks', async ({
+    assert,
+  }) => {
+    const ctx = inboxWith({
+      [`get ${BASE}?cursor=${id(7)}`]: list(rows(P2), counts(9, 9), id(4)),
+      [`get ${BASE}?cursor=${id(4)}`]: list(rows(P3), counts(9, 9), id(1)),
+      [`get ${BASE}?cursor=${id(7)}&per_page=6`]: fail(422),
+      [`get ${BASE}?cursor=${id(7)}&per_page=3`]: list(rows(P2), counts(9, 9, 7), id(4)),
+      [`get ${BASE}?cursor=${id(4)}&per_page=3`]: list(rows(P3), counts(9, 9, 7), id(1)),
+    })
+    ctx.api.hydrate(prop({ counts: counts(9, 9), revision: 'r1' }), { rendered: true })
+    const view = ctx.api.view()
+    // Primed by the server render: the page size was never observed.
+    view.prime({ items: rows(P1), nextCursor: id(7) }, { hydrating: true })
+    const off = view.store.subscribe(() => {})
+    await view.loadMore()
+    await view.loadMore()
+    ctx.table[`get ${BASE}`] = list(rows(P1), counts(9, 9, 5), id(7))
+    await refreshAfterLoss(ctx.api)
+    await tick()
+    assert.equal(view.store.getSnapshot().verifyFrom, id(7))
+
+    await view.verify()
+    assert.isNull(view.store.getSnapshot().verifyFrom)
+    assert.includeMembers(ctx.urls(), [
+      `get ${BASE}?cursor=${id(7)}&per_page=3`,
+      `get ${BASE}?cursor=${id(4)}&per_page=3`,
+    ])
+    off()
+  })
+
   // Fails if `loadMore` waits for (or is replaced by) the tail check: the user would wait
   // for pages already on screen before any new row.
   test('loadMore brings the next page without waiting for the tail check', async ({ assert }) => {

@@ -419,6 +419,11 @@ const WAKE_RETRY_MAX_MS = 5 * 60_000
 const MAX_VERIFY_PAGE = 100
 /** Past this many items, a timed-out action's re-read reloads the lists instead. */
 const REREAD_MAX = 25
+/**
+ * How long a timed-out action whose re-read found it not applied waits
+ * before reading once more: the slow request may still be committed.
+ */
+const SECOND_REREAD_MS = 4_000
 /** Groups whose mute the store remembers, for fetches read around it. */
 const MAX_MUTES = 500
 
@@ -762,6 +767,17 @@ interface GroupMute {
  * What is going on with one item, kept only while something is: fetches
  * that will place it, own actions waiting for their answer.
  */
+/** What re-reading the items of an action whose outcome is unknown found. */
+interface Truth {
+  /** The server's copy of each item read, `null` for one it no longer has. */
+  copies: Map<string, InboxItem | null>
+  applied: boolean
+  /** Some item could not be read: nothing is known about it. */
+  failed: boolean
+  /** The counts, read along with the items (`null` when that failed). */
+  counts: Promise<InboxCounts | null>
+}
+
 interface Pending {
   /**
    * Placing fetches in flight, each by the absolute index of the first step
@@ -840,6 +856,10 @@ interface ViewCtl {
   verifyChunk: number
   // The tail check running, which a second `verify()` joins.
   verifying: Promise<void> | null
+  // The filter the app asked for, which may differ from the one fetched
+  // (`InboxViewState.filter`): with snoozing off, a `snoozed` list fetches
+  // `all` (see `fetchPage`), and goes back to `snoozed` once it is on.
+  requested: InboxFilter | null
 }
 
 /** The revision primed rows came with, and whether the app's hydration rendered them. */
@@ -920,7 +940,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // to the item drops its entry, so a later reader asks again.
   const itemCache = new Map<string, Promise<InboxItem | null>>()
   // Ids whose last fetch answered 404: the server no longer has them.
+  // Bounded like the cache, and cleared with the inbox.
   const notFound = new Set<string>()
+  // The waits before a second re-read (see `optimistic`), each with its
+  // timer: a reset ends them.
+  const pauses = new Map<() => void, unknown>()
 
   // Announcements whose item is still being fetched, by id: a delete or
   // retract meanwhile cancels every one of them.
@@ -1022,7 +1046,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         (error) => {
           // Gone or unreachable: the next reader may ask again.
           if (itemCache.get(id) === fetched) itemCache.delete(id)
-          if (typeof error === 'object' && error !== null && isNotFound(error)) notFound.add(id)
+          if (typeof error === 'object' && error !== null && isNotFound(error)) {
+            notFound.delete(id)
+            notFound.add(id)
+            if (notFound.size > MAX_CACHED) notFound.delete(notFound.values().next().value!)
+          }
           return null
         }
       )
@@ -1492,10 +1520,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const given = typeof opts === 'string' ? { filter: opts } : opts
     const current = scopeOf(v)
     const scope: Scope = {
-      filter: given.filter ?? current.filter,
+      filter: given.filter ?? v.requested ?? current.filter,
       category: given.category === undefined ? current.category : given.category,
       tab: given.tab === undefined ? current.tab : given.tab,
     }
+    v.requested = scope.filter
     if (get().ready) return fetchPage(v, scope, false)
     const switching = !sameScope(scope, current)
     vpatch(v, {
@@ -1667,8 +1696,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     } catch (error) {
       endPageRead(read, null, s.filter)
       // A server whose `maxPerPage` is below the request: in chunks of its
-      // page size from now on.
-      const smaller = v.pageSize ?? 20
+      // page size from now on, or, when that is unknown (a primed list) or
+      // no smaller, of 20 rows at most and half the refused size, down to
+      // one row: the check never stops for good on a small `maxPerPage`.
+      const smaller =
+        v.pageSize !== null && v.pageSize < perPage
+          ? v.pageSize
+          : Math.max(1, Math.min(20, Math.floor(perPage / 2)))
       if (
         error instanceof Error &&
         (error as InboxHttpError).status === 422 &&
@@ -1880,6 +1914,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    *   was open (a copy fetched and placed with the action on top, another
    *   change of the same item) is fetched again: the row put back is the
    *   one from before all of it, and the server is the truth.
+   * A timeout (the outcome is unknown) first reads the items again with the
+   * optimistic state still on screen; a "not applied" answer is read once
+   * more a few seconds later (the slow request may still commit), and only
+   * then does the action settle as applied or roll back as above.
    *
    * `opts.ids` names the items when the caller knows them (one item, a
    * batch), so the action also reaches a copy of one that no list shows yet.
@@ -1978,6 +2016,38 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       emit(msg)
       return true
     } catch (error) {
+      // No answer in time: the server may have applied it all the same, and
+      // nothing else would say so (its late answer is dropped, and this
+      // tab's own realtime echo is left out by its uid). The truth is read
+      // again before anything is put back: the lists keep the optimistic
+      // state, and the steps stay open (a page landing meanwhile still
+      // takes them), so the row does not flicker back and forth.
+      const unknown = error instanceof InboxTimeoutError
+      let truth: Truth | null = null
+      if (
+        unknown &&
+        steps.size > 0 &&
+        steps.size <= REREAD_MAX &&
+        ![...steps.keys()].every((id) => replaced.has(id))
+      ) {
+        const stepIds = [...steps.keys()]
+        truth = await readTruth(stepIds, action, startEpoch)
+        // The server answered "not applied": the slow request may still be
+        // on its way to being committed. One more read, a little later.
+        if (truth !== null && !truth.applied && !truth.failed) {
+          await pause(SECOND_REREAD_MS, startEpoch)
+          truth = epoch === startEpoch ? await readTruth(stepIds, action, startEpoch) : null
+        }
+        if (epoch !== startEpoch || destroyed) {
+          close(true)
+          return false
+        }
+        if (truth?.applied) {
+          close(false)
+          await settleTruth(truth, startEpoch)
+          return true
+        }
+      }
       // Every item of the action moved to the top under a new id meanwhile:
       // the old ids are gone (the lists dropped them, the counts came with
       // the arrival), and the failure says only that. It ends as a change
@@ -2030,12 +2100,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Which items it was about, should they turn out to have moved (`retire`).
       failedIds.set(failure, [...steps.keys()])
       const reported = silent ? {} : { actionError: failure }
-      // No answer in time: the server may have applied it all the same, and
-      // nothing else would say so (its late answer is dropped, and this
-      // tab's own realtime echo is left out by its uid). Once rolled back,
-      // the truth is read again (see `settleUnknown`).
-      const unknown = error instanceof InboxTimeoutError
-      const stepIds = [...steps.keys()]
+      // An unknown outcome the reads above found not applied: once rolled
+      // back, the server's copies they brought are placed (see
+      // `settleUnknown`); more items than a page: the lists reload.
       if (!deleted && untouched) {
         for (const v of all) {
           const b = before.get(v)!
@@ -2043,7 +2110,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         patch({ counts: beforeCounts, ...reported })
         armWake()
-        if (unknown) return settleUnknown(stepIds, action, failure, startEpoch)
+        if (unknown) return settleUnknown(truth, again, startEpoch)
         await again()
         return false
       }
@@ -2072,7 +2139,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       if (!silent) patch(reported)
       armWake()
-      if (unknown) return settleUnknown(stepIds, action, failure, startEpoch)
+      if (unknown) return settleUnknown(truth, again, startEpoch)
       const refetched = again()
       try {
         const fresh = await http.counts()
@@ -2086,66 +2153,127 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * After an action whose outcome is unknown (it timed out: the server may
-   * have applied it) was rolled back: reads the items again through the
-   * shared item fetch and places each where it belongs now (an item the
-   * server no longer has leaves every list), and reads the counts. More
-   * items than a page: the loaded lists reload in the background instead.
-   * `actionError` stays (it may not have worked) unless the items show the
-   * action applied after all; then it is cleared. Resolves with whether it
-   * applied.
+   * Reads the items of an action whose outcome is unknown again, straight
+   * from the server (the shared item fetch, with no local step on top), and
+   * tells whether they all show it applied. `failed`: some item could not
+   * be read (no answer either), so nothing is known. `null` when the inbox
+   * changed meanwhile.
    */
-  async function settleUnknown(
+  async function readTruth(
     ids: string[],
     action: Exclude<IdAction, 'retract' | 'update'>,
-    failure: Error,
+    startEpoch: number
+  ): Promise<Truth | null> {
+    supersede(ids)
+    const counts = http.counts().then(
+      (res) => res.counts,
+      () => null
+    )
+    const copies = new Map<string, InboxItem | null>()
+    let failed = false
+    let applied = ids.length > 0
+    await Promise.all(
+      ids.map(async (id) => {
+        const item = await fetchItem(id)
+        if (item) {
+          copies.set(id, item)
+          if (!appliedTo(item, action)) applied = false
+        } else if (notFound.has(id)) {
+          // Gone on the server (deleted there, by this very action or not).
+          copies.set(id, null)
+          if (action !== 'delete') applied = false
+        } else {
+          failed = true
+          applied = false
+        }
+      })
+    )
+    if (destroyed || epoch !== startEpoch) return null
+    return { copies, applied, failed, counts }
+  }
+
+  /** Waits `ms` on the store's clock; a reset or a destroy ends it early. */
+  function pause(ms: number, startEpoch: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (destroyed || epoch !== startEpoch) return resolve()
+      const done = () => {
+        pauses.delete(done)
+        resolve()
+      }
+      const handle = clock.setTimer(done, ms)
+      pauses.set(done, handle)
+    })
+  }
+
+  /**
+   * Puts the server's copies a re-read brought into every list (through
+   * the shared item fetch, which still holds them, so a step taken since
+   * is replayed on top), takes out the items the server no longer has,
+   * and takes the counts read with them.
+   */
+  async function settleTruth(truth: Truth, startEpoch: number) {
+    const counting = truth.counts.then((counts) => {
+      if (counts !== null && epoch === startEpoch) setCounts(counts)
+    })
+    await Promise.all(
+      [...truth.copies].map(async ([id, copy]) => {
+        if (copy === null) {
+          unannounce([id])
+          for (const v of views.values()) {
+            v.tombstones.add(id)
+            const s = vget(v)
+            if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
+              vpatch(v, {
+                items: s.items.filter((i) => i.id !== id),
+                pending: s.pending.filter((i) => i.id !== id),
+              })
+            }
+          }
+          return
+        }
+        const item = await fetchToPlace(id)
+        if (!item || destroyed || epoch !== startEpoch) return
+        for (const v of liveViews()) placeItem(v, item)
+      })
+    )
+    await counting
+    armWake()
+  }
+
+  /**
+   * After an action whose outcome is unknown was rolled back (the reads
+   * found it not applied): the copies they brought are placed, so the rows
+   * show the server's word, and the counts are read. More items than a
+   * page (`truth` is null): the loaded lists reload in the background
+   * instead, and the items a copy placed with the failed step on top (or a
+   * later change) are fetched again (`again`), since a reload of the first
+   * page does not reach a row below it. `actionError` stays.
+   */
+  async function settleUnknown(
+    truth: Truth | null,
+    again: () => Promise<unknown>,
     startEpoch: number
   ): Promise<boolean> {
+    if (truth !== null) {
+      await Promise.all([settleTruth(truth, startEpoch), again()])
+      return false
+    }
     const counting = http.counts().then(
       (res) => {
         if (epoch === startEpoch) setCounts(res.counts)
       },
       () => {}
     )
-    if (ids.length > REREAD_MAX) {
-      await Promise.all([
-        counting,
-        ...liveViews()
-          .filter((v) => vget(v).loaded)
-          .map((v) => reloadInBackground(v)),
-      ])
-      return false
-    }
-    supersede(ids)
-    const outcomes = await Promise.all(
-      ids.map(async (id) => {
-        const item = await fetchToPlace(id)
-        if (destroyed || epoch !== startEpoch) return false
-        if (item) {
-          for (const v of liveViews()) placeItem(v, item)
-          return appliedTo(item, action)
-        }
-        if (!notFound.has(id)) return false
-        // Gone on the server (deleted there, by this very action or not).
-        unannounce([id])
-        for (const v of views.values()) {
-          v.tombstones.add(id)
-          const s = vget(v)
-          if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
-            vpatch(v, {
-              items: s.items.filter((i) => i.id !== id),
-              pending: s.pending.filter((i) => i.id !== id),
-            })
-          }
-        }
-        return action === 'delete'
-      })
-    )
-    await counting
+    await Promise.all([
+      counting,
+      ...liveViews()
+        .filter((v) => vget(v).loaded)
+        .map((v) => reloadInBackground(v)),
+    ])
+    // After the reloads: one landing would drop a copy placed before it.
+    await again()
     armWake()
-    const applied = outcomes.length > 0 && outcomes.every(Boolean)
-    if (applied && get().actionError === failure) patch({ actionError: null })
-    return applied
+    return false
   }
 
   const byId = (id: string) => (item: InboxItem) => item.id === id
@@ -2201,6 +2329,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       v.tombstones.clear()
     }
     itemCache.clear()
+    notFound.clear()
+    for (const [done, handle] of [...pauses]) {
+      clock.clearTimer(handle)
+      done()
+    }
     for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
     tracked.clear()
@@ -2569,6 +2702,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       pageSize: null,
       verifyChunk: MAX_VERIFY_PAGE,
       verifying: null,
+      requested: null,
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
@@ -2624,6 +2758,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         const s = vget(v)
         if (destroyed || v.released || v.subscribers > 0 || v.waiting) return
         if (s.loaded || s.loading) return
+        if (initial.filter !== undefined) v.requested = initial.filter
         vpatch(v, primed(initial))
         if (initial.items === undefined) return
         v.pages = 1
@@ -2756,6 +2891,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           const shown = vget(v)
           if (shown.filter === 'snoozed' && (shown.loaded || shown.loading)) {
             void fetchPage(v, scopeOf(v), false)
+          }
+        }
+      }
+      // Snoozing turned on again: a list asked for as `snoozed` that fell
+      // back to the inbox becomes the snoozed list it was asked to be.
+      if (!switched && next.allowedActions?.includes('snooze')) {
+        for (const v of liveViews()) {
+          const shown = vget(v)
+          if (
+            v.requested === 'snoozed' &&
+            shown.filter !== 'snoozed' &&
+            (shown.loaded || shown.loading)
+          ) {
+            void fetchPage(v, { ...scopeOf(v), filter: 'snoozed' }, false)
           }
         }
       }
@@ -3056,6 +3205,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     tracked: tracked.size,
     cached: itemCache.size,
     steps: [...tracked.values()].reduce((n, entry) => n + entry.steps.length, 0),
+    notFound: notFound.size,
   }))
   return api
 }
@@ -3067,6 +3217,8 @@ interface InboxStats {
   cached: number
   /** Steps kept across every tracked item. */
   steps: number
+  /** Ids whose last fetch answered 404. */
+  notFound: number
 }
 
 /** The items each failed action was about, by its `actionError`. */
@@ -3185,5 +3337,5 @@ const probes = new WeakMap<InboxApi, () => InboxStats>()
  * its fetch or action. Internal: not exported from the package entries.
  */
 export function inboxStats(api: InboxApi): InboxStats {
-  return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0 }
+  return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0, notFound: 0 }
 }

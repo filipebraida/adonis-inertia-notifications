@@ -2,7 +2,7 @@ import { test } from '@japa/runner'
 
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { createInboxApi } from '../../src/client/core/inbox_store.ts'
+import { createInboxApi, inboxStats } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem } from '../../src/wire.ts'
 import { fakeBindings, fakeClock, type RecordedRequest } from './helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from './inbox_setup.ts'
@@ -22,6 +22,12 @@ const missing: HttpResponseLike = { status: 404, headers: {}, data: {} }
 const list = (items: InboxItem[], c: InboxCounts) => ok({ items, nextCursor: null, counts: c })
 const one = (it: InboxItem, c = counts(1, 1)) => ok({ item: it, counts: c })
 const ARCHIVED = '2026-12-01T10:00:00.000Z'
+/** More than the store waits before reading a "not applied" item a second time. */
+const SECOND_READ = 10_000
+const many = Array.from(
+  { length: 30 },
+  (_, n) => `0192f1c0-7a3b-7c1e-9d4f-1${String(n).padStart(11, '0')}`
+)
 
 /** `ID1` and `ID2` listed (unread); requests time out after 1 s of the fake clock. */
 async function setup(routes: Record<string, Route>) {
@@ -42,7 +48,7 @@ async function setup(routes: Record<string, Route>) {
     timeout: 1000,
     timers: clock,
   })
-  const api = createInboxApi(http, { bindings })
+  const api = createInboxApi(http, { bindings, clock })
   api.hydrate(prop({ counts: counts(2, 2) }))
   await api.view().load()
   bindings.requests.length = 0
@@ -53,11 +59,15 @@ async function setup(routes: Record<string, Route>) {
     const running = fn()
     await tick()
     clock.advance(1000)
+    await tick()
+    await tick()
+    // The second re-read, when the first one said "not applied".
+    clock.advance(SECOND_READ)
     await running
     await tick()
   }
   const urls = () => bindings.requests.map((r) => `${r.method} ${r.url}`)
-  return { api, state, ids, timeOut, urls, table }
+  return { api, state, ids, timeOut, urls, table, clock }
 }
 
 test.group('Inbox store | an action that timed out', () => {
@@ -120,10 +130,6 @@ test.group('Inbox store | an action that timed out', () => {
 
   // Fails if a large timed-out batch fetches every item one by one instead of the page.
   test('a batch of more items than a page reloads the lists instead', async ({ assert }) => {
-    const many = Array.from(
-      { length: 30 },
-      (_, n) => `0192f1c0-7a3b-7c1e-9d4f-1${String(n).padStart(11, '0')}`
-    )
     const { api, timeOut, urls } = await setup({
       [`post ${BASE}/batch`]: hang,
       [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
@@ -133,5 +139,139 @@ test.group('Inbox store | an action that timed out', () => {
     assert.include(urls(), `get ${BASE}`)
     assert.include(urls(), `get ${BASE}/counts`)
     assert.isFalse(urls().some((u) => many.some((id) => u === `get ${BASE}/${id}`)))
+  })
+
+  // Fails if an unknown outcome is rolled back on screen before the re-read lands
+  // (the row flickers back, then leaves again).
+  test('applied: the row never comes back on screen while the truth is read', async ({
+    assert,
+  }) => {
+    const { api, state, ids, timeOut } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: hang,
+      [`get ${BASE}/${ID1}`]: one(item(ID1, { archivedAt: ARCHIVED })),
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 50) }),
+    })
+    const shown: string[][] = []
+    const off = api.view().store.subscribe(() => shown.push(ids()))
+    await timeOut(() => api.archive(ID1))
+    off()
+    assert.isAbove(shown.length, 0)
+    assert.isFalse(
+      shown.some((row) => row.includes(ID1)),
+      'the archived row came back on screen'
+    )
+    assert.isNull(state().actionError)
+  })
+
+  // Fails if a "not applied" re-read settles at once: a slow request the server commits
+  // after that first read would leave the error and the old state for good.
+  test('applied late: the second re-read sees it, ends applied with no error', async ({
+    assert,
+  }) => {
+    let reads = 0
+    const { api, state, ids, clock, urls } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: hang,
+      [`get ${BASE}/${ID1}`]: () =>
+        ++reads === 1 ? one(item(ID1)) : one(item(ID1, { archivedAt: ARCHIVED })),
+      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 50) }),
+    })
+    const running = api.archive(ID1)
+    await tick()
+    clock.advance(1000)
+    await tick()
+    await tick()
+    // Between the two reads: still the optimistic state, no error yet.
+    assert.equal(reads, 1)
+    assert.deepEqual(ids(), [ID2])
+    assert.isNull(state().actionError)
+
+    clock.advance(SECOND_READ)
+    await running
+    await tick()
+    assert.equal(reads, 2)
+    assert.deepEqual(ids(), [ID2])
+    assert.isNull(state().actionError)
+    assert.deepEqual(state().counts, counts(1, 1, 50))
+    assert.lengthOf(
+      urls().filter((u) => u === `get ${BASE}/${ID1}`),
+      2
+    )
+  })
+
+  // Fails if "not applied" settles without the second read, or the second read never
+  // rolls back (the row would stay archived on screen, untrue).
+  test('never applied: two reads, then rolled back with the error', async ({ assert }) => {
+    let reads = 0
+    const { api, state, ids, timeOut } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: hang,
+      [`get ${BASE}/${ID1}`]: () => (reads++, one(item(ID1))),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+    })
+    await timeOut(() => api.archive(ID1))
+    assert.equal(reads, 2)
+    assert.deepEqual(ids(), [ID1, ID2])
+    assert.instanceOf(state().actionError, InboxTimeoutError)
+  })
+
+  // Fails if the large-batch branch skips refetching the crossed ids: a copy a fetch placed
+  // with the failed step on top, below page one, keeps the old row (here, without the
+  // title edited elsewhere) since the background reload reads page one only.
+  test('a large timed-out batch fetches again a crossed row below page one', async ({ assert }) => {
+    let reads = 0
+    const { api, state, clock, table } = await setup({
+      [`post ${BASE}/batch`]: hang,
+      [`get ${BASE}/${ID2}`]: () => (reads++, one(item(ID2, { title: 'Edited' }), counts(2, 2))),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+    })
+    // Two pages: ID2 sits on the second.
+    table[`get ${BASE}`] = ok({ items: [item(ID1)], nextCursor: ID1, counts: counts(2, 2) })
+    table[`get ${BASE}?cursor=${ID1}`] = list([item(ID2)], counts(2, 2))
+    await api.view().load()
+    await api.view().loadMore()
+    assert.deepEqual(
+      state().items.map((i) => i.id),
+      [ID1, ID2]
+    )
+
+    const running = api.batch('read', [ID2, ...many])
+    await tick()
+    // Edited elsewhere while the batch is out: fetched and placed with the read on top.
+    await api.receive({
+      event: 'changed',
+      change: { action: 'update', ids: [ID2] },
+      counts: counts(2, 2),
+    })
+    await tick()
+    const placed = state().items.find((i) => i.id === ID2)!
+    assert.equal(placed.title, 'Edited')
+    assert.isNotNull(placed.readAt)
+    clock.advance(1000)
+    await running
+    await tick()
+    const row = state().items.find((i) => i.id === ID2)!
+    assert.isAtLeast(reads, 2)
+    assert.equal(row.title, 'Edited')
+    assert.isNull(row.readAt)
+  })
+
+  // Fails if the ids known as gone outlive the inbox they belonged to (another user's
+  // 404s would make a later failed re-read look like a delete), or grow without bound.
+  test('the ids known as gone are bounded and cleared with the inbox', async ({ assert }) => {
+    const { api } = await setup({})
+    for (const id of many) {
+      await api.receive({ event: 'arrived', id, counts: counts(2, 2) })
+    }
+    await tick()
+    assert.equal(inboxStats(api).notFound, many.length)
+    const more = Array.from(
+      { length: 90 },
+      (_, n) => `0192f1c0-7a3b-7c1e-9d4f-2${String(n).padStart(11, '0')}`
+    )
+    for (const id of more) await api.receive({ event: 'arrived', id, counts: counts(2, 2) })
+    await tick()
+    assert.equal(inboxStats(api).notFound, 100)
+
+    api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
+    assert.equal(inboxStats(api).notFound, 0)
   })
 })

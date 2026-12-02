@@ -826,6 +826,39 @@ test.group('Inbox store | snooze, more cases', () => {
     assert.deepEqual(idsOf(view.store.getSnapshot().items), [A])
   })
 
+  // Fails if a snoozed view forgets it was asked for `snoozed` once it fell back to the
+  // inbox: snoozing turned on again (a later page) would leave it on `all` until the app
+  // asks again; a load naming only a category would drop the request too.
+  test('a snoozed view that fell back goes back to snoozed when snoozing turns on', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith(
+      {
+        [`get ${BASE}`]: list([item(A)], counts(1, 1)),
+        [`get ${BASE}?filter=snoozed`]: list(
+          [item(B, { snoozedUntil: later().toISOString() })],
+          counts(1, 1)
+        ),
+      },
+      { clock: manualClock() }
+    )
+    const off = ['read', 'seen', 'archive', 'unarchive']
+    api.hydrate(prop({ allowedActions: off }))
+    const view = api.view('snoozed')
+    const stop = view.store.subscribe(() => {})
+    await view.load({ filter: 'snoozed' })
+    await view.load({ category: null })
+    assert.equal(view.store.getSnapshot().filter, 'all')
+
+    api.hydrate(prop({ allowedActions: [...off, 'snooze', 'unsnooze'] }))
+    await tick()
+    await tick()
+    assert.include(urls(), `get ${BASE}?filter=snoozed`)
+    assert.equal(view.store.getSnapshot().filter, 'snoozed')
+    assert.deepEqual(idsOf(view.store.getSnapshot().items), [B])
+    stop()
+  })
+
   // Fails if `batch('seen')` gives the tracker no way to tell which ids failed.
   test("batch('seen') resolves with the ids the server took", async ({ assert }) => {
     const { api, table } = await loaded({
