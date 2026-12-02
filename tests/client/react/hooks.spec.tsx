@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode, useEffect } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import {
@@ -188,6 +189,51 @@ test.group('React hooks', (group) => {
     // Shared actions are the same functions in every view; view ones are not.
     assert.strictEqual(seen.panel.read, seen.main.read)
     assert.notStrictEqual(seen.panel.load, seen.main.load)
+  })
+
+  test('a view survives StrictMode, is released on unmount and remounts fresh', async ({
+    assert,
+  }) => {
+    const { bindings, client } = boot()
+    let title = 'first'
+    bindings.respond((req) =>
+      req.url === `${BASE}?filter=unread`
+        ? ok({ items: [item(ID1, { title })], nextCursor: null, counts: counts(1, 1) })
+        : { status: 404, headers: {}, data: {} }
+    )
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    })
+    function Panel() {
+      const { items, loaded, load } = useNotifications({ view: 'panel' })
+      useEffect(() => {
+        if (!loaded) void load({ filter: 'unread' })
+      }, [loaded, load])
+      return <span data-testid="panel">{items.map((i) => i.title).join(',')}</span>
+    }
+    const first = render(
+      <StrictMode>
+        <Panel />
+      </StrictMode>
+    )
+    await act(async () => {
+      await tick()
+    })
+    assert.equal(screen.getByTestId('panel').textContent, 'first')
+    const panel = client.inbox.view('panel')
+
+    first.unmount()
+    await act(async () => {
+      await tick()
+    })
+    // Released: the name is free, and the next mount loads it again.
+    assert.notStrictEqual(client.inbox.view('panel'), panel)
+    title = 'second'
+    render(<Panel />)
+    await act(async () => {
+      await tick()
+    })
+    assert.equal(screen.getByTestId('panel').textContent, 'second')
   })
 
   test('useToasts lists the toasts and drops a dismissed one', async ({ assert }) => {

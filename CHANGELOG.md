@@ -93,16 +93,25 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - Read and archive guesses also move `counts.categories`.
 - Tab views place items by the `tabs` each item carries (no refetch, the
   loaded pages stay); an `update` moves an item between views.
-- Views nobody renders are not reloaded in the background (they unload);
-  `inbox.releaseView(name)` forgets one; `client.destroy()` also stops the
-  inbox. The `'default'` view is always kept.
+- `inbox.releaseView(name)` forgets a view; `client.destroy()` also stops
+  the inbox. The `'default'` view is always kept.
 - `holding` in the view state; `itemHref(item)` (url rule) from `./client`
   and `./react`.
-- `onArrival` is per message (`id@at`): a `key()` re-send is announced again
-  and shows its new content; a duplicate is announced once; `update` never.
+- `onArrival` is per message: a `key()` re-send is announced again and shows
+  its new content; `update` never.
 - `markAllRead` / `archiveAll` / `markAllSeen` take `view` (the hook passes
   its own): the bound is that view's newest row; held items never count.
 - `loadMore` drops a page whose cursor a background reload replaced.
+- A `key()` re-send places its row by its new content (it leaves an
+  archived, tab or category view it no longer fits); every arrival message
+  is fetched and announced; a delete cancels all pending announcements of
+  the id; an older edit answer landing last no longer overwrites a newer one.
+- A held view also holds what an edit brings in.
+- A view is released when its last subscriber leaves (after a microtask;
+  StrictMode-safe) and stops taking changes at once; views loaded without a
+  subscriber are reloaded in place; `releaseView('default')` does nothing.
+- `markAll` from an empty acting view falls back to the other lists' rows;
+  from a tab view the counts wait for the server.
 
 ### UI foundation
 

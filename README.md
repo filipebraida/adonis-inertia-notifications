@@ -675,7 +675,10 @@ export default defineConfig({
   places arrivals and changes in a tab's list without knowing its meta. An
   array or object stored under a meta key never matches a scalar (MySQL's
   `JSON_CONTAINS` would match an array member in SQL; avoid arrays under tab
-  keys there).
+  keys there). The list (SQL) and the items' `tabs` (JS) can also disagree
+  for integers beyond 2^53, numbers with more digits than a double holds
+  (Postgres compares them exactly), and hand-written JSON with duplicate
+  keys.
 - `defineConfig` fails at boot on:
   - a category or tab key that does not start with a letter, or uses
     anything but letters, digits, `-` and `_`;
@@ -935,21 +938,31 @@ How a view decides membership:
 
 Views live as long as something renders them:
 
-- A view nobody subscribes to (no mounted `useNotifications({ view })`) is not
-  reloaded in the background (revision change, reconnect, overflow): it
-  unloads (`loaded: false`, no items), and its next `load()` fetches it
-  fresh. The `'default'` view is always kept, for code that reads
-  `client.inbox.view().store.getSnapshot()` without subscribing.
+- A view whose last subscriber leaves (the last `useNotifications({ view })`
+  unmounts) stops taking changes at once and is released on the next
+  microtask, so StrictMode's unmount/remount and a fast remount keep it. A
+  later mount gets a fresh view and loads it again; names do not pile up.
+- A view nobody ever subscribed to (`load()` called directly, a prefetch) and
+  the `'default'` view stay: they are reloaded in place in the background
+  (revision change, reconnect, more than 20 messages during a load).
 - `inbox.releaseView(name)` forgets a view at once: answers in flight are
   ignored and its functions do nothing; `view(name)` then creates a new one.
+  `releaseView('default')` does nothing: the default view is never released.
 - `client.destroy()` also stops the inbox: answers in flight are ignored and
   later calls do nothing.
 
 The bulk changes of the hook (`markAllRead`, `archiveAll`, `markAllSeen`)
 are bound to its view: the `before` bound is the newest row that view shows.
-Called on the core API without `view`, the bound is the newest row of every
-loaded list outside the archive. Either way, an item a view holds in
-`pending` was not seen and never sets the bound.
+When it shows none (empty, or the archive), or on the core API without
+`view`, the bound is the newest row of every loaded list outside the
+archive, then the newest id the bell counted. Either way, an item a view
+holds in `pending` was not seen and never sets the bound. From a tab view,
+the counts are not zeroed ahead of the answer: the change reaches items of
+other tabs and categories the browser cannot count, so only the rows it
+changes move the badge until the server answers.
+
+A held view (`holdArrivals(true)`) also holds what an edit brings into it:
+it goes to `pending`, not into `items`.
 
 `itemHref(item)` returns the url a row may render as `<a href>`, or
 `undefined` when there is none or the url rule refuses it. Render the row as
@@ -973,11 +986,15 @@ inbox.categories.map((c) => `${c.label} (${unreadCount(inbox, { category: c.key 
 per arrival message, with the item (fetched once and shared with every
 view and listener). It runs once the views that are not loading a page
 show the item; a view that is loading one shows it when that page lands.
-The same message seen twice (a duplicate delivery) is announced once; a
-`key()` re-send (the same id, a new message) is announced again, and its
-new content replaces the old row in every view. An edit (`update`) is never
-announced, nor are items a page or `loadMore()` brings, replays, or an item
-deleted before it could be fetched. It returns a function that stops it.
+Every arrival message counts: a `key()` re-send (the same id, a new
+message, even with the same stamp) is fetched and announced again, and its
+new content replaces the old row in every view, or moves it when its
+category, tab or state no longer fits (a re-sent archived item leaves the
+archive). The wire carries no message id, so a duplicate delivery would be
+announced twice; Transmit delivers each message once, and other tabs never
+relay arrivals. An edit (`update`) is never announced, nor are items a page or `loadMore()` brings, replays, or an item
+deleted (or retracted) before it could be fetched, for any pending
+announcement of that id. It returns a function that stops it.
 Each tab gets the realtime message itself; another tab's actions are never
 announced as arrivals.
 

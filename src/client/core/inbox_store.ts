@@ -238,8 +238,6 @@ const MAX_BUFFERED = 20
 const BATCH_SIZE = 100
 /** Items fetched for arrivals and edits, kept so every view and listener shares one request. */
 const MAX_CACHED = 100
-/** Arrival ids remembered so a repeated message does not announce an item twice. */
-const MAX_ANNOUNCED = 500
 
 /**
  * The unread count for a chip or a tab: the live map of the counts when the
@@ -384,7 +382,9 @@ interface ViewCtl {
   // Who renders it. A view nobody subscribes to is not reloaded in the
   // background: it unloads, and its next `load()` fetches it fresh.
   subscribers: number
+  everSubscribed: boolean
   released: boolean
+  name: string
 }
 
 /**
@@ -428,11 +428,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // to the item drops its entry, so a later reader asks again.
   const itemCache = new Map<string, Promise<InboxItem | null>>()
 
-  // Arrival messages already seen (`id@at`: a `key()` re-send is a new
-  // message, a duplicate of the same one is not), and the announcements
-  // whose item is still being fetched (a delete meanwhile cancels them).
-  const announced = new Set<string>()
-  const announcing = new Map<string, { cancelled: boolean }>()
+  // Announcements whose item is still being fetched, by id: a delete or
+  // retract meanwhile cancels every one of them.
+  const announcing = new Map<string, Set<{ cancelled: boolean }>>()
+
+  // Bumped for an item each time something says it changed (an arrival, an
+  // edit, an action). A fetch that started before the last bump is older
+  // than what a later fetch brings: it must not be placed after it.
+  const versions = new Map<string, number>()
+  const versionOf = (id: string) => versions.get(id) ?? 0
 
   const vget = (v: ViewCtl) => v.core.get()
   const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
@@ -446,7 +450,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /** Every listed item (pending ones too), by id, as the views show it now. */
   function collectKnown(): Map<string, InboxItem> {
     const known = new Map<string, InboxItem>()
-    for (const v of views.values()) {
+    for (const v of liveViews()) {
       const s = vget(v)
       for (const item of s.items) if (!known.has(item.id)) known.set(item.id, item)
       for (const item of s.pending) if (!known.has(item.id)) known.set(item.id, item)
@@ -477,9 +481,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function touched(ids: Iterable<string>, removed: boolean) {
     for (const id of ids) {
       itemCache.delete(id)
+      versions.set(id, versionOf(id) + 1)
       if (removed) {
-        const pending = announcing.get(id)
-        if (pending) pending.cancelled = true
+        for (const token of announcing.get(id) ?? []) token.cancelled = true
+        announcing.delete(id)
       }
     }
   }
@@ -584,8 +589,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     await closeBuffer(v, owner)
   }
 
-  /** Whether a background reload is worth it: someone renders the view. */
-  const isLive = (v: ViewCtl) => v.subscribers > 0 || v.core === views.get(DEFAULT_VIEW)?.core
+  /**
+   * A view whose last subscriber left (it is released on the next
+   * microtask): it takes no change, message or reload meanwhile. A view
+   * nobody ever subscribed to (`load()` called directly, a prefetch) and
+   * the default view stay live.
+   */
+  const dormant = (v: ViewCtl) => v.everSubscribed && v.subscribers === 0 && v.name !== DEFAULT_VIEW
+  const liveViews = () => [...views.values()].filter((v) => !dormant(v))
 
   /** Forgets a view's list and fetch bookkeeping; its next `load()` starts over. */
   function unload(v: ViewCtl) {
@@ -600,15 +611,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
   }
 
-  /**
-   * Reloads a view without clearing what it shows, or, when nothing
-   * renders it (the default view aside, which code may read without
-   * subscribing), unloads it: a widget that unmounted costs no request.
-   */
+  /** Reloads a view without clearing what it shows; a dormant view is skipped. */
   function reloadInBackground(v: ViewCtl): Promise<void> {
-    if (isLive(v)) return fetchPage(v, scopeOf(v), true)
-    unload(v)
-    return Promise.resolve()
+    return dormant(v) ? Promise.resolve() : fetchPage(v, scopeOf(v), true)
   }
 
   function load(v: ViewCtl, opts: InboxFilter | LoadOptions = {}): Promise<void> {
@@ -733,7 +738,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * when it stays, out when an edit took it out of the view's category or
    * tab, in when an edit brought it in.
    */
-  function placeItem(v: ViewCtl, item: InboxItem) {
+  function placeItem(v: ViewCtl, item: InboxItem, arrival = false) {
     const s = vget(v)
     if (!s.loaded || v.tombstones.has(item.id)) return
     const inItems = s.items.some((i) => i.id === item.id)
@@ -747,8 +752,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           pending: inPending ? s.pending.filter((i) => i.id !== item.id) : s.pending,
         })
       }
-    } else if (entersView(item, s) && withinLoaded(s, item.id)) {
-      vpatch(v, { items: restoreItem(s.items, item) })
+    } else if (entersView(item, s) && (arrival || withinLoaded(s, item.id))) {
+      // A held list keeps its rows still: whatever enters waits behind the pill.
+      if (s.holding) vpatch(v, { pending: restoreItem(s.pending, item) })
+      else vpatch(v, { items: arrival ? [item, ...s.items] : restoreItem(s.items, item) })
     }
   }
 
@@ -757,8 +764,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = v.seq
     await Promise.all(
       ids.map(async (id) => {
+        const version = versionOf(id)
         const item = await fetchItem(id)
-        if (item && mine === v.seq && !destroyed) placeItem(v, item)
+        // A newer change of the item started another fetch: that one places it.
+        if (item && mine === v.seq && versionOf(id) === version && !destroyed) {
+          placeItem(v, item)
+        }
       })
     )
   }
@@ -768,21 +779,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway.
     if (!s.loaded || v.tombstones.has(id)) return
-    // New items are never archived.
-    if (s.filter === 'archived') return
+    // New items are never archived, but a `key()` re-send of a listed one
+    // (the same id; the server resets its state and may change its
+    // category or meta) may have to leave an archived list.
+    const listed = s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
+    if (!listed && s.filter === 'archived') return
     const mine = v.seq
+    const version = versionOf(id)
     const item = await fetchItem(id)
-    if (!item || mine !== v.seq || v.tombstones.has(item.id)) return
-    const current = vget(v)
-    // A `key()` send reuses the id: update the row instead of duplicating it.
-    const items = replaceItem(current.items, item)
-    const pending = replaceItem(current.pending, item)
-    if (items !== current.items || pending !== current.pending) {
-      return vpatch(v, { items, pending })
-    }
-    if (!entersView(item, current)) return
-    if (current.holding) vpatch(v, { pending: restoreItem(current.pending, item) })
-    else vpatch(v, { items: [item, ...current.items] })
+    if (!item || mine !== v.seq || versionOf(id) !== version || destroyed) return
+    // In place when it still belongs, out when it no longer does, on top
+    // (or behind the pill) when it enters.
+    placeItem(v, item, true)
   }
 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
@@ -811,10 +819,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function announce(id: string) {
     if (arrivalListeners.size === 0 || !get().ready) return
     const token = { cancelled: false }
-    announcing.set(id, token)
+    let tokens = announcing.get(id)
+    if (!tokens) announcing.set(id, (tokens = new Set()))
+    tokens.add(token)
     const item = await fetchItem(id)
-    if (announcing.get(id) === token) announcing.delete(id)
-    if (!item || token.cancelled) return
+    tokens.delete(token)
+    if (tokens.size === 0 && announcing.get(id) === tokens) announcing.delete(id)
+    if (!item || token.cancelled || destroyed) return
     for (const fn of [...arrivalListeners]) fn(item)
   }
 
@@ -842,7 +853,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   ) {
     if (destroyed) return
     const startEpoch = epoch
-    const all = [...views.values()]
+    const all = liveViews()
     const before = new Map(all.map((v) => [v, vget(v)]))
     const startSeq = new Map(all.map((v) => [v, v.seq]))
     const beforeCounts = get().counts
@@ -875,7 +886,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Last writer wins: with overlapping actions, each answer's counts
       // replace the previous ones, and the final answer is the freshest.
       setCounts(res.counts)
-      for (const v of views.values()) {
+      for (const v of liveViews()) {
         if (v.buffered !== null) {
           // A page is in flight and may have been read before this change:
           // replay it on top of the page, like a message from elsewhere.
@@ -952,9 +963,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       v.tombstones.clear()
     }
     itemCache.clear()
-    announced.clear()
-    for (const token of announcing.values()) token.cancelled = true
+    for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
+    versions.clear()
   }
 
   function markAll(kind: 'read' | 'seen' | 'archive', scope: MarkAllScope = {}) {
@@ -965,14 +976,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // prop when none is loaded. An item any view holds behind its pill was
     // not seen there, so it never sets the bound, even if another list
     // shows it.
-    const lists = [...views.values()].map(vget).filter((s) => s.loaded)
+    const lists = liveViews()
+      .map(vget)
+      .filter((s) => s.loaded)
     const shown = lists.filter((s) => s.filter !== 'archived')
     const held = new Set(lists.flatMap((s) => s.pending.map((i) => i.id)))
+    const seen = (ss: InboxViewState[]) =>
+      newestId(ss.flatMap((s) => s.items).filter((i) => !held.has(i.id)))
     const actingCtl = scope.view === undefined ? undefined : views.get(scope.view)
     const acting = actingCtl ? vget(actingCtl) : undefined
-    const source = acting?.loaded && acting.filter !== 'archived' ? [acting] : shown
-    const before =
-      newestId(source.flatMap((s) => s.items).filter((i) => !held.has(i.id))) ?? latestIds[0]
+    // The acting view's rows first; a view that shows nothing (empty, or the
+    // archive) gives way to what the other lists show, then to the newest
+    // ids the bell counted (the reference bounds by "now" when no list
+    // showed anything; the prop's newest id is the closer equivalent here).
+    const own = acting?.loaded && acting.filter !== 'archived' ? seen([acting]) : undefined
+    const before = own ?? seen(shown) ?? latestIds[0]
     // The bound covers every counted item (they all sort at or below the
     // newest one the user could see), including those on pages not loaded
     // yet: counting down only the loaded rows would leave the bell showing
@@ -980,7 +998,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // loaded, the bound is a guess and the counts wait for the server.
     const c = get().counts
     let counts: InboxCounts | undefined
-    if (lists.length === 0 || shown.length > 0) {
+    // From a tab, the counts the change touches are not known here (which
+    // items of other tabs and categories it reaches is the server's to
+    // say): only the rows it changes move them, and the answer settles it.
+    if (!acting?.tab && (lists.length === 0 || shown.length > 0)) {
       if (kind === 'seen') {
         counts = { ...c, unseen: 0 }
       } else if (category === null) {
@@ -991,8 +1012,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (c.tabs) counts.tabs = zero(c.tabs)
       } else {
         // How many of the category are unseen is not known: the server says.
-        const own = c.categories?.[category] ?? 0
-        counts = { ...c, unread: Math.max(0, c.unread - own) }
+        const inCategory = c.categories?.[category] ?? 0
+        counts = { ...c, unread: Math.max(0, c.unread - inCategory) }
         if (c.categories) counts.categories = { ...c.categories, [category]: 0 }
       }
     }
@@ -1042,13 +1063,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       tombstones: new Set(),
       waiting: null,
       subscribers: 0,
+      everSubscribed: false,
       released: false,
+      name,
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
       ...core.store,
       subscribe(fn) {
         v.subscribers++
+        v.everSubscribed = true
         const off = core.store.subscribe(fn)
         let done = false
         return () => {
@@ -1056,6 +1080,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           done = true
           v.subscribers--
           off()
+          // Released once nobody renders it. Not at once: StrictMode and a
+          // fast remount unsubscribe and subscribe again in the same task.
+          if (v.subscribers === 0 && name !== DEFAULT_VIEW) {
+            queueMicrotask(() => {
+              if (v.subscribers === 0 && views.get(name) === v) api.releaseView(name)
+            })
+          }
         }
       },
     }
@@ -1255,6 +1286,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
 
     releaseView(name) {
+      // The default view is what `useNotifications()` and code reading
+      // `view().store` without subscribing rely on: it is never released.
+      if (name === DEFAULT_VIEW) return
       const v = views.get(name)
       if (!v) return
       views.delete(name)
@@ -1286,30 +1320,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The bell shows the new counts now; lists in flight wait for their page.
       setCounts(msg.counts)
       const known = collectKnown()
-      let fresh = false
       if (msg.event === 'changed') {
         const removed = msg.change.action === 'delete' || msg.change.action === 'retract'
         touched(msg.change.ids, removed)
       } else {
-        // One arrival message, whichever path brought it (and however many
-        // times): `id@at`. A `key()` re-send reuses the id with a later
-        // stamp: a new message, whose new content must be fetched.
-        const key = `${msg.id}@${msg.counts.at ?? ''}`
-        fresh = !announced.has(key)
-        if (fresh) {
-          announced.add(key)
-          if (announced.size > MAX_ANNOUNCED) {
-            announced.delete(announced.values().next().value!)
-          }
-          touched([msg.id], false)
-        }
+        // Every arrival message is a new one: a `key()` re-send reuses the id
+        // (with the same stamp, or none, when it comes fast) and its new
+        // content must be fetched. The wire carries no message id, so a
+        // duplicate delivery cannot be told from a re-send; Transmit
+        // delivers each message once and other tabs never relay arrivals.
+        touched([msg.id], false)
       }
       const work: Array<Promise<void>> = []
-      for (const v of views.values()) {
+      for (const v of liveViews()) {
         if (v.buffered !== null) hold(v, { msg, known })
         else work.push(applyToView(v, { msg, known }))
       }
-      if (msg.event === 'arrived' && fresh) work.push(announce(msg.id))
+      // Replays never come through here, so they are never announced.
+      if (msg.event === 'arrived') work.push(announce(msg.id))
       await Promise.all(work)
     },
 
