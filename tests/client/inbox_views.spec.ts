@@ -1822,3 +1822,175 @@ test.group('Inbox views | fix round 4', () => {
     assert.deepEqual(ids(v.store.getSnapshot().items), [A, B, C])
   })
 })
+
+/** Errors rethrown on a microtask, caught here so they do not end the run. */
+function catchMicrotasks() {
+  const real = globalThis.queueMicrotask
+  const errors: unknown[] = []
+  globalThis.queueMicrotask = (fn) =>
+    real(() => {
+      try {
+        fn()
+      } catch (error) {
+        errors.push(error)
+      }
+    })
+  return {
+    errors,
+    restore: () => {
+      globalThis.queueMicrotask = real
+    },
+  }
+}
+
+test.group('Inbox views | listeners and records', () => {
+  test('an onChange listener that throws does not undo the action nor stop the others', async ({
+    assert,
+    cleanup,
+  }) => {
+    const caught = catchMicrotasks()
+    cleanup(caught.restore)
+    const { api, all, snap, shared } = await twoViews({
+      [`post ${BASE}/${A}/read`]: change('read', [A], counts(1, 1, 6)),
+    })
+    const boom = new Error('listener')
+    const seen: RealtimeMessage[] = []
+    api.onChange(() => {
+      throw boom
+    })
+    api.onChange((m) => seen.push(m))
+    await api.read(A)
+    await tick()
+    assert.isNotNull(snap(all).items.find((i) => i.id === A)!.readAt)
+    assert.isNull(shared().actionError)
+    assert.equal(shared().counts.unread, 1)
+    assert.lengthOf(seen, 1)
+    assert.deepEqual(caught.errors, [boom])
+  })
+
+  test('an onArrival listener that throws does not stop the others nor reject receive()', async ({
+    assert,
+    cleanup,
+  }) => {
+    const caught = catchMicrotasks()
+    cleanup(caught.restore)
+    const { api } = await twoViews({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW), counts: counts(3, 3) }),
+    })
+    const boom = new Error('listener')
+    const announced: string[] = []
+    api.onArrival(() => {
+      throw boom
+    })
+    api.onArrival((i) => announced.push(i.id))
+    await api.receive(arrived(NEW, counts(3, 3, 5)))
+    await tick()
+    assert.deepEqual(announced, [NEW])
+    assert.deepEqual(caught.errors, [boom])
+  })
+
+  test('an own completion replayed on a fetched copy keeps the result the server sent', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const answer = deferred<HttpResponseLike>()
+    const { api, all, snap, table } = await twoViews({
+      [`get ${BASE}/${A}`]: () => answer.promise,
+    })
+    table[`post ${BASE}/${A}/complete`] = () => post.promise
+    const server = { action: 0, message: 'Approved by Ana', completedAt: '2026-12-01T10:00:00Z' }
+    const completing = api.complete(A, 0)
+    const editing = api.receive({
+      event: 'changed',
+      change: { action: 'update', ids: [A] },
+      counts: counts(2, 2, 5),
+    })
+    answer.resolve(
+      ok({
+        item: item(A, { title: 'new', readAt: 'x', seenAt: 'x', result: server }),
+        counts: counts(1, 1),
+      })
+    )
+    await editing
+    await tick()
+    const row = snap(all).items.find((i) => i.id === A)!
+    assert.equal(row.title, 'new')
+    assert.deepEqual(row.result, server)
+    post.resolve(change('complete', [A], counts(1, 1, 6)))
+    await completing
+    assert.deepEqual(snap(all).items.find((i) => i.id === A)!.result, server)
+  })
+
+  test('a page that lands during an own completion keeps the result the server sent', async ({
+    assert,
+  }) => {
+    const post = deferred<HttpResponseLike>()
+    const server = { action: 0, message: 'Approved by Ana', completedAt: '2026-12-01T10:00:00Z' }
+    const { api, all, snap, table } = await twoViews()
+    table[`post ${BASE}/${A}/complete`] = () => post.promise
+    const completing = api.complete(A, 0)
+    table[`get ${BASE}`] = list([item(A, { readAt: 'x', seenAt: 'x', result: server }), item(C)])
+    await all.load()
+    post.resolve(change('complete', [A], counts(1, 1, 6)))
+    await completing
+    assert.deepEqual(snap(all).items.find((i) => i.id === A)!.result, server)
+  })
+
+  test('a full page that lands during an unanswered delete does not show the item', async ({
+    assert,
+  }) => {
+    const removing = deferred<HttpResponseLike>()
+    const { api, all, unread, snap, table } = await twoViews()
+    table[`post ${BASE}/${A}/delete`] = () => removing.promise
+    const pr = api.remove(A)
+    await all.load()
+    await unread.load()
+    assert.deepEqual(ids(snap(all).items), [B, C])
+    assert.deepEqual(ids(snap(unread).items), [C])
+    removing.resolve(change('delete', [A], counts(1, 1, 6)))
+    await pr
+    assert.deepEqual(ids(snap(all).items), [B, C])
+  })
+
+  test('a full page during a delete that then fails brings the item back', async ({ assert }) => {
+    const removing = deferred<HttpResponseLike>()
+    const { api, all, snap, table } = await twoViews({
+      [`get ${BASE}/${A}`]: ok({ item: item(A), counts: counts(2, 2) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 7) }),
+    })
+    table[`post ${BASE}/${A}/delete`] = () => removing.promise
+    const pr = api.remove(A)
+    await all.load()
+    assert.deepEqual(ids(snap(all).items), [B, C])
+    removing.resolve(fail(500))
+    await pr
+    await tick()
+    assert.deepEqual(ids(snap(all).items), [A, B, C])
+  })
+
+  test('a long-lived record drops the steps nothing can replay anymore', async ({ assert }) => {
+    const { api, table } = await twoViews()
+    const answers: Array<ReturnType<typeof deferred<HttpResponseLike>>> = []
+    const later = () => {
+      const d = deferred<HttpResponseLike>()
+      answers.push(d)
+      return d.promise
+    }
+    table[`post ${BASE}/${A}/read`] = later
+    table[`post ${BASE}/${A}/unread`] = later
+    // Always one action open on the item, so its record is never dropped.
+    let previous = api.read(A)
+    for (let i = 0; i < 12; i++) {
+      const next = i % 2 === 0 ? api.unread(A) : api.read(A)
+      answers[i].resolve(change(i % 2 === 0 ? 'read' : 'unread', [A], counts(2, 2, 10 + i)))
+      await previous
+      previous = next
+    }
+    assert.equal(inboxStats(api).tracked, 1)
+    assert.isAtMost(inboxStats(api).steps, 2)
+    answers[12].resolve(change('unread', [A], counts(2, 2, 30)))
+    await previous
+    assert.equal(inboxStats(api).tracked, 0)
+    assert.equal(inboxStats(api).steps, 0)
+  })
+})

@@ -1018,6 +1018,8 @@ deleted (or retracted) before it could be fetched, for any pending
 announcement of that id. It returns a function that stops it.
 Each tab gets the realtime message itself; another tab's actions are never
 announced as arrivals.
+A listener that throws does not stop the others: its error is rethrown on
+a microtask, so it shows in the console without affecting the inbox.
 
 ```ts
 const stop = getNotificationsClient()!.inbox.onArrival((item) => playSound(item))

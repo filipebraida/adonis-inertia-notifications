@@ -132,6 +132,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - Items entering a held view through an action or another tab wait in
   `pending`; entries and `showPending()` keep id order.
 - Subscribing to a released view whose name is free brings it back.
+- A listener passed to `onChange` or `onArrival` that throws no longer rolls
+  back an action the server applied, skips the other listeners (the
+  cross-tab relay among them) or rejects `receive()`: its error is rethrown
+  on a microtask.
+- A copy fetched (or a page loaded) during an own `complete()` keeps the
+  result the server stored instead of the local guess. A full page that
+  lands while an own `remove()` waits for its answer leaves the item out.
+- The per-item record of local steps drops the ones nothing can replay
+  anymore, so overlapping actions on one item no longer grow it.
 
 ### UI foundation
 
