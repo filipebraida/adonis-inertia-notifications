@@ -1998,7 +1998,7 @@ export class InboxManager {
    * {@link RELOOKUP_ATTEMPTS} times; by id the item no longer has that id,
    * and `null` says nothing was done. `write` returns {@link MOVED} when its
    * write hit no row, which counts as a lost attempt too. A deadlock rolls
-   * back the attempt and runs it again.
+   * back the attempt and runs it again; one on the last attempt is thrown.
    */
   async #onLockedRow<T>(
     target: NotifiableRef,
@@ -2025,7 +2025,9 @@ export class InboxManager {
           return row ? write(trx, row) : MOVED
         })
       } catch (error) {
-        if (!isDeadlock(error)) throw error
+        // The last attempt's deadlock is the caller's to see: falling out
+        // of the loop would report it as "no such item".
+        if (!isDeadlock(error) || attempt === RELOOKUP_ATTEMPTS - 1) throw error
         continue
       }
       if (outcome !== MOVED) return outcome

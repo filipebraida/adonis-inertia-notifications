@@ -141,4 +141,41 @@ test.group('InboxManager | key() re-sends and wakes that deadlock', (group) => {
     assert.isNull(rows[0].snoozedUntil)
     assert.deepEqual(errors, [])
   })
+
+  // Fails if #onLockedRow falls out of its loop after the last deadlock and
+  // answers "no such item" (false), as if the row did not exist.
+  test('a by-key action deadlocked on every attempt throws the deadlock', async ({ assert }) => {
+    const { manager, status, failTransactions } = await setup()
+    await manager.store(me, status('Exporting'))
+
+    const restore = failTransactions(5)
+    try {
+      await assert.rejects(
+        () => manager.update(me, 'export-7', status('Ready')),
+        'Deadlock found when trying to get lock'
+      )
+    } finally {
+      restore()
+    }
+    const row = await InboxNotification.query().where('unique_key', 'export-7').firstOrFail()
+    assert.equal(row.data.title, 'Exporting')
+  })
+
+  // Fails if the rethrow above came before the last attempt: four deadlocks
+  // in a row still end in a write.
+  test('a by-key action deadlocked four times in a row is written on the fifth', async ({
+    assert,
+  }) => {
+    const { manager, status, failTransactions } = await setup()
+    await manager.store(me, status('Exporting'))
+
+    const restore = failTransactions(4)
+    try {
+      assert.isTrue(await manager.update(me, 'export-7', status('Ready')))
+    } finally {
+      restore()
+    }
+    const row = await InboxNotification.query().where('unique_key', 'export-7').firstOrFail()
+    assert.equal(row.data.title, 'Ready')
+  })
 })
