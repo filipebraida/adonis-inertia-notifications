@@ -31,8 +31,9 @@ export default defineConfig({
   // Read or archived items older than this many days are removed by the inbox:prune command.
   // pruneAfterDays: 90,
 
-  // Turn individual inbox actions off.
-  // actions: { unread: true, archive: true, delete: true, complete: true },
+  // Turn individual inbox actions off. Snoozing off still ends the snoozes
+  // already made; muting off keeps the stored mutes, unapplied.
+  // actions: { unread: true, archive: true, delete: true, complete: true, snooze: true, mute: true },
 
   // Push inbox changes to the browser through @adonisjs/transmit when it is
   // installed. Set to false to stay offline even with Transmit registered.
@@ -49,7 +50,7 @@ export default defineConfig({
   // or a chosen subset in order, such as ['billing', { key: 'deploys', label: 'Releases' }].
   // categoryFilter: false,
 
-  // Extra tabs after All, Unread and Archived: the items of a category, with
+  // Extra tabs after All, Unread, Snoozed and Archived: the items of a category, with
   // given .with() meta values, or both.
   // tabs: [
   //   { key: 'production', label: 'Production', category: 'deploys', meta: { env: 'prod' } },
@@ -57,4 +58,18 @@ export default defineConfig({
 
   // Let users select items to change them together.
   // selectable: true,
+
+  // Table of the muted groups (threads). The published migration hardcodes
+  // 'inbox_mutes': if you change it here, rename it in the migration too.
+  // mutesTable: 'inbox_mutes',
+
+  // At most limit notifications of a category reach a recipient every
+  // seconds; the rest are stored and arrive quietly. Needs @adonisjs/limiter
+  // (node ace add @adonisjs/limiter). Off by default.
+  // throttle: {
+  //   comments: { limit: 5, seconds: 60 },
+  // },
+
+  // The store of config/limiter.ts the throttle counts in; its default store when unset.
+  // throttleStore: 'redis',
 })
