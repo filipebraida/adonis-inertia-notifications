@@ -402,6 +402,29 @@ test.group('HTTP routes', (group) => {
     assert.equal(await status(api.post('/seen/items', { ids: ['nope'] })), 422)
   })
 
+  test('POST /seen/items sets seen_at only where it was null and leaves read_at alone', async ({
+    assert,
+  }) => {
+    const { api, seed, manager } = await setup()
+    const [fresh, alreadySeen, read] = await seed(me, 3)
+    await manager.mark(me, [alreadySeen], 'seen')
+    await manager.mark(me, [read], 'read')
+    const before = await manager.find(me, alreadySeen)
+    const readBefore = await manager.find(me, read)
+
+    const res = await api.post('/seen/items', { ids: [fresh, alreadySeen, read] })
+    assert.deepEqual(res.body.change, { action: 'seen', ids: [fresh] })
+
+    const freshRow = await manager.find(me, fresh)
+    assert.isNotNull(freshRow!.seenAt)
+    assert.isNull(freshRow!.readAt)
+    const seenRow = await manager.find(me, alreadySeen)
+    assert.equal(seenRow!.seenAt!.toMillis(), before!.seenAt!.toMillis())
+    assert.isNull(seenRow!.readAt)
+    const readRow = await manager.find(me, read)
+    assert.equal(readRow!.readAt!.toMillis(), readBefore!.readAt!.toMillis())
+  })
+
   test('batch ignores ids of other users', async ({ assert }) => {
     const { api, seed, manager } = await setup()
     const mine = await seed(me, 2)

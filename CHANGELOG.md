@@ -34,7 +34,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **`inbox.page()`:** applies `tab` and `category` (query string or options)
   and returns them in its props (`{ filter, tab, category, notifications }`).
 - **Config:** a tab with neither `category` nor `meta` is rejected. Tab
-  `meta` throws on databases other than Postgres, MySQL and SQLite.
+  `meta` requires Postgres, MySQL or SQLite: another database fails the
+  boot (checked by the provider from the connection config).
+- **`inbox.page()`:** validates each query field on its own (a bad
+  `per_page` no longer drops `tab`); an unknown `tab` / `category` option
+  throws `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY`, and so does
+  `list({ tab })` with an unknown key.
 - **Client toast API:** `show(title, opts)` instead of a `ToastData`-like
   object; the store state is `{ toasts, queued }`; queued instead of dropped
   beyond the limit; `runAction(id, index, event?)` runs a toast's action

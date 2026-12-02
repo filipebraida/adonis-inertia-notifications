@@ -38,3 +38,21 @@ export const E_INBOX_NO_ROUTER = createError(
   'E_INBOX_NO_ROUTER',
   500
 )
+
+/**
+ * A tab key the config does not have, passed by the app's own code
+ * (`list({ tab })`, `page(ctx, { tab })`). Request input never gets here:
+ * the routes answer 422 and `page()` ignores an unknown `?tab=`.
+ */
+export const E_INBOX_UNKNOWN_TAB = createError<[string]>(
+  'Unknown inbox tab "%s": it is not in the "tabs" of config/inbox.ts',
+  'E_INBOX_UNKNOWN_TAB',
+  500
+)
+
+/** Same as `E_INBOX_UNKNOWN_TAB`, for a category once `categories` are configured. */
+export const E_INBOX_UNKNOWN_CATEGORY = createError<[string]>(
+  'Unknown inbox category "%s": it is not in the "categories" of config/inbox.ts',
+  'E_INBOX_UNKNOWN_CATEGORY',
+  500
+)

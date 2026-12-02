@@ -532,6 +532,52 @@ test.group('InboxManager.page', (group) => {
     assert.lengthOf(page.props.notifications.data, 2)
   })
 
+  test('a bad unrelated query param does not drop a valid tab or category', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    const urgent = await manager.store(
+      me,
+      InboxMessage.make('Urgent').type('test').category('security').with({ urgent: true })
+    )
+    await manager.store(me, InboxMessage.make('Bill').type('test').category('billing'))
+
+    const ctx = makeCtx({
+      auth: withUser(),
+      url: '/?tab=urgent&category=security&per_page=500&cursor=nope',
+    })
+    const props = await manager.page(ctx)
+    assert.equal(props.tab, 'urgent')
+    assert.equal(props.category, 'security')
+    const page: any = await (ctx as any).inertia.render('n', props)
+    assert.deepEqual(
+      page.props.notifications.data.map((item: any) => item.id),
+      [urgent!.id]
+    )
+    // And a bad tab keeps a valid category.
+    const other = makeCtx({ auth: withUser(), url: '/?tab=nope&category=billing' })
+    const otherProps = await manager.page(other)
+    assert.isNull(otherProps.tab)
+    assert.equal(otherProps.category, 'billing')
+  })
+
+  test('an unknown tab or category given as an option throws, naming it', async ({ assert }) => {
+    const { manager } = await setup(CENTER)
+    const ctx = makeCtx({ auth: withUser() })
+    try {
+      await manager.page(ctx, { tab: 'nope' })
+      assert.fail('should have thrown')
+    } catch (error: any) {
+      assert.equal(error.code, 'E_INBOX_UNKNOWN_TAB')
+      assert.include(error.message, '"nope"')
+    }
+    try {
+      await manager.page(ctx, { category: 'ghost' })
+      assert.fail('should have thrown')
+    } catch (error: any) {
+      assert.equal(error.code, 'E_INBOX_UNKNOWN_CATEGORY')
+      assert.include(error.message, '"ghost"')
+    }
+  })
+
   test('throws a 401 without a user', async ({ assert }) => {
     const { manager } = await setup()
     try {

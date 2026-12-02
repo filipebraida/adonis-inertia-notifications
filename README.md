@@ -398,7 +398,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `resolveContextUsing((ctx) => tenantId)`                     | How the tenant of a request is found. Without it, items are tenantless.                     |
 | `resolveNotifiableUsing((ctx) => ({ type, id }) \| null)`    | How the notifiable of a request is found (sync or async). Without it: `auth.user`.          |
 | `targetFor(ctx)`                                             | The target of the request (resolver, or the logged-in user), or `null`.                     |
-| `page(ctx, { filter?, tab?, category? })`                    | Props for a full notifications page: `{ filter, tab, category, notifications }` (an Inertia scroll prop). `tab` and `category` also come from `?tab=` / `?category=`; the options win. |
+| `page(ctx, { filter?, tab?, category? })`                    | Props for a full notifications page: `{ filter, tab, category, notifications }` (an Inertia scroll prop). `tab` and `category` also come from `?tab=` / `?category=` (a bad query field is ignored on its own); the options win, and an unknown one throws `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY`. |
 | `prune(days?)`                                               | Delete items read or archived more than `days` ago (default `pruneAfterDays`).              |
 
 > **Who is the notifiable on the reading side?** By default the routes, the
@@ -668,14 +668,20 @@ export default defineConfig({
   value (`3` is not `'3'`, `true` is not `1`). Archived items stay out, like
   **All**; `?filter=unread` narrows a tab to its unread items, and
   `?filter=archived` switches it to its archived items.
-- `defineConfig` fails at boot on: a category or tab key that does not start
-  with a letter or uses anything but letters, digits, `-` and `_`; a duplicate
-  tab key; a tab named after a built-in filter (`all`, `unread`, `archived`,
-  `snoozed`); a tab entry that is not an object; a tab with neither
-  `category` nor `meta` (it would match everything: that is **All**); a tab category that is not among the configured `categories`
-  (when any are configured); a meta key with anything but letters, digits and
-  `_`; a meta value that is not a string, a finite number or a boolean; a
-  missing label.
+- Tab `meta` requires PostgreSQL, MySQL or SQLite (the app fails at boot
+  otherwise); tabs with only a `category` work on any database.
+- `defineConfig` fails at boot on:
+  - a category or tab key that does not start with a letter, or uses
+    anything but letters, digits, `-` and `_`;
+  - a duplicate tab key, or one named after a built-in filter (`all`,
+    `unread`, `archived`, `snoozed`);
+  - a tab entry that is not an object, or a tab with neither `category`
+    nor `meta` (it would match everything: that is **All**);
+  - a tab category that is not among the configured `categories` (when
+    any are configured);
+  - a meta key with anything but letters, digits and `_`, or a meta value
+    that is not a string, a finite number or a boolean;
+  - a missing label.
 
 ## Client
 

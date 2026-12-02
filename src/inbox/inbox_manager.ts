@@ -7,7 +7,12 @@ import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { v7 } from 'uuid'
 
-import { E_INBOX_MISSING_TYPE, E_INBOX_UNAUTHENTICATED } from '../errors.js'
+import {
+  E_INBOX_MISSING_TYPE,
+  E_INBOX_UNAUTHENTICATED,
+  E_INBOX_UNKNOWN_CATEGORY,
+  E_INBOX_UNKNOWN_TAB,
+} from '../errors.js'
 import { listValidator } from '../http/validators.js'
 import type {
   InboxBroadcaster,
@@ -92,6 +97,17 @@ export class InboxManager {
    */
   setBroadcaster(broadcaster: InboxBroadcaster | null): void {
     this.#broadcaster = broadcaster
+  }
+
+  /**
+   * The `client` of the connection the inbox uses (the default one), read
+   * from its config without opening it. The provider checks it at boot.
+   *
+   * @internal
+   */
+  connectionClient(): string | undefined {
+    const client = this.db.getRawConnection(this.db.primaryConnectionName)?.config.client
+    return typeof client === 'string' ? client : undefined
   }
 
   /**
@@ -302,7 +318,7 @@ export class InboxManager {
       const tab = this.config.tabs.find((candidate) => candidate.key === opts.tab)
       // The routes validate the key first; a direct call with a stale key
       // is a bug in the caller, not an empty tab.
-      if (!tab) throw new Error(`Unknown inbox tab "${opts.tab}"`)
+      if (!tab) throw new E_INBOX_UNKNOWN_TAB([opts.tab])
       const { sql, bindings } = tabCondition(query.client, tab)
       query.whereRaw(`(${sql})`, bindings as any[])
     }
@@ -504,6 +520,14 @@ export class InboxManager {
    * an infinite-scroll prop fed by the same cursor as the JSON route: the
    * client asks for the next page with `?cursor=<last id>`, and `per_page`
    * works the same way too.
+   *
+   * `tab` and `category` come from `?tab=` and `?category=` (the links of
+   * the page's tabs and chips) unless given as options, which win. Each
+   * query field is checked on its own: a bad one (a stale link) is ignored
+   * without dropping the others. A `tab` option that is not a configured
+   * tab throws `E_INBOX_UNKNOWN_TAB`, and a `category` option outside the
+   * configured categories (when any are) throws `E_INBOX_UNKNOWN_CATEGORY`:
+   * those come from the app's code, not from the user.
    */
   async page(
     ctx: HttpContext,
@@ -514,17 +538,24 @@ export class InboxManager {
     const inertia = (ctx as unknown as { inertia?: Inertia<any> }).inertia
     if (!inertia) throw new Error('inbox.page() needs the Inertia middleware to run first')
 
-    // Same rules as the list route, but a bad query string (a stale or
-    // hand-edited link) falls back to the first page instead of failing:
-    // a validation error on a GET page would only redirect back to itself.
-    this.#pageValidator ??= listValidator(this.config)
-    const [error, query] = await this.#pageValidator.tryValidate(ctx.request.qs())
-    const cursor = error ? undefined : query.cursor
-    const perPage = error ? undefined : query.per_page
-    // Options win over the query string, which the page's tab and category
-    // links set (`?tab=`, `?category=`), as the reference's page does.
-    const tab = opts.tab ?? (error ? undefined : query.tab)
-    const category = opts.category ?? (error ? undefined : query.category)
+    if (opts.tab !== undefined && !this.config.tabs.some((t) => t.key === opts.tab)) {
+      throw new E_INBOX_UNKNOWN_TAB([opts.tab])
+    }
+    const categories = Object.keys(this.config.categories)
+    if (
+      opts.category !== undefined &&
+      categories.length > 0 &&
+      !categories.includes(opts.category)
+    ) {
+      throw new E_INBOX_UNKNOWN_CATEGORY([opts.category])
+    }
+
+    const query = await this.#pageQuery(ctx.request.qs())
+    const cursor = query.cursor
+    const perPage = query.per_page
+    // Options win over the query string, as the reference's page does.
+    const tab = opts.tab ?? query.tab
+    const category = opts.category ?? query.category
 
     const filter = opts.filter ?? 'all'
     const { rows, nextCursor } = await this.list(target, {
@@ -550,6 +581,28 @@ export class InboxManager {
       })
     )
     return { filter, tab: tab ?? null, category: category ?? null, notifications }
+  }
+
+  /**
+   * Same rules as the list route, but a bad field (a stale or hand-edited
+   * link) is dropped instead of failing the page: a validation error on a
+   * GET page would only redirect back to itself. Each field is validated
+   * alone, so a bad `per_page` never costs the page its `tab`.
+   */
+  async #pageQuery(qs: Record<string, unknown>) {
+    this.#pageValidator ??= listValidator(this.config)
+    const valid: {
+      tab?: string
+      category?: string
+      cursor?: string
+      per_page?: number
+    } = {}
+    for (const field of ['tab', 'category', 'cursor', 'per_page'] as const) {
+      if (qs[field] === undefined) continue
+      const [error, value] = await this.#pageValidator.tryValidate({ [field]: qs[field] })
+      if (!error) Object.assign(valid, { [field]: value[field] })
+    }
+    return valid
   }
 
   /**

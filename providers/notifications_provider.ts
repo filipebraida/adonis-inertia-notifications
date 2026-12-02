@@ -4,6 +4,7 @@ import type { ApplicationService } from '@adonisjs/core/types'
 import { defineConfig } from '../src/define_config.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
+import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
 import { setActiveManager, setInboxUrlResolver, setRouteUrlBuilder } from '../src/registry.js'
 import { ToastQueue } from '../src/toast/toast_queue.js'
@@ -22,6 +23,7 @@ export default class NotificationsProvider {
   async boot() {
     const manager = await this.app.container.make('inbox.manager')
     InboxNotification.table = manager.config.table
+    await this.#checkTabMeta(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its
     // routes; until this one does, the url falls back to the config.
@@ -55,6 +57,19 @@ export default class NotificationsProvider {
     HttpContext.getter('toast', () => new ToastQueue(), true)
 
     await this.#wireRealtime(manager)
+  }
+
+  /**
+   * Tab meta needs JSON functions the package only writes for Postgres,
+   * MySQL and SQLite. Checked here so a wrong database fails the boot rather
+   * than every user's first request. Only the connection config is read
+   * (the inbox uses the default connection): no connection is opened, so
+   * commands that never touch the database are unaffected.
+   */
+  async #checkTabMeta(manager: InboxManager) {
+    if (!manager.config.tabs.some((tab) => Object.keys(tab.meta ?? {}).length > 0)) return
+    const client = manager.connectionClient()
+    if (client) assertTabMetaSupported(client, manager.config.tabs)
   }
 
   /**

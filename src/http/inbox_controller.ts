@@ -147,6 +147,7 @@ export class InboxController {
    * always allowed, like `/seen`.
    */
   seenItems = this.#handle(async (ctx, target) => {
+    this.#ensureEnabled('seen')
     const payload = await seenItemsValidator.validate(ctx.request.all())
     const ids = await this.manager.mark(target, payload.ids, 'seen', this.#exceptUid(ctx))
     return this.#changed(target, { action: 'seen', ids })

@@ -45,6 +45,34 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
 /** The dialects whose JSON functions `tabCondition` writes for SQLite. */
 const SQLITE_DIALECTS = new Set(['sqlite3', 'better-sqlite3', 'libsql'])
 
+/**
+ * Every Lucid dialect name, and connection `client` name, that `tabCondition`
+ * can write tab meta for. Clients and dialects are both listed so the boot
+ * check can read the connection config without opening a connection.
+ */
+const META_CLIENTS = new Set([
+  'postgres',
+  'pg',
+  'postgresql',
+  'mysql',
+  'mysql2',
+  ...SQLITE_DIALECTS,
+])
+
+/**
+ * Fails when a tab filters by meta on a database whose JSON functions the
+ * package does not write. The provider calls it at boot with the client of
+ * the connection; `tabCondition` repeats it per query as a second line.
+ */
+export function assertTabMetaSupported(
+  dialectOrClient: string,
+  tabs: Pick<InboxTabConfig, 'meta'>[]
+): void {
+  if (META_CLIENTS.has(dialectOrClient)) return
+  if (!tabs.some((tab) => Object.keys(tab.meta ?? {}).length > 0)) return
+  throw new Error(`adonis-inertia-notifications: tab meta is not supported on ${dialectOrClient}`)
+}
+
 /** A piece of SQL with its bindings, to use in `whereRaw()` or inside a `CASE`. */
 export type SqlCondition = { sql: string; bindings: unknown[] }
 
@@ -71,6 +99,7 @@ export function tabCondition(
   const meta = Object.entries(tab.meta ?? {})
   if (meta.length > 0) {
     const dialect = client.dialect.name
+    assertTabMetaSupported(dialect, [tab])
     if (dialect === 'postgres') {
       // jsonb containment is typed: {"n": 3} does not contain {"n": "3"}.
       parts.push(`data->'meta' @> CAST(? AS jsonb)`)
