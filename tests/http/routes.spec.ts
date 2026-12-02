@@ -374,6 +374,22 @@ test.group('HTTP routes', (group) => {
     assert.deepEqual(read.body.change, { action: 'read', ids })
   })
 
+  test('bulk routes take a tab, validated like the list route', async ({ assert }) => {
+    const { api, seed } = await setup(CENTER)
+    const [prod] = await seed(me, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    const [bill] = await seed(me, 1, (m) => m.category('billing'))
+    const [foreign] = await seed(other, 1, (m) => m.category('deploys').with({ env: 'prod' }))
+    for (const path of ['/read', '/seen', '/archive']) {
+      assert.equal(await status(api.post(path, { tab: 'nope' })), 422, path)
+    }
+    const read = await api.post('/read', { tab: 'production' })
+    assert.deepEqual(read.body.change, { action: 'read', ids: [prod] })
+    assert.notInclude(read.body.change.ids, bill)
+    assert.notInclude(read.body.change.ids, foreign)
+    const none = await api.post('/archive', { tab: 'production', category: 'billing' })
+    assert.deepEqual(none.body.change, { action: 'archive', ids: [] })
+  })
+
   test('without categories, bulk routes take any category', async ({ assert }) => {
     const { api, seed } = await setup()
     const ids = await seed(me, 1, (m) => m.category('anything'))

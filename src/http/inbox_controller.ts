@@ -119,7 +119,7 @@ export class InboxController {
       const ids = await this.manager.markAll(
         target,
         action,
-        { before: payload.before, category: payload.category },
+        { before: payload.before, category: payload.category, tab: payload.tab },
         this.#exceptUid(ctx)
       )
       return this.#changed(target, { action, ids })

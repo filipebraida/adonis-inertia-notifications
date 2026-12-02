@@ -42,15 +42,17 @@ export function listValidator(
 }
 
 /**
- * `category` follows the list route's rule: a configured key once any is
- * configured, anything stored otherwise. No `tab`: as in the reference,
- * "mark all" acts on the whole visible list or on one category.
+ * `category` and `tab` follow the list route's rules, so "mark all" acts on
+ * exactly the list on screen: the whole inbox, one category, one tab, or a
+ * category within a tab.
  */
-export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories'>) {
+export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories' | 'tabs'>) {
+  const tabs = config.tabs.map((tab) => tab.key)
   return vine.compile(
     vine.object({
       before: vine.string().uuid().optional(),
       category: categoryRule(config),
+      tab: vine.string().in(tabs).optional(),
     })
   )
 }

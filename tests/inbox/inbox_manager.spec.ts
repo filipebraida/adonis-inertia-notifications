@@ -283,6 +283,32 @@ test.group('InboxManager | categories and tabs', (group) => {
     assert.deepEqual(matchingTabs(all[0], []), [])
   })
 
+  test('markAll narrows to a tab, with the category, for this notifiable only', async ({
+    assert,
+  }) => {
+    const { manager, seed, col } = await setup(CENTER)
+    const build = (m: InboxMessage) => m.category('deploys').with({ env: 'prod' })
+    const prod = await seed(me, 2, build)
+    const [staging] = await seed(me, 1, (m) => m.category('deploys').with({ env: 'staging' }))
+    const [bill] = await seed(me, 1, (m) => m.category('billing'))
+    const [foreign] = await seed(other, 1, build)
+    const [inOrg] = await seed(meInOrg, 1, build)
+
+    assert.deepEqual(
+      await manager.markAll(me, 'read', { tab: 'production', before: prod[1] }),
+      prod
+    )
+    for (const id of [staging, bill, foreign, inOrg]) assert.isNull(await col(id, 'read_at'))
+    // Tab AND category: billing is not in the production tab.
+    assert.deepEqual(
+      await manager.markAll(me, 'seen', { tab: 'production', category: 'billing' }),
+      []
+    )
+    assert.deepEqual(await manager.markAll(me, 'archive', { tab: 'money' }), [bill])
+    assert.isNull(await col(staging, 'archived_at'))
+    await assert.rejects(() => manager.markAll(me, 'read', { tab: 'nope' }), /Unknown inbox tab/)
+  })
+
   test('tab, category and filter compose', async ({ assert }) => {
     const { manager, seed, idsOf } = await setup(CENTER)
     const [read, unread, archived] = await seed(me, 3, (m) =>

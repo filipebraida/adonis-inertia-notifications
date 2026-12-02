@@ -314,14 +314,7 @@ export class InboxManager {
       query.whereNull('archived_at')
       if (opts.filter === 'unread') query.whereNull('read_at')
     }
-    if (opts.tab !== undefined) {
-      const tab = this.config.tabs.find((candidate) => candidate.key === opts.tab)
-      // The routes validate the key first; a direct call with a stale key
-      // is a bug in the caller, not an empty tab.
-      if (!tab) throw new E_INBOX_UNKNOWN_TAB([opts.tab])
-      const { sql, bindings } = tabCondition(query.client, tab)
-      query.whereRaw(`(${sql})`, bindings as any[])
-    }
+    if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
     if (opts.category) query.where('category', opts.category)
     if (opts.cursor) query.where('id', '<', opts.cursor)
 
@@ -364,15 +357,28 @@ export class InboxManager {
    * Returns the ids that changed, like `mark()`, so the HTTP response can
    * carry the same change the other tabs receive.
    */
+  /**
+   * Narrows a query (already scoped to the notifiable and tenant) to a
+   * configured tab. The routes validate the key first; a direct call with a
+   * stale key is a bug in the caller, not an empty tab.
+   */
+  #whereTab(query: InboxQuery, key: string) {
+    const tab = this.config.tabs.find((candidate) => candidate.key === key)
+    if (!tab) throw new E_INBOX_UNKNOWN_TAB([key])
+    const { sql, bindings } = tabCondition(query.client, tab)
+    query.whereRaw(`(${sql})`, bindings as any[])
+  }
+
   async markAll(
     target: NotifiableRef,
     action: 'read' | 'seen' | 'archive',
-    opts: { before?: string; category?: string } = {},
+    opts: { before?: string; category?: string; tab?: string } = {},
     exceptUid?: string
   ): Promise<string[]> {
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereNull('archived_at'), action)
       if (opts.before) query.where('id', '<=', opts.before)
+      if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
       if (opts.category) query.where('category', opts.category)
       return this.#apply(trx, query, action)
     })

@@ -31,6 +31,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   configured, and `GET /` for an unknown `tab`. `POST /batch` answers 404
   with `selectable: false`; `POST /seen/items` (`inbox.seen_items`, body
   `{ ids }`) marks items seen regardless of `selectable`.
+- **Routes:** the bulk routes (`POST /read`, `/seen`, `/archive`) accept
+  `tab` (validated like the list's, 422 when unknown) and narrow to it,
+  together with `category`; `manager.markAll(target, action, { tab })` too.
 - **`inbox.page()`:** applies `tab` and `category` (query string or options)
   and returns them in its props (`{ filter, tab, category, notifications }`).
 - **Config:** a tab with neither `category` nor `meta` is rejected. Tab

@@ -450,17 +450,17 @@ the routes (at boot). Everything is scoped to the authenticated user
 (and tenant): an id of someone else answers 404. Every JSON response carries
 `counts`; the POSTs also carry the `change` they made.
 
-| Route                               | Description                                                                                                                                             |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`. |
-| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                           |
-| `GET /_notifications/:id`           | One item.                                                                                                                                               |
-| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                           |
-| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                        |
-| `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                          |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category? }` (`category` validated like the list's; no `tab`, as in the reference).            |
-| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.         |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                       |
+| Route                               | Description                                                                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                  |
+| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                            |
+| `GET /_notifications/:id`           | One item.                                                                                                                                                                |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe).                                                                                            |
+| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                         |
+| `POST /_notifications/:id/complete` | Body: `{ action?, message? }`.                                                                                                                                           |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). |
+| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                          |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored). 404 with `selectable: false`.                                                                        |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
@@ -472,7 +472,7 @@ not-archived items; `filter=unread` narrows it to the unread ones and
 `filter=archived` switches it to its archived items. `category` narrows
 further. `tab` must be the key of a configured tab and `category` the key of
 a configured category, or the route answers 422 (the bulk routes validate
-`category` the same way); when no `categories` are configured, `category`
+`tab` and `category` the same way); when no `categories` are configured, `category`
 filters by whatever value was stored.
 
 **Calling the routes from the browser.** They are plain JSON routes, not
