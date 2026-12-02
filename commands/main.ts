@@ -10,6 +10,7 @@ const commands: Array<{
   importer: () => Promise<{ default: { serialize(): CommandMetaData } & Function }>
 }> = [
   { commandName: 'inbox:prune', importer: () => import('./inbox_prune.js') },
+  { commandName: 'inbox:unsnooze', importer: () => import('./inbox_unsnooze.js') },
   {
     commandName: 'make:inbox-notification',
     importer: () => import('./make_inbox_notification.js'),

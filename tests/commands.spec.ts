@@ -12,11 +12,11 @@ import { InboxMessage } from '../src/inbox/inbox_message.ts'
 import { BASE_URL, setupApp, teardownApp } from './helpers.ts'
 
 test.group('commands | index', () => {
-  test('exposes both commands', async ({ assert }) => {
+  test('exposes every command', async ({ assert }) => {
     const meta = await getMetaData()
     assert.sameMembers(
       meta.map((item) => item.commandName),
-      ['inbox:prune', 'make:inbox-notification']
+      ['inbox:prune', 'inbox:unsnooze', 'make:inbox-notification']
     )
     const prune = meta.find((item) => item.commandName === 'inbox:prune')!
     assert.strictEqual(await getCommand(prune), InboxPrune)

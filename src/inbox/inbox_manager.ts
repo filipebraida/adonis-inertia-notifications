@@ -30,9 +30,16 @@ import type { InboxMessage } from './inbox_message.js'
 import {
   type InboxQuery,
   inboxQuery,
+  isSqlite,
+  notSnoozedCondition,
   ownerScope,
+  parseSqlDateTime,
   sqlDateTime,
   tabCondition,
+  whereActive,
+  whereDue,
+  whereSnoozed,
+  wholeSeconds,
 } from './inbox_query.js'
 import { INBOX_TEST_HOOKS } from './internal.js'
 import { type CollapsedState, InboxNotification } from './models/inbox_notification.js'
@@ -41,8 +48,15 @@ import { serializeItem } from './serializer.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
+/** Every state change `#apply` writes; snooze carries its time apart. */
+type ChangeAction = MarkAction | 'snooze' | 'unsnooze'
+
 export type ListOptions = {
-  /** `snoozed` reads like `all` until snoozing is implemented. */
+  /**
+   * `all`, `unread` and the tabs list the inbox (not archived, not
+   * snoozed); `snoozed` the items snoozed until a time still to come, or
+   * like `all` while snoozing is turned off (`actions.snooze`).
+   */
   filter?: InboxFilter
   /** The key of a configured tab; it narrows the filter. */
   tab?: string
@@ -106,6 +120,12 @@ export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState 
 
 /** What `#announce` adds to an arrival. */
 type AnnounceOptions = { replaces?: string; quiet?: true }
+
+/** How many due snoozes the wake reads at a time. */
+const WAKE_BATCH = 200
+
+/** A row as the wake read it: its id and the snooze time it was due by. */
+type DueRow = Pick<InboxNotification, 'id' | 'snoozedUntil'>
 
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
@@ -287,6 +307,8 @@ export class InboxManager {
         trx: TransactionClientContract | null,
         opts?: AnnounceOptions
       ) => this.#announce(target, id, trx, opts),
+      wakeRow: (target: NotifiableRef, row: DueRow, pause?: () => Promise<void>) =>
+        this.#wakeRow(target, row, pause),
     }
   }
 
@@ -414,11 +436,125 @@ export class InboxManager {
 
   /**
    * Unread and unseen totals for a notifiable, plus the unread items of each
-   * configured category and tab. Archived items never count, since they are
-   * out of the user's way.
+   * configured category and tab, and `wakeAt`, when the next snooze ends.
+   * Archived and snoozed items never count, since they are out of the
+   * user's way.
+   *
+   * This is a read entry point: snoozes that already ended are brought
+   * back first (`wake`), so the numbers describe the inbox the user will
+   * see. The same statement tells whether any is due, so when none is (the
+   * common case) it costs no other query. Never called inside a
+   * transaction: it reads and wakes on the manager's own connection.
    */
-  counts(target: NotifiableRef): Promise<InboxCounts> {
-    return this.#counts(this.db.connection(), target)
+  async counts(target: NotifiableRef): Promise<InboxCounts> {
+    const client = this.db.connection()
+    const { counts, due } = await this.#summary(client, target)
+    if (due === 0) return counts
+    await this.wake(target)
+    return this.#counts(client, target)
+  }
+
+  /**
+   * Brings back the target's snoozes that already ended, each as a new
+   * notification: on top of the list under a new id, unread and unseen,
+   * announced as an arrival that `replaces` the old id. Archived rows stay
+   * archived. Returns how many came back.
+   *
+   * There is no scheduler: the reads call it (`counts()`, `page()`, the
+   * routes and the shared prop), so an item comes back on the user's next
+   * request, which an open tab makes at `counts.wakeAt`. `wakeAll()` (the
+   * `inbox:unsnooze` command) does it for every owner, for apps that want
+   * it on a schedule. Each row goes in a transaction of its own, never the
+   * caller's.
+   */
+  async wake(target: NotifiableRef): Promise<number> {
+    return this.#sweep(
+      () => whereDue(inboxQuery(target)),
+      () => target
+    )
+  }
+
+  /** `wake()` for every owner and tenant, by batches of {@link WAKE_BATCH}. */
+  async wakeAll(): Promise<number> {
+    return this.#sweep(
+      () => whereDue(InboxNotification.query()),
+      (row) => ({
+        type: row.notifiableType,
+        id: row.notifiableId,
+        tenantId: row.tenantId === '' ? null : row.tenantId,
+      })
+    )
+  }
+
+  /**
+   * Reads due rows a batch at a time, the earliest snooze first (so the
+   * latest to end lands on top), and wakes them one by one. A batch where
+   * nothing could be woken ends the sweep: those rows changed since they
+   * were read, and reading them again would loop.
+   */
+  async #sweep(
+    due: () => InboxQuery,
+    targetOf: (row: InboxNotification) => NotifiableRef
+  ): Promise<number> {
+    let woken = 0
+    for (;;) {
+      const rows = await due()
+        .select('id', 'notifiable_type', 'notifiable_id', 'tenant_id', 'snoozed_until')
+        .orderBy('snoozed_until', 'asc')
+        .orderBy('id', 'asc')
+        .limit(WAKE_BATCH)
+      let moved = 0
+      for (const row of rows) {
+        if (await this.#wakeRow(targetOf(row), row)) moved++
+      }
+      woken += moved
+      if (rows.length < WAKE_BATCH || moved === 0) return woken
+    }
+  }
+
+  /**
+   * Brings one due row back, as the reference's `unsnoozeAsNew`
+   * (`src/Models/InboxNotification.php` of inertiaui/notifications): the row is
+   * read again in a transaction, locked outside SQLite, and only moves if
+   * it is still due with the same `snoozed_until` it was read with. A row
+   * snoozed again, archived, or brought back by a concurrent wake (two page
+   * loads, say) meanwhile is left alone, so it comes back, and is
+   * announced, once. A failure is logged, never thrown: a read must not
+   * fail because a wake did.
+   *
+   * `pause` is for the package's tests: it runs while the row is held.
+   */
+  async #wakeRow(
+    target: NotifiableRef,
+    seen: DueRow,
+    pause?: () => Promise<void>
+  ): Promise<{ id: string; replaces: string } | null> {
+    const until = seen.snoozedUntil?.toMillis()
+    if (until === undefined) return null
+    try {
+      return await this.db.transaction(async (trx) => {
+        const query = whereDue(inboxQuery(target, trx).where('id', seen.id))
+        if (!isSqlite(trx)) query.forUpdate()
+        const row = await query.first()
+        // Compared as read through the same driver, so a precision the
+        // binding would lose (microseconds on Postgres) cannot tell them apart.
+        if (!row || row.snoozedUntil?.toMillis() !== until) return null
+        await pause?.()
+        const moved = await this.#bump(trx, row, {
+          snoozed_until: null,
+          read_at: null,
+          seen_at: null,
+        })
+        await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
+        return moved
+      })
+    } catch (error) {
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: failed to bring a snoozed item back'
+      )
+      return null
+    }
   }
 
   /**
@@ -436,12 +572,16 @@ export class InboxManager {
       : this.config.perPage
     const perPage = Math.max(1, Math.min(requested, this.config.maxPerPage))
     const query = inboxQuery(target)
+    // Without snoozing there is no Snoozed list; the reference falls back too.
+    const filter = opts.filter === 'snoozed' && !this.config.actions.snooze ? 'all' : opts.filter
 
-    if (opts.filter === 'archived') {
+    if (filter === 'archived') {
       query.whereNotNull('archived_at')
+    } else if (filter === 'snoozed') {
+      whereSnoozed(query)
     } else {
-      query.whereNull('archived_at')
-      if (opts.filter === 'unread') query.whereNull('read_at')
+      whereActive(query)
+      if (filter === 'unread') query.whereNull('read_at')
     }
     if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
     if (opts.category) query.where('category', opts.category)
@@ -483,14 +623,45 @@ export class InboxManager {
     action: MarkAction,
     exceptUid?: string
   ): Promise<string[]> {
+    return this.#mark(target, ids, action, undefined, exceptUid)
+  }
+
+  /**
+   * Snoozes the given items until `until` (cut to the second, the precision
+   * every database keeps): they leave the inbox and its counts, and come
+   * back as new once the time has come (`wake`). Archived items are left
+   * out; a snoozed one gets the new time. Returns the ids that changed.
+   */
+  snooze(target: NotifiableRef, ids: string[], until: Date, exceptUid?: string): Promise<string[]> {
+    if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
+    return this.#mark(target, ids, 'snooze', wholeSeconds(until), exceptUid)
+  }
+
+  /**
+   * Ends the snooze of the given items now: they are back in the inbox in
+   * their place, as they were (read stays read). Returns the ids that changed.
+   */
+  unsnooze(target: NotifiableRef, ids: string[], exceptUid?: string): Promise<string[]> {
+    return this.#mark(target, ids, 'unsnooze', undefined, exceptUid)
+  }
+
+  async #mark(
+    target: NotifiableRef,
+    ids: string[],
+    action: ChangeAction,
+    until: Date | undefined,
+    exceptUid: string | undefined
+  ): Promise<string[]> {
     if (ids.length === 0) return []
 
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereIn('id', ids), action)
-      return this.#apply(trx, query, action)
+      return this.#apply(trx, query, action, until)
     })
 
-    await this.#changed(target, { action, ids: affected }, exceptUid)
+    const change: InboxChange = { action, ids: affected }
+    if (until) change.until = until.toISOString()
+    await this.#changed(target, change, exceptUid)
     return affected
   }
 
@@ -521,7 +692,8 @@ export class InboxManager {
     exceptUid?: string
   ): Promise<string[]> {
     const affected = await this.db.transaction(async (trx) => {
-      const query = this.#pending(inboxQuery(target, trx).whereNull('archived_at'), action)
+      // The inbox on screen: snoozed items are out of it, and stay as they are.
+      const query = this.#pending(whereActive(inboxQuery(target, trx)), action)
       if (opts.before) query.where('id', '<=', opts.before)
       // "Archive read" (the reference's `archiveAll({ onlyRead })`): what
       // the user already dealt with goes, the unread stay in the way.
@@ -731,6 +903,9 @@ export class InboxManager {
     const tab = opts.tab ?? fromUrl.tab ?? undefined
     const category = opts.category ?? fromUrl.category ?? undefined
     const filter = opts.filter ?? fromUrl.filter
+    // A read entry point with no counts of its own: one indexed probe for
+    // snoozes that ended, so the rows below already have them back on top.
+    await this.wake(target)
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -825,7 +1000,7 @@ export class InboxManager {
    * Narrows a query to the items the action would actually change, so the
    * caller (and the other tabs) only hear about real changes.
    */
-  #pending(query: InboxQuery, action: MarkAction): InboxQuery {
+  #pending(query: InboxQuery, action: ChangeAction): InboxQuery {
     switch (action) {
       case 'read':
         return query.where((q) => q.whereNull('read_at').orWhereNull('seen_at'))
@@ -839,6 +1014,11 @@ export class InboxManager {
         return query.whereNotNull('archived_at')
       case 'delete':
         return query
+      // An archived item is out of the way already; a snoozed one moves.
+      case 'snooze':
+        return query.whereNull('archived_at')
+      case 'unsnooze':
+        return query.whereNotNull('snoozed_until')
     }
   }
 
@@ -849,13 +1029,14 @@ export class InboxManager {
   async #apply(
     trx: TransactionClientContract,
     query: InboxQuery,
-    action: MarkAction
+    action: ChangeAction,
+    until?: Date
   ): Promise<string[]> {
     const rows = await query.select('id').orderBy('id', 'asc')
     const ids = rows.map((row) => row.id)
     const stamp = sqlDateTime(trx, new Date())
 
-    const changes: Record<MarkAction, Record<string, unknown> | null> = {
+    const changes: Record<ChangeAction, Record<string, unknown> | null> = {
       read: {
         read_at: trx.raw('COALESCE(read_at, ?)', [stamp]),
         seen_at: trx.raw('COALESCE(seen_at, ?)', [stamp]),
@@ -865,6 +1046,8 @@ export class InboxManager {
       archive: { archived_at: stamp },
       unarchive: { archived_at: null },
       delete: null,
+      snooze: { snoozed_until: until ? sqlDateTime(trx, until) : null },
+      unsnooze: { snoozed_until: null },
     }
     const change = changes[action]
 
@@ -878,29 +1061,49 @@ export class InboxManager {
   }
 
   async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
+    const { counts } = await this.#summary(client, target)
+    return counts
+  }
+
+  /**
+   * The counts, and how many snoozes already ended (`due`, which only the
+   * manager reads: it drives the wake and never reaches the wire).
+   */
+  async #summary(
+    client: QueryClientContract,
+    target: NotifiableRef
+  ): Promise<{ counts: InboxCounts; due: number }> {
     // Taken before the queries: the counts then describe the inbox at that
     // moment or later, never earlier, which is what lets the client order
     // them by this stamp.
     const at = Date.now()
+    const stamp = sqlDateTime(client, new Date(at))
     const { categories, tabs } = this.config
     const categoryKeys = Object.keys(categories)
+    const active = notSnoozedCondition(stamp)
 
     // One statement, so every number comes from the same snapshot: the
     // per-category and per-tab counts are extra sums over the same rows,
-    // never a query each. Their aliases are positional (c0, t0...), so no
-    // config key is ever written into the SQL.
+    // never a query each, and so are the snooze ones. Their aliases are
+    // positional (c0, t0...), so no config key is ever written into the
+    // SQL. Archived rows are out (WHERE); snoozed ones only count in `due`
+    // and `wake_at`, so each sum repeats the "active" condition.
+    const activeWhere = (condition: string, bindings: unknown[], alias: string) =>
+      client.raw(`SUM(CASE WHEN ${active.sql} AND (${condition}) THEN 1 ELSE 0 END) AS ${alias}`, [
+        ...active.bindings,
+        ...bindings,
+      ] as any[])
     const unreadWhere = (condition: string, bindings: unknown[], alias: string) =>
-      client.raw(
-        `SUM(CASE WHEN read_at IS NULL AND (${condition}) THEN 1 ELSE 0 END) AS ${alias}`,
-        bindings as any[]
-      )
+      activeWhere(`read_at IS NULL AND (${condition})`, bindings, alias)
     const [row] = await client
       .from(this.config.table)
       .where(ownerScope(target))
       .whereNull('archived_at')
       .select(
-        client.raw('SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread'),
-        client.raw('SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END) AS unseen'),
+        activeWhere('read_at IS NULL', [], 'unread'),
+        activeWhere('seen_at IS NULL', [], 'unseen'),
+        client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
+        client.raw('MIN(CASE WHEN snoozed_until > ? THEN snoozed_until END) AS wake_at', [stamp]),
         ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
         ...tabs.map((tab, i) => {
           const { sql, bindings } = tabCondition(client, tab)
@@ -911,6 +1114,10 @@ export class InboxManager {
     // SUM is null without rows, and Postgres returns it as a string.
     const num = (value: unknown) => Number(value ?? 0)
     const counts: InboxCounts = { unread: num(row?.unread), unseen: num(row?.unseen), at }
+    // Only when a snooze is running: the client sets one timer for it and
+    // refreshes, which brings the item back (the wake runs on that read).
+    const wakeAt = parseSqlDateTime(client, row?.wake_at)
+    if (wakeAt) counts.wakeAt = wakeAt.toISOString()
     // Left out when not configured, so an app without them sends the same
     // counts as before.
     if (categoryKeys.length > 0) {
@@ -921,7 +1128,7 @@ export class InboxManager {
     if (tabs.length > 0) {
       counts.tabs = Object.fromEntries(tabs.map((tab, i) => [tab.key, num(row?.[`t${i}`])]))
     }
-    return counts
+    return { counts, due: num(row?.due) }
   }
 
   /**
@@ -982,7 +1189,9 @@ export class InboxManager {
 
     let counts: InboxCounts
     try {
-      counts = await this.counts(target)
+      // Not `counts()`: a write is not a read entry point, and a wake from
+      // here would bring items back on any change the app makes.
+      counts = await this.#counts(this.db.connection(), target)
     } catch (error) {
       return this.#report(error)
     }

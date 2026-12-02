@@ -16,6 +16,9 @@ copyright (c) Protone Media B.V.:
 - the seen tracker, the handling of item and toast actions (running them,
   saving their result), the arrival toasts of notifications received in real
   time, and the toast of a failed inbox action;
+- snoozing on the server: the rule that brings an ended snooze back once
+  (the reference's `unsnoozeAsNew`, in the inbox manager's wake), the
+  `inbox:unsnooze` command, and their tests;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

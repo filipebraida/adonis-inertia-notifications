@@ -522,18 +522,6 @@ test.group('HTTP routes', (group) => {
     assert.equal(await status(api.post('/batch', { action: 'read', ids: [v7()] })), 200)
   })
 
-  // The validator takes snooze and unsnooze before the batch route runs
-  // them: until it does, they answer like an action that does not exist
-  // (fails if one reaches `manager.mark`, which cannot apply it).
-  test('batch answers 404 to snooze and unsnooze until they are wired', async ({ assert }) => {
-    const { api, seed } = await setup()
-    const [id] = await seed(me, 1)
-    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString()
-    assert.equal(await status(api.post('/batch', { action: 'snooze', ids: [id], until })), 404)
-    assert.equal(await status(api.post('/batch', { action: 'unsnooze', ids: [id] })), 404)
-    assert.equal(await status(api.post('/batch', { action: 'snooze', ids: [id] })), 422)
-  })
-
   test('disabled actions answer 404', async ({ assert }) => {
     const { api, seed, manager } = await setup({
       actions: { delete: false, unread: false, archive: false, complete: false },

@@ -3,6 +3,7 @@ import { symbols, type Inertia } from '@adonisjs/inertia'
 import type { AlwaysProp } from '@adonisjs/inertia/types'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
+import { whereActive } from '../inbox/inbox_query.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import { activeManager, resolvedInboxUrl } from '../registry.js'
 import { translate, translatorOf, type Translator } from '../i18n.js'
@@ -37,10 +38,10 @@ async function build(
   // One after another, never Promise.all: inside a transaction (an app's
   // test suite, for one) every query shares one client, and pg warns about,
   // and from pg@9 rejects, a query sent while another is still running.
+  // `counts()` first: it brings ended snoozes back, so the latest ids
+  // below already have them on top.
   const counts = await manager.counts(target)
-  const latest = await manager
-    .query(target)
-    .whereNull('archived_at')
+  const latest = await whereActive(manager.query(target))
     .select('id')
     .orderBy('id', 'desc')
     .limit(LATEST)

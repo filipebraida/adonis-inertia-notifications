@@ -15,6 +15,7 @@ export default defineConfig({
     './src/toast/toast_middleware.ts',
     './commands/main.ts',
     './commands/inbox_prune.ts',
+    './commands/inbox_unsnooze.ts',
     './commands/make_inbox_notification.ts',
     './src/client/core/index.ts',
     './src/client/react/index.ts',

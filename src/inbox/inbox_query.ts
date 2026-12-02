@@ -58,8 +58,81 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
   )
 }
 
+/**
+ * Reads a date that came back from the database untyped (an aggregate
+ * such as `MIN(snoozed_until)`) by the convention `sqlDateTime` writes:
+ * a `yyyy-MM-dd HH:mm:ss` without a zone is the process's local time on
+ * the dialects that store it so (SQLite, MySQL); a driver that already
+ * parsed it (pg, mysql2) hands a `Date`. `null` when there is no date.
+ */
+export function parseSqlDateTime(client: QueryClientContract, value: unknown): Date | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  if (typeof value !== 'string') return null
+  const local = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3})\d*)?$/.exec(
+    value
+  )
+  if (local && client.dialect.dateTimeFormat === 'yyyy-MM-dd HH:mm:ss') {
+    const [, y, mo, d, h, mi, sec, ms] = local
+    return new Date(+y, +mo - 1, +d, +h, +mi, +sec, ms ? +ms.padEnd(3, '0') : 0)
+  }
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? null : new Date(time)
+}
+
+/** The same instant cut to the whole second, the precision every dialect keeps. */
+export function wholeSeconds(date: Date): Date {
+  return new Date(Math.floor(date.getTime() / 1000) * 1000)
+}
+
+/**
+ * Whether a snoozed row is "active" (in the inbox) at `stamp`, the
+ * `sqlDateTime` of now: never snoozed, or its snooze already ended. A
+ * piece of SQL, for the `CASE` of the counts as well as a `where`.
+ */
+export function notSnoozedCondition(stamp: string): SqlCondition {
+  return { sql: '(snoozed_until IS NULL OR snoozed_until <= ?)', bindings: [stamp] }
+}
+
+/**
+ * The rows in the inbox: not archived, and not snoozed past `now`. The
+ * lists (all, unread, a tab), "mark all" and the latest ids read this; the
+ * counts write the same condition into their sums.
+ */
+export function whereActive<Q extends InboxQuery>(query: Q, now: Date = new Date()): Q {
+  const { sql, bindings } = notSnoozedCondition(sqlDateTime(query.client, now))
+  query.whereNull('archived_at').whereRaw(sql, bindings as any[])
+  return query
+}
+
+/** The Snoozed list: not archived, snoozed until a time still to come. */
+export function whereSnoozed<Q extends InboxQuery>(query: Q, now: Date = new Date()): Q {
+  query.whereNull('archived_at').where('snoozed_until', '>', sqlDateTime(query.client, now))
+  return query
+}
+
+/**
+ * The rows the wake brings back: not archived (an archived row stays
+ * archived), and snoozed until a time that has come.
+ */
+export function whereDue<Q extends InboxQuery>(query: Q, now: Date = new Date()): Q {
+  query
+    .whereNull('archived_at')
+    .whereNotNull('snoozed_until')
+    .where('snoozed_until', '<=', sqlDateTime(query.client, now))
+  return query
+}
+
 /** The dialects whose JSON functions `tabCondition` writes for SQLite. */
 const SQLITE_DIALECTS = new Set(['sqlite3', 'better-sqlite3', 'libsql'])
+
+/**
+ * Whether the client talks to SQLite, which has no `SELECT ... FOR UPDATE`
+ * (knex drops it with a warning) and serializes writes anyway.
+ */
+export function isSqlite(client: QueryClientContract): boolean {
+  return SQLITE_DIALECTS.has(client.dialect.name)
+}
 
 /**
  * Every Lucid dialect name, and connection `client` name, that `tabCondition`

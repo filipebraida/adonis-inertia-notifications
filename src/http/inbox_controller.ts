@@ -3,6 +3,7 @@ import { errors as vineErrors } from '@vinejs/vine'
 
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
+import { wholeSeconds } from '../inbox/inbox_query.js'
 import { serializeItem } from '../inbox/serializer.js'
 import type {
   ChangeResponse,
@@ -15,11 +16,13 @@ import type {
 import { TRANSMIT_UID_HEADER } from '../wire.js'
 import { safeUrl } from './safe_url.js'
 import {
+  type BatchPayload,
   batchValidator,
   bulkValidator,
   completeValidator,
   listValidator,
   seenItemsValidator,
+  snoozeValidator,
 } from './validators.js'
 
 /**
@@ -38,6 +41,9 @@ class HttpStop extends Error {
 
 type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
 
+/** Every action a config switch can turn off, besides `complete`. */
+type SwitchedAction = MarkAction | 'snooze' | 'unsnooze'
+
 /**
  * HTTP side of the inbox. Every handler works on the notifiable of the
  * request, so ownership is never taken from the url: an id that belongs to
@@ -52,8 +58,14 @@ export class InboxController {
     this.#bulkValidator = bulkValidator(manager.config)
   }
 
+  /**
+   * The reads (`index`, `counts`, `show`) take the counts first: that
+   * statement also tells whether a snooze ended, and `counts()` brings
+   * those items back before the rows are read.
+   */
   index = this.#handle(async (ctx, target): Promise<ListResponse> => {
     const query = await this.#listValidator.validate(ctx.request.qs())
+    const counts = await this.manager.counts(target)
     const { rows, nextCursor } = await this.manager.list(target, {
       filter: query.filter,
       tab: query.tab,
@@ -65,7 +77,7 @@ export class InboxController {
     return {
       items: rows.map((row) => serializeItem(row, translator, this.manager.config.tabs)),
       nextCursor,
-      counts: await this.manager.counts(target),
+      counts,
     }
   })
 
@@ -74,11 +86,11 @@ export class InboxController {
   })
 
   show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
+    // An item that just came back has a new id: the old one is a 404, as
+    // for any item gone, and the arrival names the new one.
+    const counts = await this.manager.counts(target)
     const row = await this.#find(ctx, target)
-    return {
-      item: serializeItem(row, translatorOf(ctx), this.manager.config.tabs),
-      counts: await this.manager.counts(target),
-    }
+    return { item: serializeItem(row, translatorOf(ctx), this.manager.config.tabs), counts }
   })
 
   /**
@@ -92,6 +104,35 @@ export class InboxController {
       const row = await this.#find(ctx, target)
       const ids = await this.manager.mark(target, [row.id], action, this.#exceptUid(ctx))
       return this.#changed(target, { action, ids })
+    })
+  }
+
+  /**
+   * Snoozes the item until `until` (ISO 8601 with a zone, at most a
+   * minute in the past and {@link MAX_SNOOZE_DAYS} days ahead). The change
+   * carries the time as stored, cut to the second.
+   */
+  snooze = this.#handle(async (ctx, target) => {
+    this.#ensureEnabled('snooze')
+    const row = await this.#find(ctx, target)
+    const { until } = await snoozeValidator.validate(ctx.request.all())
+    return this.#snooze(ctx, target, [row.id], until)
+  })
+
+  unsnooze = this.#handle(async (ctx, target) => {
+    this.#ensureEnabled('unsnooze')
+    const row = await this.#find(ctx, target)
+    const ids = await this.manager.unsnooze(target, [row.id], this.#exceptUid(ctx))
+    return this.#changed(target, { action: 'unsnooze', ids })
+  })
+
+  async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
+    const stored = wholeSeconds(until)
+    const changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx))
+    return this.#changed(target, {
+      action: 'snooze',
+      ids: changed,
+      until: stored.toISOString(),
     })
   }
 
@@ -150,12 +191,15 @@ export class InboxController {
    */
   batch = this.#handle(async (ctx, target) => {
     if (!this.manager.config.selectable) throw new HttpStop(404, 'Not found')
-    const payload = await batchValidator.validate(ctx.request.all())
+    const payload: BatchPayload = await batchValidator.validate(ctx.request.all())
     const { action } = payload
-    // The validator already knows snoozing; the manager learns it with the
-    // snooze routes. Until then the batch answers as for a disabled action.
-    if (action === 'snooze' || action === 'unsnooze') throw new HttpStop(404, 'Not found')
     this.#ensureEnabled(action)
+    // The validator keeps `until` only for snooze, where it is required.
+    if (action === 'snooze') return this.#snooze(ctx, target, payload.ids, payload.until!)
+    if (action === 'unsnooze') {
+      const ids = await this.manager.unsnooze(target, payload.ids, this.#exceptUid(ctx))
+      return this.#changed(target, { action, ids })
+    }
     const ids = await this.manager.mark(target, payload.ids, action, this.#exceptUid(ctx))
     return this.#changed(target, { action, ids })
   })
@@ -237,7 +281,7 @@ export class InboxController {
    * Actions turned off in the config behave as if the route did not exist.
    * Read and seen are always available: they are the inbox itself.
    */
-  #ensureEnabled(action: MarkAction) {
+  #ensureEnabled(action: SwitchedAction) {
     const { actions } = this.manager.config
     const enabled =
       action === 'unread'
@@ -246,7 +290,9 @@ export class InboxController {
           ? actions.archive
           : action === 'delete'
             ? actions.delete
-            : true
+            : action === 'snooze' || action === 'unsnooze'
+              ? actions.snooze
+              : true
     if (!enabled) throw new HttpStop(404, 'Not found')
   }
 

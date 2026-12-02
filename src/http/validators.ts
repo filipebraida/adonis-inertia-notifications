@@ -145,6 +145,9 @@ export const snoozeValidator = vine.compile(
   })
 )
 
+/** What `batchValidator` hands back; `until` is there exactly when the action is `snooze`. */
+export type BatchPayload = { action: BatchAction; ids: string[]; until?: Date }
+
 /**
  * `until` is only read, and then required, when the action is `snooze`;
  * any other action drops it unread, so a stale value left in a body is
