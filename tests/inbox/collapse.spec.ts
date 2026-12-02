@@ -414,4 +414,32 @@ test.group('InboxManager | collapse', (group) => {
     assert.equal(second!.collapsed?.total, 2)
     assert.isNull(second!.snoozedUntil)
   })
+
+  // Fails if a delivery that ran out of attempts opens a second window
+  // silently (no warning), or warns on every such delivery.
+  test('running out of attempts opens a second window and warns once', async ({ assert }) => {
+    const { manager, db, rows } = await setup()
+    await manager.store(me, comment('Sophie'))
+    const warned: unknown[][] = []
+    const internals = manager as any
+    internals.logger = { ...internals.logger, warn: (...args: unknown[]) => warned.push(args) }
+    // Every attempt's transaction ends in a deadlock, which the loop retries.
+    const transaction = db.transaction.bind(db)
+    let failing = true
+    ;(db as any).transaction = (...args: unknown[]) =>
+      failing
+        ? Promise.reject(Object.assign(new Error('deadlock'), { code: 'ER_LOCK_DEADLOCK' }))
+        : (transaction as any)(...args)
+    try {
+      await manager.store(me, comment('Maria'))
+      await manager.store(me, comment('Ana'))
+    } finally {
+      failing = false
+      ;(db as any).transaction = transaction
+    }
+
+    assert.lengthOf(await rows(), 3)
+    assert.lengthOf(warned, 1)
+    assert.match(String(warned[0][1]), /collapse/)
+  })
 })

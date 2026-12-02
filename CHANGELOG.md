@@ -141,9 +141,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   id (`arrived` with `replaces`), with its newest 5 actors, `actorCount`
   and `total` on the wire. The window starts with the first send and does
   not slide; archived, snoozed and other tenants' items are not joined.
-  At most 366 days (`RangeError` above). Concurrent deliveries are not
-  split into a second item: after a few lost attempts a delivery waits for
-  the window (a deadlock of that wait is retried).
+  At most 366 days (`RangeError` above). Concurrent deliveries outside a
+  transaction of yours are not split into a second item: after a few lost
+  attempts a delivery waits for the window (a deadlock of that wait is
+  retried). Inside one, on MySQL, they can split under contention.
 - `actor({ name, avatar?, key? })` and `toInboxActor()` may give a `key`
   (`name:<name>` by default), which tells actors apart.
 - `{actors}` in a title or body: translation keys `inbox.actors_one`,

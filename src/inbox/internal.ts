@@ -10,8 +10,10 @@ export const INBOX_TEST_HOOKS: unique symbol = Symbol('adonis-inertia-notificati
  * Marks an `InboxMessage` critical from outside: `withInboxRules()` reads
  * Facteur's `critical` off the class itself, so the bypass does not depend
  * on the builder calling `.from(this)`. Not part of the message's API.
+ * A registered symbol, so a message built by another copy of the package
+ * installed side by side carries the same mark.
  */
-export const MARK_CRITICAL: unique symbol = Symbol('adonis-inertia-notifications.markCritical')
+export const MARK_CRITICAL: unique symbol = Symbol.for('adonis-inertia-notifications.markCritical')
 
 /**
  * A row the manager was about to change is no longer there (deleted, or

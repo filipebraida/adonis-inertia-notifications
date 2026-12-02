@@ -387,6 +387,8 @@ export class InboxManager {
   #throttleFailing = false
   /** How long the limiter may take to count, in ms ({@link THROTTLE_TIMEOUT_MS}; tests shorten it). */
   #throttleTimeout = THROTTLE_TIMEOUT_MS
+  /** Whether a collapsing delivery that ran out of attempts was logged: once per process (one manager). */
+  #collapseExhaustedWarned = false
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -834,7 +836,7 @@ export class InboxManager {
    * the wait against a delivery moving the row) only rolls back that
    * attempt, which is run again. Each lost attempt means another delivery
    * got through, so a delivery is not split off under contention; past
-   * {@link COLLAPSE_ATTEMPTS_MAX} it opens a window of its own rather than
+   * {@link COLLAPSE_ATTEMPTS_MAX} it opens a window of its own (logged once) rather than
    * fail.
    *
    * In the caller's transaction a deadlock would roll back the app's own
@@ -867,9 +869,13 @@ export class InboxManager {
     }
     // Delivered (counted) once, whichever attempt wrote it.
     const client = this.db.connection()
+    let exhausted = true
     for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS_MAX; attempt++) {
       const open = await this.#openWindow(client, target, group, false)
-      if (!open) break
+      if (!open) {
+        exhausted = false
+        break
+      }
       const wait = attempt >= COLLAPSE_ATTEMPTS
       let joined: Written | null
       try {
@@ -884,8 +890,24 @@ export class InboxManager {
       }
       if (joined) return this.#deliver(target, message, joined, null)
     }
+    // Every attempt lost (the loop did not break on "no window").
+    if (exhausted) this.#warnCollapseExhausted(group)
     const written = await this.#openNewWindow(client, target, message, type, minutes)
     return this.#deliver(target, message, written, null)
+  }
+
+  /**
+   * A delivery lost every attempt and is about to open a second window of
+   * the group: said once, as it means contention far above what the
+   * attempts were sized for (or a database failing every transaction).
+   */
+  #warnCollapseExhausted(group: string) {
+    if (this.#collapseExhaustedWarned) return
+    this.#collapseExhaustedWarned = true
+    this.logger?.warn(
+      { group, attempts: COLLAPSE_ATTEMPTS_MAX },
+      'adonis-inertia-notifications: a collapse delivery ran out of attempts and opened a second item for its group (logged once)'
+    )
   }
 
   /**

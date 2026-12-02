@@ -79,9 +79,33 @@ export function withInboxRules<T extends NotificationBase>(Base: T): T {
 /** A builder that answered with something else than an `InboxMessage` (or null). */
 class NotAnInboxMessage extends Error {
   constructor(got: string) {
-    super(`asInboxMessage() must return an InboxMessage or null, it returned a ${got}`)
+    super(`asInboxMessage() must return an InboxMessage or null, it returned: ${got}`)
     this.name = 'NotAnInboxMessage'
   }
+}
+
+/**
+ * The getters `manager.wouldStore()` reads. With two copies of the package
+ * installed (an app and a library each with its own), the builder's
+ * `InboxMessage` is another class and `instanceof` is false: such a message
+ * is taken by its shape, so the mute still holds on every channel.
+ */
+const INBOX_MESSAGE_GETTERS = [
+  'getCollapseMinutes',
+  'toData',
+  'getGroup',
+  'getKey',
+  'getOnce',
+  'isMention',
+  'isCritical',
+  'getTransaction',
+] as const
+
+function isInboxMessage(value: unknown): value is InboxMessage {
+  if (value instanceof InboxMessage) return true
+  if (typeof value !== 'object' || value === null) return false
+  const shape = value as Record<string, unknown>
+  return INBOX_MESSAGE_GETTERS.every((name) => typeof shape[name] === 'function')
 }
 
 /** What the check got to before failing, for its log. */
@@ -114,13 +138,17 @@ async function inboxAllows(notification: object, seen: Seen): Promise<boolean> {
   // Facteur's `critical` read off the class itself, so the bypass holds
   // whether or not the builder called `.from(this)`; the inbox channel
   // gets the marked message too.
-  if (message !== null && message !== undefined && !(message instanceof InboxMessage)) {
+  if (message !== null && message !== undefined && !isInboxMessage(message)) {
     // Left to the inbox channel, which fails on it; said plainly here
     // rather than as a TypeError from the lines below.
     throw new NotAnInboxMessage(typeof message)
   }
   const ctor = notification.constructor as { options?: { critical?: unknown } }
-  if (message && ctor.options?.critical === true) message[MARK_CRITICAL]()
+  // A message of another copy of the package has the mark under the same
+  // registered symbol; one without it (an older copy) is left unmarked.
+  if (message && ctor.options?.critical === true && typeof message[MARK_CRITICAL] === 'function') {
+    message[MARK_CRITICAL]()
+  }
   // The channel gets this same message: Facteur calls `asInboxMessage()`
   // on the instance, which now answers with it.
   Object.defineProperty(notification, 'asInboxMessage', {

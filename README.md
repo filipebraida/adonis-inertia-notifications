@@ -368,8 +368,13 @@ avatar }`), `actorCount` (every distinct actor of the window) and
   not repeated). Concurrent later sends are not split off: after a few
   lost attempts a send waits for the window (inside a transaction of
   yours it does not wait, since a deadlock would roll your work back, and
-  may open a second item). Two first sends racing can both open a window (two
-  items); a later send joins the newest.
+  may open a second item). That split comes from MySQL's default
+  isolation, REPEATABLE READ: the transaction's snapshot keeps showing the
+  row another send already moved. It does not happen on Postgres, whose
+  READ COMMITTED reads the moved row. Two first sends racing can both open
+  a window (two items); a later send joins the newest. A send that runs
+  out of attempts even outside a transaction (far more contention than
+  expected) opens a second item and logs a warning once.
 
 #### Throttling per category (`throttle`)
 

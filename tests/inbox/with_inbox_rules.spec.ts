@@ -115,6 +115,39 @@ class NotAMessage extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/**
+ * What a second copy of the package installed side by side builds: an
+ * InboxMessage of another class, so `instanceof` is false. A proxy over a
+ * real message stands in for it (its methods still reach their own
+ * private fields).
+ */
+function lookAlike(message: InboxMessage): InboxMessage {
+  return new Proxy(message, {
+    getPrototypeOf: () => Object.prototype,
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+/** A builder returning a look-alike message from "another copy" of the package. */
+class FromAnotherCopy extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'FromAnotherCopy',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    built++
+    return lookAlike(InboxMessage.make('Copy').group(`thread:${this.params.thread ?? 7}`))
+  }
+
+  asFakeMessage() {
+    return { text: 'copy' }
+  }
+}
+
 /** A builder that fails. */
 class Broken extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -396,5 +429,37 @@ test.group('withInboxRules', (group) => {
     const [fields] = logged[0] as [Record<string, unknown>]
     assert.equal(fields.notification, 'ReplyPosted')
     assert.deepEqual(fields.target, { type: 'users', id: '1', tenantId: 'org-9' })
+  })
+
+  // Fails if the mixin accepts only `instanceof InboxMessage`: with two
+  // copies of the package installed, a muted thread would be logged as
+  // "not an InboxMessage" and sent on every channel.
+  test('a message from another copy of the package still follows the mute', async ({ assert }) => {
+    const { app, facteur, manager, sent } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    await manager.mute(me, 'thread:7')
+
+    await facteur.notification(FromAnotherCopy).params({}).to(user).send()
+
+    assert.deepEqual(sent, [])
+    assert.lengthOf(logged, 0)
+  })
+
+  // Fails if the error says "returned a object" instead of naming the type plainly.
+  test('a builder that returns no InboxMessage says what it returned', async ({ assert }) => {
+    const { app, facteur } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+
+    await facteur.notification(NotAMessage).params({}).to(user).throwOnError(false).send()
+
+    assert.match(String(logged[0][1]), /returned: object/)
   })
 })
