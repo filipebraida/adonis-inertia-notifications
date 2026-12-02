@@ -48,7 +48,9 @@ async function setup(opts: { sessionStore?: 'cookie' | 'memory' } = {}) {
   const jar = new Map<string, string>()
   const get = async (url: string) => {
     const req = request.get(url)
-    if (url !== '/json') req.set('X-Inertia', 'true')
+    // A fetch-like call for the JSON route (header delivery), an Inertia visit otherwise.
+    if (url === '/json') req.set('Accept', 'application/json')
+    else req.set('X-Inertia', 'true')
     if (jar.size > 0) req.set('Cookie', [...jar].map(([k, v]) => `${k}=${v}`).join('; '))
     const res = await req
     for (const cookie of (res.headers['set-cookie'] as unknown as string[] | undefined) ?? []) {

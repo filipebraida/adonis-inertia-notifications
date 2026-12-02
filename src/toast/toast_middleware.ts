@@ -1,4 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
+// `ctx.session`: the augmentation lives with the session middleware (a peer dependency).
+import type {} from '@adonisjs/session/session_middleware'
 import type { NextFn } from '@adonisjs/core/types/http'
 
 import { TOASTS_HEADER, type ToastData } from '../wire.js'
@@ -21,18 +23,57 @@ const encode = (toasts: ToastData[]) =>
 
 /**
  * The newest toasts whose encoded list fits in the header, in the order
- * they were queued, and how many were left out.
+ * they were queued, and the older ones that did not fit.
  */
-function fitHeader(toasts: ToastData[]): { value: string; dropped: number } {
+function fitHeader(toasts: ToastData[]): { value: string; rest: ToastData[] } {
   const kept: ToastData[] = []
   let value = encode(kept)
-  for (let index = toasts.length - 1; index >= 0; index--) {
+  let index = toasts.length - 1
+  for (; index >= 0; index--) {
     const next = encode([toasts[index], ...kept])
     if (next.length > MAX_TOASTS_HEADER_BYTES) break
     kept.unshift(toasts[index])
     value = next
   }
-  return { value, dropped: toasts.length - kept.length }
+  return { value, rest: toasts.slice(0, index + 1) }
+}
+
+/** One toast per id, the later one winning (a toast with an explicit id replaces the earlier). */
+function uniqueById(toasts: ToastData[]): ToastData[] {
+  const byId = new Map<string, ToastData>()
+  for (const toast of toasts) {
+    byId.delete(toast.id)
+    byId.set(toast.id, toast)
+  }
+  return [...byId.values()]
+}
+
+/**
+ * Whether the request is the browser navigating (a link, a form, the
+ * address bar, a download) rather than code calling the server (fetch,
+ * `useHttp`, the inbox): nothing reads the response headers of a
+ * navigation. In order:
+ *
+ * 1. `Sec-Fetch-Mode` (every current browser, on https and localhost):
+ *    `navigate` is a navigation, anything else (`cors`, `same-origin`,
+ *    `no-cors`) is code. Else `Sec-Fetch-Dest`: `document` and the frame
+ *    destinations are navigations.
+ * 2. Without them (plain http on a LAN address, older browsers, other
+ *    clients): `X-Requested-With` (Inertia's clients, jQuery) is code.
+ * 3. Else an `Accept` that prefers JSON to HTML is code; anything else,
+ *    no `Accept` and a bare `* / *` included, counts as a navigation, so
+ *    the toasts are kept for the next page rather than put in a header
+ *    nobody may read.
+ */
+export function isNavigation(request: HttpContext['request']): boolean {
+  const mode = request.header('sec-fetch-mode')
+  if (mode) return mode === 'navigate' || mode === 'nested-navigate'
+  const dest = request.header('sec-fetch-dest')
+  if (dest) return ['document', 'iframe', 'frame', 'embed', 'object'].includes(dest)
+  if (request.header('x-requested-with')) return false
+  const accept = request.header('accept')
+  if (!accept) return true
+  return request.accepts(['html', 'json']) !== 'json'
 }
 
 /**
@@ -44,12 +85,17 @@ function fitHeader(toasts: ToastData[]): { value: string; dropped: number } {
  *   `flashToasts` picks them up. Toasts flashed by the previous request and
  *   not rendered yet go along, since flash messages only last one request
  *   and a redirect chain would otherwise lose them.
+ * - A navigation to something that is not an Inertia page (a download, a
+ *   plain HTML or text page; see `isNavigation`) cannot show them either:
+ *   they are flashed like a redirect's, for the next Inertia page.
  * - Any other response to a non-Inertia request (a fetch or `useHttp` call
  *   answered with JSON, a 204, text, a file…) gets them in a header, base64
- *   so any UTF-8 title survives as a header value. They are not flashed as
- *   well, so a toast never shows twice. The header is kept under
- *   `MAX_TOASTS_HEADER_BYTES`: the newest toasts that fit are sent, and the
- *   rest are dropped with a warning in the log.
+ *   so any UTF-8 title survives as a header value, together with the ones
+ *   the previous request flashed and no page showed yet (a poll landing
+ *   right after a redirect). They are not flashed as well, so a toast never
+ *   shows twice. The header is kept under `MAX_TOASTS_HEADER_BYTES`: the
+ *   newest toasts that fit are sent, and the older ones are flashed for the
+ *   next page (dropped, with a warning, only without a session).
  * - An Inertia response that is not a page has no way to show them, and
  *   they are dropped rather than resurfacing on some unrelated later page.
  * - An error that escapes the handler keeps them in the flash, like a
@@ -86,11 +132,19 @@ export default class ToastMiddleware {
   #flash(ctx: HttpContext) {
     // Translated now, in this request's locale: the next request only
     // passes the flashed data along.
-    const toasts = [...previousToasts(ctx), ...ctx.toast.drain(translatorOf(ctx))]
+    this.#flashList(
+      ctx,
+      uniqueById([...previousToasts(ctx), ...ctx.toast.drain(translatorOf(ctx))])
+    )
+  }
+
+  #flashList(ctx: HttpContext, toasts: ToastData[]) {
     if (toasts.length === 0) return
     const session = (ctx as Partial<HttpContext>).session
     if (!session) {
-      ctx.logger.debug('adonis-inertia-notifications: no session, toasts not flashed')
+      ctx.logger.warn(
+        `adonis-inertia-notifications: no session, ${toasts.length} toast(s) could not be kept for the next page`
+      )
       return
     }
     session.flash(toastFlashKey(), toasts)
@@ -106,20 +160,26 @@ export default class ToastMiddleware {
 
     if (redirect) return this.#flash(ctx)
 
-    if (queue.isEmpty()) return
-
     if (!request.header('X-Inertia')) {
+      // Nothing reads the headers of a navigation: keep them for the next page.
+      if (isNavigation(request)) return this.#flash(ctx)
+
       // Whatever the body (JSON, none, text, a file), the caller reads
       // headers: `fromHeaders()` for a fetch, the http client on its own.
-      const { value, dropped } = fitHeader(queue.drain(translatorOf(ctx)))
-      if (dropped > 0) {
-        ctx.logger.warn(
-          `adonis-inertia-notifications: ${dropped} toast(s) dropped, the header would exceed ${MAX_TOASTS_HEADER_BYTES} bytes`
+      const toasts = uniqueById([...previousToasts(ctx), ...queue.drain(translatorOf(ctx))])
+      if (toasts.length === 0) return
+      const { value, rest } = fitHeader(toasts)
+      if (rest.length > 0) {
+        ctx.logger.debug(
+          `adonis-inertia-notifications: ${rest.length} toast(s) over the ${MAX_TOASTS_HEADER_BYTES}-byte header kept for the next page`
         )
+        this.#flashList(ctx, rest)
       }
-      response.header(TOASTS_HEADER, value)
+      if (rest.length < toasts.length) response.header(TOASTS_HEADER, value)
       return
     }
+
+    if (queue.isEmpty()) return
 
     // Usually an Inertia page rendered without `flashToasts` in the
     // middleware's `flash()`, which is worth spotting when debugging.

@@ -1,4 +1,5 @@
 import { createServer, type Server as HttpServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { test } from '@japa/runner'
 import { ExceptionHandler, type HttpContext } from '@adonisjs/core/http'
 import supertest from 'supertest'
@@ -53,8 +54,11 @@ const decode = (header: string) => JSON.parse(Buffer.from(header, 'base64').toSt
  * server stack. `/render` stands in for an Inertia render: it returns what
  * the app's InertiaMiddleware would spread into the page's `flash`.
  */
-async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
-  const { app } = await setupApp({ inbox })
+async function setup(
+  inbox?: InboxConfig,
+  opts: { session?: boolean; sessionStore?: 'cookie' | 'memory' } = {}
+) {
+  const { app } = await setupApp({ inbox, sessionStore: opts.sessionStore })
   apps.push(app)
 
   const router = await app.container.make('router')
@@ -110,6 +114,11 @@ async function setup(inbox?: InboxConfig, opts: { session?: boolean } = {}) {
     ctx.toast.error('Nope')
     return ctx.response.status(422).send('nope')
   })
+  router.get('/download', (ctx: HttpContext) => {
+    ctx.toast.success('Exported')
+    return ctx.response.attachment(fileURLToPath(new URL('../../package.json', import.meta.url)))
+  })
+  router.get('/poll', () => ({ counts: 1 }))
   router.get('/many', (ctx: HttpContext) => {
     // Each toast is about 1.5 KB once encoded: together far over the limit.
     for (let i = 0; i < 12; i++) ctx.toast.info(`Toast ${i} ${'x'.repeat(900)}`)
@@ -246,7 +255,7 @@ test.group('Toast flow', (group) => {
 
   test('JSON responses carry the toasts in a base64 header (UTF-8 safe)', async ({ assert }) => {
     const { agent } = await setup()
-    const res = await agent.get('/json')
+    const res = await agent.get('/json').set('Sec-Fetch-Mode', 'cors')
     assert.deepEqual(res.body, { ok: true })
     const toasts = decode(res.headers['x-notifications-toasts'])
     assert.lengthOf(toasts, 1)
@@ -270,7 +279,7 @@ test.group('Toast flow', (group) => {
     assert.deepEqual(await rendered(agent), {})
   })
 
-  test('any other response carries the toasts in the header too, never also flashed', async ({
+  test('any programmatic answer carries the toasts in the header, never also flashed', async ({
     assert,
   }) => {
     const { agent } = await setup()
@@ -281,7 +290,7 @@ test.group('Toast flow', (group) => {
       ['/html', 'lost', 200],
       ['/error-text', 'Nope', 422],
     ] as const) {
-      const res = await agent.get(url)
+      const res = await agent.get(url).set('Sec-Fetch-Mode', 'cors').set('Sec-Fetch-Dest', 'empty')
       assert.equal(res.status, code, url)
       const header = res.headers['x-notifications-toasts']
       assert.isString(header, url)
@@ -301,9 +310,81 @@ test.group('Toast flow', (group) => {
     assert.deepEqual(await rendered(agent), {})
   })
 
-  test('the header stays under 8 KB: the newest toasts that fit are kept', async ({ assert }) => {
+  test('programmatic without Sec-Fetch headers: X-Requested-With, or an Accept preferring JSON', async ({
+    assert,
+  }) => {
     const { agent } = await setup()
-    const res = await agent.get('/many')
+    const xhr = await agent.get('/no-content').set('X-Requested-With', 'XMLHttpRequest')
+    assert.isString(xhr.headers['x-notifications-toasts'])
+    const json = await agent.get('/no-content').set('Accept', 'application/json, text/plain, */*')
+    assert.isString(json.headers['x-notifications-toasts'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('a navigation (Sec-Fetch-Mode navigate, an HTML Accept, or no hint) flashes instead', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    const navigate = await agent
+      .get('/text')
+      .set('Sec-Fetch-Mode', 'navigate')
+      .set('Sec-Fetch-Dest', 'document')
+      // A browser navigation also accepts anything; Sec-Fetch-Mode decides.
+      .set('Accept', 'application/json, */*')
+    assert.isUndefined(navigate.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['Text'])
+
+    const html = await agent.get('/html').set('Accept', 'text/html,application/xhtml+xml,*/*;q=0.8')
+    assert.isUndefined(html.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['lost'])
+
+    const bare = await agent.get('/no-content')
+    assert.isUndefined(bare.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['Deleted'])
+    // Shown once.
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('a file download by navigation keeps its toast for the next page', async ({ assert }) => {
+    const { agent } = await setup()
+    const res = await agent.get('/download').set('Sec-Fetch-Mode', 'navigate')
+    assert.equal(res.status, 200)
+    assert.include(String(res.headers['content-disposition']), 'attachment')
+    assert.isUndefined(res.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['Exported'])
+  })
+
+  test('redirect, then a polled JSON request, then a page: the toast shows exactly once', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    await agent.get('/redirect')
+    // The poll lands first: it carries the redirect's toast in its header.
+    const poll = await agent.get('/poll').set('Sec-Fetch-Mode', 'cors')
+    assert.deepEqual(
+      decode(poll.headers['x-notifications-toasts']).map((t: ToastData) => t.title),
+      ['A']
+    )
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('redirect, then a navigation download, then a page: the toasts are carried on', async ({
+    assert,
+  }) => {
+    const { agent } = await setup()
+    await agent.get('/redirect')
+    const download = await agent.get('/download').set('Sec-Fetch-Mode', 'navigate')
+    assert.isUndefined(download.headers['x-notifications-toasts'])
+    assert.deepEqual(titles(await rendered(agent)), ['A', 'Exported'])
+    assert.deepEqual(await rendered(agent), {})
+  })
+
+  test('the header stays under 8 KB: the newest that fit go in it, the rest are flashed', async ({
+    assert,
+  }) => {
+    // The memory store: 12 KB of flashed toasts would not fit in a session cookie.
+    const { agent } = await setup(undefined, { sessionStore: 'memory' })
+    const res = await agent.get('/many').set('Sec-Fetch-Mode', 'cors')
     const header: string = res.headers['x-notifications-toasts']
     assert.isAtMost(header.length, 8192)
     const kept = decode(header).map((t: ToastData) => t.title.split(' ').slice(0, 2).join(' '))
@@ -314,8 +395,14 @@ test.group('Toast flow', (group) => {
       kept,
       Array.from({ length: kept.length }, (_, i) => `Toast ${12 - kept.length + i}`)
     )
-    // Dropped, not carried to the next page.
-    assert.deepEqual(await rendered(agent), {})
+    // The older ones are carried to the next page instead of being lost.
+    const rest = titles(await rendered(agent)).map((t: string) =>
+      t.split(' ').slice(0, 2).join(' ')
+    )
+    assert.deepEqual(
+      rest,
+      Array.from({ length: 12 - kept.length }, (_, i) => `Toast ${i}`)
+    )
   })
 
   test('without toasts there is no header and no flash', async ({ assert }) => {
@@ -352,7 +439,7 @@ test.group('Toast flow', (group) => {
 
   test('class instances are JSON bodies too', async ({ assert }) => {
     const { agent } = await setup()
-    const res = await agent.get('/dto')
+    const res = await agent.get('/dto').set('Sec-Fetch-Mode', 'cors')
     assert.deepEqual(res.body, { a: 1 })
     const toasts = decode(res.headers['x-notifications-toasts'])
     assert.deepEqual(
@@ -401,7 +488,7 @@ test.group('Toast flow', (group) => {
 
   test('translate: false sends texts as written, placeholders still filled', async ({ assert }) => {
     const { agent } = await setup({ translate: false })
-    const res = await agent.get('/i18n/json')
+    const res = await agent.get('/i18n/json').set('Sec-Fetch-Mode', 'cors')
     const [toast] = decode(res.headers['x-notifications-toasts'])
     assert.equal(toast.title, 'toasts.saved')
     assert.equal(toast.description, 'toasts.saved_body')
@@ -410,7 +497,7 @@ test.group('Toast flow', (group) => {
 
   test('i18n keys are translated in the JSON header', async ({ assert }) => {
     const { agent } = await setup()
-    const res = await agent.get('/i18n/json')
+    const res = await agent.get('/i18n/json').set('Sec-Fetch-Mode', 'cors')
     const [toast] = decode(res.headers['x-notifications-toasts'])
     assert.equal(toast.title, 'Salvo: Fatura')
     assert.equal(toast.description, '2 linhas gravadas')

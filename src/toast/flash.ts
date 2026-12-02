@@ -1,4 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
+// `ctx.session`: the augmentation lives with the session middleware (a peer dependency).
+import type {} from '@adonisjs/session/session_middleware'
 
 import { translatorOf } from '../i18n.js'
 import { activeConfig } from '../registry.js'
