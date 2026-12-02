@@ -1662,6 +1662,13 @@ package's `build/src/client`. In a single app, from `inertia/css/app.css`:
 @source '../../node_modules/adonis-inertia-notifications/build/src/client';
 ```
 
+`shadcn.css` maps the toast and inbox tokens to shadcn's variables. One is
+not a plain alias: the inbox's small muted text
+(`--color-inbox-muted-foreground`: times, the actors line, "Thread
+muted") is `--muted-foreground` mixed 15% toward `--foreground`, so it
+stays above 4.5:1 on a hovered row or option (`--accent`), where plain
+`--muted-foreground` measures about 4.3:1 in shadcn's light theme.
+
 In a monorepo, point at wherever the package is installed for that app. With
 the app in `apps/web` and its CSS in `apps/web/inertia/css/app.css`, the
 package may sit in the app's own `node_modules` (pnpm) or be hoisted to the
@@ -3016,8 +3023,11 @@ Views live as long as something renders them:
 - `inbox.releaseView(name)` forgets a view at once: answers in flight are
   ignored and its functions do nothing; `view(name)` then creates a new one.
   `releaseView('default')` does nothing: the default view is never released.
-- `client.destroy()` also stops the inbox: answers in flight are ignored and
-  later calls do nothing.
+- `client.destroy()` also stops the inbox: its requests in flight are
+  aborted (their timers cleared; nothing reaches the state, and a pending
+  `mutes()` rejects with `InboxAbortedError`) and later calls do nothing.
+  Another signed-in user (a new inbox identity) aborts the previous
+  inbox's requests the same way.
 
 The bulk changes of the hook (`markAllRead`, `archiveAll`, `markAllSeen`)
 are bound to its view and act on the list on screen: they send that view's
@@ -3035,6 +3045,12 @@ A held view (`holdArrivals(true)`) also holds what enters it otherwise: an
 edit, or an `unread` / `unarchive` made in another list, another tab or
 another device goes to `pending`, not into `items`. Items always enter where
 their id sorts (on top when newest), and `showPending()` merges the same way.
+A row that moves to the top under a new id (a `key()` re-send, a collapse, a
+woken snooze) while held keeps its old row in place, inert (an action on it
+sends nothing), while the new one waits in `pending`; `showPending()` (or
+`holdArrivals(false)`) swaps them, so the row count never drops under the
+reader. When the new one cannot be fetched, the old row stays the same way
+and the view reloads once in the background.
 
 An item being fetched (an arrival or an edit) keeps the state changes made
 around it: reading, seeing or archiving it while its new content loads, or
