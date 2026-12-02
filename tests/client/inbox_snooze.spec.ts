@@ -337,6 +337,72 @@ test.group('Inbox store | snooze', () => {
   })
 })
 
+test.group('Inbox store | changes that arrive out of order', () => {
+  // Fails if a change older (by its counts stamp) than the last one applied to the same id
+  // is applied after it: a quick snooze then unsnooze in another tab, whose realtime and
+  // cross-tab copies cross, would leave the row hidden in the Snoozed list until a reload.
+  test('a stale snooze after a newer unsnooze leaves the row in the inbox', async ({ assert }) => {
+    const { api, state, snoozedIds } = await loaded()
+    const until = later().toISOString()
+    await api.receive(
+      { event: 'changed', change: { action: 'unsnooze', ids: [C] }, counts: counts(3, 3, 11) },
+      'realtime'
+    )
+    assert.deepEqual(idsOf(state().items), [A, B, C])
+
+    await api.receive(
+      { event: 'changed', change: { action: 'snooze', ids: [C], until }, counts: counts(2, 2, 10) },
+      'tab'
+    )
+    assert.deepEqual(idsOf(state().items), [A, B, C])
+    assert.deepEqual(snoozedIds(), [])
+    // The counts keep the newer reading as they always did.
+    assert.deepEqual(state().counts, counts(3, 3, 11))
+
+    // A later change of the same id is applied as usual.
+    await api.receive(
+      { event: 'changed', change: { action: 'snooze', ids: [C], until }, counts: counts(2, 2, 12) },
+      'realtime'
+    )
+    assert.deepEqual(snoozedIds(), [C])
+  })
+
+  // Fails if this tab's own answered change does not count as the last one applied: a
+  // message from elsewhere older than its answer would undo it on screen.
+  test("a message older than this tab's own answer is not applied over it", async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${A}/read`]: answer('read', [A], counts(1, 2, 12)),
+    })
+    await api.read(A)
+    await api.receive(
+      { event: 'changed', change: { action: 'unread', ids: [A] }, counts: counts(2, 2, 11) },
+      'realtime'
+    )
+    assert.isNotNull(state().items.find((i) => i.id === A)!.readAt)
+  })
+
+  // Fails if the stale message's other ids are skipped too: only the ids that saw a newer
+  // change are left alone.
+  test('only the ids with a newer change are skipped', async ({ assert }) => {
+    const { api, state } = await loaded()
+    await api.receive(
+      { event: 'changed', change: { action: 'read', ids: [A] }, counts: counts(1, 2, 11) },
+      'realtime'
+    )
+    await api.receive(
+      { event: 'changed', change: { action: 'unread', ids: [A, B] }, counts: counts(2, 2, 10) },
+      'tab'
+    )
+    // A keeps the newer read; B took the unread (it was unread already).
+    assert.isNotNull(state().items.find((i) => i.id === A)!.readAt)
+    await api.receive(
+      { event: 'changed', change: { action: 'read', ids: [B] }, counts: counts(1, 1, 9) },
+      'tab'
+    )
+    assert.isNull(state().items.find((i) => i.id === B)!.readAt)
+  })
+})
+
 test.group('Inbox store | snooze wake timer', () => {
   function withClock(routes: Parameters<typeof inboxWith>[0] = {}) {
     const clock = manualClock()

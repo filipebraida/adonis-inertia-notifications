@@ -974,6 +974,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // `optimistic`). Bounded, and cleared with the inbox.
   const replaced = new Set<string>()
 
+  // The counts stamp (`counts.at`) of the last change received for each id.
+  // A realtime message and its cross-tab copy may land out of order (a
+  // snooze then an unsnooze made fast in another tab): a change older than
+  // the last one applied to an id is not applied to it again. Bounded, and
+  // cleared with the inbox.
+  const changedAt = new Map<string, number>()
+
   // The items something is going on with, by id (see `Pending`). The one
   // place that reconciles a fetched copy with what happened locally:
   // - a fetch that will be placed (an arrival, an edit) asks again when a
@@ -2135,6 +2142,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       // The answer makes the cached copies stale.
       forget(res.change.ids)
+      // The last change of these ids: an older message from elsewhere that
+      // lands after it is not applied over it (see `changedAt`).
+      freshChange({ event: 'changed', change: res.change, counts: res.counts })
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
       // Last writer wins: with overlapping actions, each answer's counts
       // replace the previous ones, and the final answer is the freshest.
@@ -2457,6 +2467,26 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
   }
 
+  /**
+   * The message with the ids whose last change received is newer left out
+   * (see `changedAt`), and the stamp noted for the rest; `null` when none is
+   * left. Only by-id changes with a stamp: an arrival, a group change and a
+   * hand-written message without `at` pass as they are.
+   */
+  function freshChange(msg: RealtimeMessage): RealtimeMessage | null {
+    if (msg.event !== 'changed' || msg.change.ids.length === 0) return msg
+    const at = msg.counts.at
+    if (typeof at !== 'number') return msg
+    const ids = msg.change.ids.filter((id) => (changedAt.get(id) ?? -Infinity) <= at)
+    for (const id of ids) {
+      changedAt.delete(id)
+      changedAt.set(id, at)
+    }
+    while (changedAt.size > MAX_REPLACED) changedAt.delete(changedAt.keys().next().value!)
+    if (ids.length === msg.change.ids.length) return msg
+    return ids.length === 0 ? null : { ...msg, change: { ...msg.change, ids } }
+  }
+
   /** Forgets everything tied to the current inbox (logout or another one). */
   function reset() {
     epoch++
@@ -2480,6 +2510,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     announcing.clear()
     tracked.clear()
     replaced.clear()
+    changedAt.clear()
     groupMutes.clear()
     resetWake()
     for (const fn of [...resetListeners]) callListener(fn, undefined)
@@ -3240,10 +3271,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
     // Both origins are handled the same way; the parameter lets the
     // caller tell them apart without this store caring.
-    async receive(msg) {
+    async receive(received) {
       if (destroyed) return
       // The bell shows the new counts now; lists in flight wait for their page.
-      setCounts(msg.counts)
+      setCounts(received.counts)
+      const msg = freshChange(received)
+      if (msg === null) return
       const known = collectKnown()
       if (msg.event === 'changed') {
         const { action } = msg.change
