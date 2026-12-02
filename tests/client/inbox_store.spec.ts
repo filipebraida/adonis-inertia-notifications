@@ -1225,16 +1225,30 @@ test.group('Inbox store | items from a server before stage 3', () => {
     assert.deepInclude(serverViewState({ items: [stage2(ID1)] }).items[0], NEUTRAL)
   })
 
-  // Fails if a complete item is copied anyway (every row would re-render on each page).
+  // Fails if a complete item is copied anyway on any path into the store (a page, a primed
+  // page, a fetched arrival, the server's view state): every row would re-render on each
+  // page. Identity, not equality: a copy is deep-equal.
   test('a complete item is kept as it is', async ({ assert }) => {
     const full = item(ID1)
+    const fetched = item(ID2)
     const { api, state } = setup({
       [`get ${BASE}`]: ok({ items: [full], nextCursor: null, counts: counts(1, 1) }),
+      [`get ${BASE}/${ID2}`]: ok({ item: fetched, counts: counts(2, 2) }),
     })
     api.hydrate(prop({ counts: counts(1, 1) }))
     await api.view().load()
-    assert.deepEqual(state().items[0], full)
-    assert.deepEqual(serverViewState({ items: [full] }).items[0], full)
+    assert.strictEqual(state().items[0], full)
+
+    await api.receive({ event: 'arrived', id: ID2, counts: counts(2, 2, 5) })
+    assert.strictEqual(
+      state().items.find((i) => i.id === ID2),
+      fetched
+    )
+
+    const primedItem = item(ID1)
+    const primed = api.view('primed')
+    primed.prime({ items: [primedItem], nextCursor: null })
+    assert.strictEqual(primed.store.getSnapshot().items[0], primedItem)
     assert.strictEqual(serverViewState({ items: [full] }).items[0], full)
   })
 })
