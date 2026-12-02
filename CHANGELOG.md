@@ -97,6 +97,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **`GET /:id/open`** brings back ended snoozes first, so a link to an
   item whose snooze ended opens the woken item and marks it read (it used
   to mark the old row read, and the next page woke it back as unread).
+- **`quiet()`:** a quiet message arrives quietly (`arrived` with
+  `quiet: true`: counted and listed, no toast, no `onArrival`) instead of
+  not being announced at all.
 - **`{actors}` in titles and bodies:** every item's title and body values
   get an `actors` value (the localized names of its actors, "Sophie and
   2 others"), unless the message set one. A text that already used
@@ -144,6 +147,22 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `key()` or `once()`.
 - Known limits: a retried job counts twice; two first sends racing can open
   two windows.
+
+### Throttling per category, quiet arrivals
+
+- `throttle: { [category]: { limit, seconds } }` and `throttleStore` in
+  `config/inbox.ts`: the deliveries of a category past `limit` every
+  `seconds`, per owner and tenant, are stored with `throttled = true` and
+  arrive quietly (`arrived { quiet: true }`: counted and listed, no toast,
+  no `onArrival`). Each stored delivery counts: a new item, a `key()`
+  replacement, a collapsed send; skipped sends do not. Counted with
+  `@adonisjs/limiter` (new optional peer, `^3.1`): a `throttle` without it,
+  or with a `throttleStore` it does not have, fails the boot with
+  `E_INBOX_INVALID_CONFIG`. A failing limiter stores unthrottled and logs.
+- **Behaviour change, `quiet()`:** a quiet message now arrives quietly
+  (`arrived { quiet: true }`) on every path (new, `once()`, `key()` and its
+  replacement, collapse). It used to announce nothing, so other open tabs
+  kept stale counts until their next event.
 
 ### Identity, per-request texts, deep lists, MySQL
 

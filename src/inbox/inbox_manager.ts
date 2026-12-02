@@ -51,6 +51,7 @@ import {
 } from './models/inbox_notification.js'
 import { translatorOf } from '../i18n.js'
 import { serializeItem } from './serializer.js'
+import type { InboxThrottle } from './throttle.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
@@ -126,6 +127,12 @@ export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState 
 
 /** What `#announce` adds to an arrival. */
 type AnnounceOptions = { replaces?: string; quiet?: true }
+
+/**
+ * A delivery written and not yet counted nor announced (`#deliver`): the
+ * row as stored, and the id it replaces when it moved to the top.
+ */
+type Written = { row: InboxNotification; replaces?: string }
 
 /** The width of `group_key` in the mutes table. */
 const MAX_GROUP_LENGTH = 255
@@ -261,6 +268,9 @@ export class InboxManager {
   #identitySecret: string | null = null
   /** Rows whose wake failed and was logged: a row failing on every read is logged once. */
   #wakeFailures = new Set<string>()
+  #throttle: InboxThrottle | null = null
+  /** Whether the limiter's last failure was logged: logged once until it counts again. */
+  #throttleFailing = false
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -275,6 +285,17 @@ export class InboxManager {
    */
   setBroadcaster(broadcaster: InboxBroadcaster | null): void {
     this.#broadcaster = broadcaster
+  }
+
+  /**
+   * The per-category throttle, counted in `@adonisjs/limiter`; the provider
+   * sets it at boot when `throttle` is configured. Without it nothing is
+   * throttled.
+   *
+   * @internal
+   */
+  setThrottle(throttle: InboxThrottle | null): void {
+    this.#throttle = throttle
   }
 
   /**
@@ -347,6 +368,10 @@ export class InboxManager {
    * - `collapse()`: joins the target's open window of the same group (see
    *   `#storeCollapsing`), or opens one.
    *
+   * Whatever was stored is counted against its category's `throttle` and
+   * announced (`#deliver`): quietly when over the limit (then flagged
+   * `throttled`) or `quiet()`.
+   *
    * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
    * or with `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key,
    * once key, type, category or group over 255 characters, before anything
@@ -403,11 +428,73 @@ export class InboxManager {
     row.groupKey = message.getGroup()
     row.data = message.toData()
     row.quiet = message.isQuiet()
+    row.throttled = false
     if (trx) row.useTransaction(trx)
     await row.save()
 
-    if (!message.isQuiet()) await this.#announce(target, row.id, trx)
+    return this.#deliver(target, message, { row }, trx)
+  }
+
+  /**
+   * Counts a delivery that was stored (a new row, a `key()` replacement, a
+   * collapsed delivery) against its category's throttle, flags the row when
+   * it is over, and announces it: quietly when throttled or `quiet()`
+   * (counted and listed by the client, with no toast and no `onArrival`).
+   *
+   * Called once per `store()`, after the write and only by the send that
+   * wrote: never for a skipped send (muted, `once()` repeated, the loser of
+   * a race) nor for anything but `store()` (wake, import). Without a
+   * caller's transaction, after the manager's own one committed: the
+   * limiter is never asked while a row lock is held, and on SQLite's
+   * one-connection pool its database store could not be. The flag is
+   * written only when over the limit (the rare case): the row was stored
+   * with `throttled = false`, and a bump resets it, so a row keeps the flag
+   * of its latest delivery, as in the reference. A limiter that fails is
+   * logged once and the delivery goes through unthrottled.
+   */
+  async #deliver(
+    target: NotifiableRef,
+    message: InboxMessage,
+    { row, replaces }: Written,
+    trx: TransactionClientContract | null
+  ): Promise<InboxNotification> {
+    const throttled = await this.#throttled(target, message.getCategory())
+    if (throttled) {
+      await (trx ?? this.db.connection())
+        .from(this.config.table)
+        .where('id', row.id)
+        .where(ownerScope(target))
+        .update({ throttled: true })
+      row.throttled = true
+      row.$hydrateOriginals()
+    }
+    const opts: AnnounceOptions = {}
+    if (replaces !== undefined) opts.replaces = replaces
+    if (throttled || message.isQuiet()) opts.quiet = true
+    await this.#announce(target, row.id, trx, opts)
     return row
+  }
+
+  /** Whether a delivery of `category` is over its throttle; `false` without one, or on a failure. */
+  async #throttled(target: NotifiableRef, category: string | null): Promise<boolean> {
+    if (!this.#throttle) return false
+    try {
+      const over = await this.#throttle.hit(target, category)
+      this.#throttleFailing = false
+      return over
+    } catch (error) {
+      // A limiter store that is down would fail every send: each one is
+      // stored and announced as if not throttled, and the failure is logged
+      // once until the limiter counts again.
+      if (!this.#throttleFailing) {
+        this.#throttleFailing = true
+        this.logger?.error(
+          { err: error },
+          'adonis-inertia-notifications: the throttle failed to count; storing unthrottled'
+        )
+      }
+      return false
+    }
   }
 
   /**
@@ -499,16 +586,19 @@ export class InboxManager {
     key: string,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
-    if (trx) return this.#replaceKeyed(trx, target, message, type, key)
+    if (trx) {
+      const written = await this.#replaceKeyed(trx, target, message, type, key)
+      return written && this.#deliver(target, message, written, trx)
+    }
 
     const client = this.db.connection()
     const id = await this.#insertIgnore(client, target, message, type, key, keyedState(message))
     const row = await inboxQuery(target, client).where('unique_key', key).first()
-    if (row?.id === id) {
-      if (!message.isQuiet()) await this.#announce(target, row.id, null)
-      return row
-    }
-    return this.db.transaction((t) => this.#replaceKeyed(t, target, message, type, key))
+    if (row?.id === id) return this.#deliver(target, message, { row }, null)
+    const written = await this.db.transaction((t) =>
+      this.#replaceKeyed(t, target, message, type, key)
+    )
+    return written && this.#deliver(target, message, written, null)
   }
 
   /**
@@ -517,7 +607,8 @@ export class InboxManager {
    * inertiaui/notifications): the row is read locked (outside SQLite), which
    * on MySQL also reads past an older snapshot of the transaction, and the
    * decision is taken in JS from its `collapsed` state (no JSON SQL). A row
-   * gone meanwhile is stored anew, as a first send.
+   * gone meanwhile is stored anew, as a first send. `null` when the row
+   * refuses the send; the caller delivers what was written (`#deliver`).
    */
   async #replaceKeyed(
     trx: TransactionClientContract,
@@ -525,7 +616,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     key: string
-  ): Promise<InboxNotification | null> {
+  ): Promise<Written | null> {
     const locked = () => {
       const query = inboxQuery(target, trx).where('unique_key', key)
       if (!isSqlite(trx)) query.forUpdate()
@@ -539,10 +630,7 @@ export class InboxManager {
       // The insert either stored the row or met one: either way it is there.
       if (!row)
         throw new Error(`adonis-inertia-notifications: no row with key "${key}" after insert`)
-      if (row.id === id) {
-        if (!message.isQuiet()) await this.#announce(target, row.id, trx)
-        return row
-      }
+      if (row.id === id) return { row }
     }
 
     const once = message.getOnce()
@@ -556,6 +644,7 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet: message.isQuiet(),
+      throttled: false,
       read_at: null,
       seen_at: null,
       archived_at: null,
@@ -567,10 +656,8 @@ export class InboxManager {
         once: once === null ? sent : [...sent, once],
       },
     })
-    // As a keyed re-send always was: a quiet one is not announced.
-    if (!message.isQuiet())
-      await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
-    return inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+    const replaced = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+    return { row: replaced, replaces: moved.replaces }
   }
 
   /**
@@ -604,17 +691,20 @@ export class InboxManager {
     if (trx) {
       const open = await this.#openWindow(trx, target, group, true)
       const joined = open ? await this.#collapseInto(trx, target, message, type, open.id) : null
-      return joined ?? this.#openNewWindow(trx, trx, target, message, type, minutes)
+      const written = joined ?? (await this.#openNewWindow(trx, target, message, type, minutes))
+      return this.#deliver(target, message, written, trx)
     }
+    // Delivered (counted) once, whichever attempt wrote it.
     for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
       const open = await this.#openWindow(this.db.connection(), target, group, false)
       if (!open) break
       const joined = await this.db.transaction((t) =>
         this.#collapseInto(t, target, message, type, open.id)
       )
-      if (joined) return joined
+      if (joined) return this.#deliver(target, message, joined, null)
     }
-    return this.#openNewWindow(this.db.connection(), null, target, message, type, minutes)
+    const written = await this.#openNewWindow(this.db.connection(), target, message, type, minutes)
+    return this.#deliver(target, message, written, null)
   }
 
   /** The newest open window of the target's group: its row's id, or null. */
@@ -645,7 +735,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     id: string
-  ): Promise<InboxNotification | null> {
+  ): Promise<Written | null> {
     const now = new Date()
     const query = whereActive(
       inboxQuery(target, trx)
@@ -663,6 +753,7 @@ export class InboxManager {
       category: message.getCategory(),
       data: JSON.stringify(message.toData()),
       quiet: message.isQuiet(),
+      throttled: false,
       read_at: null,
       seen_at: null,
       result: null,
@@ -671,20 +762,18 @@ export class InboxManager {
       snoozed_until: null,
       collapsed: collapsedState(row.collapsed, message),
     })
-    if (!message.isQuiet())
-      await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
-    return inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+    const joined = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
+    return { row: joined, replaces: moved.replaces }
   }
 
   /** Stores the first delivery of a window, which stays open for `minutes`. */
   async #openNewWindow(
     client: QueryClientContract,
-    trx: TransactionClientContract | null,
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
     minutes: number
-  ): Promise<InboxNotification> {
+  ): Promise<Written> {
     const id = v7()
     const now = new Date()
     const stamp = sqlDateTime(client, now)
@@ -705,8 +794,7 @@ export class InboxManager {
         created_at: stamp,
         updated_at: stamp,
       })
-    if (!message.isQuiet()) await this.#announce(target, id, trx)
-    return inboxQuery(target, client).where('id', id).firstOrFail()
+    return { row: await inboxQuery(target, client).where('id', id).firstOrFail() }
   }
 
   /**
@@ -765,9 +853,7 @@ export class InboxManager {
     const id = await this.#insertIgnore(client, target, message, type, key, ONCE_STATE)
     const row = await inboxQuery(target, client).where('unique_key', key).first()
     if (!row || row.id !== id) return null
-
-    if (!message.isQuiet()) await this.#announce(target, row.id, trx)
-    return row
+    return this.#deliver(target, message, { row }, trx)
   }
 
   /**

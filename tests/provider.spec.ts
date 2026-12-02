@@ -116,3 +116,88 @@ test.group('NotificationsProvider | tab meta and the database', () => {
     await assert.doesNotReject(() => bootWith('mssql', {}))
   })
 })
+
+/**
+ * Boots an app with the given inbox config and, when `limiter` is given, a
+ * provider that binds it as `limiter.manager` (as `@adonisjs/limiter`'s
+ * does). `limiter` may be a factory that throws, to prove it is never made.
+ */
+async function bootWithLimiter(inbox: InboxConfig, limiter?: () => unknown) {
+  const limiterProvider = class {
+    constructor(protected app: any) {}
+    register() {
+      this.app.container.singleton('limiter.manager', limiter!)
+    }
+  }
+  const ignitor = new IgnitorFactory()
+    .withCoreConfig()
+    .withCoreProviders()
+    .merge({
+      rcFileContents: {
+        providers: [
+          () => import('@adonisjs/lucid/database_provider'),
+          ...(limiter ? [() => Promise.resolve({ default: limiterProvider })] : []),
+          () => Promise.resolve({ default: NotificationsProvider }),
+        ],
+      },
+      config: {
+        database: defineLucidConfig({
+          connection: 'primary',
+          connections: { primary: { client: 'better-sqlite3', connection: {} } as any },
+        }),
+        inbox: defineConfig(inbox),
+      },
+    })
+    .create(BASE_URL)
+  const app = ignitor.createApp('test')
+  await app.init()
+  try {
+    await app.boot()
+  } finally {
+    await app.terminate().catch(() => {})
+  }
+}
+
+test.group('NotificationsProvider | throttle and @adonisjs/limiter', () => {
+  const throttle: InboxConfig = { throttle: { comments: { limit: 3, seconds: 60 } } }
+  const fakeLimiter = () => ({
+    config: { default: 'memory', stores: { memory: {} } },
+    use: () => ({ increment: async () => ({ consumed: 1 }) }),
+  })
+
+  // Fails if a configured throttle without a limiter boots (it would never count).
+  test('a throttle without @adonisjs/limiter fails at boot, saying how to install it', async ({
+    assert,
+  }) => {
+    const error = await bootWithLimiter(throttle).then(
+      () => null,
+      (reason) => reason
+    )
+    assert.equal(error?.code, 'E_INBOX_INVALID_CONFIG')
+    assert.include(error?.message, '"throttle" needs @adonisjs/limiter')
+    assert.include(error?.message, 'node ace add @adonisjs/limiter')
+  })
+
+  // Fails if the limiter is resolved when no throttle is configured.
+  test('without a throttle the limiter is never touched', async ({ assert }) => {
+    const broken = () => {
+      throw new Error('the limiter was made')
+    }
+    await assert.doesNotReject(() => bootWithLimiter({}))
+    await assert.doesNotReject(() => bootWithLimiter({ throttle: {} }))
+    await assert.doesNotReject(() => bootWithLimiter({}, broken))
+  })
+
+  // Fails if a throttle with a limiter installed does not boot.
+  test('a throttle with @adonisjs/limiter installed boots', async ({ assert }) => {
+    await assert.doesNotReject(() => bootWithLimiter(throttle, fakeLimiter))
+  })
+
+  // Fails if an unknown throttleStore is left to fail on every send.
+  test('a throttleStore the limiter does not have fails at boot', async ({ assert }) => {
+    await assert.rejects(
+      () => bootWithLimiter({ ...throttle, throttleStore: 'redis' }, fakeLimiter),
+      /throttleStore "redis" is not a store of config\/limiter.ts/
+    )
+  })
+})

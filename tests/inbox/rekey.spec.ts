@@ -217,12 +217,14 @@ test.group('InboxManager | announcing a moved row', (group) => {
     assert.deepEqual(Object.keys(arrived[2]).sort(), ['counts', 'id'])
   })
 
-  // Fails if a quiet() send starts announcing in this task (Task 7 switches it).
-  test('a quiet() send still announces nothing', async ({ assert }) => {
+  // Fails if a quiet() send announces nothing, or loudly (it arrives quietly).
+  test('a quiet() send arrives quietly', async ({ assert }) => {
     const { manager, arrived, broadcaster } = await setup()
     manager.setBroadcaster(broadcaster)
-    await manager.store(me, InboxMessage.make('Shh').type('test').quiet())
-    assert.lengthOf(arrived, 0)
+    const row = await manager.store(me, InboxMessage.make('Shh').type('test').quiet())
+    assert.lengthOf(arrived, 1)
+    assert.equal(arrived[0].id, row!.id)
+    assert.isTrue(arrived[0].quiet)
   })
 })
 

@@ -1,0 +1,349 @@
+import { test } from '@japa/runner'
+import type { ApplicationService } from '@adonisjs/core/types'
+import { LimiterManager } from '@adonisjs/limiter'
+import LimiterMemoryStore from '@adonisjs/limiter/stores/memory'
+
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { throttleKey, type LimiterManagerLike } from '../../src/inbox/throttle.js'
+import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+/**
+ * The per-category throttle, after the reference's delivery tests
+ * (`REF/tests/DeliveryTest.php`, "stores the notifications over the
+ * throttle of their category without broadcasting them" and the two after
+ * it, and `REF/tests/CollapseTest.php`, each collapsed delivery counts).
+ * Where the reference announces nothing for a throttled notification, here
+ * it arrives quietly (`arrived { quiet: true }`): counted and listed, with
+ * no toast.
+ */
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+const other: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+
+type Arrived = { id: string; replaces?: string; quiet?: true }
+type Options = { requests: number; duration: number | string }
+
+/**
+ * A limiter manager with the shape of `@adonisjs/limiter`'s: `use()` hands
+ * a limiter whose `increment` counts per key and never throws over the
+ * limit. `reset()` ends every window, as if their seconds had passed.
+ */
+class FakeLimiter implements LimiterManagerLike {
+  counts = new Map<string, number>()
+  calls: Array<{ store: string | null; key: string } & Options> = []
+  failing = false
+  config = { default: 'memory', stores: { memory: {}, redis: {} } }
+
+  use(storeOrOptions: string | Options, maybe?: Options) {
+    const [store, options] =
+      typeof storeOrOptions === 'string'
+        ? [storeOrOptions, maybe as Options]
+        : [null, storeOrOptions]
+    return {
+      increment: async (key: string) => {
+        if (this.failing) throw new Error('limiter store down')
+        this.calls.push({ store, key, ...options })
+        const consumed = (this.counts.get(key) ?? 0) + 1
+        this.counts.set(key, consumed)
+        const remaining = Math.max(0, options.requests - consumed)
+        return { limit: options.requests, consumed, remaining, availableIn: 60 }
+      },
+    }
+  }
+
+  reset() {
+    this.counts.clear()
+  }
+}
+
+/** A provider that binds `limiter.manager`, as `@adonisjs/limiter`'s does. */
+function limiterProvider(limiter: unknown) {
+  return () =>
+    Promise.resolve({
+      default: class {
+        constructor(protected app: ApplicationService) {}
+        register() {
+          this.app.container.singleton('limiter.manager' as any, () => limiter)
+        }
+      },
+    })
+}
+
+async function setup(inbox: InboxConfig = {}, limiter: unknown = new FakeLimiter()) {
+  const { app, db } = await setupApp({
+    inbox: { throttle: { comments: { limit: 2, seconds: 60 } }, ...inbox },
+    providers: [limiterProvider(limiter)],
+  })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+  const arrived: Arrived[] = []
+  const broadcaster: InboxBroadcaster = {
+    arrived: (_target, payload) => {
+      const { id, replaces, quiet } = payload
+      arrived.push({ id, ...(replaces ? { replaces } : {}), ...(quiet ? { quiet } : {}) })
+    },
+    changed: () => {},
+  }
+  manager.setBroadcaster(broadcaster)
+  /** The `throttled` flags of the target's rows, oldest first. */
+  const flags = async (target: NotifiableRef = me) => {
+    const rows = await db
+      .from('inbox_notifications')
+      .where('notifiable_id', target.id)
+      .orderBy('id', 'asc')
+    return rows.map((row) => Boolean(row.throttled))
+  }
+  return { app, db, manager, arrived, flags, limiter: limiter as FakeLimiter }
+}
+
+const comment = (title = 'A comment') =>
+  InboxMessage.make(title).type('comment').category('comments')
+
+const collapsing = (actor: string) =>
+  InboxMessage.make('{actors} commented')
+    .type('comment')
+    .category('comments')
+    .group('issue:42')
+    .actor({ name: actor })
+    .collapse(10)
+
+test.group('InboxManager | throttle', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the throttle is not counted, or a throttled row is dropped or announced loudly.
+  test('the send over the limit is stored throttled and arrives quietly', async ({ assert }) => {
+    const { manager, arrived, flags } = await setup()
+
+    await manager.store(me, comment('1'))
+    await manager.store(me, comment('2'))
+    const third = await manager.store(me, comment('3'))
+
+    assert.deepEqual(await flags(), [false, false, true])
+    assert.isTrue(third!.throttled)
+    assert.lengthOf(arrived, 3)
+    assert.notProperty(arrived[0], 'quiet')
+    assert.notProperty(arrived[1], 'quiet')
+    assert.deepEqual(arrived[2], { id: third!.id, quiet: true })
+  })
+
+  // Fails if the throttle counts across owners or tenants (one key for all).
+  test('each owner and tenant has a count of its own', async ({ assert }) => {
+    const { manager, flags } = await setup({ throttle: { comments: { limit: 1, seconds: 60 } } })
+    const tenant: NotifiableRef = { ...me, tenantId: 'org-9' }
+
+    await manager.store(me, comment())
+    await manager.store(other, comment())
+    await manager.store(tenant, comment())
+    await manager.store(me, comment())
+
+    assert.deepEqual(await flags(me), [false, false, true])
+    assert.deepEqual(await flags(other), [false])
+  })
+
+  // Fails if a category without a rule (or no category) reaches the limiter.
+  test('a category without a throttle is never counted', async ({ assert }) => {
+    const { manager, flags, limiter } = await setup()
+
+    for (let i = 0; i < 3; i++) {
+      await manager.store(me, InboxMessage.make('Paid').type('invoice').category('billing'))
+      await manager.store(me, InboxMessage.make('Plain').type('plain'))
+    }
+
+    assert.lengthOf(limiter.calls, 0)
+    assert.deepEqual(await flags(), [false, false, false, false, false, false])
+  })
+
+  // Fails if the limiter is asked with other numbers than the rule's, or the store is ignored.
+  test('asks the configured store for { requests: limit, duration: seconds }', async ({
+    assert,
+  }) => {
+    const { manager, limiter } = await setup({
+      throttle: { comments: { limit: 3, seconds: 90 } },
+      throttleStore: 'redis',
+    })
+    await manager.store(me, comment())
+    assert.deepEqual(limiter.calls, [
+      { store: 'redis', key: throttleKey(me, 'comments'), requests: 3, duration: 90 },
+    ])
+  })
+
+  // Fails if a collapsed delivery is not counted, or counted per attempt.
+  test('each collapsed delivery counts, and the throttled one arrives quietly', async ({
+    assert,
+  }) => {
+    const { manager, arrived, flags, limiter } = await setup()
+
+    await manager.store(me, collapsing('Sophie'))
+    await manager.store(me, collapsing('Maria'))
+    const third = await manager.store(me, collapsing('Ana'))
+
+    assert.lengthOf(limiter.calls, 3)
+    assert.deepEqual(await flags(), [true])
+    assert.isTrue(third!.throttled)
+    assert.deepEqual(arrived[2], { id: third!.id, replaces: arrived[1].id, quiet: true })
+    assert.notProperty(arrived[1], 'quiet')
+  })
+
+  // Fails if the row keeps an older flag: the flag is the one of its latest delivery.
+  test('a key() replacement counts, and the latest delivery sets the flag', async ({ assert }) => {
+    const { manager, arrived, flags, limiter } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+    const keyed = () => comment('Progress').key('export-7')
+
+    await manager.store(me, keyed())
+    const replaced = await manager.store(me, keyed())
+    assert.deepEqual(await flags(), [true])
+    assert.isTrue(replaced!.throttled)
+    assert.deepEqual(arrived[1], { id: replaced!.id, replaces: arrived[0].id, quiet: true })
+
+    // The window passed: the next replacement is not throttled, and says so.
+    limiter.reset()
+    const again = await manager.store(me, keyed())
+    assert.deepEqual(await flags(), [false])
+    assert.isFalse(again!.throttled)
+    assert.deepEqual(arrived[2], { id: again!.id, replaces: replaced!.id })
+  })
+
+  // Fails if a send that stored nothing is counted (muted, once repeated, key held by once).
+  test('skipped sends are never counted', async ({ assert }) => {
+    const { manager, limiter } = await setup({ throttle: { comments: { limit: 1, seconds: 60 } } })
+
+    assert.isNotNull(await manager.store(me, comment().once('welcome')))
+    assert.isNull(await manager.store(me, comment().once('welcome')))
+    assert.isNull(await manager.store(me, comment().key('welcome')))
+    await manager.mute(me, 'issue:42')
+    assert.isNull(await manager.store(me, comment().group('issue:42')))
+
+    assert.lengthOf(limiter.calls, 1)
+  })
+
+  // Fails if the loser of a once() race is counted (the reference counts after the claim).
+  test('two once() sends racing count once', async ({ assert }) => {
+    const { manager, limiter, flags } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+    const stored = await Promise.all([
+      manager.store(me, comment().once('k')),
+      manager.store(me, comment().once('k')),
+    ])
+    assert.lengthOf(
+      stored.filter((row) => row !== null),
+      1
+    )
+    assert.lengthOf(limiter.calls, 1)
+    assert.deepEqual(await flags(), [false])
+  })
+
+  // Fails if a send in the caller's transaction is not flagged in it, or announced before commit.
+  test("in the caller's transaction the flag is written in it, the arrival after commit", async ({
+    assert,
+  }) => {
+    const { manager, db, arrived, flags } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+    await manager.store(me, comment())
+    await db.transaction(async (trx) => {
+      const row = await manager.store(me, comment().useTransaction(trx))
+      assert.isTrue(row!.throttled)
+      assert.lengthOf(arrived, 1)
+    })
+    assert.deepEqual(await flags(), [false, true])
+    assert.isTrue(arrived[1].quiet)
+  })
+
+  // Fails if a limiter failure loses the notification, or floods the log.
+  test('a failing limiter stores the notification unthrottled and logs once', async ({
+    assert,
+  }) => {
+    const { manager, arrived, flags, limiter } = await setup()
+    const errors: unknown[] = []
+    const logger = (manager as any).logger
+    ;(manager as any).logger = { ...logger, error: (...args: unknown[]) => errors.push(args) }
+    limiter.failing = true
+
+    await manager.store(me, comment())
+    await manager.store(me, comment())
+    await manager.store(me, comment())
+
+    assert.deepEqual(await flags(), [false, false, false])
+    assert.lengthOf(arrived, 3)
+    assert.isUndefined(arrived[2].quiet)
+    assert.lengthOf(errors, 1)
+  })
+
+  // Fails if the response fields are misread: the real limiter's `increment` does not throw over the limit.
+  test('works with the memory store of @adonisjs/limiter', async ({ assert }) => {
+    const limiter = new LimiterManager({
+      default: 'memory',
+      stores: { memory: (options: any) => new LimiterMemoryStore(options) },
+    })
+    const { manager, flags, arrived } = await setup({}, limiter)
+
+    for (let i = 0; i < 4; i++) await manager.store(me, comment())
+
+    assert.deepEqual(await flags(), [false, false, true, true])
+    assert.deepEqual(
+      arrived.map((a) => a.quiet ?? false),
+      [false, false, true, true]
+    )
+  })
+})
+
+test.group('InboxManager | quiet arrivals', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if quiet() still announces nothing on any path (plain, once, key, collapse).
+  test('a quiet() send arrives quietly on every path, without a throttle', async ({ assert }) => {
+    const { manager, arrived } = await setup({ throttle: {} })
+
+    const plain = await manager.store(me, InboxMessage.make('Shh').type('test').quiet())
+    const once = await manager.store(me, InboxMessage.make('Once').type('test').once('o').quiet())
+    const keyed = await manager.store(me, InboxMessage.make('Key').type('test').key('k').quiet())
+    const replaced = await manager.store(
+      me,
+      InboxMessage.make('Key 2').type('test').key('k').quiet()
+    )
+    const window = await manager.store(me, collapsing('Sophie').quiet())
+    const joined = await manager.store(me, collapsing('Maria').quiet())
+
+    assert.deepEqual(arrived, [
+      { id: plain!.id, quiet: true },
+      { id: once!.id, quiet: true },
+      { id: keyed!.id, quiet: true },
+      { id: replaced!.id, replaces: keyed!.id, quiet: true },
+      { id: window!.id, quiet: true },
+      { id: joined!.id, replaces: window!.id, quiet: true },
+    ])
+  })
+})
+
+test.group('throttleKey', () => {
+  // Fails if the key is not the documented readable one.
+  test('is inbox:<type>:<id>:<tenant>:<category>', ({ assert }) => {
+    assert.equal(throttleKey(me, 'comments'), 'inbox:users:1::comments')
+    assert.equal(
+      throttleKey({ ...me, tenantId: 'org-9' }, 'comments'),
+      'inbox:users:1:org-9:comments'
+    )
+  })
+
+  // Fails if owners whose parts join the same way share a count, or a long key passes uncut.
+  test('hashes a key that is long or whose parts hold a colon', ({ assert }) => {
+    const a = throttleKey({ type: 'a:b', id: 'c', tenantId: null }, 'x')
+    const b = throttleKey({ type: 'a', id: 'b:c', tenantId: null }, 'x')
+    assert.notEqual(a, b)
+    assert.match(a, /^inbox:h:[0-9a-f]{64}$/)
+    const long = throttleKey(
+      { type: 't'.repeat(100), id: 'i'.repeat(100), tenantId: 'n'.repeat(100) },
+      'c'.repeat(255)
+    )
+    assert.match(long, /^inbox:h:[0-9a-f]{64}$/)
+  })
+})

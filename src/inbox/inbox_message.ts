@@ -164,6 +164,11 @@ export class InboxMessage {
     return this
   }
 
+  /**
+   * Stores the item and announces it quietly (`arrived` with `quiet: true`):
+   * the bell counts it and the list shows it, with no toast and no
+   * `onArrival`, as a send over its category's throttle arrives.
+   */
   quiet(): this {
     this.#quiet = true
     return this

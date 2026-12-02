@@ -20,7 +20,7 @@ const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 
 const HOUR = 3_600_000
 
-type Arrived = { id: string; replaces?: string }
+type Arrived = { id: string; replaces?: string; quiet?: true }
 
 async function setup() {
   const { app, db } = await setupApp()
@@ -30,7 +30,11 @@ async function setup() {
   const changed: unknown[] = []
   const broadcaster: InboxBroadcaster = {
     arrived: (_target, payload) => {
-      arrived.push({ id: payload.id, ...(payload.replaces ? { replaces: payload.replaces } : {}) })
+      arrived.push({
+        id: payload.id,
+        ...(payload.replaces ? { replaces: payload.replaces } : {}),
+        ...(payload.quiet ? { quiet: payload.quiet } : {}),
+      })
     },
     changed: (_target, payload) => {
       changed.push(payload.change)
@@ -173,9 +177,9 @@ test.group('InboxManager | key and once', (group) => {
     assert.equal(row.data.title, 'Your files are ready')
   })
 
-  // Fails if a quiet keyed re-send is announced (the quiet rule of today's
-  // keyed re-send; Task 7 turns it into a quiet arrival).
-  test('a quiet key() re-send replaces the row without announcing it', async ({ assert }) => {
+  // Fails if a quiet keyed re-send is announced loudly, or not at all (it
+  // arrives quietly, still naming the id it replaces).
+  test('a quiet key() re-send replaces the row and arrives quietly', async ({ assert }) => {
     const { manager, arrived, exportStatus } = await setup()
     const first = await manager.store(me, exportStatus('Exporting your files…'))
     arrived.length = 0
@@ -183,7 +187,7 @@ test.group('InboxManager | key and once', (group) => {
     const replaced = await manager.store(me, exportStatus('Your files are ready').quiet())
 
     assert.notEqual(replaced!.id, first!.id)
-    assert.lengthOf(arrived, 0)
+    assert.deepEqual(arrived, [{ id: replaced!.id, replaces: first!.id, quiet: true }])
   })
 
   // Fails if update(key) moves the row, gives it a new id or resets read/seen.

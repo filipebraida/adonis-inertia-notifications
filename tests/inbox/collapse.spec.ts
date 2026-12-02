@@ -252,12 +252,16 @@ test.group('InboxManager | collapse', (group) => {
     )
   })
 
-  // Fails if quiet() is not honoured on either path (insert or collapse).
-  test('a quiet collapsing send is not announced', async ({ assert }) => {
+  // Fails if quiet() is not honoured on either path (insert or collapse):
+  // each delivery arrives quietly.
+  test('a quiet collapsing send arrives quietly', async ({ assert }) => {
     const { manager, arrived, rows } = await setup()
-    await manager.store(me, comment('Sophie').quiet())
-    await manager.store(me, comment('Maria').quiet())
-    assert.deepEqual(arrived, [])
+    const first = await manager.store(me, comment('Sophie').quiet())
+    const joined = await manager.store(me, comment('Maria').quiet())
+    assert.deepEqual(arrived, [
+      { id: first!.id, quiet: true },
+      { id: joined!.id, replaces: first!.id, quiet: true },
+    ])
     assert.lengthOf(await rows(), 1)
   })
 

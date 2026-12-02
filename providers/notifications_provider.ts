@@ -2,10 +2,12 @@ import { HttpContext, Router } from '@adonisjs/core/http'
 import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig } from '../src/define_config.js'
+import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
+import { createThrottle, type LimiterManagerLike } from '../src/inbox/throttle.js'
 import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes.js'
 import { setActiveManager, setInboxUrlResolver, setRouteUrlBuilder } from '../src/registry.js'
 import { ToastQueue } from '../src/toast/toast_queue.js'
@@ -26,6 +28,7 @@ export default class NotificationsProvider {
     InboxNotification.table = manager.config.table
     InboxMute.table = manager.config.mutesTable
     await this.#checkTabMeta(manager)
+    await this.#wireThrottle(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its
     // routes; until this one does, the url falls back to the config.
@@ -72,6 +75,31 @@ export default class NotificationsProvider {
     if (!manager.config.tabs.some((tab) => Object.keys(tab.meta ?? {}).length > 0)) return
     const client = manager.connectionClient()
     if (client) assertTabMetaSupported(client, manager.config.tabs)
+  }
+
+  /**
+   * `@adonisjs/limiter` is an optional peer, needed only by `throttle`: it is
+   * resolved from the container (`limiter.manager`, bound by its provider)
+   * when a throttle is configured, and never touched otherwise. A throttle
+   * without it, or naming a store it does not have, fails the boot rather
+   * than leave every send uncounted.
+   */
+  async #wireThrottle(manager: InboxManager) {
+    const { throttle, throttleStore } = manager.config
+    if (Object.keys(throttle).length === 0) return
+    if (!this.app.container.hasBinding('limiter.manager')) {
+      throw new E_INBOX_INVALID_CONFIG([
+        '"throttle" needs @adonisjs/limiter: install it with "node ace add @adonisjs/limiter"',
+      ])
+    }
+    const limiter = (await this.app.container.make('limiter.manager' as any)) as LimiterManagerLike
+    const stores = limiter.config?.stores
+    if (throttleStore && stores && !Object.hasOwn(stores, throttleStore)) {
+      throw new E_INBOX_INVALID_CONFIG([
+        `throttleStore "${throttleStore}" is not a store of config/limiter.ts`,
+      ])
+    }
+    manager.setThrottle(createThrottle(limiter, { throttle, throttleStore }))
   }
 
   /**

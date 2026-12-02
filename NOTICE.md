@@ -29,6 +29,9 @@ copyright (c) Protone Media B.V.:
   delivery (the reference's `CollapsesNotifications`, `fillCollapsed` and
   `guardCollapse`, in the inbox manager), the `{actors}` text (its
   `actorsText`, in `src/i18n.ts`), and their tests;
+- the per-category throttle: counting each stored delivery after the
+  write (the reference's `countAgainstThrottle`, in `src/inbox/throttle.ts`
+  and the inbox manager), and its tests;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

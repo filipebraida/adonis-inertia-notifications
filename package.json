@@ -99,6 +99,7 @@
     "@adonisjs/core": "^7.0.0",
     "@adonisjs/i18n": "^3.0.0",
     "@adonisjs/inertia": "^5.0.0",
+    "@adonisjs/limiter": "^3.1.0",
     "@adonisjs/lucid": "^22.0.0",
     "@adonisjs/session": "^8.0.0",
     "@adonisjs/transmit": "^3.0.0",
@@ -116,6 +117,9 @@
       "optional": true
     },
     "@adonisjs/i18n": {
+      "optional": true
+    },
+    "@adonisjs/limiter": {
       "optional": true
     },
     "@adonisjs/transmit": {
@@ -180,6 +184,7 @@
     "@adonisjs/eslint-config": "^3.1.0",
     "@adonisjs/i18n": "^3.0.0",
     "@adonisjs/inertia": "^5.0.6",
+    "@adonisjs/limiter": "^3.1.0",
     "@adonisjs/lucid": "^22.0.0",
     "@adonisjs/prettier-config": "^1.5.0",
     "@adonisjs/session": "^8.4.0",

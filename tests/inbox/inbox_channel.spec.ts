@@ -25,7 +25,10 @@ async function setup() {
     discoverer: { searchDirectory: new URL('../fixtures/notifications/', import.meta.url) },
   })
   const manager = await app.container.make('inbox.manager')
-  const arrived: Array<{ target: NotifiableRef; payload: { id: string; counts: InboxCounts } }> = []
+  const arrived: Array<{
+    target: NotifiableRef
+    payload: { id: string; counts: InboxCounts; quiet?: true }
+  }> = []
   const broadcaster: InboxBroadcaster = {
     arrived: (target, payload) => {
       arrived.push({ target, payload })
@@ -204,20 +207,23 @@ test.group('Inbox channel', (group) => {
     assert.include(['First', 'Second'], json(all[0].data).title)
   })
 
-  test('publishes arrived with counts, but not for quiet messages', async ({ assert }) => {
+  // Fails if a quiet() message is announced loudly, or not at all (it arrives quietly).
+  test('publishes arrived with counts, quietly for quiet messages', async ({ assert }) => {
     const { facteur, manager, broadcaster, arrived, rows } = await setup()
     manager.setBroadcaster(broadcaster)
     await facteur.notification(InvoicePaidNotification).params({ quiet: true }).to(user).send()
-    assert.lengthOf(arrived, 0)
+    assert.lengthOf(arrived, 1)
+    assert.isTrue(arrived[0].payload.quiet)
     const [quietRow] = await rows()
     assert.isTrue(Boolean(quietRow.quiet))
 
     await facteur.notification(InvoicePaidNotification).params({}).to(user).send()
-    assert.lengthOf(arrived, 1)
+    assert.lengthOf(arrived, 2)
     const all = await rows()
-    assert.deepEqual(arrived[0].target, { type: 'users', id: '1', tenantId: null })
-    assert.equal(arrived[0].payload.id, all[1].id)
-    assert.containsSubset(arrived[0].payload.counts, { unread: 2, unseen: 2 })
+    assert.deepEqual(arrived[1].target, { type: 'users', id: '1', tenantId: null })
+    assert.equal(arrived[1].payload.id, all[1].id)
+    assert.notProperty(arrived[1].payload, 'quiet')
+    assert.containsSubset(arrived[1].payload.counts, { unread: 2, unseen: 2 })
   })
 
   test('counts ignores archived, read and seen rows and other scopes', async ({ assert }) => {
