@@ -14,7 +14,7 @@
 
 **Referência (somente leitura), `REF/`:** a mesma das etapas anteriores.
 
-## Decisões de desenho (padrões adotados; as marcadas com ⚠ divergem da referência e esperam a confirmação do autor)
+## Decisões de desenho (as marcadas com ⚠ divergem da referência; o autor confirmou as duas em 2026-12-02)
 
 1. **Voltar ao topo = `id` novo.** A referência muda `created_at`; nós ordenamos por `id`. Uma linha que volta ao topo recebe um `v7()` novo no mesmo `UPDATE`, e a mensagem de chegada leva `replaces: <id antigo>`. `inbox.update(key)` continua editando no lugar, sem mexer em lido/visto. Custo: o `id` antigo deixa de existir; `GET /:id/open` com um `id` antigo redireciona para a lista em vez de responder 404. Os últimos 20 ids antigos ficam em `collapsed.ids`.
 2. **Substituição por `key()` volta ao topo como não lida** (igual à referência; hoje fica no lugar). Quem quer progresso no lugar usa `inbox.update(key)`.
