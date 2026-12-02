@@ -88,6 +88,20 @@ export default class NotificationsProvider {
     authorizeInboxChannels(transmit, manager)
   }
 
+  /**
+   * The app key, as a string, or `null` when the app has none: it keys the
+   * identity hash of the shared prop (`InboxManager.identityOf`). Read
+   * loosely: depending on the AdonisJS version it is a string or a Secret.
+   */
+  #appKey(): string | null {
+    const key = this.app.config.get<unknown>('app.appKey', null)
+    const value =
+      typeof key === 'object' && key !== null && 'release' in key
+        ? (key as { release(): unknown }).release()
+        : key
+    return typeof value === 'string' && value !== '' ? value : null
+  }
+
   register() {
     this.app.container.singleton('inbox.manager', async () => {
       // The config key is "inbox" because "notifications" belongs to Facteur.
@@ -98,7 +112,9 @@ export default class NotificationsProvider {
       const db = await this.app.container.make('lucid.db')
       const emitter = await this.app.container.make('emitter')
       const logger = await this.app.container.make('logger')
-      return new InboxManager(config, db, emitter, logger)
+      const manager = new InboxManager(config, db, emitter, logger)
+      manager.setIdentitySecret(this.#appKey())
+      return manager
     })
   }
 }

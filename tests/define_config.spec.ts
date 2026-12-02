@@ -16,7 +16,7 @@ test.group('defineConfig', () => {
       realtime: 'auto',
       translate: true,
       categories: {},
-      categoryFilter: false,
+      categoryFilter: [],
       tabs: [],
       selectable: true,
     })
@@ -49,12 +49,57 @@ test.group('defineConfig', () => {
       selectable: false,
     })
     assert.deepEqual(Object.keys(config.categories), ['billing', 'security'])
-    assert.isTrue(config.categoryFilter)
+    // `true` is every configured category, with its label.
+    assert.deepEqual(config.categoryFilter, [
+      { key: 'billing', label: 'Billing' },
+      { key: 'security', label: 'inbox.security' },
+    ])
     assert.deepEqual(
       config.tabs.map((tab) => tab.key),
       ['production', 'alerts']
     )
     assert.isFalse(config.selectable)
+  })
+
+  test('categoryFilter as a list: a chosen subset, in order, with labels of its own', ({
+    assert,
+  }) => {
+    const categories = { billing: { label: 'Billing' }, security: { label: 'Security' } }
+    const config = defineConfig({
+      categories,
+      categoryFilter: [{ key: 'security', label: 'Alerts' }, 'billing'],
+    })
+    assert.deepEqual(config.categoryFilter, [
+      { key: 'security', label: 'Alerts' },
+      { key: 'billing', label: 'Billing' },
+    ])
+    // A resolved config goes through again unchanged (the provider does it).
+    assert.deepEqual(defineConfig(config), config)
+    assert.deepEqual(defineConfig({ categories, categoryFilter: false }).categoryFilter, [])
+    assert.deepEqual(defineConfig({ categories, categoryFilter: [] }).categoryFilter, [])
+    // Without configured categories, any key with a label of its own.
+    assert.deepEqual(
+      defineConfig({ categoryFilter: [{ key: 'comments', label: 'Comments' }] }).categoryFilter,
+      [{ key: 'comments', label: 'Comments' }]
+    )
+    assert.deepEqual(defineConfig({ categoryFilter: true }).categoryFilter, [])
+  })
+
+  test('categoryFilter as a list: rejects what can never show', ({ assert }) => {
+    const categories = { billing: { label: 'Billing' } }
+    assert.throws(() => defineConfig({ categories, categoryFilter: ['nope'] }), /nope/)
+    assert.throws(
+      () => defineConfig({ categories, categoryFilter: ['billing', { key: 'billing' }] }),
+      /more than once/
+    )
+    assert.throws(() => defineConfig({ categoryFilter: ['comments'] }), /label/)
+    assert.throws(() => defineConfig({ categoryFilter: [{ key: 'bad key', label: 'X' }] }), /key/)
+    assert.throws(
+      () => defineConfig({ categories, categoryFilter: [{ key: 'billing', label: ' ' }] }),
+      /label/
+    )
+    assert.throws(() => defineConfig({ categoryFilter: 'all' as any }), /categoryFilter/)
+    assert.throws(() => defineConfig({ categoryFilter: [42 as any] }), /categoryFilter/)
   })
 
   test('rejects category keys that do not match the key pattern', ({ assert }) => {

@@ -3,7 +3,7 @@
 import { sanitizeUrl } from '../http/safe_url.js'
 import { translate, type Translator } from '../i18n.js'
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
-import type { ActionData, StoredActionData } from '../types.js'
+import type { ActionData, JsonObject, StoredActionData } from '../types.js'
 
 type Method = ActionData['method']
 
@@ -53,7 +53,8 @@ export class ToastAction {
   #request(method: Method, href: string, data?: Record<string, unknown>): this {
     this.#data.method = method
     this.#data.url = href
-    this.#data.data = data ?? null
+    // Stored and sent as JSON, whatever the caller's object type says.
+    this.#data.data = (data as JsonObject | undefined) ?? null
     return this
   }
 
@@ -96,7 +97,7 @@ export class ToastAction {
   /** Handled on the client: dispatches an event instead of navigating. */
   event(name: string, payload?: Record<string, unknown>): this {
     this.#data.event = name
-    this.#data.payload = payload ?? null
+    this.#data.payload = (payload as JsonObject | undefined) ?? null
     return this
   }
 

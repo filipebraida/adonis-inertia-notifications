@@ -19,6 +19,16 @@ export interface InboxCategoryConfig {
   label: string
 }
 
+/**
+ * A chip of the category filter: a category by its key, optionally with a
+ * label of its own (a translation key or a literal) in place of the
+ * configured category's.
+ */
+export interface InboxCategoryFilterEntry {
+  key: string
+  label?: string
+}
+
 export interface InboxTabConfig {
   /** Sent back as `?tab=<key>`; letters first, then letters, digits, `-` and `_`. */
   key: string
@@ -61,8 +71,14 @@ export interface InboxConfig {
    * prop, and `?category=` only accepts these keys once any is set.
    */
   categories?: Record<string, InboxCategoryConfig>
-  /** Show the categories as filter chips in the panel. Defaults to false. */
-  categoryFilter?: boolean
+  /**
+   * The category chips of the panel and the list page: `true` for every
+   * configured category, or a chosen subset in display order, each a key
+   * or `{ key, label? }` (without a label, the configured category's; a key
+   * that is not a configured category needs one, and is only allowed while
+   * no categories are configured). Defaults to false: no chips.
+   */
+  categoryFilter?: boolean | Array<string | InboxCategoryFilterEntry>
   /**
    * Extra tabs after the built-in filters: the items of a category, with
    * given meta values, or both. Archived items are left out, like "all".
@@ -72,8 +88,10 @@ export interface InboxConfig {
   selectable?: boolean
 }
 
-export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions'>> & {
+export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions' | 'categoryFilter'>> & {
   actions: Required<NonNullable<InboxConfig['actions']>>
+  /** The chips, in order, each with its label; empty when there are none. */
+  categoryFilter: Array<Required<InboxCategoryFilterEntry>>
 }
 
 export interface NotifiableRef {

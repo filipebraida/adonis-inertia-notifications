@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (js/toastStore.ts, js/toast.ts, js/flash.ts), MIT, © Protone Media B.V.
-import type { ActionData, ToastData, ToastPosition, ToastType } from '../../wire.js'
+import type { ActionData, JsonObject, ToastData, ToastPosition, ToastType } from '../../wire.js'
 import { isImageUrl, isSafeUrl } from '../../url_rule.js'
 import { TOASTS_HEADER } from '../../wire.js'
 import { runAction } from './actions.js'
@@ -436,11 +436,12 @@ function normalizeAction(value: unknown, onDrop?: (label: string) => void): Toas
     method: METHODS.includes(value.method as string)
       ? (value.method as ActionData['method'])
       : 'get',
-    data: isRecord(value.data) ? value.data : null,
+    // Read from JSON (or about to be sent as JSON): typed as such.
+    data: isRecord(value.data) ? (value.data as JsonObject) : null,
     external: value.external === true,
     newTab: value.newTab === true,
     event,
-    payload: isRecord(value.payload) ? value.payload : null,
+    payload: isRecord(value.payload) ? (value.payload as JsonObject) : null,
     preserveScroll: booleanOrNull(value.preserveScroll),
     preserveState: booleanOrNull(value.preserveState),
     only:

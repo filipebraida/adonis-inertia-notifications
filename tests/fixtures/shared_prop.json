@@ -1,6 +1,7 @@
 {
   "url": "/_notifications",
   "channel": null,
+  "identity": "{identity}",
   "allowedActions": ["read", "seen", "unread", "archive", "unarchive", "delete", "complete"],
   "counts": {
     "unread": 5,
@@ -16,6 +17,10 @@
     { "key": "security", "label": "Security", "unread": 1 }
   ],
   "categoryFilter": true,
+  "filterCategories": [
+    { "key": "billing", "label": "Cobrança", "unread": 1 },
+    { "key": "security", "label": "Security", "unread": 1 }
+  ],
   "tabs": [{ "key": "urgent", "label": "Urgent", "unread": 1 }],
   "selectable": true
 }

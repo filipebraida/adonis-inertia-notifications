@@ -706,3 +706,124 @@ test.group('safeUrl', () => {
     }
   })
 })
+
+test.group('HTTP routes | bulk changes stay in their scope and their inbox', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const inOrg: NotifiableRef = { type: 'users', id: '1', tenantId: 'org-9' }
+  const prod = (m: InboxMessage) => m.category('deploys').with({ env: 'prod' })
+
+  for (const [path, action, column] of [
+    ['/read', 'read', 'readAt'],
+    ['/seen', 'seen', 'seenAt'],
+    ['/archive', 'archive', 'archivedAt'],
+  ] as const) {
+    test(`POST ${path} with a tab or a category never reaches another user or tenant`, async ({
+      assert,
+    }) => {
+      const { api, seed, manager } = await setup(CENTER)
+      const [mineProd] = await seed(me, 1, prod)
+      const [mineBill] = await seed(me, 1, (m) => m.category('billing'))
+      const [theirProd] = await seed(other, 1, prod)
+      const [theirBill] = await seed(other, 1, (m) => m.category('billing'))
+      const [orgProd] = await seed(inOrg, 1, prod)
+      const [orgBill] = await seed(inOrg, 1, (m) => m.category('billing'))
+
+      const byTab = await api.post(path, { tab: 'production' })
+      assert.deepEqual(byTab.body.change, { action, ids: [mineProd] })
+      const byCategory = await api.post(path, { category: 'billing' })
+      assert.deepEqual(byCategory.body.change, { action, ids: [mineBill] })
+
+      for (const [owner, id] of [
+        [other, theirProd],
+        [other, theirBill],
+        [inOrg, orgProd],
+        [inOrg, orgBill],
+      ] as const) {
+        assert.isNull((await manager.find(owner, id))![column], `${owner.id}/${owner.tenantId}`)
+      }
+      for (const id of [mineProd, mineBill]) {
+        assert.isNotNull((await manager.find(me, id))![column])
+      }
+    })
+  }
+
+  test('POST /archive with onlyRead archives the read items alone', async ({ assert }) => {
+    const { api, seed, manager } = await setup()
+    const [read, unread, alsoRead] = await seed(me, 3)
+    const [theirRead] = await seed(other, 1)
+    const [orgRead] = await seed(inOrg, 1)
+    await manager.mark(me, [read, alsoRead], 'read')
+    await manager.mark(other, [theirRead], 'read')
+    await manager.mark(inOrg, [orgRead], 'read')
+
+    const res = await api.post('/archive', { onlyRead: true })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'archive', ids: [read, alsoRead] })
+    assert.containsSubset(res.body.counts, { unread: 1 })
+    assert.isNull((await manager.find(me, unread))!.archivedAt)
+    assert.isNull((await manager.find(other, theirRead))!.archivedAt)
+    assert.isNull((await manager.find(inOrg, orgRead))!.archivedAt)
+
+    // Off (or left out), every item goes, as before.
+    const all = await api.post('/archive', { onlyRead: false })
+    assert.deepEqual(all.body.change, { action: 'archive', ids: [unread] })
+    assert.equal(await status(api.post('/archive', { onlyRead: 'yes' })), 422)
+  })
+
+  test('POST /archive with onlyRead composes with before, tab and category', async ({ assert }) => {
+    const { api, seed, manager } = await setup(CENTER)
+    const [oldProd, newProd] = await seed(me, 2, prod)
+    const [bill] = await seed(me, 1, (m) => m.category('billing'))
+    const [staging] = await seed(me, 1, (m) => m.category('deploys').with({ env: 'staging' }))
+    await manager.mark(me, [oldProd, newProd, bill, staging], 'read')
+    const [unreadProd] = await seed(me, 1, prod)
+
+    const bounded = await api.post('/archive', {
+      onlyRead: true,
+      tab: 'production',
+      before: oldProd,
+    })
+    assert.deepEqual(bounded.body.change, { action: 'archive', ids: [oldProd] })
+    const tab = await api.post('/archive', { onlyRead: true, tab: 'production' })
+    assert.deepEqual(tab.body.change, { action: 'archive', ids: [newProd] })
+    const category = await api.post('/archive', { onlyRead: true, category: 'billing' })
+    assert.deepEqual(category.body.change, { action: 'archive', ids: [bill] })
+    for (const id of [staging, unreadProd]) {
+      assert.isNull((await manager.find(me, id))!.archivedAt)
+    }
+  })
+
+  test('onlyRead means nothing to /read and /seen', async ({ assert }) => {
+    const { api, seed } = await setup()
+    const ids = await seed(me, 2)
+    const read = await api.post('/read', { onlyRead: true })
+    assert.deepEqual(read.body.change, { action: 'read', ids })
+  })
+
+  test('POST /seen/items with only ids of other users and tenants changes nothing', async ({
+    assert,
+  }) => {
+    const { api, seed, manager } = await setup()
+    const broadcasts: string[][] = []
+    manager.setBroadcaster({
+      arrived: () => {},
+      changed: (_t, { change }) => {
+        broadcasts.push(change.ids)
+      },
+    })
+    const [theirs] = await seed(other, 1)
+    const [orgs] = await seed(inOrg, 1)
+
+    const res = await api.post('/seen/items', { ids: [theirs, orgs] })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'seen', ids: [] })
+    assert.containsSubset(res.body.counts, { unread: 0, unseen: 0 })
+    assert.deepEqual(broadcasts, [])
+    assert.isNull((await manager.find(other, theirs))!.seenAt)
+    assert.isNull((await manager.find(inOrg, orgs))!.seenAt)
+  })
+})

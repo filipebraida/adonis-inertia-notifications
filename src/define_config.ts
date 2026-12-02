@@ -1,5 +1,5 @@
 import { E_INBOX_INVALID_CONFIG } from './errors.js'
-import type { InboxConfig, ResolvedInboxConfig } from './types.js'
+import type { InboxCategoryFilterEntry, InboxConfig, ResolvedInboxConfig } from './types.js'
 
 /**
  * Category and tab keys: a letter first, so a key never looks like an
@@ -18,6 +18,52 @@ const META_KEY = /^\w+$/
 const RESERVED_TABS = new Set(['all', 'unread', 'archived', 'snoozed'])
 
 const isLabel = (value: unknown) => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * The chips of the category filter, each with its label, and what is wrong
+ * with the option: `true` is every configured category; a list is a chosen
+ * subset in its own order, whose entries without a label take the
+ * configured category's.
+ */
+function categoryChips(
+  filter: InboxConfig['categoryFilter'],
+  categories: ResolvedInboxConfig['categories']
+): { chips: Array<Required<InboxCategoryFilterEntry>>; problems: string[] } {
+  const keys = Object.keys(categories)
+  if (filter === undefined || filter === false) return { chips: [], problems: [] }
+  if (filter === true) {
+    return { chips: keys.map((key) => ({ key, label: categories[key].label })), problems: [] }
+  }
+  if (!Array.isArray(filter)) {
+    return { chips: [], problems: ['"categoryFilter" must be true, false or a list of categories'] }
+  }
+  const chips: Array<Required<InboxCategoryFilterEntry>> = []
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const [index, entry] of filter.entries()) {
+    const given = typeof entry === 'string' ? { key: entry } : entry
+    if (typeof given !== 'object' || given === null || typeof given.key !== 'string') {
+      problems.push(`"categoryFilter" entry #${index + 1} must be a category key or { key, label }`)
+      continue
+    }
+    const { key } = given
+    if (!KEY.test(key)) {
+      problems.push(
+        `"categoryFilter" key "${key}" must start with a letter and only use letters, digits, "-" and "_"`
+      )
+    }
+    if (seen.has(key)) problems.push(`"categoryFilter" lists "${key}" more than once`)
+    seen.add(key)
+    // Once categories are configured, `?category=` only takes those.
+    if (keys.length > 0 && !keys.includes(key)) {
+      problems.push(`"categoryFilter" uses the category "${key}", which is not configured`)
+    }
+    const label = given.label === undefined ? categories[key]?.label : given.label
+    if (!isLabel(label)) problems.push(`"categoryFilter" entry "${key}" needs a label`)
+    chips.push({ key, label: String(label) })
+  }
+  return { chips, problems }
+}
 
 /**
  * Every problem of the categories and tabs at once, so one boot shows all
@@ -99,6 +145,9 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
 export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
+  const { chips, problems: chipProblems } = categoryChips(config.categoryFilter, {
+    ...config.categories,
+  })
   const resolved: ResolvedInboxConfig = {
     table: config.table ?? 'inbox_notifications',
     notifiableType: config.notifiableType ?? 'users',
@@ -117,7 +166,7 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     realtime: config.realtime ?? 'auto',
     translate: config.translate ?? true,
     categories: { ...config.categories },
-    categoryFilter: config.categoryFilter ?? false,
+    categoryFilter: chips,
     tabs: [...(config.tabs ?? [])],
     selectable: config.selectable ?? true,
   }
@@ -128,7 +177,7 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     ])
   }
 
-  const problems = centerProblems(resolved)
+  const problems = [...centerProblems(resolved), ...chipProblems]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   return resolved

@@ -113,8 +113,10 @@ test.group('shareInbox', (group) => {
     for (const id of value.latestIds) assert.match(id, UUID)
     assert.match(value.revision, REVISION)
     assert.isNumber(value.counts.at)
+    assert.match(value.identity, /^[A-Za-z0-9_-]{22}$/)
     assert.deepEqual(value, {
       ...expected,
+      identity: value.identity,
       counts: { ...expected.counts, at: value.counts.at },
       latestIds: [...ids].reverse().slice(0, 5),
       revision: value.revision,
@@ -128,6 +130,7 @@ test.group('shareInbox', (group) => {
     assert.deepEqual(value.categories, [])
     assert.deepEqual(value.tabs, [])
     assert.isFalse(value.categoryFilter)
+    assert.deepEqual(value.filterCategories, [])
     assert.isTrue(value.selectable)
     assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at'])
   })
@@ -144,6 +147,105 @@ test.group('shareInbox', (group) => {
     await setup({ selectable: false })
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.isFalse(value.selectable)
+  })
+
+  test('identity: one opaque key per notifiable and tenant, the same on every request', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    manager.resolveContextUsing((ctx) => ctx.request.header('x-tenant') ?? null)
+    const of = async (user: number | string, tenant?: string) => {
+      const ctx = makeCtx({ auth: withUser(user) })
+      if (tenant) ctx.request.request.headers['x-tenant'] = tenant
+      const value = await resolve(shareInbox(ctx).inbox)
+      return value.identity as string
+    }
+
+    const one = await of(1)
+    assert.match(one, /^[A-Za-z0-9_-]{22}$/)
+    // The same user: the same key, request after request.
+    assert.equal(await of(1), one)
+    assert.equal(await of('1'), one)
+    // Another user, another tenant, the same user in two tenants: all apart.
+    const keys = [
+      one,
+      await of(2),
+      await of(1, 'org-1'),
+      await of(1, 'org-2'),
+      await of(2, 'org-1'),
+    ]
+    assert.lengthOf(new Set(keys), keys.length)
+    assert.equal(await of(1, 'org-1'), keys[2])
+    // An id that is another's prefix does not collide through the separator.
+    assert.notEqual(await of(11), await of(1, '1'))
+  })
+
+  test('identity: follows the notifiable type and never carries the raw ids', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    const identityOf = async () => {
+      const value = await resolve(shareInbox(makeCtx({ auth: withUser(4242) })).inbox)
+      return value.identity as string
+    }
+    const user = await identityOf()
+    manager.resolveNotifiableUsing(() => ({ type: 'admins', id: 4242 }))
+    const admin = await identityOf()
+    assert.notEqual(admin, user)
+    for (const key of [user, admin]) {
+      assert.notInclude(key, '4242')
+      assert.notInclude(key, 'users')
+      assert.notInclude(Buffer.from(key, 'base64url').toString('latin1'), '4242')
+    }
+    assert.equal(manager.identityOf({ type: 'users', id: '4242', tenantId: null }), user)
+  })
+
+  test('identity: keyed with the app key, so it cannot be recomputed from the ids alone', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    const target = { type: 'users', id: '1', tenantId: null }
+    const first = manager.identityOf(target)
+    manager.setIdentitySecret('another-app-key')
+    const second = manager.identityOf(target)
+    assert.notEqual(second, first)
+    manager.setIdentitySecret(null)
+    assert.notEqual(manager.identityOf(target), second)
+  })
+
+  test('categoryFilter as a list: the chips are that subset, in its order, with its labels', async ({
+    assert,
+  }) => {
+    const { manager } = await setup({
+      ...CENTER,
+      categoryFilter: [{ key: 'security', label: 'inbox.categories.billing' }, 'billing'],
+    })
+    await manager.store(me, InboxMessage.make('Bill').type('test').category('billing'))
+    const value = await resolve(shareInbox(withI18n(makeCtx({ auth: withUser() }))).inbox)
+    assert.isTrue(value.categoryFilter)
+    assert.deepEqual(value.filterCategories, [
+      // Its own label, translated like a category's.
+      { key: 'security', label: 'Cobrança', unread: 0 },
+      // No label: the configured category's.
+      { key: 'billing', label: 'Cobrança', unread: 1 },
+    ])
+    // Every configured category is still counted and named.
+    assert.deepEqual(
+      value.categories.map((c: { key: string }) => c.key),
+      ['billing', 'security']
+    )
+  })
+
+  test('categoryFilter true is every configured category; false is none', async ({ assert }) => {
+    await setup({ ...CENTER, categoryFilter: true })
+    const on = await resolve(shareInbox(withI18n(makeCtx({ auth: withUser() }))).inbox)
+    assert.deepEqual(on.filterCategories, on.categories)
+    for (const app of apps.splice(0)) await teardownApp(app)
+
+    await setup({ ...CENTER, categoryFilter: false })
+    const off = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.isFalse(off.categoryFilter)
+    assert.deepEqual(off.filterCategories, [])
   })
 
   test('latestIds keeps the 5 newest visible items; revision counts archived ones', async ({
@@ -455,6 +557,36 @@ test.group('InboxManager.page', (group) => {
     assert.lengthOf(page.props.notifications.data, 2)
     assert.isNull(page.scrollProps.notifications.currentPage)
     assert.isNull(page.scrollProps.notifications.nextPage)
+  })
+
+  test('the perPage option sets the page size; the query string still wins, the config caps it', async ({
+    assert,
+  }) => {
+    const { seed, manager } = await setup({ perPage: 1, maxPerPage: 4 })
+    const ids = await seed(me, 6)
+    const render = async (url: string, opts?: { perPage?: number }) => {
+      const ctx = makeCtx({ auth: withUser(), url })
+      const page: any = await (ctx as any).inertia.render('n', await manager.page(ctx, opts))
+      return page
+    }
+    const rows = async (url: string, opts?: { perPage?: number }) => {
+      const page = await render(url, opts)
+      return page.props.notifications.data as unknown[]
+    }
+
+    const two = await render('/', { perPage: 2 })
+    assert.deepEqual(
+      two.props.notifications.data.map((item: any) => item.id),
+      [ids[5], ids[4]]
+    )
+    assert.equal(two.props.nextCursor, ids[4])
+    assert.equal(two.scrollProps.notifications.nextPage, ids[4])
+    // `?per_page=` is the request's own word (the next pages ask with it).
+    assert.lengthOf(await rows('/?per_page=3', { perPage: 2 }), 3)
+    // A bad one is dropped, and the option stands.
+    assert.lengthOf(await rows('/?per_page=nope', { perPage: 2 }), 2)
+    // Never above `maxPerPage`.
+    assert.lengthOf(await rows('/', { perPage: 50 }), 4)
   })
 
   test('honours the filter option', async ({ assert }) => {

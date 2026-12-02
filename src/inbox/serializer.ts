@@ -7,6 +7,7 @@ import type {
   ActionData,
   InboxCounts,
   InboxItem,
+  JsonObject,
   InboxTabConfig,
   StoredActionData,
 } from '../types.js'
@@ -83,7 +84,8 @@ export function serializeItem(
     actions,
     actor: data.actor,
     toast: data.toast,
-    meta: data.meta,
+    // Read back from the JSON column.
+    meta: data.meta as JsonObject,
     tabs: matchingTabs({ category: row.category, meta: data.meta }, tabs),
     readAt: iso(row.readAt),
     seenAt: iso(row.seenAt),

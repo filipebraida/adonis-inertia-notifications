@@ -31,18 +31,34 @@ export type ToastPosition =
   'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right'
 
 /**
+ * Anything JSON can carry. The shapes that reach a page as props (`InboxItem`
+ * and what it nests) use it for their free-form fields: Inertia's and
+ * AdonisJS' page prop types only accept values they can prove are JSON,
+ * which `unknown` is not.
+ */
+export type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
+/** A JSON object: an item's `meta`, an action's `data` and `payload`. */
+export type JsonObject = { [key: string]: JsonValue }
+
+/**
  * A button or link attached to an item or a toast. `url` is `null` for
  * client-side actions (`event`) and for urls refused as unsafe.
+ *
+ * A type alias, like every shape nested in a page prop (see
+ * `InboxSharedProp`): only aliases get the implicit index signature that
+ * lets Inertia's prop types accept them.
  */
-export interface ActionData {
+export type ActionData = {
   label: string
   url: string | null
   method: 'get' | 'post' | 'put' | 'patch' | 'delete'
-  data: Record<string, unknown> | null
+  data: JsonObject | null
   external: boolean
   newTab: boolean
   event: string | null
-  payload: Record<string, unknown> | null
+  payload: JsonObject | null
   /**
    * Options for the Inertia visit. `null` means not set, so the client
    * applies its own default for the method; `false` is an explicit override.
@@ -68,7 +84,7 @@ export interface ActionData {
  * never sent to the client, which gets a plain `ActionData`. Rows written
  * before the values existed lack them.
  */
-export interface StoredActionData extends ActionData {
+export type StoredActionData = ActionData & {
   values?: {
     label: Record<string, unknown>
     altText: Record<string, unknown>
@@ -94,14 +110,18 @@ export interface InboxData {
   meta: Record<string, unknown>
 }
 
-export interface InboxResult {
+/** An alias, not an interface: it is nested in page props (see `ActionData`). */
+export type InboxResult = {
   action: number | null
   message: string | null
   completedAt: string
 }
 
-/** One item as the client receives it, already translated. */
-export interface InboxItem {
+/**
+ * One item as the client receives it, already translated. An alias, not an
+ * interface: `inbox.page()` sends items as page props (see `ActionData`).
+ */
+export type InboxItem = {
   id: string
   type: string
   category: string | null
@@ -114,7 +134,7 @@ export interface InboxItem {
   actions: ActionData[]
   actor: { name: string; avatar: string | null } | null
   toast: ToastType | null
-  meta: Record<string, unknown>
+  meta: JsonObject
   /**
    * The keys of the configured tabs this item matches (category and meta),
    * in config order; `[]` when it matches none or no tabs are configured.
@@ -257,18 +277,60 @@ export interface ToastData {
 export type InboxSharedProp = {
   url: string
   channel: string | null
+  /**
+   * Whose inbox this is, as an opaque key: the same for one notifiable in
+   * one tenant on every request, different for any other. The browser only
+   * compares it, to tell that the inbox became someone else's (another
+   * user signed in, impersonation, a tenant switch) even when neither the
+   * url nor the realtime channel says so. A keyed hash, never the ids.
+   */
+  identity: string
   allowedActions: string[]
   counts: InboxCounts
   latestIds: string[]
   revision: string | null
   /** The configured categories, in order; `[]` when none are configured. */
   categories: InboxCategory[]
-  /** Whether the panel shows a row of category chips. */
+  /** Whether the panel shows a row of category chips (`filterCategories` has any). */
   categoryFilter: boolean
+  /**
+   * The chips, in order: every configured category, or the subset the
+   * config chose, each with the label to show (the chip's own, or the
+   * category's) and its unread count when the prop was read.
+   */
+  filterCategories: InboxCategory[]
   /** The app's tabs, shown after the built-in filters; `[]` when none. */
   tabs: InboxTab[]
   /** Whether items can be selected for batch actions (the `/batch` route). */
   selectable: boolean
+}
+
+/**
+ * What a page rendered with `inbox.page()` receives as props: the scope the
+ * list was read with, its first page, the cursor of the next one and the
+ * inbox's revision at that moment. Declare the page's props with it and hand
+ * them to the list as they are:
+ *
+ *   export default function Page(props: NotificationListPageProps) {
+ *     return <NotificationList initial={props} />
+ *   }
+ *
+ * JSON-shaped (aliases all the way down), so it fits the page types
+ * AdonisJS generates from the component and `inertia.render()` accepts
+ * `await inbox.page(ctx)` for it without a cast.
+ */
+export type NotificationListPageProps = {
+  filter: 'all' | 'unread' | 'archived'
+  /** The configured tab the list was read with, or `null`. */
+  tab: string | null
+  /** The category the list was read with, or `null`. */
+  category: string | null
+  /** The scroll prop of `inbox.page()`: the first page of items. */
+  notifications: { data: InboxItem[] }
+  /** The cursor of the page after this one; `null` at the end. */
+  nextCursor: string | null
+  /** The inbox's revision when the page was read (see `InboxSharedProp.revision`). */
+  revision: string | null
 }
 
 /**

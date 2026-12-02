@@ -58,6 +58,9 @@ export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories' | '
       before: vine.string().uuid().optional(),
       category: categoryRule(config),
       tab: vine.string().in(tabs).optional(),
+      // Only `/archive` reads it: archive what was read, leave the rest.
+      // Strict: a JSON boolean, so a typo is a 422 and not "everything".
+      onlyRead: vine.boolean({ strict: true }).optional(),
     })
   )
 }

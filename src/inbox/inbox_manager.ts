@@ -5,6 +5,7 @@ import type { ScrollProp } from '@adonisjs/inertia/types'
 import type { EmitterService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
+import { createHash, createHmac } from 'node:crypto'
 import { v7 } from 'uuid'
 
 import {
@@ -92,6 +93,7 @@ export class InboxManager {
   #tenantResolver: TenantResolver | null = null
   #notifiableResolver: NotifiableResolver | null = null
   #pageValidator: ReturnType<typeof listValidator> | null = null
+  #identitySecret: string | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -125,6 +127,40 @@ export class InboxManager {
    */
   channelFor(target: NotifiableRef): string | null {
     return this.#broadcaster?.channelFor?.(target) ?? null
+  }
+
+  /**
+   * The secret `identityOf` keys its hash with: the app key, which the
+   * provider passes at boot. `null` leaves the hash unkeyed.
+   *
+   * @internal
+   */
+  setIdentitySecret(secret: string | null): void {
+    this.#identitySecret = secret
+  }
+
+  /**
+   * Whose inbox a target is, as the opaque key the shared prop carries
+   * (`identity`): the browser compares it to tell one inbox from another
+   * when neither the url nor the realtime channel does (no realtime, an
+   * impersonation, a tenant switch).
+   *
+   * An HMAC-SHA256 of type, id and tenant keyed with the app key, cut to
+   * 128 bits: stable across requests and processes, and not recomputable
+   * from the ids, which are few and guessable (a plain hash of "users/1"
+   * can be found by trying every id). Without an app key it falls back to
+   * a plain SHA-256: still opaque to a glance, no longer to an attacker;
+   * it only names the reader's own inbox to the reader.
+   */
+  identityOf(target: NotifiableRef): string {
+    // Length-prefixed, so ("1", "23") and ("12", "3") never read the same.
+    const parts = [target.type, target.id, target.tenantId ?? '']
+    const input = parts.map((part) => `${part.length}:${part}`).join('|')
+    const hash =
+      this.#identitySecret === null
+        ? createHash('sha256')
+        : createHmac('sha256', this.#identitySecret)
+    return hash.update(`inbox-identity|${input}`).digest().subarray(0, 16).toString('base64url')
   }
 
   /**
@@ -375,18 +411,23 @@ export class InboxManager {
   /**
    * "Mark all" for the visible (not archived) list. `before` is the newest id
    * the client had loaded, so items that arrived after it are left alone.
+   * `tab` and `category` narrow it like the list; `onlyRead` (archive only)
+   * leaves the unread items where they are.
    * Returns the ids that changed, like `mark()`, so the HTTP response can
    * carry the same change the other tabs receive.
    */
   async markAll(
     target: NotifiableRef,
     action: 'read' | 'seen' | 'archive',
-    opts: { before?: string; category?: string; tab?: string } = {},
+    opts: { before?: string; category?: string; tab?: string; onlyRead?: boolean } = {},
     exceptUid?: string
   ): Promise<string[]> {
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereNull('archived_at'), action)
       if (opts.before) query.where('id', '<=', opts.before)
+      // "Archive read" (the reference's `archiveAll({ onlyRead })`): what
+      // the user already dealt with goes, the unread stay in the way.
+      if (opts.onlyRead && action === 'archive') query.whereNotNull('read_at')
       if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
       if (opts.category) query.where('category', opts.category)
       return this.#apply(trx, query, action)
@@ -539,7 +580,8 @@ export class InboxManager {
    * `filter`, `tab` and `category` come from `?filter=`, `?tab=` and
    * `?category=` (the links of the page's tabs and chips) unless given as
    * options, which win; `?filter=archived` without archiving lists every
-   * item. Besides the scroll prop, the props echo the scope and carry
+   * item. The `perPage` option sets the size of the first page in place of
+   * the config's (`?per_page=` still wins, `maxPerPage` still caps). Besides the scroll prop, the props echo the scope and carry
    * `nextCursor` and the inbox's `revision`, so `<NotificationList
    * initial={props}>` takes them as they are. Each
    * query field is checked on its own: a bad one (a stale link) is ignored
@@ -550,7 +592,7 @@ export class InboxManager {
    */
   async page(
     ctx: HttpContext,
-    opts: { filter?: InboxFilter; tab?: string; category?: string } = {}
+    opts: { filter?: InboxFilter; tab?: string; category?: string; perPage?: number } = {}
   ): Promise<InboxPageProps> {
     const target = await this.targetFor(ctx)
     if (!target) throw new E_INBOX_UNAUTHENTICATED()
@@ -572,7 +614,9 @@ export class InboxManager {
     const qs = ctx.request.qs()
     const query = await this.#pageQuery(qs)
     const cursor = query.cursor
-    const perPage = query.per_page
+    // The request's own `?per_page=` wins (the next pages are asked with
+    // it), then the option, then the config; `list()` caps it either way.
+    const perPage = query.per_page ?? opts.perPage
     // The scope of the url by the browser's own rule (`resolveScope`): a
     // tab, archive or category the app does not offer falls back exactly as
     // the list page does, so the rows rendered here are the ones it shows.

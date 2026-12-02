@@ -48,6 +48,7 @@ async function build(
     url: resolvedInboxUrl(),
     // Named by the realtime transport, when one is plugged in.
     channel: manager.channelFor(target),
+    identity: manager.identityOf(target),
     allowedActions: allowedActions(manager.config),
     counts,
     latestIds: latest.map((row) => row.id),
@@ -60,7 +61,12 @@ async function build(
       label: translate(label, {}, translator),
       unread: counts.categories?.[key] ?? 0,
     })),
-    categoryFilter: manager.config.categoryFilter,
+    categoryFilter: manager.config.categoryFilter.length > 0,
+    filterCategories: manager.config.categoryFilter.map(({ key, label }) => ({
+      key,
+      label: translate(label, {}, translator),
+      unread: counts.categories?.[key] ?? 0,
+    })),
     tabs: manager.config.tabs.map((tab) => ({
       key: tab.key,
       label: translate(tab.label, {}, translator),
