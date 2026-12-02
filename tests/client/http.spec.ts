@@ -342,6 +342,12 @@ test.group('InboxHttp | requests in flight when the store lets go', () => {
       data: { mutes: [{ group: 'g', mutedAt: '2026-12-01T10:00:00.000Z' }], counts: counts(1, 1) },
     })
     api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
-    await assert.rejects(() => listing)
+    let error: unknown
+    try {
+      await listing
+    } catch (caught) {
+      error = caught
+    }
+    assert.instanceOf(error, ClientAbortedError)
   })
 })
