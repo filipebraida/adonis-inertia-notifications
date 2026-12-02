@@ -168,8 +168,14 @@ export interface InboxBroadcaster {
   /**
    * A new item, or a `key()` send that replaced an existing one: then `id`
    * is an id the client may already hold, and it updates that item in place.
+   * `replaces` names the id a row had before it moved to the top under
+   * `id`; `quiet` marks an arrival that counts without a toast. Both are
+   * left out when they do not apply.
    */
-  arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void | Promise<void>
+  arrived(
+    target: NotifiableRef,
+    payload: { id: string; counts: InboxCounts; replaces?: string; quiet?: true }
+  ): void | Promise<void>
   changed(
     target: NotifiableRef,
     payload: { change: InboxChange; counts: InboxCounts },

@@ -32,10 +32,16 @@ export class TransmitBroadcaster implements InboxBroadcaster {
   }
 
   /** Nothing is published for a notifiable without a channel (see `channelName`). */
-  arrived(target: NotifiableRef, payload: { id: string; counts: InboxCounts }): void {
+  arrived(
+    target: NotifiableRef,
+    payload: { id: string; counts: InboxCounts; replaces?: string; quiet?: true }
+  ): void {
     const channel = channelName(target)
     if (channel === null) return
     const message: RealtimeMessage = { event: 'arrived', id: payload.id, counts: payload.counts }
+    // Only when they apply, so an ordinary arrival is the message it always was.
+    if (payload.replaces !== undefined) message.replaces = payload.replaces
+    if (payload.quiet) message.quiet = true
     this.#transmit.broadcast(channel, message)
   }
 

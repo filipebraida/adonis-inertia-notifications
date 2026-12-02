@@ -67,6 +67,21 @@ test.group('TransmitBroadcaster', () => {
     ])
   })
 
+  // Fails if the broadcaster drops `replaces` or `quiet` on the way to the wire.
+  test('publishes replaces and quiet with an arrival when given', async ({ assert }) => {
+    const transmit = new FakeTransmit()
+    const broadcaster = new TransmitBroadcaster(transmit)
+    await broadcaster.arrived(me, { id: 'new', counts, replaces: 'old' })
+    await broadcaster.arrived(me, { id: 'calm', counts, quiet: true })
+    assert.deepEqual(
+      transmit.broadcasts.map((b) => b.payload),
+      [
+        { event: 'arrived', id: 'new', counts, replaces: 'old' },
+        { event: 'arrived', id: 'calm', counts, quiet: true },
+      ]
+    )
+  })
+
   test('publishes changed to everyone but the tab that made it', async ({ assert }) => {
     const transmit = new FakeTransmit()
     const change = { action: 'read' as const, ids: ['abc'] }

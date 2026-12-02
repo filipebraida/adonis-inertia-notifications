@@ -5,6 +5,7 @@ import {
   fetchInboxItem,
   itemHref,
   listedItem,
+  onInboxReplace,
   onInboxReset,
   setPendingAction,
   type InboxApi,
@@ -95,7 +96,8 @@ export function openPanel(inbox: InboxApi): () => void {
  * Shows a toast for each item `inbox.onArrival` announces, following
  * `mode()` (read at each arrival, so `configure()` can change it), and keeps
  * it in step with its notification: closed when the notification is deleted
- * or retracted (here or elsewhere), refreshed when it is edited, and every
+ * or retracted (here or elsewhere) or moves to the top under a new id (the
+ * new id's arrival shows it again), refreshed when it is edited, and every
  * one closed when the inbox becomes someone else's. Reading or archiving
  * the notification leaves its toast open, as in the reference.
  *
@@ -259,6 +261,11 @@ export function connectArrivalToasts(
   const stopReceive = inbox.onReceive(follow)
   const stopChange = inbox.onChange(follow)
 
+  // A notification that moved to the top under a new id: its old toast
+  // closes as soon as the message comes, as a retracted one's does, and the
+  // new id's arrival shows the toast again. One toast, never two.
+  const stopReplace = onInboxReplace(inbox, ({ replaces }) => closeAll([replaces]))
+
   // Another user's toasts must not stay on screen, nor their runs reach the next inbox.
   const stopReset = onInboxReset(inbox, () => {
     generation++
@@ -318,6 +325,7 @@ export function connectArrivalToasts(
     stopInboxSync()
     stopReceive()
     stopChange()
+    stopReplace()
     stopReset()
     if (trackers.get(inbox) === tracker) trackers.delete(inbox)
     shown.clear()

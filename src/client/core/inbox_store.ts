@@ -271,9 +271,11 @@ export interface InboxApi {
   /**
    * Called once per arrival message received in real time (a `key()`
    * re-send is a new message), with the item, fetched once and shared with
-   * every view. Not for edits, items a page or `loadMore` brings, replays,
-   * or an item deleted before it could be fetched. Returns a function that
-   * stops it.
+   * every view; a row that moved to the top under a new id arrives under
+   * that id. Not for edits, quiet arrivals (throttled, or sent with
+   * `quiet()`), items a page or `loadMore` brings, replays, or an item
+   * deleted (or moved again) before it could be fetched. Returns a function
+   * that stops it.
    */
   onArrival(listener: (item: InboxItem) => void): () => void
   /** Clears `actionError`. */
@@ -449,6 +451,8 @@ const MAX_BUFFERED = 20
 const BATCH_SIZE = 100
 /** Items fetched for arrivals and edits, kept so every view and listener shares one request. */
 const MAX_CACHED = 100
+/** Old ids of rows that moved to the top under a new one (`arrived.replaces`), remembered. */
+const MAX_REPLACED = 500
 
 /**
  * The unread count for a chip or a tab: the live map of the counts when the
@@ -695,6 +699,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const arrivalListeners = new Set<(item: InboxItem) => void>()
   const receiveListeners = new Set<(msg: RealtimeMessage) => void>()
   const resetListeners = new Set<() => void>()
+  const replaceListeners = new Set<(moved: { id: string; replaces: string }) => void>()
   const views = new Map<string, ViewCtl>()
   const get = shared.get
   const patch = (next: Partial<InboxSharedState>) => shared.set({ ...get(), ...next })
@@ -733,6 +738,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // Announcements whose item is still being fetched, by id: a delete or
   // retract meanwhile cancels every one of them.
   const announcing = new Map<string, Set<{ cancelled: boolean }>>()
+
+  // Old ids of rows that moved to the top under a new id (an arrival with
+  // `replaces`), oldest first. Such an id is gone for good, as a deleted
+  // one is, but nothing failed: an action on it ends quietly (see
+  // `optimistic`). Bounded, and cleared with the inbox.
+  const replaced = new Set<string>()
 
   // The items something is going on with, by id (see `Pending`). The one
   // place that reconciles a fetched copy with what happened locally:
@@ -915,6 +926,30 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const id of ids) {
       for (const token of announcing.get(id) ?? []) token.cancelled = true
       announcing.delete(id)
+    }
+  }
+
+  /**
+   * A row moved to the top under a new id (`arrived.replaces`): its old id
+   * is gone, the way a retracted item's is. Its cached copy and pending
+   * announcement go, its record of steps ends (no copy of the old id is
+   * fetched or placed again; the new id is fetched fresh, with whatever
+   * the server applied before the move), and so does a lock an item action
+   * held on it: the action on the old id ends as "gone". The views drop the
+   * row in `arrivedInView`.
+   */
+  function retire(id: string) {
+    replaced.delete(id)
+    replaced.add(id)
+    if (replaced.size > MAX_REPLACED) replaced.delete(replaced.values().next().value!)
+    forget([id])
+    unannounce([id])
+    tracked.delete(id)
+    const running = get().pendingActions
+    if (id in running) {
+      const rest = { ...running }
+      delete rest[id]
+      patch({ pendingActions: rest })
     }
   }
 
@@ -1340,15 +1375,29 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     )
   }
 
-  async function arrivedInView(v: ViewCtl, id: string) {
-    const s = vget(v)
+  async function arrivedInView(v: ViewCtl, id: string, replaces?: string) {
+    let s = vget(v)
+    // The row moved to the top under `id`: its old id leaves this view the
+    // way a retracted item does, and stays out (a late fetch, a restore).
+    // The counts came with the message, absolute, so nothing is counted
+    // twice.
+    let held = false
+    if (replaces !== undefined) {
+      held = s.items.some((i) => i.id === replaces) || s.pending.some((i) => i.id === replaces)
+      v.tombstones.add(replaces)
+      if (held) {
+        changeView(v, 'retract', new Set([replaces]), new Map(), new Date().toISOString())
+        s = vget(v)
+      }
+    }
     // Before the list is loaded only the bell matters; the first load
     // brings the full list anyway.
     if (!s.loaded || v.tombstones.has(id)) return
     // New items are never archived, but a `key()` re-send of a listed one
     // (the same id; the server resets its state and may change its
-    // category or meta) may have to leave an archived list.
-    const listed = s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
+    // category or meta) may have to leave an archived list, and a row this
+    // list held under its old id is asked for under the new one.
+    const listed = held || s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
     if (!listed && s.filter === 'archived') return
     const mine = v.seq
     const item = await fetchToPlace(id)
@@ -1359,7 +1408,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
-    if (msg.event === 'arrived') return arrivedInView(v, msg.id)
+    if (msg.event === 'arrived') return arrivedInView(v, msg.id, msg.replaces)
     const { change } = msg
     // Never true today: `isRealtimeMessage` already dropped these.
     if (!isAppliedAction(change.action)) return
@@ -1431,6 +1480,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     opts: { result?: InboxResult; counts?: InboxCounts; ids?: string[] } = {}
   ) {
     if (destroyed) return
+    // An item that moved to the top under a new id is gone under its old
+    // one: an action a row or toast still holding that id asks for has
+    // nothing to act on, and the server would only answer 404.
+    if (opts.ids !== undefined && opts.ids.length > 0 && opts.ids.every((id) => replaced.has(id))) {
+      return
+    }
     const startEpoch = epoch
     const all = liveViews()
     const before = new Map(all.map((v) => [v, vget(v)]))
@@ -1497,6 +1552,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       emit(msg)
     } catch (error) {
+      // Every item of the action moved to the top under a new id meanwhile:
+      // the old ids are gone (the lists dropped them, the counts came with
+      // the arrival), and the failure says only that. It ends as a change
+      // to an item that no longer exists, with nothing to put back.
+      if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
+        close(true)
+        if (epoch !== startEpoch) return
+        // No newer counts came since the guess: the server's word replaces it.
+        if (get().counts === appliedCounts) {
+          try {
+            const fresh = await http.counts()
+            if (epoch === startEpoch) setCounts(fresh.counts)
+          } catch {
+            // Counts stay as they are until the next server answer.
+          }
+        }
+        return
+      }
       // No copy takes the failed steps from here on. The rows put back
       // below are the ones from before the action, which is not enough for
       // an item something else touched meanwhile: a copy fetched and placed
@@ -1593,6 +1666,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
     announcing.clear()
     tracked.clear()
+    replaced.clear()
     for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
 
@@ -2063,6 +2137,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       arrivalListeners.clear()
       receiveListeners.clear()
       resetListeners.clear()
+      replaceListeners.clear()
     },
 
     // Both origins are handled the same way; the parameter lets the
@@ -2082,6 +2157,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           logStep(msg.change.ids, { action, now: new Date().toISOString() }, false)
         }
       } else {
+        // A row that moved to the top under a new id: the old id goes, the
+        // new one arrives like any other.
+        if (msg.replaces !== undefined) {
+          retire(msg.replaces)
+          const moved = { id: msg.id, replaces: msg.replaces }
+          for (const fn of [...replaceListeners]) callListener(fn, moved)
+        }
         // Every arrival message is a new one: a `key()` re-send reuses the id
         // (with the same stamp, or none, when it comes fast) and its new
         // content must be fetched. The wire carries no message id, so a
@@ -2094,8 +2176,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (v.buffered !== null) hold(v, { msg, known })
         else work.push(applyToView(v, { msg, known }))
       }
-      // Replays never come through here, so they are never announced.
-      if (msg.event === 'arrived') work.push(announce(msg.id))
+      // Replays never come through here, so they are never announced. A
+      // quiet arrival (throttled, or sent with `quiet()`) is counted and
+      // listed, but nobody is told: no toast, no `onArrival`.
+      if (msg.event === 'arrived' && msg.quiet !== true) work.push(announce(msg.id))
       await Promise.all(work)
       if (destroyed) return
       for (const fn of [...receiveListeners]) callListener(fn, msg)
@@ -2124,6 +2208,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       resetListeners.add(listener)
       return () => {
         resetListeners.delete(listener)
+      }
+    },
+    onReplace(listener) {
+      replaceListeners.add(listener)
+      return () => {
+        replaceListeners.delete(listener)
       }
     },
   })
@@ -2186,6 +2276,7 @@ const listed = new WeakMap<InboxApi, (id: string) => InboxItem | undefined>()
 interface Internals {
   fetchItem(id: string): Promise<InboxItem | null>
   onReset(listener: () => void): () => void
+  onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
 }
 const internals = new WeakMap<InboxApi, Internals>()
 
@@ -2203,6 +2294,19 @@ export function fetchInboxItem(api: InboxApi, id: string): Promise<InboxItem | n
  */
 export function onInboxReset(api: InboxApi, listener: () => void): () => void {
   return internals.get(api)?.onReset(listener) ?? (() => {})
+}
+
+/**
+ * Calls `listener` as soon as an arrival says a row moved to the top under
+ * a new id (`replaces`), before the new item is fetched: the arrival
+ * toasts close the old id's toast then. Internal: not exported from the
+ * entries.
+ */
+export function onInboxReplace(
+  api: InboxApi,
+  listener: (moved: { id: string; replaces: string }) => void
+): () => void {
+  return internals.get(api)?.onReplace(listener) ?? (() => {})
 }
 
 /**

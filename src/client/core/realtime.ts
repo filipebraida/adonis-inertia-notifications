@@ -72,7 +72,15 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   if (typeof value !== 'object' || value === null) return false
   const m = value as Record<string, unknown>
   if (!isCounts(m.counts)) return false
-  if (m.event === 'arrived') return typeof m.id === 'string'
+  if (m.event === 'arrived') {
+    // `replaces` naming the arriving id itself would take the new item out
+    // with the old one.
+    return (
+      typeof m.id === 'string' &&
+      (m.replaces === undefined || (typeof m.replaces === 'string' && m.replaces !== m.id)) &&
+      (m.quiet === undefined || m.quiet === true)
+    )
+  }
   if (m.event !== 'changed' || typeof m.change !== 'object' || m.change === null) return false
   const change = m.change as Record<string, unknown>
   return (

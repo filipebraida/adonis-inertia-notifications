@@ -195,6 +195,28 @@ test.group('isRealtimeMessage', () => {
     }
   })
 
+  // Fails if the validator drops the new arrival fields, or lets a malformed one through to the store.
+  test('accepts an arrival with a string replaces or quiet: true, refuses malformed ones', ({
+    assert,
+  }) => {
+    const arrival = (extra: object) => ({ event: 'arrived', id: ID1, counts: c, ...extra })
+    assert.isTrue(isRealtimeMessage(arrival({})))
+    assert.isTrue(isRealtimeMessage(arrival({ replaces: ID2 })))
+    assert.isTrue(isRealtimeMessage(arrival({ quiet: true })))
+    assert.isTrue(isRealtimeMessage(arrival({ replaces: ID2, quiet: true })))
+    for (const extra of [
+      { replaces: 7 },
+      { replaces: null },
+      { replaces: [ID2] },
+      // It would take the arriving item out with the old one.
+      { replaces: ID1 },
+      { quiet: 'yes' },
+      { quiet: 1 },
+    ]) {
+      assert.isFalse(isRealtimeMessage(arrival(extra)), JSON.stringify(extra))
+    }
+  })
+
   test('a message with an unknown action leaves the store alone', async ({ assert }) => {
     // A newer server build may send actions this client does not know.
     const { api, state } = inboxWith({ [`get ${BASE}`]: listOf([ID1], counts(1, 1)) })

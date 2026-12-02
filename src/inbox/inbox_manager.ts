@@ -34,7 +34,8 @@ import {
   sqlDateTime,
   tabCondition,
 } from './inbox_query.js'
-import { InboxNotification } from './models/inbox_notification.js'
+import { INBOX_TEST_HOOKS } from './internal.js'
+import { type CollapsedState, InboxNotification } from './models/inbox_notification.js'
 import { translatorOf } from '../i18n.js'
 import { serializeItem } from './serializer.js'
 
@@ -88,6 +89,23 @@ export type NotifiableResolver = (
   | Promise<{ type: string; id: string | number } | null | undefined>
 
 const CHUNK = 500
+
+/** How many of the ids a row had before it moved to the top it keeps (`collapsed.ids`). */
+const PREVIOUS_IDS = 20
+
+/** How many of an owner's most recent rows `findByAnyId` reads for a previous id. */
+const PREVIOUS_ID_SCAN = 200
+
+/**
+ * What `#bump` writes besides the new id: database column names with their
+ * values as the UPDATE takes them (dates already through `sqlDateTime`).
+ * `collapsed` is the row's new state, written with the row's previous ids
+ * (any `ids` of its own are ignored).
+ */
+export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState }
+
+/** What `#announce` adds to an arrival. */
+type AnnounceOptions = { replaces?: string; quiet?: true }
 
 export class InboxManager {
   #broadcaster: InboxBroadcaster | null = null
@@ -205,6 +223,71 @@ export class InboxManager {
 
     if (!message.isQuiet()) await this.#announce(target, row.id, trx)
     return row
+  }
+
+  /**
+   * Moves a row to the top of its owner's list. The list is ordered by id
+   * (UUID v7), so going back to the top means a new id: it is written in
+   * the same UPDATE as `patch`, with a fresh `created_at`, and the old id
+   * goes to the front of `collapsed.ids` (the newest {@link PREVIOUS_IDS}),
+   * so a link to it can still be resolved (`findByAnyId`). No other table
+   * points to the id. The caller passes its transaction, with the row read
+   * (and locked, outside SQLite) in it, and announces the new id with
+   * `replaces` once it is done; `row` is stale afterwards.
+   *
+   * The UPDATE is keyed by the row's owner and tenant as well as its id, so
+   * a row of someone else is never moved, whatever the caller hands in.
+   */
+  async #bump(
+    trx: TransactionClientContract,
+    row: InboxNotification,
+    patch: BumpPatch = {}
+  ): Promise<{ id: string; replaces: string }> {
+    const id = v7()
+    const stamp = sqlDateTime(trx, new Date())
+    const { collapsed, ...columns } = patch
+    // The previous ids are the row's own, whatever state the patch brings.
+    const state = collapsed === undefined ? row.collapsed : collapsed
+    const ids = [row.id, ...(row.collapsed?.ids ?? []).filter((old) => old !== row.id)]
+    const next: CollapsedState = { ...(state ?? { v: 1 }), ids: ids.slice(0, PREVIOUS_IDS) }
+
+    const updated: unknown = await trx
+      .from(this.config.table)
+      .where('id', row.id)
+      .where('notifiable_type', row.notifiableType)
+      .where('notifiable_id', row.notifiableId)
+      .where('tenant_id', row.tenantId)
+      .update({
+        ...columns,
+        id,
+        collapsed: JSON.stringify(next),
+        created_at: stamp,
+        updated_at: stamp,
+      })
+    const count = Number(Array.isArray(updated) ? updated[0] : updated)
+    if (count !== 1) {
+      throw new Error(`adonis-inertia-notifications: row ${row.id} of this owner was not found`)
+    }
+    return { id, replaces: row.id }
+  }
+
+  /**
+   * The manager's internals for the package's own tests (`#bump` and
+   * `#announce`), behind a symbol no entry of the package exports.
+   *
+   * @internal
+   */
+  [INBOX_TEST_HOOKS]() {
+    return {
+      bump: (trx: TransactionClientContract, row: InboxNotification, patch?: BumpPatch) =>
+        this.#bump(trx, row, patch),
+      announce: (
+        target: NotifiableRef,
+        id: string,
+        trx: TransactionClientContract | null,
+        opts?: AnnounceOptions
+      ) => this.#announce(target, id, trx, opts),
+    }
   }
 
   /**
@@ -373,6 +456,20 @@ export class InboxManager {
 
   find(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
     return inboxQuery(target).where('id', id).first()
+  }
+
+  /**
+   * Like `find`, but also by an id the row had before it moved to the top
+   * under a new one (a link in an email, a push, an old tab). Previous ids
+   * live in the `collapsed` JSON column, which is read in JS over the
+   * owner's {@link PREVIOUS_ID_SCAN} most recent rows: JSON SQL differs per
+   * database, and a row that moved to the top is among the newest anyway.
+   */
+  async findByAnyId(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
+    const current = await this.find(target, id)
+    if (current) return current
+    const recent = await inboxQuery(target).orderBy('id', 'desc').limit(PREVIOUS_ID_SCAN)
+    return recent.find((row) => row.collapsed?.ids?.includes(id)) ?? null
   }
 
   /**
@@ -838,8 +935,17 @@ export class InboxManager {
    * is released, with the outer transaction still open, and only that
    * transaction sees the row. Its counts are read inside it.
    */
-  async #announce(target: NotifiableRef, id: string, trx: TransactionClientContract | null) {
+  async #announce(
+    target: NotifiableRef,
+    id: string,
+    trx: TransactionClientContract | null,
+    opts: AnnounceOptions = {}
+  ) {
     if (!this.#broadcaster) return
+    // Only the fields that apply: an ordinary arrival reads as it always did.
+    const extra: AnnounceOptions = {}
+    if (opts.replaces !== undefined) extra.replaces = opts.replaces
+    if (opts.quiet) extra.quiet = true
 
     const send = async (client: QueryClientContract) => {
       let counts: InboxCounts
@@ -848,7 +954,7 @@ export class InboxManager {
       } catch (error) {
         return this.#report(error)
       }
-      await this.#publish((b) => b.arrived(target, { id, counts }))
+      await this.#publish((b) => b.arrived(target, { id, counts, ...extra }))
     }
 
     if (!trx) return send(this.db.connection())
@@ -864,7 +970,7 @@ export class InboxManager {
     } catch (error) {
       return this.#report(error)
     }
-    trx.after('commit', () => this.#publish((b) => b.arrived(target, { id, counts })))
+    trx.after('commit', () => this.#publish((b) => b.arrived(target, { id, counts, ...extra })))
   }
 
   /**

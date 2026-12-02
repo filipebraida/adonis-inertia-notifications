@@ -175,10 +175,14 @@ export class InboxController {
 
   /**
    * Lets an item be opened through a plain link (emails, a context menu
-   * "open in new tab"): it is marked read on the way.
+   * "open in new tab"): it is marked read on the way. A link made before
+   * the row moved to the top under a new id (an email, an old tab) still
+   * opens it: the lookup also goes by the ids the row had before. An id
+   * nobody's row has ever had answers 404, as any unknown id does.
    */
   open = this.#handle(async (ctx, target) => {
-    const row = await this.#find(ctx, target)
+    const row = await this.manager.findByAnyId(target, ctx.params.id)
+    if (!row) throw new HttpStop(404, 'Not found')
     await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx))
     ctx.response.redirect().toPath(safeUrl(row.data.url))
   })

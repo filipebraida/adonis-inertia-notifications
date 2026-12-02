@@ -1,0 +1,266 @@
+import { test } from '@japa/runner'
+
+import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
+import { InboxHttpError } from '../../src/client/core/http.ts'
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { inboxStats, setPendingAction } from '../../src/client/core/inbox_store.ts'
+import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
+import { fakeAdapter } from './fake_adapter.ts'
+import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
+import { fakeBindings } from './helpers.ts'
+import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
+
+// UUID v7-like ids that sort as strings: OLDEST < ID2 < ID1 < NEW < NEWER.
+const OLDEST = '0192f1c0-7a3b-7c1e-9d4f-000000000001'
+const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+const NEWER = '0192f1c0-7a3b-7c1e-9d4f-00000000000a'
+const GONE = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
+
+const list = (items: InboxItem[], c: InboxCounts, nextCursor: string | null = null) =>
+  ok({ items, nextCursor, counts: c })
+const one = (id: string, over: Partial<InboxItem> = {}) =>
+  ok({ item: item(id, over), counts: counts(2, 2) })
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+const moved = (id: string, replaces: string, c: InboxCounts): RealtimeMessage => ({
+  event: 'arrived',
+  id,
+  replaces,
+  counts: c,
+})
+
+/** A hydrated inbox with `ID1` and `ID2` (unread, unseen) loaded in the default view. */
+async function loaded(routes: Parameters<typeof inboxWith>[0] = {}) {
+  const ctx = inboxWith({
+    [`get ${BASE}`]: list([item(ID1), item(ID2)], counts(2, 2)),
+    [`get ${BASE}/${NEW}`]: one(NEW),
+    [`get ${BASE}/${NEWER}`]: one(NEWER),
+    ...routes,
+  })
+  ctx.api.hydrate(prop({ counts: counts(2, 2) }))
+  await ctx.api.view().load()
+  ctx.bindings.requests.length = 0
+  return ctx
+}
+
+const idsOf = (items: InboxItem[]) => items.map((i) => i.id)
+
+test.group('Inbox store | an arrival that replaces an id', () => {
+  // Fails if the old id is not dropped (two rows for one notification) or the counts are adjusted on top of the message's.
+  test('a listed item becomes one row, on top, in every view; counts are the message', async ({
+    assert,
+  }) => {
+    const { api, state } = await loaded({
+      [`get ${BASE}?filter=unread`]: list([item(ID1), item(ID2)], counts(2, 2)),
+    })
+    const unread = api.view('unread')
+    await unread.load({ filter: 'unread' })
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    assert.deepEqual(idsOf(unread.store.getSnapshot().items), [NEW, ID1])
+    assert.deepEqual(state().counts, counts(2, 2, 10))
+  })
+
+  // Fails if `replaces` of an id no list holds stops the new one from arriving.
+  test('an item no list holds arrives on top as any arrival does', async ({ assert }) => {
+    const { api, state } = await loaded()
+
+    await api.receive(moved(NEW, GONE, counts(3, 3, 10)), 'realtime')
+
+    assert.deepEqual(idsOf(state().items), [NEW, ID1, ID2])
+    assert.deepEqual(state().counts, counts(3, 3, 10))
+  })
+
+  // Fails if the old id is kept in a held list, or the new one skips the pill.
+  test('with holdArrivals the old row leaves and the new one waits behind the pill', async ({
+    assert,
+  }) => {
+    const { api, state } = await loaded()
+    api.view().holdArrivals(true)
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    assert.deepEqual(idsOf(state().items), [ID1])
+    assert.deepEqual(idsOf(state().pending), [NEW])
+
+    // A held arrival that moves again is replaced behind the pill too.
+    await api.receive(moved(NEWER, NEW, counts(2, 2, 11)), 'realtime')
+    assert.deepEqual(idsOf(state().pending), [NEWER])
+  })
+
+  // Fails if the old id's open step makes its failed action roll back, or raise actionError.
+  test('an action in flight on the old id ends as gone: no actionError, nothing restored', async ({
+    assert,
+  }) => {
+    const answer = deferred<HttpResponseLike>()
+    const { api, state } = await loaded({ [`post ${BASE}/${ID2}/read`]: () => answer.promise })
+
+    const reading = api.read(ID2)
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    answer.resolve({ status: 404, headers: {}, data: {} })
+    await reading
+
+    assert.isNull(state().actionError)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    assert.deepEqual(state().counts, counts(2, 2, 10))
+    // The record of steps for the old id was let go.
+    assert.equal(inboxStats(api).tracked, 0)
+  })
+
+  // Fails if a lock held on the old id outlives it, or a later action on it reaches the server.
+  test('the lock on the old id ends, and a later action on it sends nothing', async ({
+    assert,
+  }) => {
+    const { api, state, urls } = await loaded()
+    setPendingAction(api, ID2, 0)
+
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    assert.deepEqual(state().pendingActions, {})
+
+    await api.complete(ID2, 0)
+    await api.archive(ID2)
+    assert.deepEqual(
+      urls().filter((u) => u.startsWith('post')),
+      []
+    )
+    assert.isNull(state().actionError)
+  })
+
+  // Fails if a failure of an item that was not replaced stops raising actionError.
+  test('an action on another item still fails as before', async ({ assert }) => {
+    const { api, state } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: { status: 500, headers: {}, data: {} },
+    })
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    await api.read(ID1)
+    assert.instanceOf(state().actionError, InboxHttpError)
+  })
+
+  // Fails if the old id is still announced, or the new one is announced twice.
+  test('the arrival listeners hear of the new item only', async ({ assert }) => {
+    const first = deferred<HttpResponseLike>()
+    const { api } = await loaded({ [`get ${BASE}/${ID2}`]: () => first.promise })
+    const heard: string[] = []
+    api.onArrival((i) => heard.push(i.id))
+
+    // The old id's own arrival is still being fetched when it moves.
+    const arriving = api.receive({ event: 'arrived', id: ID2, counts: counts(2, 2, 5) }, 'realtime')
+    await api.receive(moved(NEW, ID2, counts(2, 2, 10)), 'realtime')
+    first.resolve(one(ID2))
+    await arriving
+
+    assert.deepEqual(heard, [NEW])
+  })
+
+  // Fails if a quiet arrival is announced (toast, onArrival) or left out of the list and counts.
+  test('a quiet arrival is counted and listed, and announced to nobody', async ({ assert }) => {
+    const { api, state } = await loaded()
+    const heard: string[] = []
+    api.onArrival((i) => heard.push(i.id))
+
+    await api.receive(
+      { event: 'arrived', id: NEW, quiet: true, counts: counts(3, 3, 10) },
+      'realtime'
+    )
+
+    assert.deepEqual(idsOf(state().items), [NEW, ID1, ID2])
+    assert.deepEqual(state().counts, counts(3, 3, 10))
+    assert.deepEqual(heard, [])
+  })
+
+  // Stage 2 leftover: fails if an arrival older than the loaded pages jumps to the top (or never shows).
+  test('an arrival older than the last loaded row stays out until loadMore brings it', async ({
+    assert,
+  }) => {
+    const { api, state } = await loaded({
+      [`get ${BASE}`]: list([item(ID1)], counts(2, 2), ID1),
+      [`get ${BASE}?cursor=${ID1}`]: list([item(ID2), item(OLDEST)], counts(3, 3)),
+      [`get ${BASE}/${OLDEST}`]: one(OLDEST),
+    })
+    assert.deepEqual(idsOf(state().items), [ID1])
+
+    // An imported notification: new to the user, with an id from its original date.
+    await api.receive({ event: 'arrived', id: OLDEST, counts: counts(3, 3, 10) }, 'realtime')
+    assert.deepEqual(idsOf(state().items), [ID1])
+    assert.equal(state().counts.unread, 3)
+
+    await api.view().loadMore()
+    assert.deepEqual(idsOf(state().items), [ID1, ID2, OLDEST])
+  })
+})
+
+test.group('Inbox store | replaces from another tab', (group) => {
+  group.each.setup(() => FakeBroadcastChannel.reset())
+  const BC = FakeBroadcastChannel as unknown as typeof BroadcastChannel
+
+  // Fails if the cross-tab reader drops `replaces` (or the whole message) on the way to the store.
+  test('a relayed arrival with replaces moves the row in the other tab', async ({ assert }) => {
+    const a = await loaded({
+      [`post ${BASE}/${ID1}/read`]: ok({
+        change: { action: 'read', ids: [ID1] },
+        counts: counts(1, 2),
+      }),
+    })
+    const b = await loaded()
+    const disposeA = connectCrossTab(a.api, { BroadcastChannel: BC })
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    // A's own envelope names the inbox both tabs show.
+    await a.api.read(ID1)
+    await tick()
+    const { scope } = FakeBroadcastChannel.posted[0].data as { scope: string }
+
+    const raw = new FakeBroadcastChannel('adonis-inertia-notifications')
+    raw.postMessage({ tab: 'elsewhere', scope, msg: moved(NEW, ID2, counts(2, 2, 10)) })
+    await tick()
+    await tick()
+
+    assert.deepEqual(idsOf(b.state().items), [NEW, ID1])
+    assert.deepEqual(b.state().counts, counts(2, 2, 10))
+    raw.close()
+    disposeA()
+    disposeB()
+  })
+})
+
+test.group('Arrival toasts | an arrival that replaces an id', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+  const CHANNEL = 'notifications/users/1'
+
+  // Fails if the old id's toast stays open beside the new one.
+  test("the old id's toast is replaced by the new one's, never shown twice", async ({ assert }) => {
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.url === `${BASE}/${ID1}`) return one(ID1, { toast: 'info', title: 'Build 1' })
+      if (req.url === `${BASE}/${NEW}`) return one(NEW, { toast: 'info', title: 'Build 2' })
+      return { status: 404, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick()
+    const open = () =>
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing')
+        .map((t) => `${t.id} ${t.title}`)
+
+    adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: counts(1, 1, 1) })
+    await tick()
+    await tick()
+    assert.deepEqual(open(), [`${ID1} Build 1`])
+
+    // Closed as soon as the message comes, before the new item is fetched.
+    adapter.emit(CHANNEL, moved(NEW, ID1, counts(1, 1, 2)))
+    assert.deepEqual(open(), [])
+    await tick()
+    await tick()
+    assert.deepEqual(open(), [`${NEW} Build 2`])
+  })
+})
