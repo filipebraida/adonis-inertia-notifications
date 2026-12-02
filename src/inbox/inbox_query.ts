@@ -1,22 +1,38 @@
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
 import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 
+import { E_INBOX_OWNER_TOO_LONG } from '../errors.js'
 import type { InboxTabConfig, NotifiableRef } from '../types.js'
 import { InboxNotification } from './models/inbox_notification.js'
 
 export type InboxQuery = ModelQueryBuilderContract<typeof InboxNotification>
 
+/** The size of the owner columns in the migration stub. */
+export const MAX_OWNER_LENGTH = 100
+
 /**
  * The columns that identify whose item a row is. "No tenant" is stored as
  * '' (see the migration), so a null tenant has to become '' here too or it
  * would never match.
+ *
+ * Every read and write resolves the owner here, so this is where an owner
+ * longer than its column is refused: a write would otherwise fail with a
+ * raw database error (Postgres, MySQL) or be stored where no other
+ * database could, and a read could only ever find nothing. Throwing on
+ * both, like a missing target does, points at the resolver at fault.
  */
 export function ownerScope(target: NotifiableRef) {
-  return {
+  const scope = {
     notifiable_type: target.type,
     notifiable_id: target.id,
     tenant_id: target.tenantId ?? '',
   }
+  for (const [field, value] of Object.entries(scope)) {
+    if (value.length > MAX_OWNER_LENGTH) {
+      throw new E_INBOX_OWNER_TOO_LONG([field, value.length, MAX_OWNER_LENGTH])
+    }
+  }
+  return scope
 }
 
 /**

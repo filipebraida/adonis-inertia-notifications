@@ -61,6 +61,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   characters wide (they were 255): the unique index over them and
   `unique_key` did not fit MySQL's 3072-byte limit, so the published
   migration failed there. Tables created before keep working as they are.
+  An owner field over 100 characters (a resolver's or a target's type, id
+  or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
+  or write, instead of a raw database error at insert time.
 - **Requirements:** Inertia `^3.11.0`.
 - **Client inbox store (views):** the inbox is one shared state
   (`InboxSharedState`: `ready`, `url`, `channel`, `identity`,

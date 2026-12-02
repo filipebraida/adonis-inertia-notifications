@@ -19,6 +19,17 @@ export const E_INBOX_MISSING_TARGET = createError(
 )
 
 /**
+ * An owner (notifiable type, notifiable id or tenant id) longer than its
+ * column. Without the check the database would refuse the insert with its
+ * own error on Postgres and MySQL, far from the resolver that produced it.
+ */
+export const E_INBOX_OWNER_TOO_LONG = createError<[string, number, number]>(
+  'Inbox owner field "%s" is %d characters long; the inbox table stores at most %d',
+  'E_INBOX_OWNER_TOO_LONG',
+  500
+)
+
+/**
  * Raised by `page()` when nobody is logged in. A plain 401 rather than the
  * auth package's error: the package does not depend on @adonisjs/auth, and
  * a page route is expected to sit behind the app's auth middleware anyway.

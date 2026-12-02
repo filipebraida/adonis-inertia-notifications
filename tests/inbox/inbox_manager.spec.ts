@@ -683,6 +683,39 @@ test.group('InboxManager | context', (group) => {
     assert.isNull(await manager.targetFor(ctx))
   })
 
+  test('an owner field over 100 characters fails early, naming the field', async ({ assert }) => {
+    const { manager, db } = await setup()
+    const long = 'x'.repeat(101)
+    const owners: Array<[NotifiableRef, string]> = [
+      [{ type: long, id: '1', tenantId: null }, 'notifiable_type'],
+      [{ type: 'users', id: long, tenantId: null }, 'notifiable_id'],
+      [{ type: 'users', id: '1', tenantId: long }, 'tenant_id'],
+    ]
+    const sends = [
+      () => InboxMessage.make('Hi').type('test'),
+      () => InboxMessage.make('Hi').type('test').key('k'),
+      () => InboxMessage.make('Hi').type('test').once('o'),
+    ]
+    for (const [owner, field] of owners) {
+      const tooLong = new RegExp(`"${field}" is 101 characters long.*at most 100`)
+      for (const message of sends) {
+        await assert.rejects(() => manager.store(owner, message()), tooLong)
+      }
+      // Reads fail the same way: such an owner can never have a row.
+      await assert.rejects(() => manager.counts(owner), tooLong)
+      await assert.rejects(() => manager.list(owner, {}), tooLong)
+    }
+    assert.lengthOf(await db.from('inbox_notifications'), 0)
+
+    // Exactly at the limit is fine.
+    const edge = 'y'.repeat(100)
+    const row = await manager.store(
+      { type: edge, id: edge, tenantId: edge },
+      InboxMessage.make('Hi').type('test')
+    )
+    assert.equal(row!.notifiableId, edge)
+  })
+
   test('the notifiable resolver works without auth.user', async ({ assert }) => {
     const { manager } = await setup()
     const ctx = new HttpContextFactory().create()

@@ -423,6 +423,13 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 > The resolver must also work without auth: the shared prop calls it on pages
 > rendered before the auth middleware runs (a 404 or an error page), where
 > `ctx.auth` is missing.
+>
+> **At most 100 characters** each for the notifiable type, the notifiable id
+> and the tenant id, whether they come from these resolvers or from
+> `notificationTargets()` and Facteur's tenant on the sending side: that is
+> the width of their columns. A longer one throws `E_INBOX_OWNER_TOO_LONG`,
+> naming the field, on every read and write of that inbox, instead of a
+> database error at insert time.
 
 The model mixin gives the same reads to code that already holds the user:
 
