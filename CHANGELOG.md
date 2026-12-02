@@ -125,16 +125,16 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   the inbox. The `'default'` view is always kept.
 - `holding` in the view state; `itemHref(item)` (url rule) from `./client`
   and `./react`.
-- A failed action and a fetch of the same item no longer cross: the fetched
+- A failed action and a fetch of the same item never cross: the fetched
   copy does not show the failed change, the rollback does not bring back
   old content (the item is fetched again when something else touched it
   meanwhile), and a failed `remove()` puts the row back. An action still
   waiting for its answer is kept on a copy fetched after it.
-- A completion elsewhere during an arrival's fetch no longer loses the
-  arrival. A `key()` re-send of an item older than the loaded pages waits
-  for its page (`loadMore()`), so lists stay in order.
-- `markAllSeen()` from a category view no longer zeroes the whole unseen
-  count ahead of the answer.
+- A completion elsewhere during an arrival's fetch keeps the arrival. A
+  `key()` re-send of an item older than the loaded pages waits for its page
+  (`loadMore()`), so lists stay in order.
+- `markAllSeen()` from a category view moves the unseen count by that
+  category's rows only, ahead of the answer.
 - `onArrival` is per message: a `key()` re-send is announced again and shows
   its new content; `update` never.
 - `markAllRead` / `archiveAll` / `markAllSeen` take `view` (the hook passes
@@ -143,7 +143,7 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - A `key()` re-send places its row by its new content (it leaves an
   archived, tab or category view it no longer fits); every arrival message
   is fetched and announced; a delete cancels all pending announcements of
-  the id; an older edit answer landing last no longer overwrites a newer one.
+  the id; an older edit answer landing last never overwrites a newer one.
 - A held view also holds what an edit brings in.
 - A view is released when its last subscriber leaves (after a microtask;
   StrictMode-safe) and stops taking changes at once; views loaded without a
@@ -157,15 +157,19 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - Items entering a held view through an action or another tab wait in
   `pending`; entries and `showPending()` keep id order.
 - Subscribing to a released view whose name is free brings it back.
-- A listener passed to `onChange` or `onArrival` that throws no longer rolls
+- A listener passed to `onChange` or `onArrival` that throws never rolls
   back an action the server applied, skips the other listeners (the
   cross-tab relay among them) or rejects `receive()`: its error is rethrown
   on a microtask.
-- A copy fetched (or a page loaded) during an own `complete()` keeps the
-  result the server stored instead of the local guess. A full page that
-  lands while an own `remove()` waits for its answer leaves the item out.
+- A copy fetched, or a list page (first or next) loaded, while an own action
+  was on its way keeps that action, even when the action's answer came
+  before the page: the server may have read the page first (a completion
+  sent after an Inertia visit answered, while the visit's background reload
+  is out). A copy the server already completed keeps the result it stored
+  instead of the local guess. A full page that lands while an own `remove()`
+  waits for its answer leaves the item out.
 - The per-item record of local steps drops the ones nothing can replay
-  anymore, so overlapping actions on one item no longer grow it.
+  anymore, so overlapping actions on one item keep it small.
 
 ### Notification center items (React)
 
@@ -200,12 +204,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   does; a click while the item's action runs is prevented.
 - `NotificationItem` and `ItemGroup` are memoized; the item's `onSelect` is
   `(selected, item)`, so one stable callback serves a list.
-- `open(item, event)` no longer warns on every click of an item whose url
-  the url rule refuses: it marks the item read and stops there. A middle
-  click on an item's title marks it read too.
+- `open(item, event)` on an item whose url the url rule refuses marks it
+  read and stops there, without a warning. A middle click on an item's
+  title marks it read too.
 - A relative time ahead of the browser's clock reads "Just now"; a locale
   `Intl` rejects falls back to the default one instead of throwing.
-- Fix: logging out (`hydrate(null)`) while an item's action runs keeps that
+- Logging out (`hydrate(null)`) while an item's action runs keeps that
   item locked in `pendingActions` until the action settles, so a second
   click cannot run it again.
 
@@ -274,7 +278,9 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   opening, infinite scroll, a "N new" button for arrivals while scrolled,
   loading / empty / error states with "Try again", a failed next page that
   keeps the rows, the failed-action message), the `SelectionBar` and a
-  "View all notifications" link to `href`. Items count as seen once in view
+  "View all notifications" link to `href`. On screens under 40rem the panel
+  is a sheet at the bottom, and the bottom toasts show at the top while it is
+  open (theme.css), clear of its controls. Items count as seen once in view
   for a second (the reference's strategy, not "all seen on open"). Props
   `href`, `badge`, `count`, `maxCount`, `group`, `placement`, `open`,
   `onOpenChange`, `labels`, `classes`, `icons`, `iconResolver`, `locale`,
@@ -334,14 +340,16 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
 - `<NotificationList />` from `./react`, adapted from inertiaui/notifications:
   the page variant of the header (tabs and chips as links), the list of its
   own view `'page'` from the store (not an Inertia scroll prop), day
-  headings (`groupByDay`, `timeZone`), infinite scroll on the window
-  (`loadMore="scroll"`, `buffer`) or a "Load more" button, a failed next
+  headings (`groupByDay`, `timeZone`), infinite scroll (`loadMore="scroll"`,
+  `buffer`) or a "Load more" button, a failed next
   page that keeps the rows, "N new" for arrivals while scrolled, per-item
   seen tracking, a sticky selection bar, keyboard, the failed-action
   message. The scope is synced with `?filter=`/`?tab=`/`?category=`
   (`syncUrl`): a tab or chip adds a history entry without a request, back
   and forward follow, a stale scope falls back in one request and replaces
-  the url. Types `NotificationListProps`, `NotificationListLabels`,
+  the url. It follows the window, or the nearest ancestor that scrolls on
+  its own (an app shell with a fixed header): "scrolled down", the infinite
+  scroll and the scroll back to the top. Types `NotificationListProps`, `NotificationListLabels`,
   `NotificationListClasses`, `NotificationListInitial`,
   `NotificationListEmptyProps`, `NotificationListErrorProps`.
 - `<NotificationsProvider page={initialPage}>`: the server snapshot of the
@@ -504,7 +512,7 @@ found'`), and a status's own entry wins over `default` (every 5xx). The README r
   with the failure replace the error toast. There is one stable id per
   text, so repeats do not stack. `InertiaBindings` gains `onHttpException`
   and `onRequestFailure`.
-- **Breaking — full client toast API** (adapted from inertiaui/notifications):
+- **Full client toast API** (adapted from inertiaui/notifications; breaking, listed above):
   - `toast(title, opts?)` is callable (type `info`), with `default`, `info`,
     `success`, `warning`, `error`, `loading`, `update`, `dismiss(id?, reason?)`,
     `promise` (returns `{ id, unwrap }`; a function that throws counts as a
@@ -548,7 +556,7 @@ event?)` (a modified click on a link action is left to the browser).
     an infinite number falls back to the built-in rule; `null` is persistent.
   - A non-string title is coerced (`String(title)`, or the `title` of an
     object) with one warning, instead of being stored as is.
-  - **Breaking (wire):** `ToastData` gains `explicitId`, `true` only when the
+  - **Wire (breaking, listed above):** `ToastData` gains `explicitId`, `true` only when the
     app set the id (`.id()` on the server, `id` in the browser). Server toasts
     without one are counted like browser toasts ("×2", actions included when
     they match; the empty `data` object the server sends is no data); the
@@ -571,7 +579,7 @@ event?)` (a modified click on a link action is left to the browser).
   containment on Postgres, `json_type`/`json_extract` on SQLite,
   `JSON_CONTAINS` on MySQL for tab meta). Labels are translated per request.
 
-- **Breaking (wire):** toasts carry `icon`, `image`, `progress` (0..1,
+- **Wire (breaking, listed above):** toasts carry `icon`, `image`, `progress` (0..1,
   clamped), `dismissible` (default `true`), `position` and `toaster`, always
   present in the JSON, and `data`, sent only when `.with()` set any (an
   always-present `{}` defeated the client's "×2" dedupe). `duration` is left
@@ -585,7 +593,7 @@ event?)` (a modified click on a link action is left to the browser).
   `.action(label, url)` next to `.action(ToastAction)`;
   `Toast.configureUsing(fn)` for defaults applied to every new toast
   (process-wide, `null` removes it).
-- **Breaking:** the toast middleware sends the header only to callers that
+- **Breaking, listed above:** the toast middleware sends the header only to callers that
   read it (`readsHeaders`: never an `EventSource`; `Sec-Fetch-Dest: empty`,
   else `Sec-Fetch-Mode` `cors`/`same-origin`, else `X-Requested-With` or an
   `Accept` preferring JSON); navigations, streams and subresources keep the
@@ -610,7 +618,7 @@ event?)` (a modified click on a link action is left to the browser).
 - Toast `image` keeps only rooted paths and `http(s)` urls, on the server and
   again in the client; anything else (`data:`, `javascript:`, `//host`)
   becomes `null`.
-- **Breaking (wire):** every action (toast or inbox) carries
+- **Wire (breaking, listed above):** every action (toast or inbox) carries
   `preserveScroll`, `preserveState`, `only`, `keepOpen`, `altText` and
   `result`, set with the `ToastAction` methods of the same names. The two
   preserve flags are `null` when unset, so the client can apply its default
@@ -625,7 +633,7 @@ event?)` (a modified click on a link action is left to the browser).
 - Transmit broadcaster set up by the provider when `@adonisjs/transmit` is
   installed, with automatic channel authorization (a user only subscribes to
   their own channel, in their own tenant).
-- **Breaking:** the inbox routes are named `inbox.*` by default (they were
+- **Breaking, listed above:** the inbox routes are named `inbox.*` by default (they were
   `notifications.*`), which leaves `notifications.*` to the app's own pages.
   `router.notifications({ as })` names them otherwise. The shared prop's `url`
   is read from the registered list route itself, not looked up by name.

@@ -7,11 +7,10 @@ Send a notification the way you already do with Facteur, and the package owns
 the rest: the table, the JSON routes, the counts shared with every page and the
 toast plumbing across redirects.
 
-> This release ships the **server side** and a headless **React client**
-> (`useNotifications`, `useToasts`, realtime through `@adonisjs/transmit`). The
-> ready-made components (`<Toaster>`, `<NotificationCenter>`,
-> `<NotificationList>`) and the Vue client are **coming in the next release**;
-> the hooks below are enough to build your own bell today.
+> This release ships the **server side**, the **React client** (hooks,
+> realtime through `@adonisjs/transmit`) and the ready-made
+> [components](#components): `<Toaster>`, `<NotificationCenter>` (the bell)
+> and `<NotificationList>` (the page). The Vue client is coming next.
 
 ## Why
 
@@ -694,13 +693,12 @@ export default defineConfig({
 
 ## Client
 
-The React client lives in `adonis-inertia-notifications/react`: two hooks
-over small external stores, a `toast` object and a `runAction` helper for
-code outside components, and a styled [`<Toaster>`](#toaster) (the hooks
-also work with markup of your own). It also re-exports the types
-you render with (`InboxItem`, `InboxCounts`, `ToastData`, `ActionData`,
-`InboxFilter`). (The framework-agnostic core is exported from
-`adonis-inertia-notifications/client`: `initNotifications`,
+The React client lives in `adonis-inertia-notifications/react`: the
+[components](#components), the [hooks](#hooks-for-custom-uis) they are built
+on, a `toast` object and a `runAction` helper for code outside components. It
+also re-exports the types you render with (`InboxItem`, `InboxCounts`,
+`ToastData`, `ActionData`, `InboxFilter`). (The framework-agnostic core is
+exported from `adonis-inertia-notifications/client`: `initNotifications`,
 `getNotificationsClient`, `createInertiaBindings`, `transmitAdapter`,
 `runAction`, `InboxHttpError` and their types.)
 
@@ -858,6 +856,1004 @@ initNotifications({
   reported). A custom http client must rethrow the same error object it
   passed to `http.processError()` (Inertia's XHR and axios clients do), or
   failures of the inbox may toast too.
+
+## Components
+
+Everything ready-made lives in `adonis-inertia-notifications/react`, styled
+with Tailwind and adapted from
+[inertiaui/notifications](https://github.com/inertiaui/notifications):
+
+| Component                                                          | What it is                                                                                                        |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr) | Wraps the app in both entries, so the server renders the inbox as the page's props describe it.                   |
+| [`<Toaster>`](#toaster)                                            | The toasts: one, next to `<App>`.                                                                                 |
+| [`<NotificationCenter>`](#notificationcenter)                      | The bell and its panel, in your layout's header.                                                                  |
+| [`<NotificationList>`](#notificationlist-the-list-page)            | Every notification, on a page of its own.                                                                         |
+| [Building blocks](#building-blocks)                                | `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection`, for a layout of your own. |
+
+They read the client's stores, so a read in the panel shows on the page, in
+another tab and on another device at once. For markup entirely of your own,
+use [the hooks](#hooks-for-custom-uis).
+
+### Install the styles
+
+It needs Tailwind CSS v4.1 or newer. `react-dom` is an optional peer
+dependency of the package (the server side does not need it), but the
+`adonis-inertia-notifications/react` entry imports it for the Toaster's
+portal, so it must be installed even if you only use the hooks; every React
+DOM app already has it.
+
+In the stylesheet that imports Tailwind, import the theme and let Tailwind
+scan the package's built client, where the Toaster's classes live. The
+`@source` path is relative to that CSS file and must reach the installed
+package's `build/src/client`. In a single app, from `inertia/css/app.css`:
+
+```css
+@import 'tailwindcss';
+@import 'adonis-inertia-notifications/theme.css';
+/* Optional: map the toast tokens to the shadcn/ui variables (--popover, --border, ...). */
+@import 'adonis-inertia-notifications/shadcn.css';
+
+@source '../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+In a monorepo, point at wherever the package is installed for that app. With
+the app in `apps/web` and its CSS in `apps/web/inertia/css/app.css`, the
+package may sit in the app's own `node_modules` (pnpm) or be hoisted to the
+root one:
+
+```css
+/* apps/web/inertia/css/app.css, package in apps/web/node_modules */
+@source '../../node_modules/adonis-inertia-notifications/build/src/client';
+/* or, hoisted to the repository root's node_modules */
+@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+The `@import`s resolve from the CSS file that contains them, like any
+import, so they belong in the stylesheet of the app that depends on the
+package. A shared UI package of the monorepo (a `packages/ui` with the
+shadcn `globals.css`) usually does not depend on it: import that file from
+the app's stylesheet first, then the theme. The starter kit does this, with
+its stylesheet deeper in the app:
+
+```css
+/* apps/web/app/core/ui/css/app.css */
+@import 'tailwindcss';
+@import '@workspace/ui/globals.css';
+@import 'adonis-inertia-notifications/theme.css';
+@import 'adonis-inertia-notifications/shadcn.css';
+
+@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
+```
+
+A Storybook (or any other app) that imports this stylesheet gets the theme
+and the `@source` with it, since both resolve from the stylesheet's own
+folder. A pnpm `injected` dependency is a symlink in `node_modules`, which
+Tailwind follows.
+
+If the toasts render unstyled, the `@source` path does not reach the package.
+
+### The app entries: provider, Toaster, SSR
+
+Three things go in the entries: `initNotifications()` in the browser entry
+only, one `<Toaster>` next to `<App>`, and `<NotificationsProvider>` around
+both, given the page the app first renders. With the provider the server
+renders the bell's count, every tab and chip of the list page with the right
+one current (real links: they work before the JavaScript loads and open in a
+new tab) and the list's first page, and the browser hydrates the same markup.
+**The server entry renders the same tree at the same position**: a different
+tree or number of siblings shifts every `useId` under `<App>` and breaks the
+hydration (Radix ids, say).
+
+```tsx
+// inertia/app.tsx (browser entry)
+import { createInertiaApp } from '@inertiajs/react'
+import { hydrateRoot } from 'react-dom/client'
+import { Transmit } from '@adonisjs/transmit-client'
+import {
+  initNotifications,
+  NotificationsProvider,
+  Toaster,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/react'
+
+initNotifications({
+  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+})
+
+createInertiaApp({
+  /* resolve, title… */
+  setup: ({ el, App, props }) =>
+    hydrateRoot(
+      el,
+      <NotificationsProvider page={props.initialPage}>
+        <App {...props} />
+        <Toaster />
+      </NotificationsProvider>
+    ),
+})
+
+// inertia/ssr.tsx (server entry): the same tree at the same position,
+// and no initNotifications
+import { NotificationsProvider, Toaster } from 'adonis-inertia-notifications/react'
+
+createInertiaApp({
+  page,
+  render: renderToString,
+  /* resolve… */
+  setup: ({ App, props }) => (
+    <NotificationsProvider page={props.initialPage}>
+      <App {...props} />
+      <Toaster />
+    </NotificationsProvider>
+  ),
+})
+```
+
+`page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
+`url`); `now` defaults to the counts' `at`, the server's clock when it read
+them, so relative times and day headings agree on both sides until the
+browser's clock takes over. Only the first render reads it; in the browser, that render also feeds
+the page's prop to the store when Inertia has not done it yet (its first
+`navigate` can come late), so no frame after hydration lacks the tabs or
+the count.
+
+**Time zone.** The provider's `timeZone` is every list's default (a list's
+own wins). Let the browser write its zone to a cookie and pass it back, so
+only the very first visit can regroup the day headings after hydration:
+
+```ts
+// inertia/app.tsx: the browser tells its zone
+document.cookie = `tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}; path=/; max-age=31536000; samesite=lax`
+
+// app/middleware/inertia_middleware.ts, in share(): the browser wrote it,
+// so it is a plain (unsigned, unencrypted) cookie; check it is a zone
+function timeZoneOf(ctx: HttpContext): string | null {
+  const zone = ctx.request.plainCookie('tz', { encoded: false })
+  if (typeof zone !== 'string' || zone === '') return null
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone })
+    return zone
+  } catch {
+    return null
+  }
+}
+// share: { ...shareInbox(ctx), tz: timeZoneOf(ctx) }
+
+// both entries
+<NotificationsProvider
+  page={props.initialPage}
+  timeZone={(props.initialPage.props.tz as string | null) ?? undefined}
+>
+```
+
+**SSR rules.** The client modules never touch `window`, `document` or
+`BroadcastChannel` at import time. Call `initNotifications()` only in the
+browser entry, never in `inertia/ssr.tsx`. Without the provider the hooks
+render the empty state on the server (no counts, no toasts) and fill in after
+hydration, so the markup still matches; the badge then appears after
+hydration. `<Toaster>` renders nothing on the server and during hydration (its
+toasts appear in an element of their own appended to `<body>`), but it must
+still sit at the same position in both entries. Never call
+`setTranslations()` on the server: the table is global, shared by every
+request whatever its locale; texts the server renders go through each
+component's `labels` prop instead (see [Translations and icons](#translations-and-icons)).
+Check hydration in a development build, where React reports mismatches.
+
+### `<Toaster>`
+
+A styled Toaster, adapted from
+[inertiaui/notifications](https://github.com/inertiaui/notifications). It
+shows the toasts of the client's toast store (flashed by `ctx.toast`, or made with
+`toast()` in the browser) and takes care of stacking, timers, swiping, the
+keyboard and screen readers. Render exactly one where it is never
+unmounted by a visit: next to `<App>` in `createInertiaApp`'s `setup`, so
+guest and signed-in pages share it whatever layout they use:
+
+```tsx
+// inertia/app.tsx
+import { Toaster } from 'adonis-inertia-notifications/react'
+
+createInertiaApp({
+  // ...
+  setup({ el, App, props }) {
+    createRoot(el).render(
+      <>
+        <App {...props} />
+        <Toaster />
+      </>
+    )
+  },
+})
+```
+
+A persistent layout works too. A layout that each page renders itself is
+mounted again on every visit; the toasts survive it (they live in the
+client), but two such layouts on one page would render two Toasters.
+
+On the server and during hydration the Toaster renders nothing; the toasts
+appear once the page is hydrated, in an element of their own appended to
+`<body>`.
+
+#### Props
+
+| Prop            | Default          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position`      | `'bottom-right'` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`, for toasts without a `position` of their own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `name`          |                  | Shows only the toasts whose `toaster` option has this name. Toasts without one go to the Toaster without a name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `expand`        | `false`          | Shows every toast at full height instead of stacking them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `visibleToasts` | `3`              | How many toasts show in the collapsed stack.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `progress`      | `false`          | A bar that counts down the time left on timed toasts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `swipe`         | `true`           | Whether a toast can be swiped away toward its edge.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `hotkey`        | `'F8'`           | The [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values) that focuses the newest toast, or codes and modifiers such as `['altKey', 'KeyT']`. `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `aboveModals`   | `true`           | Keeps the toasts usable above the modal dialogs of other libraries and above dialog popovers. Open modal `<dialog>`s are followed either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `offset`, `gap` | `1rem`, `0.5rem` | Distance from the screen edges and between expanded toasts, any CSS length.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `labels`        |                  | Texts of this Toaster, in place of the translations: `region` (the region's name, default `'Notifications'`; the shortcut is added as `'Notifications (F8)'`), `dismiss` (default `'Dismiss: {title}'`), `count` (default `'×{count}'`) and `types` (the word announced before the title, defaults `'Success'`, `'Info'`, `'Warning'`, `'Error'`), e.g. `{ dismiss: 'Fechar {title}', types: { error: 'Erro' } }`. Coming from inertiaui/notifications: `label` → `labels.region`, `dismissLabel` → `labels.dismiss`, `typeLabels` → `labels.types`; placeholders are `{title}` and `{count}` (not `:title`). |
+| `icons`         | `{}`             | Icons by name: for a toast's `icon` option, for a type (`success`, ...) or replacing a built-in icon (`dismiss`, `spinner`). A React element or a component, which receives the built-in `className`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `iconResolver`  |                  | `(name, context) => component \| element \| null`, in place of the global `setIconResolver()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `classes`       | `{}`             | Classes merged over the built-in ones of each part: `toast`, `icon`, `title`, `description`, `actions`, `action`, `dismiss`, `progress`. A conflicting class wins (`{ toast: 'rounded-none' }`).                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `components`    | `{}`             | Components that render the toasts of a type, keyed by type, such as `{ invite: InviteToast }`. They receive `toast`, `dismiss` and `runAction(index, event?)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `renderToast`   |                  | `(toast, { dismiss, runAction }) => node`, replacing the content of every toast. Pass the click event to `runAction(index, event)` so modified clicks are left to the browser.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `renderIcon`    |                  | `(toast) => node`, replacing the icon of every toast.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+
+The most toasts each Toaster shows at once (5 by default; the rest wait in
+the queue) is set for the whole app with
+`initNotifications({ toasts: { limit } })`, not on the Toaster.
+
+#### Customization
+
+Colors and the radius are Tailwind theme tokens; override them in your CSS
+(also under `.dark`):
+
+```css
+:root {
+  --color-toast-surface: var(--color-white);
+  --color-toast-action: var(--color-violet-600);
+  --radius-toast: 0.75rem;
+}
+```
+
+The tokens are `--color-toast-` `surface`, `foreground`, `muted-foreground`,
+`border`, `icon`, `icon-hover`, `control-hover`, `ring`, `action`, and one per
+type: `default`, `info`, `success`, `warning`, `error`, `loading`. The stack
+reads `--toast-offset`, `--toast-gap`, `--toast-peek`, `--toast-width`,
+`--toast-duration` and `--toast-easing` on `.notifications-toast-list`.
+
+With `components` or `renderToast` the Toaster still handles stacking,
+timers, swiping, the keyboard and announcements; call `runAction(index)` so
+the URL rule, the pending state and `keepOpen` still apply. Links, buttons
+and form fields never start a swipe; add `data-toast-no-swipe` to anything
+else that should not (selectable text, say).
+
+Built-in texts come from the translations (`setTranslations()` from
+`adonis-inertia-notifications/react`, keys `toaster_label`, `toast_dismiss`,
+`toast_count`, `toast_type_*`, `toaster_hotkey_*`; see
+[Translations and icons](#translations-and-icons)); `labels` overrides them
+for one Toaster.
+
+The first action is the primary one (outlined in the action color), the
+rest are secondary. A GET action with a safe url renders as a link
+(an `a` element, with `target="_blank" rel="noopener noreferrer"` for `newTab`), so
+a middle click or a click with a modifier key opens it the browser's way,
+runs nothing and leaves the toast open. Other actions render as buttons. A
+plain click runs the action through `runAction` (visits, events, the URL
+rule) and closes the toast once it succeeds, unless the action has
+`keepOpen`. While a visit runs the action shows a spinner and the toast's
+actions are disabled.
+
+#### Keyboard and accessibility of the toasts
+
+- Press <kbd>F8</kbd> (the `hotkey`) to move focus to the newest toast;
+  <kbd>Tab</kbd> moves through the toasts, their actions and dismiss buttons.
+- <kbd>Escape</kbd> on a focused toast dismisses it (not an open modal under
+  it). Focus moves to the next toast, or back to where it was.
+- New toasts never take focus. Screen readers announce each one as plain
+  text ("Error: Payment failed. Your card was declined." plus each action's
+  `altText`): errors in an assertive live region, the rest in a polite one.
+  An updated or repeated toast is announced again.
+- The region is named "Notifications (F8)"; each dismiss button is named
+  after its toast ("Dismiss: Saved").
+- Each type has its own icon shape, so the type does not rely on color.
+- Timers stop while the pointer is over the toasts, a toast has focus, a
+  toast is being swiped, or the tab is hidden; a resumed toast stays at least
+  one more second.
+- With reduced motion, toasts fade instead of sliding and the countdown bar
+  shows the time left without moving.
+- `progress` (0 to 1) renders a `progressbar` named after the toast.
+
+### `<NotificationCenter>`
+
+A bell that opens a panel with the user's notifications. Render it once in
+your layout (the header), next to `<Toaster>`:
+
+```tsx
+import { NotificationCenter } from 'adonis-inertia-notifications/react'
+
+;<NotificationCenter href="/notifications" />
+```
+
+- The bell counts the unseen notifications (`count="unread"` counts the
+  unread ones). Its accessible name says it ("Notifications, 3 new",
+  `inbox_bell` / `inbox_bell_new`); the badge is `aria-hidden`.
+- The panel is a `popover="auto"` dialog named by its title, placed next to
+  the bell (`placement`, flipped when there is no room) and shown as a sheet
+  at the bottom of screens narrower than 40rem (theme.css). It closes on an
+  outside click, on Escape (focus back on the bell), when focus leaves it,
+  on a visit to another page, and when a modal dialog opens over it.
+- Opening it loads its list once (the view `'center'`; arrivals and changes
+  keep it current while it is closed, so reopening does not fetch again).
+  As in the reference, it does **not** mark everything seen when it opens:
+  an item counts as seen once it was in view in the panel for a second
+  (`createSeenTracker` rooted at the panel's list). A failed first load
+  shows "Try again"; reopening after a failed load tries again.
+- The list scrolls inside the panel and loads the next page at its end. A
+  failed next page keeps the loaded rows with its own "Try again". While the
+  list is scrolled away from its top, arrivals wait behind a "N new" button
+  (`holdArrivals`); the button shows them, scrolls to the top and focuses
+  the first one. Another tab or category starts at the top.
+- The header is `<InboxHeader variant="panel">` (tabs, category chips, "Mark
+  all as read", "Archive all"); the list is the header's `tabpanel`, named
+  by the selected tab. A failed action shows "The notification could not be
+  updated." above the list until dismissed (`clearActionError()`).
+  `actionError` belongs to the store, so every list shows the same message;
+  closing the panel clears it.
+- The selection bar shows while items are selected (`selectable` in the
+  config); closing the panel clears the selection. After a batch, focus goes
+  back to the list.
+- `href` adds a "View all notifications" footer link (an Inertia visit on a
+  plain click).
+- Without the Popover API the bell is a plain link to `href` (or, without
+  `href`, an `aria-disabled` button): the page takes the panel's place.
+
+| Prop                           | Default        | Description                                                                                                                                                                                                                |
+| ------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `href`                         |                | The url of the page with every notification; the footer links to it.                                                                                                                                                       |
+| `badge`                        | `'count'`      | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                       |
+| `count`                        | `'unseen'`     | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                           |
+| `maxCount`                     | `99`           | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                            |
+| `group`                        | `true`         | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                  |
+| `placement`                    | `'bottom-end'` | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                     |
+| `open` / `onOpenChange`        |                | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                |
+| `onItemClick(item, event)`     |                | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                    |
+| `onAction(item, index, event)` |                | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                 |
+| `labels`                       |                | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
+| `classes`                      |                | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                   |
+| `icons` / `iconResolver`       |                | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                             |
+| `locale`                       | the browser's  | Relative times and numbers.                                                                                                                                                                                                |
+
+Render props (each replaces one part; `renderItem` should stay stable, the
+items are memoized):
+
+```ts
+renderTrigger?: (p: { open: boolean; count: number; counts: InboxCounts }) => ReactNode // bell content
+renderBadge?: (p: { count: number; text: string }) => ReactNode   // only while the count is above 0
+renderHeader?: (p: NotificationCenterHeaderProps) => ReactNode     // the header row (see below)
+renderTab?: (tab: InboxTabProps) => ReactNode
+renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
+renderLoading?: () => ReactNode
+renderEmpty?: (p: { filter; tab; category }) => ReactNode
+renderError?: (p: { more: boolean; error: Error; retry(): void }) => ReactNode // first page, or `more`
+renderFooter?: (p: { href: string | undefined; close(): void }) => ReactNode
+```
+
+`renderHeader` receives `{ titleId, title, filter, tab, category, unread,
+canMarkAllRead, markAllRead(), markAllReadPending, canArchiveAll,
+archiveAll(), allowedActions, load(scope), close() }` and replaces the
+header row (the title, "Mark all as read" and the "More actions" menu); the
+tabs and the category chips stay below it, as in the reference. Give your
+heading `id={titleId}`: it names the panel and its tab list.
+
+`iconResolver` and the render props are called while rendering: keep them
+stable (module functions or `useCallback`), as the items are memoized. A
+new one takes effect in the same render.
+
+Server rendering: the bell renders on the server; with
+[`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr) it renders
+the page's count and counted name there too, so the badge is in the first
+paint. The panel renders only in the browser, through a portal into an element
+of its own (moved into an open modal `<dialog>` around the bell). See
+[Keyboard](#keyboard) for its shortcuts.
+
+In tests, query item titles by `[data-inbox-title]` (they start with a
+screen-reader-only "Unread:"), and the parts by `[data-inbox-bell]`,
+`[data-inbox-badge]`, `[data-inbox-panel]`, `[data-inbox-scroller]`,
+`[data-inbox-list]`, `[data-inbox-empty]`, `[data-inbox-error]`,
+`[data-inbox-retry]`, `[data-inbox-more-failed]`, `[data-inbox-show-new]`,
+`[data-inbox-action-error]` and `[data-inbox-view-all]`.
+
+#### Arrival toasts
+
+A notification that arrives in real time shows a toast when its message
+asked for one (`InboxMessage.toast('success')`): the `arrivalToasts` option
+of `initNotifications` (`'requested'` by default, `'all'` for every unread
+arrival, as a `default` toast when none was asked for, or `'none'`;
+`configure({ arrivalToasts })` changes it at runtime). The toast shows the
+item's title, body, icon and actor avatar, and its actions, or a "View" link
+to its url (`inbox_toast_view`, with `inbox_toast_view_alt` for screen
+readers). Running one marks the item read, and an action that declares a
+`result` completes the item once it succeeded, as in the panel. A modified
+or middle click on a link action is the browser's (a new tab): it still
+marks the item read, and completes it when the action has a result. While
+an action of the toast runs, the item is locked (`pendingActions`): its row
+in the panel shows it busy and runs nothing, and while the row's action
+runs the toast shows its actions disabled (`toast.locked`, live) and runs
+nothing. The lock is released however the run ends: success, failure, a
+cancelled visit, an error, or the toast closing meanwhile. An item already read or archived shows none.
+
+The toast follows its notification: it closes when the notification is
+deleted or retracted (here, in another tab or on the server), takes the new
+text when the notification is edited, and stays when it is read or
+archived, as in the reference. When the inbox becomes someone else's (a
+logout, another user or tenant), every arrival toast closes, and an action
+still running from one does not touch the next user's inbox.
+
+A toast the server sends with an explicit id that is the id of an item a
+list shows (`ctx.toast.success(...).id(notification.id)`) is treated as that
+notification's toast: its actions mark the item read and complete it, and it
+follows the notification as above. Only ids the inbox already lists count.
+Give such a toast the item's own actions (same label, url and method, in
+the same order): an action that is not the item's action at its index marks
+the item read but never completes it nor locks it.
+
+The toast's id is the item's id, so a toast the server flashed for the same
+notification with that id (`ctx.toast.success(...).id(notification.id)`)
+is kept rather than shown twice (an open toast with other text, from the
+message a `key()` re-send replaced, takes the new one). While a
+`<NotificationCenter>` panel is open no arrival toast shows (the panel lists
+the item), and opening the
+panel closes the arrival toasts on screen (except one whose action is
+running). Remember that a flashed toast only reaches the client through a
+page visit or a response it reads the headers of (`fetch`/XHR).
+
+### `<NotificationList>` (the list page)
+
+Every notification on a page of its own: the header (tabs and category chips
+as real links, "Mark all as read", "Archive all"), the list with day
+headings and infinite scroll, a "N new" button for arrivals while the page
+is scrolled down, and a selection bar that stays at the bottom of the
+window.
+
+```tsx
+// inertia/pages/notifications.tsx
+import { NotificationList } from 'adonis-inertia-notifications/react'
+
+export default function Notifications() {
+  return (
+    <main>
+      <h1>Notifications</h1>
+      <NotificationList />
+    </main>
+  )
+}
+```
+
+- **Data.** The list comes from the client's store (the inbox's JSON
+  routes, view `'page'`), not from an Inertia scroll prop: actions are
+  optimistic and real-time changes show at once. `inbox.page(ctx)` still
+  exists on the server; pass its result as `initial` to render the first
+  page on the server (below).
+- **The url.** The scope lives in `?filter=`, `?tab=` and `?category=` (the
+  links of `listHref`, the page's other parameters kept, `pageName`
+  (`cursor`) dropped). A direct link opens on its tab. A scope the app does
+  not offer (a removed tab, the archive without archiving, a dropped
+  category) falls back to every item, as the header does, in one request,
+  and the address is replaced with the scope shown. A click on a tab or
+  chip switches in place and **adds a history entry** without a request
+  (Inertia's client-side `router.push`, which keeps the props, the state
+  and the scroll); back and forward come back to it. Other changes of
+  scope (the fallback, a custom header's `load`) replace the entry.
+  `syncUrl={false}` leaves the url alone.
+- **Day headings** (`groupByDay`, on by default): Today, Yesterday, then
+  the date (`inbox_today`, `inbox_yesterday`; with the year when it is not
+  this year). Each heading (`h2`) names the list of its day; J/K walk across
+  days. Days are taken in `timeZone` when given; otherwise in UTC on the
+  server and during hydration, then in the browser's time zone (the
+  headings may move once, right after hydration). Pass the user's time
+  zone when the server knows it.
+- **What scrolls.** The window, or the nearest ancestor that scrolls on its
+  own (`overflow-y: auto | scroll`): an app shell with a fixed header and its
+  content in a scrolling box works as is. "Scrolled down", the infinite
+  scroll and the scroll back to the top all follow it.
+- **More.** `loadMore="scroll"` (default) loads the next page when the end
+  of the list comes within `buffer` pixels (250) of the bottom of the window
+  (or that box);
+  `loadMore="button"` shows a "Load more" button (`inbox_load_more`). A
+  failed next page keeps the rows with its own "Try again".
+- **Arrivals** wait behind "N new" while the top of the list is scrolled
+  out of view; the button shows them, scrolls back to the list and
+  focuses the first item. Items count as seen once in the window for a
+  second. As in the reference, the page does not hold arrival toasts.
+- **Selection**, [keyboard](#keyboard) (J/K, U/E, X, Enter; Escape does nothing here)
+  and the failed-action message (cleared when the page unmounts) work as
+  in the panel.
+
+| Prop                                                                     | Default     | Description                                                                                                                |
+| ------------------------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `view`                                                                   | `'page'`    | The store view the page reads.                                                                                             |
+| `syncUrl`                                                                | `true`      | Read and write the scope in the url.                                                                                       |
+| `pageName`                                                               | `'cursor'`  | The cursor parameter dropped from the links.                                                                               |
+| `loadMore`                                                               | `'scroll'`  | `'scroll'` or `'button'`.                                                                                                  |
+| `buffer`                                                                 | `250`       | Pixels below the window where the next page starts loading.                                                                |
+| `groupByDay`                                                             | `true`      | Day headings.                                                                                                              |
+| `timeZone`                                                               | the browser | The time zone of the days (UTC until hydrated when not given).                                                             |
+| `initial`                                                                |             | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
+| `group`, `maxCount`, `locale`                                            |             | As on `<NotificationCenter>`.                                                                                              |
+| `labels`                                                                 |             | `NotificationListLabels`: the center's labels without `bell`, `bellNew`, `viewAll`; plus `loadMore`, `today`, `yesterday`. |
+| `classes`                                                                |             | `NotificationListClasses`: the item and header parts, plus `page`, `list`, `day`, `dayHeading`.                            |
+| `icons`, `iconResolver`                                                  |             | As on `<NotificationCenter>`.                                                                                              |
+| `onItemClick`, `onAction`                                                |             | As on `<NotificationCenter>`.                                                                                              |
+| `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |             | As on `<NotificationCenter>`.                                                                                              |
+| `renderHeader`                                                           |             | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay.                                      |
+
+To render the first page of items too, return `inbox.page(ctx)` from the
+route and hand its props to the list as they are:
+
+```tsx
+// controller
+return inertia.render('notifications', await inbox.page(ctx))
+
+// page
+// The page's props as the browser gets them (`notifications` is `{ data }`).
+export default function Notifications(props: NotificationListInitial) {
+  return <NotificationList initial={props} />
+}
+```
+
+`inbox.page()` reads `?filter=`, `?tab=` and `?category=` like the list
+and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
+The list takes the rows when their scope is the url's and the url has no
+cursor (`?cursor=` points into the list, not at its top: the list loads its
+first page and drops the cursor from the url). It shows them without a
+request and continues from `nextCursor`.
+
+Those rows are kept as they are, with no request, in two cases only: on the
+first page load (the app's hydration), and on a visit the server just
+answered, told by the page's inbox prop carrying the rows' `revision`. In
+every other case the list shows them at once and reloads its first page
+once in the background: a page restored by the browser or Inertia (back,
+forward, the prefetch cache, a back/forward full page load), a client-side
+visit (`router.push`), rows without a `revision`, or a list mounted with no
+page event at all (in a drawer, a lazy panel, an app without Inertia's
+router). When another user's page arrives, its rows stay on the same
+condition, and any other list on screen loads again.
+
+Without `initial`, the server renders the header and the
+loading state. Server-rendered rows and relative times need the provider
+(its `now`); without it the list falls back to the store's counts.
+
+**No inbox prop.** A page without the inbox shared prop (a guest page,
+`shareInbox` not wired) or a logged-out one shows the empty list and logs
+one warning ("inbox prop missing: wire shareInbox(ctx) or check auth")
+instead of loading forever.
+
+**Sticky parts.** The day headings, the "N new" button and the selection
+bar stick to the window, or to the box that scrolls the list. Set `--inbox-sticky-top` and
+`--inbox-sticky-bottom` (both `0px` by default) to the height of the app's
+own sticky header and footer, on the page or any ancestor of the list.
+
+`useNotifications({ view, initial })` is what the list uses: a view nobody
+renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and
+the server and the hydration render it from there.
+
+In tests, the page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
+`[data-inbox-list]` (one per day), `[data-inbox-load-more]` and
+`[data-inbox-sentinel]`, plus the panel's.
+
+### Keyboard
+
+In the panel and on the list page:
+
+| Key                         | Where                          | What it does                                                                                                            |
+| --------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| <kbd>J</kbd> / <kbd>K</kbd> | the panel, the list, an item   | Next / previous item (focus moves; it starts at the first item).                                                        |
+| <kbd>↓</kbd> / <kbd>↑</kbd> | an item                        | Next / previous item.                                                                                                   |
+| <kbd>U</kbd>                | an item                        | Mark read / unread (only when the item shows that control).                                                             |
+| <kbd>E</kbd>                | an item                        | Archive / move to the inbox (only when shown; never delete).                                                            |
+| <kbd>X</kbd>                | an item                        | Check / uncheck it (only while items are selectable).                                                                   |
+| <kbd>Enter</kbd>            | an item                        | Open it: mark read and visit its url.                                                                                   |
+| <kbd>Escape</kbd>           | the panel                      | Close the panel, focus back on the bell; stops there (a modal around the bell stays open, and so does a menu's parent). |
+| <kbd>Escape</kbd>           | a nested menu ("More actions") | Close the menu only.                                                                                                    |
+| <kbd>F8</kbd>               | anywhere                       | Focus the newest toast (the Toaster's `hotkey`).                                                                        |
+| <kbd>Escape</kbd>           | a focused toast                | Dismiss that toast only.                                                                                                |
+
+Keys typed into fields, on the tabs or inside a menu, keys another listener
+already handled, and keys with <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or
+<kbd>Meta</kbd> are left alone. <kbd>Enter</kbd> and the arrows keep their
+usual meaning on the buttons and links inside an item. On the list page
+<kbd>Escape</kbd> does nothing.
+
+### Accessibility
+
+- **The bell** is a real `<button>` with `popovertarget`, `aria-haspopup="dialog"`
+  and `aria-controls`; its name carries the count ("Notifications, 3 new",
+  `inbox_bell_new`), the badge is `aria-hidden`.
+- **The panel** is a `popover="auto"` `role="dialog"` named by its title. It
+  takes focus when it opens (the first control is not focused, so a stray
+  <kbd>Enter</kbd> does nothing) and gives it back to the bell when it closes
+  with <kbd>Escape</kbd>. It closes when focus leaves it, so a field outside
+  it (in a modal around the bell, say) never holds focus while it is open.
+  Its list is the `tabpanel` of the selected tab.
+- **Items** are focusable rows with real DOM focus (no
+  `aria-activedescendant`); an unread one starts with a screen-reader-only
+  "Unread:" (`inbox_unread_state`); each control is named after its action and
+  the item ("Archive: Invoice paid"); tooltips are visual only when the
+  control's name already says it.
+- **The list page** renders its tabs and chips as links with
+  `aria-current="page"`, and each day as an `h2` that names the list of that
+  day.
+- **Live regions**: the selection count is polite; toasts are announced as
+  plain text, errors assertively (see the Toaster above). A failed action
+  shows a `role="alert"` message above the list.
+- **Motion**: with reduced motion the panel and the toasts fade instead of
+  sliding.
+- **Narrow screens** (< 40rem): the panel is a sheet at the bottom; bottom
+  toasts move to the top meanwhile, so they never cover its controls.
+
+### Translations and icons
+
+Everything a custom toast component (`components`, `renderToast`) needs comes
+from the React entry, the same instances the Toaster reads:
+
+```ts
+import {
+  setTranslations,
+  trans,
+  DEFAULT_TRANSLATIONS,
+  setIconResolver,
+  resolveIcon,
+  type TranslationKey,
+  type ToastType,
+  type ToastComponentProps,
+  type VisibleToast,
+} from 'adonis-inertia-notifications/react'
+```
+
+`setTranslations({ ... })` changes built-in strings for the whole app (keys
+left out keep their text; a value may be a function of the parameters, for
+plurals). `trans(key, params?)` reads one, with its `{placeholders}` filled.
+A custom type gets the word screen readers announce before its title with a
+`toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.
+The keys and their English defaults:
+
+| Key                               | Default                                  |
+| --------------------------------- | ---------------------------------------- |
+| `toaster_label`                   | `Notifications`                          |
+| `toaster_label_with_hotkey`       | `{label} ({hotkey})`                     |
+| `toaster_hotkey_alt`              | `Alt`                                    |
+| `toaster_hotkey_ctrl`             | `Ctrl`                                   |
+| `toaster_hotkey_meta`             | `Meta`                                   |
+| `toaster_hotkey_shift`            | `Shift`                                  |
+| `toaster_hotkey_separator`        | `+`                                      |
+| `toast_dismiss`                   | `Dismiss: {title}`                       |
+| `toast_count`                     | `×{count}`                               |
+| `toast_type_default`              | (empty: no word)                         |
+| `toast_type_success`              | `Success`                                |
+| `toast_type_info`                 | `Info`                                   |
+| `toast_type_warning`              | `Warning`                                |
+| `toast_type_error`                | `Error`                                  |
+| `toast_type_loading`              | (empty: no word)                         |
+| `error_toast_403`                 | `This action is unauthorized.`           |
+| `error_toast_419`                 | `This page has expired.`                 |
+| `error_toast_419_description`     | `Refresh the page and try again.`        |
+| `error_toast_429`                 | `Too many requests.`                     |
+| `error_toast_429_description`     | `Wait a moment and try again.`           |
+| `error_toast_5xx`                 | `Something went wrong.`                  |
+| `error_toast_5xx_description`     | `Try again later.`                       |
+| `error_toast_network`             | `You appear to be offline.`              |
+| `error_toast_network_description` | `Check your connection and try again.`   |
+| `inbox_bell`                      | `Notifications`                          |
+| `inbox_bell_new`                  | `Notifications, {count} new`             |
+| `inbox_result_done`               | `Done`                                   |
+| `inbox_item_control`              | `{action}: {title}`                      |
+| `inbox_mark_as_read`              | `Mark as read`                           |
+| `inbox_mark_as_unread`            | `Mark as unread`                         |
+| `inbox_archive`                   | `Archive`                                |
+| `inbox_unarchive`                 | `Move to inbox`                          |
+| `inbox_delete`                    | `Delete`                                 |
+| `inbox_select`                    | `Select: {title}`                        |
+| `inbox_unread_state`              | `Unread`                                 |
+| `inbox_just_now`                  | `Just now`                               |
+| `inbox_show_more`                 | `Show {count} more`                      |
+| `inbox_show_less`                 | `Show less`                              |
+| `inbox_title`                     | `Notifications`                          |
+| `inbox_all`                       | `All`                                    |
+| `inbox_unread`                    | `Unread`                                 |
+| `inbox_archived`                  | `Archived`                               |
+| `inbox_mark_all_as_read`          | `Mark all as read`                       |
+| `inbox_archive_all`               | `Archive all`                            |
+| `inbox_more_actions`              | `More actions`                           |
+| `inbox_categories`                | `Categories`                             |
+| `inbox_all_categories`            | `All categories`                         |
+| `inbox_selection`                 | `Selected notifications`                 |
+| `inbox_select_all`                | `Select all`                             |
+| `inbox_selected`                  | `{count} selected`                       |
+| `inbox_read_selected`             | `Mark selected as read`                  |
+| `inbox_unread_selected`           | `Mark selected as unread`                |
+| `inbox_archive_selected`          | `Archive selected`                       |
+| `inbox_unarchive_selected`        | `Move selected to inbox`                 |
+| `inbox_delete_selected`           | `Delete selected`                        |
+| `inbox_clear_selection`           | `Clear selection`                        |
+| `inbox_loading`                   | `Loading notifications…`                 |
+| `inbox_empty`                     | `You have no notifications.`             |
+| `inbox_empty_unread`              | `You have no unread notifications.`      |
+| `inbox_empty_archived`            | `You have no archived notifications.`    |
+| `inbox_error`                     | `The notifications could not be loaded.` |
+| `inbox_retry`                     | `Try again`                              |
+| `inbox_show_new`                  | `{count} new`                            |
+| `inbox_view_all`                  | `View all notifications`                 |
+| `inbox_update_failed`             | `The notification could not be updated.` |
+| `inbox_dismiss_error`             | `Dismiss`                                |
+| `inbox_load_more`                 | `Load more`                              |
+| `inbox_today`                     | `Today`                                  |
+| `inbox_yesterday`                 | `Yesterday`                              |
+| `inbox_toast_view`                | `View`                                   |
+| `inbox_toast_view_alt`            | `Also in your notifications.`            |
+
+`setIconResolver(fn)` answers the icon of every name for every component:
+`fn(name, context)` returns a component (it receives the built-in icon's
+`className`), an element, or `null`/`undefined`/`false` to keep the built-in
+icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
+`error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
+(`dismiss`, `spinner`, and for the notification center `notification`,
+`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`, `bell`,
+`empty`), with the
+context `toast` or `inbox`. A component's `icons` and `iconResolver` props
+win over it. `resolveIcon(name, context)` returns what a component would use. With
+Lucide:
+
+```tsx
+import { setIconResolver } from 'adonis-inertia-notifications/react'
+import { CircleCheck, CircleX, Info, TriangleAlert, X, Loader2, Cloud } from 'lucide-react'
+
+const lucide = {
+  success: CircleCheck,
+  error: CircleX,
+  info: Info,
+  warning: TriangleAlert,
+  dismiss: X,
+  spinner: Loader2,
+  cloud: Cloud,
+}
+setIconResolver((name) => lucide[name as keyof typeof lucide])
+```
+
+### Building blocks
+
+#### `<NotificationItem>` and `<ItemGroup>`
+
+The parts the notification center and the notifications page are built
+from (the panel and the page themselves come next), for a list of your own:
+
+```tsx
+import { ItemGroup, groupItems, useNotifications } from 'adonis-inertia-notifications/react'
+
+function Inbox({ now }: { now: number }) {
+  const { items } = useNotifications({ view: 'page' })
+  return (
+    <ul data-inbox-list="">
+      {groupItems(items).map((group) => (
+        <ItemGroup key={group.key} group={group} now={now} />
+      ))}
+    </ul>
+  )
+}
+```
+
+- `<NotificationItem item now />` renders one item: avatar (a safe
+  `actor.avatar`), else the item's `icon` from `icons` / `iconResolver` /
+  `setIconResolver`, else the actor's initials, else a bell; the title (a
+  link only when `itemHref(item)` accepts its url), body, image (rooted
+  path or http(s) only) and `<time>` (relative text, full date in `title`);
+  its actions, or `item.result.message` (else `inbox_result_done`) once one
+  completed; and the read/unread, archive/unarchive and delete controls.
+  The signatures, for reference:
+
+```ts
+// Props of <NotificationItem> (all memo-friendly: keep the objects and callbacks stable)
+onItemClick?: (item: InboxItem, event: MouseEvent) => void
+onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+onSelect?: (selected: boolean, item: InboxItem) => void
+
+// Props of <ItemGroup>, on top of the item's
+selectedIds?: ReadonlySet<string> // useSelection().selectedIds
+onSelect?: (id: string, selected: boolean) => void
+renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
+itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
+
+// Helpers (./client and ./react)
+itemControls(item, allowedActions): { read: 'read' | 'unread' | null; archive: 'archive' | 'unarchive' | null; delete: boolean }
+runItemControl(inbox, control, id): Promise<void> // 'delete' runs remove()
+runItemAction(inbox, item, index, bindings, event?): Promise<void>
+```
+
+- Controls come strictly from `allowedActions` (the inbox state's, or the
+  `allowedActions` prop): what the server does not allow never shows.
+  `itemControls` and `runItemControl` do the same for a custom item.
+- A click on the item runs `open(item, event)`: it marks the item read and
+  visits its url. A modified or middle click on the title link is left to
+  the browser and still marks the item read. `onItemClick` runs first; its
+  `event.preventDefault()` handles the click instead. A click that ends a
+  text selection does not open an item without a link.
+- An action click runs `runItemAction` with the click. `onAction` runs
+  first, under the same rule, except while an action of the item runs:
+  then every click is swallowed and `onAction` is not called. The running
+  action is `aria-busy` and the others `aria-disabled`. GET actions with a
+  safe url are links, as in the Toaster: a modified or middle click opens
+  them in the browser and marks the item read, and, when the action
+  declares a `result`, completes it.
+- `now` (ms) comes from the parent: the item starts no timer, so one clock
+  ticking every minute serves the whole list. A time ahead of it (a server
+  clock running ahead) reads "Just now". `locale` sets the `Intl` formats;
+  a locale `Intl` rejects falls back to the default one.
+- `selectable`, `selected` and `onSelect` add a checkbox named
+  "Select: {title}".
+- `labels` (`InboxItemLabels`: `itemControl`, `markAsRead`, `markAsUnread`,
+  `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
+  `resultDone`, `showMore`, `showLess`) replace the translations; `classes`
+  (`InboxClasses`: `item`, `media`, `title`, `body`, `time`, `action`,
+  `result`, `control`) are merged over the built-in classes.
+- Both components are memoized: an item renders again only when its props
+  (or its own running action) change. Keep `labels`, `classes`, `icons`,
+  `onItemClick`, `onAction`, `onSelect` and `renderItem` stable (module
+  constants, `useMemo`, `useCallback`).
+- `<ItemGroup group now />` renders the focusable list item
+  (`[data-inbox-item][data-inbox-id]`) of an item and, for a group from
+  `groupItems(items)` (items sharing `group`, gathered at the place of the
+  newest one), the others behind a "Show N more" toggle (`aria-expanded`,
+  `aria-controls`). A custom `renderItem` may fall back to the built-in
+  item with `<NotificationItem {...props} />`; `itemRef` hands each list
+  item to the seen tracker (return the same callback for an id). Memoize
+  `groupItems(items)` in a real list (`useMemo(() => groupItems(items),
+[items])`): each call builds new groups, which renders every group again.
+- The icon-only controls show a tooltip with their name and shortcut
+  (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
+  The control's accessible name already says it, so the tooltip is not
+  referred to with `aria-describedby`.
+- The title starts with a screen-reader-only "Unread:" on unread items, so
+  in tests query the title by `[data-inbox-title]`, not by its text.
+
+#### `<InboxHeader>`, `<SelectionBar>` and `useSelection`
+
+The top of the notification center and of the notifications page, and the
+bar shown while items are selected:
+
+```tsx
+import { useRef } from 'react'
+import {
+  InboxHeader,
+  ItemGroup,
+  SelectionBar,
+  groupItems,
+  inboxTabId,
+  useNotifications,
+  useSelection,
+} from 'adonis-inertia-notifications/react'
+
+function Panel({ titleId, now }: { titleId: string; now: number }) {
+  const { items, filter, tab, selectable } = useNotifications({ view: 'center' })
+  const selection = useSelection('center')
+  const list = useRef<HTMLUListElement>(null)
+  return (
+    <>
+      <InboxHeader
+        variant="panel"
+        view="center"
+        titleId={titleId}
+        idPrefix="inbox"
+        listId="inbox-list"
+      />
+      <ul
+        id="inbox-list"
+        ref={list}
+        tabIndex={-1}
+        role="tabpanel"
+        aria-labelledby={inboxTabId('inbox', { filter, tab })}
+        data-inbox-selecting={selection.selecting ? '' : undefined}
+      >
+        {groupItems(items).map((group) => (
+          <ItemGroup
+            key={group.key}
+            group={group}
+            now={now}
+            selectable={selectable}
+            selectedIds={selection.selectedIds}
+            onSelect={selection.toggle}
+          />
+        ))}
+      </ul>
+      <SelectionBar
+        view="center"
+        selected={selection.selected}
+        onChange={selection.onChange}
+        onDone={() => list.current?.focus()}
+      />
+    </>
+  )
+}
+```
+
+- `<InboxHeader variant view />` reads and changes one view
+  (`useNotifications({ view })`): the panel's title (`<h2 id={titleId}>`,
+  so the panel's `aria-labelledby` can point at it), "Mark all as read"
+  (the view's `markAllRead()`, scoped to its tab and category;
+  `aria-disabled` when that scope has no unread, hidden in the archive), a
+  "More actions" menu with "Archive all" (only while `archive` is allowed,
+  in All or a configured tab; disabled while the view shows nothing), the
+  tabs and, with `categoryFilter`, the category chips ("All categories",
+  then one per configured category with its unread count).
+- The tabs: All, Unread (with the unread count), Archived (while archiving
+  is allowed), then the configured tabs with their counts. A configured tab
+  lists all of its items (`load({ filter: 'all', tab })`); a built-in one
+  leaves the configured tab (`tab: null`); both keep the category, and a
+  chip keeps the tab.
+- `variant="panel"`: `role="tablist"` / `role="tab"` with `aria-selected`,
+  one tab stop, and Left/Right (reversed right to left), Home and End,
+  which select and focus a tab (the tab stop falls back to the first tab
+  when the view's scope matches none); chips are toggles (`aria-pressed`).
+  Pass `listId` for the tabs' `aria-controls`, `idPrefix` so the list can
+  be the `tabpanel` named by `inboxTabId(idPrefix, { filter, tab })` of the
+  view, and `open` so the menu closes with the panel.
+- When the view's scope is no longer offered (a configured tab removed,
+  the archive without archiving, a dropped category), the header loads All
+  (keeping a category that is still valid) instead of leaving the list on
+  a 422. "Mark all as read" ignores clicks (`aria-disabled`, `aria-busy`)
+  while one is in flight.
+- `variant="page"`: no title (the page has its heading); the tabs and chips
+  are links with `aria-current="page"` to `?filter=` (left out for All),
+  `?tab=` and `?category=`, so they work without JavaScript and open in a
+  new tab. Pass the page's `url` (such as `usePage().url`) to keep its other
+  query parameters (`pageName` names a cursor parameter to drop), or build
+  them with `hrefFor(scope)`. A plain click switches the view in place and
+  calls `onNavigate(scope, href)`: the header does not touch the address
+  bar, so the list page syncs it there (such as an Inertia visit with
+  `preserveState`, or `history.replaceState`).
+- On the server, the header renders from the store's server snapshot,
+  which has no shared prop yet: only the built-in tabs (All, Unread) and
+  "Mark all as read" are in the server markup; Archived, the configured
+  tabs, the chips and the menu appear after hydration, unless the app
+  renders under `<NotificationsProvider>` (see the list page).
+  `listScope(url, state)` reads the scope back from a url, with the
+  header's fallback for what the app does not offer (`state.ready: false`:
+  the url as it asks).
+- `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
+  `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
+  `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
+  `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
+  `{ key, filter, tab, label, selected, count }`), `maxCount` (default 99)
+  and `locale`.
+- `renderHeader(props)` replaces the header row only: in the panel, the
+  title with "Mark all as read" and the menu; on the page, those actions.
+  The tabs and the chips stay. It receives `{ titleId, title, filter, tab,
+category, unread, canMarkAllRead, markAllRead(), markAllReadPending,
+canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
+  panel, give your heading `id={titleId}`.
+- `<SelectionBar view selected onChange />` renders nothing until an item
+  the view lists is selected, and never with `selectable: false`. It has
+  the select-all checkbox (all the view's loaded items; indeterminate on a
+  partial selection), "N selected" in a live region, a button per batch
+  action from `batchControls(filter, allowedActions)` (read, unread,
+  archive, or unarchive in the archive, delete: only what the server
+  allows), run through `batch(action, ids)`, and a clear button. A batch
+  clears the selection (`onChange([])`), then calls `onDone('batch')`; the
+  clear button and unchecking "select all" call `onDone('clear')`. The bar
+  then unmounts with the focused button: move focus to the list in
+  `onDone`. `labels` (`SelectionBarLabels`:
+  `selection`, `selectAll`, `selected` with `{count}`, `readSelected`,
+  `unreadSelected`, `archiveSelected`, `unarchiveSelected`,
+  `deleteSelected`, `clearSelection`).
+- `useSelection(view?)` keeps the selection of one view: `selected` (ids in
+  the order chosen), `selectedIds` (a set, new only when the selection
+  changes), `selecting`, `isSelected(id)`, `onChange(ids)`,
+  `select(selected, item)` (`NotificationItem`'s `onSelect`),
+  `toggle(id, checked)` (`ItemGroup`'s `onSelect`) and `clear()`; the
+  functions keep their identity, so with the memoized items selecting one
+  renders only that one again. Items that leave the view leave the
+  selection; a change of filter, tab or category, or `selectable` turning
+  off, empties it.
+
+## Hooks for custom UIs
+
+The components are built on these hooks; use them for markup of your own.
 
 ### `useNotifications()`
 
@@ -1274,921 +2270,6 @@ show: the console warns once per name. The check waits until some Toaster is
 mounted, so the first page's toasts, which arrive before the app renders, do
 not trigger it.
 
-### `<Toaster>`
-
-A styled Toaster, adapted from
-[inertiaui/notifications](https://github.com/inertiaui/notifications). It
-shows the toasts of the store above (flashed by `ctx.toast`, or made with
-`toast()` in the browser) and takes care of stacking, timers, swiping, the
-keyboard and screen readers. Render exactly one where it is never
-unmounted by a visit: next to `<App>` in `createInertiaApp`'s `setup`, so
-guest and signed-in pages share it whatever layout they use:
-
-```tsx
-// inertia/app.tsx
-import { Toaster } from 'adonis-inertia-notifications/react'
-
-createInertiaApp({
-  // ...
-  setup({ el, App, props }) {
-    createRoot(el).render(
-      <>
-        <App {...props} />
-        <Toaster />
-      </>
-    )
-  },
-})
-```
-
-With SSR, the server entry (`inertia/ssr.tsx`) must render `<Toaster />` too,
-at the same position next to `<App>`: it renders nothing there, but a
-different number of siblings shifts every `useId` under `<App>` and breaks
-the hydration of components that use one (Radix ids, say).
-
-A persistent layout works too. A layout that each page renders itself is
-mounted again on every visit; the toasts survive it (they live in the
-client), but two such layouts on one page would render two Toasters.
-
-It needs Tailwind CSS v4.1 or newer. `react-dom` is an optional peer
-dependency of the package (the server side does not need it), but the
-`adonis-inertia-notifications/react` entry imports it for the Toaster's
-portal, so it must be installed even if you only use the hooks; every React
-DOM app already has it.
-
-In the stylesheet that imports Tailwind, import the theme and let Tailwind
-scan the package's built client, where the Toaster's classes live. The
-`@source` path is relative to that CSS file and must reach the installed
-package's `build/src/client`. In a single app, from `inertia/css/app.css`:
-
-```css
-@import 'tailwindcss';
-@import 'adonis-inertia-notifications/theme.css';
-/* Optional: map the toast tokens to the shadcn/ui variables (--popover, --border, ...). */
-@import 'adonis-inertia-notifications/shadcn.css';
-
-@source '../../node_modules/adonis-inertia-notifications/build/src/client';
-```
-
-In a monorepo, point at wherever the package is installed for that app. With
-the app in `apps/web` and its CSS in `apps/web/inertia/css/app.css`, the
-package may sit in the app's own `node_modules` (pnpm) or be hoisted to the
-root one:
-
-```css
-/* apps/web/inertia/css/app.css, package in apps/web/node_modules */
-@source '../../node_modules/adonis-inertia-notifications/build/src/client';
-/* or, hoisted to the repository root's node_modules */
-@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
-```
-
-The `@import`s resolve from the CSS file that contains them, like any
-import, so they belong in the stylesheet of the app that depends on the
-package. A shared UI package of the monorepo (a `packages/ui` with the
-shadcn `globals.css`) usually does not depend on it: import that file from
-the app's stylesheet first, then the theme. The starter kit does this, with
-its stylesheet deeper in the app:
-
-```css
-/* apps/web/app/core/ui/css/app.css */
-@import 'tailwindcss';
-@import '@workspace/ui/globals.css';
-@import 'adonis-inertia-notifications/theme.css';
-@import 'adonis-inertia-notifications/shadcn.css';
-
-@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
-```
-
-A Storybook (or any other app) that imports this stylesheet gets the theme
-and the `@source` with it, since both resolve from the stylesheet's own
-folder. A pnpm `injected` dependency is a symlink in `node_modules`, which
-Tailwind follows.
-
-If the toasts render unstyled, the `@source` path does not reach the package.
-
-On the server and during hydration the Toaster renders nothing; the toasts
-appear once the page is hydrated, in an element of their own appended to
-`<body>`.
-
-#### Props
-
-| Prop            | Default          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `position`      | `'bottom-right'` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`, for toasts without a `position` of their own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `name`          |                  | Shows only the toasts whose `toaster` option has this name. Toasts without one go to the Toaster without a name.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `expand`        | `false`          | Shows every toast at full height instead of stacking them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `visibleToasts` | `3`              | How many toasts show in the collapsed stack.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `progress`      | `false`          | A bar that counts down the time left on timed toasts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `swipe`         | `true`           | Whether a toast can be swiped away toward its edge.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `hotkey`        | `'F8'`           | The [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_code_values) that focuses the newest toast, or codes and modifiers such as `['altKey', 'KeyT']`. `false` turns it off.                                                                                                                                                                                                                                                                                                                                                                                   |
-| `aboveModals`   | `true`           | Keeps the toasts usable above the modal dialogs of other libraries and above dialog popovers. Open modal `<dialog>`s are followed either way.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `offset`, `gap` | `1rem`, `0.5rem` | Distance from the screen edges and between expanded toasts, any CSS length.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `labels`        |                  | Texts of this Toaster, in place of the translations: `region` (the region's name, default `'Notifications'`; the shortcut is added as `'Notifications (F8)'`), `dismiss` (default `'Dismiss: {title}'`), `count` (default `'×{count}'`) and `types` (the word announced before the title, defaults `'Success'`, `'Info'`, `'Warning'`, `'Error'`), e.g. `{ dismiss: 'Fechar {title}', types: { error: 'Erro' } }`. Coming from inertiaui/notifications: `label` → `labels.region`, `dismissLabel` → `labels.dismiss`, `typeLabels` → `labels.types`; placeholders are `{title}` and `{count}` (not `:title`). |
-| `icons`         | `{}`             | Icons by name: for a toast's `icon` option, for a type (`success`, ...) or replacing a built-in icon (`dismiss`, `spinner`). A React element or a component, which receives the built-in `className`.                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `iconResolver`  |                  | `(name, context) => component \| element \| null`, in place of the global `setIconResolver()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `classes`       | `{}`             | Classes merged over the built-in ones of each part: `toast`, `icon`, `title`, `description`, `actions`, `action`, `dismiss`, `progress`. A conflicting class wins (`{ toast: 'rounded-none' }`).                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `components`    | `{}`             | Components that render the toasts of a type, keyed by type, such as `{ invite: InviteToast }`. They receive `toast`, `dismiss` and `runAction(index, event?)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `renderToast`   |                  | `(toast, { dismiss, runAction }) => node`, replacing the content of every toast. Pass the click event to `runAction(index, event)` so modified clicks are left to the browser.                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `renderIcon`    |                  | `(toast) => node`, replacing the icon of every toast.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-
-The most toasts each Toaster shows at once (5 by default; the rest wait in
-the queue) is set for the whole app with
-`initNotifications({ toasts: { limit } })`, not on the Toaster.
-
-#### Customization
-
-Colors and the radius are Tailwind theme tokens; override them in your CSS
-(also under `.dark`):
-
-```css
-:root {
-  --color-toast-surface: var(--color-white);
-  --color-toast-action: var(--color-violet-600);
-  --radius-toast: 0.75rem;
-}
-```
-
-The tokens are `--color-toast-` `surface`, `foreground`, `muted-foreground`,
-`border`, `icon`, `icon-hover`, `control-hover`, `ring`, `action`, and one per
-type: `default`, `info`, `success`, `warning`, `error`, `loading`. The stack
-reads `--toast-offset`, `--toast-gap`, `--toast-peek`, `--toast-width`,
-`--toast-duration` and `--toast-easing` on `.notifications-toast-list`.
-
-With `components` or `renderToast` the Toaster still handles stacking,
-timers, swiping, the keyboard and announcements; call `runAction(index)` so
-the URL rule, the pending state and `keepOpen` still apply. Links, buttons
-and form fields never start a swipe; add `data-toast-no-swipe` to anything
-else that should not (selectable text, say).
-
-Built-in texts come from the translations (`setTranslations()` from
-`adonis-inertia-notifications/react`, keys `toaster_label`, `toast_dismiss`,
-`toast_count`, `toast_type_*`, `toaster_hotkey_*`; see
-[Translations and icons](#translations-and-icons)); `labels` overrides them
-for one Toaster.
-
-The first action is the primary one (outlined in the action color), the
-rest are secondary. A GET action with a safe url renders as a link
-(an `a` element, with `target="_blank" rel="noopener noreferrer"` for `newTab`), so
-a middle click or a click with a modifier key opens it the browser's way,
-runs nothing and leaves the toast open. Other actions render as buttons. A
-plain click runs the action through `runAction` (visits, events, the URL
-rule) and closes the toast once it succeeds, unless the action has
-`keepOpen`. While a visit runs the action shows a spinner and the toast's
-actions are disabled.
-
-#### Keyboard and accessibility
-
-- Press <kbd>F8</kbd> (the `hotkey`) to move focus to the newest toast;
-  <kbd>Tab</kbd> moves through the toasts, their actions and dismiss buttons.
-- <kbd>Escape</kbd> on a focused toast dismisses it (not an open modal under
-  it). Focus moves to the next toast, or back to where it was.
-- New toasts never take focus. Screen readers announce each one as plain
-  text ("Error: Payment failed. Your card was declined." plus each action's
-  `altText`): errors in an assertive live region, the rest in a polite one.
-  An updated or repeated toast is announced again.
-- The region is named "Notifications (F8)"; each dismiss button is named
-  after its toast ("Dismiss: Saved").
-- Each type has its own icon shape, so the type does not rely on color.
-- Timers stop while the pointer is over the toasts, a toast has focus, a
-  toast is being swiped, or the tab is hidden; a resumed toast stays at least
-  one more second.
-- With reduced motion, toasts fade instead of sliding and the countdown bar
-  shows the time left without moving.
-- `progress` (0 to 1) renders a `progressbar` named after the toast.
-
-### `<NotificationItem>` and `<ItemGroup>`
-
-The parts the notification center and the notifications page are built
-from (the panel and the page themselves come next), for a list of your own:
-
-```tsx
-import { ItemGroup, groupItems, useNotifications } from 'adonis-inertia-notifications/react'
-
-function Inbox({ now }: { now: number }) {
-  const { items } = useNotifications({ view: 'page' })
-  return (
-    <ul data-inbox-list="">
-      {groupItems(items).map((group) => (
-        <ItemGroup key={group.key} group={group} now={now} />
-      ))}
-    </ul>
-  )
-}
-```
-
-- `<NotificationItem item now />` renders one item: avatar (a safe
-  `actor.avatar`), else the item's `icon` from `icons` / `iconResolver` /
-  `setIconResolver`, else the actor's initials, else a bell; the title (a
-  link only when `itemHref(item)` accepts its url), body, image (rooted
-  path or http(s) only) and `<time>` (relative text, full date in `title`);
-  its actions, or `item.result.message` (else `inbox_result_done`) once one
-  completed; and the read/unread, archive/unarchive and delete controls.
-  The signatures, for reference:
-
-```ts
-// Props of <NotificationItem> (all memo-friendly: keep the objects and callbacks stable)
-onItemClick?: (item: InboxItem, event: MouseEvent) => void
-onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
-onSelect?: (selected: boolean, item: InboxItem) => void
-
-// Props of <ItemGroup>, on top of the item's
-selectedIds?: ReadonlySet<string> // useSelection().selectedIds
-onSelect?: (id: string, selected: boolean) => void
-renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
-itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
-
-// Helpers (./client and ./react)
-itemControls(item, allowedActions): { read: 'read' | 'unread' | null; archive: 'archive' | 'unarchive' | null; delete: boolean }
-runItemControl(inbox, control, id): Promise<void> // 'delete' runs remove()
-runItemAction(inbox, item, index, bindings, event?): Promise<void>
-```
-
-- Controls come strictly from `allowedActions` (the inbox state's, or the
-  `allowedActions` prop): what the server does not allow never shows.
-  `itemControls` and `runItemControl` do the same for a custom item.
-- A click on the item runs `open(item, event)`: it marks the item read and
-  visits its url. A modified or middle click on the title link is left to
-  the browser and still marks the item read. `onItemClick` runs first; its
-  `event.preventDefault()` handles the click instead. A click that ends a
-  text selection does not open an item without a link.
-- An action click runs `runItemAction` with the click. `onAction` runs
-  first, under the same rule, except while an action of the item runs:
-  then every click is swallowed and `onAction` is not called. The running
-  action is `aria-busy` and the others `aria-disabled`. GET actions with a
-  safe url are links, as in the Toaster: a modified or middle click opens
-  them in the browser and marks the item read, and, when the action
-  declares a `result`, completes it.
-- `now` (ms) comes from the parent: the item starts no timer, so one clock
-  ticking every minute serves the whole list. A time ahead of it (a server
-  clock running ahead) reads "Just now". `locale` sets the `Intl` formats;
-  a locale `Intl` rejects falls back to the default one.
-- `selectable`, `selected` and `onSelect` add a checkbox named
-  "Select: {title}".
-- `labels` (`InboxItemLabels`: `itemControl`, `markAsRead`, `markAsUnread`,
-  `archive`, `unarchive`, `delete`, `select`, `unreadState`, `justNow`,
-  `resultDone`, `showMore`, `showLess`) replace the translations; `classes`
-  (`InboxClasses`: `item`, `media`, `title`, `body`, `time`, `action`,
-  `result`, `control`) are merged over the built-in classes.
-- Both components are memoized: an item renders again only when its props
-  (or its own running action) change. Keep `labels`, `classes`, `icons`,
-  `onItemClick`, `onAction`, `onSelect` and `renderItem` stable (module
-  constants, `useMemo`, `useCallback`).
-- `<ItemGroup group now />` renders the focusable list item
-  (`[data-inbox-item][data-inbox-id]`) of an item and, for a group from
-  `groupItems(items)` (items sharing `group`, gathered at the place of the
-  newest one), the others behind a "Show N more" toggle (`aria-expanded`,
-  `aria-controls`). A custom `renderItem` may fall back to the built-in
-  item with `<NotificationItem {...props} />`; `itemRef` hands each list
-  item to the seen tracker (return the same callback for an id). Memoize
-  `groupItems(items)` in a real list (`useMemo(() => groupItems(items),
-[items])`): each call builds new groups, which renders every group again.
-- The icon-only controls show a tooltip with their name and shortcut
-  (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
-  The control's accessible name already says it, so the tooltip is not
-  referred to with `aria-describedby`.
-- The title starts with a screen-reader-only "Unread:" on unread items, so
-  in tests query the title by `[data-inbox-title]`, not by its text.
-
-### `<InboxHeader>`, `<SelectionBar>` and `useSelection`
-
-The top of the notification center and of the notifications page, and the
-bar shown while items are selected:
-
-```tsx
-import { useRef } from 'react'
-import {
-  InboxHeader,
-  ItemGroup,
-  SelectionBar,
-  groupItems,
-  inboxTabId,
-  useNotifications,
-  useSelection,
-} from 'adonis-inertia-notifications/react'
-
-function Panel({ titleId, now }: { titleId: string; now: number }) {
-  const { items, filter, tab, selectable } = useNotifications({ view: 'center' })
-  const selection = useSelection('center')
-  const list = useRef<HTMLUListElement>(null)
-  return (
-    <>
-      <InboxHeader
-        variant="panel"
-        view="center"
-        titleId={titleId}
-        idPrefix="inbox"
-        listId="inbox-list"
-      />
-      <ul
-        id="inbox-list"
-        ref={list}
-        tabIndex={-1}
-        role="tabpanel"
-        aria-labelledby={inboxTabId('inbox', { filter, tab })}
-        data-inbox-selecting={selection.selecting ? '' : undefined}
-      >
-        {groupItems(items).map((group) => (
-          <ItemGroup
-            key={group.key}
-            group={group}
-            now={now}
-            selectable={selectable}
-            selectedIds={selection.selectedIds}
-            onSelect={selection.toggle}
-          />
-        ))}
-      </ul>
-      <SelectionBar
-        view="center"
-        selected={selection.selected}
-        onChange={selection.onChange}
-        onDone={() => list.current?.focus()}
-      />
-    </>
-  )
-}
-```
-
-- `<InboxHeader variant view />` reads and changes one view
-  (`useNotifications({ view })`): the panel's title (`<h2 id={titleId}>`,
-  so the panel's `aria-labelledby` can point at it), "Mark all as read"
-  (the view's `markAllRead()`, scoped to its tab and category;
-  `aria-disabled` when that scope has no unread, hidden in the archive), a
-  "More actions" menu with "Archive all" (only while `archive` is allowed,
-  in All or a configured tab; disabled while the view shows nothing), the
-  tabs and, with `categoryFilter`, the category chips ("All categories",
-  then one per configured category with its unread count).
-- The tabs: All, Unread (with the unread count), Archived (while archiving
-  is allowed), then the configured tabs with their counts. A configured tab
-  lists all of its items (`load({ filter: 'all', tab })`); a built-in one
-  leaves the configured tab (`tab: null`); both keep the category, and a
-  chip keeps the tab.
-- `variant="panel"`: `role="tablist"` / `role="tab"` with `aria-selected`,
-  one tab stop, and Left/Right (reversed right to left), Home and End,
-  which select and focus a tab (the tab stop falls back to the first tab
-  when the view's scope matches none); chips are toggles (`aria-pressed`).
-  Pass `listId` for the tabs' `aria-controls`, `idPrefix` so the list can
-  be the `tabpanel` named by `inboxTabId(idPrefix, { filter, tab })` of the
-  view, and `open` so the menu closes with the panel.
-- When the view's scope is no longer offered (a configured tab removed,
-  the archive without archiving, a dropped category), the header loads All
-  (keeping a category that is still valid) instead of leaving the list on
-  a 422. "Mark all as read" ignores clicks (`aria-disabled`, `aria-busy`)
-  while one is in flight.
-- `variant="page"`: no title (the page has its heading); the tabs and chips
-  are links with `aria-current="page"` to `?filter=` (left out for All),
-  `?tab=` and `?category=`, so they work without JavaScript and open in a
-  new tab. Pass the page's `url` (such as `usePage().url`) to keep its other
-  query parameters (`pageName` names a cursor parameter to drop), or build
-  them with `hrefFor(scope)`. A plain click switches the view in place and
-  calls `onNavigate(scope, href)`: the header does not touch the address
-  bar, so the list page syncs it there (such as an Inertia visit with
-  `preserveState`, or `history.replaceState`).
-- On the server, the header renders from the store's server snapshot,
-  which has no shared prop yet: only the built-in tabs (All, Unread) and
-  "Mark all as read" are in the server markup; Archived, the configured
-  tabs, the chips and the menu appear after hydration, unless the app
-  renders under `<NotificationsProvider>` (see the list page).
-  `listScope(url, state)` reads the scope back from a url, with the
-  header's fallback for what the app does not offer (`state.ready: false`:
-  the url as it asks).
-- `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
-  `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
-  `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
-  `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
-  `{ key, filter, tab, label, selected, count }`), `maxCount` (default 99)
-  and `locale`.
-- `renderHeader(props)` replaces the header row only: in the panel, the
-  title with "Mark all as read" and the menu; on the page, those actions.
-  The tabs and the chips stay. It receives `{ titleId, title, filter, tab,
-category, unread, canMarkAllRead, markAllRead(), markAllReadPending,
-canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
-  panel, give your heading `id={titleId}`.
-- `<SelectionBar view selected onChange />` renders nothing until an item
-  the view lists is selected, and never with `selectable: false`. It has
-  the select-all checkbox (all the view's loaded items; indeterminate on a
-  partial selection), "N selected" in a live region, a button per batch
-  action from `batchControls(filter, allowedActions)` (read, unread,
-  archive, or unarchive in the archive, delete: only what the server
-  allows), run through `batch(action, ids)`, and a clear button. A batch
-  clears the selection (`onChange([])`), then calls `onDone('batch')`; the
-  clear button and unchecking "select all" call `onDone('clear')`. The bar
-  then unmounts with the focused button: move focus to the list in
-  `onDone`. `labels` (`SelectionBarLabels`:
-  `selection`, `selectAll`, `selected` with `{count}`, `readSelected`,
-  `unreadSelected`, `archiveSelected`, `unarchiveSelected`,
-  `deleteSelected`, `clearSelection`).
-- `useSelection(view?)` keeps the selection of one view: `selected` (ids in
-  the order chosen), `selectedIds` (a set, new only when the selection
-  changes), `selecting`, `isSelected(id)`, `onChange(ids)`,
-  `select(selected, item)` (`NotificationItem`'s `onSelect`),
-  `toggle(id, checked)` (`ItemGroup`'s `onSelect`) and `clear()`; the
-  functions keep their identity, so with the memoized items selecting one
-  renders only that one again. Items that leave the view leave the
-  selection; a change of filter, tab or category, or `selectable` turning
-  off, empties it.
-
-### `<NotificationCenter>`
-
-A bell that opens a panel with the user's notifications. Render it once in
-your layout (the header), next to `<Toaster>`:
-
-```tsx
-import { NotificationCenter } from 'adonis-inertia-notifications/react'
-
-;<NotificationCenter href="/notifications" />
-```
-
-- The bell counts the unseen notifications (`count="unread"` counts the
-  unread ones). Its accessible name says it ("Notifications, 3 new",
-  `inbox_bell` / `inbox_bell_new`); the badge is `aria-hidden`.
-- The panel is a `popover="auto"` dialog named by its title, placed next to
-  the bell (`placement`, flipped when there is no room) and shown as a sheet
-  at the bottom of screens narrower than 40rem (theme.css). It closes on an
-  outside click, on Escape (focus back on the bell), when focus leaves it,
-  on a visit to another page, and when a modal dialog opens over it.
-- Opening it loads its list once (the view `'center'`; arrivals and changes
-  keep it current while it is closed, so reopening does not fetch again).
-  As in the reference, it does **not** mark everything seen when it opens:
-  an item counts as seen once it was in view in the panel for a second
-  (`createSeenTracker` rooted at the panel's list). A failed first load
-  shows "Try again"; reopening after a failed load tries again.
-- The list scrolls inside the panel and loads the next page at its end. A
-  failed next page keeps the loaded rows with its own "Try again". While the
-  list is scrolled away from its top, arrivals wait behind a "N new" button
-  (`holdArrivals`); the button shows them, scrolls to the top and focuses
-  the first one. Another tab or category starts at the top.
-- The header is `<InboxHeader variant="panel">` (tabs, category chips, "Mark
-  all as read", "Archive all"); the list is the header's `tabpanel`, named
-  by the selected tab. A failed action shows "The notification could not be
-  updated." above the list until dismissed (`clearActionError()`).
-  `actionError` belongs to the store, so every list shows the same message;
-  closing the panel clears it.
-- The selection bar shows while items are selected (`selectable` in the
-  config); closing the panel clears the selection. After a batch, focus goes
-  back to the list.
-- `href` adds a "View all notifications" footer link (an Inertia visit on a
-  plain click).
-- Without the Popover API the bell is a plain link to `href` (or, without
-  `href`, an `aria-disabled` button): the page takes the panel's place.
-
-| Prop                           | Default        | Description                                                                                                                                                                                                                |
-| ------------------------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `href`                         |                | The url of the page with every notification; the footer links to it.                                                                                                                                                       |
-| `badge`                        | `'count'`      | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                       |
-| `count`                        | `'unseen'`     | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                           |
-| `maxCount`                     | `99`           | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                            |
-| `group`                        | `true`         | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                  |
-| `placement`                    | `'bottom-end'` | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                     |
-| `open` / `onOpenChange`        |                | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                |
-| `onItemClick(item, event)`     |                | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                    |
-| `onAction(item, index, event)` |                | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                 |
-| `labels`                       |                | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
-| `classes`                      |                | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                   |
-| `icons` / `iconResolver`       |                | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                             |
-| `locale`                       | the browser's  | Relative times and numbers.                                                                                                                                                                                                |
-
-Render props (each replaces one part; `renderItem` should stay stable, the
-items are memoized):
-
-```ts
-renderTrigger?: (p: { open: boolean; count: number; counts: InboxCounts }) => ReactNode // bell content
-renderBadge?: (p: { count: number; text: string }) => ReactNode   // only while the count is above 0
-renderHeader?: (p: NotificationCenterHeaderProps) => ReactNode     // the header row (see below)
-renderTab?: (tab: InboxTabProps) => ReactNode
-renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
-renderLoading?: () => ReactNode
-renderEmpty?: (p: { filter; tab; category }) => ReactNode
-renderError?: (p: { more: boolean; error: Error; retry(): void }) => ReactNode // first page, or `more`
-renderFooter?: (p: { href: string | undefined; close(): void }) => ReactNode
-```
-
-`renderHeader` receives `{ titleId, title, filter, tab, category, unread,
-canMarkAllRead, markAllRead(), markAllReadPending, canArchiveAll,
-archiveAll(), allowedActions, load(scope), close() }` and replaces the
-header row (the title, "Mark all as read" and the "More actions" menu); the
-tabs and the category chips stay below it, as in the reference. Give your
-heading `id={titleId}`: it names the panel and its tab list.
-
-`iconResolver` and the render props are called while rendering: keep them
-stable (module functions or `useCallback`), as the items are memoized. A
-new one takes effect in the same render.
-
-Keyboard (in the panel): <kbd>J</kbd>/<kbd>K</kbd> (and <kbd>↓</kbd>/<kbd>↑</kbd>
-on an item) move between items; on an item, <kbd>U</kbd> and <kbd>E</kbd>
-run its read and archive controls (only what the item shows, so never what
-the server does not allow, and never delete), <kbd>X</kbd> toggles its
-checkbox (only while items are selectable) and <kbd>Enter</kbd> opens it.
-Keys typed into fields, on the tabs or inside a menu are left alone.
-<kbd>Escape</kbd> closes the panel and stops there: a modal around the bell
-stays open.
-
-Server rendering: without `<NotificationsProvider>` the bell renders on the
-server from the empty server snapshot (no badge, the plain "Notifications"
-name) and the badge shows right after hydration; with it (see
-[the list page](#notificationlist-the-list-page)), the server already
-renders the page's count. Either way the markup matches. The panel renders only in the
-browser, through a portal into an element of its own (moved into an open
-modal `<dialog>` around the bell). Render the component in `inertia/ssr.tsx`
-too, at the same tree position, as for `<Toaster>`.
-
-In tests, query item titles by `[data-inbox-title]` (they start with a
-screen-reader-only "Unread:"), and the parts by `[data-inbox-bell]`,
-`[data-inbox-badge]`, `[data-inbox-panel]`, `[data-inbox-scroller]`,
-`[data-inbox-list]`, `[data-inbox-empty]`, `[data-inbox-error]`,
-`[data-inbox-retry]`, `[data-inbox-more-failed]`, `[data-inbox-show-new]`,
-`[data-inbox-action-error]` and `[data-inbox-view-all]`.
-
-#### Arrival toasts
-
-A notification that arrives in real time shows a toast when its message
-asked for one (`InboxMessage.toast('success')`): the `arrivalToasts` option
-of `initNotifications` (`'requested'` by default, `'all'` for every unread
-arrival, as a `default` toast when none was asked for, or `'none'`;
-`configure({ arrivalToasts })` changes it at runtime). The toast shows the
-item's title, body, icon and actor avatar, and its actions, or a "View" link
-to its url (`inbox_toast_view`, with `inbox_toast_view_alt` for screen
-readers). Running one marks the item read, and an action that declares a
-`result` completes the item once it succeeded, as in the panel. A modified
-or middle click on a link action is the browser's (a new tab): it still
-marks the item read, and completes it when the action has a result. While
-an action of the toast runs, the item is locked (`pendingActions`): its row
-in the panel shows it busy and runs nothing, and while the row's action
-runs the toast shows its actions disabled (`toast.locked`, live) and runs
-nothing. The lock is released however the run ends: success, failure, a
-cancelled visit, an error, or the toast closing meanwhile. An item already read or archived shows none.
-
-The toast follows its notification: it closes when the notification is
-deleted or retracted (here, in another tab or on the server), takes the new
-text when the notification is edited, and stays when it is read or
-archived, as in the reference. When the inbox becomes someone else's (a
-logout, another user or tenant), every arrival toast closes, and an action
-still running from one does not touch the next user's inbox.
-
-A toast the server sends with an explicit id that is the id of an item a
-list shows (`ctx.toast.success(...).id(notification.id)`) is treated as that
-notification's toast: its actions mark the item read and complete it, and it
-follows the notification as above. Only ids the inbox already lists count.
-Give such a toast the item's own actions (same label, url and method, in
-the same order): an action that is not the item's action at its index marks
-the item read but never completes it nor locks it.
-
-The toast's id is the item's id, so a toast the server flashed for the same
-notification with that id (`ctx.toast.success(...).id(notification.id)`)
-is kept rather than shown twice (an open toast with other text, from the
-message a `key()` re-send replaced, takes the new one). While a
-`<NotificationCenter>` panel is open no arrival toast shows (the panel lists
-the item), and opening the
-panel closes the arrival toasts on screen (except one whose action is
-running). Remember that a flashed toast only reaches the client through a
-page visit or a response it reads the headers of (`fetch`/XHR).
-
-### `<NotificationList>` (the list page)
-
-Every notification on a page of its own: the header (tabs and category chips
-as real links, "Mark all as read", "Archive all"), the list with day
-headings and infinite scroll, a "N new" button for arrivals while the page
-is scrolled down, and a selection bar that stays at the bottom of the
-window.
-
-```tsx
-// inertia/pages/notifications.tsx
-import { NotificationList } from 'adonis-inertia-notifications/react'
-
-export default function Notifications() {
-  return (
-    <main>
-      <h1>Notifications</h1>
-      <NotificationList />
-    </main>
-  )
-}
-```
-
-- **Data.** The list comes from the client's store (the inbox's JSON
-  routes, view `'page'`), not from an Inertia scroll prop: actions are
-  optimistic and real-time changes show at once. `inbox.page(ctx)` still
-  exists on the server; pass its result as `initial` to render the first
-  page on the server (below).
-- **The url.** The scope lives in `?filter=`, `?tab=` and `?category=` (the
-  links of `listHref`, the page's other parameters kept, `pageName`
-  (`cursor`) dropped). A direct link opens on its tab. A scope the app does
-  not offer (a removed tab, the archive without archiving, a dropped
-  category) falls back to every item, as the header does, in one request,
-  and the address is replaced with the scope shown. A click on a tab or
-  chip switches in place and **adds a history entry** without a request
-  (Inertia's client-side `router.push`, which keeps the props, the state
-  and the scroll); back and forward come back to it. Other changes of
-  scope (the fallback, a custom header's `load`) replace the entry.
-  `syncUrl={false}` leaves the url alone.
-- **Day headings** (`groupByDay`, on by default): Today, Yesterday, then
-  the date (`inbox_today`, `inbox_yesterday`; with the year when it is not
-  this year). Each heading (`h2`) names the list of its day; J/K walk across
-  days. Days are taken in `timeZone` when given; otherwise in UTC on the
-  server and during hydration, then in the browser's time zone (the
-  headings may move once, right after hydration). Pass the user's time
-  zone when the server knows it.
-- **More.** `loadMore="scroll"` (default) loads the next page when the end
-  of the list comes within `buffer` pixels (250) of the window;
-  `loadMore="button"` shows a "Load more" button (`inbox_load_more`). A
-  failed next page keeps the rows with its own "Try again".
-- **Arrivals** wait behind "N new" while the top of the list is scrolled
-  out of the window; the button shows them, scrolls back to the list and
-  focuses the first item. Items count as seen once in the window for a
-  second. As in the reference, the page does not hold arrival toasts.
-- **Selection**, keyboard (J/K, U/E, X, Enter; Escape does nothing here)
-  and the failed-action message (cleared when the page unmounts) work as
-  in the panel.
-
-| Prop                                                                     | Default     | Description                                                                                                                |
-| ------------------------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `view`                                                                   | `'page'`    | The store view the page reads.                                                                                             |
-| `syncUrl`                                                                | `true`      | Read and write the scope in the url.                                                                                       |
-| `pageName`                                                               | `'cursor'`  | The cursor parameter dropped from the links.                                                                               |
-| `loadMore`                                                               | `'scroll'`  | `'scroll'` or `'button'`.                                                                                                  |
-| `buffer`                                                                 | `250`       | Pixels below the window where the next page starts loading.                                                                |
-| `groupByDay`                                                             | `true`      | Day headings.                                                                                                              |
-| `timeZone`                                                               | the browser | The time zone of the days (UTC until hydrated when not given).                                                             |
-| `initial`                                                                |             | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
-| `group`, `maxCount`, `locale`                                            |             | As on `<NotificationCenter>`.                                                                                              |
-| `labels`                                                                 |             | `NotificationListLabels`: the center's labels without `bell`, `bellNew`, `viewAll`; plus `loadMore`, `today`, `yesterday`. |
-| `classes`                                                                |             | `NotificationListClasses`: the item and header parts, plus `page`, `list`, `day`, `dayHeading`.                            |
-| `icons`, `iconResolver`                                                  |             | As on `<NotificationCenter>`.                                                                                              |
-| `onItemClick`, `onAction`                                                |             | As on `<NotificationCenter>`.                                                                                              |
-| `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |             | As on `<NotificationCenter>`.                                                                                              |
-| `renderHeader`                                                           |             | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay.                                      |
-
-#### Server rendering the page: `<NotificationsProvider>`
-
-Wrap the app in both entries with the page it first renders. The server
-then renders the bell's count, every tab and chip of the list page with the
-right one current (real links: they work before the JavaScript loads and
-open in a new tab), and the browser hydrates the same markup:
-
-```tsx
-// inertia/app.tsx (browser entry)
-import { createInertiaApp } from '@inertiajs/react'
-import { hydrateRoot } from 'react-dom/client'
-import { Transmit } from '@adonisjs/transmit-client'
-import {
-  initNotifications,
-  NotificationsProvider,
-  Toaster,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/react'
-
-initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
-})
-
-createInertiaApp({
-  /* resolve, title… */
-  setup: ({ el, App, props }) =>
-    hydrateRoot(
-      el,
-      <NotificationsProvider page={props.initialPage}>
-        <App {...props} />
-        <Toaster />
-      </NotificationsProvider>
-    ),
-})
-
-// inertia/ssr.tsx (server entry): the same tree at the same position,
-// and no initNotifications
-import { NotificationsProvider, Toaster } from 'adonis-inertia-notifications/react'
-
-createInertiaApp({
-  page,
-  render: renderToString,
-  /* resolve… */
-  setup: ({ App, props }) => (
-    <NotificationsProvider page={props.initialPage}>
-      <App {...props} />
-      <Toaster />
-    </NotificationsProvider>
-  ),
-})
-```
-
-`page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
-`url`); `now` defaults to the counts' `at`, the server's clock when it read
-them, so relative times and day headings agree on both sides until the
-browser's clock takes over. Only the first render reads it; in the browser, that render also feeds
-the page's prop to the store when Inertia has not done it yet (its first
-`navigate` can come late), so no frame after hydration lacks the tabs or
-the count.
-
-To render the first page of items too, return `inbox.page(ctx)` from the
-route and hand its props to the list as they are:
-
-```tsx
-// controller
-return inertia.render('notifications', await inbox.page(ctx))
-
-// page
-// The page's props as the browser gets them (`notifications` is `{ data }`).
-export default function Notifications(props: NotificationListInitial) {
-  return <NotificationList initial={props} />
-}
-```
-
-`inbox.page()` reads `?filter=`, `?tab=` and `?category=` like the list
-and returns `{ filter, tab, category, notifications, nextCursor, revision }`.
-The list takes the rows when their scope is the url's and the url has no
-cursor (`?cursor=` points into the list, not at its top: the list loads its
-first page and drops the cursor from the url). It shows them without a
-request and continues from `nextCursor`.
-
-Those rows are kept as they are, with no request, in two cases only: on the
-first page load (the app's hydration), and on a visit the server just
-answered, told by the page's inbox prop carrying the rows' `revision`. In
-every other case the list shows them at once and reloads its first page
-once in the background: a page restored by the browser or Inertia (back,
-forward, the prefetch cache, a back/forward full page load), a client-side
-visit (`router.push`), rows without a `revision`, or a list mounted with no
-page event at all (in a drawer, a lazy panel, an app without Inertia's
-router). When another user's page arrives, its rows stay on the same
-condition, and any other list on screen loads again.
-
-Without `initial`, the server renders the header and the
-loading state. Server-rendered rows and relative times need the provider
-(its `now`); without it the list falls back to the store's counts.
-
-**Time zone.** The provider's `timeZone` is every list's default (a list's
-own wins). Let the browser write its zone to a cookie and pass it back, so
-only the very first visit can regroup the day headings after hydration:
-
-```ts
-// inertia/app.tsx: the browser tells its zone
-document.cookie = `tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}; path=/; max-age=31536000; samesite=lax`
-
-// app/middleware/inertia_middleware.ts, in share(): the browser wrote it,
-// so it is a plain (unsigned, unencrypted) cookie; check it is a zone
-function timeZoneOf(ctx: HttpContext): string | null {
-  const zone = ctx.request.plainCookie('tz', { encoded: false })
-  if (typeof zone !== 'string' || zone === '') return null
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: zone })
-    return zone
-  } catch {
-    return null
-  }
-}
-// share: { ...shareInbox(ctx), tz: timeZoneOf(ctx) }
-
-// both entries
-<NotificationsProvider
-  page={props.initialPage}
-  timeZone={(props.initialPage.props.tz as string | null) ?? undefined}
->
-```
-
-**No inbox prop.** A page without the inbox shared prop (a guest page,
-`shareInbox` not wired) or a logged-out one shows the empty list and logs
-one warning ("inbox prop missing: wire shareInbox(ctx) or check auth")
-instead of loading forever.
-
-**Sticky parts.** The day headings, the "N new" button and the selection
-bar stick to the window. Set `--inbox-sticky-top` and
-`--inbox-sticky-bottom` (both `0px` by default) to the height of the app's
-own sticky header and footer, on the page or any ancestor of the list.
-
-`useNotifications({ view, initial })` is what the list uses: a view nobody
-renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and
-the server and the hydration render it from there.
-
-In tests, the page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
-`[data-inbox-list]` (one per day), `[data-inbox-load-more]` and
-`[data-inbox-sentinel]`, plus the panel's.
-
-### Translations and icons
-
-Everything a custom toast component (`components`, `renderToast`) needs comes
-from the React entry, the same instances the Toaster reads:
-
-```ts
-import {
-  setTranslations,
-  trans,
-  DEFAULT_TRANSLATIONS,
-  setIconResolver,
-  resolveIcon,
-  type TranslationKey,
-  type ToastType,
-  type ToastComponentProps,
-  type VisibleToast,
-} from 'adonis-inertia-notifications/react'
-```
-
-`setTranslations({ ... })` changes built-in strings for the whole app (keys
-left out keep their text; a value may be a function of the parameters, for
-plurals). `trans(key, params?)` reads one, with its `{placeholders}` filled.
-A custom type gets the word screen readers announce before its title with a
-`toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.
-The keys and their English defaults:
-
-| Key                               | Default                                  |
-| --------------------------------- | ---------------------------------------- |
-| `toaster_label`                   | `Notifications`                          |
-| `toaster_label_with_hotkey`       | `{label} ({hotkey})`                     |
-| `toaster_hotkey_alt`              | `Alt`                                    |
-| `toaster_hotkey_ctrl`             | `Ctrl`                                   |
-| `toaster_hotkey_meta`             | `Meta`                                   |
-| `toaster_hotkey_shift`            | `Shift`                                  |
-| `toaster_hotkey_separator`        | `+`                                      |
-| `toast_dismiss`                   | `Dismiss: {title}`                       |
-| `toast_count`                     | `×{count}`                               |
-| `toast_type_default`              | (empty: no word)                         |
-| `toast_type_success`              | `Success`                                |
-| `toast_type_info`                 | `Info`                                   |
-| `toast_type_warning`              | `Warning`                                |
-| `toast_type_error`                | `Error`                                  |
-| `toast_type_loading`              | (empty: no word)                         |
-| `error_toast_403`                 | `This action is unauthorized.`           |
-| `error_toast_419`                 | `This page has expired.`                 |
-| `error_toast_419_description`     | `Refresh the page and try again.`        |
-| `error_toast_429`                 | `Too many requests.`                     |
-| `error_toast_429_description`     | `Wait a moment and try again.`           |
-| `error_toast_5xx`                 | `Something went wrong.`                  |
-| `error_toast_5xx_description`     | `Try again later.`                       |
-| `error_toast_network`             | `You appear to be offline.`              |
-| `error_toast_network_description` | `Check your connection and try again.`   |
-| `inbox_bell`                      | `Notifications`                          |
-| `inbox_bell_new`                  | `Notifications, {count} new`             |
-| `inbox_result_done`               | `Done`                                   |
-| `inbox_item_control`              | `{action}: {title}`                      |
-| `inbox_mark_as_read`              | `Mark as read`                           |
-| `inbox_mark_as_unread`            | `Mark as unread`                         |
-| `inbox_archive`                   | `Archive`                                |
-| `inbox_unarchive`                 | `Move to inbox`                          |
-| `inbox_delete`                    | `Delete`                                 |
-| `inbox_select`                    | `Select: {title}`                        |
-| `inbox_unread_state`              | `Unread`                                 |
-| `inbox_just_now`                  | `Just now`                               |
-| `inbox_show_more`                 | `Show {count} more`                      |
-| `inbox_show_less`                 | `Show less`                              |
-| `inbox_title`                     | `Notifications`                          |
-| `inbox_all`                       | `All`                                    |
-| `inbox_unread`                    | `Unread`                                 |
-| `inbox_archived`                  | `Archived`                               |
-| `inbox_mark_all_as_read`          | `Mark all as read`                       |
-| `inbox_archive_all`               | `Archive all`                            |
-| `inbox_more_actions`              | `More actions`                           |
-| `inbox_categories`                | `Categories`                             |
-| `inbox_all_categories`            | `All categories`                         |
-| `inbox_selection`                 | `Selected notifications`                 |
-| `inbox_select_all`                | `Select all`                             |
-| `inbox_selected`                  | `{count} selected`                       |
-| `inbox_read_selected`             | `Mark selected as read`                  |
-| `inbox_unread_selected`           | `Mark selected as unread`                |
-| `inbox_archive_selected`          | `Archive selected`                       |
-| `inbox_unarchive_selected`        | `Move selected to inbox`                 |
-| `inbox_delete_selected`           | `Delete selected`                        |
-| `inbox_clear_selection`           | `Clear selection`                        |
-| `inbox_loading`                   | `Loading notifications…`                 |
-| `inbox_empty`                     | `You have no notifications.`             |
-| `inbox_empty_unread`              | `You have no unread notifications.`      |
-| `inbox_empty_archived`            | `You have no archived notifications.`    |
-| `inbox_error`                     | `The notifications could not be loaded.` |
-| `inbox_retry`                     | `Try again`                              |
-| `inbox_show_new`                  | `{count} new`                            |
-| `inbox_view_all`                  | `View all notifications`                 |
-| `inbox_update_failed`             | `The notification could not be updated.` |
-| `inbox_dismiss_error`             | `Dismiss`                                |
-| `inbox_load_more`                 | `Load more`                              |
-| `inbox_today`                     | `Today`                                  |
-| `inbox_yesterday`                 | `Yesterday`                              |
-| `inbox_toast_view`                | `View`                                   |
-| `inbox_toast_view_alt`            | `Also in your notifications.`            |
-
-`setIconResolver(fn)` answers the icon of every name for every component:
-`fn(name, context)` returns a component (it receives the built-in icon's
-`className`), an element, or `null`/`undefined`/`false` to keep the built-in
-icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
-`error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
-(`dismiss`, `spinner`, and for the notification center `notification`,
-`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`, `bell`,
-`empty`), with the
-context `toast` or `inbox`. A component's `icons` and `iconResolver` props
-win over it. `resolveIcon(name, context)` returns what a component would use. With
-Lucide:
-
-```tsx
-import { setIconResolver } from 'adonis-inertia-notifications/react'
-import { CircleCheck, CircleX, Info, TriangleAlert, X, Loader2, Cloud } from 'lucide-react'
-
-const lucide = {
-  success: CircleCheck,
-  error: CircleX,
-  info: Info,
-  warning: TriangleAlert,
-  dismiss: X,
-  spinner: Loader2,
-  cloud: Cloud,
-}
-setIconResolver((name) => lucide[name as keyof typeof lucide])
-```
-
 ### Example: a bell with shadcn/ui
 
 ```tsx
@@ -2326,19 +2407,6 @@ prefetched page the store also asks the server for the counts. With more than
 one server, keep their clocks in sync (NTP): the stamp is each server's own,
 and a server running ahead makes the others' counts lose for that long.
 
-### SSR
-
-The client modules never touch `window`, `document` or `BroadcastChannel` at
-import time. Call `initNotifications()` only in the browser entry
-(`inertia/app.tsx`), never in `inertia/ssr.tsx`. On the server the hooks render
-the empty state (no counts, no toasts) and fill in after hydration, so the
-markup always matches; wrap the app in `<NotificationsProvider
-page={props.initialPage}>` in both entries to render the inbox's counts,
-tabs and chips (and a list page's first page) on the server instead. `<Toaster>` renders nothing on the server and during
-hydration; render it in `inertia/ssr.tsx` anyway, at the same tree position
-as in the browser entry (next to `<App>`), or the `useId` values under `<App>`
-differ between the server and the client.
-
 ### Realtime with Transmit
 
 ```sh
@@ -2391,8 +2459,8 @@ Notes:
 
 ### Coming next
 
-`<NotificationList>` (the notifications page) and the Vue client are
-**coming in the next release**.
+Snoozing, muting and grouping by actor (the markup is ready; the controls show
+once the server offers them), and the Vue client.
 
 ## Testing
 
