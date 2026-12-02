@@ -110,15 +110,26 @@ export interface InboxHeaderRenderProps {
   category: string | null
   /** The unread items of the shown tab or category, which `markAllRead()` changes. */
   unread: number
-  /** Whether the built-in header offers "Mark all as read" (not in the archive or the Snoozed list). */
+  /**
+   * Whether the built-in header offers "Mark all as read" (not in the
+   * archive or the Snoozed list). A custom row should show its own button
+   * only while it is true: `markAllRead()` does nothing otherwise.
+   */
   canMarkAllRead: boolean
-  /** Marks the shown tab or category read; ignored while one is in flight or nothing is unread. */
+  /**
+   * Marks the shown tab or category read; ignored while one is in flight,
+   * nothing is unread, or `canMarkAllRead` is false.
+   */
   markAllRead(): void
   /** Whether a "Mark all as read" is in flight. */
   markAllReadPending: boolean
-  /** Whether the built-in header offers "Archive all" (All or a configured tab, archiving allowed). */
+  /**
+   * Whether the built-in header offers "Archive all" (All or a configured
+   * tab, archiving allowed). A custom row should offer it only while it is
+   * true: `archiveAll()` does nothing otherwise.
+   */
   canArchiveAll: boolean
-  /** Archives the shown tab or category; ignored when it shows nothing. */
+  /** Archives the shown tab or category; ignored when it shows nothing or `canArchiveAll` is false. */
   archiveAll(): void
   allowedActions: readonly string[]
   /** Loads another scope in the view, as the tabs and chips do. */
@@ -252,8 +263,9 @@ export function InboxHeader({
     onNavigate?.(next, event.currentTarget.getAttribute('href') ?? href(next))
   }
 
+  // Guarded here too: a custom header row may call them whatever it shows.
   const markAllRead = () => {
-    if (unread === 0 || marking.current) return
+    if (!readable || unread === 0 || marking.current) return
     marking.current = true
     setMarkPending(true)
     void state.markAllRead().finally(() => {
@@ -262,7 +274,7 @@ export function InboxHeader({
     })
   }
   const archiveAll = () => {
-    if (state.items.length > 0) void state.archiveAll()
+    if (archivable && state.items.length > 0) void state.archiveAll()
   }
 
   const rowProps: InboxHeaderRenderProps = {

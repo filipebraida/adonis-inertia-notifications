@@ -31,6 +31,7 @@ import {
   useEventHandler,
   useListKeyHandlers,
   useMinuteClock,
+  usePageVisible,
   useSeenTracking,
   useShallowStable,
   useTailVerification,
@@ -217,14 +218,6 @@ function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot) {
   else window.scrollBy(by)
 }
 
-/** Whether the page is in front (`document.visibilityState`). */
-const pageVisible = () => document.visibilityState !== 'hidden'
-
-function subscribeVisibility(listener: () => void) {
-  document.addEventListener('visibilitychange', listener)
-  return () => document.removeEventListener('visibilitychange', listener)
-}
-
 /** The browser's time zone, read after hydration. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
@@ -368,7 +361,7 @@ export function NotificationList({
   const at = inbox.store.getSnapshot().counts.at
   // Ticks while the page is in front: a hidden tab starts no timer, and
   // reads the current time when it shows again.
-  const visible = useSyncExternalStore(subscribeVisibility, pageVisible, () => true)
+  const visible = usePageVisible()
   const now = useMinuteClock(visible, snapshot?.now ?? (at > 0 ? at : mountedAt))
   const zone = timeZone ?? snapshot?.timeZone ?? (hydrated ? browserZone() : 'UTC')
 

@@ -47,6 +47,7 @@ import {
   useEventHandler,
   useListKeyHandlers,
   useMinuteClock,
+  usePageVisible,
   useSeenTracking,
   useShallowStable,
   useTailVerification,
@@ -252,7 +253,9 @@ export function NotificationCenter({
   }
 
   const [open, setOpen] = useState(false)
-  const now = useMinuteClock(open)
+  // Ticks while the panel is open and the page is in front.
+  const visible = usePageVisible()
+  const now = useMinuteClock(open && visible)
 
   // Items are memoized: inline objects and handlers keep their identity.
   // The texts: this bell's own, then the provider's, then the global ones.

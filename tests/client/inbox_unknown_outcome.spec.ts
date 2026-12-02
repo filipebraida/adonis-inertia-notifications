@@ -274,4 +274,47 @@ test.group('Inbox store | an action that timed out', () => {
     api.hydrate(prop({ identity: 'someone-else', counts: counts(0, 0) }))
     assert.equal(inboxStats(api).notFound, 0)
   })
+
+  // Fails if a timed-out seen report (automatic, nobody asked) reads its items again from
+  // an already slow server; the seen tracker reports again what was not taken.
+  test('a timed-out seen report is not read again: its ids are left for the tracker', async ({
+    assert,
+  }) => {
+    const { api, state, timeOut, urls } = await setup({
+      [`post ${BASE}/seen/items`]: hang,
+    })
+    let taken: string[] | undefined
+    await timeOut(async () => (taken = await api.batch('seen', [ID1, ID2])))
+    assert.deepEqual(taken, [])
+    assert.isFalse(urls().some((u) => u === `get ${BASE}/${ID1}` || u === `get ${BASE}/${ID2}`))
+    assert.notInclude(urls(), `get ${BASE}`)
+    assert.isNull(state().actionError)
+  })
+
+  // Fails if a change in flight is not visible by item (a slow server shows nothing until
+  // the timeout and the re-read end), or stays marked after it settled.
+  test('pendingChanges names the items in flight, through the timeout and the re-read', async ({
+    assert,
+  }) => {
+    const { api, state, clock } = await setup({
+      [`post ${BASE}/${ID1}/archive`]: hang,
+      [`get ${BASE}/${ID1}`]: one(item(ID1)),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+    })
+    const running = api.archive(ID1)
+    await tick()
+    assert.deepEqual(state().pendingChanges, { [ID1]: 'archive' })
+    clock.advance(1000)
+    await tick()
+    await tick()
+    // Re-reading: still in flight.
+    assert.deepEqual(state().pendingChanges, { [ID1]: 'archive' })
+    clock.advance(SECOND_READ)
+    await running
+    assert.deepEqual(state().pendingChanges, {})
+    // Not for a seen report.
+    void api.batch('seen', [ID2])
+    await tick()
+    assert.deepEqual(state().pendingChanges, {})
+  })
 })

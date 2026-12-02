@@ -933,6 +933,41 @@ test.group('NotificationCenter', (group) => {
     assert.isNull(client.inbox.view('center').store.getSnapshot().verifyFrom)
   })
 
+  // Fails if the open panel's minute clock keeps running in a hidden tab, or does not
+  // read the time again when the tab shows.
+  test('the open panel’s clock runs while the page is visible and catches up when it shows', async ({
+    assert,
+  }) => {
+    let time = Date.parse('2026-12-01T11:00:00.000Z')
+    const original = Date.now
+    Date.now = () => time
+    let hidden = false
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    })
+    try {
+      await boot()
+      const m = mount({ locale: 'en-US' })
+      await openPanel(m)
+      const shown = () => m.itemEl(ID1).querySelector('time')!.textContent
+      assert.equal(shown(), '1 hour ago')
+      await act(async () => {
+        hidden = true
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      time += 2 * 3_600_000
+      await act(async () => {
+        hidden = false
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      assert.equal(shown(), '3 hours ago')
+    } finally {
+      Date.now = original
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
   test('keys never do what no control offers', async ({ assert }) => {
     const { posts } = await boot({ shared: { allowedActions: ['read'], selectable: false } })
     const m = mount()

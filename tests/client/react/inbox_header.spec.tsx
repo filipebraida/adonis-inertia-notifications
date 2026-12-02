@@ -645,6 +645,43 @@ test.group('InboxHeader', (group) => {
     })
   })
 
+  // Fails if a custom header row can run "mark all read" or "archive all" where the
+  // built-in one offers neither (the Snoozed list): they would change the inbox's rows.
+  test('a custom row cannot run the bulk actions where they are not offered', async ({
+    assert,
+  }) => {
+    const { client, posts } = await boot({}, [
+      item(ID1, { snoozedUntil: '2030-01-01T09:00:00.000Z' }),
+    ])
+    await act(async () => {
+      await client.inbox.view('center').load({ filter: 'snoozed' })
+    })
+    const flags: Array<[boolean, boolean]> = []
+    const { root } = mount({
+      renderHeader: (props) => {
+        flags.push([props.canMarkAllRead, props.canArchiveAll])
+        return (
+          <div>
+            <h3 id={props.titleId}>{props.title}</h3>
+            <button type="button" data-custom-read="" onClick={props.markAllRead}>
+              read
+            </button>
+            <button type="button" data-custom-archive="" onClick={props.archiveAll}>
+              archive
+            </button>
+          </div>
+        )
+      },
+    })
+    assert.deepEqual(flags.at(-1), [false, false])
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-custom-read]')!)
+      fireEvent.click(root.querySelector('[data-custom-archive]')!)
+      await tick()
+    })
+    assert.deepEqual(posts(), [])
+  })
+
   test('renderHeader on the page replaces the actions, next to the tab links', async ({
     assert,
   }) => {

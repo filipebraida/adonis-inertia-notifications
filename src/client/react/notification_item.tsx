@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -128,6 +129,25 @@ function useStores(): ClientStores {
 
 const NO_CLASSES: InboxClasses = {}
 
+/** The control a change in flight was asked from, by the change's name. */
+const CONTROL_OF: Readonly<Record<string, string>> = {
+  read: 'data-inbox-toggle-read',
+  unread: 'data-inbox-toggle-read',
+  snooze: 'data-inbox-snooze',
+  unsnooze: 'data-inbox-snooze',
+  mute: 'data-inbox-mute',
+  unmute: 'data-inbox-mute',
+  archive: 'data-inbox-toggle-archive',
+  unarchive: 'data-inbox-toggle-archive',
+  delete: 'data-inbox-delete',
+}
+
+/**
+ * The closer of the snooze times open in some item: one at a time on the
+ * page, so opening another item's closes them.
+ */
+const openTimes: { current: (() => void) | null } = { current: null }
+
 /** The snooze times from `now`: the app's (`snooze` prop), else the built-in ones. */
 const snoozeTimes = (
   snooze: ((now: Date) => SnoozeOption[]) | undefined,
@@ -200,20 +220,44 @@ export const NotificationItem = memo(function NotificationItemComponent({
 
   // The snooze times while they show in the item, counted from when they
   // opened. They close once snoozing is no longer what the button offers
-  // (the item got snoozed elsewhere, the app turned snoozing off).
+  // (the item got snoozed elsewhere, the app turned snoozing off), when
+  // focus leaves the item, and when another item opens its own.
   const [options, setOptions] = useState<SnoozeOption[] | null>(null)
   const optionsId = useId()
   const optionsElement = useRef<HTMLDivElement>(null)
   if (options !== null && controls.snooze !== 'snooze') setOptions(null)
-  // Opened: the first time takes the focus.
-  useEffect(() => {
-    if (options) optionsElement.current?.querySelector('button')?.focus()
-  }, [options])
   const snoozeButton = () => root.current?.querySelector<HTMLElement>('[data-inbox-snooze]')
+  // Opened: the first time takes the focus, and any other open times close.
+  // Closed by any path while the focus was on a time that went with them:
+  // the focus goes back to the button, or to the row once it has none.
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (options) {
+      optionsElement.current?.querySelector('button')?.focus()
+      const close = () => setOptions(null)
+      openTimes.current?.()
+      openTimes.current = close
+      wasOpen.current = true
+      return () => {
+        if (openTimes.current === close) openTimes.current = null
+      }
+    }
+    if (wasOpen.current) {
+      wasOpen.current = false
+      const active = document.activeElement
+      if (active === null || active === document.body) {
+        const row = root.current?.closest<HTMLElement>('[data-inbox-item]') ?? null
+        ;(snoozeButton() ?? row)?.focus({ preventScroll: true })
+      }
+    }
+    return undefined
+  }, [options])
   const toggleSnooze = () => {
     if (controls.snooze === 'unsnooze') {
       void runItemControl(actions, 'unsnooze', id)
     } else if (options) {
+      // From a time (H while one has the focus): the focus goes back to the button.
+      snoozeButton()?.focus()
       setOptions(null)
     } else {
       setOptions(snoozeTimes(snooze, labels, new Date()))
@@ -221,13 +265,19 @@ export const NotificationItem = memo(function NotificationItemComponent({
   }
   const chooseSnooze = (option: SnoozeOption) => {
     // Counted again from the time of the click: the times may have been
-    // open for a while (the same choice, by its key).
+    // open for a while. The same choice, by its key; one that no longer
+    // exists ("Later today" late in the evening) shows the fresh times
+    // instead, so a click is never silently lost.
     const at = new Date()
-    const fresh = snoozeTimes(snooze, labels, at).find((o) => o.key === option.key)
-    const until = fresh?.until ?? option.until
+    const fresh = snoozeTimes(snooze, labels, at)
+    const until = fresh.find((o) => o.key === option.key)?.until
+    if (until === undefined || until.getTime() <= at.getTime()) {
+      setOptions(fresh)
+      return
+    }
     snoozeButton()?.focus()
     setOptions(null)
-    if (until.getTime() > at.getTime()) void runItemControl(actions, 'snooze', item, until)
+    void runItemControl(actions, 'snooze', item, until)
   }
   // Escape closes the times and gives the focus back to the button; it
   // stops there, so the panel (and a modal around it) stays open.
@@ -235,9 +285,25 @@ export const NotificationItem = memo(function NotificationItemComponent({
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.preventDefault()
     event.stopPropagation()
-    setOptions(null)
     snoozeButton()?.focus()
+    setOptions(null)
   }
+  // Focus that leaves the item closes its times (a click elsewhere, Tab
+  // past the row); a window that loses the focus keeps them.
+  const onItemBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (options === null) return
+    const next = event.relatedTarget
+    if (next instanceof Node && event.currentTarget.contains(next)) return
+    if (next === null && !document.hasFocus()) return
+    setOptions(null)
+  }
+  // A change of the item waiting for the server (a slow request, its re-read).
+  const inFlight = useSyncExternalStore(
+    inbox.store.subscribe,
+    () => inbox.store.getSnapshot().pendingChanges[id],
+    () => undefined
+  )
+  const busyControl = inFlight === undefined ? undefined : CONTROL_OF[inFlight]
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =
     item.snoozedUntil !== null && allowed.includes('snooze') && isSnoozed(item, new Date(now))
@@ -279,6 +345,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
           aria-label={itemLabel(labels, 'itemControl', { action: text, title: item.title })}
           aria-expanded={extra.expanded}
           aria-controls={extra.controls}
+          aria-busy={busyControl === attribute || undefined}
           className={cn(styles.controlClass, classes.control)}
           onClick={extra.onClick ?? (() => void runItemControl(actions, name, item))}
         >
@@ -337,8 +404,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
       data-archived={String(item.archivedAt !== null)}
       data-selected={selectable ? String(selected) : undefined}
       ref={root}
+      aria-busy={inFlight !== undefined || undefined}
       className={cn(styles.itemClass, classes.item)}
       onClick={onClick}
+      onBlur={onItemBlur}
     >
       <Leading className={cn(styles.leadingClass, selectable && styles.selectableLeadingClass)}>
         <span

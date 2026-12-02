@@ -191,6 +191,53 @@ test.group('SelectionBar', (group) => {
     assert.deepEqual(done, ['batch'])
   })
 
+  // Fails if a batch choice that no longer exists at the click (the clock passed midnight)
+  // is silently dropped, or the focus is lost.
+  test('a batch time gone by the click shows the fresh times instead of doing nothing', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    const RealDate = Date
+    let at = RealDate.parse('2026-12-05T23:00:00.000Z') // Saturday, 23:00
+    class FakeDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(at)
+        else super(...(args as [number]))
+      }
+      static now() {
+        return at
+      }
+    }
+    globalThis.Date = FakeDate as DateConstructor
+    try {
+      const { root, batch, changes } = mount([ID1])
+      await act(async () => fireEvent.click(batch('snooze')!))
+      const keys = () =>
+        [...root.querySelectorAll<HTMLElement>('[data-inbox-batch-snooze-option]')].map(
+          (el) => el.dataset.inboxBatchSnoozeOption
+        )
+      assert.deepEqual(keys(), ['tomorrow', 'nextWeek'])
+      at = RealDate.parse('2026-12-06T00:30:00.000Z')
+      await act(async () => {
+        fireEvent.click(root.querySelector('[data-inbox-batch-snooze-option="nextWeek"]')!)
+        await tick()
+      })
+      assert.deepEqual(posts(), [])
+      assert.deepEqual(changes, [])
+      assert.deepEqual(keys(), ['laterToday', 'tomorrow'])
+      assert.strictEqual(
+        document.activeElement,
+        root.querySelector('[data-inbox-batch-snooze-option]')
+      )
+    } finally {
+      globalThis.Date = RealDate
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   // Fails if Escape in the batch times leaves them open, or does not give the focus back.
   test('Escape in the batch snooze times closes them and focuses the button', async ({
     assert,

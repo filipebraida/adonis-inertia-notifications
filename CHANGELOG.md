@@ -240,8 +240,16 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `locale`, `labels` for the times, `classes.action`. `NotificationCenter`
   and `NotificationList`: a `snooze?: (now: Date) => SnoozeOption[]` prop,
   the Snoozed tab and `?filter=snoozed`, and the rows to verify read again
-  once the first of them is in view. `InboxClasses.actors`. Nothing of it
-  renders while the server does not allow the action.
+  once the first of them is in view (the head row of a collapsed group
+  holding it). `InboxClasses.actors`. Nothing of it renders while the
+  server does not allow the action. One item shows its snooze times at a
+  time, and they close when the focus leaves the item; a time that no
+  longer exists at the click shows the fresh times. The inbox state gains
+  `pendingChanges` (item id → the change waiting for the server's answer):
+  the built-in row and the pressed control are `aria-busy` meanwhile. A
+  timed-out `seen` report is not read again. `markAllRead()` and
+  `archiveAll()` given to `renderHeader` do nothing where `canMarkAllRead`
+  or `canArchiveAll` is false.
 - **Testing.** `assertSnoozed(assert, inbox, target, id)`,
   `assertNotSnoozed`, `assertMuted(assert, inbox, target, group)` and
   `assertNotMuted` in `adonis-inertia-notifications/testing`, given the

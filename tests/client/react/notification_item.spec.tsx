@@ -705,6 +705,153 @@ test.group('NotificationItem', (group) => {
     assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
   })
 
+  // Fails if closing the times from a focused time (H, the button) loses the focus.
+  test('closing the times from one of them gives the focus back to the button', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, control } = mount()
+    await act(async () => fireEvent.click(control('snooze')!))
+    assert.isNotNull(root.querySelector('[data-inbox-snooze-option]'))
+    assert.isTrue(
+      root.querySelector('[data-inbox-snooze-options]')!.contains(document.activeElement)
+    )
+    // H presses the button while a time has the focus.
+    await act(async () => fireEvent.click(control('snooze')!))
+    assert.isNull(root.querySelector('[data-inbox-snooze-options]'))
+    assert.strictEqual(document.activeElement, control('snooze'))
+  })
+
+  // Fails if a choice that no longer exists at the click (the clock moved past midnight,
+  // "Next week" is tomorrow now) snoozes nothing and says nothing.
+  test('a time gone by the click shows the fresh times instead of doing nothing', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    const RealDate = Date
+    let at = RealDate.parse('2026-12-05T23:00:00.000Z') // Saturday, 23:00
+    class FakeDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(at)
+        else super(...(args as [number]))
+      }
+      static now() {
+        return at
+      }
+    }
+    globalThis.Date = FakeDate as DateConstructor
+    try {
+      const { root, control } = mount()
+      await act(async () => fireEvent.click(control('snooze')!))
+      const keys = () =>
+        [...root.querySelectorAll<HTMLElement>('[data-inbox-snooze-option]')].map(
+          (el) => el.dataset.inboxSnoozeOption
+        )
+      assert.deepEqual(keys(), ['tomorrow', 'nextWeek'])
+      // Sunday 00:30: next Monday is tomorrow, so "Next week" is gone.
+      at = RealDate.parse('2026-12-06T00:30:00.000Z')
+      await act(async () => {
+        fireEvent.click(root.querySelector('[data-inbox-snooze-option="nextWeek"]')!)
+        await tick()
+      })
+      assert.deepEqual(posts(), [])
+      assert.deepEqual(keys(), ['laterToday', 'tomorrow'])
+      assert.strictEqual(document.activeElement, root.querySelector('[data-inbox-snooze-option]'))
+    } finally {
+      globalThis.Date = RealDate
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
+  // Fails if the times that close because the button stopped offering snooze (snoozed or
+  // archived elsewhere) leave the focus on nothing.
+  test('times closed by a change elsewhere give the focus to the button, else the row', async ({
+    assert,
+  }) => {
+    await boot()
+    const tree = (over: Partial<InboxItem>) => (
+      <ul>
+        <li tabIndex={0} data-inbox-item="" data-inbox-id={ID1}>
+          <NotificationItem item={unread(over)} now={NOW} locale="en" />
+        </li>
+      </ul>
+    )
+    const view = render(tree({}))
+    const snoozeButton = () => view.container.querySelector<HTMLElement>('[data-inbox-snooze]')
+    await act(async () => fireEvent.click(snoozeButton()!))
+    assert.isNotNull(view.container.querySelector('[data-inbox-snooze-option]'))
+    // Snoozed in another tab: the button now unsnoozes.
+    view.rerender(tree({ snoozedUntil: '2026-12-02T09:00:00.000Z' }))
+    assert.isNull(view.container.querySelector('[data-inbox-snooze-options]'))
+    assert.strictEqual(document.activeElement, snoozeButton())
+
+    view.rerender(tree({}))
+    await act(async () => fireEvent.click(snoozeButton()!))
+    // Archived elsewhere: no snooze button at all, the row takes the focus.
+    view.rerender(tree({ archivedAt: '2026-12-01T10:02:00Z' }))
+    assert.isNull(snoozeButton())
+    assert.strictEqual(document.activeElement, view.container.querySelector('li'))
+  })
+
+  // Fails if the times outlive the focus leaving the row, or two rows show theirs at once.
+  test('the times close when the focus leaves the row, or another row opens its own', async ({
+    assert,
+  }) => {
+    await boot()
+    const outside = document.body.appendChild(document.createElement('button'))
+    try {
+      const view = render(
+        <>
+          <NotificationItem item={unread()} now={NOW} locale="en" />
+          <NotificationItem item={item(ID2)} now={NOW} locale="en" />
+        </>
+      )
+      const [first, second] = [
+        ...view.container.querySelectorAll<HTMLElement>('[data-inbox-builtin]'),
+      ]
+      const open = (row: HTMLElement) =>
+        act(async () => fireEvent.click(row.querySelector('[data-inbox-snooze]')!))
+      await open(first)
+      await open(second)
+      assert.isNull(first.querySelector('[data-inbox-snooze-options]'))
+      assert.isNotNull(second.querySelector('[data-inbox-snooze-options]'))
+      assert.isTrue(second.contains(document.activeElement))
+      await act(async () => {
+        outside.focus()
+      })
+      assert.isNull(second.querySelector('[data-inbox-snooze-options]'))
+      assert.strictEqual(document.activeElement, outside)
+    } finally {
+      outside.remove()
+    }
+  })
+
+  // Fails if a change waiting for a slow server shows nothing on the row or its control.
+  test('a change in flight marks the row and the control that was pressed busy', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    let answer!: (value: unknown) => void
+    bindings.respond(() => new Promise((resolve) => (answer = resolve)) as never)
+    const { root, control } = mount()
+    await act(async () => {
+      fireEvent.click(control('toggle-archive')!)
+      await tick()
+    })
+    assert.equal(root.getAttribute('aria-busy'), 'true')
+    assert.equal(control('toggle-archive')!.getAttribute('aria-busy'), 'true')
+    assert.isNull(control('toggle-read')!.getAttribute('aria-busy'))
+    await act(async () => {
+      answer(ok({ change: { action: 'archive', ids: [ID1] }, counts: counts(0, 0, 9) }))
+      await tick()
+    })
+    assert.isNull(root.getAttribute('aria-busy'))
+    assert.isNull(control('toggle-archive')!.getAttribute('aria-busy'))
+  })
+
   // Fails if the Snoozed list (or a snoozed item) opens the times instead of unsnoozing.
   test('in the Snoozed list, and on a snoozed item, the button unsnoozes at once', async ({
     assert,

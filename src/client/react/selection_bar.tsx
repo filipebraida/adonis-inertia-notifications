@@ -126,11 +126,18 @@ export function SelectionBar({
     onDone?.('batch')
   }
   const choose = (option: SnoozeOption) => {
-    // Counted again from the time of the click (the same choice, by its key).
+    // Counted again from the time of the click (the same choice, by its
+    // key); one that no longer exists shows the fresh times instead, so a
+    // click is never silently lost.
     const at = new Date()
-    const until = times(at).find((o) => o.key === option.key)?.until ?? option.until
+    const fresh = times(at)
+    const until = fresh.find((o) => o.key === option.key)?.until
+    if (until === undefined || until.getTime() <= at.getTime()) {
+      setChoices(fresh)
+      return
+    }
     setChoices(null)
-    if (until.getTime() > at.getTime()) run('snooze', until)
+    run('snooze', until)
   }
   // Escape closes the times only, and gives the focus back to the button.
   const onChoicesKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

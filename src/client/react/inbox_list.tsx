@@ -128,6 +128,23 @@ export function useMinuteClock(active: boolean, serverNow?: number): number {
   )
 }
 
+/** Whether the page is in front (`document.visibilityState`). */
+const pageVisible = () => document.visibilityState !== 'hidden'
+
+function subscribeVisibility(listener: () => void) {
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
+}
+
+/**
+ * Whether the page is in front, for the minute clock: a hidden tab starts no
+ * timer and reads the current time when it shows again. `true` on the
+ * server and while hydrating.
+ */
+export function usePageVisible(): boolean {
+  return useSyncExternalStore(subscribeVisibility, pageVisible, () => true)
+}
+
 // ---- stable props ---------------------------------------------------------
 
 const shallowEqual = (a: object | undefined, b: object | undefined): boolean => {

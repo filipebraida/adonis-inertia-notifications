@@ -264,6 +264,31 @@ test.group('createSeenTracker', (group) => {
     tracker.dispose()
   })
 
+  // Fails if a row watched again after a failed report escapes the stop its first watch
+  // returned (React calls it on unmount), or dispose leaves it watched.
+  test('a row watched again after a failed report is stopped by its first stop, and by dispose', async ({
+    assert,
+  }) => {
+    const { tracker, observer, clock, el, table } = await setup()
+    table[`post ${BASE}/seen/items`] = { status: 500, headers: {}, data: {} }
+    const a = el()
+    const b = el()
+    const stopA = tracker.observe(a, A)
+    tracker.observe(b, B)
+    observer().show(a, 1)
+    observer().show(b, 1)
+    clock.advance(1250)
+    await tick()
+    clock.advance(5000)
+    assert.isTrue(observer().observed.has(a))
+    assert.isTrue(observer().observed.has(b))
+    stopA()
+    assert.isFalse(observer().observed.has(a))
+    tracker.dispose()
+    assert.equal(observer().observed.size, 0)
+    assert.equal(clock.pending(), 0)
+  })
+
   // Fails if a row that left (or a disposed tracker) is watched again after a failed report.
   test('a failed report does not bring back a row that left, nor a disposed tracker', async ({
     assert,

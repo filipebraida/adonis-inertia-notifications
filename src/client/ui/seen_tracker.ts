@@ -251,9 +251,13 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
       const id = typeof item === 'string' ? item : item.id
       const seenAt = typeof item === 'string' ? null : item.seenAt
       if (seenAt !== null || done.has(id) || alreadySeen(id)) return noop
-      const w = watch(el, id)
+      watch(el, id)
       return () => {
-        if (watched.get(el) === w) unwatch(el)
+        // The same registration covers a watch made again after a failed
+        // report (a new record for the same element and id), and a retry
+        // still waiting for this element.
+        if (watched.get(el)?.id === id) unwatch(el)
+        if (reported.get(id) === el) reported.delete(id)
       }
     },
     dispose() {

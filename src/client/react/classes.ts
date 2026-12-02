@@ -183,7 +183,7 @@ export const controlsClass =
   'notifications-inbox-controls border-inbox-border z-10 flex shrink-0 items-center gap-0.5 rounded-md opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100'
 
 export const controlClass =
-  'text-inbox-icon hover:bg-inbox-control-hover hover:text-inbox-icon-hover focus-visible:ring-inbox-ring rounded-md p-1.5 focus-visible:ring-2 focus-visible:outline-hidden [@media(hover:hover)]:p-1'
+  'text-inbox-icon hover:bg-inbox-control-hover hover:text-inbox-icon-hover focus-visible:ring-inbox-ring rounded-md p-1.5 focus-visible:ring-2 focus-visible:outline-hidden aria-busy:cursor-progress aria-busy:opacity-60 [@media(hover:hover)]:p-1'
 
 export const controlIconClass = 'size-4'
 

@@ -80,6 +80,15 @@ export interface InboxSharedState {
    */
   pendingActions: Readonly<Record<string, number>>
   /**
+   * The changes asked for by item (read, unread, snooze, unsnooze, mute,
+   * unmute, archive, unarchive, delete, complete; one item or a batch) that
+   * wait for the server's answer, by item id: the name of the latest one.
+   * A slow or timed-out request (and its re-read) keeps it here, so a row
+   * can show it is still in flight. `seen` reports and the bulk "mark all"
+   * changes are left out.
+   */
+  pendingChanges: Readonly<Record<string, string>>
+  /**
    * The page said nothing about the inbox before any page shared it (the
    * prop is missing: a guest page, `shareInbox` not wired), or the user
    * logged out (`null`). A list then has nothing to wait for.
@@ -445,6 +454,7 @@ function initialShared(): InboxSharedState {
     selectable: true,
     actionError: null,
     pendingActions: {},
+    pendingChanges: {},
     inboxAbsent: false,
     signedOut: false,
   }
@@ -1928,6 +1938,51 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     call: () => Promise<ChangeResponse>,
     opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
   ): Promise<boolean> {
+    // The items the caller named are in flight until it settles (see
+    // `pendingChanges`); a seen report and a bulk change are not.
+    const marked = destroyed || action === 'seen' || opts.ids === undefined ? [] : opts.ids
+    beginChange(marked, action)
+    try {
+      return await applyOptimistic(action, match, call, opts)
+    } finally {
+      endChange(marked)
+    }
+  }
+
+  // How many changes are in flight per item, behind `pendingChanges`.
+  const inFlight = new Map<string, number>()
+
+  function beginChange(ids: readonly string[], action: string) {
+    if (ids.length === 0) return
+    const next = { ...get().pendingChanges }
+    for (const id of ids) {
+      inFlight.set(id, (inFlight.get(id) ?? 0) + 1)
+      next[id] = action
+    }
+    patch({ pendingChanges: next })
+  }
+
+  function endChange(ids: readonly string[]) {
+    if (ids.length === 0) return
+    const next = { ...get().pendingChanges }
+    for (const id of ids) {
+      const left = (inFlight.get(id) ?? 1) - 1
+      if (left > 0) {
+        inFlight.set(id, left)
+        continue
+      }
+      inFlight.delete(id)
+      delete next[id]
+    }
+    patch({ pendingChanges: next })
+  }
+
+  async function applyOptimistic(
+    action: Exclude<IdAction, 'retract' | 'update'>,
+    match: (item: InboxItem) => boolean,
+    call: () => Promise<ChangeResponse>,
+    opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
+  ): Promise<boolean> {
     if (destroyed) return false
     // An item that moved to the top under a new id is gone under its old
     // one: an action a row or toast still holding that id asks for has
@@ -2022,7 +2077,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // again before anything is put back: the lists keep the optimistic
       // state, and the steps stay open (a page landing meanwhile still
       // takes them), so the row does not flicker back and forth.
-      const unknown = error instanceof InboxTimeoutError
+      // Not for a report nobody asked for (`seen`): reading every item again
+      // from a server that is already slow is not worth it, and the seen
+      // tracker reports again what the server did not take.
+      const unknown = error instanceof InboxTimeoutError && !silent
       let truth: Truth | null = null
       if (
         unknown &&
@@ -2294,6 +2352,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const entry = recordMute(group, muted, true)
     for (const v of liveViews()) muteView(v, group, muted)
     patch({ actionError: null })
+    beginChange([item.id], muted ? 'mute' : 'unmute')
     try {
       const res = await http.act(item.id, muted ? 'mute' : 'unmute')
       if (epoch !== startEpoch) return
@@ -2313,6 +2372,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         for (const v of liveViews()) muteView(v, group, !muted)
       }
       patch({ actionError: toError(error) })
+    } finally {
+      endChange([item.id])
     }
   }
 
@@ -2814,6 +2875,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         shared.set({
           ...initialShared(),
           pendingActions: get().pendingActions,
+          pendingChanges: get().pendingChanges,
           inboxAbsent: true,
           signedOut: true,
         })
