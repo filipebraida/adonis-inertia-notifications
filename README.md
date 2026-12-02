@@ -3119,7 +3119,10 @@ it) still shows it muted; one read after it shows what the server says.
 
 **A list of your own: the rows to verify.** After realtime messages may
 have been lost (a reconnect after a disconnect, or a moved revision, a poll
-that found more unread items or a snooze wake without realtime), a
+that found more unread items or a snooze wake without realtime; without
+realtime also the answer of any write or of `mutes()` that brings more
+unread items than the store knew of, while no other own write is in
+flight), a
 background reload reads only the first page again, and the
 rows below it are "to verify": `verifyFrom` is set, and those rows have a
 lower id. The built-in lists read them again (`verify()`) once the first

@@ -837,6 +837,9 @@ test.group('Inbox store | snooze, more cases', () => {
       counts(101, 101)
     )
     await api.view().load()
+    // Live realtime: the first answer's unread (above the optimistic 0) is not an
+    // unannounced arrival to catch up on here.
+    setInboxRealtime(api, true)
     table[`post ${BASE}/batch`] = (req) =>
       (req.data!.ids as string[]).length === 100
         ? answer('snooze', req.data!.ids as string[], counts(1, 1, 10))
@@ -996,6 +999,30 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     await tick()
     await tick()
     assert.equal(d.snap().verifyFrom, id(8))
+
+    await d.view.verify()
+    assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])
+    d.off()
+  })
+
+  // Fails if the answer of a write (here the seen report the lists send all the time)
+  // that brings the higher unread count first uses it up: the poll then finds nothing
+  // rising and the moved row stays listed under its old id (seen in a browser).
+  test('a write answer that brings the rise first reloads and marks the tail too', async ({
+    assert,
+  }) => {
+    const d = await deep()
+    d.table[`post ${BASE}/seen/items`] = ok({
+      change: { action: 'seen', ids: [] },
+      counts: counts(1, 1, 5),
+    })
+    await d.api.batch('seen', [id(9)])
+    await tick()
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(8))
+    // The poll after it has nothing more to catch up.
+    await d.api.refresh({ list: false })
+    await tick()
 
     await d.view.verify()
     assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])

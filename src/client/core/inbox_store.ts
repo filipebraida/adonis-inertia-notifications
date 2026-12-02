@@ -2159,7 +2159,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const appliedCounts = get().counts
 
     try {
-      const res = await call()
+      const res = await ownWrite(call)
       close(false)
       if (epoch !== startEpoch) return true
       if (action === 'delete') {
@@ -2177,7 +2177,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
       // Last writer wins: with overlapping actions, each answer's counts
       // replace the previous ones, and the final answer is the freshest.
-      setCounts(res.counts)
+      takeAnswerCounts(res.counts)
       for (const v of liveViews()) {
         if (v.buffered !== null) {
           // A page is in flight and may have been read before this change:
@@ -2502,10 +2502,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const v of liveViews()) muteView(v, group, muted)
     patch({ actionError: null })
     try {
-      const res = await call()
+      const res = await ownWrite(call)
       if (epoch !== startEpoch) return
       settle()
-      setCounts(res.counts)
+      takeAnswerCounts(res.counts)
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
       if (epoch !== startEpoch) return
@@ -2734,6 +2734,47 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const refresh = (opts: { list?: boolean } = {}) => refreshLists(opts, false)
 
   /**
+   * After counts `next` were taken over `before`: when they show more
+   * unread items than this store knew of (something arrived that no
+   * message announced), the loaded lists catch up the way a reconnect
+   * does. Without realtime the rows below a merged first page may have
+   * missed it too (a row of page 2 that moved to the top under a new id
+   * would stay listed under its old one), so they are to verify.
+   */
+  function catchUp(before: InboxCounts, next: InboxCounts, markTail: boolean) {
+    if (get().counts !== next || next.unread <= before.unread) return []
+    return [...views.values()]
+      .filter((v) => vget(v).loaded)
+      .map((v) => reloadInBackground(v, markTail || !realtimeLive))
+  }
+
+  /**
+   * The counts of an answer that reads no list (a write, the muted
+   * threads). Without realtime, whichever answer brings a rise first must
+   * act on it (`catchUp`): taken in silence, a later poll would find
+   * nothing rising, and the lists would never learn of the arrival. With
+   * realtime its own message does that.
+   */
+  function takeAnswerCounts(next: InboxCounts) {
+    const before = get().counts
+    setCounts(next)
+    // With another own write in flight, the optimistic counts hold its
+    // change and this answer does not: a rise that is no arrival.
+    if (!realtimeLive && writesInFlight === 0) void Promise.all(catchUp(before, next, true))
+  }
+
+  /** Own writes waiting for their answer (`takeAnswerCounts`). */
+  let writesInFlight = 0
+  async function ownWrite<T>(call: () => Promise<T>): Promise<T> {
+    writesInFlight++
+    try {
+      return await call()
+    } finally {
+      writesInFlight--
+    }
+  }
+
+  /**
    * `refresh()`; `markTail` when realtime messages may have been lost (a
    * reconnect after a disconnect): the rows below a merged first page are
    * then to verify.
@@ -2755,19 +2796,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // A poll (no list asked for) that finds more unread items than this
         // store knows of: something arrived that no message announced (no
         // realtime, or one lost), such as a snooze the read brought back.
-        // The lists catch up the way a reconnect does: without realtime
-        // the rows below a merged first page may have missed it too (a row
-        // of page 2 that moved to the top under a new id would stay listed
-        // under its old one), so they are to verify.
-        if (
-          opts.list === false &&
-          get().counts === res.counts &&
-          res.counts.unread > before.unread
-        ) {
-          reloads.push(
-            ...loadedViews().map((v) => reloadInBackground(v, markTail || !realtimeLive))
-          )
-        }
+        if (opts.list === false) reloads.push(...catchUp(before, res.counts, markTail))
       }
     } catch {
       // The next poll, reconnect or server answer tries again.
@@ -3273,7 +3302,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const startEpoch = epoch
       const res = await http.mutes()
       if (epoch !== startEpoch || destroyed) throw new InboxAbortedError()
-      setCounts(res.counts)
+      takeAnswerCounts(res.counts)
       return res.mutes
     },
     async unmuteGroup(group) {

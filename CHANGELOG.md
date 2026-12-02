@@ -229,7 +229,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   its group, for a muted-threads screen. A timed-out mute or unmute reads
   the item (or the muted threads) again before it rolls back. Without
   realtime, a poll or a snooze wake marks the rows below the reloaded first
-  page to verify. In a held view, a row that moved to the top keeps its old
+  page to verify, and so does the answer of a write (or of `mutes()`) that
+  first shows more unread items than the store knew of, with no other own
+  write in flight: otherwise the poll after it found nothing rising. In a held view, a row that moved to the top keeps its old
   row (inert) until `showPending()`. A fetch by an old id that answers the
   new one moves the row; a plain item fetch that answers 404 drops it.
   Items from a server before this release get neutral values for the new

@@ -6,6 +6,7 @@ import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import {
   createInboxApi,
   serverViewState,
+  setInboxRealtime,
   type InboxState,
 } from '../../src/client/core/inbox_store.ts'
 import type {
@@ -372,6 +373,9 @@ test.group('Inbox store | optimistic actions', () => {
     const { api, state, urls } = await loaded({
       [`post ${BASE}/${ID2}/read`]: () => answer.promise,
     })
+    // Live realtime: the answer's higher unread is the message's to explain (without
+    // realtime the lists would catch up with a reload, see `takeAnswerCounts`).
+    setInboxRealtime(api, true)
     const untouched = state().items[0]
     const pending = api.read(ID2)
 
@@ -386,6 +390,31 @@ test.group('Inbox store | optimistic actions', () => {
     await pending
     assert.deepEqual(state().counts, counts(7, 5))
     assert.deepEqual(urls(), [`post ${BASE}/${ID2}/read`])
+  })
+
+  // Fails if an answer short of another own change still in flight (the server has not
+  // applied it yet, the optimistic counts have) is taken for an unannounced arrival and
+  // reloads the lists for nothing.
+  test('two reads in flight: the first answer, above the optimistic counts, reloads nothing', async ({
+    assert,
+  }) => {
+    const first = deferred<HttpResponseLike>()
+    const second = deferred<HttpResponseLike>()
+    const { api, state, urls } = await loaded({
+      [`post ${BASE}/${ID1}/read`]: () => first.promise,
+      [`post ${BASE}/${ID2}/read`]: () => second.promise,
+    })
+    const a = api.read(ID1)
+    const b = api.read(ID2)
+    // The server applied the first read only: one more unread than the optimistic count.
+    const optimistic = state().counts.unread
+    first.resolve(change('read', [ID1], counts(optimistic + 1, optimistic + 1)))
+    await a
+    await tick()
+    second.resolve(change('read', [ID2], counts(optimistic, optimistic)))
+    await b
+    await tick()
+    assert.deepEqual(urls(), [`post ${BASE}/${ID1}/read`, `post ${BASE}/${ID2}/read`])
   })
 
   test('unread clears readAt only', async ({ assert }) => {
