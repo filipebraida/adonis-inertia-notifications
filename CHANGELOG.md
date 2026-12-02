@@ -89,7 +89,14 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   with Facteur's `critical` goes through a muted thread even when its
   builder does not call `.from(this)`. `inbox.mute()` and `unmute()` throw a
   `RangeError` for a group over 255 characters (MySQL would have stored it
-  cut short).
+  cut short). `store()` throws `E_INBOX_FIELD_TOO_LONG` for a key, once
+  key, type, category or group over 255 characters, before writing.
+  A `once()` item stored before this version can still be replaced by a
+  `key()` of the same string: it has no state that tells it from a keyed
+  item.
+- **`GET /:id/open`** brings back ended snoozes first, so a link to an
+  item whose snooze ended opens the woken item and marks it read (it used
+  to mark the old row read, and the next page woke it back as unread).
 - **`{actors}` in titles and bodies:** every item's title and body values
   get an `actors` value (the localized names of its actors, "Sophie and
   2 others"), unless the message set one. A text that already used

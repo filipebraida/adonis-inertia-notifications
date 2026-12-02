@@ -231,6 +231,19 @@ either, the channel throws `E_INBOX_MISSING_TYPE` and nothing is stored.
 > the outer transaction commits, and its counts are read inside the
 > transaction (they can miss what others commit before it does). Pass the
 > outer transaction when the event must wait for the real commit.
+>
+> With `.key()` (or `.collapse()`) on **MySQL**, two concurrent first sends
+> inside callers' transactions can deadlock (the row and gap locks they
+> take before inserting): InnoDB rolls the victim's transaction back, and
+> its error surfaces from
+> `notify()` (or `inbox.store()`). The package does not retry: retry your
+> transaction, as for any deadlock. Sends outside a transaction of yours
+> never deadlock there.
+>
+> The key, the once key, the type, the category and the group are stored
+> in columns of **255 characters**: `store()` throws `E_INBOX_FIELD_TOO_LONG`,
+> naming the field, before writing a longer one (MySQL would store a key
+> cut short, which no later send with that key would ever match).
 
 #### Replacing and sending once (`key` and `once`)
 

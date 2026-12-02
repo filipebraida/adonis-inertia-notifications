@@ -29,6 +29,7 @@ import type {
 } from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
 import {
+  checkFieldLengths,
   type InboxQuery,
   inboxQuery,
   isSqlite,
@@ -347,13 +348,22 @@ export class InboxManager {
    *   `#storeCollapsing`), or opens one.
    *
    * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
-   * or with `key()` or `once()`, before anything is read or written.
+   * or with `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key,
+   * once key, type, category or group over 255 characters, before anything
+   * is read or written.
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
     const type = message.getType()
     if (!type) throw new E_INBOX_MISSING_TYPE()
     const invalid = invalidMessage(message)
     if (invalid !== null) throw new E_INBOX_INVALID_MESSAGE([invalid])
+    checkFieldLengths({
+      key: message.getKey(),
+      once: message.getOnce(),
+      type,
+      category: message.getCategory(),
+      group: message.getGroup(),
+    })
 
     // Every read and write goes through the caller's transaction when there
     // is one: a query outside it could miss uncommitted rows, or wait forever

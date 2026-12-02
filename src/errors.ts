@@ -30,6 +30,18 @@ export const E_INBOX_OWNER_TOO_LONG = createError<[string, number, number]>(
 )
 
 /**
+ * A message field (key, once key, type, category or group) longer than its
+ * column, refused by `store()` before anything is written: MySQL's
+ * `INSERT IGNORE` would store it cut short, a row no later send with the
+ * same key ever matches.
+ */
+export const E_INBOX_FIELD_TOO_LONG = createError<[string, number, number]>(
+  'Inbox field "%s" is %d characters long; the inbox table stores at most %d',
+  'E_INBOX_FIELD_TOO_LONG',
+  500
+)
+
+/**
  * Raised by `page()` when nobody is logged in. A plain 401 rather than the
  * auth package's error: the package does not depend on @adonisjs/auth, and
  * a page route is expected to sit behind the app's auth middleware anyway.

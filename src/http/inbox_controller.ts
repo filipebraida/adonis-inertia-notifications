@@ -255,8 +255,14 @@ export class InboxController {
    * the row moved to the top under a new id (an email, an old tab) still
    * opens it: the lookup also goes by the ids the row had before. An id
    * nobody's row has ever had answers 404, as any unknown id does.
+   *
+   * A read entry point: ended snoozes come back first, so a link to a row
+   * whose snooze ended resolves to the woken row (by its previous id) and
+   * marks that one read. Marked first, the page it redirects to would wake
+   * it back as unread.
    */
   open = this.#handle(async (ctx, target) => {
+    await this.manager.wake(target)
     const row = await this.manager.findByAnyId(target, ctx.params.id)
     if (!row) throw new HttpStop(404, 'Not found')
     await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx))

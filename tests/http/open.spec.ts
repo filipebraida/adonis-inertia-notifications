@@ -67,6 +67,28 @@ test.group('GET /:id/open with an id the row no longer has', (group) => {
     assert.isNotNull((await manager.find(me, moved.id))!.readAt)
   })
 
+  // Fails if `open` does not wake ended snoozes first: it would mark the old
+  // row read, and the page it redirects to would wake it back as unread.
+  test('a link to a row whose snooze ended opens the woken row and marks it read', async ({
+    assert,
+  }) => {
+    const { manager, get } = await setup()
+    const row = await manager.store(me, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+    await manager.snooze(me, [row!.id], new Date(Date.now() - 60_000))
+
+    const res = await get('1', `/${row!.id}/open`)
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.location, '/inv/1')
+
+    // A later read finds nothing due, and the one row is read.
+    assert.equal(await manager.wake(me), 0)
+    const rows = await manager.query(me)
+    assert.lengthOf(rows, 1)
+    assert.notEqual(rows[0].id, row!.id)
+    assert.isNull(rows[0].snoozedUntil)
+    assert.isNotNull(rows[0].readAt)
+  })
+
   // Fails if a previous id is resolved across owners.
   test("another user's previous id is still not found", async ({ assert }) => {
     const { manager, bump, get } = await setup()

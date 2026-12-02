@@ -1,7 +1,7 @@
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
 import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 
-import { E_INBOX_OWNER_TOO_LONG } from '../errors.js'
+import { E_INBOX_FIELD_TOO_LONG, E_INBOX_OWNER_TOO_LONG } from '../errors.js'
 import type { InboxTabConfig, NotifiableRef } from '../types.js'
 import { InboxNotification } from './models/inbox_notification.js'
 
@@ -33,6 +33,36 @@ export function ownerScope(target: NotifiableRef) {
     }
   }
   return scope
+}
+
+/** The width of `type`, `category`, `group_key` and `unique_key` in the migration stub. */
+export const MAX_FIELD_LENGTH = 255
+
+/** The fields of a message that land in a bounded column, by their message names. */
+export type BoundedFields = {
+  key?: string | null
+  once?: string | null
+  type?: string | null
+  category?: string | null
+  group?: string | null
+}
+
+/**
+ * Refuses a field longer than its column (`E_INBOX_FIELD_TOO_LONG`, naming
+ * it), before anything is written. Postgres would refuse it with a raw
+ * error, SQLite would store it, and MySQL's `INSERT IGNORE` (the key and
+ * once paths) would store it cut short: a row that no later send with the
+ * key ever matches, so each of them would throw. Counted in characters, as
+ * `VARCHAR` counts them, not UTF-16 units.
+ */
+export function checkFieldLengths(fields: BoundedFields): void {
+  for (const [field, value] of Object.entries(fields)) {
+    if (typeof value !== 'string' || value.length <= MAX_FIELD_LENGTH) continue
+    const length = [...value].length
+    if (length > MAX_FIELD_LENGTH) {
+      throw new E_INBOX_FIELD_TOO_LONG([field, length, MAX_FIELD_LENGTH])
+    }
+  }
 }
 
 /**
