@@ -341,7 +341,8 @@ test.group('InboxManager | the *All walk meets a row that moved to the top', (gr
     assert.equal(sophies.id, await second!)
     assert.equal(sophies.result?.message, 'Approved')
     for (const owner of owners) {
-      assert.equal((await byKey(owner, 'build-42')).result?.message, 'Approved')
+      const row = await byKey(owner, 'build-42')
+      assert.equal(row.result?.message, 'Approved')
     }
   })
 })

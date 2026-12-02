@@ -115,7 +115,8 @@ test.group('HTTP: an item that moved between the lookup and the write', (group) 
       if (action === 'unread') await manager.mark(me, [id], 'read')
       if (action === 'unarchive') await manager.mark(me, [id], 'archive')
       moveAfterFirstFind()
-      assert.equal((await post(`/${id}/${action}`)).status, 404)
+      const res = await post(`/${id}/${action}`)
+      assert.equal(res.status, 404)
     })
   }
 
@@ -125,12 +126,14 @@ test.group('HTTP: an item that moved between the lookup and the write', (group) 
     const id = await store()
     const until = new Date(Date.now() + 3_600_000).toISOString()
     moveAfterFirstFind()
-    assert.equal((await post(`/${id}/snooze`, { until })).status, 404)
+    const snoozed = await post(`/${id}/snooze`, { until })
+    assert.equal(snoozed.status, 404)
 
     const other = await store((m) => m.key('second'))
     await manager.snooze(me, [other], new Date(Date.now() + 3_600_000))
     moveAfterFirstFind()
-    assert.equal((await post(`/${other}/unsnooze`)).status, 404)
+    const unsnoozed = await post(`/${other}/unsnooze`)
+    assert.equal(unsnoozed.status, 404)
   })
 
   // Fails if the 404 above were answered for every empty change: an item
