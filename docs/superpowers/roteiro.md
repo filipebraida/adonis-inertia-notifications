@@ -40,7 +40,8 @@ As estimativas são do levantamento, para uma pessoa experiente. Com agentes o t
 - Etapa 1: `docs/superpowers/plans/2026-12-01-etapa-1-base-ui-toaster.md`
 - Etapa 2: `docs/superpowers/plans/2026-12-01-etapa-2-central.md`
 - Etapa 3: `docs/superpowers/plans/2026-12-02-etapa-3-ciclo-de-vida.md` (levantamento em `docs/superpowers/notes/2026-12-02-etapa-3-levantamento.md`)
-- Etapas 4 a 8: escritos quando a anterior terminar.
+- Etapa 4: `docs/superpowers/plans/2026-12-02-etapa-4-preferencias-e-pausa.md` (levantamento em `docs/superpowers/notes/2026-12-02-etapa-4-levantamento.md`); as decisões marcadas com ⚠ esperam a confirmação do autor.
+- Etapas 5 a 8: escritos quando a anterior terminar.
 
 ## Estado
 
