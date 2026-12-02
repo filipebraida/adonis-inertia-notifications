@@ -76,6 +76,7 @@ export type {
 export { groupItems, itemControls, runItemControl } from '../ui/inbox_item.js'
 export type {
   BatchControl,
+  BatchControlActions,
   InboxGroup,
   InboxItemLabels,
   ItemControl,
@@ -88,7 +89,7 @@ export type {
 export { actorsText, snoozeOptions, snoozeTime, stackedActors } from '../ui/inbox_item.js'
 // The header's tabs and links, and the selection, for a custom header or
 // list on any framework.
-export { batchControls } from '../ui/inbox_item.js'
+export { batchControls, runBatchControl } from '../ui/inbox_item.js'
 export { inboxTabs, listHref, listScope, tabForKey, toggleSelected } from '../ui/inbox_header.js'
 export { inboxTabId } from '../ui/inbox_header.js'
 export type {

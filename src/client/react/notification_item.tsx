@@ -144,7 +144,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     () => inbox.store.getSnapshot().allowedActions,
     () => inbox.store.getServerSnapshot().allowedActions
   )
-  const controls = itemControls(item, allowedActions ?? allowedByServer)
+  const controls = itemControls(item, allowedActions ?? allowedByServer, { now: new Date(now) })
   const running = pending ?? null
   const unread = item.readAt === null
   const href = itemHref(item)

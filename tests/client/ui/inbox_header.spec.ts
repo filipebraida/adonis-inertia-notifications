@@ -123,6 +123,15 @@ test.group('inbox header helpers', () => {
     assert.deepEqual(selected(['snooze'], 'snoozed'), ['snoozed'])
   })
 
+  // Fails if a configured tab the server no longer offers highlights nothing while the
+  // list shows All (what a view on an unknown tab holds).
+  test('a view on a configured tab that is not offered selects All', ({ assert }) => {
+    const selected = inboxTabs(shared(), { filter: 'all', tab: 'gone' })
+      .filter((t) => t.selected)
+      .map((t) => t.key)
+    assert.deepEqual(selected, ['all'])
+  })
+
   test('a view on a configured tab selects that tab, whatever its filter', ({ assert }) => {
     const selected = (view: { filter: 'all' | 'unread' | 'archived'; tab: string | null }) =>
       inboxTabs(shared(), view).find((t) => t.selected)?.key

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { cn } from '../ui/cn.js'
 import { HEADER_LABEL_KEYS, headerLabel, type SelectionBarLabels } from '../ui/inbox_header.js'
-import { batchControls, type BatchControl } from '../ui/inbox_item.js'
+import { batchControls, runBatchControl, type BatchControl } from '../ui/inbox_item.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
 import { useLabels } from './notifications_provider.js'
@@ -74,7 +74,7 @@ export function SelectionBar({
 
   const run = (action: BatchControl) => {
     onChange([])
-    void state.batch(action, ids)
+    void runBatchControl(state, action, ids)
     onDone?.('batch')
   }
   const clear = () => {

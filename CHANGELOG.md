@@ -195,7 +195,8 @@ May break an app's typecheck: `ItemControl` gains `'snooze' | 'unsnooze' |
 `ItemControls` gains `snooze` and `mute`, `itemControls()` reads
 `snoozedUntil`, `group` and `muted` of the item, `ItemControlActions`
 gains `snooze`, `unsnooze`, `mute` and `unmute` (hand-written mocks), and
-`batchControls()` returns `BatchControl[]`.
+`batchControls()` returns `BatchControl[]`, and `itemControls()` requires
+its options with `now` (the list's clock: no hidden `new Date()`).
 
 - `itemControls(item, allowedActions, { filter, now })`: `snooze` outside
   the archive, `unsnooze` in the Snoozed list or while the item is snoozed;
@@ -205,8 +206,13 @@ gains `snooze`, `unsnooze`, `mute` and `unmute` (hand-written mocks), and
   `until`, `mute`/`unmute` the item (a `TypeError` otherwise).
 - `batchControls(filter, allowedActions)`: snooze after unread (unsnooze in
   the Snoozed list, none in the archive). Mute is never a batch action.
+  `runBatchControl(actions, control, ids, until?)` runs one through
+  `batch()`; `snooze` needs `until` (a `TypeError` otherwise).
 - `inboxTabs()` offers the Snoozed tab third while `snooze` is allowed,
-  without a count; a filter the app does not offer selects All.
+  without a count; a filter the app does not offer, or a configured tab it
+  no longer offers, selects All.
+- `snoozeTime()` formats in the zone in effect at each call (no formatter
+  kept from another zone).
 - `snoozeOptions(labels, now)` (later today, tomorrow at 9:00, next Monday
   at 9:00, in the browser's time), `snoozeTime(until, now, locale)`,
   `stackedActors(item)` and `actorsText(labels, item)`, exported from both

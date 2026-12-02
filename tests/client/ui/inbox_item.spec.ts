@@ -10,6 +10,7 @@ import {
   initials,
   itemControls,
   relativeTime,
+  runBatchControl,
   runItemControl,
   snoozeOptions,
   snoozeTime,
@@ -20,6 +21,9 @@ import { item as fixture } from '../inbox_setup.ts'
 
 const item = (id: string, createdAt: string, over: Partial<InboxItem> = {}): InboxItem =>
   fixture(id, { group: null, createdAt, ...over })
+
+/** The list's clock, which `itemControls` always takes. */
+const NOW = new Date('2026-11-15T12:00:00Z')
 
 test.group('inbox item helpers', () => {
   test('groups items by key at the place of the newest one', ({ assert }) => {
@@ -105,27 +109,27 @@ test.group('inbox item helpers', () => {
     const read = { ...unread, readAt: 'x' }
     const archived = { ...unread, archivedAt: 'x' }
     const none = { snooze: null, mute: null }
-    assert.deepEqual(itemControls(unread, all), {
+    assert.deepEqual(itemControls(unread, all, { now: NOW }), {
       read: 'read',
       archive: 'archive',
       delete: true,
       ...none,
     })
-    assert.deepEqual(itemControls(read, all), {
+    assert.deepEqual(itemControls(read, all, { now: NOW }), {
       read: 'unread',
       archive: 'archive',
       delete: true,
       ...none,
     })
-    assert.deepEqual(itemControls(archived, all).archive, 'unarchive')
+    assert.deepEqual(itemControls(archived, all, { now: NOW }).archive, 'unarchive')
     // Read and seen are the inbox itself; unread, archive and delete follow the config.
-    assert.deepEqual(itemControls(read, ['read', 'seen']), {
+    assert.deepEqual(itemControls(read, ['read', 'seen'], { now: NOW }), {
       read: null,
       archive: null,
       delete: false,
       ...none,
     })
-    assert.deepEqual(itemControls(archived, ['read', 'archive']).archive, null)
+    assert.deepEqual(itemControls(archived, ['read', 'archive'], { now: NOW }).archive, null)
   })
 
   // Fails if snooze shows on an archived item, ignores the Snoozed view or an item's own
@@ -156,22 +160,22 @@ test.group('inbox item helpers', () => {
     // Each name only when the server allows it.
     assert.isNull(snooze(plain, {}, ['read', 'unsnooze']))
     assert.isNull(snooze(snoozed, {}, ['read', 'snooze']))
-    // Without `now`, the clock decides: a snooze ten years ahead is still running.
-    const later = { ...plain, snoozedUntil: new Date(Date.now() + 3e11).toISOString() }
-    assert.equal(itemControls(later, allowed).snooze, 'unsnooze')
+    // The list's clock decides, never a hidden one: the same snooze, seen from after it ended.
+    const after = new Date('2026-11-17T12:00:00Z')
+    assert.equal(itemControls(snoozed, allowed, { now: after }).snooze, 'snooze')
   })
 
   // Fails if mute shows on an item without a group, does not follow `muted`, or ignores allowedActions.
   test('mute: only on an item with a group, unmute once its group is muted', ({ assert }) => {
     const allowed = ['mute', 'unmute']
     const thread = item('a', '2026-11-15T10:00:00Z', { group: 'issue:7', muted: false })
-    assert.equal(itemControls(thread, allowed).mute, 'mute')
-    assert.equal(itemControls({ ...thread, muted: true }, allowed).mute, 'unmute')
-    assert.isNull(itemControls({ ...thread, group: null }, allowed).mute)
-    assert.isNull(itemControls(thread, ['unmute']).mute)
-    assert.isNull(itemControls({ ...thread, muted: true }, ['mute']).mute)
+    assert.equal(itemControls(thread, allowed, { now: NOW }).mute, 'mute')
+    assert.equal(itemControls({ ...thread, muted: true }, allowed, { now: NOW }).mute, 'unmute')
+    assert.isNull(itemControls({ ...thread, group: null }, allowed, { now: NOW }).mute)
+    assert.isNull(itemControls(thread, ['unmute'], { now: NOW }).mute)
+    assert.isNull(itemControls({ ...thread, muted: true }, ['mute'], { now: NOW }).mute)
     // Mute is the thread's: an archived item of a thread still offers it.
-    assert.equal(itemControls({ ...thread, archivedAt: 'x' }, allowed).mute, 'mute')
+    assert.equal(itemControls({ ...thread, archivedAt: 'x' }, allowed, { now: NOW }).mute, 'mute')
   })
 
   test('names each control, the new ones included', ({ assert }) => {
@@ -236,6 +240,27 @@ test.group('inbox item helpers', () => {
     await assert.rejects(() => runItemControl(api, 'snooze', 'a'), TypeError)
     await assert.rejects(() => runItemControl(api, 'mute', 'a'), TypeError)
     assert.lengthOf(calls, 5)
+  })
+
+  // Fails if a batch snooze runs without its time, or a batch control does not reach `batch()`
+  // with its own name (delete included, as the batch route says it).
+  test('runBatchControl: each control through batch(), snooze with its time', async ({
+    assert,
+  }) => {
+    const calls: string[] = []
+    const api = {
+      batch: async (action: string, ids: string[], opts?: { until?: Date }) => {
+        calls.push(`${action} ${ids.join(',')}${opts?.until ? ` ${opts.until.toISOString()}` : ''}`)
+        return ids
+      },
+    }
+    const until = new Date('2026-11-16T09:00:00Z')
+    await runBatchControl(api, 'snooze', ['a', 'b'], until)
+    await runBatchControl(api, 'unsnooze', ['a'])
+    await runBatchControl(api, 'delete', ['b'])
+    assert.deepEqual(calls, ['snooze a,b 2026-11-16T09:00:00.000Z', 'unsnooze a', 'delete b'])
+    await assert.rejects(() => runBatchControl(api, 'snooze', ['a']), TypeError)
+    assert.lengthOf(calls, 3)
   })
 
   // Fails if more than three avatars stack, or not the newest ones.
@@ -418,5 +443,18 @@ test.group('snooze times, in the local time of the browser', (group) => {
       '1:00 PM'
     )
     assert.equal(snoozeTime('nope', Date.parse('2026-11-16T15:00:00Z'), 'en'), '')
+  })
+
+  // Fails if the formatter of a snooze time is kept from another zone: the time would be
+  // the old zone's while "today" follows the new one (test order, or the OS zone changing).
+  test('a snooze time follows the zone in effect when it is formatted', ({ assert }) => {
+    const now = Date.parse('2026-11-16T15:00:00Z')
+    const text = () => snoozeTime('2026-11-16T18:00:00Z', now, 'en').replace(/\s/g, ' ')
+    assert.equal(text(), '1:00 PM')
+    inZone('Europe/Lisbon')
+    assert.equal(text(), '6:00 PM')
+    inZone('Asia/Tokyo')
+    // Tuesday 03:00 in Tokyo, while "now" is Tuesday 00:00 there: today.
+    assert.equal(text(), '3:00 AM')
   })
 })

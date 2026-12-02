@@ -60,8 +60,12 @@ export interface ItemControls {
 export interface ItemControlsOptions {
   /** The filter of the list it shows in: in the Snoozed list, snooze becomes unsnooze. */
   filter?: InboxFilter
-  /** The clock of the list, for whether the item is snoozed; defaults to now. */
-  now?: Date
+  /**
+   * The clock of the list (its minute clock), for whether the item is
+   * snoozed. Required: a hidden `new Date()` here would draw a row by a
+   * time the list does not show.
+   */
+  now: Date
 }
 
 /**
@@ -72,7 +76,7 @@ export interface ItemControlsOptions {
 export function itemControls(
   item: Pick<InboxItem, 'readAt' | 'archivedAt' | 'snoozedUntil' | 'group' | 'muted'>,
   allowedActions: readonly string[],
-  options: ItemControlsOptions = {}
+  options: ItemControlsOptions
 ): ItemControls {
   const allows = (action: ItemControl) => allowedActions.includes(action)
   const read = item.readAt === null ? 'read' : 'unread'
@@ -81,7 +85,7 @@ export function itemControls(
   const snooze =
     item.archivedAt !== null
       ? null
-      : options.filter === 'snoozed' || isSnoozed(item, options.now ?? new Date())
+      : options.filter === 'snoozed' || isSnoozed(item, options.now)
         ? 'unsnooze'
         : 'snooze'
   const mute = item.group === null ? null : item.muted ? 'unmute' : 'mute'
@@ -366,6 +370,30 @@ export function batchControls(
   return order.filter((control) => allowedActions.includes(control))
 }
 
+/** The inbox method the batch controls call. */
+export type BatchControlActions = Pick<InboxApi, 'batch'>
+
+/**
+ * Runs a batch control (`batchControls`) on the given ids:
+ * `batch(control, ids)`, and `snooze` with `{ until }` (a time of
+ * `snoozeOptions`). Rejects with a `TypeError` for `snooze` without
+ * `until`, before any request, like `runItemControl`. Resolves with the ids
+ * the server took (`batch()`).
+ */
+export function runBatchControl(
+  actions: BatchControlActions,
+  control: BatchControl,
+  ids: string[],
+  until?: Date
+): Promise<string[]> {
+  if (control === 'snooze') {
+    return until === undefined
+      ? Promise.reject(new TypeError('runBatchControl: snooze needs a time (`until`)'))
+      : actions.batch('snooze', ids, { until })
+  }
+  return actions.batch(control, ids)
+}
+
 // ---- snooze times ---------------------------------------------------------
 
 /** A snooze time to offer: `key` is stable (a React key), `label` its text. */
@@ -426,11 +454,19 @@ export function snoozeTime(
   const date = new Date(until)
   if (Number.isNaN(date.getTime())) return ''
   const today = new Date(now).toDateString() === date.toDateString()
-  return formatter(today ? 'snooze-time' : 'snooze-day', locale, (tag) =>
-    today
-      ? new Intl.DateTimeFormat(tag, { hour: 'numeric', minute: '2-digit' })
-      : new Intl.DateTimeFormat(tag, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-  ).format(date)
+  const options: Intl.DateTimeFormatOptions = today
+    ? { hour: 'numeric', minute: '2-digit' }
+    : { weekday: 'short', hour: 'numeric', minute: '2-digit' }
+  // Not cached: a formatter keeps the zone it was made in, while "today"
+  // above follows the zone in effect now (the OS zone may change while the
+  // page is open). Only snoozed rows call this, once a minute.
+  let format: Intl.DateTimeFormat
+  try {
+    format = new Intl.DateTimeFormat(locale, options)
+  } catch {
+    format = new Intl.DateTimeFormat(undefined, options)
+  }
+  return format.format(date)
 }
 
 // ---- actors ---------------------------------------------------------------

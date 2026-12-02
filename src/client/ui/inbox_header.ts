@@ -126,8 +126,9 @@ type TabState = Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'counts'>
  * the configured tabs. A configured tab lists all of its items
  * (`filter: 'all'`), like the reference, where a configured tab takes the
  * place of the filter. The selected one is the view's configured tab when
- * it has one, else its built-in filter; a filter the app does not offer
- * selects All, the list it falls back to (`fallbackScope`).
+ * it has one, else its built-in filter; a filter the app does not offer,
+ * or a configured tab it no longer offers, selects All, the list it falls
+ * back to (`fallbackScope`).
  */
 export function inboxTabs(
   state: TabState,
@@ -137,13 +138,15 @@ export function inboxTabs(
   const builtIn: InboxFilter[] = ['all', 'unread']
   if (state.allowedActions.includes('snooze')) builtIn.push('snoozed')
   if (state.allowedActions.includes('archive')) builtIn.push('archived')
-  const shown = builtIn.includes(view.filter) ? view.filter : 'all'
+  // A configured tab the server no longer offers lists All as well.
+  const onTab = view.tab !== null && state.tabs.some((tab) => tab.key === view.tab)
+  const shown = builtIn.includes(view.filter) && (view.tab === null || onTab) ? view.filter : 'all'
   const tabs: InboxTabProps[] = builtIn.map((filter) => ({
     key: filter,
     filter,
     tab: null,
     label: headerLabel(labels, filter),
-    selected: view.tab === null && shown === filter,
+    selected: !onTab && shown === filter,
     count: filter === 'unread' ? state.counts.unread : null,
   }))
   for (const tab of state.tabs) {

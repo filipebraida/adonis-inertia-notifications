@@ -32,6 +32,7 @@ export {
   unreadCount,
   resolveIcon,
   runItemAction,
+  runBatchControl,
   runItemControl,
   setIconResolver,
   setTranslations,
@@ -43,6 +44,7 @@ export {
 } from '../core/index.js'
 export type {
   BatchControl,
+  BatchControlActions,
   InboxGroup,
   InboxItemLabels,
   ItemControl,

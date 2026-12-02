@@ -470,7 +470,13 @@ test.group('InboxHeader', (group) => {
     // Before the shared prop: the view sits on a tab nothing offers.
     void client.inbox.view('center').load({ tab: 'gone', category: 'billing' })
     const { tab, tabs } = mount()
-    assert.isTrue(tabs().every((t) => t.getAttribute('aria-selected') === 'false'))
+    // All is selected at once: it is what the list falls back to (`inboxTabs`).
+    assert.deepEqual(
+      tabs()
+        .filter((t) => t.getAttribute('aria-selected') === 'true')
+        .map((t) => t.id === tab('all').id),
+      [true]
+    )
     assert.equal(tab('all').tabIndex, 0)
     assert.lengthOf(
       tabs().filter((t) => t.tabIndex === 0),

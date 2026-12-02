@@ -284,7 +284,8 @@ export function useListKeyHandlers(
       const item = find(id)
       if (!item) return
       const { state: current } = latest.current
-      const name = itemControls(item, current.allowedActions)[kind]
+      // The time of the key press: what the row shows then.
+      const name = itemControls(item, current.allowedActions, { now: new Date() })[kind]
       if (name) void runItemControl(current, name, id)
     }
     const handlers: ListKeyHandlers = {
