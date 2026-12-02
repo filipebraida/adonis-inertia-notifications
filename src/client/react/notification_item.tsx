@@ -334,11 +334,14 @@ export const NotificationItem = memo(function NotificationItemComponent({
     setOptions(null)
   }
   // Focus that leaves the item closes its times (a click elsewhere, Tab
-  // past the row); a window that loses the focus keeps them.
+  // past the row); a window that loses the focus keeps them. The item is
+  // the whole row (`[data-inbox-item]`, which this element sits in): WebKit
+  // focuses no button on a click, and the focus may move to the row itself.
   const onItemBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (options === null) return
     const next = event.relatedTarget
-    if (next instanceof Node && event.currentTarget.contains(next)) return
+    const itemElement = event.currentTarget.closest('[data-inbox-item]') ?? event.currentTarget
+    if (next instanceof Node && itemElement.contains(next)) return
     if (next === null && !document.hasFocus()) return
     closedByBlur.current = true
     setOptions(null)
@@ -642,6 +645,10 @@ export const NotificationItem = memo(function NotificationItemComponent({
             data-inbox-snooze-options=""
             className={styles.itemActionsClass}
             onKeyDown={onOptionsKeyDown}
+            // The focus stays where it is, as in a menu: WebKit focuses no
+            // button on a click, so the focus would leave the item at the
+            // mousedown and the times close before the click chose one.
+            onMouseDown={(event) => event.preventDefault()}
           >
             <span aria-live="polite" data-inbox-snooze-status="" className={styles.srOnlyClass}>
               {updated ? itemLabel(labels, 'snoozeTimesUpdated') : ''}

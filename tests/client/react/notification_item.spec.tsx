@@ -973,6 +973,46 @@ test.group('NotificationItem', (group) => {
     assert.strictEqual(document.activeElement, control('snooze'))
   })
 
+  // Fails if a mousedown on a time lets the focus move (WebKit focuses no button on a click:
+  // the focus went to the row or nowhere, the times closed before the click, and the choice
+  // was lost), or if the blur rule ignores the row around the item (the focus moved there).
+  test('a time chosen as WebKit clicks and taps is sent', async ({ assert }) => {
+    const { posts } = await boot()
+    const view = render(
+      <ul>
+        <li data-inbox-item="" data-inbox-id={ID1} tabIndex={0}>
+          <NotificationItem item={unread()} now={NOW} locale="en" />
+        </li>
+      </ul>
+    )
+    const row = view.container.querySelector<HTMLElement>('[data-inbox-item]')!
+    const root = row.querySelector<HTMLElement>('[data-inbox-builtin]')!
+    const snooze = () => root.querySelector<HTMLElement>('[data-inbox-snooze]')!
+    const time = () => root.querySelector<HTMLElement>('[data-inbox-snooze-option]')!
+
+    // The browser keeps the focus where it is: the mousedown is prevented.
+    await act(async () => fireEvent.click(snooze()))
+    let moved = false
+    await act(async () => {
+      moved = fireEvent.mouseDown(time().querySelector('span') ?? time())
+    })
+    assert.isFalse(moved)
+    await act(async () => fireEvent.click(time()))
+    assert.lengthOf(posts(), 1)
+    assert.match(posts()[0], /\/snooze$/)
+
+    // Where the focus moves anyway, to the row (WebKit focuses the nearest focusable
+    // ancestor): the times stay for the click.
+    await act(async () => fireEvent.click(snooze()))
+    await act(async () => {
+      fireEvent.blur(time(), { relatedTarget: row })
+      row.focus()
+    })
+    assert.isNotNull(root.querySelector('[data-inbox-snooze-options]'))
+    await act(async () => fireEvent.click(time()))
+    assert.lengthOf(posts(), 2)
+  })
+
   // Fails if fresh times replace the stale ones in silence (a screen reader user hears
   // nothing), or the focus jumps to the first time when the chosen one still exists.
   test('fresh times at the click are announced and keep the focus on the same choice', async ({
