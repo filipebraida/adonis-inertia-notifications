@@ -1438,7 +1438,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (prop === null) {
         reset()
         latestIds = []
-        shared.set(initialShared())
+        // `pendingActions` is also the lock of the actions still running:
+        // they release it themselves once they settle. Dropping it here
+        // would let a second click run the same action again.
+        shared.set({ ...initialShared(), pendingActions: get().pendingActions })
         // A list keeps what it shows (filter, tab...), not whose it was.
         for (const v of views.values()) {
           v.core.set({ ...initialView(), ...scopeOf(v), holding: vget(v).holding })

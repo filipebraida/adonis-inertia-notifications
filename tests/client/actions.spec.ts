@@ -538,6 +538,22 @@ test.group('runItemAction', (group) => {
     assert.deepEqual(pendingActions(), {})
   })
 
+  test('an identity reset keeps the lock of an action still running', async ({ assert }) => {
+    const { api, bindings, shown, visits, pendingActions } = await approval()
+    const row = shown()
+    const running = runItemAction(api, row, 0, bindings)
+    // Logout (the prop is gone) while the visit runs.
+    api.hydrate(null)
+    assert.deepEqual(pendingActions(), { [A]: 0 })
+    // A second click on the same row still does nothing.
+    await runItemAction(api, row, 0, bindings)
+    assert.lengthOf(visits(), 1)
+    // The visit fails: the lock goes once it settled.
+    visits()[0].onFinish!()
+    await running
+    assert.deepEqual(pendingActions(), {})
+  })
+
   test('a new tab keeps the item locked until its save answers', async ({ assert }) => {
     const open = { ...base, url: '/receipt.pdf', newTab: true, result: 'Opened' }
     const { api, bindings, shown, posts, refuse, pendingActions } = await approval([open])

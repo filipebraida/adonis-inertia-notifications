@@ -45,7 +45,8 @@ export interface SeenTracker {
    * shows for an id) is not watched. Returns a function that stops
    * watching that element: call it when the row unmounts or shows another
    * item. An element removed from the document is let go on its own once
-   * the observer reports it, and is never counted.
+   * the observer reports it, and is never counted. Call it once the
+   * element is in the document (a ref callback or a layout effect).
    */
   observe(el: Element, item: string | Pick<InboxItem, 'id' | 'seenAt'>): () => void
   /**
