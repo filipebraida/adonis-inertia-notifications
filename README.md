@@ -741,7 +741,14 @@ for (;;) {
   // importMany() takes one target: group the page by recipient and tenant.
   const byOwner = new Map<string, { target: NotifiableRef; rows: InboxImportRow[] }>()
   for (const row of rows) {
-    const content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
+    let content
+    try {
+      content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
+    } catch (error) {
+      // Malformed legacy JSON: log it and go on with the next row.
+      logger.warn({ err: error, id: row.id }, 'notification with unreadable content, not imported')
+      continue
+    }
     if (!content?.title) {
       logger.warn({ id: row.id }, 'notification without a title, not imported')
       continue

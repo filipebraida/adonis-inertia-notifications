@@ -15,9 +15,9 @@ import { setupApp, teardownApp } from '../helpers.js'
  * `REF/tests/DeliveryTest.php` ("imports a past notification with its
  * times, without delivering it, counting it against the throttle, or
  * collapsing it") and `Inbox::import` (`REF/src/Concerns/RecordsNotifications.php`).
- * Here the id is derived from the source id and `sentAt` (decision 8), so
- * an import sorts by its original date and a re-import is skipped by the
- * primary key.
+ * Here the id is derived from the source id, `sentAt` and the recipient
+ * (type, id and tenant) (decision 8), so an import sorts by its original
+ * date and a re-import is skipped by the primary key.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []

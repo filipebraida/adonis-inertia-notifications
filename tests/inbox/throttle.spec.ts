@@ -428,6 +428,37 @@ test.group('InboxManager | throttle', (group) => {
     assert.deepEqual(await flags(), [false, false, false, false, false, false, false])
   })
 
+  // Fails if the "failed at" stamp is written only after the probe: every send that starts
+  // while the probe waits for its timeout would probe (and wait) too.
+  test('when the cool-down ends, concurrent sends probe the limiter once', async ({ assert }) => {
+    const { manager, flags, limiter } = await setup()
+    ;(manager as any).logger = { ...(manager as any).logger, error: () => {} }
+    let clock = 1_000_000
+    manager[INBOX_TEST_HOOKS]().setClock(() => clock)
+    manager[INBOX_TEST_HOOKS]().setThrottleTimeout(50)
+    let asked = 0
+    limiter.failing = true
+    const use = limiter.use.bind(limiter)
+    limiter.use = (...args: Parameters<typeof use>) => {
+      const counter = use(...args)
+      return {
+        increment: (key: string) => {
+          asked++
+          // After the first failure the limiter hangs: the probe waits for its timeout.
+          return asked === 1 ? counter.increment(key) : new Promise<never>(() => {})
+        },
+      }
+    }
+
+    await manager.store(me, comment())
+    assert.equal(asked, 1)
+
+    clock += 30_001
+    await Promise.all([manager.store(me, comment()), manager.store(me, comment())])
+    assert.equal(asked, 2)
+    assert.deepEqual(await flags(), [false, false, false])
+  })
+
   // Fails if the response fields are misread: the real limiter's `increment` does not throw over the limit.
   test('works with the memory store of @adonisjs/limiter', async ({ assert }) => {
     const limiter = new LimiterManager({

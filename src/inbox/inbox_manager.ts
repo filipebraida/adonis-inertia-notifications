@@ -611,12 +611,15 @@ export class InboxManager {
    * one, or on a failure. After a failure the limiter is left alone for
    * {@link THROTTLE_COOL_DOWN_MS}: every send would otherwise wait for its
    * timeout again. The next try after that either counts (and ends the
-   * failure) or starts another cool-down.
+   * failure) or starts another cool-down. That try stamps the cool-down
+   * before it asks, so the sends that start while it waits do not probe
+   * the failing limiter too (each would pay the timeout).
    */
   async #throttled(target: NotifiableRef, category: string | null): Promise<boolean> {
     if (!this.#throttle) return false
-    if (this.#throttleFailing && this.#now() - this.#throttleFailedAt < THROTTLE_COOL_DOWN_MS) {
-      return false
+    if (this.#throttleFailing) {
+      if (this.#now() - this.#throttleFailedAt < THROTTLE_COOL_DOWN_MS) return false
+      this.#throttleFailedAt = this.#now()
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
