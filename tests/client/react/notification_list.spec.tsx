@@ -1,0 +1,767 @@
+// Adapted from inertiaui/notifications (react/src/NotificationList.tsx behaviour, js/hydration.test.ts, docs/notification-center/notifications-page.md), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { hydrateRoot } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import {
+  NotificationCenter,
+  NotificationList,
+  NotificationsProvider,
+  type NotificationListProps,
+} from '../../../src/client/react/index.ts'
+import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings, type FakeBindings, type RecordedRequest } from '../helpers.ts'
+import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
+
+const CHANNEL = 'notifications/users/1'
+const ID0 = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+const ALLOWED = ['read', 'unread', 'archive', 'unarchive', 'delete']
+
+/** Noon, Dec 2 2026 (UTC): "today" for the day headings. */
+const NOON = Date.parse('2026-12-02T12:00:00.000Z')
+
+const row = (id: string, over: Partial<InboxItem> = {}) =>
+  item(id, { group: null, toast: null, createdAt: '2026-12-02T11:00:00.000Z', ...over })
+
+const countsOf = (unread: number, unseen = unread, at = 1): InboxCounts => ({
+  unread,
+  unseen,
+  at,
+})
+
+// ---- happy-dom stand-ins ------------------------------------------------------
+
+/** An IntersectionObserver whose entries the test sends by hand (happy-dom has none). */
+class FakeObserver {
+  static instances: FakeObserver[] = []
+  observed = new Set<Element>()
+  constructor(
+    public callback: (entries: Partial<IntersectionObserverEntry>[]) => void,
+    public options: IntersectionObserverInit = {}
+  ) {
+    FakeObserver.instances.push(this)
+  }
+  observe(el: Element) {
+    this.observed.add(el)
+  }
+  unobserve(el: Element) {
+    this.observed.delete(el)
+  }
+  disconnect() {
+    this.observed.clear()
+  }
+  takeRecords() {
+    return []
+  }
+  show(el: Element) {
+    this.callback([
+      {
+        target: el,
+        isIntersecting: true,
+        intersectionRatio: 1,
+        rootBounds: null,
+        intersectionRect: { height: 0 } as DOMRectReadOnly,
+      },
+    ])
+  }
+}
+
+function stubObserver() {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver')
+  FakeObserver.instances = []
+  Object.defineProperty(globalThis, 'IntersectionObserver', {
+    value: FakeObserver,
+    configurable: true,
+    writable: true,
+  })
+  return () => {
+    if (original) Object.defineProperty(globalThis, 'IntersectionObserver', original)
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+  }
+}
+
+/** The page's address (happy-dom starts on about:blank, where the history cannot change it). */
+function visitUrl(url: string) {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
+  const before = window.location.href
+  happy.setURL(`http://localhost${url}`)
+  return () => happy.setURL(before)
+}
+
+const here = () => `${window.location.pathname}${window.location.search}`
+
+/** A fixed `Date.now()`, which the minute clock reads when a list subscribes. */
+function freezeNow(time: number) {
+  const original = Date.now
+  Date.now = () => time
+  return () => {
+    Date.now = original
+  }
+}
+
+/** Runs `fn` as if on a server: no `window` and no `document` globals. */
+function withoutWindow<T>(fn: () => T): T {
+  const names = ['window', 'document'] as const
+  const descriptors = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name)!)
+  for (const name of names) Reflect.deleteProperty(globalThis, name)
+  try {
+    return fn()
+  } finally {
+    names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
+  }
+}
+
+// ---- the inbox --------------------------------------------------------------
+
+type ListAnswer = { items: InboxItem[]; nextCursor: string | null } | 'fail'
+
+const SHARED: Partial<InboxSharedProp> = {
+  allowedActions: ALLOWED,
+  tabs: [{ key: 'urgent', label: 'Urgent', unread: 1 }],
+  categories: [
+    { key: 'billing', label: 'Billing', unread: 1 },
+    { key: 'security', label: 'Security', unread: 0 },
+  ],
+  categoryFilter: true,
+}
+
+async function boot({
+  shared = {},
+  pages = [
+    { items: [row(ID1), row(ID2, { readAt: '2026-12-01T10:01:00.000Z' })], nextCursor: null },
+  ],
+  items = {},
+  setUrl = true,
+  hydrate = true,
+  failPosts = false,
+}: {
+  shared?: Partial<InboxSharedProp>
+  pages?: ListAnswer[]
+  items?: Record<string, InboxItem>
+  /** Give the bindings Inertia's client-side visit (it writes the history like Inertia). */
+  setUrl?: boolean
+  /** Feed the page's shared prop to the store now. */
+  hydrate?: boolean
+  /** Every action answers 500. */
+  failPosts?: boolean
+} = {}) {
+  const bindings: FakeBindings = fakeBindings()
+  const urlCalls: Array<[string, boolean]> = []
+  if (setUrl) {
+    bindings.setUrl = (url, opts = {}) => {
+      urlCalls.push([url, opts.replace === true])
+      if (opts.replace) window.history.replaceState({ page: 'inertia' }, '', url)
+      else window.history.pushState({ page: 'inertia' }, '', url)
+    }
+  }
+  const c = shared.counts ?? countsOf(5)
+  const queue = [...pages]
+  bindings.respond(async (req: RecordedRequest) => {
+    const path = req.url.split('?')[0]
+    if (req.method === 'get' && path === BASE) {
+      const answer = queue.length > 1 ? queue.shift()! : queue[0]
+      if (answer === 'fail') return { status: 500, headers: {}, data: {} }
+      return ok({ ...answer, counts: c })
+    }
+    if (req.method === 'get' && items[path.slice(BASE.length + 1)]) {
+      return ok({ item: items[path.slice(BASE.length + 1)] })
+    }
+    if (req.method === 'post' && failPosts) {
+      return { status: 500, headers: {}, data: {} }
+    }
+    if (req.method === 'post') {
+      const action = path.split('/').at(-1)
+      const ids = (req.data?.ids as string[] | undefined) ?? [path.split('/').at(-2)!]
+      return ok({ change: { action: req.data?.action ?? action, ids }, counts: c })
+    }
+    return { status: 404, headers: {}, data: {} }
+  })
+  const adapter = fakeAdapter()
+  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  const inboxProp = prop({ counts: c, channel: CHANNEL, ...SHARED, ...shared })
+  const emit = () => act(async () => bindings.emitPage({ inbox: inboxProp }))
+  if (hydrate) await emit()
+  const gets = () =>
+    bindings.requests
+      .filter((r) => r.method === 'get' && r.url.split('?')[0] === BASE)
+      .map((r) => r.url.slice(BASE.length))
+  const posts = () => bindings.requests.filter((r) => r.method === 'post').map((r) => r.url)
+  return { bindings, adapter, client, gets, posts, urlCalls, inboxProp, emit }
+}
+
+function mount(props: NotificationListProps = {}) {
+  const view = render(<NotificationList {...props} />)
+  const page = () => view.container.querySelector<HTMLElement>('[data-inbox-page]')!
+  const items = () => [...page().querySelectorAll<HTMLElement>('[data-inbox-item]')]
+  const titles = () =>
+    [...page().querySelectorAll<HTMLElement>('[data-inbox-title]')].map((t) => t.textContent)
+  const itemEl = (id: string) =>
+    page().querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${id}"]`)!
+  const tab = (key: string) => page().querySelector<HTMLAnchorElement>(`[data-inbox-tab="${key}"]`)!
+  const chip = (key: string) =>
+    page().querySelector<HTMLAnchorElement>(`[data-inbox-category="${key}"]`)!
+  const current = () =>
+    [...page().querySelectorAll('[aria-current="page"]')].map(
+      (el) =>
+        el.getAttribute('data-inbox-tab') ?? `category:${el.getAttribute('data-inbox-category')}`
+    )
+  return { view, page, items, titles, itemEl, tab, chip, current }
+}
+
+const settle = () =>
+  act(async () => {
+    await tick()
+    await tick()
+  })
+
+const key = (target: HTMLElement, k: string) =>
+  act(async () => {
+    fireEvent.keyDown(target, { key: k })
+  })
+
+const view = (name = 'page') => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+
+test.group('NotificationList', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [stubObserver(), visitUrl('/notifications')]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.reverse().forEach((fn) => fn())
+  })
+
+  test('a direct link loads its tab: ?filter=unread is the current tab', async ({ assert }) => {
+    restore.push(visitUrl('/notifications?filter=unread'))
+    const { gets, urlCalls } = await boot()
+    const m = mount()
+    await settle()
+    assert.deepEqual(gets(), ['?filter=unread'])
+    assert.deepEqual(m.current(), ['unread', 'category:'])
+    assert.lengthOf(m.items(), 2)
+    // Reading the url writes nothing back.
+    assert.deepEqual(urlCalls, [])
+  })
+
+  test('tab and category from the url; the links keep the other parameters, without the cursor', async ({
+    assert,
+  }) => {
+    restore.push(visitUrl('/notifications?tab=urgent&category=billing&team=7&cursor=abc'))
+    const { gets } = await boot()
+    const m = mount()
+    await settle()
+    assert.deepEqual(gets(), ['?tab=urgent&category=billing'])
+    assert.deepEqual(m.current(), ['urgent', 'category:billing'])
+    assert.equal(
+      m.tab('unread').getAttribute('href'),
+      '/notifications?team=7&filter=unread&category=billing'
+    )
+    assert.equal(m.tab('all').getAttribute('href'), '/notifications?team=7&category=billing')
+    assert.equal(m.chip('').getAttribute('href'), '/notifications?team=7&tab=urgent')
+  })
+
+  test('a tab click switches in place and adds a history entry, without a request for the page', async ({
+    assert,
+  }) => {
+    restore.push(visitUrl('/notifications?team=7'))
+    const { gets, urlCalls, bindings } = await boot()
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=unread'])
+    assert.deepEqual(urlCalls, [['/notifications?team=7&filter=unread', false]])
+    assert.equal(here(), '/notifications?team=7&filter=unread')
+    assert.lengthOf(bindings.visits, 0)
+    assert.deepEqual(m.current(), ['unread', 'category:'])
+    // The links now start from the new address.
+    assert.equal(
+      m.chip('billing').getAttribute('href'),
+      '/notifications?team=7&filter=unread&category=billing'
+    )
+
+    // A chip, the same way.
+    await act(async () => fireEvent.click(m.chip('billing')))
+    await settle()
+    assert.deepEqual(urlCalls.at(-1), [
+      '/notifications?team=7&filter=unread&category=billing',
+      false,
+    ])
+
+    // A modified click is the browser's: no switch, no url change.
+    await act(async () => fireEvent.click(m.tab('all'), { ctrlKey: true }))
+    await settle()
+    assert.lengthOf(urlCalls, 2)
+    assert.equal(view().filter, 'unread')
+  })
+
+  test('back and forward: the list follows the url', async ({ assert }) => {
+    const { gets, urlCalls } = await boot()
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    // The browser goes back: the address changes, then popstate fires.
+    window.history.replaceState({ page: 'inertia' }, '', '/notifications')
+    await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=unread', ''])
+    assert.deepEqual(m.current(), ['all', 'category:'])
+    // Going back writes nothing.
+    assert.lengthOf(urlCalls, 1)
+  })
+
+  test('a stale link loads every item once, and the url is replaced with the shown scope', async ({
+    assert,
+  }) => {
+    restore.push(visitUrl('/notifications?tab=gone&category=billing&team=7'))
+    const { gets, urlCalls } = await boot()
+    const m = mount()
+    await settle()
+    assert.deepEqual(gets(), ['?category=billing'])
+    assert.deepEqual(urlCalls, [['/notifications?team=7&category=billing', true]])
+    assert.deepEqual(m.current(), ['all', 'category:billing'])
+  })
+
+  test('a stale link before the shared prop arrives: one request, for the fallback scope', async ({
+    assert,
+  }) => {
+    restore.push(visitUrl('/notifications?tab=gone'))
+    const { gets, emit } = await boot({ hydrate: false })
+    mount()
+    await settle()
+    assert.deepEqual(gets(), [])
+    await emit()
+    await settle()
+    assert.deepEqual(gets(), [''])
+    assert.isNull(view().error)
+  })
+
+  test('syncUrl={false}: the url is left alone and its query ignored', async ({ assert }) => {
+    restore.push(visitUrl('/notifications?filter=unread'))
+    const { gets, urlCalls } = await boot()
+    const m = mount({ syncUrl: false })
+    await settle()
+    assert.deepEqual(gets(), [''])
+    await act(async () => fireEvent.click(m.tab('archived')))
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=archived'])
+    assert.deepEqual(urlCalls, [])
+    assert.equal(here(), '/notifications?filter=unread')
+  })
+
+  test('bindings without setUrl: the history entry keeps Inertia’s state', async ({ assert }) => {
+    const { gets } = await boot({ setUrl: false })
+    window.history.replaceState({ page: { component: 'Notifications' } }, '', '/notifications')
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.tab('unread')))
+    await settle()
+    assert.deepEqual(gets(), ['', '?filter=unread'])
+    assert.equal(here(), '/notifications?filter=unread')
+    assert.deepEqual(window.history.state, { page: { component: 'Notifications' } })
+  })
+
+  test('day headings: Today, Yesterday and the date, each naming its list; J/K cross them', async ({
+    assert,
+  }) => {
+    restore.push(freezeNow(NOON))
+    await boot({
+      pages: [
+        {
+          items: [
+            row(ID0, { createdAt: '2026-12-02T09:00:00.000Z', title: 'A' }),
+            row(ID1, { createdAt: '2026-12-01T09:00:00.000Z', title: 'B' }),
+            row(ID2, { createdAt: '2026-11-20T09:00:00.000Z', title: 'C' }),
+          ],
+          nextCursor: null,
+        },
+      ],
+    })
+    const m = mount({ timeZone: 'UTC', locale: 'en-US' })
+    await settle()
+    const headings = [...m.page().querySelectorAll('h2')]
+    assert.deepEqual(
+      headings.map((h) => h.textContent),
+      ['Today', 'Yesterday', 'Friday, November 20']
+    )
+    const lists = [...m.page().querySelectorAll('ul[data-inbox-list]')]
+    assert.lengthOf(lists, 3)
+    lists.forEach((list, index) => {
+      assert.equal(list.getAttribute('aria-labelledby'), headings[index].id)
+      assert.equal(list.getAttribute('role'), 'list')
+    })
+    m.itemEl(ID0).focus()
+    await key(m.itemEl(ID0), 'j')
+    assert.strictEqual(document.activeElement, m.itemEl(ID1))
+    await key(m.itemEl(ID1), 'j')
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+    await key(m.itemEl(ID2), 'k')
+    assert.strictEqual(document.activeElement, m.itemEl(ID1))
+
+    // In another time zone, the days move.
+    m.view.rerender(<NotificationList timeZone="Pacific/Kiritimati" locale="en-US" />)
+    assert.notDeepEqual(
+      [...m.page().querySelectorAll('h2')].map((h) => h.textContent),
+      ['Today', 'Yesterday', 'Friday, November 20']
+    )
+    // Off: one list, no headings.
+    m.view.rerender(<NotificationList groupByDay={false} />)
+    assert.lengthOf(m.page().querySelectorAll('h2'), 0)
+    assert.lengthOf(m.page().querySelectorAll('ul[data-inbox-list]'), 1)
+  })
+
+  test('"Load more" button: the next page; a failure keeps the rows, and retry loads it', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        'fail',
+        { items: [row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount({ loadMore: 'button' })
+    await settle()
+    assert.isNull(m.page().querySelector('[data-inbox-sentinel]'))
+    const button = m.page().querySelector<HTMLElement>('[data-inbox-load-more]')!
+    assert.equal(button.textContent, 'Load more')
+    await act(async () => fireEvent.click(button))
+    await settle()
+    assert.deepEqual(gets(), ['', '?cursor=c2'])
+    assert.lengthOf(m.items(), 1)
+    const failed = m.page().querySelector<HTMLElement>('[data-inbox-more-failed]')!
+    assert.isNotNull(failed)
+    assert.equal(
+      failed.querySelector('[role="alert"]')!.textContent,
+      'The notifications could not be loaded.'
+    )
+    assert.isNull(m.page().querySelector('[data-inbox-load-more]'))
+    await act(async () => fireEvent.click(failed.querySelector('[data-inbox-retry]')!))
+    await settle()
+    assert.deepEqual(gets(), ['', '?cursor=c2', '?cursor=c2'])
+    assert.lengthOf(m.items(), 2)
+    assert.isNull(m.page().querySelector('[data-inbox-more-failed]'))
+    assert.isNull(m.page().querySelector('[data-inbox-load-more]'))
+  })
+
+  test('infinite scroll: the sentinel in the window (with the buffer) loads the next page', async ({
+    assert,
+  }) => {
+    const { gets } = await boot({
+      pages: [
+        { items: [row(ID1)], nextCursor: 'c2' },
+        { items: [row(ID2)], nextCursor: null },
+      ],
+    })
+    const m = mount({ buffer: 400 })
+    await settle()
+    const sentinel = m.page().querySelector<HTMLElement>('[data-inbox-sentinel]')!
+    assert.equal(sentinel.getAttribute('aria-hidden'), 'true')
+    const watching = FakeObserver.instances.filter((o) => o.observed.has(sentinel))
+    assert.lengthOf(watching, 1)
+    // The window is the root.
+    assert.isUndefined(watching[0].options.root)
+    assert.equal(watching[0].options.rootMargin, '0px 0px 400px 0px')
+    await act(async () => watching[0].show(sentinel))
+    await settle()
+    assert.deepEqual(gets(), ['', '?cursor=c2'])
+    assert.lengthOf(m.items(), 2)
+    assert.isNull(m.page().querySelector('[data-inbox-sentinel]'))
+  })
+
+  test('batch selection on the page: a sticky bar, data-inbox-selecting, focus back to the list', async ({
+    assert,
+  }) => {
+    const { posts } = await boot()
+    const m = mount()
+    await settle()
+    await act(async () => fireEvent.click(m.itemEl(ID2).querySelector('[data-inbox-select]')!))
+    const bar = m.page().querySelector<HTMLElement>('[data-inbox-selection]')!
+    assert.isNotNull(bar)
+    assert.include(bar.parentElement!.className, 'sticky bottom-0')
+    assert.isTrue(m.page().querySelector('[data-inbox-list]')!.hasAttribute('data-inbox-selecting'))
+    // X toggles from the keyboard too.
+    m.itemEl(ID1).focus()
+    await key(m.itemEl(ID1), 'x')
+    assert.include(bar.textContent!, '2 selected')
+    await act(async () => fireEvent.click(bar.querySelector('[data-inbox-batch="archive"]')!))
+    await settle()
+    assert.deepEqual(posts(), [`${BASE}/batch`])
+    assert.isNull(m.page().querySelector('[data-inbox-selection]'))
+    assert.isTrue(m.page().contains(document.activeElement))
+  })
+
+  test('arrivals while scrolled down wait behind "N new", which shows them, scrolls up and focuses', async ({
+    assert,
+  }) => {
+    const { adapter } = await boot({ items: { [ID0]: row(ID0, { title: 'Fresh' }) } })
+    const m = mount()
+    await settle()
+    let top = -300
+    m.page().getBoundingClientRect = () => ({ top }) as DOMRect
+    const scrolls: number[] = []
+    const original = window.scrollBy
+    window.scrollBy = ((opts: ScrollToOptions) => {
+      scrolls.push(opts.top!)
+      top = 0
+    }) as typeof window.scrollBy
+    restore.push(() => (window.scrollBy = original))
+    await act(async () => fireEvent.scroll(window))
+    assert.isTrue(view().holding)
+
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.notInclude(m.titles(), 'Fresh')
+    const pill = m.page().querySelector<HTMLElement>('[data-inbox-show-new]')!
+    assert.equal(pill.textContent, '1 new')
+
+    await act(async () => fireEvent.click(pill))
+    await act(
+      async () => await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    )
+    assert.equal(m.titles()[0], 'Fresh')
+    assert.deepEqual(scrolls, [-300])
+    assert.strictEqual(document.activeElement, m.itemEl(ID0))
+
+    // Back at the top: arrivals show at once.
+    await act(async () => fireEvent.scroll(window))
+    assert.isFalse(view().holding)
+  })
+
+  test('a failed action shows its message until dismissed, and leaving the page clears it', async ({
+    assert,
+  }) => {
+    const { client } = await boot({ failPosts: true })
+    const m = mount()
+    await settle()
+    const banner = () => m.page().querySelector<HTMLElement>('[data-inbox-action-error]')
+    m.itemEl(ID1).focus()
+    await key(m.itemEl(ID1), 'u')
+    await settle()
+    assert.equal(banner()!.getAttribute('role'), 'alert')
+    await act(async () => fireEvent.click(banner()!.querySelector('button')!))
+    assert.isNull(banner())
+    await key(m.itemEl(ID1), 'u')
+    await settle()
+    assert.isNotNull(banner())
+    m.view.unmount()
+    assert.isNull(client.inbox.store.getSnapshot().actionError)
+  })
+
+  test('Escape does nothing special on the page', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await settle()
+    m.itemEl(ID1).focus()
+    let prevented = false
+    const target = m.itemEl(ID1)
+    await act(async () => {
+      prevented = !fireEvent.keyDown(target, { key: 'Escape' })
+    })
+    assert.isFalse(prevented)
+    assert.strictEqual(document.activeElement, target)
+  })
+
+  test('the page does not hold arrival toasts (as the reference)', async ({ assert }) => {
+    const { adapter, client } = await boot({
+      items: { [ID0]: row(ID0, { title: 'Fresh', toast: 'success' }) },
+    })
+    mount()
+    await settle()
+    await act(async () =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map((t) => t.id),
+      [ID0]
+    )
+  })
+
+  test('unmounting releases the view and stops listening to the window', async ({ assert }) => {
+    await boot()
+    const m = mount()
+    await settle()
+    m.view.unmount()
+    await settle()
+    // A popstate after leaving loads nothing.
+    const before = getNotificationsClient()!.inbox.view('page').store.getSnapshot()
+    await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
+    assert.isFalse(before.loaded && view().loading)
+  })
+})
+
+// ---- server render and hydration ----------------------------------------------
+
+/** The app as both entries render it: the provider around the page. */
+function app(page: { url: string; props: Record<string, unknown> }, children: ReactNode) {
+  return <NotificationsProvider page={page}>{children}</NotificationsProvider>
+}
+
+/** Hydrates `html` with `tree`; returns what React complained about. */
+async function hydrateWith(html: string, tree: ReactNode) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  container.innerHTML = html
+  // As text: a failing assertion would otherwise diff React's error objects.
+  const errors: string[] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '))
+  let root: ReturnType<typeof hydrateRoot> | undefined
+  try {
+    await act(async () => {
+      root = hydrateRoot(container, tree, {
+        onRecoverableError: (error) => errors.push(String(error)),
+      })
+    })
+    await settle()
+  } finally {
+    console.error = original
+  }
+  return {
+    container,
+    errors,
+    async unmount() {
+      await act(async () => root!.unmount())
+      container.remove()
+    },
+  }
+}
+
+test.group('NotificationList | server render and hydration', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [stubObserver()]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.reverse().forEach((fn) => fn())
+  })
+
+  test('without a provider: All and Unread, the loading state, and no throw', ({ assert }) => {
+    const html = withoutWindow(() => renderToString(<NotificationList />))
+    assert.include(html, 'data-inbox-tab="all"')
+    assert.include(html, 'data-inbox-tab="unread"')
+    assert.notInclude(html, 'data-inbox-tab="archived"')
+    assert.include(html, 'role="status"')
+  })
+
+  test('the server renders every tab and chip from the page, the url’s current, as real links', async ({
+    assert,
+  }) => {
+    const url = '/notifications?filter=unread&category=billing&team=7'
+    const { inboxProp } = await boot()
+    const page = { url, props: { inbox: inboxProp } }
+    const html = withoutWindow(() => renderToString(app(page, <NotificationList />)))
+    for (const tab of ['all', 'unread', 'archived', 'urgent']) {
+      assert.include(html, `data-inbox-tab="${tab}"`)
+    }
+    for (const chip of ['""', '"billing"', '"security"']) {
+      assert.include(html, `data-inbox-category=${chip}`)
+    }
+    assert.match(
+      html,
+      /href="\/notifications\?team=7&amp;filter=unread&amp;category=billing" aria-current="page" data-inbox-tab="unread"/
+    )
+    assert.match(
+      html,
+      /href="\/notifications\?team=7&amp;filter=unread&amp;category=billing" data-inbox-category="billing" aria-current="page"/
+    )
+    assert.match(html, /href="\/notifications\?team=7&amp;tab=urgent&amp;category=billing"/)
+    assert.include(html, 'role="status"')
+  })
+
+  test('hydration matches the server, with the bell’s count; then the list loads once', async ({
+    assert,
+  }) => {
+    const url = '/notifications?filter=unread&category=billing'
+    restore.push(visitUrl(url))
+    const { inboxProp, gets } = await boot()
+    const page = { url, props: { inbox: inboxProp } }
+    const tree = app(
+      page,
+      <>
+        <NotificationCenter />
+        <NotificationList />
+      </>
+    )
+    const html = withoutWindow(() => renderToString(tree))
+    // The bell's badge renders on the server now (5 unseen).
+    assert.match(html, /data-inbox-badge="[^"]*"[^>]*>5</)
+    const h = await hydrateWith(html, tree)
+    assert.deepEqual(h.errors, [])
+    assert.deepEqual(gets(), ['?filter=unread&category=billing'])
+    const current = [...h.container.querySelectorAll('[aria-current="page"]')].map(
+      (el) => el.getAttribute('data-inbox-tab') ?? el.getAttribute('data-inbox-category')
+    )
+    assert.deepEqual(current, ['unread', 'billing'])
+    await h.unmount()
+  })
+
+  test('with the first page from inbox.page(): rendered on the server, hydrated, not loaded again', async ({
+    assert,
+  }) => {
+    const url = '/notifications?filter=unread'
+    restore.push(visitUrl(url))
+    const { inboxProp, gets } = await boot({
+      shared: { counts: countsOf(2, 2, NOON) },
+      pages: [{ items: [row(ID2)], nextCursor: 'c3' }],
+    })
+    const page = { url, props: { inbox: inboxProp } }
+    const initial = {
+      filter: 'unread' as const,
+      tab: null,
+      category: null,
+      notifications: {
+        data: [row(ID1, { title: 'Server row', createdAt: '2026-12-02T11:00:00.000Z' })],
+      },
+      nextCursor: 'c2',
+    }
+    const tree = app(page, <NotificationList initial={initial} locale="en-US" />)
+    const html = withoutWindow(() => renderToString(tree))
+    assert.include(html, 'Server row')
+    // The server's time is the counts' `at`: an hour after the item, in UTC.
+    assert.include(html, '1 hour ago')
+    assert.include(html, '>Today<')
+    assert.include(html, 'data-inbox-sentinel')
+    const h = await hydrateWith(html, tree)
+    assert.deepEqual(h.errors, [])
+    // No request for the page it already has.
+    assert.deepEqual(gets(), [])
+    assert.equal(view().nextCursor, 'c2')
+    assert.include(h.container.textContent!, 'Server row')
+    await h.unmount()
+  })
+
+  test('a first page of another scope than the url’s is not taken', async ({ assert }) => {
+    const url = '/notifications?filter=unread'
+    restore.push(visitUrl(url))
+    const { inboxProp, gets } = await boot()
+    const page = { url, props: { inbox: inboxProp } }
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: { data: [row(ID0, { title: 'Wrong scope' })] },
+    }
+    const tree = app(page, <NotificationList initial={initial} />)
+    const html = withoutWindow(() => renderToString(tree))
+    assert.notInclude(html, 'Wrong scope')
+    const h = await hydrateWith(html, tree)
+    assert.deepEqual(h.errors, [])
+    assert.deepEqual(gets(), ['?filter=unread'])
+    await h.unmount()
+  })
+})

@@ -153,6 +153,18 @@ export type {
   NotificationCenterTriggerProps,
 } from './notification_center.js'
 export type { NotificationCenterClasses } from './classes.js'
+export { NotificationList } from './notification_list.js'
+export type {
+  NotificationListEmptyProps,
+  NotificationListErrorProps,
+  NotificationListInitial,
+  NotificationListLabels,
+  NotificationListProps,
+} from './notification_list.js'
+export type { NotificationListClasses } from './classes.js'
+export { NotificationsProvider } from './notifications_provider.js'
+export type { NotificationsPage, NotificationsProviderProps } from './notifications_provider.js'
+export type { InboxViewInitial } from '../core/inbox_store.js'
 export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'
 

@@ -321,3 +321,24 @@ export const actionErrorClass =
 
 export const footerClass =
   'border-inbox-border text-inbox-accent hover:bg-inbox-control-hover focus-visible:ring-inbox-ring block border-t px-4 py-2.5 text-center text-sm font-medium focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset'
+
+// The list page.
+
+/**
+ * Class names added to the parts of the list page, merged over the built-in
+ * ones: the page itself, its lists, the day groups and their headings, plus
+ * the parts of its items, header and selection bar.
+ */
+export type NotificationListClasses = InboxClasses &
+  InboxHeaderClasses &
+  Partial<Record<'page' | 'list' | 'day' | 'dayHeading', string>>
+
+/** The page's root: it takes focus when the focused item leaves, without a ring. */
+export const pageClass = 'flex flex-col outline-hidden'
+
+/** A day's heading (Today, Yesterday, the date), which stays at the top while its items scroll. */
+export const dayHeadingClass =
+  'bg-inbox-surface text-inbox-muted-foreground border-inbox-border sticky top-0 z-10 border-b px-4 pt-4 pb-1.5 text-xs font-semibold tracking-wide uppercase'
+
+/** The selection bar of the list page, which stays at the bottom of the window while the page scrolls. */
+export const listSelectionClass = 'bg-inbox-surface sticky bottom-0 z-20'

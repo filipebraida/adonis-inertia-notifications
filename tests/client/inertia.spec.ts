@@ -24,8 +24,16 @@ type Listener = (event: { detail: any }) => unknown
 function fakeRouter() {
   const listeners = new Map<string, Set<Listener>>()
   const visits: Array<[string, unknown]> = []
+  const clientVisits: Array<['push' | 'replace', unknown]> = []
   return {
     visits,
+    clientVisits,
+    push(params: unknown) {
+      clientVisits.push(['push', params])
+    },
+    replace(params: unknown) {
+      clientVisits.push(['replace', params])
+    },
     on(name: string, cb: Listener) {
       if (!listeners.has(name)) listeners.set(name, new Set())
       listeners.get(name)!.add(cb)
@@ -190,6 +198,19 @@ test.group('createInertiaBindings', () => {
     router.fire('navigate', { page, type: 'visit' })
     router.fire('clientVisit', { page, replace: false })
     assert.deepEqual(seen, [{ a: 1 }, { a: 2 }])
+  })
+
+  test('setUrl is a client-side visit: push by default, replace on request, scroll and state kept', ({
+    assert,
+  }) => {
+    const { router, bindings } = setup()
+    bindings.setUrl!('/notifications?filter=unread')
+    bindings.setUrl!('/notifications', { replace: true })
+    assert.deepEqual(router.clientVisits, [
+      ['push', { url: '/notifications?filter=unread', preserveScroll: true, preserveState: true }],
+      ['replace', { url: '/notifications', preserveScroll: true, preserveState: true }],
+    ])
+    assert.lengthOf(router.visits, 0)
   })
 
   test('onPage tells where each page came from', ({ assert }) => {

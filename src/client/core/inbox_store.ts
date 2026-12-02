@@ -115,6 +115,28 @@ export interface InboxView {
   holdArrivals(hold: boolean): void
   /** Moves `pending` to the top of the list. */
   showPending(): void
+  /**
+   * Starts a view nobody uses yet on a scope, and with `items` on a first
+   * page the server already rendered (`inbox.page()`), shown without a
+   * request. Does nothing once the view loaded, while it loads, or while a
+   * component renders it: it is for the first render of the component that
+   * will show it, so the browser starts where the server render was.
+   */
+  prime(initial: InboxViewInitial): void
+}
+
+/**
+ * Where a view starts (`useNotifications({ view, initial })`): its scope,
+ * and optionally the first page the server rendered with `inbox.page()`.
+ */
+export interface InboxViewInitial {
+  filter?: InboxFilter
+  tab?: string | null
+  category?: string | null
+  /** The first page, already rendered by the server: the view starts loaded with it. */
+  items?: InboxItem[]
+  /** The cursor of the page after `items` (`null`: there is none). */
+  nextCursor?: string | null
 }
 
 /** What `batch()` does. `'delete'` is `remove()` in bulk. */
@@ -271,6 +293,49 @@ function initialView(): InboxViewState {
 /** Stable references: `getServerSnapshot` must not return a new object each call. */
 const SERVER_SHARED: InboxSharedState = Object.freeze(initialShared())
 const SERVER_VIEW: InboxViewState = Object.freeze(initialView())
+
+/**
+ * The shared state a store reaches when `hydrate()` takes this prop first:
+ * the server snapshot of a page rendered with it (the server has no store
+ * of its own per request), and of the browser's hydration, so both render
+ * the same counts, tabs and chips. A new object per call: memoize it on the
+ * prop. Without a prop, the empty state.
+ */
+export function serverSharedState(prop: InboxSharedProp | null | undefined): InboxSharedState {
+  if (prop === null || prop === undefined) return SERVER_SHARED
+  return {
+    ...initialShared(),
+    ready: true,
+    url: prop.url,
+    channel: prop.channel,
+    allowedActions: prop.allowedActions,
+    counts: prop.counts,
+    revision: prop.revision,
+    // Fields a server from before categories and tabs leaves out default.
+    categories: prop.categories ?? [],
+    tabs: prop.tabs ?? [],
+    categoryFilter: prop.categoryFilter ?? false,
+    selectable: prop.selectable ?? true,
+  }
+}
+
+/** The state a view starts in from `initial` (what `prime()` sets): its server snapshot. */
+export function serverViewState(initial: InboxViewInitial): InboxViewState {
+  return { ...initialView(), ...primed(initial) }
+}
+
+function primed(initial: InboxViewInitial): Partial<InboxViewState> {
+  const next: Partial<InboxViewState> = {}
+  if (initial.filter !== undefined) next.filter = initial.filter
+  if (initial.tab !== undefined) next.tab = initial.tab
+  if (initial.category !== undefined) next.category = initial.category
+  if (initial.items !== undefined) {
+    next.items = initial.items
+    next.nextCursor = initial.nextCursor ?? null
+    next.loaded = true
+  }
+  return next
+}
 
 /** Past this many messages during one fetch, reloading beats replaying. */
 const MAX_BUFFERED = 20
@@ -1434,6 +1499,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (!on) showPending()
       },
       showPending,
+      prime(initial) {
+        const s = vget(v)
+        if (destroyed || v.released || v.subscribers > 0 || v.waiting) return
+        if (s.loaded || s.loading) return
+        vpatch(v, primed(initial))
+      },
     }
     return v
   }

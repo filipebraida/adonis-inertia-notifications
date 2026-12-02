@@ -102,6 +102,10 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_view_all: 'View all notifications',
   inbox_update_failed: 'The notification could not be updated.',
   inbox_dismiss_error: 'Dismiss',
+  // The list page: its button of the next page, and its day headings.
+  inbox_load_more: 'Load more',
+  inbox_today: 'Today',
+  inbox_yesterday: 'Yesterday',
 
   // The link of a notification's arrival toast when the notification has no
   // actions of its own, and what it tells screen readers.

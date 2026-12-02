@@ -314,6 +314,31 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `ArrivalToastsOption`.
 - `shadcn.css` maps the inbox tokens to the shadcn/ui variables too.
 
+### Notification list page (React) and the server snapshot
+
+- `<NotificationList />` from `./react`, adapted from inertiaui/notifications:
+  the page variant of the header (tabs and chips as links), the list of its
+  own view `'page'` from the store (not an Inertia scroll prop), day
+  headings (`groupByDay`, `timeZone`), infinite scroll on the window
+  (`loadMore="scroll"`, `buffer`) or a "Load more" button, a failed next
+  page that keeps the rows, "N new" for arrivals while scrolled, per-item
+  seen tracking, a sticky selection bar, keyboard, the failed-action
+  message. The scope is synced with `?filter=`/`?tab=`/`?category=`
+  (`syncUrl`): a tab or chip adds a history entry without a request, back
+  and forward follow, a stale scope falls back in one request and replaces
+  the url. Types `NotificationListProps`, `NotificationListLabels`,
+  `NotificationListClasses`, `NotificationListInitial`,
+  `NotificationListEmptyProps`, `NotificationListErrorProps`.
+- `<NotificationsProvider page={initialPage}>`: the server snapshot of the
+  inbox from the page's shared prop and url, so the server renders the
+  bell's count and every tab and chip, and hydration matches.
+  `useNotifications({ view, initial })` starts an unused view on a scope
+  and, optionally, a first page from `inbox.page()` (`InboxViewInitial`).
+- `InertiaBindings.setUrl(url, { replace })` (optional): Inertia's
+  client-side `router.push`/`replace`, used to sync the list page's url.
+- Translation keys `inbox_load_more`, `inbox_today`, `inbox_yesterday`
+  (labels `loadMore`, `today`, `yesterday`).
+
 ### UI foundation
 
 - `adonis-inertia-notifications/theme.css`: the toast design tokens

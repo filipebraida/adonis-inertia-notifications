@@ -79,6 +79,14 @@ export interface InertiaBindings {
    */
   onRequestFailure(listener: (failure: RequestFailure) => void): () => void
   visit(url: string, opts: VisitOptions): void
+  /**
+   * Changes the address bar without a request: Inertia's client-side visit
+   * (`router.push`, or `router.replace` with `replace`), which keeps the
+   * page's props, its state and the scroll, and stores the entry in the
+   * history the way Inertia restores it on back and forward. Optional:
+   * bindings without it leave the url to `history.replaceState`.
+   */
+  setUrl?(url: string, opts?: { replace?: boolean }): void
   request(
     method: 'get' | 'post',
     url: string,
@@ -137,6 +145,8 @@ interface RouterLike {
       onFinish?: () => void
     }
   ): void
+  push(params: { url: string; preserveScroll: boolean; preserveState: boolean }): void
+  replace(params: { url: string; preserveScroll: boolean; preserveState: boolean }): void
 }
 
 interface HttpLike {
@@ -364,6 +374,14 @@ export function createInertiaBindings(
         data: data ?? undefined,
         ...extra,
       })
+    },
+
+    setUrl(url, opts = {}) {
+      // A client-side visit: no request, the same props (the inbox's
+      // shared prop keeps its identity, so the store ignores it).
+      const params = { url, preserveScroll: true, preserveState: true }
+      if (opts.replace) router.replace(params)
+      else router.push(params)
     },
 
     async request(method, url, data, headers = {}) {

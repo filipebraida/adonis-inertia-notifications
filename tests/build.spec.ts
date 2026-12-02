@@ -189,6 +189,8 @@ test.group('build output', (group) => {
     assert.isFunction(built.SelectionBar)
     assert.isFunction(built.useSelection)
     assert.isFunction(built.NotificationCenter)
+    assert.isFunction(built.NotificationList)
+    assert.isFunction(built.NotificationsProvider)
     const { files, packages } = await reachable(entry)
     const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
     const source = scanned.map(([, code]) => code).join('\n')
@@ -222,6 +224,9 @@ test.group('build output', (group) => {
       'min-h-0 flex-1 overflow-y-auto overscroll-contain',
       'border-inbox-accent bg-inbox-surface text-inbox-accent',
       'divide-inbox-border divide-y',
+      // The list page.
+      'bg-inbox-surface sticky bottom-0 z-20',
+      'bg-inbox-surface text-inbox-muted-foreground border-inbox-border sticky top-0',
     ]) {
       assert.include(source, name)
     }

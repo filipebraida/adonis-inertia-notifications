@@ -1778,9 +1778,11 @@ Keys typed into fields, on the tabs or inside a menu are left alone.
 <kbd>Escape</kbd> closes the panel and stops there: a modal around the bell
 stays open.
 
-Server rendering: the bell renders on the server from the empty server
-snapshot (no badge, the plain "Notifications" name); the badge shows right
-after hydration, so the markup matches. The panel renders only in the
+Server rendering: without `<NotificationsProvider>` the bell renders on the
+server from the empty server snapshot (no badge, the plain "Notifications"
+name) and the badge shows right after hydration; with it (see
+[the list page](#notificationlist-the-list-page)), the server already
+renders the page's count. Either way the markup matches. The panel renders only in the
 browser, through a portal into an element of its own (moved into an open
 modal `<dialog>` around the bell). Render the component in `inertia/ssr.tsx`
 too, at the same tree position, as for `<Toaster>`.
@@ -1822,6 +1824,131 @@ the item), and opening the
 panel closes the arrival toasts on screen (except one whose action is
 running). Remember that a flashed toast only reaches the client through a
 page visit or a response it reads the headers of (`fetch`/XHR).
+
+### `<NotificationList>` (the list page)
+
+Every notification on a page of its own: the header (tabs and category chips
+as real links, "Mark all as read", "Archive all"), the list with day
+headings and infinite scroll, a "N new" button for arrivals while the page
+is scrolled down, and a selection bar that stays at the bottom of the
+window.
+
+```tsx
+// inertia/pages/notifications.tsx
+import { NotificationList } from 'adonis-inertia-notifications/react'
+
+export default function Notifications() {
+  return (
+    <main>
+      <h1>Notifications</h1>
+      <NotificationList />
+    </main>
+  )
+}
+```
+
+- **Data.** The list comes from the client's store (the inbox's JSON
+  routes, view `'page'`), not from an Inertia scroll prop: actions are
+  optimistic and real-time changes show at once. `inbox.page(ctx)` still
+  exists on the server; pass its result as `initial` to render the first
+  page on the server (below).
+- **The url.** The scope lives in `?filter=`, `?tab=` and `?category=` (the
+  links of `listHref`, the page's other parameters kept, `pageName`
+  (`cursor`) dropped). A direct link opens on its tab. A scope the app does
+  not offer (a removed tab, the archive without archiving, a dropped
+  category) falls back to every item, as the header does, in one request,
+  and the address is replaced with the scope shown. A click on a tab or
+  chip switches in place and **adds a history entry** without a request
+  (Inertia's client-side `router.push`, which keeps the props, the state
+  and the scroll); back and forward come back to it. Other changes of
+  scope (the fallback, a custom header's `load`) replace the entry.
+  `syncUrl={false}` leaves the url alone.
+- **Day headings** (`groupByDay`, on by default): Today, Yesterday, then
+  the date (`inbox_today`, `inbox_yesterday`; with the year when it is not
+  this year). Each heading (`h2`) names the list of its day; J/K walk across
+  days. Days are taken in `timeZone` when given; otherwise in UTC on the
+  server and during hydration, then in the browser's time zone (the
+  headings may move once, right after hydration). Pass the user's time
+  zone when the server knows it.
+- **More.** `loadMore="scroll"` (default) loads the next page when the end
+  of the list comes within `buffer` pixels (250) of the window;
+  `loadMore="button"` shows a "Load more" button (`inbox_load_more`). A
+  failed next page keeps the rows with its own "Try again".
+- **Arrivals** wait behind "N new" while the top of the list is scrolled
+  out of the window; the button shows them, scrolls back to the list and
+  focuses the first item. Items count as seen once in the window for a
+  second. As in the reference, the page does not hold arrival toasts.
+- **Selection**, keyboard (J/K, U/E, X, Enter; Escape does nothing here)
+  and the failed-action message (cleared when the page unmounts) work as
+  in the panel.
+
+| Prop                                                                     | Default     | Description                                                                                                                |
+| ------------------------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `view`                                                                   | `'page'`    | The store view the page reads.                                                                                             |
+| `syncUrl`                                                                | `true`      | Read and write the scope in the url.                                                                                       |
+| `pageName`                                                               | `'cursor'`  | The cursor parameter dropped from the links.                                                                               |
+| `loadMore`                                                               | `'scroll'`  | `'scroll'` or `'button'`.                                                                                                  |
+| `buffer`                                                                 | `250`       | Pixels below the window where the next page starts loading.                                                                |
+| `groupByDay`                                                             | `true`      | Day headings.                                                                                                              |
+| `timeZone`                                                               | the browser | The time zone of the days (UTC until hydrated when not given).                                                             |
+| `initial`                                                                |             | The first page from `inbox.page()`, with `nextCursor` (below).                                                             |
+| `group`, `maxCount`, `locale`                                            |             | As on `<NotificationCenter>`.                                                                                              |
+| `labels`                                                                 |             | `NotificationListLabels`: the center's labels without `bell`, `bellNew`, `viewAll`; plus `loadMore`, `today`, `yesterday`. |
+| `classes`                                                                |             | `NotificationListClasses`: the item and header parts, plus `page`, `list`, `day`, `dayHeading`.                            |
+| `icons`, `iconResolver`                                                  |             | As on `<NotificationCenter>`.                                                                                              |
+| `onItemClick`, `onAction`                                                |             | As on `<NotificationCenter>`.                                                                                              |
+| `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |             | As on `<NotificationCenter>`.                                                                                              |
+| `renderHeader`                                                           |             | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay.                                      |
+
+#### Server rendering the page: `<NotificationsProvider>`
+
+Wrap the app in both entries with the page it first renders. The server
+then renders the bell's count, every tab and chip of the list page with the
+right one current (real links: they work before the JavaScript loads and
+open in a new tab), and the browser hydrates the same markup:
+
+```tsx
+// inertia/app.tsx and inertia/ssr.tsx, in createInertiaApp
+setup: ({ el, App, props }) => (
+  <NotificationsProvider page={props.initialPage}>
+    <App {...props} />
+  </NotificationsProvider>
+)
+// app.tsx: hydrateRoot(el, ...) with that tree; ssr.tsx: return that tree.
+```
+
+`page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
+`url`); `now` defaults to the counts' `at`, the server's clock when it read
+them, so relative times and day headings agree on both sides until the
+browser's clock takes over. Only the first render reads it.
+
+To render the first page of items too, return `inbox.page(ctx)` from the
+route and hand it to the list with the cursor Inertia reports:
+
+```tsx
+// controller
+return inertia.render('notifications', await inbox.page(ctx))
+
+// page
+const { props, scrollProps } = usePage() // props: filter, tab, category, notifications
+<NotificationList
+  initial={{ ...props, nextCursor: scrollProps?.notifications?.nextPage ?? null }}
+/>
+```
+
+It is taken only when its scope is the url's (`inbox.page()` reads `?tab=`
+and `?category=`, not `?filter=`: pass `{ filter }` to it on an Unread
+link). The list then shows those rows without loading them again and
+continues from `nextCursor`. Without `initial`, the server renders the
+header and the loading state.
+
+`useNotifications({ view, initial })` is what the list uses: a view nobody
+renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and
+the server and the hydration render it from there.
+
+In tests, the page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
+`[data-inbox-list]` (one per day), `[data-inbox-load-more]` and
+`[data-inbox-sentinel]`, plus the panel's.
 
 ### Translations and icons
 
@@ -1917,6 +2044,9 @@ The keys and their English defaults:
 | `inbox_view_all`                  | `View all notifications`                 |
 | `inbox_update_failed`             | `The notification could not be updated.` |
 | `inbox_dismiss_error`             | `Dismiss`                                |
+| `inbox_load_more`                 | `Load more`                              |
+| `inbox_today`                     | `Today`                                  |
+| `inbox_yesterday`                 | `Yesterday`                              |
 | `inbox_toast_view`                | `View`                                   |
 | `inbox_toast_view_alt`            | `Also in your notifications.`            |
 
@@ -2091,7 +2221,9 @@ The client modules never touch `window`, `document` or `BroadcastChannel` at
 import time. Call `initNotifications()` only in the browser entry
 (`inertia/app.tsx`), never in `inertia/ssr.tsx`. On the server the hooks render
 the empty state (no counts, no toasts) and fill in after hydration, so the
-markup always matches. `<Toaster>` renders nothing on the server and during
+markup always matches; wrap the app in `<NotificationsProvider
+page={props.initialPage}>` in both entries to render the inbox's counts,
+tabs and chips (and a list page's first page) on the server instead. `<Toaster>` renders nothing on the server and during
 hydration; render it in `inertia/ssr.tsx` anyway, at the same tree position
 as in the browser entry (next to `<App>`), or the `useId` values under `<App>`
 differ between the server and the client.

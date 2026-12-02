@@ -21,6 +21,7 @@ import type { InboxItem } from '../../wire.js'
 import type { InboxApi, InboxState } from '../core/inbox_store.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import { cn } from '../ui/cn.js'
+import { groupByDay } from '../ui/day_groups.js'
 import { groupItems, itemControls, runItemControl, type InboxItemLabels } from '../ui/inbox_item.js'
 import {
   emptyText,
@@ -31,7 +32,7 @@ import {
 } from '../ui/notification_center.js'
 import { createSeenTracker, type SeenTracker } from '../ui/seen_tracker.js'
 import * as styles from './classes.js'
-import type { NotificationCenterClasses } from './classes.js'
+import type { NotificationCenterClasses, NotificationListClasses } from './classes.js'
 import { ItemGroup } from './item_group.js'
 import type { NotificationItemProps } from './notification_item.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
@@ -105,12 +106,19 @@ const clock = createClock()
 /**
  * The current time for the relative times of a list, updated each minute
  * while `active` (an open panel, a page on screen). Items start no timer.
+ * `serverNow` is the time of a server render and of the browser's
+ * hydration of it (a time both agree on, such as the page's `counts.at`):
+ * the live clock takes over right after.
  */
-export function useMinuteClock(active: boolean): number {
+export function useMinuteClock(active: boolean, serverNow?: number): number {
+  const getServerSnapshot = useCallback(
+    () => (serverNow === undefined ? clock.getSnapshot() : serverNow),
+    [serverNow]
+  )
   return useSyncExternalStore(
     active ? clock.subscribe : subscribeNothing,
     clock.getSnapshot,
-    clock.getSnapshot
+    getServerSnapshot
   )
 }
 
@@ -299,7 +307,7 @@ export interface InboxListBodyProps extends InboxListRenderProps {
   group: boolean
   locale?: string
   labels?: InboxListBodyLabels
-  classes?: NotificationCenterClasses
+  classes?: NotificationCenterClasses & NotificationListClasses
   icons?: Readonly<Record<string, IconValue>>
   iconResolver?: ReactIconResolver | null
   onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
@@ -310,9 +318,19 @@ export interface InboxListBodyProps extends InboxListRenderProps {
   sentinelRef: Ref<HTMLDivElement>
   /** The "N new" button: show the held items (and scroll to them). */
   onShowPending: () => void
+  /**
+   * How the next page loads: `scroll` renders the sentinel (`sentinelRef`)
+   * that the caller watches, `button` a "Load more" button. Defaults to `scroll`.
+   */
+  loadMore?: 'scroll' | 'button'
+  /**
+   * Splits the items under day headings (Today, Yesterday, the date), in
+   * this time zone; `idPrefix` names the headings, which name their lists.
+   */
+  byDay?: { timeZone: string; idPrefix: string } | null
 }
 
-const NO_CLASSES: NotificationCenterClasses = {}
+const NO_CLASSES: NotificationCenterClasses & NotificationListClasses = {}
 
 /**
  * The content of a list's scroller: the "N new" button, then the spinner,
@@ -336,12 +354,29 @@ export function InboxListBody({
   itemRef,
   sentinelRef,
   onShowPending,
+  loadMore: loadMoreMode = 'scroll',
+  byDay = null,
   renderItem,
   renderEmpty,
   renderLoading,
   renderError,
 }: InboxListBodyProps) {
   const groups = useMemo(() => groupItems(state.items, group), [state.items, group])
+  const today = listLabel(labels, 'today')
+  const yesterday = listLabel(labels, 'yesterday')
+  const timeZone = byDay?.timeZone
+  const days = useMemo(
+    () =>
+      timeZone === undefined
+        ? null
+        : groupByDay(groups, (entry) => entry.item.createdAt, {
+            now,
+            timeZone,
+            locale,
+            labels: { today, yesterday },
+          }),
+    [groups, now, timeZone, locale, today, yesterday]
+  )
   const list = listState(state)
   const load = state.load
   const loadMore = state.loadMore
@@ -411,58 +446,100 @@ export function InboxListBody({
   } else {
     // A failed next page keeps the rows, with its own retry of that page.
     const failed = state.moreFailed && !state.loading ? state.error : null
+    const itemGroups = (entries: typeof groups) =>
+      entries.map((entry) => (
+        <ItemGroup
+          key={entry.key}
+          group={entry}
+          now={now}
+          locale={locale}
+          selectable={state.selectable}
+          selectedIds={selection.selectedIds}
+          onSelect={state.selectable ? selection.toggle : undefined}
+          labels={labels}
+          classes={classes}
+          icons={icons}
+          iconResolver={iconResolver}
+          onItemClick={onItemClick}
+          onAction={onAction}
+          renderItem={renderItem}
+          itemRef={itemRef}
+        />
+      ))
+    const listProps = {
+      'role': 'list',
+      'data-inbox-list': '',
+      'data-inbox-selecting': selection.selecting ? '' : undefined,
+      'className': cn(styles.inboxListClass, classes.list),
+    }
+    let next: ReactNode = null
+    if (failed !== null) {
+      next = (
+        <div data-inbox-more-failed="" className={styles.stateClass}>
+          {errorBlock(true, failed, () => void loadMore())}
+        </div>
+      )
+    } else if (state.nextCursor !== null && loadMoreMode === 'button') {
+      next = (
+        <div className={styles.loadingMoreClass}>
+          <button
+            type="button"
+            data-inbox-load-more=""
+            aria-busy={state.loading || undefined}
+            aria-disabled={state.loading || undefined}
+            className={styles.itemSecondaryActionClass}
+            onClick={() => void loadMore()}
+          >
+            {listLabel(labels, 'loadMore')}
+          </button>
+        </div>
+      )
+    } else if (state.nextCursor !== null) {
+      next = (
+        <div
+          ref={sentinelRef}
+          aria-hidden="true"
+          data-inbox-sentinel=""
+          className={styles.loadingMoreClass}
+        >
+          {state.loading && (
+            <Icon
+              name="spinner"
+              context="inbox"
+              icons={icons}
+              resolver={iconResolver}
+              className={styles.spinnerClass}
+            />
+          )}
+        </div>
+      )
+    }
     content = (
       <>
-        <ul
-          role="list"
-          data-inbox-list=""
-          data-inbox-selecting={selection.selecting ? '' : undefined}
-          className={cn(styles.inboxListClass, classes.list)}
-        >
-          {groups.map((entry) => (
-            <ItemGroup
-              key={entry.key}
-              group={entry}
-              now={now}
-              locale={locale}
-              selectable={state.selectable}
-              selectedIds={selection.selectedIds}
-              onSelect={state.selectable ? selection.toggle : undefined}
-              labels={labels}
-              classes={classes}
-              icons={icons}
-              iconResolver={iconResolver}
-              onItemClick={onItemClick}
-              onAction={onAction}
-              renderItem={renderItem}
-              itemRef={itemRef}
-            />
-          ))}
-        </ul>
-        {failed !== null ? (
-          <div data-inbox-more-failed="" className={styles.stateClass}>
-            {errorBlock(true, failed, () => void loadMore())}
-          </div>
+        {days === null || byDay === null ? (
+          <ul {...listProps}>{itemGroups(groups)}</ul>
         ) : (
-          state.nextCursor !== null && (
-            <div
-              ref={sentinelRef}
-              aria-hidden="true"
-              data-inbox-sentinel=""
-              className={styles.loadingMoreClass}
-            >
-              {state.loading && (
-                <Icon
-                  name="spinner"
-                  context="inbox"
-                  icons={icons}
-                  resolver={iconResolver}
-                  className={styles.spinnerClass}
-                />
-              )}
-            </div>
-          )
+          // One list per day, named by its heading: J/K still walk every item.
+          days.map((day) => {
+            const headingId = `${byDay.idPrefix}-${day.key}`
+            return (
+              <div key={day.key} data-inbox-day={day.key} className={classes.day}>
+                <h2
+                  id={headingId}
+                  // The date's text follows the locale, which a server may not share.
+                  suppressHydrationWarning
+                  className={cn(styles.dayHeadingClass, classes.dayHeading)}
+                >
+                  {day.label}
+                </h2>
+                <ul {...listProps} aria-labelledby={headingId}>
+                  {itemGroups(day.entries)}
+                </ul>
+              </div>
+            )
+          })
         )}
+        {next}
       </>
     )
   }

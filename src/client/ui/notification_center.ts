@@ -849,6 +849,11 @@ export interface InboxListLabels {
   dismissError?: TranslationValue
   /** The panel's link to the full page (`href`). */
   viewAll?: TranslationValue
+  /** The list page's button of the next page (`loadMore="button"`). */
+  loadMore?: TranslationValue
+  /** The day headings of the list page (`groupByDay`); other days show their date. */
+  today?: TranslationValue
+  yesterday?: TranslationValue
 }
 
 const LIST_LABEL_KEYS = {
@@ -862,6 +867,9 @@ const LIST_LABEL_KEYS = {
   updateFailed: 'inbox_update_failed',
   dismissError: 'inbox_dismiss_error',
   viewAll: 'inbox_view_all',
+  loadMore: 'inbox_load_more',
+  today: 'inbox_today',
+  yesterday: 'inbox_yesterday',
 } as const satisfies Record<keyof InboxListLabels, TranslationKey>
 
 /** The text of a list label: the one given, else the translation. */

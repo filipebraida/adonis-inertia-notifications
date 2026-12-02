@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react'
+import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import type { ActionData, InboxItem } from '../../wire.js'
 import type { ActionClick } from '../core/toast_store.js'
@@ -9,7 +9,14 @@ import {
   type InboxState,
   type InboxView,
 } from '../core/index.js'
+import {
+  DEFAULT_VIEW,
+  serverViewState,
+  type InboxSharedState,
+  type InboxViewInitial,
+} from '../core/inbox_store.js'
 import { resolveClientStores, type ClientStores } from './client.js'
+import { InboxSnapshotContext, ViewInitialContext } from './notifications_provider.js'
 
 /** The actions every view shares (they apply to all of them). */
 export type InboxSharedActions = Pick<
@@ -50,6 +57,14 @@ export interface UseNotificationsOptions {
    * component reading it unmounts. Defaults to `'default'` (never released).
    */
   view?: string
+  /**
+   * Where the view starts when nothing renders it yet: its scope, and the
+   * first page the server rendered (`inbox.page()`). It is also what the
+   * server renders, and what the browser's hydration renders, so both agree
+   * (with `NotificationsProvider` for the shared state). Ignored once the
+   * view is rendered or loaded. Keep it stable (`useMemo`).
+   */
+  initial?: InboxViewInitial
 }
 
 /**
@@ -111,17 +126,35 @@ export function useNotifications(opts: UseNotificationsOptions = {}): InboxState
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
   const { inbox } = stores
+  const name = opts.view ?? DEFAULT_VIEW
   // Idempotent: the view is created on first use and kept by name.
-  const view = inbox.view(opts.view)
-  const shared = useSyncExternalStore(
-    inbox.store.subscribe,
-    inbox.store.getSnapshot,
-    inbox.store.getServerSnapshot
+  const view = inbox.view(name)
+  const scoped = useContext(ViewInitialContext)
+  const initial = opts.initial ?? (scoped?.view === name ? scoped.initial : undefined)
+  // Before the first read, so the browser's first render (the hydration
+  // included) starts where the server's did. A no-op once anything renders
+  // the view; never on the server, whose stores outlive the request.
+  if (initial && typeof window !== 'undefined') view.prime(initial)
+  const shared = useSharedState(stores)
+  const serverView = useMemo(() => (initial ? serverViewState(initial) : null), [initial])
+  const getServerView = useCallback(
+    () => serverView ?? view.store.getServerSnapshot(),
+    [serverView, view]
   )
-  const list = useSyncExternalStore(
-    view.store.subscribe,
-    view.store.getSnapshot,
-    view.store.getServerSnapshot
-  )
+  const list = useSyncExternalStore(view.store.subscribe, view.store.getSnapshot, getServerView)
   return { ...shared, ...list, ...sharedActionsOf(stores), ...viewActionsOf(inbox, view) }
+}
+
+/**
+ * Internal (components): the shared state, with the provider's snapshot
+ * (`NotificationsProvider`) as the server's and the hydration's.
+ */
+export function useSharedState({ inbox }: ClientStores): InboxSharedState {
+  const snapshot = useContext(InboxSnapshotContext)
+  const serverShared = snapshot?.shared
+  const getServerShared = useCallback(
+    () => serverShared ?? inbox.store.getServerSnapshot(),
+    [serverShared, inbox]
+  )
+  return useSyncExternalStore(inbox.store.subscribe, inbox.store.getSnapshot, getServerShared)
 }

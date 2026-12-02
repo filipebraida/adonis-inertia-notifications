@@ -3,7 +3,13 @@ import { test } from '@japa/runner'
 
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { inboxStats, itemHref, unreadCount } from '../../src/client/core/inbox_store.ts'
+import {
+  inboxStats,
+  itemHref,
+  serverSharedState,
+  serverViewState,
+  unreadCount,
+} from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -2081,5 +2087,85 @@ test.group('Inbox views | listeners and records', () => {
     await previous
     assert.equal(inboxStats(api).tracked, 0)
     assert.equal(inboxStats(api).steps, 0)
+  })
+})
+
+test.group('Inbox views | server snapshots and prime', () => {
+  test('serverSharedState: what hydrate() makes of the prop, ready, without touching a store', ({
+    assert,
+  }) => {
+    const p = prop({
+      counts: counts(4, 3, 77),
+      tabs: [{ key: 'urgent', label: 'Urgent', unread: 2 }],
+    })
+    const snapshot = serverSharedState(p)
+    const { api } = inboxWith()
+    api.hydrate(p)
+    const hydrated = api.store.getSnapshot()
+    assert.deepEqual(snapshot, hydrated)
+    assert.isTrue(snapshot.ready)
+    // Without a prop (logged out, or a page that does not share it): the empty state.
+    assert.isFalse(serverSharedState(null).ready)
+    assert.isFalse(serverSharedState(undefined).ready)
+    assert.strictEqual(serverSharedState(null), serverSharedState(undefined))
+  })
+
+  test('serverViewState: the scope, and the first page when given (loaded, no request)', ({
+    assert,
+  }) => {
+    const empty = serverViewState({ filter: 'unread', tab: null, category: 'billing' })
+    assert.deepInclude(empty, {
+      filter: 'unread',
+      tab: null,
+      category: 'billing',
+      items: [],
+      loaded: false,
+      loading: false,
+    })
+    const page = serverViewState({ filter: 'all', items: [item(A)], nextCursor: 'c2' })
+    assert.deepInclude(page, { loaded: true, nextCursor: 'c2' })
+    assert.deepEqual(ids(page.items), [A])
+  })
+
+  test('prime: an unused view starts on the scope (and page) given, without a request', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith({ [`get ${BASE}?cursor=c2`]: list([item(C)]) })
+    api.hydrate(prop())
+    const view = api.view('page')
+    view.prime({ filter: 'unread', tab: null, category: null })
+    assert.deepInclude(view.store.getSnapshot(), { filter: 'unread', loaded: false })
+    // Primed again with a page: still unused, so it takes it.
+    view.prime({ filter: 'all', items: [item(A), item(B)], nextCursor: 'c2' })
+    const s = view.store.getSnapshot()
+    assert.deepInclude(s, { filter: 'all', loaded: true, nextCursor: 'c2', loading: false })
+    assert.deepEqual(ids(s.items), [A, B])
+    assert.lengthOf(urls(), 0)
+    // The next page follows the primed cursor.
+    await view.loadMore()
+    assert.deepEqual(ids(view.store.getSnapshot().items), [A, B, C])
+  })
+
+  test('prime does nothing to a view that loaded, is loading, or is rendered', async ({
+    assert,
+  }) => {
+    const { api } = inboxWith({ [`get ${BASE}`]: list([item(A)]) })
+    api.hydrate(prop())
+    const loaded = api.view('one')
+    await loaded.load()
+    loaded.prime({ filter: 'unread' })
+    assert.equal(loaded.store.getSnapshot().filter, 'all')
+
+    const loading = api.view('two')
+    const pending = loading.load()
+    loading.prime({ filter: 'unread' })
+    assert.equal(loading.store.getSnapshot().filter, 'all')
+    await pending
+
+    const rendered = api.view('three')
+    const off = rendered.store.subscribe(() => {})
+    rendered.prime({ filter: 'unread' })
+    assert.equal(rendered.store.getSnapshot().filter, 'all')
+    off()
   })
 })
