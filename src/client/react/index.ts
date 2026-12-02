@@ -118,6 +118,27 @@ export type { ItemGroupProps } from './item_group.js'
 export { Tooltip } from './tooltip.js'
 export type { TooltipProps } from './tooltip.js'
 export type { InboxClasses, ToastClasses } from './classes.js'
+export { InboxHeader } from './inbox_header.js'
+export type { InboxHeaderProps } from './inbox_header.js'
+export { SelectionBar } from './selection_bar.js'
+export type { SelectionBarProps } from './selection_bar.js'
+export { useSelection } from './use_selection.js'
+export type { Selection } from './use_selection.js'
+export type { InboxHeaderClasses } from './classes.js'
+export {
+  batchControls,
+  inboxTabs,
+  listHref,
+  listScope,
+  tabForKey,
+  toggleSelected,
+} from '../core/index.js'
+export type {
+  InboxHeaderLabels,
+  InboxScope,
+  InboxTabProps,
+  SelectionBarLabels,
+} from '../core/index.js'
 export type { IconComponent, IconValue, ReactIconResolver } from './parts.js'
 export type { ToastPosition } from '../../wire.js'
 

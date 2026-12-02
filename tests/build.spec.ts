@@ -141,6 +141,8 @@ test.group('build output', (group) => {
     assert.include(theme, '--color-toast-surface')
     // The item's controls are placed by the theme (hover devices and touch screens).
     assert.include(theme, '.notifications-inbox-controls {')
+    // The tabs and chips fade at their edges (the header).
+    assert.include(theme, '.notifications-inbox-fade {')
     assert.include(shadcn, '--color-toast-surface: var(--popover)')
     assert.notInclude(theme, 'iui-')
   })
@@ -178,6 +180,9 @@ test.group('build output', (group) => {
     assert.isFunction(built.Toaster)
     assert.isFunction(built.NotificationItem)
     assert.isFunction(built.ItemGroup)
+    assert.isFunction(built.InboxHeader)
+    assert.isFunction(built.SelectionBar)
+    assert.isFunction(built.useSelection)
     const { files, packages } = await reachable(entry)
     const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
     const source = scanned.map(([, code]) => code).join('\n')
@@ -198,6 +203,12 @@ test.group('build output', (group) => {
       'border-inbox-accent text-inbox-accent hover:bg-inbox-accent-subtle',
       'bg-inbox-tooltip text-inbox-tooltip-foreground',
       'group-data-[read=false]/item:font-semibold',
+      // The header and the selection bar.
+      'notifications-inbox-fade border-inbox-border',
+      'aria-selected:border-inbox-accent aria-selected:text-inbox-accent',
+      'aria-pressed:border-inbox-accent aria-pressed:bg-inbox-accent-subtle',
+      'border-inbox-border bg-inbox-surface text-inbox-foreground rounded-inbox',
+      'accent-inbox-accent size-4 cursor-pointer',
     ]) {
       assert.include(source, name)
     }

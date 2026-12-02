@@ -185,3 +185,78 @@ export const tooltipClass =
  */
 export const tooltipShortcutClass =
   'inline-block h-4 min-w-4 content-center rounded border border-current/30 px-1 text-center font-sans text-[0.625rem] leading-none opacity-80 [text-box:trim-both_cap_alphabetic]'
+
+// The header of the notification center (title, bulk actions, the more
+// actions menu, tabs and category chips) and the selection bar.
+
+/**
+ * Class names added to the parts of the header and the selection bar,
+ * merged over the built-in ones.
+ */
+export type InboxHeaderClasses = Partial<
+  Record<'header' | 'tab' | 'category' | 'menu' | 'control' | 'selection', string>
+>
+
+export const headerClass = 'flex shrink-0 flex-col'
+
+export const panelHeaderClass = 'flex items-center justify-between gap-3 px-4 pt-3 pb-1'
+
+/**
+ * The top row of a list page, which has the page's heading instead of a
+ * title: the tabs, then the bulk actions, which wrap above the tabs on a
+ * narrow screen.
+ */
+export const listToolbarClass =
+  'border-inbox-border flex flex-wrap-reverse items-stretch border-b pe-4'
+
+/** The tabs of a list page, whose border lies over the row's, so the selected tab's line sits on it as in the panel. */
+export const listTabListClass =
+  'notifications-inbox-fade border-inbox-border -mb-px flex min-w-0 flex-auto gap-1 overflow-x-auto border-b ps-2.5 pe-8 [scrollbar-width:none]'
+
+export const listActionsClass = '-me-1.5 flex shrink-0 items-center gap-1 py-2 ps-2.5'
+
+export const panelTitleClass = 'text-inbox-foreground text-base font-semibold'
+
+/** The buttons in the header, whose text lines up with the panel's padding. */
+export const panelActionsClass = '-me-1.5 flex items-center gap-1'
+
+export const textButtonClass =
+  'text-inbox-muted-foreground hover:text-inbox-foreground focus-visible:ring-inbox-ring rounded-md px-1.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-hidden aria-disabled:pointer-events-none aria-disabled:opacity-50'
+
+/** The menu of the header's "More actions" button, with "Archive all". */
+export const menuClass =
+  'border-inbox-border bg-inbox-surface text-inbox-foreground rounded-inbox m-0 w-max min-w-48 border p-1 shadow-lg'
+
+export const menuItemClass =
+  'hover:bg-inbox-control-hover focus-visible:bg-inbox-control-hover flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-hidden aria-disabled:pointer-events-none aria-disabled:opacity-50'
+
+export const menuIconClass = 'text-inbox-icon size-4 shrink-0'
+
+export const menuButtonIconClass = 'size-4'
+
+export const tabListClass =
+  'notifications-inbox-fade border-inbox-border flex shrink-0 gap-1 overflow-x-auto border-b ps-2.5 pe-8 [scrollbar-width:none]'
+
+/** A tab: a button of the panel's tab list (`aria-selected`) or a link of a list page (`aria-current`). */
+export const tabClass =
+  'text-inbox-muted-foreground hover:text-inbox-foreground focus-visible:ring-inbox-ring aria-selected:border-inbox-accent aria-selected:text-inbox-accent aria-[current=page]:border-inbox-accent aria-[current=page]:text-inbox-accent -mb-px inline-flex shrink-0 items-center gap-1.5 rounded-t-md border-b-2 border-transparent px-1.5 py-2 text-sm font-medium focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset'
+
+export const tabCountClass =
+  'bg-inbox-accent-subtle text-inbox-accent rounded-full px-1.5 text-xs/5 tabular-nums'
+
+export const categoryListClass =
+  'notifications-inbox-fade border-inbox-border flex shrink-0 gap-1.5 overflow-x-auto border-b ps-4 pe-8 py-2 [scrollbar-width:none]'
+
+/** A category chip: a toggle in the panel (`aria-pressed`) or a link of a list page (`aria-current`). */
+export const categoryClass =
+  'border-inbox-border text-inbox-muted-foreground hover:bg-inbox-control-hover hover:text-inbox-foreground focus-visible:ring-inbox-ring aria-pressed:border-inbox-accent aria-pressed:bg-inbox-accent-subtle aria-pressed:text-inbox-accent aria-[current=page]:border-inbox-accent aria-[current=page]:bg-inbox-accent-subtle aria-[current=page]:text-inbox-accent inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:outline-hidden'
+
+export const categoryCountClass = 'text-inbox-accent tabular-nums'
+
+/** The bar below the list while items are selected. */
+export const selectionBarClass =
+  'border-inbox-border flex shrink-0 items-center justify-between gap-3 border-t px-4 py-1.5'
+
+export const selectAllClass = 'text-inbox-foreground flex items-center gap-2 text-sm font-medium'
+
+export const selectAllCheckboxClass = 'accent-inbox-accent size-4 cursor-pointer'

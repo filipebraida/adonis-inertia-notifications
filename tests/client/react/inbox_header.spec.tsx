@@ -1,0 +1,410 @@
+// Adapted from inertiaui/notifications (react/src/InboxHeader.tsx behaviour, js/notificationCenter.test.ts), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import { InboxHeader, type InboxHeaderProps } from '../../../src/client/react/index.ts'
+import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings } from '../helpers.ts'
+import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
+
+const fullCounts = (unread: number): InboxCounts => ({
+  unread,
+  unseen: unread,
+  at: 1,
+  categories: { billing: unread > 0 ? 1 : 0, security: 0 },
+  tabs: { urgent: unread > 0 ? 2 : 0 },
+})
+
+async function boot(over: Partial<InboxSharedProp> = {}, items: InboxItem[] = [item(ID1)]) {
+  const bindings = fakeBindings()
+  const c = over.counts ?? fullCounts(5)
+  bindings.respond((req) =>
+    req.method === 'get'
+      ? ok({ items, nextCursor: null, counts: c })
+      : ok({ change: { action: 'read', ids: [] }, counts: c })
+  )
+  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  await act(async () => {
+    bindings.emitPage({ inbox: prop({ counts: c, ...over }) })
+  })
+  const gets = () => bindings.requests.filter((r) => r.method === 'get').map((r) => r.url)
+  const posts = () => bindings.requests.filter((r) => r.method === 'post')
+  return { bindings, client, gets, posts }
+}
+
+function mount(props: Partial<InboxHeaderProps> = {}) {
+  const view = render(
+    <InboxHeader variant="panel" titleId="inbox-title" view="center" {...props} />
+  )
+  const root = view.container
+  const tab = (key: string) => root.querySelector<HTMLElement>(`[data-inbox-tab="${key}"]`)!
+  const tabs = () => [...root.querySelectorAll<HTMLElement>('[data-inbox-tab]')]
+  const chip = (key: string) => root.querySelector<HTMLElement>(`[data-inbox-category="${key}"]`)!
+  const readAll = () => root.querySelector<HTMLElement>('[data-inbox-read-all]')
+  const menuButton = () => root.querySelector<HTMLButtonElement>('[data-inbox-menu-button]')
+  const menu = () => root.querySelector<HTMLElement>('[data-inbox-menu]')
+  return { view, root, tab, tabs, chip, readAll, menuButton, menu }
+}
+
+const settle = () => act(async () => await tick())
+
+/** Runs `fn` as if on a server: no `window` and no `document` globals. */
+function withoutWindow<T>(fn: () => T): T {
+  const names = ['window', 'document'] as const
+  const descriptors = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name)!)
+  for (const name of names) Reflect.deleteProperty(globalThis, name)
+  try {
+    return fn()
+  } finally {
+    names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
+  }
+}
+
+test.group('InboxHeader', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('the panel header: title, actions, tabs with their counts, category chips', async ({
+    assert,
+  }) => {
+    await boot()
+    const { root, tab, tabs, chip, readAll, menuButton } = mount()
+
+    const title = root.querySelector('h2')!
+    assert.equal(title.id, 'inbox-title')
+    assert.equal(title.textContent, 'Notifications')
+    assert.equal(readAll()!.textContent, 'Mark all as read')
+    assert.isNull(readAll()!.getAttribute('aria-disabled'))
+    assert.equal(menuButton()!.getAttribute('aria-haspopup'), 'menu')
+    assert.equal(menuButton()!.getAttribute('aria-label'), 'More actions')
+    assert.equal(menuButton()!.getAttribute('aria-expanded'), 'false')
+
+    const list = root.querySelector('[role="tablist"]')!
+    assert.equal(list.getAttribute('aria-labelledby'), 'inbox-title')
+    assert.deepEqual(
+      tabs().map((t) => [t.dataset.inboxTab, t.textContent, t.getAttribute('role')]),
+      [
+        ['all', 'All', 'tab'],
+        ['unread', 'Unread 5', 'tab'],
+        ['archived', 'Archived', 'tab'],
+        ['urgent', 'Urgent 2', 'tab'],
+      ]
+    )
+    // One tab stop: the selected tab.
+    assert.equal(tab('all').getAttribute('aria-selected'), 'true')
+    assert.equal(tab('all').tabIndex, 0)
+    assert.equal(tab('unread').getAttribute('aria-selected'), 'false')
+    assert.equal(tab('unread').tabIndex, -1)
+
+    const chips = root.querySelector('[role="group"][aria-label="Categories"]')!
+    assert.isNotNull(chips)
+    assert.equal(chip('').textContent, 'All categories')
+    assert.equal(chip('').getAttribute('aria-pressed'), 'true')
+    assert.equal(chip('billing').textContent, 'Cobrança 1')
+    assert.equal(chip('billing').getAttribute('aria-pressed'), 'false')
+    // No unread: no count.
+    assert.equal(chip('security').textContent, 'Security')
+  })
+
+  test('a click on a tab loads its list in the view, keeping the category', async ({ assert }) => {
+    const { gets } = await boot()
+    const { tab, chip } = mount()
+
+    await act(async () => fireEvent.click(chip('billing')))
+    assert.equal(gets().at(-1), `${BASE}?category=billing`)
+    assert.equal(chip('billing').getAttribute('aria-pressed'), 'true')
+    assert.equal(chip('').getAttribute('aria-pressed'), 'false')
+
+    await act(async () => fireEvent.click(tab('unread')))
+    assert.equal(gets().at(-1), `${BASE}?filter=unread&category=billing`)
+    assert.equal(tab('unread').getAttribute('aria-selected'), 'true')
+    assert.equal(tab('unread').tabIndex, 0)
+
+    // A configured tab lists all of its items, in the same category.
+    await act(async () => fireEvent.click(tab('urgent')))
+    assert.equal(gets().at(-1), `${BASE}?tab=urgent&category=billing`)
+    assert.equal(tab('urgent').getAttribute('aria-selected'), 'true')
+
+    // Back to a built-in tab leaves the configured one.
+    await act(async () => fireEvent.click(tab('archived')))
+    assert.equal(gets().at(-1), `${BASE}?filter=archived&category=billing`)
+
+    // "All categories" clears the category.
+    await act(async () => fireEvent.click(chip('')))
+    assert.equal(gets().at(-1), `${BASE}?filter=archived`)
+  })
+
+  test('the arrow keys, Home and End select and focus a tab, wrapping around', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const { tab } = mount()
+    tab('all').focus()
+
+    await act(async () => fireEvent.keyDown(tab('all'), { key: 'ArrowRight' }))
+    assert.equal(gets().at(-1), `${BASE}?filter=unread`)
+    assert.strictEqual(document.activeElement, tab('unread'))
+    assert.equal(tab('unread').getAttribute('aria-selected'), 'true')
+
+    await act(async () => fireEvent.keyDown(tab('unread'), { key: 'End' }))
+    assert.equal(gets().at(-1), `${BASE}?tab=urgent`)
+    assert.strictEqual(document.activeElement, tab('urgent'))
+
+    await act(async () => fireEvent.keyDown(tab('urgent'), { key: 'ArrowRight' }))
+    // The http layer leaves the default filter out.
+    assert.equal(gets().at(-1), BASE)
+    assert.strictEqual(document.activeElement, tab('all'))
+
+    await act(async () => fireEvent.keyDown(tab('all'), { key: 'ArrowLeft' }))
+    assert.strictEqual(document.activeElement, tab('urgent'))
+
+    await act(async () => fireEvent.keyDown(tab('urgent'), { key: 'Home' }))
+    assert.strictEqual(document.activeElement, tab('all'))
+
+    // Other keys are left alone (and to the list's shortcuts).
+    const before = gets().length
+    const event = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
+    await act(async () => tab('all').dispatchEvent(event))
+    assert.equal(gets().length, before)
+    assert.isFalse(event.defaultPrevented)
+  })
+
+  test('the arrow keys follow the reading direction', async ({ assert }) => {
+    await boot()
+    const { root, tab } = mount()
+    root.querySelector<HTMLElement>('[role="tablist"]')!.style.direction = 'rtl'
+    tab('all').focus()
+    await act(async () => fireEvent.keyDown(tab('all'), { key: 'ArrowRight' }))
+    assert.strictEqual(document.activeElement, tab('urgent'))
+  })
+
+  test('mark all as read is disabled with no unread in the scope, and hidden in the archive', async ({
+    assert,
+  }) => {
+    const { posts } = await boot({ counts: fullCounts(0) })
+    const { tab, readAll } = mount()
+    assert.equal(readAll()!.getAttribute('aria-disabled'), 'true')
+    await act(async () => fireEvent.click(readAll()!))
+    assert.lengthOf(posts(), 0)
+
+    await act(async () => fireEvent.click(tab('archived')))
+    assert.isNull(readAll())
+  })
+
+  test('mark all as read marks the scope of the view', async ({ assert }) => {
+    const { posts } = await boot()
+    const { tab, readAll } = mount()
+    await act(async () => fireEvent.click(tab('urgent')))
+    await settle()
+    await act(async () => fireEvent.click(readAll()!))
+    assert.equal(posts().at(-1)!.url, `${BASE}/read`)
+    assert.equal((posts().at(-1)!.data as { tab?: string }).tab, 'urgent')
+  })
+
+  test('"Archive all" is in the more actions menu only while archiving is allowed', async ({
+    assert,
+  }) => {
+    await boot({ allowedActions: ['read', 'unread', 'delete'] })
+    const { tabs, menuButton } = mount()
+    assert.isNull(menuButton())
+    assert.notInclude(
+      tabs().map((t) => t.dataset.inboxTab),
+      'archived'
+    )
+  })
+
+  test('the more actions menu archives all of the view and closes', async ({ assert }) => {
+    const { client, posts } = await boot()
+    await act(async () => {
+      await client.inbox.view('center').load()
+    })
+    const { menuButton, menu } = mount()
+    assert.isNull(menu())
+
+    await act(async () => fireEvent.click(menuButton()!))
+    assert.isNotNull(menu())
+    assert.equal(menu()!.getAttribute('role'), 'menu')
+    assert.equal(menuButton()!.getAttribute('aria-expanded'), 'true')
+    assert.equal(menuButton()!.getAttribute('aria-controls'), menu()!.id)
+    // Nested in the header (inside the panel).
+    assert.isTrue(menuButton()!.parentElement!.parentElement!.contains(menu()))
+    const archiveAll = menu()!.querySelector<HTMLElement>('[data-inbox-archive-all]')!
+    assert.equal(archiveAll.getAttribute('role'), 'menuitem')
+    assert.equal(archiveAll.textContent, 'Archive all')
+    assert.isNull(archiveAll.getAttribute('aria-disabled'))
+    // The menu focuses its first item.
+    await settle()
+    assert.strictEqual(document.activeElement, archiveAll)
+
+    await act(async () => {
+      fireEvent.click(archiveAll)
+      await tick()
+    })
+    assert.equal(posts().at(-1)!.url, `${BASE}/archive`)
+    assert.isNull(menu())
+    // The pause group (stage 4) is not there.
+    assert.isNull(document.querySelector('[data-inbox-pause-option]'))
+  })
+
+  test('"Archive all" is disabled while the view shows nothing', async ({ assert }) => {
+    const { client, posts } = await boot({}, [])
+    await act(async () => {
+      await client.inbox.view('center').load()
+    })
+    const { menuButton, menu } = mount()
+    await act(async () => fireEvent.click(menuButton()!))
+    const archiveAll = menu()!.querySelector<HTMLElement>('[data-inbox-archive-all]')!
+    assert.equal(archiveAll.getAttribute('aria-disabled'), 'true')
+    await act(async () => fireEvent.click(archiveAll))
+    assert.lengthOf(posts(), 0)
+  })
+
+  test('Escape closes only the menu and returns focus to its button', async ({ assert }) => {
+    const { client } = await boot()
+    await act(async () => {
+      await client.inbox.view('center').load()
+    })
+    let outer = 0
+    let page = 0
+    const onDocument = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') page++
+    }
+    const view = render(
+      // The panel's own handler: it must not see the menu's Escape.
+      <div onKeyDown={() => outer++}>
+        <InboxHeader variant="panel" titleId="t" view="center" />
+      </div>
+    )
+    document.addEventListener('keydown', onDocument)
+    try {
+      const button = view.container.querySelector<HTMLButtonElement>('[data-inbox-menu-button]')!
+      await act(async () => fireEvent.click(button))
+      await settle()
+      const archiveAll = view.container.querySelector<HTMLElement>('[data-inbox-archive-all]')!
+      assert.strictEqual(document.activeElement, archiveAll)
+
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => archiveAll.dispatchEvent(event))
+      await settle()
+      assert.isTrue(event.defaultPrevented)
+      assert.equal(outer, 0)
+      assert.equal(page, 0)
+      assert.isNull(view.container.querySelector('[data-inbox-menu]'))
+      assert.strictEqual(document.activeElement, button)
+    } finally {
+      document.removeEventListener('keydown', onDocument)
+    }
+  })
+
+  test('the arrow keys move between the menu items; ArrowDown on the button opens it', async ({
+    assert,
+  }) => {
+    const { client } = await boot()
+    await act(async () => {
+      await client.inbox.view('center').load()
+    })
+    const { menuButton, menu } = mount()
+    menuButton()!.focus()
+    await act(async () => fireEvent.keyDown(menuButton()!, { key: 'ArrowDown' }))
+    await settle()
+    assert.isNotNull(menu())
+    assert.strictEqual(document.activeElement, menu()!.querySelector('[role="menuitem"]'))
+  })
+
+  test('the page variant links each tab and chip to its list, and switches in place', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const navigated: Array<[unknown, string]> = []
+    const { root, tab, chip } = mount({
+      variant: 'page',
+      view: 'page',
+      url: '/inbox?team=4',
+      onNavigate: (scope, href) => navigated.push([scope, href]),
+    })
+    // No title on a page (it has its own heading) and no tablist.
+    assert.isNull(root.querySelector('h2'))
+    assert.isNull(root.querySelector('[role="tablist"]'))
+    assert.equal(tab('all').tagName, 'A')
+    assert.equal(tab('all').getAttribute('href'), '/inbox?team=4')
+    assert.equal(tab('all').getAttribute('aria-current'), 'page')
+    assert.isNull(tab('unread').getAttribute('aria-current'))
+    assert.equal(tab('unread').getAttribute('href'), '/inbox?team=4&filter=unread')
+    assert.equal(tab('urgent').getAttribute('href'), '/inbox?team=4&tab=urgent')
+    assert.equal(chip('billing').getAttribute('href'), '/inbox?team=4&category=billing')
+    assert.equal(chip('').getAttribute('aria-current'), 'page')
+    assert.isNull(chip('billing').getAttribute('aria-pressed'))
+
+    // A plain click switches the view in place and reports it.
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    await act(async () => tab('unread').dispatchEvent(click))
+    assert.isTrue(click.defaultPrevented)
+    assert.equal(gets().at(-1), `${BASE}?filter=unread`)
+    assert.deepEqual(navigated, [
+      [{ filter: 'unread', tab: null, category: null }, '/inbox?team=4&filter=unread'],
+    ])
+    assert.equal(tab('unread').getAttribute('aria-current'), 'page')
+
+    await act(async () => fireEvent.click(chip('billing')))
+    assert.equal(gets().at(-1), `${BASE}?filter=unread&category=billing`)
+    assert.deepEqual(navigated.at(-1), [
+      { filter: 'unread', tab: null, category: 'billing' },
+      '/inbox?team=4&filter=unread&category=billing',
+    ])
+
+    // A modified click is the browser's (a new tab).
+    const before = gets().length
+    const modified = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+    await act(async () => tab('archived').dispatchEvent(modified))
+    assert.isFalse(modified.defaultPrevented)
+    assert.equal(gets().length, before)
+  })
+
+  test('hrefFor builds the links instead', async ({ assert }) => {
+    await boot()
+    const { tab } = mount({
+      variant: 'page',
+      hrefFor: (scope) => `/n/${scope.tab ?? scope.filter}`,
+    })
+    assert.equal(tab('urgent').getAttribute('href'), '/n/urgent')
+  })
+
+  test('without categoryFilter there are no chips', async ({ assert }) => {
+    await boot({ categoryFilter: false })
+    const { root } = mount()
+    assert.isNull(root.querySelector('[data-inbox-category]'))
+  })
+
+  test('labels, classes and renderTab replace the defaults', async ({ assert }) => {
+    await boot()
+    const { root, tab, readAll } = mount({
+      labels: { title: 'Avisos', markAllAsRead: 'Ler tudo', all: 'Todas' },
+      classes: { tab: 'my-tab', header: 'my-header' },
+      renderTab: (t) =>
+        `${t.label}${t.selected ? '*' : ''}${t.count === null ? '' : ` ${t.count}`}`,
+    })
+    assert.equal(root.querySelector('h2')!.textContent, 'Avisos')
+    assert.equal(readAll()!.textContent, 'Ler tudo')
+    assert.equal(tab('all').textContent, 'Todas*')
+    assert.equal(tab('unread').textContent, 'Unread 5')
+    assert.include(tab('all').className, 'my-tab')
+    assert.include((root.firstElementChild as HTMLElement).className, 'my-header')
+  })
+
+  test('renders on the server without a window', async ({ assert }) => {
+    await boot()
+    const html = withoutWindow(() =>
+      renderToString(<InboxHeader variant="panel" titleId="x" view="center" />)
+    )
+    assert.include(html, 'role="tablist"')
+    assert.include(html, 'Mark all as read')
+  })
+})

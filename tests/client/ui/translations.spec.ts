@@ -35,6 +35,17 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_just_now'), 'Just now')
   })
 
+  test('has the English texts of the header and the selection bar', ({ assert }) => {
+    assert.equal(trans('inbox_title'), 'Notifications')
+    assert.equal(trans('inbox_mark_all_as_read'), 'Mark all as read')
+    assert.equal(trans('inbox_archive_all'), 'Archive all')
+    assert.equal(trans('inbox_more_actions'), 'More actions')
+    assert.equal(trans('inbox_all_categories'), 'All categories')
+    assert.equal(trans('inbox_selected', { count: 3 }), '3 selected')
+    assert.equal(trans('inbox_unarchive_selected'), 'Move selected to inbox')
+    assert.equal(trans('inbox_clear_selection'), 'Clear selection')
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

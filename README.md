@@ -1499,6 +1499,77 @@ data-inbox-id>` of an item and, for a group from `groupItems(items)`
 - The title starts with a screen-reader-only "Unread:" on unread items, so
   in tests query the title by `[data-inbox-title]`, not by its text.
 
+### `<InboxHeader>`, `<SelectionBar>` and `useSelection`
+
+The top of the notification center and of the notifications page, and the
+bar shown while items are selected:
+
+```tsx
+import { InboxHeader, SelectionBar, useSelection } from 'adonis-inertia-notifications/react'
+
+function Panel({ titleId }: { titleId: string }) {
+  const selection = useSelection('center')
+  return (
+    <>
+      <InboxHeader variant="panel" titleId={titleId} view="center" />
+      {/* the list: selectable items read selection.isSelected / selection.toggle */}
+      <SelectionBar view="center" selected={selection.selected} onChange={selection.onChange} />
+    </>
+  )
+}
+```
+
+- `<InboxHeader variant view />` reads and changes one view
+  (`useNotifications({ view })`): the panel's title (`<h2 id={titleId}>`,
+  so the panel's `aria-labelledby` can point at it), "Mark all as read"
+  (the view's `markAllRead()`, scoped to its tab and category;
+  `aria-disabled` when that scope has no unread, hidden in the archive), a
+  "More actions" menu with "Archive all" (only while `archive` is allowed,
+  in All or a configured tab; disabled while the view shows nothing), the
+  tabs and, with `categoryFilter`, the category chips ("All categories",
+  then one per configured category with its unread count).
+- The tabs: All, Unread (with the unread count), Archived (while archiving
+  is allowed), then the configured tabs with their counts. A configured tab
+  lists all of its items (`load({ filter: 'all', tab })`); a built-in one
+  leaves the configured tab (`tab: null`); both keep the category, and a
+  chip keeps the tab.
+- `variant="panel"`: `role="tablist"` / `role="tab"` with `aria-selected`,
+  one tab stop, and Left/Right (reversed right to left), Home and End,
+  which select and focus a tab; chips are toggles (`aria-pressed`). Pass
+  `listId` for the tabs' `aria-controls` and `open` so the menu closes with
+  the panel.
+- `variant="page"`: no title (the page has its heading); the tabs and chips
+  are links with `aria-current="page"` to `?filter=` (left out for All),
+  `?tab=` and `?category=`, so they work without JavaScript and open in a
+  new tab. Pass the page's `url` (such as `usePage().url`) to keep its other
+  query parameters (`pageName` names a cursor parameter to drop), or build
+  them with `hrefFor(scope)`. A plain click switches the view in place and
+  calls `onNavigate(scope, href)`, where the page syncs the address bar.
+  `listScope(url, state)` reads the scope back from a url (what the server
+  would refuse falls back to every item).
+- `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `archived`,
+  `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
+  `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
+  `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
+  `{ key, filter, tab, label, selected, count }`), `maxCount` (default 99)
+  and `locale`.
+- `<SelectionBar view selected onChange />` renders nothing until an item
+  the view lists is selected, and never with `selectable: false`. It has
+  the select-all checkbox (all the view's loaded items; indeterminate on a
+  partial selection), "N selected" in a live region, a button per batch
+  action from `batchControls(filter, allowedActions)` (read, unread,
+  archive, or unarchive in the archive, delete: only what the server
+  allows), run through `batch(action, ids)`, and a clear button. A batch
+  clears the selection (`onChange([])`). `labels` (`SelectionBarLabels`:
+  `selection`, `selectAll`, `selected` with `{count}`, `readSelected`,
+  `unreadSelected`, `archiveSelected`, `unarchiveSelected`,
+  `deleteSelected`, `clearSelection`).
+- `useSelection(view?)` keeps the selection of one view: `selected` (ids in
+  the order chosen), `selecting`, `isSelected(id)`, `onChange(ids)`,
+  `toggle(id, checked)` and `clear()`. Items that leave the view leave the
+  selection; a change of filter, tab or category, or `selectable` turning
+  off, empties it.
+
 ### Translations and icons
 
 Everything a custom toast component (`components`, `renderToast`) needs comes
@@ -1565,6 +1636,24 @@ The keys and their English defaults:
 | `inbox_just_now`                  | `Just now`                             |
 | `inbox_show_more`                 | `Show {count} more`                    |
 | `inbox_show_less`                 | `Show less`                            |
+| `inbox_title`                     | `Notifications`                        |
+| `inbox_all`                       | `All`                                  |
+| `inbox_unread`                    | `Unread`                               |
+| `inbox_archived`                  | `Archived`                             |
+| `inbox_mark_all_as_read`          | `Mark all as read`                     |
+| `inbox_archive_all`               | `Archive all`                          |
+| `inbox_more_actions`              | `More actions`                         |
+| `inbox_categories`                | `Categories`                           |
+| `inbox_all_categories`            | `All categories`                       |
+| `inbox_selection`                 | `Selected notifications`               |
+| `inbox_select_all`                | `Select all`                           |
+| `inbox_selected`                  | `{count} selected`                     |
+| `inbox_read_selected`             | `Mark selected as read`                |
+| `inbox_unread_selected`           | `Mark selected as unread`              |
+| `inbox_archive_selected`          | `Archive selected`                     |
+| `inbox_unarchive_selected`        | `Move selected to inbox`               |
+| `inbox_delete_selected`           | `Delete selected`                      |
+| `inbox_clear_selection`           | `Clear selection`                      |
 
 `setIconResolver(fn)` answers the icon of every name for every component:
 `fn(name, context)` returns a component (it receives the built-in icon's
@@ -1572,7 +1661,7 @@ The keys and their English defaults:
 icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
 `error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
 (`dismiss`, `spinner`, and for the notification center `notification`,
-`read`, `unread`, `archive`, `unarchive`, `delete`, `result`), with the
+`read`, `unread`, `archive`, `unarchive`, `delete`, `result`, `more`), with the
 context `toast` or `inbox`. A component's `icons` and `iconResolver` props
 win over it. `resolveIcon(name, context)` returns what a component would use. With
 Lucide:

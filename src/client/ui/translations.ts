@@ -64,6 +64,30 @@ export const DEFAULT_TRANSLATIONS = {
   // The toggle of a group of items (`{count}`: the hidden ones).
   inbox_show_more: 'Show {count} more',
   inbox_show_less: 'Show less',
+
+  // The header of the panel and of the list page: its title (the panel's
+  // name), the bulk actions, the tabs and the category chips.
+  inbox_title: 'Notifications',
+  inbox_all: 'All',
+  inbox_unread: 'Unread',
+  inbox_archived: 'Archived',
+  inbox_mark_all_as_read: 'Mark all as read',
+  inbox_archive_all: 'Archive all',
+  inbox_more_actions: 'More actions',
+  inbox_categories: 'Categories',
+  inbox_all_categories: 'All categories',
+
+  // The selection bar (`{count}`: the selected items; a function value can
+  // pick a plural).
+  inbox_selection: 'Selected notifications',
+  inbox_select_all: 'Select all',
+  inbox_selected: '{count} selected',
+  inbox_read_selected: 'Mark selected as read',
+  inbox_unread_selected: 'Mark selected as unread',
+  inbox_archive_selected: 'Archive selected',
+  inbox_unarchive_selected: 'Move selected to inbox',
+  inbox_delete_selected: 'Delete selected',
+  inbox_clear_selection: 'Clear selection',
 } satisfies Record<string, string>
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS

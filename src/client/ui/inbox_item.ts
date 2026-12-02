@@ -212,3 +212,19 @@ export function controlLabel(labels: InboxItemLabels | undefined, control: ItemC
   } as const
   return itemLabel(labels, names[control])
 }
+
+/**
+ * The batch controls of the selection bar, in order, for a list of the given
+ * filter: read, unread, archive (unarchive in the archive) and delete, each
+ * only when `allowedActions` names it, like `itemControls`. Each runs as
+ * `batch(control, ids)`: the batch route says `delete` too, so no mapping
+ * to `remove()` is needed there.
+ */
+export function batchControls(
+  filter: 'all' | 'unread' | 'archived',
+  allowedActions: readonly string[]
+): ItemControl[] {
+  const archive = filter === 'archived' ? 'unarchive' : 'archive'
+  const order: ItemControl[] = ['read', 'unread', archive, 'delete']
+  return order.filter((control) => allowedActions.includes(control))
+}

@@ -74,5 +74,15 @@ export type {
   ItemControlActions,
   ItemControls,
 } from '../ui/inbox_item.js'
+// The header's tabs and links, and the selection, for a custom header or
+// list on any framework.
+export { batchControls } from '../ui/inbox_item.js'
+export { inboxTabs, listHref, listScope, tabForKey, toggleSelected } from '../ui/inbox_header.js'
+export type {
+  InboxHeaderLabels,
+  InboxScope,
+  InboxTabProps,
+  SelectionBarLabels,
+} from '../ui/inbox_header.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'
 export type { IconContext, IconResolverFn } from '../ui/icon_resolver.js'

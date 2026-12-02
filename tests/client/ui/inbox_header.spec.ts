@@ -1,0 +1,194 @@
+// Adapted from inertiaui/notifications (js/notificationCenter.test.ts), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+
+import {
+  canArchiveAll,
+  canMarkAllRead,
+  inboxTabs,
+  listHref,
+  listScope,
+  scopeUnread,
+  tabForKey,
+  toggleSelected,
+} from '../../../src/client/ui/inbox_header.ts'
+import { batchControls } from '../../../src/client/ui/inbox_item.ts'
+import type { InboxSharedState } from '../../../src/client/core/inbox_store.ts'
+
+const ALL = ['read', 'unread', 'archive', 'unarchive', 'delete']
+
+const shared = (over: Partial<InboxSharedState> = {}) =>
+  ({
+    allowedActions: ALL,
+    counts: { unread: 4, unseen: 1, at: 0, categories: { billing: 2 }, tabs: { urgent: 3 } },
+    tabs: [{ key: 'urgent', label: 'Urgent', unread: 9 }],
+    categories: [
+      { key: 'billing', label: 'Billing', unread: 7 },
+      { key: 'security', label: 'Security', unread: 5 },
+    ],
+    ...over,
+  }) as Pick<InboxSharedState, 'allowedActions' | 'counts' | 'tabs' | 'categories'>
+
+test.group('inbox header helpers', () => {
+  test('moves between tabs with the arrow keys, wrapping around and following the reading direction', ({
+    assert,
+  }) => {
+    const tabs = ['all', 'unread', 'archived'] as const
+    assert.equal(tabForKey('ArrowRight', 'all', tabs), 'unread')
+    assert.equal(tabForKey('ArrowRight', 'archived', tabs), 'all')
+    assert.equal(tabForKey('ArrowLeft', 'all', tabs), 'archived')
+    assert.equal(tabForKey('ArrowRight', 'all', tabs, true), 'archived')
+    assert.equal(tabForKey('ArrowLeft', 'all', tabs, true), 'unread')
+    assert.equal(tabForKey('End', 'all', tabs), 'archived')
+    assert.equal(tabForKey('Home', 'archived', tabs), 'all')
+    assert.isUndefined(tabForKey('Enter', 'all', tabs))
+  })
+
+  test('the built-in tabs, then the configured ones, each with its scope, label and count', ({
+    assert,
+  }) => {
+    const tabs = inboxTabs(shared(), { filter: 'unread', tab: null })
+    assert.deepEqual(
+      tabs.map(({ key, filter, tab, label, selected, count }) => [
+        key,
+        filter,
+        tab,
+        label,
+        selected,
+        count,
+      ]),
+      [
+        ['all', 'all', null, 'All', false, null],
+        ['unread', 'unread', null, 'Unread', true, 4],
+        ['archived', 'archived', null, 'Archived', false, null],
+        // A configured tab lists all of its items; its count is the live one.
+        ['urgent', 'all', 'urgent', 'Urgent', false, 3],
+      ]
+    )
+  })
+
+  test('the Archived tab shows only while archiving is allowed', ({ assert }) => {
+    const keys = (allowedActions: string[]) =>
+      inboxTabs(shared({ allowedActions }), { filter: 'all', tab: null }).map((t) => t.key)
+    assert.deepEqual(keys(['archive']), ['all', 'unread', 'archived', 'urgent'])
+    assert.deepEqual(keys(['read', 'delete']), ['all', 'unread', 'urgent'])
+  })
+
+  test('a view on a configured tab selects that tab, whatever its filter', ({ assert }) => {
+    const selected = (view: { filter: 'all' | 'unread' | 'archived'; tab: string | null }) =>
+      inboxTabs(shared(), view).find((t) => t.selected)?.key
+    assert.equal(selected({ filter: 'all', tab: 'urgent' }), 'urgent')
+    assert.equal(selected({ filter: 'unread', tab: 'urgent' }), 'urgent')
+    assert.equal(selected({ filter: 'archived', tab: null }), 'archived')
+    // Falls back to the prop entry before the counts carry the tab.
+    const fallback = inboxTabs(shared({ counts: { unread: 0, unseen: 0, at: 0 } }), {
+      filter: 'all',
+      tab: null,
+    })
+    assert.equal(fallback.at(-1)!.count, 9)
+  })
+
+  test('the unread of the scope "mark all as read" changes', ({ assert }) => {
+    const s = shared()
+    assert.equal(scopeUnread(s, { tab: null, category: null }), 4)
+    assert.equal(scopeUnread(s, { tab: null, category: 'billing' }), 2)
+    assert.equal(scopeUnread(s, { tab: 'urgent', category: null }), 3)
+    // A tab and a category: no count for both, so the smaller bound.
+    assert.equal(scopeUnread(s, { tab: 'urgent', category: 'billing' }), 2)
+    assert.equal(scopeUnread(s, { tab: 'urgent', category: 'nope' }), 0)
+  })
+
+  test('mark all as read outside the archive; archive all in the lists of every item', ({
+    assert,
+  }) => {
+    assert.isTrue(canMarkAllRead({ filter: 'all' }))
+    assert.isTrue(canMarkAllRead({ filter: 'unread' }))
+    assert.isFalse(canMarkAllRead({ filter: 'archived' }))
+    assert.isTrue(canArchiveAll({ filter: 'all' }, ['archive']))
+    assert.isFalse(canArchiveAll({ filter: 'all' }, ['delete']))
+    assert.isFalse(canArchiveAll({ filter: 'unread' }, ['archive']))
+    assert.isFalse(canArchiveAll({ filter: 'archived' }, ['archive']))
+  })
+
+  test('links the tabs and categories of a page to its other lists, from their newest items', ({
+    assert,
+  }) => {
+    const scope = (
+      filter: 'all' | 'unread' | 'archived',
+      tab: string | null,
+      category: string | null
+    ) => ({
+      filter,
+      tab,
+      category,
+    })
+    // The cursor of the old list leaves; the page's other parameters stay.
+    assert.equal(
+      listHref(scope('archived', null, 'billing'), '/inbox?team=4&page=abc&filter=unread', 'page'),
+      '/inbox?team=4&filter=archived&category=billing'
+    )
+    // All and every category are the page without the parameters.
+    assert.equal(
+      listHref(scope('all', null, null), '/inbox?category=billing&filter=unread'),
+      '/inbox'
+    )
+    assert.equal(
+      listHref(scope('all', 'urgent', null), '/inbox?cursor=abc'),
+      '/inbox?cursor=abc&tab=urgent'
+    )
+    assert.equal(
+      listHref(scope('unread', 'urgent', 'billing'), '/inbox'),
+      '/inbox?filter=unread&tab=urgent&category=billing'
+    )
+    // Without the page's url: the query alone, which keeps the path.
+    assert.equal(listHref(scope('unread', null, null)), '?filter=unread')
+    assert.equal(listHref(scope('all', null, null)), '?')
+  })
+
+  test('reads the scope of a page from the url its tabs link to', ({ assert }) => {
+    const s = shared()
+    assert.deepEqual(listScope('/inbox?filter=unread&tab=urgent&category=billing', s), {
+      filter: 'unread',
+      tab: 'urgent',
+      category: 'billing',
+    })
+    assert.deepEqual(listScope('/inbox', s), { filter: 'all', tab: null, category: null })
+    // What the server would refuse (422) or the app does not offer lists everything.
+    assert.deepEqual(listScope('/inbox?filter=nope&tab=nope&category=nope', s), {
+      filter: 'all',
+      tab: null,
+      category: null,
+    })
+    assert.deepEqual(listScope('/inbox?filter=archived', shared({ allowedActions: ['read'] })), {
+      filter: 'all',
+      tab: null,
+      category: null,
+    })
+    // Without configured categories, any stored category is accepted.
+    assert.deepEqual(listScope('/inbox?category=misc&category=', shared({ categories: [] })), {
+      filter: 'all',
+      tab: null,
+      category: 'misc',
+    })
+    assert.deepEqual(listScope('/inbox?category=', shared({ categories: [] })).category, null)
+  })
+
+  test('adds an item the user selects at the end, and leaves out one the user unselects', ({
+    assert,
+  }) => {
+    assert.deepEqual(toggleSelected(['a', 'b'], 'c', true), ['a', 'b', 'c'])
+    assert.deepEqual(toggleSelected(['a', 'b'], 'a', true), ['b', 'a'])
+    assert.deepEqual(toggleSelected(['a', 'b'], 'a', false), ['b'])
+  })
+
+  test('batch controls: unarchive in the archive, and only what allowedActions names', ({
+    assert,
+  }) => {
+    assert.deepEqual(batchControls('all', ALL), ['read', 'unread', 'archive', 'delete'])
+    assert.deepEqual(batchControls('unread', ALL), ['read', 'unread', 'archive', 'delete'])
+    assert.deepEqual(batchControls('archived', ALL), ['read', 'unread', 'unarchive', 'delete'])
+    assert.deepEqual(batchControls('all', ['read', 'archive']), ['read', 'archive'])
+    assert.deepEqual(batchControls('archived', ['archive']), [])
+    // Names the server may add later (snooze, mute) are never offered here.
+    assert.deepEqual(batchControls('all', ['snooze', 'mute', 'delete']), ['delete'])
+  })
+})

@@ -406,3 +406,34 @@
     }
   }
 }
+
+@layer components {
+  /*
+   * The tabs and the category chips scroll sideways without a scrollbar, so they fade out at their edges to show that
+   * more follows. Their padding is as wide as the fade, so nothing fades until they overflow. The last 2px stay, so their
+   * bottom border and the line under the selected tab do not fade.
+   */
+  .notifications-inbox-fade {
+    --inbox-fade: linear-gradient(
+      to right,
+      transparent,
+      #000 0.5rem,
+      #000 calc(100% - 2rem),
+      transparent
+    );
+
+    mask:
+      var(--inbox-fade),
+      linear-gradient(#000 0 0) bottom / 100% 2px no-repeat;
+  }
+
+  .notifications-inbox-fade:where(:dir(rtl), [dir='rtl'], [dir='rtl'] *) {
+    --inbox-fade: linear-gradient(
+      to left,
+      transparent,
+      #000 0.5rem,
+      #000 calc(100% - 2rem),
+      transparent
+    );
+  }
+}

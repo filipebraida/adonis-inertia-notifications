@@ -197,6 +197,49 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   item locked in `pendingActions` until the action settles, so a second
   click cannot run it again.
 
+### Notification center header and selection (React)
+
+- `<InboxHeader variant view />` from `./react`, adapted from
+  inertiaui/notifications: the panel's title (`titleId`), "Mark all as
+  read" (`aria-disabled` with no unread in the view's tab and category;
+  hidden in the archive), a "More actions" menu with "Archive all" (only
+  while `archive` is allowed, in a list of every item; `role="menu"`, arrow
+  keys, Escape closes the menu alone and returns focus to its button), the
+  tabs (All, Unread, Archived while archiving is allowed, then the
+  configured tabs, with their unread counts) and the category chips when
+  `categoryFilter` is on. `variant="panel"`: a `role="tablist"` with a
+  roving tab stop, Left/Right (following the reading direction), Home and
+  End, and `aria-pressed` chips. `variant="page"`: links with
+  `aria-current="page"` to `?filter=` / `?tab=` / `?category=` (`url`,
+  `pageName`, or `hrefFor(scope)`); a plain click switches the view in
+  place and calls `onNavigate(scope, href)`. `labels`, `classes`,
+  `renderTab`, `icons`, `iconResolver`, `maxCount`, `locale`, `open`.
+- `<SelectionBar view selected onChange />`: the select-all checkbox
+  (indeterminate on a partial selection of the loaded items), "N selected"
+  (live), a button per batch action the server allows (archive, or
+  unarchive in the archive; read; unread; delete) through `batch()`, and a
+  clear button. A batch clears the selection. Nothing renders without a
+  selection or with `selectable: false`.
+- `useSelection(view?)`: the selection of a view's items (`selected`,
+  `selecting`, `isSelected`, `onChange`, `toggle`, `clear`), pruned when
+  items leave the view and emptied when its filter, tab or category
+  changes, or `selectable` turns off.
+- `batchControls(filter, allowedActions)`, `inboxTabs(state, view,
+labels?)`, `tabForKey(key, current, tabs, rtl?)`, `listHref(scope, url?,
+pageName?)`, `listScope(url, state)` and `toggleSelected(selected, id,
+checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
+  `InboxHeaderLabels` and `SelectionBarLabels` types; `InboxHeaderClasses`
+  from `./react`.
+- Translation keys `inbox_title`, `inbox_all`, `inbox_unread`,
+  `inbox_archived`, `inbox_mark_all_as_read`, `inbox_archive_all`,
+  `inbox_more_actions`, `inbox_categories`, `inbox_all_categories`,
+  `inbox_selection`, `inbox_select_all`, `inbox_selected`,
+  `inbox_read_selected`, `inbox_unread_selected`, `inbox_archive_selected`,
+  `inbox_unarchive_selected`, `inbox_delete_selected` and
+  `inbox_clear_selection`; the built-in icon `more`.
+- `theme.css`: the tabs and chips scroll sideways and fade at their edges
+  (`.notifications-inbox-fade`).
+
 ### UI foundation
 
 - `adonis-inertia-notifications/theme.css`: the toast design tokens

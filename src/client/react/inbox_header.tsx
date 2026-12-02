@@ -1,0 +1,395 @@
+// Adapted from inertiaui/notifications (react/src/InboxHeader.tsx), MIT, © Protone Media B.V.
+import { createPopoverController, isRightToLeft, type PopoverController } from '@inertiaui/vanilla'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
+
+import { isModifiedClick } from '../core/toast_store.js'
+import { cn } from '../ui/cn.js'
+import {
+  canArchiveAll,
+  canMarkAllRead,
+  headerLabel,
+  inboxTabs,
+  listHref,
+  scopeUnread,
+  tabForKey,
+  type InboxHeaderLabels,
+  type InboxScope,
+  type InboxTabProps,
+} from '../ui/inbox_header.js'
+import { badgeText } from '../ui/notification_center.js'
+import { supportsPopover } from '../ui/overlay.js'
+import * as styles from './classes.js'
+import type { InboxHeaderClasses } from './classes.js'
+import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
+import { Tooltip } from './tooltip.js'
+import { useNotifications } from './use_notifications.js'
+
+export interface InboxHeaderProps {
+  /**
+   * `panel`: the panel's title, a tab list (`role="tablist"`) and category
+   * toggles, which switch the view in place. `page`: no title (the page has
+   * its own heading), and links with `aria-current`, so the tabs work
+   * without JavaScript and open in a new tab; a plain click switches the
+   * view in place and calls `onNavigate`.
+   */
+  variant: 'panel' | 'page'
+  /** The id of the panel's title, which the panel's `aria-labelledby` and the tab list name. */
+  titleId?: string
+  /** The view the header shows and changes (`useNotifications({ view })`). */
+  view: string
+  /** The id of the list the panel's tabs control (`aria-controls`). */
+  listId?: string
+  /**
+   * The page's current url (such as `usePage().url`), whose other query
+   * parameters the page's links keep. Without it, the links are the query
+   * alone (`?filter=unread`).
+   */
+  url?: string
+  /** The cursor parameter of the page's url, left out of the links so the new list starts at its top. */
+  pageName?: string
+  /** Builds the page's links instead of `listHref(scope, url, pageName)`. */
+  hrefFor?: (scope: InboxScope) => string
+  /**
+   * Called after a plain click on a page link switched the view in place,
+   * with the new scope and the link's href: sync the address bar here (such
+   * as `history.replaceState` or an Inertia visit with `preserveState`).
+   */
+  onNavigate?: (scope: InboxScope, href: string) => void
+  /** Whether the panel shows; the menu closes when it turns false. */
+  open?: boolean
+  /** The largest count a tab or chip shows; above it, "99+". */
+  maxCount?: number
+  locale?: string
+  labels?: InboxHeaderLabels
+  classes?: InboxHeaderClasses
+  /** Icons by name, replacing the built-in `more` and `archive`. */
+  icons?: Readonly<Record<string, IconValue>>
+  iconResolver?: ReactIconResolver | null
+  /** The content of each tab, in place of its label and count. */
+  renderTab?: (tab: InboxTabProps) => ReactNode
+}
+
+/**
+ * The top of the notification center, which the panel and the list page
+ * share: the panel's title, "Mark all as read", the "More actions" menu
+ * with "Archive all", the tabs (All, Unread, Archived and the configured
+ * ones, with their counts) and, when `categoryFilter` is on, the category
+ * chips. Every change loads the view with the new scope.
+ */
+export function InboxHeader({
+  variant,
+  titleId,
+  view: viewName,
+  listId,
+  url,
+  pageName,
+  hrefFor,
+  onNavigate,
+  open = true,
+  maxCount = 99,
+  locale,
+  labels,
+  classes = {},
+  icons,
+  iconResolver,
+  renderTab,
+}: InboxHeaderProps) {
+  const state = useNotifications({ view: viewName })
+  const ownTitleId = useId()
+  const tabIdPrefix = useId()
+  const menuId = useId()
+  const title = titleId ?? ownTitleId
+  const panel = variant === 'panel'
+  const t = (name: keyof InboxHeaderLabels): string => headerLabel(labels, name)
+
+  const scope: InboxScope = { filter: state.filter, tab: state.tab, category: state.category }
+  const tabs = inboxTabs(state, scope, labels)
+  const categories: Array<[string | null, string]> = state.categoryFilter
+    ? [
+        [null, t('allCategories')],
+        ...state.categories.map((c) => [c.key, c.label] as [string, string]),
+      ]
+    : []
+  const unread = scopeUnread(state, scope)
+  const readable = canMarkAllRead(scope)
+  const archivable = canArchiveAll(scope, state.allowedActions)
+
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const menuElement = useRef<HTMLDivElement>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  // A menu button: the arrow keys move between the items, and choosing one
+  // or pressing Escape closes it and focuses the button. Created on first
+  // use; it touches no DOM before.
+  const menuController = useRef<PopoverController | null>(null)
+  const menu = (): PopoverController =>
+    (menuController.current ??= createPopoverController({
+      reference: () => menuButton.current,
+      popover: () => menuElement.current,
+      position: { placement: 'bottom-end', offset: 4 },
+      menu: true,
+      onOpenChange: setMenuOpen,
+    }))
+
+  useLayoutEffect(() => {
+    const controller = menuController.current
+    if (!menuOpen || !controller) return
+    controller.mount()
+    return () => controller.cleanup()
+  }, [menuOpen])
+
+  // The menu closes with the panel.
+  useEffect(() => {
+    if (!open) menuController.current?.close(false)
+  }, [open])
+
+  const select = (next: InboxScope): Promise<void> => state.load(next)
+  const scopeOf = (tab: Pick<InboxTabProps, 'filter' | 'tab'>): InboxScope => ({
+    filter: tab.filter,
+    tab: tab.tab,
+    category: scope.category,
+  })
+  const href = (next: InboxScope): string =>
+    hrefFor ? hrefFor(next) : listHref(next, url, pageName)
+
+  // A page link: the browser's for a modified click (a new tab), in place otherwise.
+  const navigate = (event: MouseEvent<HTMLAnchorElement>, next: InboxScope) => {
+    if (event.defaultPrevented || isModifiedClick(event)) return
+    event.preventDefault()
+    void select(next)
+    onNavigate?.(next, event.currentTarget.getAttribute('href') ?? href(next))
+  }
+
+  const markAllRead = () => {
+    if (unread > 0) void state.markAllRead()
+  }
+  const archiveAll = () => {
+    if (state.items.length > 0) void state.archiveAll()
+  }
+
+  // A configured tab may share its key with a built-in filter: the id tells them apart.
+  const tabId = (tab: InboxTabProps) =>
+    tab.tab === null ? `${tabIdPrefix}-${tab.filter}` : `${tabIdPrefix}-tab-${tab.tab}`
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const current = tabs.find((tab) => tab.selected) ?? tabs[0]
+    const next = tabForKey(event.key, current, tabs, isRightToLeft(event.currentTarget))
+    if (next === undefined) return
+    event.preventDefault()
+    // Selection follows focus, as in the reference.
+    void select(scopeOf(next))
+    document.getElementById(tabId(next))?.focus()
+  }
+
+  const tabContent = (tab: InboxTabProps): ReactNode =>
+    renderTab ? (
+      renderTab(tab)
+    ) : (
+      <>
+        {tab.label}
+        {tab.count !== null && tab.count > 0 && (
+          <>
+            {' '}
+            <span className={styles.tabCountClass}>{badgeText(tab.count, maxCount, locale)}</span>
+          </>
+        )}
+      </>
+    )
+
+  const categoryContent = (key: string | null, name: string): ReactNode => {
+    const count = key === null ? 0 : scopeUnread(state, { tab: null, category: key })
+    return (
+      <>
+        {name}
+        {count > 0 && (
+          <>
+            {' '}
+            <span className={styles.categoryCountClass}>{badgeText(count, maxCount, locale)}</span>
+          </>
+        )}
+      </>
+    )
+  }
+
+  const actions = (readable || archivable) && (
+    <div className={panel ? styles.panelActionsClass : styles.listActionsClass}>
+      {readable && (
+        <button
+          type="button"
+          data-inbox-read-all=""
+          aria-disabled={unread === 0 || undefined}
+          className={styles.textButtonClass}
+          onClick={markAllRead}
+        >
+          {t('markAllAsRead')}
+        </button>
+      )}
+      {archivable && (
+        <>
+          <Tooltip text={t('moreActions')}>
+            <button
+              ref={menuButton}
+              type="button"
+              data-inbox-menu-button=""
+              aria-haspopup="menu"
+              aria-label={t('moreActions')}
+              aria-expanded={menuOpen}
+              aria-controls={menuOpen ? menuId : undefined}
+              className={cn(styles.controlClass, classes.control)}
+              onClick={(event) => menu().toggle(event.nativeEvent)}
+              onPointerDown={() => menu().onPointerDown()}
+              onKeyDown={(event) => menu().onKeydown(event.nativeEvent)}
+              onBlur={(event) => menu().onFocusOut(event.nativeEvent)}
+            >
+              <Icon
+                name="more"
+                context="inbox"
+                icons={icons}
+                resolver={iconResolver}
+                className={styles.menuButtonIconClass}
+              />
+            </button>
+          </Tooltip>
+          {menuOpen && (
+            // In the header's DOM, so inside the panel: its popover nests in
+            // the panel's, and focus in it stays "in the panel".
+            <div
+              id={menuId}
+              ref={menuElement}
+              role="menu"
+              aria-label={t('moreActions')}
+              popover={supportsPopover() ? 'auto' : undefined}
+              data-inbox-menu=""
+              className={cn(styles.menuClass, classes.menu)}
+              onKeyDown={(event) => {
+                // Escape closes the menu only: the panel's handler (and a
+                // modal's around it) must not see it. The controller's own
+                // listener usually claimed it already.
+                if (event.key !== 'Escape') return
+                event.preventDefault()
+                event.stopPropagation()
+                menu().close(true)
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-inbox-archive-all=""
+                aria-disabled={state.items.length === 0 || undefined}
+                className={styles.menuItemClass}
+                onClick={archiveAll}
+              >
+                <Icon
+                  name="archive"
+                  context="inbox"
+                  icons={icons}
+                  resolver={iconResolver}
+                  className={styles.menuIconClass}
+                />
+                {t('archiveAll')}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+
+  return (
+    <div data-inbox-header="" className={cn(styles.headerClass, classes.header)}>
+      {panel ? (
+        <>
+          <div className={styles.panelHeaderClass}>
+            <h2 id={title} className={styles.panelTitleClass}>
+              {t('title')}
+            </h2>
+            {actions}
+          </div>
+          <div
+            role="tablist"
+            aria-labelledby={title}
+            className={styles.tabListClass}
+            onKeyDown={onTabKeyDown}
+          >
+            {tabs.map((tab) => (
+              <button
+                key={`${tab.filter}:${tab.tab ?? ''}`}
+                id={tabId(tab)}
+                type="button"
+                role="tab"
+                aria-selected={tab.selected}
+                aria-controls={listId}
+                tabIndex={tab.selected ? 0 : -1}
+                data-inbox-tab={tab.key}
+                className={cn(styles.tabClass, classes.tab)}
+                onClick={() => void select(scopeOf(tab))}
+              >
+                {tabContent(tab)}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className={styles.listToolbarClass}>
+          <div className={styles.listTabListClass}>
+            {tabs.map((tab) => {
+              const next = scopeOf(tab)
+              return (
+                <a
+                  key={`${tab.filter}:${tab.tab ?? ''}`}
+                  href={href(next)}
+                  aria-current={tab.selected ? 'page' : undefined}
+                  data-inbox-tab={tab.key}
+                  className={cn(styles.tabClass, classes.tab)}
+                  onClick={(event) => navigate(event, next)}
+                >
+                  {tabContent(tab)}
+                </a>
+              )
+            })}
+          </div>
+          {actions}
+        </div>
+      )}
+      {categories.length > 1 && (
+        <div role="group" aria-label={t('categories')} className={styles.categoryListClass}>
+          {categories.map(([key, name]) => {
+            const next: InboxScope = { ...scope, category: key }
+            const selected = scope.category === key
+            return panel ? (
+              <button
+                key={key ?? ''}
+                type="button"
+                data-inbox-category={key ?? ''}
+                aria-pressed={selected}
+                className={cn(styles.categoryClass, classes.category)}
+                onClick={() => void select(next)}
+              >
+                {categoryContent(key, name)}
+              </button>
+            ) : (
+              <a
+                key={key ?? ''}
+                href={href(next)}
+                data-inbox-category={key ?? ''}
+                aria-current={selected ? 'page' : undefined}
+                className={cn(styles.categoryClass, classes.category)}
+                onClick={(event) => navigate(event, next)}
+              >
+                {categoryContent(key, name)}
+              </a>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
