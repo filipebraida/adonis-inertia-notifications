@@ -63,9 +63,19 @@ export interface UseNotificationsOptions {
    * server renders, and what the browser's hydration renders, so both agree
    * (with `NotificationsProvider` for the shared state). Ignored once the
    * view is rendered or loaded. Keep it stable (`useMemo`).
+   *
+   * Its `items` are kept without a request on the app's first render (the
+   * hydration), and on a visit whose page the server just sent with the
+   * same inbox `revision`. Anywhere else (a page restored from history or
+   * the prefetch cache, a client-side visit, a component mounted later)
+   * they show at once and the view reloads once in the background.
    */
   initial?: InboxViewInitial
 }
+
+const subscribeNothing = () => () => {}
+const notHydrating = () => false
+const isHydrating = () => true
 
 /**
  * Bound once per inbox (and per view), so the functions handed to
@@ -131,10 +141,13 @@ export function useNotifications(opts: UseNotificationsOptions = {}): InboxState
   const view = inbox.view(name)
   const scoped = useContext(ViewInitialContext)
   const initial = opts.initial ?? (scoped?.view === name ? scoped.initial : undefined)
+  // Whether this render is React hydrating the server's markup: the page
+  // load's own rows, which need no second look (see `InboxView.prime`).
+  const hydrating = useSyncExternalStore(subscribeNothing, notHydrating, isHydrating)
   // Before the first read, so the browser's first render (the hydration
   // included) starts where the server's did. A no-op once anything renders
   // the view; never on the server, whose stores outlive the request.
-  if (initial && typeof window !== 'undefined') view.prime(initial)
+  if (initial && typeof window !== 'undefined') view.prime(initial, { hydrating })
   const shared = useSharedState(stores)
   const serverView = useMemo(() => (initial ? serverViewState(initial) : null), [initial])
   const getServerView = useCallback(

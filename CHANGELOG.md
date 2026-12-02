@@ -353,9 +353,8 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   validated alone; `archived` without archiving lists every item) and
   returns `nextCursor` and the inbox's `revision` besides the scroll prop.
   `manager.revision(target)` is what the shared prop and `page()` carry.
-- The list page takes `initial={inboxPageProps}` as is; rows from an older
-  revision than the store's (a page restored from history) reload in the
-  background once; a url with the cursor never adopts its rows and loses
+- The list page takes `initial={inboxPageProps}` as is; a url with the
+  cursor never adopts its rows and loses
   the cursor; a page without the inbox prop shows the empty list (the store
   sets `inboxAbsent`) and warns once; `listScope` is the one url parser
   (with the header's fallback; `INBOX_FILTERS`); the hash stays in the
@@ -364,12 +363,17 @@ checked)` (`./client`, `./react`), with the `InboxScope`, `InboxTabProps`,
   `NotificationsProvider` feeds the store on the browser's first render if
   Inertia has not, and takes `timeZone`. `InboxView.reload()` reloads a
   view in the background; `useSelection(view, { initial })`.
-- Server-rendered list rows (`initial`) are judged by the store when their
-  page event arrives, after the render (Inertia's order): a `server` page
-  is trusted; a `history` or `cached` page (also a cached visit with
-  `replace`, told apart by its missing `start` event) reloads the rows
-  once in the background; a `client` visit reloads them unless the store
-  is still at their `revision` with no change since the server's last page.
+- Server-rendered list rows (`initial`) are kept without a request only
+  on the first page load (the hydration) and when the server's page event
+  for the visit follows with their `revision`. Anything else shows them
+  and reloads the first page once in the background: a `history` or
+  `cached` page (also a cached visit with `replace`, told apart by its
+  missing `start` event), a client-side visit, a server page at another
+  revision, rows without a `revision`, or no page event by the macrotask
+  after the render (a list mounted later on its page). Another user's
+  page keeps the rows it rendered on the same condition, and every other
+  list on screen loads again instead of staying empty.
+  `InboxView.prime(initial, { hydrating })`;
   `InboxViewInitial.revision`; `InboxView.reload()`. `inbox.page()` and
   the browser read a url's scope with one rule (`src/inbox_scope.ts`: a
   gone tab or the archive without archiving means every item, a valid

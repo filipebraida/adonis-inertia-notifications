@@ -171,6 +171,8 @@ test.group('HTTP routes', (group) => {
     assert.deepEqual(await ids('/?tab=production'), [prodRead, prod].sort())
     assert.deepEqual(await ids('/?tab=production&filter=unread'), [prod])
     assert.deepEqual(await ids('/?category=billing'), [bill])
+    // Padded: trimmed, as the page (`askedScope`) reads a url's category.
+    assert.deepEqual(await ids('/?category=%20billing%20'), [bill])
     assert.deepEqual(await ids('/?tab=production&category=billing'), [])
 
     const res = await api.get('/?tab=production')

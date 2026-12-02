@@ -66,9 +66,9 @@ export interface NotificationListInitial {
   /** The cursor of the next page (`inbox.page()`'s `nextCursor`): `null` when there is none. */
   nextCursor?: string | null
   /**
-   * The inbox's revision when the page was read (`inbox.page()`'s). When the
-   * store knows a newer one (a page restored from history), the rows show at
-   * once and reload in the background.
+   * The inbox's revision when the page was read (`inbox.page()`'s): what
+   * tells the rows of a page the server just sent (kept) from any other
+   * (reloaded once in the background).
    */
   revision?: string | null
 }
@@ -106,8 +106,11 @@ export interface NotificationListProps extends InboxListRenderProps {
   locale?: string
   /**
    * The first page as the server rendered it (`inbox.page()`): shown at
-   * once, server-rendered, and not loaded again. Taken only when its scope
-   * is the url's.
+   * once, server-rendered. Not loaded again on the first page load, nor on
+   * a visit the server just answered (its inbox prop carries the rows'
+   * `revision`); a page restored from history or the prefetch cache, or a
+   * list mounted any other way, shows them and reloads once in the
+   * background. Taken only when its scope is the url's.
    */
   initial?: NotificationListInitial | null
   labels?: NotificationListLabels
@@ -325,9 +328,9 @@ export function NotificationList({
     // `wanted` changes with `wantedKey`.
   }, [ready, wantedKey, view, inbox])
 
-  // Whether the given rows are current is the store's to decide, when the
-  // page event of this visit arrives (Inertia fires it after the render):
-  // a page from the server is, a restored one is reloaded (`prime`).
+  // Whether the given rows are current is the store's to decide (`prime`):
+  // kept on the first page load and when the server's page event for this
+  // visit follows with their revision, reloaded once in every other case.
 
   // ---- the url --------------------------------------------------------------
 

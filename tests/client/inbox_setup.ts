@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs'
 
 import { InboxHttp } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { createInboxApi, type InboxState } from '../../src/client/core/inbox_store.ts'
+import {
+  createInboxApi,
+  type InboxApiOptions,
+  type InboxState,
+} from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../src/wire.ts'
 import { fakeBindings, type RecordedRequest } from './helpers.ts'
 
@@ -37,7 +41,10 @@ export const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
 type Route = (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLike>
 
 /** An inbox over fake bindings; routes keyed by `method url`, unknown ones 404. */
-export function inboxWith(routes: Record<string, Route | HttpResponseLike> = {}) {
+export function inboxWith(
+  routes: Record<string, Route | HttpResponseLike> = {},
+  options: Pick<InboxApiOptions, 'defer'> = {}
+) {
   const bindings = fakeBindings()
   const table = { ...routes }
   bindings.respond((req) => {
@@ -46,7 +53,7 @@ export function inboxWith(routes: Record<string, Route | HttpResponseLike> = {})
     return typeof route === 'function' ? route(req) : route
   })
   const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
-  const api = createInboxApi(http, { bindings })
+  const api = createInboxApi(http, { bindings, ...options })
   // The shared state and the default view, as `useNotifications()` merges
   // them; the same object while neither changes, so identity checks hold.
   let memo: { s: object; v: object; merged: InboxState } | null = null

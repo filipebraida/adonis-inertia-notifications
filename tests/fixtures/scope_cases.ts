@@ -40,6 +40,9 @@ export const SCOPE_CASES: ScopeCase[] = [
     scope: scope('unread', 'urgent', 'security'),
   },
   { query: 'tab=&category=', archive: true, scope: scope('all', null, null) },
+  // A padded category is trimmed on both sides (and by the list route).
+  { query: 'category=%20billing%20', archive: true, scope: scope('all', null, 'billing') },
+  { query: 'filter=unread&category=%20%20', archive: true, scope: scope('unread', null, null) },
   // A repeated key: its first value on both sides.
   {
     query: 'filter=unread&filter=archived&category=billing&category=security',

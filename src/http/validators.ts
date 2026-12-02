@@ -1,5 +1,6 @@
 import vine from '@vinejs/vine'
 
+import { MAX_CATEGORY } from '../inbox_scope.js'
 import type { ResolvedInboxConfig } from '../types.js'
 
 export const BATCH_ACTIONS = ['read', 'unread', 'archive', 'unarchive', 'delete'] as const
@@ -11,12 +12,16 @@ export type BatchAction = (typeof BATCH_ACTIONS)[number]
  */
 export const MAX_BATCH = 100
 
-/** A configured category key once any is configured; any stored value otherwise. */
+/**
+ * A configured category key once any is configured; any stored value
+ * otherwise. Trimmed and bounded as `askedScope` reads a url's category, so
+ * the page's rows and the list's request name the same one.
+ */
 function categoryRule(config: Pick<ResolvedInboxConfig, 'categories'>) {
   const categories = Object.keys(config.categories)
   return categories.length > 0
-    ? vine.string().in(categories).optional()
-    : vine.string().trim().maxLength(255).optional()
+    ? vine.string().trim().in(categories).optional()
+    : vine.string().trim().maxLength(MAX_CATEGORY).optional()
 }
 
 /**

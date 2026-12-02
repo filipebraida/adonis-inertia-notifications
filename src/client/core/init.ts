@@ -203,7 +203,8 @@ export function initNotifications(
         // `router.push()` builds the next page from the props in memory and
         // announces it like a server visit. The same prop object seen again
         // is the tell: a server answer is always a new one. Hydrating it
-        // would put back counts a confirmed change already moved.
+        // would put back counts a confirmed change already moved. Rows a
+        // page primed lose nothing: with no page event they reload anyway.
         if (prop !== null && prop === lastProp) return
         lastProp = prop
         inbox.hydrate(prop, { source })

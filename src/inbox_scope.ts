@@ -22,7 +22,7 @@ export interface OfferedScopes {
   archive: boolean
 }
 
-/** The longest category the list route accepts. */
+/** The longest category the list route accepts (after trimming, as the route does). */
 export const MAX_CATEGORY = 255
 
 /** The built-in filters, in the order of their tabs. */
@@ -39,7 +39,8 @@ export function askedScope(query: { filter?: unknown; tab?: unknown; category?: 
     const first = Array.isArray(value) ? value[0] : value
     return typeof first === 'string' && first !== '' ? first : null
   }
-  const category = text(query.category)
+  // Trimmed like the list route trims it; only spaces reads as none.
+  const category = text(text(query.category)?.trim())
   const filter = text(query.filter)
   return {
     filter:

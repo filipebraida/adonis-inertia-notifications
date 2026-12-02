@@ -2225,111 +2225,243 @@ test.group('Inbox views | server snapshots and prime', () => {
     assert.isFalse(serverSharedState(prop()).inboxAbsent)
   })
 
-  test('changes: confirmed actions, applied messages and moved counts since the last server page', async ({
-    assert,
-  }) => {
-    const { api, table } = inboxWith({
-      [`post ${BASE}/${A}/archive`]: change('archive', [A], counts(1, 1, 5)),
-      [`post ${BASE}/${B}/read`]: fail(),
-      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 9) }),
-    })
-    api.hydrate(prop({ revision: 'r1' }))
-    const changes = () => inboxStats(api).changes
-    assert.equal(changes(), 0)
-    await api.archive(A)
-    assert.equal(changes(), 1)
-    // A failed action changed nothing.
-    await api.read(B)
-    assert.equal(changes(), 1)
-    await api.receive({
-      event: 'changed',
-      change: { action: 'read', ids: [C] },
-      counts: counts(0, 0, 6),
-    })
-    assert.equal(changes(), 2)
-    // A page restored from history (or a client visit) resets nothing…
-    api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
-    await tick()
-    // …though its refresh brought other counts: one more change.
-    assert.equal(changes(), 3)
-    // Counts that did not move are no change.
-    table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 10) })
-    await api.refresh({ list: false })
-    assert.equal(changes(), 3)
-    // A page from the server starts over, whatever its revision.
-    api.hydrate(prop({ revision: 'r1' }))
-    assert.equal(changes(), 0)
-    // Not rendered: the shared state does not carry it.
-    assert.notProperty(api.store.getSnapshot(), 'changes')
-  })
-
-  /** A view primed with a page's rows, rendered, before its page event (Inertia's order). */
-  async function primedView(
-    source: 'server' | 'history' | 'cached' | 'client',
-    setup?: (api: ReturnType<typeof inboxWith>['api']) => Promise<void>
+  /**
+   * A view primed with a page's rows (read at `r1`) and rendered, as when a
+   * page mounts: Inertia's page event comes after. `late()` runs what the
+   * store deferred to "no page event came".
+   */
+  function primedView(
+    rows: { revision?: string | null; hydrating?: boolean } = { revision: 'r1' }
   ) {
-    const ctx = inboxWith({
-      [`get ${BASE}`]: list([item(B)]),
-      [`post ${BASE}/${A}/archive`]: change('archive', [A], counts(1, 1, 5)),
-    })
+    const queued: Array<() => void> = []
+    const ctx = inboxWith({ [`get ${BASE}`]: list([item(B)]) }, { defer: (fn) => queued.push(fn) })
     ctx.api.hydrate(prop({ revision: 'r1' }))
-    await setup?.(ctx.api)
     const view = ctx.api.view('page')
-    view.prime({ filter: 'all', items: [item(A), item(B)], nextCursor: null, revision: 'r1' })
+    const { hydrating, ...page } = rows
+    view.prime(
+      { filter: 'all', items: [item(A), item(B)], nextCursor: null, ...page },
+      { hydrating }
+    )
     const off = view.store.subscribe(() => {})
-    const before = ctx.urls().length
-    // The page event comes after the render.
-    ctx.api.hydrate(prop({ revision: 'r1' }), { source })
-    for (let i = 0; i < 5; i++) await tick()
-    const gets = ctx
-      .urls()
-      .slice(before)
-      .filter((u) => u === `get ${BASE}`)
-    const shown = ids(view.store.getSnapshot().items)
-    off()
-    return { ...ctx, view, gets, shown }
+    const gets = () => ctx.urls().filter((u) => u === `get ${BASE}`)
+    const shown = () => ids(view.store.getSnapshot().items)
+    const late = async () => {
+      for (const fn of queued.splice(0)) fn()
+      await tick()
+    }
+    return { ...ctx, view, gets, shown, late, off, pending: () => queued.length }
   }
 
-  test('primed rows settle at their page event: server trusted, history and cached reloaded', async ({
+  test('primed rows are kept only by the server’s page event at their revision', async ({
     assert,
   }) => {
-    const server = await primedView('server')
-    assert.lengthOf(server.gets, 0)
-    const restored = await primedView('history')
-    assert.lengthOf(restored.gets, 1)
-    assert.deepEqual(restored.shown, [B])
-    const cached = await primedView('cached')
-    assert.lengthOf(cached.gets, 1)
+    const kept = primedView()
+    kept.api.hydrate(prop({ revision: 'r1' }))
+    await kept.late()
+    assert.lengthOf(kept.gets(), 0)
+    assert.deepEqual(kept.shown(), [A, B])
+
+    const cases: Array<[string, 'server' | 'history' | 'cached' | 'client', string]> = [
+      ['a page restored from history', 'history', 'r1'],
+      ['a page from the prefetch cache', 'cached', 'r1'],
+      ['a client-side visit', 'client', 'r1'],
+      ['the server’s event of another page, at another revision', 'server', 'r2'],
+    ]
+    for (const [name, source, revision] of cases) {
+      const v = primedView()
+      v.api.hydrate(prop({ revision }), { source })
+      // The rows stay on screen until the answer.
+      assert.deepEqual(v.shown(), [A, B], name)
+      await v.late()
+      assert.lengthOf(v.gets(), 1, name)
+      assert.deepEqual(v.shown(), [B], name)
+    }
   })
 
-  test('primed rows of a client visit: current only at their revision with no change since', async ({
+  test('primed rows without a revision are not kept by a server page', async ({ assert }) => {
+    const v = primedView({})
+    v.api.hydrate(prop({ revision: 'r1' }))
+    await v.late()
+    assert.lengthOf(v.gets(), 1)
+    // An empty inbox has the revision `null`, which is one: kept.
+    const empty = primedView({ revision: null })
+    empty.api.hydrate(prop({ revision: null }))
+    await empty.late()
+    assert.lengthOf(empty.gets(), 0)
+  })
+
+  test('primed rows no page event follows reload once; a late event does not reload again', async ({
     assert,
   }) => {
-    const client = await primedView('client')
-    assert.lengthOf(client.gets, 0)
-    const changed = await primedView('client', async (api) => {
-      await api.archive(A)
+    const v = primedView()
+    assert.lengthOf(v.gets(), 0)
+    await v.late()
+    assert.lengthOf(v.gets(), 1)
+    assert.deepEqual(v.shown(), [B])
+    v.api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    v.api.hydrate(prop({ revision: 'r1' }))
+    await v.late()
+    assert.lengthOf(v.gets(), 1)
+  })
+
+  test('a page event judges primed rows once: the deferred check and later events do nothing', async ({
+    assert,
+  }) => {
+    const v = primedView()
+    v.api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    v.api.hydrate(prop({ revision: 'r1' }), { source: 'cached' })
+    await v.late()
+    assert.lengthOf(v.gets(), 1)
+  })
+
+  test('a load, loadMore or release before the judgement makes the rows the view’s own', async ({
+    assert,
+  }) => {
+    const loaded = primedView()
+    await loaded.view.load()
+    await loaded.late()
+    loaded.api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    await tick()
+    assert.lengthOf(loaded.gets(), 1)
+
+    const released = primedView()
+    released.off()
+    await released.late()
+    assert.lengthOf(released.gets(), 0)
+    assert.isFalse(released.view.store.getSnapshot().loaded)
+  })
+
+  test('before the store knows the inbox, primed rows wait for the prop’s page event', async ({
+    assert,
+  }) => {
+    const queued: Array<() => void> = []
+    const { api, urls } = inboxWith(
+      { [`get ${BASE}`]: list([item(B)]) },
+      { defer: (fn) => queued.push(fn) }
+    )
+    const view = api.view('page')
+    view.prime({ filter: 'all', items: [item(A)], nextCursor: null, revision: 'r1' })
+    const off = view.store.subscribe(() => {})
+    for (const fn of queued.splice(0)) fn()
+    await tick()
+    assert.deepEqual(urls(), [])
+    // The page that brings the prop judges them: a restored one reloads.
+    api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    await tick()
+    assert.deepEqual(
+      urls().filter((u) => u === `get ${BASE}`),
+      [`get ${BASE}`]
+    )
+    off()
+  })
+
+  test('rows the hydration rendered: no deadline, kept by the page load’s own event', async ({
+    assert,
+  }) => {
+    // Hand-made rows without a revision are the page load's own too.
+    for (const rows of [{ revision: 'r1', hydrating: true }, { hydrating: true }]) {
+      const v = primedView(rows)
+      assert.equal(v.pending(), 0)
+      v.api.hydrate(prop({ revision: 'r1' }))
+      await v.late()
+      assert.lengthOf(v.gets(), 0)
+    }
+  })
+
+  test('rows the hydration rendered reload when the page was a restored one or the revision moved', async ({
+    assert,
+  }) => {
+    // A back/forward full load: Inertia reports the page as `history`.
+    const restored = primedView({ revision: 'r1', hydrating: true })
+    restored.api.hydrate(prop({ revision: 'r1' }), { source: 'history' })
+    await restored.late()
+    assert.lengthOf(restored.gets(), 1)
+    assert.deepEqual(restored.shown(), [B])
+
+    const moved = primedView({ revision: 'r1', hydrating: true })
+    moved.api.hydrate(prop({ revision: 'r2' }))
+    await moved.late()
+    assert.lengthOf(moved.gets(), 1)
+  })
+
+  test('a server page that moved the revision keeps the rows it primed and reloads the other lists', async ({
+    assert,
+  }) => {
+    const { api, urls } = inboxWith({
+      [`get ${BASE}`]: list([item(B)]),
+      [`get ${BASE}?filter=unread`]: list([item(B)]),
     })
-    assert.lengthOf(changed.gets, 1)
-  })
-
-  test('a stale server page does not reload the rows it primed; once settled, no second reload', async ({
-    assert,
-  }) => {
-    const { api, urls } = inboxWith({ [`get ${BASE}`]: list([item(B)]) })
     api.hydrate(prop({ revision: 'r1' }))
+    const other = api.view('other')
+    await other.load({ filter: 'unread' })
     const view = api.view('page')
     view.prime({ filter: 'all', items: [item(A)], nextCursor: null, revision: 'r2' })
     const off = view.store.subscribe(() => {})
     api.hydrate(prop({ revision: 'r2' }))
     await tick()
-    assert.deepEqual(urls(), [])
-    api.hydrate(prop({ revision: 'r2' }), { source: 'history' })
-    await tick()
-    assert.deepEqual(
-      urls().filter((u) => u === `get ${BASE}`),
-      []
-    )
+    assert.deepEqual(urls(), [`get ${BASE}?filter=unread`, `get ${BASE}?filter=unread`])
+    assert.deepEqual(ids(view.store.getSnapshot().items), [A])
     off()
+  })
+
+  test('another inbox: rows its page primed at its revision stay, without a request', async ({
+    assert,
+  }) => {
+    const v = primedView({ revision: 'u2' })
+    v.api.hydrate(prop({ channel: 'notifications/users/2', revision: 'u2' }))
+    await v.late()
+    assert.lengthOf(v.gets(), 0)
+    assert.deepEqual(v.shown(), [A, B])
+    assert.isTrue(v.view.store.getSnapshot().loaded)
+  })
+
+  test('another inbox: primed rows it does not vouch for, and rendered lists, load again', async ({
+    assert,
+  }) => {
+    // Another revision, none, a page that is not the server's, hydration rows.
+    const cases: Array<[Parameters<typeof primedView>[0], 'server' | 'history']> = [
+      [{ revision: 'r1' }, 'server'],
+      [{}, 'server'],
+      [{ revision: 'u2' }, 'history'],
+      [{ revision: 'u2', hydrating: true }, 'history'],
+      [{ hydrating: true }, 'server'],
+    ]
+    for (const [rows, source] of cases) {
+      const v = primedView(rows)
+      v.api.hydrate(prop({ channel: 'notifications/users/2', revision: 'u2' }), { source })
+      // Never empty and idle: the previous rows are gone, the load is on.
+      assert.deepInclude(v.view.store.getSnapshot(), { items: [], loaded: false, loading: true })
+      await v.late()
+      assert.lengthOf(v.gets(), 1)
+      assert.deepEqual(v.shown(), [B])
+    }
+
+    // A list that was on screen all along (loaded, or loading) reloads too…
+    const { api, all, unread, snap, urls, table } = await twoViews()
+    const page = deferred<HttpResponseLike>()
+    table[`get ${BASE}?filter=unread`] = () => page.promise
+    const offAll = all.store.subscribe(() => {})
+    const offUnread = unread.store.subscribe(() => {})
+    const loading = unread.load()
+    const idle = api.view('idle')
+    const offIdle = idle.store.subscribe(() => {})
+    api.hydrate(prop({ channel: 'notifications/users/2', counts: counts(0, 0) }))
+    assert.isTrue(snap(all).loading)
+    assert.isTrue(snap(unread).loading)
+    page.resolve(list([item(C)], counts(0, 0)))
+    await loading
+    await tick()
+    assert.deepEqual(urls(), [
+      `get ${BASE}?filter=unread`,
+      `get ${BASE}`,
+      `get ${BASE}?filter=unread`,
+    ])
+    assert.deepInclude(snap(all), { loaded: true, loading: false })
+    assert.deepEqual(ids(snap(unread).items), [C])
+    // …but not one that never loaded (a closed panel), nor one nobody renders.
+    assert.deepInclude(snap(idle), { loaded: false, loading: false })
+    offAll()
+    offUnread()
+    offIdle()
   })
 })

@@ -9,6 +9,11 @@ test.group('inbox scope', () => {
     assert.isNull(askedScope({ category: long }).category)
     assert.equal(askedScope({ category: 'x'.repeat(MAX_CATEGORY) }).category?.length, MAX_CATEGORY)
     assert.isNull(resolveScope(offered, { category: long }).category)
+    // The bound applies to the trimmed value, as the route's validator does.
+    assert.equal(
+      askedScope({ category: ` ${'x'.repeat(MAX_CATEGORY)} ` }).category?.length,
+      MAX_CATEGORY
+    )
   })
 
   test('a repeated key reads as its first value; anything else as none', ({ assert }) => {
