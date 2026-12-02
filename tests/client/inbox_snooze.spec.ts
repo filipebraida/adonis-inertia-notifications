@@ -869,3 +869,82 @@ test.group('Inbox store | snooze, more cases', () => {
     assert.deepEqual(await api.batch('seen', [A]), [])
   })
 })
+
+test.group('Inbox store | a row re-keyed deep in a list, without realtime', () => {
+  const id = (n: number) => `0192f1c0-7a3b-7c1e-9d4f-${String(n).padStart(12, '0')}`
+  const P1 = [id(9), id(8), id(7)]
+  const P2 = [id(6), id(5), id(4)]
+  const TOP = id(12)
+  const rows = (ids: string[]) => ids.map((i) => item(i, { readAt: 'r', seenAt: 'r' }))
+
+  /**
+   * Two pages loaded, no realtime: `id(5)` (page 2) moves to the top as `TOP`
+   * on the server, and the next first page says so (`TOP` on top, a cursor).
+   */
+  async function deep(c: InboxCounts = counts(0, 0)) {
+    const clock = manualClock()
+    const ctx = inboxWith(
+      {
+        [`get ${BASE}`]: list(rows(P1), c, id(7)),
+        [`get ${BASE}?cursor=${id(7)}`]: list(rows(P2), c, id(4)),
+      },
+      { clock }
+    )
+    ctx.api.hydrate(prop({ counts: c }))
+    const view = ctx.api.view()
+    const off = view.store.subscribe(() => {})
+    await view.load()
+    await view.loadMore()
+    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
+    ctx.table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 5) })
+    // The rows below the fresh first page, read again: 5 is gone (it is `TOP` now).
+    ctx.table[`get ${BASE}?cursor=${id(8)}&per_page=4`] = list(
+      rows([id(7), id(6), id(4)]),
+      counts(1, 1, 6),
+      id(4)
+    )
+    ctx.bindings.requests.length = 0
+    const snap = () => view.store.getSnapshot()
+    return { ...ctx, clock, view, off, snap, shown: () => idsOf(snap().items) }
+  }
+
+  // Fails if the poll's reload (counts that show more unread, no realtime) leaves the
+  // rows below its fresh first page unmarked: the old id stays listed as a dead second row.
+  test('a poll: the tail is to verify, and the check drops the old id', async ({ assert }) => {
+    const d = await deep()
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(8))
+
+    await d.view.verify()
+    assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])
+    assert.isNull(d.snap().verifyFrom)
+    d.off()
+  })
+
+  // Fails if the wake's reload without realtime leaves the rows below its first page
+  // unmarked (`refresh()` instead of a reload that marks the tail).
+  test('a wake: the tail is to verify, and the check drops the old id', async ({ assert }) => {
+    const d = await deep({ ...counts(0, 0), wakeAt: new Date(Date.now() + HOUR).toISOString() })
+    d.clock.advance(2 * HOUR)
+    await tick()
+    await tick()
+    assert.equal(d.snap().verifyFrom, id(8))
+
+    await d.view.verify()
+    assert.deepEqual(d.shown(), [TOP, id(9), id(8), id(7), id(6), id(4)])
+    d.off()
+  })
+
+  // Fails if a poll or a wake marks the tail while realtime is live (the messages keep
+  // the rows below right; marking would cost a request for nothing).
+  test('with realtime live, neither marks the tail', async ({ assert }) => {
+    const d = await deep({ ...counts(0, 0), wakeAt: new Date(Date.now() + HOUR).toISOString() })
+    setInboxRealtime(d.api, true)
+    await d.api.refresh({ list: false })
+    d.clock.advance(2 * HOUR)
+    await tick()
+    assert.isNull(d.snap().verifyFrom)
+    d.off()
+  })
+})

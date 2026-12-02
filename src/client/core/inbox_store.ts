@@ -2566,13 +2566,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // A poll (no list asked for) that finds more unread items than this
         // store knows of: something arrived that no message announced (no
         // realtime, or one lost), such as a snooze the read brought back.
-        // The lists catch up the way a reconnect does.
+        // The lists catch up the way a reconnect does: without realtime
+        // the rows below a merged first page may have missed it too (a row
+        // of page 2 that moved to the top under a new id would stay listed
+        // under its old one), so they are to verify.
         if (
           opts.list === false &&
           get().counts === res.counts &&
           res.counts.unread > before.unread
         ) {
-          reloads.push(...loadedViews().map((v) => reloadInBackground(v)))
+          reloads.push(
+            ...loadedViews().map((v) => reloadInBackground(v, markTail || !realtimeLive))
+          )
         }
       }
     } catch {
@@ -2708,7 +2713,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     woke = false
     const before = get().counts.unread
     try {
-      await refresh({ list: !realtimeLive })
+      // Without realtime the reload is what brings the row back, and the
+      // rows below its first page are to verify: one there may be the old
+      // id of the row that came back on top.
+      await refreshLists({ list: !realtimeLive }, !realtimeLive)
     } finally {
       waking = false
     }
