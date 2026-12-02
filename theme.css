@@ -191,6 +191,27 @@
     transform-origin: 50% 0;
   }
 
+  /*
+   * On narrow screens an open notification center is a sheet over the bottom of the screen
+   * (see the panel below): the bottom toasts show at the top meanwhile, clear of its controls.
+   */
+  @media (width < 40rem) {
+    html:has(.notifications-inbox-panel:popover-open)
+      .notifications-toast-list[data-position^='bottom'] {
+      --toast-dir: 1;
+      top: max(var(--toast-offset), env(safe-area-inset-top));
+      bottom: auto;
+    }
+
+    html:has(.notifications-inbox-panel:popover-open)
+      .notifications-toast-list[data-position^='bottom']
+      > .notifications-toast {
+      top: 0;
+      bottom: auto;
+      transform-origin: 50% 100%;
+    }
+  }
+
   .notifications-toast > [data-toast-body] {
     transition: opacity var(--toast-duration) var(--toast-easing);
   }

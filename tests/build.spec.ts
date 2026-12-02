@@ -143,6 +143,12 @@ test.group('build output', (group) => {
     assert.include(theme, '.notifications-inbox-controls {')
     // The tabs and chips fade at their edges (the header).
     assert.include(theme, '.notifications-inbox-fade {')
+    // On narrow screens the open panel is a sheet over the bottom of the screen: the bottom
+    // toasts move to the top meanwhile, so they never cover its controls.
+    assert.match(
+      theme,
+      /html:has\(\.notifications-inbox-panel:popover-open\)\s+\.notifications-toast-list\[data-position\^='bottom'\]/
+    )
     assert.include(shadcn, '--color-toast-surface: var(--popover)')
     // The notification center follows the shadcn variables too.
     assert.include(shadcn, '--color-inbox-surface: var(--popover)')
