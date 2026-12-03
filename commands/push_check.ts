@@ -274,7 +274,10 @@ export default class PushCheck extends BaseCommand {
       }
     }
     if (origin !== null) {
-      this.#pass(label, `${origin} (each device's origin; set push.url in production)`)
+      this.#pass(
+        label,
+        `${origin} (each device's origin; set push.url only for an app under a sub-path)`
+      )
       return
     }
     this.#warn(
