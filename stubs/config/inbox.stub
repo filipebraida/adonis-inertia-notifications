@@ -115,7 +115,7 @@ export default defineConfig({
   // localhost). Set "url" in production: it is the base of the links a push
   // opens (keep the path of an app served under a sub-path). "icon" is an
   // absolute https:// URL. Off by default. A preferences column for it is declared like the
-  // others: push: { label: 'Push', via: ['push'] }.
+  // others: push: { label: 'Push', via: ['push'] }; it shows in the table once the keys are set.
   // push: {
   //   publicKey: env.get('VAPID_PUBLIC_KEY'),
   //   privateKey: env.get('VAPID_PRIVATE_KEY'),

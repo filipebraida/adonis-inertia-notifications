@@ -4,6 +4,7 @@ import { defineConfig } from '../../src/define_config.js'
 import { InboxManager } from '../../src/inbox/inbox_manager.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
+import { fakePush } from '../../src/testing/push.js'
 import type { InboxConfig, InboxPreferencesChanged, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -776,5 +777,96 @@ test.group('Preferences | the push column', (group) => {
     // A category that does not offer the column is not its to refuse.
     assert.isTrue(await manager.allows(me, 'comments', 'push'))
     assert.isTrue(await manager.allows(sophie, 'billing', 'push'))
+  })
+
+  // Task 8 follow-up: a user is never offered a switch that does nothing.
+  test('push off: the push-only column is not listed and a write to it is ignored', async ({
+    assert,
+  }) => {
+    // Without a push block the column is a boot error: keys unset is the only way to be off.
+    {
+      const { manager, rows, insertRow, events } = await setup({
+        ...WITH_PUSH,
+        push: { publicKey: undefined, privateKey: undefined, subject: undefined } as any,
+      })
+      await insertRow(me, 'billing', 'push', false)
+      await insertRow(me, '*', 'push', false)
+
+      const listed = await manager.preferencesFor(me)
+      assert.deepEqual(
+        listed.channels.map((channel) => channel.key),
+        ['inbox', 'mail']
+      )
+      for (const category of listed.categories) assert.notProperty(category.channels, 'push')
+
+      const saved = await manager.setPreferences(me, {
+        preferences: { billing: { push: true, mail: false } },
+        channels: { push: true },
+      })
+      assert.deepEqual(
+        saved.channels.map((channel) => channel.key),
+        ['inbox', 'mail']
+      )
+      // The stored choices stay as they were, for when push is on again.
+      assert.deepEqual(await rows(), ['*/push=false', 'billing/mail=false', 'billing/push=false'])
+      assert.deepEqual(
+        events.map((event) => [event.categories, event.channels]),
+        [[{ billing: { mail: false } }, {}]]
+      )
+    }
+  })
+
+  test('push on: the column is listed with its stored choices', async ({ assert }) => {
+    const { manager, insertRow } = await setup(WITH_PUSH)
+    await insertRow(me, 'billing', 'push', false)
+    const listed = await manager.preferencesFor(me)
+    assert.deepEqual(
+      listed.channels.map((channel) => channel.key),
+      ['inbox', 'mail', 'push']
+    )
+    assert.isFalse((choices(listed).billing as Record<string, boolean>).push)
+  })
+
+  test('push off: a column that also covers a Facteur channel stays', async ({ assert }) => {
+    const { manager } = await setup({
+      ...PREFERENCES,
+      preferences: {
+        channels: {
+          inbox: { label: 'In the app', via: ['inbox', 'database'] },
+          mail: { label: 'Email and push', via: ['mail', 'push'] },
+        },
+      },
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined } as any,
+    })
+    const listed = await manager.preferencesFor(me)
+    assert.deepEqual(
+      listed.channels.map((channel) => [channel.key, channel.push]),
+      [
+        ['inbox', false],
+        ['mail', true],
+      ]
+    )
+    assert.property(choices(listed).billing, 'mail')
+  })
+
+  test('a keyless fakePush() lists the column while it is on', async ({ assert }) => {
+    const { manager } = await setup({
+      ...WITH_PUSH,
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined } as any,
+    })
+    const keys = async () => {
+      const listed = await manager.preferencesFor(me)
+      return listed.channels.map(({ key }) => key)
+    }
+    assert.deepEqual(await keys(), ['inbox', 'mail'])
+    const fake = fakePush(manager)
+    try {
+      assert.deepEqual(await keys(), ['inbox', 'mail', 'push'])
+      await manager.setPreferences(me, { preferences: { billing: { push: false } } })
+      assert.isFalse(await manager.allows(me, 'billing', 'push'))
+    } finally {
+      await fake.restore()
+    }
+    assert.deepEqual(await keys(), ['inbox', 'mail'])
   })
 })

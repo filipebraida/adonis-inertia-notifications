@@ -196,7 +196,9 @@ and [Web push](README.md#web-push).
   while push is on; `subscribed` is read on the write connection.
 - **A push column in the preferences**, declared by the app
   (`push: { label: 'Push', via: ['push'] }`); a column covering `push`
-  without the `push` block is a boot error.
+  without the `push` block is a boot error. While push is off (its keys
+  unset), a column covering only `push` is left out of the listing and a
+  save to it is ignored; its stored choices stay for when push is on.
 - **`InboxMessage.push()`**: once the row is committed, a push to each of
   the recipient's devices (Declarative Web Push, RFC 8291 `aes128gcm`,
   VAPID RFC 8292), not awaited by the send. Never for a quiet arrival

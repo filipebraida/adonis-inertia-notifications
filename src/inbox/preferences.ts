@@ -77,6 +77,46 @@ export class StoredPreferences {
   }
 }
 
+const offWhilePushOff = new WeakMap<ResolvedInboxPreferences, ResolvedInboxPreferences>()
+
+/**
+ * The table a user is offered: while web push is off (its keys unset), a
+ * column that covers only `push` would be a switch that does nothing, so it
+ * is left out of the channels and of every category, and a save to it is
+ * ignored as for any channel not offered. Its stored choices stay, and
+ * apply again once push is on. A column that also covers a Facteur channel
+ * stays. With push on (keys, or a test's `fakePush()`), the table as
+ * configured.
+ */
+export function offeredPreferences(
+  preferences: ResolvedInboxPreferences,
+  pushOn: boolean
+): ResolvedInboxPreferences {
+  if (pushOn) return preferences
+  let offered = offWhilePushOff.get(preferences)
+  if (offered) return offered
+  const hidden = new Set(
+    preferences.channels
+      .filter(
+        (channel) => channel.via.length > 0 && channel.via.every((via) => via === PUSH_CHANNEL)
+      )
+      .map((channel) => channel.key)
+  )
+  offered =
+    hidden.size === 0
+      ? preferences
+      : {
+          ...preferences,
+          channels: preferences.channels.filter((channel) => !hidden.has(channel.key)),
+          categories: preferences.categories.map((category) => ({
+            ...category,
+            channels: category.channels.filter((channel) => !hidden.has(channel)),
+          })),
+        }
+  offWhilePushOff.set(preferences, offered)
+  return offered
+}
+
 /** The preference channel that covers a Facteur channel (the first one whose `via` names it). */
 export function coveringChannel(
   preferences: ResolvedInboxPreferences,

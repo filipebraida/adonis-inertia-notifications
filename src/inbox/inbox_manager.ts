@@ -41,6 +41,7 @@ import type {
   PreferencesUpdate,
   PushJob,
   ResolvedInboxConfig,
+  ResolvedInboxPreferences,
   ResolvedPreferenceChannel,
 } from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
@@ -83,6 +84,7 @@ import {
   isLockedCategory,
   preferenceCategory,
   pauseOwner,
+  offeredPreferences,
   preferencesResponse,
   readSettings,
   StoredPreferences,
@@ -2300,10 +2302,16 @@ export class InboxManager {
     target: NotifiableRef,
     translator: Translator = null
   ): Promise<PreferencesResponse> {
-    const { preferences } = this.config
+    const preferences = this.#offeredPreferences()
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
     const stored = await this.#storedPreferences(this.db.connection(), target)
     return preferencesResponse(preferences, stored, translator)
+  }
+
+  /** The table as offered to users: without a push-only column while push is off. */
+  #offeredPreferences(): ResolvedInboxPreferences | null {
+    const { preferences } = this.config
+    return preferences ? offeredPreferences(preferences, this.config.push !== null) : null
   }
 
   /**
@@ -2328,7 +2336,7 @@ export class InboxManager {
     update: PreferencesUpdate,
     translator: Translator = null
   ): Promise<PreferencesResponse> {
-    const { preferences } = this.config
+    const preferences = this.#offeredPreferences()
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
     const client = this.db.connection()
     const stored = await this.#storedPreferences(client, target)
