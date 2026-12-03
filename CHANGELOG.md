@@ -121,6 +121,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   snooze that ended or a keyed send that replaced a row gives it a new id,
   so the mark moves up exactly when something new shows on top of the
   list; a running snooze is left out, as the list leaves it out.
+- **`InboxCounts.visible`**: how many rows the inbox list holds (the same
+  rows as `latest`), in the same statement. An item unarchived or
+  unsnoozed by hand keeps its id, so it moves this and not `latest`.
 - **Client store, without realtime:** each list keeps the mark it was read
   with (rows a page primed go by the page prop's). Any answer carrying
   counts (a poll, `refresh()`, a write, `mutes()`, a next page, a tail
@@ -132,11 +135,14 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   item fetch; an own unarchive of an item newer than the mark) costs one
   reload, never a missed arrival. An own action that brings no item back on
   top never reloads; a reload whose page carries the same mark starts no
-  other; a reload that fails is tried again on the next answer. A poll whose
-  unread rose with the mark level and no own write in flight (an item
-  unarchived or unsnoozed by hand on another device, which keeps its id)
-  reloads the loaded lists once; one that coincides with an own write is
-  missed until the next reload or page visit. Arrivals heard before the realtime channel first
+  other; a reload that fails is tried again on the next answer. Each list
+  also keeps the `visible` number it was read with (set only by its own
+  page reads, lowered by any answer with fewer rows); any answer with more
+  rows reloads it once, like a newer mark: an item unarchived or unsnoozed
+  by hand elsewhere shows, whatever was read in between, and an own
+  unarchive or unsnooze costs one reload. A row archived (here or
+  elsewhere) and another unarchived elsewhere between two answers cancel
+  out: the list shows the change at the next navigation. Arrivals heard before the realtime channel first
   goes live reload the lists then; with realtime live nothing of this runs.
   This replaces the unread arithmetic, which left four narrow windows: the
   counts `refresh()` (and the reload after a large timed-out action) reads
@@ -359,9 +365,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   silently: no `actionError` (no banner, no toast), and they leave an
   earlier failure on screen.
 - A poll (`refresh({ list: false })`) without realtime reloads the loaded
-  views when its counts carry a newer `latest` mark, or when unread rose
-  with the mark level and no own write is in flight (an item unarchived or
-  unsnoozed on another device).
+  views when its counts carry a newer `latest` mark or more `visible` rows
+  than they were read with.
 - **No "Mark all as read" in the Snoozed list** (it would change the
   inbox's items, not the snoozed ones); the reference keeps it there.
 - The item renders its controls on the server from the provider's inbox

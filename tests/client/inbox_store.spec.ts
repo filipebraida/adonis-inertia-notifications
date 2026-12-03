@@ -88,9 +88,9 @@ function setup(routes: Record<string, Route | HttpResponseLike> = {}) {
 const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
   ...propFixture,
   // The fixture stamps its counts with a placeholder; tests order them by hand.
-  // Without `latest` (a server from before it), as the tests written before
+  // Without `latest` and `visible` (a server from before them), as the tests written before
   // it expect; a test that needs the mark gives it.
-  counts: { ...propFixture.counts, at: 0, latest: undefined },
+  counts: { ...propFixture.counts, at: 0, latest: undefined, visible: undefined },
   url: BASE,
   ...over,
 })
@@ -1541,54 +1541,6 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     assert.deepEqual(d.ids(), [NEW, ...three])
   })
 
-  // An item older than the mark, unarchived (or unsnoozed by hand) on another device:
-  // it keeps its id, so the mark does not move. Fails if the poll that counts it does
-  // not reload the lists, or if the reload's own counts start another one.
-  test('a poll whose unread rose with the mark level reloads the lists once', async ({
-    assert,
-  }) => {
-    const OLD = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
-    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, ID1) }) })
-    d.table[`get ${BASE}`] = list(
-      [...three, OLD].map((id) => item(id)),
-      mark(4, 6, ID1)
-    )
-    await d.api.refresh({ list: false })
-    await tick()
-    await tick()
-    assert.deepEqual(d.ids(), [...three, OLD])
-    assert.equal(d.reads(), 1)
-    d.table[`get ${BASE}/counts`] = ok({ counts: mark(4, 7, ID1) })
-    await d.api.refresh({ list: false })
-    await tick()
-    assert.equal(d.reads(), 1)
-  })
-
-  // Fails if the fallback on unread rising reads an own write's answer (or the poll after
-  // it, level with that answer) as a change made elsewhere.
-  test('an own write that raises unread is no reason to reload, nor the poll after it', async ({
-    assert,
-  }) => {
-    const OLD = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
-    const d = await marked({
-      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], mark(2, 1, ID1)),
-      [`post ${BASE}/${ID1}/unread`]: change('unread', [ID1], mark(3, 2, ID1)),
-      [`get ${BASE}?filter=archived`]: list(
-        [item(OLD, { archivedAt: '2026-01-01T00:00:00.000Z' })],
-        mark(3, 3, ID1)
-      ),
-      [`post ${BASE}/${OLD}/unarchive`]: change('unarchive', [OLD], mark(4, 4, ID1)),
-      [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, ID1) }),
-    })
-    await d.api.read(ID1)
-    await d.api.unread(ID1)
-    await d.api.view('archived').load({ filter: 'archived' })
-    await d.api.unarchive(OLD)
-    await d.api.refresh({ list: false })
-    await tick()
-    assert.equal(d.reads(), 0)
-  })
-
   // Fails if a list keeps the previous inbox's mark across a switch to another one: a
   // higher mark left over would hide the new inbox's arrivals.
   test('a switch to another inbox forgets the marks of its lists', async ({ assert }) => {
@@ -1663,5 +1615,204 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
       ctx.state().items.map((i) => i.id),
       [NEW, ...three]
     )
+  })
+})
+
+test.group('Inbox store | rows back under their old id, by the visible count', () => {
+  // OLD sorts below ID3: unarchived (or unsnoozed by hand) it keeps its id, so the
+  // `latest` mark (ID1) does not move; `visible` does.
+  const OLD = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
+  const three = [ID1, ID2, ID3]
+  const seen = (unread: number, at: number, visible: number | undefined): InboxCounts => ({
+    ...counts(unread, unread, at),
+    latest: ID1,
+    ...(visible === undefined ? {} : { visible }),
+  })
+  const page = (ids: string[], c: InboxCounts, cursor: string | null = null) =>
+    list(
+      ids.map((id) => item(id)),
+      c,
+      cursor
+    )
+  const withOld = (at: number) => page([...three, OLD], seen(4, at, 4))
+
+  /** `ID1`, `ID2`, `ID3` in the default view, read with 3 visible rows. */
+  async function shown(routes: Record<string, Route | HttpResponseLike> = {}) {
+    const c = seen(3, 0, 3)
+    const ctx = setup({ [`get ${BASE}`]: page(three, c), ...routes })
+    ctx.api.hydrate(prop({ counts: c }))
+    await ctx.api.view().load()
+    ctx.bindings.requests.length = 0
+    const reads = () => ctx.urls().filter((u) => u === `get ${BASE}`).length
+    const ids = () => ctx.state().items.map((i) => i.id)
+    return { ...ctx, reads, ids }
+  }
+
+  // Fails if a row back under its old id is told by nothing: the bell would count it and
+  // the list would never show it. And if the reload's own counts start another reload.
+  test('an item unarchived elsewhere: the next poll reloads the list once', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, 4) }) })
+    d.table[`get ${BASE}`] = withOld(6)
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [...three, OLD])
+    assert.equal(d.reads(), 1)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // Fails if `visible` is tied to unread: a read item unarchived elsewhere moves only it.
+  test('a read item unarchived elsewhere reloads too', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(3, 5, 4) }) })
+    d.table[`get ${BASE}`] = page([...three, OLD], seen(3, 6, 4))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [...three, OLD])
+  })
+
+  // N1: the readings between the change elsewhere and the next poll. Fails if one of them
+  // takes the higher number in silence, so that the poll finds nothing to catch up.
+  test('an own read answered in between still brings the row', async ({ assert }) => {
+    const d = await shown({
+      [`post ${BASE}/${ID2}/read`]: change('read', [ID2], seen(3, 5, 4)),
+      [`get ${BASE}/counts`]: ok({ counts: seen(3, 7, 4) }),
+    })
+    d.table[`get ${BASE}`] = withOld(6)
+    await d.api.read(ID2)
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.include(d.ids(), OLD)
+    assert.equal(d.reads(), 1)
+  })
+
+  test('a next page read in between still brings the row', async ({ assert }) => {
+    const c = seen(2, 0, 2)
+    const ctx = setup({
+      [`get ${BASE}`]: page([ID1], c, ID1),
+      [`get ${BASE}?cursor=${ID1}`]: page([ID3], seen(3, 5, 3)),
+    })
+    ctx.api.hydrate(prop({ counts: c }))
+    const view = ctx.api.view()
+    await view.load()
+    // ID2 came back (unarchived elsewhere): the next page's counts are the first to say.
+    ctx.table[`get ${BASE}`] = page([ID1, ID2], seen(3, 6, 3), ID2)
+    await view.loadMore()
+    await tick()
+    await tick()
+    assert.deepEqual(
+      ctx.state().items.map((i) => i.id),
+      [ID1, ID2, ID3]
+    )
+  })
+
+  test('the muted threads read in between still bring the row', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/mutes`]: ok({ mutes: [], counts: seen(4, 5, 4) }) })
+    d.table[`get ${BASE}`] = withOld(6)
+    await d.api.mutes()
+    await tick()
+    await tick()
+    assert.include(d.ids(), OLD)
+  })
+
+  test('another list read in between still brings the row to this one', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}?filter=unread`]: withOld(5) })
+    d.table[`get ${BASE}`] = withOld(6)
+    await d.api.view('unread').load({ filter: 'unread' })
+    await tick()
+    await tick()
+    assert.include(d.ids(), OLD)
+    assert.equal(d.reads(), 1)
+  })
+
+  test('a sibling tab relay in between: the next poll still brings the row', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(3, 7, 4) }) })
+    d.table[`get ${BASE}`] = withOld(8)
+    await d.api.receive(
+      { event: 'changed', change: { action: 'read', ids: [ID2] }, counts: seen(3, 5, 4) },
+      'tab'
+    )
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.include(d.ids(), OLD)
+  })
+
+  // Fails if an own answer with fewer rows does not lower what the lists were read with:
+  // a row unarchived elsewhere after it would leave the number level with the read.
+  test('an own archive, then an item unarchived elsewhere: the poll reloads', async ({
+    assert,
+  }) => {
+    const d = await shown({
+      [`post ${BASE}/${ID1}/archive`]: change('archive', [ID1], seen(2, 5, 2)),
+      [`get ${BASE}/counts`]: ok({ counts: seen(3, 7, 3) }),
+    })
+    await d.api.archive(ID1)
+    assert.equal(d.reads(), 0)
+    d.table[`get ${BASE}`] = page([ID2, ID3, OLD], seen(3, 8, 3))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [ID2, ID3, OLD])
+    assert.equal(d.reads(), 1)
+  })
+
+  // An own unarchive raises the number too: one reload (accepted), and none after it.
+  test('an own unarchive shows the item, and the next poll does not reload again', async ({
+    assert,
+  }) => {
+    const d = await shown({
+      [`post ${BASE}/${OLD}/unarchive`]: change('unarchive', [OLD], seen(4, 2, 4)),
+      [`get ${BASE}/counts`]: ok({ counts: seen(4, 4, 4) }),
+    })
+    d.table[`get ${BASE}?filter=archived`] = list(
+      [item(OLD, { archivedAt: '2026-01-01T00:00:00.000Z' })],
+      seen(3, 1, 3)
+    )
+    await d.api.view('archived').load({ filter: 'archived' })
+    // The server after the unarchive: OLD in the inbox, out of the archive.
+    d.table[`get ${BASE}`] = withOld(3)
+    d.table[`get ${BASE}?filter=archived`] = page([], seen(4, 3, 4))
+    await d.api.unarchive(OLD)
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [...three, OLD])
+    assert.equal(d.reads(), 1)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // Fails if a reload that fails takes the number as read: the next answer must try again.
+  test('a reload that fails is tried again on the next answer', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, 4) }) })
+    d.table[`get ${BASE}`] = fail()
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+    d.table[`get ${BASE}`] = withOld(6)
+    d.table[`get ${BASE}/counts`] = ok({ counts: seen(4, 7, 4) })
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 2)
+    assert.include(d.ids(), OLD)
+  })
+
+  test('a server without the number: unread rising reloads nothing', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, undefined) }) })
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
+  })
+
+  test('with realtime live, a higher number reloads nothing', async ({ assert }) => {
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, 4) }) })
+    setInboxRealtime(d.api, true)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
   })
 })

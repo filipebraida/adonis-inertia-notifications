@@ -20,6 +20,7 @@
     "unseen": 5,
     "at": "{timestamp}",
     "latest": "{uuid}",
+    "visible": 6,
     "categories": { "billing": 1, "security": 1 },
     "tabs": { "urgent": 1 }
   },

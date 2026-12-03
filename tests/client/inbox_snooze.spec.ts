@@ -866,11 +866,22 @@ test.group('Inbox store | snooze and the latest mark, without realtime', () => {
   })
 
   // A snooze ended by hand on another device keeps the item's id: the mark does not
-  // move. Fails if the poll that counts it again does not reload the inbox list.
-  test('a snooze ended by hand elsewhere: the poll reloads, the mark level', async ({ assert }) => {
-    const d = await loaded({ [`get ${BASE}/counts`]: ok({ counts: mark(3, 5, A) }) }, mark(2, 0, A))
-    d.table[`get ${BASE}`] = list([item(A), item(B), item(C)], mark(3, 6, A))
-    d.table[`get ${BASE}?filter=snoozed`] = list([], mark(3, 6, A))
+  // move, `visible` does. Fails if the poll that counts it again does not reload the
+  // inbox list.
+  test('a snooze ended by hand elsewhere: the poll reloads, by the visible count', async ({
+    assert,
+  }) => {
+    // `visible` is what moves: the row comes back under its old id, below the mark.
+    const counted = (unread: number, at: number, visible: number): InboxCounts => ({
+      ...mark(unread, at, A),
+      visible,
+    })
+    const d = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: counted(3, 5, 3) }) },
+      counted(2, 0, 2)
+    )
+    d.table[`get ${BASE}`] = list([item(A), item(B), item(C)], counted(3, 6, 3))
+    d.table[`get ${BASE}?filter=snoozed`] = list([], counted(3, 6, 3))
     await d.api.refresh({ list: false })
     await tick()
     await tick()

@@ -1434,7 +1434,8 @@ export class InboxManager {
   /**
    * Unread and unseen totals for a notifiable, plus the unread items of each
    * configured category and tab, `latest`, the newest id on top of the
-   * inbox, and `wakeAt`, when the next snooze ends.
+   * inbox, `visible`, how many rows the inbox list holds, and `wakeAt`,
+   * when the next snooze ends.
    * Archived and snoozed items never count, since they are out of the
    * user's way.
    *
@@ -2801,6 +2802,11 @@ export class InboxManager {
         client.raw(`MAX(CASE WHEN ${active.sql} THEN id ELSE NULL END) AS latest`, [
           ...active.bindings,
         ] as any[]),
+        // How many rows the list shows: an item that comes back under its
+        // old id (unarchived, unsnoozed by hand) moves this, not `latest`.
+        client.raw(`SUM(CASE WHEN ${active.sql} THEN 1 ELSE 0 END) AS visible`, [
+          ...active.bindings,
+        ] as any[]),
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
         client.raw('MIN(snoozed_until) AS wake_at'),
         ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
@@ -2817,6 +2823,7 @@ export class InboxManager {
       unseen: num(row?.unseen),
       at,
       latest: typeof row?.latest === 'string' ? row.latest : null,
+      visible: num(row?.visible),
     }
     // Only when a snooze is running: the client sets one timer for it and
     // refreshes, which brings the item back (the wake runs on that read).

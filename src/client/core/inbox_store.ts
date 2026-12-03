@@ -911,6 +911,10 @@ interface ViewCtl {
   // that moved to the top, an own unarchive) says nothing of what arrived
   // below that item's id. `undefined` until one comes.
   latest: string | null | undefined
+  // How many rows the visible list held (`InboxCounts.visible`) when this
+  // list was read: set by its own first pages only, lowered by any reading
+  // with fewer (see `hear`). `undefined` until one comes.
+  visible: number | undefined
   // Old ids of rows that moved to the top while this view held arrivals:
   // the row stays where the reader sees it (dead: its id is retired, so an
   // action on it does nothing) until `showPending()` swaps it for the new
@@ -998,9 +1002,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * heard.
    */
   let heardLatest: string | undefined
+  // The same for `InboxCounts.visible`: an item that comes back under its
+  // old id (unarchived, unsnoozed by hand, elsewhere) leaves the mark
+  // level and raises this number. The largest heard above a list's.
+  let heardVisible: number | undefined
   // The mark of the last page prop whose revision vouched for the lists:
   // it stands for rows a page primed, which had no read of their own.
   let propLatest: string | null | undefined
+  let propVisible: number | undefined
   // First page reads in flight (`fetchPage`): their marks may settle what
   // was heard, so nothing reloads before they land.
   let firstPagesInFlight = 0
@@ -1592,7 +1601,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // This list now shows what its mark stands for; the lists read
         // before it may not (another view, a list read alone).
         v.latest = higherMark(v.latest, res.counts.latest)
-        hear(res.counts.latest)
+        v.visible = res.counts.visible
+        hear(res.counts)
         armWake()
         if (!merging) {
           if (res.nextCursor !== null && res.items.length > 0) v.pageSize = res.items.length
@@ -1633,6 +1643,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function unload(v: ViewCtl) {
     v.seq++
     v.latest = undefined
+    v.visible = undefined
     v.superseded.clear()
     v.primed = null
     v.pages = 0
@@ -2637,7 +2648,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     epoch++
     pageSeq++
     heardLatest = undefined
+    heardVisible = undefined
     propLatest = undefined
+    propVisible = undefined
     // The previous inbox's requests (or a destroyed store's) are not wanted:
     // aborted, so none runs on (or keeps its timer) for up to the timeout.
     // Their answers would be ignored anyway (`epoch`, each view's `seq`).
@@ -2645,6 +2658,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const v of views.values()) {
       v.seq++
       v.latest = undefined
+      v.visible = undefined
       v.superseded.clear()
       v.pages = 0
       v.buffered = null
@@ -2810,65 +2824,89 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   const listsLatest = (v: ViewCtl) => (v.latest === undefined ? propLatest : v.latest)
 
-  /** Puts aside a mark newer than any heard so far (never with realtime live). */
-  function hear(mark: string | null | undefined) {
-    if (!realtimeLive && newerMark(mark, heardLatest ?? null)) heardLatest = mark
+  /** How many rows list `v` was read with: its own reads', or the page prop's. */
+  const listsVisible = (v: ViewCtl) => (v.visible === undefined ? propVisible : v.visible)
+
+  /** Whether list `v` may lack what mark `mark` and number `visible` stand for. */
+  const behind = (v: ViewCtl, mark: string | undefined, visible: number | undefined) => {
+    const read = listsVisible(v)
+    return (
+      newerMark(mark, listsLatest(v)) ||
+      (visible !== undefined && read !== undefined && visible > read)
+    )
+  }
+
+  /**
+   * Lowers what the lists were read with to a reading with fewer visible
+   * rows (an own archive, a change elsewhere): lowering can only make a
+   * later reload more likely, never hide one. Never with realtime live.
+   */
+  function lowerVisible(visible: number | undefined) {
+    if (realtimeLive || typeof visible !== 'number') return
+    if (propVisible !== undefined && visible < propVisible) propVisible = visible
+    for (const v of views.values()) {
+      if (v.visible !== undefined && visible < v.visible) v.visible = visible
+    }
+  }
+
+  /**
+   * Puts aside a mark newer than any heard so far, and a visible count
+   * above a list's (never with realtime live); lowers the lists to a count
+   * with fewer rows.
+   */
+  function hear(counts: InboxCounts) {
+    if (realtimeLive) return
+    if (newerMark(counts.latest, heardLatest ?? null)) heardLatest = counts.latest
+    const visible = counts.visible
+    lowerVisible(visible)
+    if (
+      typeof visible === 'number' &&
+      (heardVisible === undefined || visible > heardVisible) &&
+      liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
+    ) {
+      heardVisible = visible
+    }
   }
 
   /**
    * Reloads, once, the live loaded lists read with a mark older than the
-   * one heard: something arrived that they lack. Not while a page read
-   * (whose mark may settle it) or, unless `overWrites`, an own write is in
-   * flight; `force` (realtime about to go live, after which nothing would)
-   * waits for neither. Without realtime the rows below a merged first
-   * page may have missed it too (a row of page 2 that moved to the top
-   * under a new id would stay listed under its old one), so they are to
-   * verify.
+   * one heard, or with fewer visible rows than heard: something arrived,
+   * or came back under its old id, that they lack. Not while a page read
+   * (whose counts may settle it) or, unless `overWrites`, an own write is
+   * in flight; `force` (realtime about to go live, after which nothing
+   * would) waits for neither. A reload raises its list only once its page
+   * lands: one that fails leaves the list behind, and the next answer
+   * tries again. Without realtime the rows below a merged first page may
+   * have missed it too (a row of page 2 that moved to the top under a new
+   * id would stay listed under its old one), so they are to verify.
    */
   function settleArrivals(opts: { overWrites?: boolean; force?: boolean } = {}): Promise<void>[] {
-    if (heardLatest === undefined) return []
+    if (heardLatest === undefined && heardVisible === undefined) return []
     if (!opts.force && (firstPagesInFlight > 0 || (writesInFlight > 0 && !opts.overWrites))) {
       return []
     }
     const mark = heardLatest
+    const visible = heardVisible
     heardLatest = undefined
+    heardVisible = undefined
     return liveViews()
-      .filter((v) => vget(v).loaded && newerMark(mark, listsLatest(v)))
+      .filter((v) => vget(v).loaded && behind(v, mark, visible))
       .map((v) => reloadInBackground(v, true))
   }
 
   /**
    * The counts of an answer that reloads no first page: a write, the muted
    * threads, a next page (`loadMore`), a tail check, a poll (`poll`).
-   * Without realtime, a `latest` mark newer than a list's says something
-   * arrived that the list lacks (see `heardLatest`); with realtime its own
-   * message does that. A poll also reloads on unread rising with the mark
-   * level (see below). Returns the reloads it started.
+   * Without realtime, a `latest` mark newer than a list's, or a `visible`
+   * count above it, says something arrived that the list lacks (see
+   * `heardLatest`); with realtime its own message does that. Returns the
+   * reloads it started.
    */
   function takeAnswerCounts(next: InboxCounts, poll = false) {
-    const before = get().counts
     setCounts(next)
-    const heardBefore = heardLatest !== undefined
-    hear(next.latest)
-    const reloads = settleArrivals({ overWrites: poll && heardBefore })
-    // An item that came back under its old id (unarchived, or unsnoozed by
-    // hand, on another device) leaves the mark level: a poll that finds
-    // unread rising with the mark level, and no own write in flight that
-    // could explain it, reloads the loaded lists once. Their reads take
-    // their counts plainly, so they start no other.
-    if (
-      poll &&
-      reloads.length === 0 &&
-      !realtimeLive &&
-      writesInFlight === 0 &&
-      get().counts === next &&
-      next.unread > before.unread &&
-      next.latest !== undefined &&
-      next.latest === before.latest
-    ) {
-      return reloadLoaded(true)
-    }
-    return reloads
+    const heardBefore = heardLatest !== undefined || heardVisible !== undefined
+    hear(next)
+    return settleArrivals({ overWrites: poll && heardBefore })
   }
 
   /**
@@ -3115,6 +3153,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       requested: null,
       superseded: new Set(),
       latest: undefined,
+      visible: undefined,
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
@@ -3269,7 +3308,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The page's mark stands for rows it primed, which had no read of
       // their own; not when the revision moved: the lists reload then, and
       // their reads bring their own.
-      if (!stale) propLatest = higherMark(propLatest, prop.counts.latest)
+      if (!stale) {
+        propLatest = higherMark(propLatest, prop.counts.latest)
+        propVisible = prop.counts.visible
+      } else lowerVisible(prop.counts.visible)
 
       // The revision only says whether the lists are stale; the rest of the
       // prop is always the server's latest word. Equal values keep their
@@ -3529,6 +3571,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (destroyed) return
       // The bell shows the new counts now; lists in flight wait for their page.
       setCounts(received.counts)
+      // Without realtime, a relay from another tab: fewer visible rows lower
+      // what the lists were read with (see `lowerVisible`).
+      lowerVisible(received.counts.visible)
       const msg = freshChange(received)
       if (msg === null) return
       const known = collectKnown()
@@ -3624,7 +3669,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The messages say what arrives from now on (and the reconnect
       // reloads): what was heard before is caught up first
       // (`catchUpBeforeLive`).
-      if (live) heardLatest = undefined
+      if (live) {
+        heardLatest = undefined
+        heardVisible = undefined
+      }
     },
     catchUp: () => settleArrivals({ force: true }),
     refreshAfterLoss: () => refreshLists({}, true),

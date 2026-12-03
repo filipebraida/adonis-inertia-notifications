@@ -132,7 +132,7 @@ test.group('shareInbox', (group) => {
     assert.isFalse(value.categoryFilter)
     assert.deepEqual(value.filterCategories, [])
     assert.isTrue(value.selectable)
-    assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at', 'latest'])
+    assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at', 'latest', 'visible'])
   })
 
   test('category and tab labels go through the translation rule', async ({ assert }) => {

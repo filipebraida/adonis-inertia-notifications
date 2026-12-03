@@ -199,6 +199,15 @@ export type InboxCounts = {
    */
   latest?: string | null
   /**
+   * How many rows the visible list holds (not archived, not snoozed past
+   * now: the condition of `latest` and of the lists), read in the same
+   * statement. An item unarchived or unsnoozed by hand keeps its id, so
+   * `latest` does not move for it; this number does. Without realtime the
+   * client reloads a list whose read counted fewer. Absent from a server
+   * older than it.
+   */
+  visible?: number
+  /**
    * Unread, not archived items of each configured category, by key, in the
    * config's order. Only present when the app configured `categories`; read
    * in the same statement as `unread`, so it shares their `at`.

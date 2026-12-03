@@ -82,6 +82,7 @@
     "unseen": 1,
     "at": 1796140800000,
     "latest": "0192f1c0-7a3b-7c1e-9d4f-000000000003",
+    "visible": 3,
     "categories": {
       "billing": 2,
       "deploys": 0

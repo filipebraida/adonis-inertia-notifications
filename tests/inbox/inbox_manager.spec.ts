@@ -208,7 +208,13 @@ test.group('InboxManager | categories and tabs', (group) => {
   test('counts leave categories and tabs out when none are configured', async ({ assert }) => {
     const { manager, seed } = await setup()
     await seed(me, 1, (m) => m.category('billing'))
-    assert.sameMembers(Object.keys(await manager.counts(me)), ['unread', 'unseen', 'at', 'latest'])
+    assert.sameMembers(Object.keys(await manager.counts(me)), [
+      'unread',
+      'unseen',
+      'at',
+      'latest',
+      'visible',
+    ])
   })
 
   test('counts unread per category, ignoring read and archived items', async ({ assert }) => {

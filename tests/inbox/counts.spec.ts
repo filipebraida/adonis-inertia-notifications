@@ -151,3 +151,71 @@ test.group('InboxManager | counts.latest', (group) => {
     assert.lengthOf(queries, 1)
   })
 })
+
+test.group('InboxManager | counts.visible', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const visibleOf = async (
+    manager: { counts: (t: NotifiableRef) => Promise<{ visible?: number }> },
+    target: NotifiableRef
+  ) => {
+    const counts = await manager.counts(target)
+    return counts.visible
+  }
+
+  // Fails if `visible` is left out when there is nothing: 0, not absent (absent is an
+  // older server).
+  test('is 0 for an empty inbox', async ({ assert }) => {
+    const { manager } = await setup()
+    assert.strictEqual(await visibleOf(manager, me), 0)
+  })
+
+  // Fails if it counts read state, archived rows or running snoozes: it is the number of
+  // rows the visible list holds.
+  test('counts the rows of the visible list, read or not', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const ids = await seed(me, 5)
+    await manager.mark(me, [ids[0]], 'read')
+    await manager.mark(me, [ids[1]], 'archive')
+    await manager.snooze(me, [ids[2]], from(HOUR))
+    assert.strictEqual(await visibleOf(manager, me), 3)
+    const { rows } = await manager.list(me)
+    assert.lengthOf(rows, 3)
+  })
+
+  // Fails if unarchiving or ending a snooze by hand (which keep the id) does not move it.
+  test('moves with an unarchive and a snooze ended by hand', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const ids = await seed(me, 3)
+    await manager.mark(me, [ids[0]], 'archive')
+    await manager.snooze(me, [ids[1]], from(HOUR))
+    assert.strictEqual(await visibleOf(manager, me), 1)
+    await manager.mark(me, [ids[0]], 'unarchive')
+    assert.strictEqual(await visibleOf(manager, me), 2)
+    await manager.unsnooze(me, [ids[1]])
+    assert.strictEqual(await visibleOf(manager, me), 3)
+  })
+
+  // Fails if a snooze that ended is counted twice (old row and woken row) or not at all.
+  test('counts a snooze that ended once', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const ids = await seed(me, 2)
+    await manager.snooze(me, [ids[0]], from(-30_000))
+    assert.strictEqual(await visibleOf(manager, me), 2)
+    const { rows } = await manager.list(me)
+    assert.lengthOf(rows, 2)
+  })
+
+  // Fails if another owner's or another tenant's rows are counted.
+  test('counts only the owner in the tenant', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    await seed(me, 2)
+    await seed(other, 1)
+    await seed(meInOrg, 3)
+    assert.strictEqual(await visibleOf(manager, me), 2)
+    assert.strictEqual(await visibleOf(manager, other), 1)
+    assert.strictEqual(await visibleOf(manager, meInOrg), 3)
+  })
+})

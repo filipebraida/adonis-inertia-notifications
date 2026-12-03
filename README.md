@@ -854,7 +854,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | Method                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `filter` is `all`, `unread`, `snoozed` (the running snoozes) or `archived`; `tab` is a configured tab key. It does **not** bring ended snoozes back (they stay in their old place until a read that wakes: `counts()` (and the model's `inboxCounts()`), `page()`, `wake()`, the GET routes or the shared prop).                                                                                                                                                                                                                                                                                                          |
-| `counts(target, { wake? })`                                        | `{ unread, unseen, at, latest }` (plus `categories` / `tabs` when configured, and `wakeAt` while a snooze is set), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `counts(target, { wake? })`                                        | `{ unread, unseen, at, latest, visible }` (plus `categories` / `tabs` when configured, and `wakeAt` while a snooze is set), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `query(target)`                                                    | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `find(target, id)`                                                 | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `findByAnyId(target, id)`                                          | Like `find`, also by an id the item had before it moved to the top (a wake, a `key()` re-send, a collapse): found while that id is among the item's last 20 and the item among the owner's 200 newest, `null` otherwise. Does not wake.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1185,7 +1185,8 @@ partial reloads. The key is typed, so the page props know it; if you change
     "unread": 1,
     "unseen": 1,
     "at": 1796140800000,
-    "latest": "01a231c5-85d3-7067-ad87-1c462667fa6c"
+    "latest": "01a231c5-85d3-7067-ad87-1c462667fa6c",
+    "visible": 1
   },
   "latestIds": ["01a231c5-85d3-7067-ad87-1c462667fa6c"],
   "revision": "2026-12-01T13:22:42.000Z#1",
@@ -1207,6 +1208,7 @@ label and its unread count, and `counts` carries the same numbers by key:
     "unseen": 2,
     "at": 1796140800000,
     "latest": "01a231c5-85d3-7067-ad87-1c462667fa6c",
+    "visible": 2,
     "categories": { "billing": 1, "deploys": 1 },
     "tabs": { "production": 1 }
   },
@@ -1247,12 +1249,17 @@ the client compares it with the mark its lists were read with to tell that
 something arrived (see [Hooks for custom UIs](#hooks-for-custom-uis)). A server from before
 it leaves it out; the client then reloads no list on its own.
 
-An item unarchived or unsnoozed by hand keeps its id, so the mark does not
-move for it: a poll whose `unread` rose with the mark level, while no own
-write is in flight, reloads the loaded lists once instead. When such a
-change on another device coincides with an own write in flight, that poll
-skips it and the next one sees no rise: the item then shows after the next
-reload or page visit.
+`counts.visible` is how many rows the inbox list holds (the same rows as
+`latest`: not archived, not snoozed past now), read in the same statement.
+An item unarchived or unsnoozed by hand keeps its id, so `latest` does not
+move for it, but `visible` does: without realtime, each list also keeps the
+number it was read with, lowered by any answer with fewer rows, and an
+answer with more rows than a list was read with reloads it once. An own
+unarchive or unsnooze therefore costs one background reload. What this
+cannot see: a row archived and another unarchived (or unsnoozed by hand)
+between two answers cancel out, whether the archive was made here or on
+another device, so the list shows the change at the next navigation. A
+server from before it leaves `visible` out, and this rule does nothing.
 
 `revision` is **opaque**: compare it, never parse it. It changes when items are
 added, updated or removed, so a client can tell whether its cached list is
@@ -1296,8 +1303,8 @@ The same types are also exported from the package root and from `./types`.
 The item lifecycle shows on the wire as: `InboxItem.snoozedUntil` (ISO or
 `null`), `muted` (its thread is muted for the reader), `actors` (up to 5
 `{ name, avatar }`, newest first), `actorCount` and `total` (see
-[Collapsing](#collapsing-with-actors-collapse)); `InboxCounts.wakeAt` and
-`InboxCounts.latest`;
+[Collapsing](#collapsing-with-actors-collapse)); `InboxCounts.wakeAt`,
+`InboxCounts.latest` and `InboxCounts.visible`;
 `InboxChange` actions `snooze` (with `until`), `unsnooze`, `mute` and
 `unmute` (with `group`); and the `arrived` message's `replaces` (the id
 an item had before it moved to the top) and `quiet: true` (counted and
@@ -2965,20 +2972,20 @@ enters it.
 
 Shared state (the same in every view):
 
-| State                                          | Type                                                  | Description                                                                                                                                                                              |
-| ---------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready`                                        | `boolean`                                             | The shared prop was seen (false on a logged-out page).                                                                                                                                   |
-| `counts`                                       | `{ unread; unseen; at; latest?; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                           |
-| `categories` / `tabs`                          | `{ key; label; unread }[]`                            | The configured categories and tabs (`[]` when none).                                                                                                                                     |
-| `selectable`                                   | `boolean`                                             | Whether items can be selected for `batch()` (default `true`).                                                                                                                            |
-| `actionError`                                  | `Error \| null`                                       | The last action that failed (its optimistic change was rolled back in every view).                                                                                                       |
-| `pendingActions`                               | `Record<string, number>`                              | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                           |
-| `pendingChanges`                               | `Record<string, string>`                              | Item id → name of the change asked for by item (read, archive, snooze, mute…; one item or a batch) still waiting for the server's answer. Not `seen` reports nor the bulk "all" changes. |
-| `channel`, `url`, `allowedActions`, `revision` |                                                       | From the shared prop.                                                                                                                                                                    |
-| `identity`                                     | `string \| null`                                      | The shared prop's opaque key of whose inbox this is; a change of it (or of `channel` / `url`) is another inbox: every list and count is dropped.                                         |
-| `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                          | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                       |
-| `inboxAbsent`                                  | `boolean`                                             | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.   |
-| `signedOut`                                    | `boolean`                                             | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                     |
+| State                                          | Type                                                            | Description                                                                                                                                                                              |
+| ---------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                                        | `boolean`                                                       | The shared prop was seen (false on a logged-out page).                                                                                                                                   |
+| `counts`                                       | `{ unread; unseen; at; latest?; visible?; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                           |
+| `categories` / `tabs`                          | `{ key; label; unread }[]`                                      | The configured categories and tabs (`[]` when none).                                                                                                                                     |
+| `selectable`                                   | `boolean`                                                       | Whether items can be selected for `batch()` (default `true`).                                                                                                                            |
+| `actionError`                                  | `Error \| null`                                                 | The last action that failed (its optimistic change was rolled back in every view).                                                                                                       |
+| `pendingActions`                               | `Record<string, number>`                                        | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                           |
+| `pendingChanges`                               | `Record<string, string>`                                        | Item id → name of the change asked for by item (read, archive, snooze, mute…; one item or a batch) still waiting for the server's answer. Not `seen` reports nor the bulk "all" changes. |
+| `channel`, `url`, `allowedActions`, `revision` |                                                                 | From the shared prop.                                                                                                                                                                    |
+| `identity`                                     | `string \| null`                                                | The shared prop's opaque key of whose inbox this is; a change of it (or of `channel` / `url`) is another inbox: every list and count is dropped.                                         |
+| `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                                    | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                       |
+| `inboxAbsent`                                  | `boolean`                                                       | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.   |
+| `signedOut`                                    | `boolean`                                                       | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                     |
 
 View state:
 
@@ -3177,10 +3184,12 @@ const firstToVerify = verifyFrom === null ? undefined : items.find((item) => ite
 ```
 
 Without realtime, an arrival is told by `counts.latest`, the newest id on
-top of the inbox: each list keeps the mark it was read with, and any
-answer that carries counts (a poll, `refresh()`, a write, `mutes()`, a next
-page, a tail check, another list's page) with a newer mark reloads the
-lists read with an older one, once, with their tail to verify; the pages
+top of the inbox, and a row back under its old id by `counts.visible`, the
+number of rows in the inbox list: each list keeps the mark and the number
+it was read with, and any answer that carries counts (a poll, `refresh()`,
+a write, `mutes()`, a next page, a tail check, another list's page) with a
+newer mark or more rows reloads the lists read with less, once, with their
+tail to verify; the pages
 loaded stay, merged below the fresh first page. It waits for the page
 reads in flight (their marks may already show it) and for the own writes
 in flight: until those writes answer or, at the latest, until the poll
@@ -3188,9 +3197,11 @@ after the answer or poll that first carried the mark. A list's mark only
 rises with its own page reads, so a row it learned another way (a row
 that moved to the top, found by an item fetch; an own unarchive of an item
 newer than the mark) costs one background reload, never a missed arrival.
-An own action that brings no item back on top never reloads, unread
-rising or not, and a reload whose page carries the same mark starts no
-other. A reload that fails is tried again on the next answer. With
+An own action that brings no item back never reloads, unread rising or
+not (an own unarchive or unsnooze reloads once), and a reload whose page
+carries the same mark and number starts no other. A reload that fails is
+tried again on the next answer: a list is raised only by its own page
+reads. With
 realtime live the messages do this instead, and an arrival seen before the
 channel went live reloads the lists then. A server that sends no `latest`
 gets no reload from the counts at all.
