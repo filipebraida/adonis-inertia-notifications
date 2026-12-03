@@ -2755,6 +2755,19 @@ secret or the VAPID token. A redirect is never followed. One device's
 failure never stops the others, and nothing of a push can fail the send:
 the item is stored either way.
 
+**Refusals are not pruned, and nothing is retried.** Only 404 and 410
+remove a device. A 400, 401 or 403 is logged on every send and the device
+is kept: these are also what a push service answers to a wrong VAPID
+setup (a key pair or subject it refuses), and removing on them would
+delete every user's devices at once; fix the setup and they deliver
+again. The package retries nothing: a 429 (with or without
+`Retry-After`), a 5xx, a timeout or a network error is logged and that
+push is lost for that device. `inbox.push.deliver(job)` resolves in that
+case too (it rejects only for something that is not a `PushJob`), so a
+queue's own retry of the job does not run for it: handing pushes to a
+queue through `push.dispatch` keeps them across a restart, it does not
+retry a refused send.
+
 ### What a push carries
 
 ```json

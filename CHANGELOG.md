@@ -258,6 +258,10 @@ and [Web push](README.md#web-push).
   once per send ("must subscribe again"); one whose host left
   `push.hosts`, or with no base for its link, is skipped and kept.
   Redirects are never followed; at most 4 KB of a refusal's body is read.
+  A 400, 401 or 403 is logged and the device kept (a wrong VAPID setup
+  must not delete every device); a 429, a 5xx, a timeout or a network
+  error is logged and not retried, and `inbox.push.deliver(job)` resolves
+  then too, so a queue does not retry it either.
 - Failure log lines (`warn`) carry `{ subscription, status, reason }`: the
   device id, the push service's status (or `null`) and its reason (its JSON
   `reason`/`message`/`error.message` or its text, at most 200 characters),
