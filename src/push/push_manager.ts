@@ -544,7 +544,11 @@ export class PushManager {
       try {
         owner = usableOwner(await ownerOf())
       } catch (error) {
-        this.#logForget(error)
+        // Not a failure to forget: the user cannot be named, so the device goes.
+        this.#logForget(
+          error,
+          'the signing-in user could not be named (push.ownerOf or inboxTarget() threw); removed the push device of this browser'
+        )
       }
       const query = this.db.connection().from(this.config.pushTable).where('endpoint_hash', valid)
       if (owner !== null) {
@@ -573,11 +577,11 @@ export class PushManager {
    * Logged by the error's name and message only: never the endpoint or a
    * key. A logger that throws is ignored: forgetting never rejects.
    */
-  #logForget(error: unknown) {
+  #logForget(error: unknown, what = 'failed to forget the push device of this browser') {
     try {
       this.logger?.error(
         { err: { name: (error as Error)?.name, message: redacted(error) } },
-        'adonis-inertia-notifications: failed to forget the push device of this browser'
+        `adonis-inertia-notifications: ${what}`
       )
     } catch {
       // Nothing left to tell it to.
@@ -616,10 +620,19 @@ export class PushManager {
   /**
    * The person's devices, the most recently active first, `current` on
    * the one whose endpoint hash is `currentHash` (this browser's cookie).
+   * `mode: 'write'` reads them on the write connection, never a read
+   * replica: for a caller that acts on the answer (a route that forgets
+   * the cookie when this browser's device is not listed).
    */
-  async devices(target: NotifiableRef, currentHash?: string | null): Promise<PushDevice[]> {
+  async devices(
+    target: NotifiableRef,
+    currentHash?: string | null,
+    options: { mode?: 'write' } = {}
+  ): Promise<PushDevice[]> {
     const current = asEndpointHash(currentHash)
-    const rows = await PushSubscription.query()
+    const client =
+      options.mode === 'write' ? this.db.connection(undefined, { mode: 'write' }) : undefined
+    const rows = await PushSubscription.query(client ? { client } : {})
       .where(personScope(target))
       .orderBy('updated_at', 'desc')
       .orderBy('id', 'desc')
@@ -756,14 +769,23 @@ export function redacted(error: unknown): string {
 
 /**
  * The owner columns of a signing-in owner, or `null` when it names no row
- * one could own: not a `{ type, id }` of non-empty strings (or a numeric
- * id), or longer than the columns.
+ * one could own: not a `{ type, id }` of a non-empty string type and a
+ * non-empty id (a string, a finite number or a bigint), or longer than the
+ * columns. The id is compared as `String(id)`, the way the inbox stores
+ * it (`targetFor`), so `1`, `1n` and `'1'` are one owner; the type is
+ * compared exactly.
  */
 function usableOwner(owner: unknown): { notifiable_type: string; notifiable_id: string } | null {
   if (typeof owner !== 'object' || owner === null) return null
   const { type, id } = owner as { type?: unknown; id?: unknown }
   if (typeof type !== 'string' || type === '') return null
-  if (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id))) return null
+  if (
+    typeof id !== 'string' &&
+    typeof id !== 'bigint' &&
+    !(typeof id === 'number' && Number.isFinite(id))
+  ) {
+    return null
+  }
   const text = String(id)
   if (text === '' || type.length > MAX_OWNER_LENGTH || text.length > MAX_OWNER_LENGTH) return null
   return { notifiable_type: type, notifiable_id: text }

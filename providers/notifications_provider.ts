@@ -11,7 +11,7 @@ import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
 import { PushSubscription } from '../src/push/models/push_subscription.js'
 import { vapidKeyProblem } from '../src/push/keys.js'
-import { registerSessionListeners } from '../src/push/session_listeners.js'
+import { registerSessionListeners, type SessionListeners } from '../src/push/session_listeners.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { createThrottle, type LimiterManagerLike } from '../src/inbox/throttle.js'
@@ -32,6 +32,9 @@ const managers = new WeakMap<Router, InboxManager>()
 export const PUSH_WORKER_FILE = fileURLToPath(new URL('../src/push/worker.js', import.meta.url))
 
 export default class NotificationsProvider {
+  /** The push sign-in listeners, while push is configured. */
+  #sessionListeners: SessionListeners | null = null
+
   constructor(protected app: ApplicationService) {}
 
   /**
@@ -185,10 +188,11 @@ export default class NotificationsProvider {
     // A shared browser stops receiving the previous person's pushes on a
     // sign-out or another user's sign-in (decision 13 of Stage 5): by event
     // name, without importing @adonisjs/auth.
-    registerSessionListeners(await this.app.container.make('emitter'), {
+    this.#sessionListeners = registerSessionListeners(await this.app.container.make('emitter'), {
       push: manager.push,
       notifiableType: manager.config.notifiableType,
-      // Asked at each sign-in: an app may set its resolver after this boot.
+      // Asked when the app is ready (`ready()`) and at each sign-in: an app
+      // sets its resolver after this boot, in a preload or a provider.
       hasNotifiableResolver: () => manager.hasNotifiableResolver(),
       logger: await this.app.container.make('logger'),
     })
@@ -234,6 +238,17 @@ export default class NotificationsProvider {
         ? (key as { release(): unknown }).release()
         : key
     return typeof value === 'string' && value !== '' ? value : null
+  }
+
+  /**
+   * After every provider started and every preload was imported: an app
+   * that names its owners with `resolveNotifiableUsing(...)` has done it
+   * by now, so a missing `push.ownerOf` is warned about at boot, not at
+   * the first sign-in that carries a device cookie. A resolver set later
+   * still (in a module imported lazily) is caught at that sign-in.
+   */
+  async ready() {
+    this.#sessionListeners?.checkResolver()
   }
 
   register() {

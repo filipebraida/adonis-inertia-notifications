@@ -22,6 +22,8 @@ export const LOGGED_OUT_EVENT = 'session_auth:logged_out'
 export type PushSessionEvent = {
   ctx: HttpContext
   user?: unknown
+  /** The guard that emitted it (`config/auth.ts`'s name). */
+  guardName?: string
 }
 
 /** The part of the app's emitter the listeners need. */
@@ -36,8 +38,9 @@ export type SessionListenersOptions = {
   notifiableType: string
   /**
    * Whether the app named its owners another way
-   * (`inbox.resolveNotifiableUsing(...)`). Asked at each sign-in: an app
-   * may set its resolver after the provider booted.
+   * (`inbox.resolveNotifiableUsing(...)`). Asked when the app is ready
+   * (`checkResolver()`) and again at each sign-in: an app may set its
+   * resolver later still (in a module imported lazily, say).
    */
   hasNotifiableResolver: () => boolean
   logger?: Logger
@@ -54,13 +57,16 @@ export type SessionListenersOptions = {
  *   cookie forgotten (`inbox.push.forgetDevice(ctx)`).
  * - `session_auth:login_succeeded`: the device the cookie points to is
  *   removed when it is not the signing-in user's; the same user signing in
- *   again keeps it. Who the user is: `push.ownerOf(user)` when the config
- *   gives it, else its `inboxTarget()` (`withInbox()`), else the configured
- *   `notifiableType` and its `id`. A user that cannot be named that way (a
- *   hook that throws or answers nothing usable, a type or id longer than
- *   the owner columns) counts as someone else: the device goes. An app
- *   with its own notifiable resolver and no `push.ownerOf` is warned once,
- *   at the first sign-in. An admin who impersonates a user on that browser
+ *   again keeps it. Who the user is: `push.ownerOf(user, { guardName })`
+ *   when the config gives it, else its `inboxTarget()` (`withInbox()`),
+ *   else the configured `notifiableType` and its `id` (compared as
+ *   `String(id)`). A user that cannot be named that way (a hook that
+ *   throws or answers nothing usable, a type or id longer than the owner
+ *   columns) counts as someone else: the device goes. An app with its own
+ *   notifiable resolver and no `push.ownerOf` is warned once: when the app
+ *   is ready (the provider calls `checkResolver()`, after the preloads),
+ *   or, for a resolver set later than that, at the first sign-in with a
+ *   device cookie. An admin who impersonates a user on that browser
  *   signs in as someone else: the admin's device there is removed, on
  *   purpose.
  *
@@ -77,10 +83,19 @@ export type SessionListenersOptions = {
  * Both fail open: whatever throws is logged without the endpoint or a key,
  * and never reaches the sign-in or out, not even a logger that throws.
  */
-export function registerSessionListeners(emitter: unknown, options: SessionListenersOptions): void {
+export function registerSessionListeners(
+  emitter: unknown,
+  options: SessionListenersOptions
+): SessionListeners {
   const { push, notifiableType, hasNotifiableResolver, logger } = options
   const on = emitter as EmitterLike
   let warned = false
+  /** Warns, once per app, of a resolver without `push.ownerOf`. */
+  const checkResolver = () => {
+    if (warned || (push.config.push?.ownerOf ?? null) !== null || !hasNotifiableResolver()) return
+    warned = true
+    warn(logger, OWNER_OF_WARNING)
+  }
   const guarded =
     (handle: (event: PushSessionEvent) => Promise<void>) =>
     (event: PushSessionEvent): Promise<void> | void => {
@@ -101,20 +116,35 @@ export function registerSessionListeners(emitter: unknown, options: SessionListe
       const hash = deviceCookieOf(event.ctx)
       if (hash === null) return Promise.resolve()
       const hook = push.config.push?.ownerOf ?? null
-      if (hook === null && !warned && hasNotifiableResolver()) {
-        warned = true
-        warn(
-          logger,
-          'adonis-inertia-notifications: the app names its notifiables with resolveNotifiableUsing(), but push devices are compared at sign-in by the default rule (the user\'s inboxTarget(), else notifiableType and its id): set "push.ownerOf" in config/inbox.ts to give the owner your resolver gives for a user, or a user may lose their own device at each sign-in'
-        )
-      }
+      // A resolver set after the app was ready.
+      checkResolver()
       const user = event.user
+      const guardName = typeof event.guardName === 'string' ? event.guardName : ''
       return push.forgetForeignDevice(hash, () =>
-        hook === null ? ownerOfUser(user, notifiableType) : hook(user)
+        hook === null ? ownerOfUser(user, notifiableType) : hook(user, { guardName })
       )
     })
   )
+  return { checkResolver }
 }
+
+/** What `registerSessionListeners` gives back to the provider. */
+export type SessionListeners = {
+  /**
+   * Warns once (shared with the sign-in's own check) when the app set
+   * `resolveNotifiableUsing(...)` and no `push.ownerOf`: called by the
+   * provider when the app is ready, after its preloads.
+   */
+  checkResolver(): void
+}
+
+/**
+ * The warning for an app that names its owners with its own resolver and
+ * gives no `push.ownerOf`: at boot, at a sign-in, and by
+ * `node ace inbox:push:check`.
+ */
+export const OWNER_OF_WARNING =
+  'adonis-inertia-notifications: the app names its notifiables with resolveNotifiableUsing(), but push devices are compared at sign-in by the default rule (the user\'s inboxTarget(), else notifiableType and its id): set "push.ownerOf" in config/inbox.ts to give the owner your resolver gives for a user, or a user may lose their own device at each sign-in'
 
 /**
  * The default rule for the notifiable a signing-in user is: its own
@@ -127,7 +157,11 @@ export function ownerOfUser(user: unknown, notifiableType: string): PushOwner | 
   if (typeof named.inboxTarget === 'function') {
     return (named.inboxTarget() as PushOwner | null | undefined) ?? null
   }
-  if (typeof named.id === 'string' || typeof named.id === 'number') {
+  if (
+    typeof named.id === 'string' ||
+    typeof named.id === 'number' ||
+    typeof named.id === 'bigint'
+  ) {
     return { type: notifiableType, id: named.id }
   }
   return null

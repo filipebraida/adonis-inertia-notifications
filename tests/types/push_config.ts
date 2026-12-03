@@ -36,6 +36,11 @@ export const config = defineConfig({
     hosts: ['fcm.googleapis.com', '*.push.apple.com'],
     preview: 'generic',
     dispatch: (send) => void send(),
+    // The guard tells an admin from a user; a bigint id is accepted.
+    ownerOf: (user, { guardName }) =>
+      guardName === 'admin'
+        ? { type: 'admins', id: BigInt((user as { id: number }).id) }
+        : { type: 'users', id: (user as { id: number }).id },
   },
   pushTable: 'devices',
 })

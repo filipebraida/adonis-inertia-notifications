@@ -403,6 +403,45 @@ test.group('HTTP | push', (group) => {
     assert.isTrue(forgot(own))
   })
 
+  // Task 4 re-review: removing a device decides whether this browser's
+  // cookie goes from the list it reads back, so that read must see the
+  // primary: a replica that has not seen a subscribe yet would forget the
+  // cookie of a device that exists.
+  test('DELETE /push/devices/:id reads the list on the write connection', async ({ assert }) => {
+    const { as, push, db } = await setup()
+    const first = await as('1').post('/push/subscribe', browser())
+    const phone = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
+
+    // A read replica that has not caught up: a query on it fails. Lucid's
+    // SQLite dialect reads the read client's `context` (the driver's
+    // version) whenever a connection is asked for, which runs no query.
+    // SQLite runs every query on its one connection, so only Postgres and
+    // MySQL can fail this test.
+    const connection = (db as any).manager.get(db.primaryConnectionName).connection
+    const readClient = connection.readClient
+    const used: string[] = []
+    connection.readClient = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (property === 'context') return readClient.context
+          used.push(String(property))
+          throw new Error('the read replica was used')
+        },
+      }
+    )
+    try {
+      const res = await as('1', deviceCookie(first)!.header).delete(`/push/devices/${phone.id}`)
+      assert.equal(res.status, 200)
+      assert.lengthOf(res.body.devices, 1)
+      assert.isTrue(res.body.devices[0].current)
+      assert.isFalse(forgot(res))
+    } finally {
+      connection.readClient = readClient
+    }
+    assert.deepEqual(used, [])
+  })
+
   test('every push route answers 404 while push is off', async ({ assert }) => {
     const { as, request } = await setup({})
     const body = browser()

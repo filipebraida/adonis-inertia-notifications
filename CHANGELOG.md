@@ -187,11 +187,15 @@ itself on `node:crypto` and `fetch`, no new dependency.
   unsubscribe, release (when it holds that endpoint's hash), removing this
   browser's device, and a sign-out. The shared prop only reads it, never
   writes it.
-- `push.ownerOf(user)`: who a signing-in user is, as `{ type, id }` (or
-  `null`). Defaults to the user's `inboxTarget()`, else `notifiableType` and
-  its `id`. An app that set `resolveNotifiableUsing()` without it is warned
-  once, at the first sign-in. A user that cannot be named counts as someone
-  else: the device goes.
+- `push.ownerOf(user, { guardName })`: who a signing-in user is, as
+  `{ type, id }` (or `null`), told which session guard signed them in.
+  Defaults to the user's `inboxTarget()`, else `notifiableType` and its
+  `id`. The `type` must equal the stored notifiable type exactly; the `id`
+  is compared as `String(id)` (a number or a bigint names the same owner).
+  An app that set `resolveNotifiableUsing()` without it is warned once,
+  when the app is ready (or at the first sign-in, for a resolver set
+  later). A user that cannot be named counts as someone else: the device
+  goes, and the log says so.
 - `inbox.push.forgetDevice(ctx)` does the same as a sign-out, for an app's
   own flows (token guards, custom sign-out). It clears the cookie on that
   response, resolves once the device is removed, and never rejects.
@@ -203,8 +207,9 @@ itself on `node:crypto` and `fetch`, no new dependency.
   filtered by the owner's type and id): a push or an e-mail link of one
   tenant works while another is current. The current tenant is searched
   first, as before; the read is announced to the item's own tenant.
-- The device lookup behind the shared prop's `push.subscribed` reads on the
-  write connection, never on a read replica.
+- The device lookup behind the shared prop's `push.subscribed`, and the list
+  `DELETE /push/devices/:id` reads back before deciding whether to forget
+  the cookie, read on the write connection, never on a read replica.
 
 ### Browser alerts
 

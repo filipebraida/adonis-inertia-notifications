@@ -334,7 +334,9 @@ export class InboxController {
     this.#ensurePush()
     await this.manager.push.removeDevice(target, ctx.params.id)
     const current = deviceHashOf(ctx)
-    const devices = await this.manager.push.devices(target, current)
+    // On the primary: a replica that has not seen this browser's subscribe
+    // yet would forget the cookie of a device that exists.
+    const devices = await this.manager.push.devices(target, current, { mode: 'write' })
     if (current !== null && !devices.some((device) => device.current)) forgetDevice(ctx)
     return { devices }
   })

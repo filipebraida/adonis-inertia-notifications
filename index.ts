@@ -47,6 +47,7 @@ export type {
   InboxPushConfig,
   InboxPushUrgency,
   PushOwner,
+  PushOwnerContext,
   ResolvedInboxPush,
   ResolvedInboxConfig,
   ResolvedInboxPreferences,

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { test } from '@japa/runner'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
+import type { ProviderNode } from '@adonisjs/core/types/app'
 import supertest from 'supertest'
 
 import { shareInbox } from '../../src/http/shared_props.js'
@@ -54,8 +55,11 @@ const PUSH = (): InboxConfig => ({
   push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test' },
 })
 
-async function setup(inbox: InboxConfig = PUSH()) {
-  const { app, db } = await setupApp({ inbox })
+async function setup(
+  inbox: InboxConfig = PUSH(),
+  opts: { providers?: ProviderNode['file'][] } = {}
+) {
+  const { app, db } = await setupApp({ inbox, providers: opts.providers })
   apps.push(app)
   const router = await app.container.make('router')
   const emitter = await app.container.make('emitter')
@@ -110,11 +114,11 @@ async function setup(inbox: InboxConfig = PUSH()) {
   })
   // A user model with `withInbox()`, whose inbox target it names itself.
   // Signs in whatever user object the test set (one the JSON body cannot carry).
-  const next: { user: unknown } = { user: null }
+  const next: { user: unknown; guardName: string } = { user: null, guardName: 'web' }
   router.post('/login-next', (ctx) => {
     void emitter.emit(LOGIN_SUCCEEDED_EVENT as any, {
       ctx,
-      guardName: 'web',
+      guardName: next.guardName,
       sessionId: 'session',
       user: next.user,
       rememberMeToken: undefined,
@@ -182,8 +186,9 @@ async function setup(inbox: InboxConfig = PUSH()) {
   const logText = () => logged.map((entry) => JSON.stringify(entry.args)).join('\n')
 
   /** Signs `user` in on the browser of `cookie`, as the guard does, and waits for the listener. */
-  async function signIn(user: unknown, cookie: string) {
+  async function signIn(user: unknown, cookie: string, guardName = 'web') {
     next.user = user
+    next.guardName = guardName
     const res = await as(null, cookie).post('/login-next')
     if (res.status !== 200) throw new Error(`sign-in answered ${res.status}`)
     await manager.push.settled()
@@ -565,5 +570,112 @@ test.group('Push | shared browser', (group) => {
       process.off('unhandledRejection', onUnhandled)
     }
     assert.deepEqual(unhandled, [])
+  })
+  // Re-review N-1: a resolver set in a preload (or a provider) is known
+  // once the app is ready, so the warning does not wait for a sign-in
+  // with a device cookie, which development may never see.
+  test('a custom notifiable resolver set before the app is ready is warned about at boot, once', async ({
+    assert,
+  }) => {
+    const early: string[] = []
+    /** What a preload does: names the owners another way, before the app is ready. */
+    const preload = (named: boolean) =>
+      class {
+        constructor(protected app: any) {}
+        async start() {
+          const logger = await this.app.container.make('logger')
+          logger.warn = ((...args: unknown[]) => {
+            early.push(JSON.stringify(args))
+          }) as any
+          if (!named) return
+          const manager = await this.app.container.make('inbox.manager')
+          manager.resolveNotifiableUsing((ctx: HttpContext) => {
+            const id = ctx.request.header('x-user-id')
+            return id ? { type: 'users', id } : null
+          })
+        }
+      }
+    const about = (lines: string[]) => lines.filter((line) => line.includes('push.ownerOf'))
+
+    const { subscribe, signIn, logged } = await setup(PUSH(), {
+      providers: [() => Promise.resolve({ default: preload(true) as any })],
+    })
+    assert.lengthOf(about(early), 1, 'warned at boot, before any sign-in')
+    const here = await subscribe('1')
+    await signIn({ id: 1 }, here.cookie)
+    await signIn({ id: 1 }, here.cookie)
+    assert.lengthOf(about(logged.map((entry) => JSON.stringify(entry.args))), 0, 'and not again')
+
+    // With the hook, or with no resolver, nothing to say.
+    early.length = 0
+    await setup(
+      { push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test', ownerOf: () => null } },
+      { providers: [() => Promise.resolve({ default: preload(true) as any })] }
+    )
+    await setup(PUSH(), { providers: [() => Promise.resolve({ default: preload(false) as any })] })
+    assert.lengthOf(about(early), 0)
+  })
+
+  // Re-review N-2: every session guard emits the sign-in; the hook is told
+  // which, so an app with an admin guard and a user guard tells them apart.
+  test('push.ownerOf is given the guard of the sign-in', async ({ assert }) => {
+    const calls: unknown[] = []
+    const { subscribe, signIn, owners } = await setup({
+      push: {
+        ...generateVapidKeys(),
+        subject: 'mailto:ops@acme.test',
+        ownerOf: (user, { guardName }) => {
+          calls.push(guardName)
+          const id = (user as { id: number }).id
+          return guardName === 'admin' ? { type: 'admins', id } : { type: 'users', id }
+        },
+      },
+    })
+    const here = await subscribe('1')
+    await signIn({ id: 1 }, here.cookie, 'web')
+    assert.deepEqual(await owners(), ['users:1'])
+    // Admin 1 is not user 1: the user's device leaves the admin's browser.
+    await signIn({ id: 1 }, here.cookie, 'admin')
+    assert.deepEqual(await owners(), [])
+    assert.deepEqual(calls, ['web', 'admin'])
+  })
+
+  // Re-review N-4: the stored owner id is a string; an id the hook or the
+  // user gives as a number or a bigint is the same owner.
+  test('an owner id given as a number or a bigint is compared as a string', async ({ assert }) => {
+    const cases: Array<[string, Partial<NonNullable<InboxConfig['push']>>, unknown]> = [
+      ['ownerOf answers a number', { ownerOf: () => ({ type: 'users', id: 1 }) }, { id: 1 }],
+      ['ownerOf answers a bigint', { ownerOf: () => ({ type: 'users', id: 1n }) }, { id: 1 }],
+      ['a user whose id is a bigint', {}, { id: 1n }],
+    ]
+    for (const [label, push, user] of cases) {
+      const { subscribe, signIn, owners } = await setup({
+        push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test', ...push },
+      })
+      const here = await subscribe('1')
+      await signIn(user, here.cookie)
+      assert.deepEqual(await owners(), ['users:1'], label)
+    }
+  })
+
+  // Re-review N-5: a hook that throws removes the device (the user cannot
+  // be named), and the log says so rather than "failed to forget".
+  test('a hook that throws is logged as removing the device', async ({ assert }) => {
+    const { subscribe, signIn, owners, logText } = await setup({
+      push: {
+        ...generateVapidKeys(),
+        subject: 'mailto:ops@acme.test',
+        ownerOf: () => {
+          throw new Error('no such member')
+        },
+      },
+    })
+    const here = await subscribe('1')
+    await signIn({ id: 1 }, here.cookie)
+    assert.deepEqual(await owners(), [])
+    const text = logText()
+    assert.notInclude(text, 'failed to forget')
+    assert.include(text, 'no such member')
+    assert.include(text, 'removed the push device of this browser')
   })
 })

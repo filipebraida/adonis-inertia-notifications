@@ -280,12 +280,34 @@ export interface InboxPushConfig {
    * `notifiableType` and the user's `id`. Set it when the app names its
    * owners another way (`inbox.resolveNotifiableUsing(...)`): it must give
    * the owner that resolver gives for this user.
+   *
+   * The second argument names the session guard that signed the user in
+   * (`guardName`, as `config/auth.ts` names it; `''` when the event gave
+   * none), so an app with, say, an `admin` guard and a `web` guard tells
+   * admin 1 from user 1.
+   *
+   * The `type` must equal the stored notifiable type exactly (the same
+   * case): it is not guessed. The `id` is compared as a string
+   * (`String(id)`, as the inbox stores it), so a number or a bigint names
+   * the same owner as its digits.
    */
-  ownerOf?: (user: unknown) => PushOwner | null | Promise<PushOwner | null>
+  ownerOf?: (
+    user: unknown,
+    context: PushOwnerContext
+  ) => PushOwner | null | Promise<PushOwner | null>
 }
 
-/** An owner of push devices: a notifiable, in no tenant. */
-export type PushOwner = { type: string; id: string | number }
+/**
+ * An owner of push devices: a notifiable, in no tenant. `type` exactly as
+ * stored; `id` compared as `String(id)`.
+ */
+export type PushOwner = { type: string; id: string | number | bigint }
+
+/** What a sign-in tells `push.ownerOf` besides the user. */
+export type PushOwnerContext = {
+  /** The session guard that signed the user in; `''` when the event named none. */
+  guardName: string
+}
 
 /** The push config with its defaults filled in. */
 export interface ResolvedInboxPush {
@@ -305,7 +327,9 @@ export interface ResolvedInboxPush {
   /** A positive integer. */
   concurrency: number
   /** `null` when the config gives none (the default rule applies). */
-  ownerOf: ((user: unknown) => PushOwner | null | Promise<PushOwner | null>) | null
+  ownerOf:
+    | ((user: unknown, context: PushOwnerContext) => PushOwner | null | Promise<PushOwner | null>)
+    | null
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */
