@@ -6089,13 +6089,12 @@ test('a paid invoice is pushed, unless the user turned pushes off for invoices',
   stored under an earlier fake is still pushed to) and the block's other
   options (`preview`, `url`...), and `restore()` turns it off again. Call
   it before `createPushSubscription()`, which stores the device with the
-  key push runs with. While it is on, the push routes answer (subscribe,
-  unsubscribe, release, the device list) and the shared prop has its
-  `push` key, but what was set up at boot with push off stays off: the
-  sign-in and sign-out listeners do not run, and the worker route answers
-  404 (the prop's worker url has no version). To test the listeners or the
-  worker, give the test environment keys (a pair of its own, from
-  `node ace inbox:push:vapid`).
+  key push runs with. While it is on, everything works as with keys: the
+  push routes answer (subscribe, unsubscribe, release, the device list),
+  the worker route serves the worker, the shared prop has its `push` key,
+  and the sign-in and sign-out listeners remove devices. Once restored,
+  they do nothing again. So a suite needs no keys in its environment
+  (CI usually has none).
 
 **Under a global transaction.** Suites that wrap each test in
 `testUtils.db().withGlobalTransaction()` (common in AdonisJS apps) roll it

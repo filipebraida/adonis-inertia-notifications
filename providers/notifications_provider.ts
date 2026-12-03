@@ -179,14 +179,21 @@ export default class NotificationsProvider {
         logger.warn(
           'adonis-inertia-notifications: web push is off: "push" in config/inbox.ts has no keys and no subject (set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to turn it on)'
         )
-        // Never used while push is off; `fakePush()` of ./testing turns the
-        // sending on in such a test process, and its pushes are translated.
-        this.#wireTranslator(manager)
+        // Never used while push is off; `fakePush()` of ./testing turns
+        // push on in such a test process, where its pushes are translated,
+        // the worker is served and the listeners run as with keys (each of
+        // them does nothing while push is off).
+        await this.#wirePushParts(manager)
       }
       return
     }
     const problem = vapidKeyProblem(push.publicKey, push.privateKey)
     if (problem !== null) throw new E_INBOX_INVALID_CONFIG([problem])
+    await this.#wirePushParts(manager)
+  }
+
+  /** The worker's source, the session listeners and the translator. */
+  async #wirePushParts(manager: InboxManager) {
     manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))
     // A shared browser stops receiving the previous person's pushes on a
     // sign-out or another user's sign-in (decision 13 of Stage 5): by event

@@ -50,7 +50,8 @@ export type SessionListenersOptions = {
  * Registers, by event name on the app's emitter, what keeps a browser
  * shared by several people from receiving the previous person's pushes
  * (decision 13 of Stage 5). Only while push is configured (the provider
- * calls it then).
+ * calls it then), or its block has no keys (a test environment, where a
+ * keyless `fakePush()` turns push on): both do nothing while push is off.
  *
  * - `session_auth:logged_out`: the device the browser's cookie points to is
  *   removed, whoever owns it (the event's `user` may be `null`), and the
@@ -92,13 +93,22 @@ export function registerSessionListeners(
   let warned = false
   /** Warns, once per app, of a resolver without `push.ownerOf`. */
   const checkResolver = () => {
-    if (warned || (push.config.push?.ownerOf ?? null) !== null || !hasNotifiableResolver()) return
+    if (
+      warned ||
+      !push.enabled ||
+      (push.config.push?.ownerOf ?? null) !== null ||
+      !hasNotifiableResolver()
+    )
+      return
     warned = true
     warn(logger, OWNER_OF_WARNING)
   }
   const guarded =
     (handle: (event: PushSessionEvent) => Promise<void>) =>
     (event: PushSessionEvent): Promise<void> | void => {
+      // Registered for a push block without keys too, where a keyless
+      // `fakePush()` of ./testing may turn push on later: off, nothing runs.
+      if (!push.enabled) return
       try {
         return handle(event).catch((error) => failed(logger, error))
       } catch (error) {

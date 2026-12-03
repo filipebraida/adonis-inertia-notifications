@@ -363,7 +363,9 @@ and [Web push](README.md#web-push).
   built from: the row's id, type, category and its title as the message
   gave it, with its values and untranslated), runs pushes at once rather
   than through `push.dispatch`, and with a `push` block whose keys are
-  unset turns the sending on with a pair generated once per process;
+  unset turns push on with a pair generated once per process (the routes,
+  the worker route and the sign-in and sign-out listeners then work as
+  with keys, so a suite needs none);
   `restore()` waits for the pushes in flight. One fake at a time per inbox:
   a second `fakePush()` before `restore()` throws. It records at dispatch: under a global test
   transaction, a send made in a transaction of its own is not pushed during

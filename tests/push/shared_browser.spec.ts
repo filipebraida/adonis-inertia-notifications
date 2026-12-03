@@ -11,6 +11,7 @@ import { generateVapidKeys } from '../../src/push/keys.js'
 import { PUSH_DEVICE_COOKIE } from '../../src/push/push_manager.js'
 import { LOGGED_OUT_EVENT, LOGIN_SUCCEEDED_EVENT } from '../../src/push/session_listeners.js'
 import type { InboxConfig, PushSubscribeRequest } from '../../src/types.js'
+import { fakePush } from '../../src/testing/push.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
@@ -430,6 +431,55 @@ test.group('Push | shared browser', (group) => {
     const on = await setup()
     assert.equal(on.emitter.listenerCount(LOGIN_SUCCEEDED_EVENT as any), 1)
     assert.equal(on.emitter.listenerCount(LOGGED_OUT_EVENT as any), 1)
+  })
+
+  // Task 8 (kit): a test suite whose environment has no keys (CI, a
+  // developer's machine) turns push on with a keyless fakePush(); the
+  // sign-in and sign-out listeners and the worker route then work as with
+  // keys, and do nothing again once the fake is restored.
+  test('a push block without keys: the listeners and the worker follow a keyless fakePush()', async ({
+    assert,
+  }) => {
+    const { as, subscribe, manager, owners } = await setup({
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined },
+    })
+    const worker = async () => {
+      const res = await as(null).get(`${PREFIX}/push/worker.js`)
+      return res.status
+    }
+    assert.equal(await worker(), 404)
+
+    const fake = fakePush(manager)
+    try {
+      assert.equal(await worker(), 200)
+      const served = await as(null).get(`${PREFIX}/push/worker.js`)
+      assert.include(served.text, "addEventListener('push'")
+
+      const sophies = await subscribe('2')
+      await as(null, sophies.cookie).post('/login/1')
+      await manager.push.settled()
+      assert.deepEqual(await owners(), [])
+
+      const mine = await subscribe('1')
+      await as(null, mine.cookie).post('/login/1')
+      await manager.push.settled()
+      assert.deepEqual(await owners(), ['users:1'])
+
+      const out = await as('1', mine.cookie).post('/logout')
+      assert.isTrue(forgot(out))
+      await manager.push.settled()
+      assert.deepEqual(await owners(), [])
+
+      const kept = await subscribe('1')
+      await fake.restore()
+      assert.equal(await worker(), 404)
+      const after = await as('1', kept.cookie).post('/logout')
+      assert.isNull(deviceCookie(after))
+      await manager.push.settled()
+      assert.deepEqual(await owners(), ['users:1'])
+    } finally {
+      await fake.restore()
+    }
   })
 
   test('the event names are the session guard’s', ({ assert }) => {
