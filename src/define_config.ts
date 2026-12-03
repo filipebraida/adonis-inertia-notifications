@@ -1,4 +1,5 @@
 import { E_INBOX_INVALID_CONFIG } from './errors.js'
+import { decodeBase64Url } from './push/keys.js'
 import type {
   InboxCategoryFilterEntry,
   InboxConfig,
@@ -531,7 +532,7 @@ function resolvePush(push: InboxConfig['push'] | null): {
     }
   }
   const resolved = {
-    publicKey: String(push.publicKey ?? ''),
+    publicKey: canonicalKey(push.publicKey, 65),
     subject: String(subject ?? ''),
     ttl,
     urgency,
@@ -546,10 +547,22 @@ function resolvePush(push: InboxConfig['push'] | null): {
   } as ResolvedInboxPush
   // Not enumerable: a config that is logged or serialized leaves it out.
   Object.defineProperty(resolved, 'privateKey', {
-    value: String(push.privateKey ?? ''),
+    value: canonicalKey(push.privateKey, 32),
     enumerable: false,
   })
   return { push: resolved, problems, withoutKeys: false }
+}
+
+/**
+ * A VAPID key as URL-safe base64 without padding, the form browsers give
+ * back and the devices store: a key written padded or in the standard
+ * alphabet would otherwise never equal a device's. Anything that does not
+ * decode to a key's length is kept as written, for the boot check to name.
+ */
+function canonicalKey(value: unknown, bytes: number): string {
+  const text = String(value ?? '')
+  const decoded = decodeBase64Url(text)
+  return decoded !== null && decoded.length === bytes ? decoded.toString('base64url') : text
 }
 
 /** An absolute `https` url without a user name or password (the icon of a push). */

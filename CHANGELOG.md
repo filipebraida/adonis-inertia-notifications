@@ -175,7 +175,10 @@ and [Web push](README.md#web-push).
   or empty is off, with one boot warning; with only some of them set, the
   boot fails naming what is missing; keys that are not one P-256 pair stop
   the boot with the fix (`node ace inbox:push:vapid`), never quoting a
-  key. `push.icon` must be an absolute `https://` URL without a user name.
+  key. The keys are read padded or in the standard base64 alphabet too, and
+  resolved to unpadded URL-safe base64 (the form browsers give back), so
+  such a key subscribes and sends. `push.icon` must be an absolute
+  `https://` URL without a user name.
 - **The table `inbox_push_subscriptions`** (no tenant column: a device is
   the person's, in every tenant), in the create migration, and published
   by `configure` for an app that has an older one.

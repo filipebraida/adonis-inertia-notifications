@@ -10,7 +10,9 @@ import { pushTagOf } from '../../src/push/tag.js'
 import { serializeItem } from '../../src/inbox/serializer.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
-import { ORIGIN, pushApp, type PushApp } from './push_app.js'
+import { ORIGIN, pushApp, type Device, type PushApp } from './push_app.js'
+import { newBrowser, verifiedVapid } from './web_push.js'
+import { generateVapidKeys } from '../../src/push/keys.js'
 
 /**
  * Which stored notifications are pushed, from the inbox's own delivery
@@ -107,6 +109,46 @@ test.group('web push | delivery', (group) => {
       })
     }
     assert.lengthOf(pushedTo(hers), 0)
+  })
+
+  // Final review I-2: a key padded or in the standard alphabet works end to end.
+  test('a VAPID pair written padded in the standard alphabet subscribes and sends', async ({
+    assert,
+  }) => {
+    const pair = generateVapidKeys()
+    const standard = (key: string) => Buffer.from(key, 'base64url').toString('base64')
+    const publicKey = standard(pair.publicKey)
+    const privateKey = standard(pair.privateKey)
+    assert.match(publicKey, /=$/)
+    const { manager, service, pushedTo } = await open({ push: { publicKey, privateKey } })
+    // What the page gets in the shared prop, and what `inbox:push:check` reads.
+    assert.equal(manager.config.push!.publicKey, pair.publicKey)
+
+    const devices: Device[] = []
+    for (const applicationServerKey of [pair.publicKey, undefined]) {
+      const browser = newBrowser()
+      const endpoint = `https://fcm.push.invalid/send/${devices.length}-${Date.now()}`
+      // The browser gives back the key it subscribed with, unpadded and URL-safe.
+      await manager.push.subscribe(
+        me,
+        {
+          endpoint,
+          expirationTime: null,
+          keys: { p256dh: browser.p256dh, auth: browser.authText },
+          ...(applicationServerKey === undefined ? {} : { applicationServerKey }),
+        },
+        { origin: ORIGIN, userAgent: null }
+      )
+      devices.push({ id: '', endpoint, browser })
+    }
+    await manager.store(me, invoice().push())
+    await manager.push.settled()
+    for (const one of devices) {
+      assert.lengthOf(pushedTo(one), 1)
+    }
+    for (const request of service.received) {
+      verifiedVapid(request.headers.authorization, pair.publicKey)
+    }
   })
 
   test('pushes nothing for a message that did not ask, or asked not to', async ({ assert }) => {
