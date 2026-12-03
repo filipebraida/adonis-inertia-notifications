@@ -583,7 +583,10 @@ test.group('web push | delivery, fix round 1', (group) => {
   }) => {
     const { manager, device, pushedTo } = await open()
     const phone = await device(me)
+    // Each push settled before the next send: two in flight at once may
+    // reach the push service in either order.
     const first = await manager.store(me, invoice().key('invoice:7').push())
+    await manager.push.settled()
     const second = await manager.store(me, invoice().key('invoice:7').push())
     await manager.push.settled()
     let pushed = pushedTo(phone)
@@ -598,6 +601,7 @@ test.group('web push | delivery, fix round 1', (group) => {
 
     const comment = () => invoice('{actors} commented').group('issue-42').collapse(60).push()
     await manager.store(me, comment().actor({ name: 'Sophie' }))
+    await manager.push.settled()
     const joined = await manager.store(me, comment().actor({ name: 'Maria' }))
     await manager.push.settled()
     pushed = pushedTo(phone).slice(2)
@@ -743,6 +747,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     const phone = await device(me)
     const comment = () => invoice('{actors} commented').group('issue-42').collapse(60).push()
     await manager.store(me, comment().actor({ name: 'Sophie' }))
+    await manager.push.settled()
     const joined = await manager.store(me, comment().actor({ name: 'Maria' }))
     await manager.push.settled()
     const stored = await manager.find(me, joined!.id)
