@@ -1650,3 +1650,38 @@ test.group('browser alerts | fix round 2', () => {
     assert.deepEqual(t.bindings.visits, [])
   })
 })
+
+test.group('browser alerts | re-review 2', () => {
+  test('alerts turned off, then a user switch: a dismissed notification’s click opens nothing', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true, sound: true }, { name: 'main' })
+    await settle()
+    t.page.hide()
+    await t.arrive('off1')
+    b.shown[0].dismiss()
+    // The app turns every alert off (a settings toggle): nothing listens any more.
+    t.alerts.configure({ desktopNotifications: false, sound: false })
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    b.shown[0].click()
+    await tick()
+    assert.deepEqual(b.focused, [])
+    assert.deepEqual(t.bindings.visits, [])
+  })
+
+  test('turning the alerts off closes what is on screen and invalidates its click', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true, sound: true }, { name: 'main' })
+    await settle()
+    t.page.hide()
+    await t.arrive('off2')
+    t.alerts.configure({ desktopNotifications: false, sound: false })
+    assert.isTrue(b.shown[0].closed)
+    b.shown[0].click()
+    await tick()
+    assert.deepEqual(t.bindings.visits, [])
+  })
+})

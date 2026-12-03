@@ -12,7 +12,8 @@
 //   `localStorage` (the reference plays one per arrival);
 // - a system notification closes when its item is read, archived, deleted,
 //   retracted, snoozed or completed, here or elsewhere, and when the alerts
-//   stop; a user switch drops every click target;
+//   stop; a user switch, or turning the notifications off, drops every
+//   click target;
 // - one instance per window: a second one that turns something on (a
 //   duplicated copy of the package, a hot reload) replaces the first.
 import type { InboxItem, RealtimeMessage } from '../../wire.js'
@@ -645,6 +646,11 @@ export function connectBrowserAlerts(
       offArrival?.()
       offReset?.()
       offArrival = offReset = undefined
+      // The reset listener is gone, so a later user switch cannot bump the
+      // guard: every notification shown so far, dismissed ones included,
+      // opens nothing from now on.
+      generation++
+      closeShown()
     }
 
     // The notifications on screen follow their items.
@@ -658,6 +664,8 @@ export function connectBrowserAlerts(
     } else if (!desktopNotifications && offChanges) {
       offChanges()
       offChanges = undefined
+      // Turning them off invalidates every click target shown so far.
+      generation++
       closeShown()
     }
   }

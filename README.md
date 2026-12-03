@@ -2182,9 +2182,15 @@ message differs from inertiaui/notifications, where a minimized window
 keeps the election while another one is in front; without
 `BroadcastChannel` the behaviour is the reference's.) Three tabs, one
 arrival: one sound, one system notification. The elected tab plays the
-sound whether it is visible or not; it shows the system notification only
-while it is hidden, which means no tab of the app is visible (the user sees
-the toast and the count instead). Without Web Locks (a site served over
+sound, visible or not, once the user has clicked or typed in it (see
+"Sound and autoplay" below); it shows the system notification only while it
+is hidden, which means no tab of the app is visible (the user sees the
+toast and the count instead). The election does not look at that: a second
+window the user never clicked in (one restored with the browser, a window
+left open on another screen) can take the election when the window the
+user works in goes to the background, and it stays silent until the user
+clicks in it. The arrival then shows only as its toast and count in that
+window. Without Web Locks (a site served over
 plain `http://` other than `localhost`), every visible tab alerts and the
 hidden ones stay silent, so two windows side by side both play the sound;
 system notifications need HTTPS anyway.
