@@ -3078,6 +3078,11 @@ export class InboxManager {
     // credited with, so the client reloads for it instead of missing it (the
     // shared prop is read later).
     const { latest, visible } = await this.#read(target, true, false)
+    // The revision before the rows too, for the same reason: a read or an
+    // archive made elsewhere in between leaves the page with the older
+    // revision, so the client reloads its rows once instead of keeping rows
+    // that lack the change (the shared prop, read later, carries the newer).
+    const revision = await this.revision(target)
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -3107,7 +3112,6 @@ export class InboxManager {
         previousPage: null,
       })
     )
-    const revision = await this.revision(target)
     return {
       filter,
       tab: tab ?? null,
@@ -3123,24 +3127,31 @@ export class InboxManager {
   /**
    * The inbox's revision, opaque to clients, who only compare it with the
    * one they hold. The newest `updated_at` moves on inserts and updates
-   * (archived rows count: archiving changes the list a client holds), and
-   * the row count on deletes, which leave no `updated_at` behind.
-   * Timestamps have second precision on SQLite and MySQL.
+   * (archived rows count: archiving changes the list a client holds), the
+   * row count on deletes, which leave no `updated_at` behind, and the counts
+   * of read, archived and snoozed rows on a read, an archive or a snooze
+   * (and their undoing) made in the same second as the newest write:
+   * timestamps have second precision on SQLite and MySQL. One statement,
+   * with no clock in it, so two reads of an inbox nobody changed agree.
    */
   async revision(target: NotifiableRef): Promise<string | null> {
-    // One after another, never Promise.all: inside a transaction every
-    // query shares one client (pg rejects a query sent while another runs).
-    const newest = await this.query(target)
-      .select('updated_at')
-      .orderBy('updated_at', 'desc')
+    const client = this.db.connection()
+    const row = await client
+      .from(this.config.table)
+      .where(ownerScope(target))
+      .select(
+        client.raw('MAX(updated_at) AS newest'),
+        client.raw('COUNT(*) AS total'),
+        client.raw('COUNT(read_at) AS n_read'),
+        client.raw('COUNT(archived_at) AS n_archived'),
+        client.raw('COUNT(snoozed_until) AS n_snoozed')
+      )
       .first()
-    const total = await this.query(target)
-      .count('* as total')
-      .pojo<{ total: number | string }>()
-      .first()
-    const count = Number(total?.total ?? 0)
-    if (!newest?.updatedAt || count === 0) return null
-    return `${newest.updatedAt.toUTC().toISO()}#${count}`
+    const newest = parseSqlDateTime(client, row?.newest)
+    const count = Number(row?.total ?? 0)
+    if (!newest || count === 0) return null
+    const marks = [row.n_read, row.n_archived, row.n_snoozed].map(Number).join('.')
+    return `${newest.toISOString()}#${count}.${marks}`
   }
 
   /**

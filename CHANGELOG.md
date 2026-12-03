@@ -201,6 +201,16 @@ listener, observer, lock or audio, and its title is never touched. See
   They now reload once in the background when their page's `revision`
   differs from the prop's; at the same revision (the ordinary page load)
   nothing is read. Rows without a revision (made by hand) stay as before.
+  `inbox.page()` now reads its `revision` before the rows (after the
+  counts): a change made elsewhere while the rows are read leaves the page
+  with the older revision, so its rows reload, instead of vouching for rows
+  that lack it.
+- **The inbox revision also moves on a read, an archive or a snooze made in
+  the same second as the newest write** (timestamps have second precision
+  on SQLite and MySQL): besides the newest `updated_at` and the row count it
+  carries the counts of read, archived and snoozed rows, all read in one
+  statement (it was two). The value stays opaque to clients, but its format
+  changed: each open tab reloads its lists once after the deploy.
 - **The shared prop lowers the lists' `visible` number on every server
   page**, not only when the revision moved: an archive elsewhere that left
   the revision level (timestamps of second precision) and an unarchive of

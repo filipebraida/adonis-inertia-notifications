@@ -18,8 +18,11 @@ const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8'))
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-// Opaque for clients; today the newest updated_at and the row count.
-const REVISION = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#\d+$/
+// Opaque for clients; today the newest updated_at, the row count and the counts of
+// read, archived and snoozed rows.
+const REVISION = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#\d+\.\d+\.\d+\.\d+$/
+/** Statements of the shared prop on a plain config: the counts, latestIds and the revision. */
+const SHARED_STATEMENTS = 3
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 
@@ -306,7 +309,7 @@ test.group('shareInbox', (group) => {
 
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.deepEqual(value.latestIds, [ids[5], ids[4], ids[3], ids[2], ids[1]])
-    assert.equal(value.revision, '2030-01-02T03:04:05.000Z#7')
+    assert.equal(value.revision, '2030-01-02T03:04:05.000Z#7.0.1.0')
     assert.equal(value.counts.unread, 6)
   })
 
@@ -323,6 +326,48 @@ test.group('shareInbox', (group) => {
     await manager.mark(me, [ids[0]], 'delete')
     const after = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.notEqual(after.revision, before.revision)
+  })
+
+  // Fails if the revision misses a change made in the same second as the newest write
+  // (second precision on SQLite and MySQL): a read, an archive and a snooze each move it,
+  // whatever the clock says, as a delete does.
+  test('revision changes on a read, an archive or a snooze within the same second', async ({
+    assert,
+  }) => {
+    const { seed, manager, db } = await setup({ actions: { archive: true, snooze: true } })
+    const ids = await seed(me, 4)
+    // Every row written at one instant, later than the changes below will stamp: the
+    // newest updated_at cannot move, as with several writes inside one second.
+    await db
+      .from('inbox_notifications')
+      .update({ updated_at: sqlDateTime(db.connection(), new Date('2030-01-02T03:04:05.000Z')) })
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ['read', () => manager.mark(me, [ids[0]], 'read')],
+      ['archive', () => manager.mark(me, [ids[1]], 'archive')],
+      ['snooze', () => manager.snooze(me, [ids[2]], new Date(Date.now() + 3_600_000))],
+    ]
+    for (const [name, step] of steps) {
+      const before = await manager.revision(me)
+      await step()
+      assert.notEqual(await manager.revision(me), before, name)
+    }
+  })
+
+  // Fails if the shared prop costs more statements than its counts, its latestIds and one
+  // for the revision (it was two before).
+  test('reads the revision in one statement', async ({ assert }) => {
+    const { db, seed } = await setup()
+    await seed(me, 2)
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
   })
 
   test('a user with no items gets zero counts and a null revision', async ({ assert }) => {
@@ -654,6 +699,32 @@ test.group('InboxManager.page', (group) => {
       totals.push(statements.length)
     }
     assert.equal(totals[0], totals[1])
+    // The counts, the revision (one statement) and the rows.
+    assert.equal(totals[0], 3)
+  })
+
+  // Final review (Task 0) I1: fails if the page reads its revision after the rows. A change
+  // made elsewhere between the rows and that read would vouch for rows that lack it, and
+  // the client would keep them; read before, the page carries the old revision and the
+  // client reloads the rows once.
+  test('reads the revision before the rows', async ({ assert }) => {
+    const { seed, manager, db } = await setup()
+    const ids = await seed(me, 2)
+    // Written long ago, so the read below moves the newest updated_at on every database.
+    await db
+      .from('inbox_notifications')
+      .update({ updated_at: sqlDateTime(db.connection(), new Date('2020-01-02T03:04:05.000Z')) })
+    const before = await manager.revision(me)
+    const list = manager.list.bind(manager)
+    manager.list = (async (...args: Parameters<typeof list>) => {
+      // Read elsewhere after the page's revision, before its rows.
+      await manager.mark(me, [ids[0]], 'read')
+      return list(...args)
+    }) as typeof manager.list
+    const props = await manager.page(makeCtx({ auth: withUser() }))
+    const after = await manager.revision(me)
+    assert.notEqual(after, before)
+    assert.equal(props.revision, before)
   })
 
   // With a snooze that already ended, the page brings it back and reads the
