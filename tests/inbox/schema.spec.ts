@@ -1,11 +1,12 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { test } from '@japa/runner'
 import { compile } from 'tempura'
 
 import { stubsRoot } from '../../stubs/main.js'
-import { BASE_URL, DIALECT, setupApp, teardownApp } from '../helpers.js'
+import { BASE_URL, DIALECT, scratchDir, setupApp, teardownApp } from '../helpers.js'
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
 
@@ -23,15 +24,20 @@ async function renderStub(name: string): Promise<string> {
   return `${compile(source, { props: Object.keys(data) })(data).trim()}\n`
 }
 
-/** Writes migrations into a scratch directory of tests/tmp and returns its relative path. */
+/** The scratch directories written so far, removed by the group's teardown. */
+const scratch: URL[] = []
+
+/**
+ * Writes migrations into a scratch directory of its own under tests/tmp (see
+ * `scratchDir`) and returns its path relative to the app root.
+ */
 async function migrationsDir(name: string, files: Record<string, string>): Promise<string> {
-  const dir = `tests/tmp/${name}`
-  await rm(new URL(`${dir}/`, BASE_URL), { recursive: true, force: true })
-  await mkdir(new URL(`${dir}/`, BASE_URL), { recursive: true })
+  const dir = await scratchDir(name)
+  scratch.push(dir)
   for (const [file, contents] of Object.entries(files)) {
-    await writeFile(new URL(`${dir}/${file}`, BASE_URL), contents)
+    await writeFile(new URL(file, dir), contents)
   }
-  return dir
+  return relative(fileURLToPath(BASE_URL), fileURLToPath(dir))
 }
 
 /** better-sqlite3 answers rows, pg `{ rows }` and mysql2 `[rows, fields]`. */
@@ -148,9 +154,7 @@ async function schemaOf(migrations: string) {
 test.group('lifecycle migration', (group) => {
   group.each.timeout(30_000)
   group.teardown(async () => {
-    for (const dir of ['schema-fresh', 'schema-legacy']) {
-      await rm(new URL(`tests/tmp/${dir}/`, BASE_URL), { recursive: true, force: true })
-    }
+    for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
   })
 
   // Fails if the suite's alter migration drifts from the stub apps get, so

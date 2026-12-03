@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp } from 'node:fs/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import { defineConfig as defineLucidConfig } from '@adonisjs/lucid'
 import { defineConfig as defineInertiaConfig } from '@adonisjs/inertia'
@@ -11,6 +14,20 @@ import { defineConfig } from '../src/define_config.ts'
 import type { InboxConfig } from '../src/types.ts'
 
 export const BASE_URL = new URL('../', import.meta.url)
+
+/**
+ * A new, empty folder under `tests/tmp` for one run of a test file, named
+ * `<prefix>-<random>`. Two runs sharing the checkout at the same time (a
+ * reviewer's and the controller's, or two databases in parallel) never
+ * write to each other's folder. It stays inside the checkout, so what is
+ * written there still resolves the package's `node_modules`. The caller
+ * removes it when done.
+ */
+export async function scratchDir(prefix: string): Promise<URL> {
+  const root = fileURLToPath(new URL('./tests/tmp/', BASE_URL))
+  await mkdir(root, { recursive: true })
+  return pathToFileURL(`${await mkdtemp(`${root}${prefix}-`)}/`)
+}
 
 /**
  * The suite runs on SQLite in memory by default. `DB=pg` points it at a

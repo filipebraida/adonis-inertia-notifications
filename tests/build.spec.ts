@@ -9,11 +9,12 @@ import { test } from '@japa/runner'
 import { build } from 'tsdown'
 
 import config from '../tsdown.config.ts'
-import { BASE_URL } from './helpers.ts'
+import { BASE_URL, scratchDir } from './helpers.ts'
 
-const OUT_DIR = fileURLToPath(new URL('./tests/tmp/build-output/', BASE_URL))
+/** The build: a folder of its own per run (see `scratchDir`), made by the group's setup. */
+let OUT_DIR: string
 /** Where the README tells the app's Tailwind to look (`@source`). */
-const CLIENT_DIR = join(OUT_DIR, 'src', 'client') + sep
+let CLIENT_DIR: string
 
 /**
  * Every built file reachable from `entry` through relative imports, with
@@ -49,14 +50,23 @@ async function reachable(entry: string) {
 test.group('build output', (group) => {
   group.each.timeout(30_000)
   group.setup(async () => {
-    await build({
-      ...(config as object),
-      cwd: fileURLToPath(BASE_URL),
-      outDir: OUT_DIR,
-      config: false,
-      logLevel: 'silent',
-    })
-    return () => rm(OUT_DIR, { recursive: true, force: true })
+    OUT_DIR = fileURLToPath(await scratchDir('build-output'))
+    CLIENT_DIR = join(OUT_DIR, 'src', 'client') + sep
+    const cleanup = () => rm(OUT_DIR, { recursive: true, force: true })
+    try {
+      await build({
+        ...(config as object),
+        cwd: fileURLToPath(BASE_URL),
+        outDir: OUT_DIR,
+        config: false,
+        logLevel: 'silent',
+      })
+    } catch (error) {
+      // The cleanup below is only registered once the setup returns.
+      await cleanup()
+      throw error
+    }
+    return cleanup
   })
 
   test('stubsRoot points at build/stubs', async ({ assert }) => {

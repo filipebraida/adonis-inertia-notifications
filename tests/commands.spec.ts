@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 
 import { test } from '@japa/runner'
 import { Kernel } from '@adonisjs/core/ace'
@@ -9,7 +9,7 @@ import InboxPrune from '../commands/inbox_prune.ts'
 import MakeInboxNotification from '../commands/make_inbox_notification.ts'
 import { getCommand, getMetaData } from '../commands/main.ts'
 import { InboxMessage } from '../src/inbox/inbox_message.ts'
-import { BASE_URL, setupApp, teardownApp } from './helpers.ts'
+import { scratchDir, setupApp, teardownApp } from './helpers.ts'
 
 test.group('commands | index', () => {
   test('exposes every command', async ({ assert }) => {
@@ -70,11 +70,11 @@ test.group('commands | inbox:prune', () => {
 })
 
 test.group('commands | make:inbox-notification', (group) => {
-  const root = new URL('./tests/tmp/make-app/', BASE_URL)
+  /** The scratch app: a folder of its own per test and run (see `scratchDir`). */
+  let root: URL
 
   group.each.setup(async () => {
-    await rm(root, { recursive: true, force: true })
-    await mkdir(root, { recursive: true })
+    root = await scratchDir('make-app')
   })
   group.each.teardown(async () => {
     await rm(root, { recursive: true, force: true })

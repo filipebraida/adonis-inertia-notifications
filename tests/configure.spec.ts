@@ -5,7 +5,7 @@ import { IgnitorFactory } from '@adonisjs/core/factories'
 import Configure from '@adonisjs/core/commands/configure'
 
 import { configure } from '../configure.ts'
-import { BASE_URL } from './helpers.ts'
+import { BASE_URL, scratchDir } from './helpers.ts'
 
 const ADONISRC = `import { defineConfig } from '@adonisjs/core/app'
 
@@ -26,7 +26,8 @@ router.use([
 ])
 `
 
-const APP_DIR = new URL('./tests/tmp/configure-app/', BASE_URL)
+/** The scratch app: a folder of its own per run (see `scratchDir`), made by the group's setup. */
+let APP_DIR: URL
 
 /**
  * Runs the real Configure command against a scratch app, so the codemods
@@ -129,8 +130,9 @@ test.group('configure', (group) => {
   // The codemods load ts-morph, which is slow to start (more so under c8).
   group.each.timeout(30_000)
 
-  group.teardown(async () => {
-    await rm(APP_DIR, { recursive: true, force: true })
+  group.setup(async () => {
+    APP_DIR = await scratchDir('configure-app')
+    return () => rm(APP_DIR, { recursive: true, force: true })
   })
 
   test('publishes the config and the migration', async ({ assert }) => {
