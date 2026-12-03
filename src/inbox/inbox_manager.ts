@@ -5,7 +5,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Inertia } from '@adonisjs/inertia'
 import type { ScrollProp } from '@adonisjs/inertia/types'
-import type { EmitterService } from '@adonisjs/core/types'
+import type { EmitterService, EventsList } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { createHash, createHmac } from 'node:crypto'
@@ -14,12 +14,18 @@ import { v7 } from 'uuid'
 import {
   E_INBOX_IMPORT_ID_TAKEN,
   E_INBOX_INVALID_MESSAGE,
+  E_INBOX_INVALID_PAUSE,
   E_INBOX_MISSING_TYPE,
   E_INBOX_UNAUTHENTICATED,
   E_INBOX_UNKNOWN_CATEGORY,
   E_INBOX_UNKNOWN_TAB,
 } from '../errors.js'
-import { listValidator, MAX_SNOOZE_DAYS, SNOOZE_CLOCK_SKEW_MS } from '../http/validators.js'
+import {
+  listValidator,
+  MAX_PAUSE_DAYS,
+  MAX_SNOOZE_DAYS,
+  SNOOZE_CLOCK_SKEW_MS,
+} from '../http/validators.js'
 import { resolveScope } from '../inbox_scope.js'
 import type {
   InboxBroadcaster,
@@ -69,12 +75,15 @@ import { ANY } from '../define_config.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import { InboxPreference } from './models/inbox_preference.js'
 import {
+  activePause,
   changesOf,
   coveredChannels,
   INBOX_CHANNEL,
   isLockedCategory,
   preferenceCategory,
+  pauseOwner,
   preferencesResponse,
+  readSettings,
   StoredPreferences,
   undecided,
   verdict,
@@ -598,7 +607,9 @@ export class InboxManager {
    *
    * Whatever was stored is counted against its category's `throttle` and
    * announced (`#deliver`): quietly when over the limit (then flagged
-   * `throttled`) or `quiet()`.
+   * `throttled`), `quiet()`, or while the target paused notifications
+   * (see `pause()`; never a critical message or a locked category), then
+   * stored `quiet` as well.
    *
    * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
    * or with `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key,
@@ -635,11 +646,20 @@ export class InboxManager {
       return null
     }
 
+    // A pause stores and counts the arrival, quietly (decision 9 of Stage 4).
+    // Stage 6 hook (PAUSE_HOLDS_OTHER_CHANNELS): only the inbox reads the
+    // pause. The mail and other channels go out as usual (decision 8) until
+    // Stage 6 holds them for a digest, where `withInboxRules()` asks for
+    // their verdicts (`channelVerdicts()`).
+    const quiet =
+      message.isQuiet() ||
+      (await this.#quietedByPause(trx ?? this.db.connection(), target, message))
+
     const minutes = message.getCollapseMinutes()
-    if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, trx)
+    if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, quiet, trx)
 
     const key = message.getKey()
-    if (key !== null) return this.#storeKeyed(target, message, type, key, trx)
+    if (key !== null) return this.#storeKeyed(target, message, type, key, quiet, trx)
     const once = message.getOnce()
     if (once !== null) {
       // Any row with the key holds it, keyed or not: a once() send never
@@ -649,7 +669,7 @@ export class InboxManager {
         .where('unique_key', once)
         .first()
       if (existing) return null
-      return this.#insertOnce(target, message, type, once, trx)
+      return this.#insertOnce(target, message, type, once, quiet, trx)
     }
 
     const row = new InboxNotification()
@@ -662,18 +682,19 @@ export class InboxManager {
     row.category = message.getCategory()
     row.groupKey = message.getGroup()
     row.data = message.toData()
-    row.quiet = message.isQuiet()
+    row.quiet = quiet
     row.throttled = false
     if (trx) row.useTransaction(trx)
     await row.save()
 
-    return this.#deliver(target, message, { row }, trx)
+    return this.#deliver(target, message, { row }, quiet, trx)
   }
 
   /**
    * Counts a delivery that was stored (a new row, a `key()` replacement, a
    * collapsed delivery) against its category's throttle, flags the row when
-   * it is over, and announces it: quietly when throttled or `quiet()`
+   * it is over, and announces it: quietly when throttled or `quiet` (the
+   * message's `quiet()`, or a pause of the owner, read once by `store()`)
    * (counted and listed by the client, with no toast and no `onArrival`).
    *
    * Called once per `store()`, after the write and only by the send that
@@ -702,6 +723,7 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage,
     { row, replaces }: Written,
+    quiet: boolean,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification> {
     const opts: AnnounceOptions = {}
@@ -716,13 +738,13 @@ export class InboxManager {
           throttled = true
           this.#report(error)
         }
-        if (throttled || message.isQuiet()) opts.quiet = true
+        if (throttled || quiet) opts.quiet = true
         await this.#announce(target, row.id, null, opts)
       })
       return row
     }
     const throttled = await this.#countAndFlag(trx ?? this.db.connection(), target, message, row)
-    if (throttled || message.isQuiet()) opts.quiet = true
+    if (throttled || quiet) opts.quiet = true
     await this.#announce(target, row.id, trx, opts)
     return row
   }
@@ -907,6 +929,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     key: string,
+    quiet: boolean,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
     if (trx) {
@@ -919,17 +942,21 @@ export class InboxManager {
       const seen = await inboxQuery(target, trx).where('unique_key', key).select('id').first()
       const inserted = seen
         ? undefined
-        : await this.#insertIgnore(trx, target, message, type, key, keyedState(message))
-      const written = await this.#replaceKeyed(trx, target, message, type, key, inserted)
-      return written && this.#deliver(target, message, written, trx)
+        : await this.#insertIgnore(trx, target, message, type, key, keyedState(message), {
+            quiet,
+          })
+      const written = await this.#replaceKeyed(trx, target, message, type, key, quiet, inserted)
+      return written && this.#deliver(target, message, written, quiet, trx)
     }
 
     const client = this.db.connection()
-    const id = await this.#insertIgnore(client, target, message, type, key, keyedState(message))
+    const id = await this.#insertIgnore(client, target, message, type, key, keyedState(message), {
+      quiet,
+    })
     const row = await inboxQuery(target, client).where('unique_key', key).first()
-    if (row?.id === id) return this.#deliver(target, message, { row }, null)
-    const written = await this.#replaceKeyedOwn(target, message, type, key)
-    return written && this.#deliver(target, message, written, null)
+    if (row?.id === id) return this.#deliver(target, message, { row }, quiet, null)
+    const written = await this.#replaceKeyedOwn(target, message, type, key, quiet)
+    return written && this.#deliver(target, message, written, quiet, null)
   }
 
   /**
@@ -945,11 +972,14 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
-    key: string
+    key: string,
+    quiet: boolean
   ): Promise<Written | null> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.db.transaction((t) => this.#replaceKeyed(t, target, message, type, key))
+        return await this.db.transaction((t) =>
+          this.#replaceKeyed(t, target, message, type, key, quiet)
+        )
       } catch (error) {
         if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
       }
@@ -971,6 +1001,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     key: string,
+    quiet: boolean,
     inserted?: string
   ): Promise<Written | null> {
     const locked = () => {
@@ -983,7 +1014,9 @@ export class InboxManager {
     // The caller's insert stored it: a first send, nothing to replace.
     if (inserted !== undefined && row?.id === inserted) return { row }
     if (!row) {
-      const id = await this.#insertIgnore(trx, target, message, type, key, keyedState(message))
+      const id = await this.#insertIgnore(trx, target, message, type, key, keyedState(message), {
+        quiet,
+      })
       row = await locked()
       // The insert either stored the row or met one: either way it is there.
       if (!row)
@@ -1001,7 +1034,7 @@ export class InboxManager {
       category: message.getCategory(),
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
-      quiet: message.isQuiet(),
+      quiet,
       throttled: false,
       read_at: null,
       seen_at: null,
@@ -1062,6 +1095,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     minutes: number,
+    quiet: boolean,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification> {
     const group = message.getGroup() as string
@@ -1069,11 +1103,11 @@ export class InboxManager {
       for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
         const open = await this.#openWindow(trx, target, group, false)
         if (!open) break
-        const joined = await this.#collapseInto(trx, target, message, type, open.id)
-        if (joined) return this.#deliver(target, message, joined, trx)
+        const joined = await this.#collapseInto(trx, target, message, type, quiet, open.id)
+        if (joined) return this.#deliver(target, message, joined, quiet, trx)
       }
-      const written = await this.#openNewWindow(trx, target, message, type, minutes)
-      return this.#deliver(target, message, written, trx)
+      const written = await this.#openNewWindow(trx, target, message, type, quiet, minutes)
+      return this.#deliver(target, message, written, quiet, trx)
     }
     // Delivered (counted) once, whichever attempt wrote it.
     const client = this.db.connection()
@@ -1089,19 +1123,19 @@ export class InboxManager {
       try {
         joined = await this.db.transaction((t) =>
           wait
-            ? this.#collapseIntoNewest(t, target, message, type)
-            : this.#collapseInto(t, target, message, type, open.id)
+            ? this.#collapseIntoNewest(t, target, message, type, quiet)
+            : this.#collapseInto(t, target, message, type, quiet, open.id)
         )
       } catch (error) {
         if (!isDeadlock(error)) throw error
         continue
       }
-      if (joined) return this.#deliver(target, message, joined, null)
+      if (joined) return this.#deliver(target, message, joined, quiet, null)
     }
     // Every attempt lost (the loop did not break on "no window").
     if (exhausted) this.#warnCollapseExhausted(group)
-    const written = await this.#openNewWindow(client, target, message, type, minutes)
-    return this.#deliver(target, message, written, null)
+    const written = await this.#openNewWindow(client, target, message, type, quiet, minutes)
+    return this.#deliver(target, message, written, quiet, null)
   }
 
   /**
@@ -1127,10 +1161,11 @@ export class InboxManager {
     trx: TransactionClientContract,
     target: NotifiableRef,
     message: InboxMessage,
-    type: string
+    type: string,
+    quiet: boolean
   ): Promise<Written | null> {
     const open = await this.#openWindow(trx, target, message.getGroup() as string, true)
-    return open ? this.#collapseInto(trx, target, message, type, open.id) : null
+    return open ? this.#collapseInto(trx, target, message, type, quiet, open.id) : null
   }
 
   /** The newest open window of the target's group: its row's id, or null. */
@@ -1160,6 +1195,7 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
+    quiet: boolean,
     id: string
   ): Promise<Written | null> {
     const now = new Date()
@@ -1178,7 +1214,7 @@ export class InboxManager {
       type,
       category: message.getCategory(),
       data: JSON.stringify(message.toData()),
-      quiet: message.isQuiet(),
+      quiet,
       throttled: false,
       read_at: null,
       seen_at: null,
@@ -1198,6 +1234,7 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage,
     type: string,
+    quiet: boolean,
     minutes: number
   ): Promise<Written> {
     const id = v7()
@@ -1214,7 +1251,7 @@ export class InboxManager {
         category: message.getCategory(),
         group_key: message.getGroup(),
         data: JSON.stringify(message.toData()),
-        quiet: message.isQuiet(),
+        quiet,
         collapsed: JSON.stringify(collapsedState(null, message)),
         collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
         created_at: stamp,
@@ -1237,7 +1274,7 @@ export class InboxManager {
     type: string,
     key: string,
     collapsed: CollapsedState,
-    { hidden = false }: { hidden?: boolean } = {}
+    { hidden = false, quiet = message.isQuiet() }: { hidden?: boolean; quiet?: boolean } = {}
   ): Promise<string> {
     const id = v7()
     const stamp = sqlDateTime(client, new Date())
@@ -1252,7 +1289,7 @@ export class InboxManager {
         category: message.getCategory(),
         group_key: message.getGroup(),
         data: JSON.stringify(message.toData()),
-        quiet: hidden || message.isQuiet(),
+        quiet: hidden || quiet,
         collapsed: JSON.stringify(collapsed),
         // A row that only holds a `once()` key: read, seen and archived.
         ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),
@@ -1276,13 +1313,14 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     key: string,
+    quiet: boolean,
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
     const client = trx ?? this.db.connection()
-    const id = await this.#insertIgnore(client, target, message, type, key, ONCE_STATE)
+    const id = await this.#insertIgnore(client, target, message, type, key, ONCE_STATE, { quiet })
     const row = await inboxQuery(target, client).where('unique_key', key).first()
     if (!row || row.id !== id) return null
-    return this.#deliver(target, message, { row }, trx)
+    return this.#deliver(target, message, { row }, quiet, trx)
   }
 
   /**
@@ -1718,6 +1756,34 @@ export class InboxManager {
   }
 
   /**
+   * Whether `store()` stores the message quietly because its owner paused
+   * notifications (decision 9 of Stage 4): everything but a critical
+   * message or a locked category, mentions included, with or without
+   * preferences. No query while pausing is off or for a message that is
+   * quiet, critical or locked anyway. The read runs in a savepoint of the
+   * message's transaction; one that fails delivers with sound and is
+   * logged (fail open: a pause must not cost a notification to an outage).
+   */
+  async #quietedByPause(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    message: InboxMessage
+  ): Promise<boolean> {
+    if (!this.config.pause || message.isQuiet()) return false
+    if (message.isCritical() || this.#isLocked(message)) return false
+    try {
+      const until = await this.#inSavepoint(client, (c) => this.#readPause(c, target, Date.now()))
+      return until !== null
+    } catch (error) {
+      this.logger?.error(
+        { err: error, target },
+        'adonis-inertia-notifications: reading the pause failed, delivering with sound'
+      )
+      return false
+    }
+  }
+
+  /**
    * Uses up the `once()` key of a send whose category the target switched
    * off for the inbox, without showing anything (see `store()`). The rows
    * are written as the other paths write them: an insert that ignores a
@@ -1996,6 +2062,9 @@ export class InboxManager {
   }
 
   /**
+   * Stage 6 hook (PAUSE_HOLDS_OTHER_CHANNELS): a pause does not hold any
+   * channel here yet (decision 8 of Stage 4); see `store()`.
+   *
    * `allows` for every Facteur channel the preferences cover, by channel
    * name, with at most one query. Empty while preferences are off. Reads
    * in a savepoint of `trx` when given (a send's transaction: on SQLite's
@@ -2071,6 +2140,157 @@ export class InboxManager {
       } catch (error) {
         if (!isDeadlock(error) || attempt >= RELOOKUP_ATTEMPTS - 1) throw error
       }
+    }
+  }
+
+  /**
+   * Pauses notifications for the person `target` names until `until`: new
+   * inbox arrivals are still stored and counted, but arrive quietly (no
+   * toast, sound or desktop alert), except critical messages and locked
+   * categories. The pause holds in every tenant of the owner (it is saved
+   * on its `('*', '*')` row of tenant `''`, in `settings.paused_until`, ISO
+   * in UTC; the other settings are kept). Other channels (mail) still go
+   * out until Stage 6. Saved even while `pause` is off in the config, and
+   * ignored until it is on.
+   *
+   * Pausing again moves the end. When the end changed, `inbox:paused`
+   * carries it once the write is committed (awaited; a listener that
+   * throws is logged and never fails the pause), and the other tabs of the
+   * owner in `target`'s tenant are told with `changed { action: 'pause' }`
+   * (all but `exceptUid`), whose counts carry `pausedUntil`. Tabs in
+   * another tenant see it on their next read.
+   *
+   * Throws `E_INBOX_INVALID_PAUSE`, saving nothing, for an end that is not
+   * a date, not in the future, or more than {@link MAX_PAUSE_DAYS} days
+   * ahead. After the reference's `NotificationPreferences::pause`
+   * (`src/Concerns/PausesNotifications.php` of inertiaui/notifications).
+   */
+  async pause(target: NotifiableRef, until: Date, exceptUid?: string): Promise<void> {
+    const time = until instanceof Date ? until.getTime() : Number.NaN
+    if (Number.isNaN(time)) throw new E_INBOX_INVALID_PAUSE(['the end is not a valid date'])
+    const now = Date.now()
+    const end = new Date(time).toISOString()
+    if (time <= now) throw new E_INBOX_INVALID_PAUSE([`the end ${end} must be in the future`])
+    if (time > now + MAX_PAUSE_DAYS * 24 * 60 * 60 * 1000) {
+      throw new E_INBOX_INVALID_PAUSE([
+        `the end ${end} must be at most ${MAX_PAUSE_DAYS} days ahead`,
+      ])
+    }
+    const previous = await this.#rewriteSettings(target, true, (settings) => ({
+      ...settings,
+      paused_until: end,
+    }))
+    if (previous !== null && activePause(previous, now)?.getTime() === time) return
+    await this.#emit('inbox:paused', { target, until: new Date(time) })
+    if (this.config.pause) await this.#changed(target, { action: 'pause', ids: [] }, exceptUid)
+  }
+
+  /**
+   * Ends the pause of the person `target` names, in every tenant. `true`
+   * when a pause was running; then `inbox:resumed` is emitted once the
+   * write is committed and the other tabs are told, as for `pause()`. A
+   * resume without a running pause (none, or one whose end has come)
+   * emits and announces nothing. Saved even while `pause` is off.
+   */
+  async resume(target: NotifiableRef, exceptUid?: string): Promise<boolean> {
+    const now = Date.now()
+    const previous = await this.#rewriteSettings(target, false, (settings) =>
+      settings.paused_until === null || settings.paused_until === undefined
+        ? null
+        : { ...settings, paused_until: null }
+    )
+    if (previous === null || activePause(previous, now) === null) return false
+    await this.#emit('inbox:resumed', { target })
+    if (this.config.pause) await this.#changed(target, { action: 'resume', ids: [] }, exceptUid)
+    return true
+  }
+
+  /**
+   * When the pause of the person `target` names ends; `null` when not
+   * paused, when the end has come (no job ends a pause), and while `pause`
+   * is off in the config (without a query).
+   */
+  async pausedUntil(target: NotifiableRef): Promise<Date | null> {
+    if (!this.config.pause) return null
+    return this.#readPause(this.db.connection(), target, Date.now())
+  }
+
+  /** The end of the owner's pause running at `now`, or `null`: one small query. */
+  async #readPause(client: QueryClientContract, target: NotifiableRef, now: number) {
+    const row = await client
+      .from(InboxPreference.table)
+      .where({ ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY })
+      .select('settings')
+      .first()
+    return row ? activePause(readSettings(row.settings), now) : null
+  }
+
+  /**
+   * Rewrites the settings of the owner's `('*', '*')` row (tenant `''`)
+   * with `change`, which gets the stored settings and answers the new ones,
+   * or `null` to leave them. The row is read locked (outside SQLite) and
+   * the JSON is merged in JS, never with a JSON function of the database.
+   * Without the row, it is first inserted when `create` (an insert that
+   * ignores a conflict, so two first writes keep one row); otherwise
+   * nothing is written. Looked for without a lock first: a locking read
+   * that finds nothing takes a gap lock on MySQL, and two first writes
+   * would deadlock on their inserts. A deadlock still rolls back one
+   * transaction now and then (MySQL), which is run again. Answers the
+   * settings as they were, or `null` when there was no row and none was
+   * made.
+   */
+  async #rewriteSettings(
+    target: NotifiableRef,
+    create: boolean,
+    change: (settings: Record<string, unknown>) => Record<string, unknown> | null
+  ): Promise<Record<string, unknown> | null> {
+    const where = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
+    const table = InboxPreference.table
+    const rewrite = async (trx: TransactionClientContract) => {
+      const seen = await trx.from(table).where(where).select('id').first()
+      if (!seen) {
+        if (!create) return null
+        const stamp = sqlDateTime(trx, new Date())
+        await trx
+          .knexQuery()
+          .table(table)
+          .insert({ ...where, enabled: null, settings: null, created_at: stamp, updated_at: stamp })
+          .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
+          .ignore()
+      }
+      const query = trx.from(table).where(where).select('id', 'settings')
+      if (!isSqlite(trx)) query.forUpdate()
+      const row = await query.first()
+      if (!row) throw new Error('adonis-inertia-notifications: no settings row after insert')
+      const previous = readSettings(row.settings)
+      const next = change(previous)
+      if (next !== null) {
+        await trx
+          .from(table)
+          .where('id', row.id)
+          .update({ settings: JSON.stringify(next), updated_at: sqlDateTime(trx, new Date()) })
+      }
+      return previous
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.transaction(rewrite)
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+      }
+    }
+  }
+
+  /**
+   * Emits an event of the package once its write is committed. Awaited,
+   * but a listener that throws is logged through the app's logger and
+   * never fails the write that is already saved.
+   */
+  async #emit<Name extends 'inbox:paused' | 'inbox:resumed'>(name: Name, event: EventsList[Name]) {
+    try {
+      await this.emitter.emit(name, event)
+    } catch (error) {
+      this.logger?.error({ err: error }, `adonis-inertia-notifications: an ${name} listener failed`)
     }
   }
 
@@ -3026,6 +3246,13 @@ export class InboxManager {
     if (tabs.length > 0) {
       counts.tabs = Object.fromEntries(tabs.map((tab, i) => [tab.key, num(row?.[`t${i}`])]))
     }
+    // Only while pausing is on: one small query more, on the settings row,
+    // after the stamp, so "the newest `at` wins" orders a pause like any
+    // change. Without it the field is left out, and nothing is read.
+    if (this.config.pause) {
+      const until = await this.#readPause(client, target, at)
+      counts.pausedUntil = until ? until.toISOString() : null
+    }
     return { counts, due }
   }
 
@@ -3083,8 +3310,11 @@ export class InboxManager {
    * group.
    */
   async #changed(target: NotifiableRef, change: InboxChange, exceptUid?: string) {
-    // A change of a group (mute, unmute) names no items, and still happened.
-    if (!this.#broadcaster || (change.ids.length === 0 && change.group === undefined)) return
+    // A change of a group (mute, unmute) or of the user (pause, resume)
+    // names no items, and still happened.
+    const ofTheUser = change.action === 'pause' || change.action === 'resume'
+    if (!this.#broadcaster || (change.ids.length === 0 && change.group === undefined && !ofTheUser))
+      return
 
     let counts: InboxCounts
     try {

@@ -555,6 +555,35 @@ test.group('InboxManager | quiet arrivals', (group) => {
   })
 })
 
+test.group('InboxManager | throttle and pause', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the throttle and a pause together make an arrival loud again,
+  // or if a paused arrival stops counting against the throttle.
+  test('an arrival over the throttle during a pause stays quiet and is counted', async ({
+    assert,
+  }) => {
+    const { manager, arrived, flags } = await setup({ pause: {} })
+    await manager.pause(me, new Date(Date.now() + 3_600_000))
+    await manager.store(me, comment())
+    await manager.store(me, comment())
+    const third = await manager.store(me, comment())
+    assert.deepEqual(await flags(), [false, false, true])
+    assert.deepEqual(
+      arrived.map(({ quiet }) => quiet),
+      [true, true, true]
+    )
+    assert.equal(arrived[2].id, third!.id)
+
+    await manager.resume(me)
+    await manager.store(me, comment())
+    assert.equal(arrived[3].quiet, true)
+    assert.deepEqual(await flags(), [false, false, true, true])
+  })
+})
+
 test.group('throttleKey', () => {
   // Fails if the key is not the documented readable one.
   test('is inbox:<type>:<id>:<tenant>:<category>', ({ assert }) => {

@@ -36,5 +36,6 @@
     { "key": "security", "label": "Security", "unread": 1 }
   ],
   "tabs": [{ "key": "urgent", "label": "Urgent", "unread": 1 }],
-  "selectable": true
+  "selectable": true,
+  "pause": null
 }

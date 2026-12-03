@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
+import { E_INBOX_INVALID_PAUSE } from '../errors.js'
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
@@ -23,6 +24,7 @@ import {
   bulkValidator,
   completeValidator,
   listValidator,
+  pauseValidator,
   preferencesValidator,
   seenItemsValidator,
   snoozeValidator,
@@ -212,6 +214,46 @@ export class InboxController {
     const update = await preferencesValidator.validate(ctx.request.all())
     return this.manager.setPreferences(target, update, translatorOf(ctx))
   })
+
+  /**
+   * Pauses notifications for the user until `until` (ISO 8601 with a zone,
+   * in the future, at most 366 days ahead), in every tenant: new arrivals
+   * are stored and counted but arrive quietly. Answers the change and the
+   * counts as they now are, whose `pausedUntil` is the end saved. The
+   * user's other tabs in this tenant are told; tabs in another tenant see
+   * it on their next read. 404 while pausing is off, before validating.
+   */
+  pause = this.#handle(async (ctx, target) => {
+    this.#ensurePause()
+    const { until } = await pauseValidator.validate(ctx.request.all())
+    try {
+      await this.manager.pause(target, until, this.#exceptUid(ctx))
+    } catch (error) {
+      // The validator applies the manager's bounds a moment earlier: a time
+      // at the very edge can pass it and be refused here. The client's
+      // input, so a 422, never a 500.
+      if (!(error instanceof E_INBOX_INVALID_PAUSE)) throw error
+      throw new vineErrors.E_VALIDATION_ERROR([
+        { field: 'until', message: error.message, rule: 'after' },
+      ])
+    }
+    return this.#changed(target, { action: 'pause', ids: [] })
+  })
+
+  /**
+   * Ends the user's pause. Answered the same with or without a running
+   * pause: the counts say the state (`pausedUntil: null`). 404 while
+   * pausing is off.
+   */
+  resume = this.#handle(async (ctx, target) => {
+    this.#ensurePause()
+    await this.manager.resume(target, this.#exceptUid(ctx))
+    return this.#changed(target, { action: 'resume', ids: [] })
+  })
+
+  #ensurePause() {
+    if (!this.manager.config.pause) throw new HttpStop(404, 'Not found')
+  }
 
   #ensurePreferences() {
     if (!this.manager.config.preferences) throw new HttpStop(404, 'Not found')

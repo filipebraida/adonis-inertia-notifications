@@ -1,7 +1,7 @@
 import { test } from '@japa/runner'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
-import type { NotifiableRef } from '../../src/types.js'
+import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
@@ -25,8 +25,8 @@ function from(offset: number) {
   return date
 }
 
-async function setup() {
-  const { app, db } = await setupApp()
+async function setup(inbox?: InboxConfig) {
+  const { app, db } = await setupApp({ inbox })
   apps.push(app)
   const manager = await app.container.make('inbox.manager')
   async function seed(target: NotifiableRef, n: number, build?: (m: InboxMessage) => void) {
@@ -217,5 +217,69 @@ test.group('InboxManager | counts.visible', (group) => {
     assert.strictEqual(await visibleOf(manager, me), 2)
     assert.strictEqual(await visibleOf(manager, other), 1)
     assert.strictEqual(await visibleOf(manager, meInOrg), 3)
+  })
+})
+
+test.group('InboxManager | counts.pausedUntil', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const pausedOf = async (
+    manager: { counts: (t: NotifiableRef) => Promise<{ pausedUntil?: string | null }> },
+    target: NotifiableRef
+  ) => {
+    const counts = await manager.counts(target)
+    return counts.pausedUntil
+  }
+
+  /** The queries `fn` runs on the default connection. */
+  async function queriesOf(db: { connection: () => any }, fn: () => Promise<unknown>) {
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return queries
+  }
+
+  // Fails if the end is missing while paused, or is not null while not paused
+  // (null is "not paused"; absent is a server without pausing).
+  test('is the end of the pause while pausing is on, else null', async ({ assert }) => {
+    const { manager } = await setup({ pause: {} })
+    assert.isNull(await pausedOf(manager, me))
+    const until = from(HOUR)
+    await manager.pause(meInOrg, until)
+    assert.equal(await pausedOf(manager, me), until.toISOString())
+    assert.equal(await pausedOf(manager, meInOrg), until.toISOString())
+    assert.isNull(await pausedOf(manager, other))
+    await manager.resume(me)
+    assert.isNull(await pausedOf(manager, meInOrg))
+  })
+
+  // Fails if pausing off still reads the pause or sends the field (off = zero cost).
+  test('is absent, and nothing is read, while pausing is off', async ({ assert }) => {
+    const { db, manager, seed } = await setup()
+    await seed(me, 1)
+    await manager.pause(me, from(HOUR))
+    const queries = await queriesOf(db, async () => {
+      assert.notProperty(await manager.counts(me), 'pausedUntil')
+    })
+    assert.lengthOf(queries, 1)
+  })
+
+  // Fails if the pause costs more than one small query, or is read before
+  // the stamp (an older pause could then win over a newer reading).
+  test('costs one small query, after the counts', async ({ assert }) => {
+    const { db, manager, seed } = await setup({ pause: {} })
+    await seed(me, 1)
+    const queries = await queriesOf(db, () => manager.counts(me))
+    assert.lengthOf(queries, 2)
+    assert.include(queries[0], 'inbox_notifications')
+    assert.include(queries[1], 'inbox_preferences')
   })
 })

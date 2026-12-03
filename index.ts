@@ -39,6 +39,8 @@ export type {
   ResolvedPreferenceCategory,
   ResolvedInboxPause,
   InboxPreferencesChanged,
+  InboxPaused,
+  InboxResumed,
   NotifiableRef,
   InboxBroadcaster,
 } from './src/types.js'

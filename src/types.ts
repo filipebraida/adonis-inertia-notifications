@@ -269,6 +269,26 @@ export interface InboxPreferencesChanged {
   channels: Record<string, boolean>
 }
 
+/**
+ * `inbox:paused`: the owner paused notifications, or moved the end of a
+ * running pause, until `until`. Emitted once the pause is saved, like
+ * {@link InboxPreferencesChanged} (awaited; a listener that throws is
+ * logged and the pause is still saved). The pause is the person's, in
+ * every tenant; `target` is the one the pause was asked for.
+ */
+export interface InboxPaused {
+  target: NotifiableRef
+  until: Date
+}
+
+/**
+ * `inbox:resumed`: the owner ended a running pause. Not emitted for a
+ * resume without one (none, or one whose end already came).
+ */
+export interface InboxResumed {
+  target: NotifiableRef
+}
+
 declare module '@adonisjs/core/types' {
   export interface ContainerBindings {
     'inbox.manager': InboxManager
@@ -276,6 +296,8 @@ declare module '@adonisjs/core/types' {
 
   export interface EventsList {
     'inbox:preferences_changed': InboxPreferencesChanged
+    'inbox:paused': InboxPaused
+    'inbox:resumed': InboxResumed
   }
 }
 

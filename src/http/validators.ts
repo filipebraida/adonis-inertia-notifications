@@ -28,6 +28,12 @@ export const MAX_BATCH = 100
  */
 export const MAX_SNOOZE_DAYS = 366
 
+/**
+ * The furthest a pause may reach (decision 15 of Stage 4), like a snooze:
+ * the menu's longest preset is "tomorrow".
+ */
+export const MAX_PAUSE_DAYS = 366
+
 /** How far in the past `until` may be, for a client whose clock runs behind. */
 export const SNOOZE_CLOCK_SKEW_MS = 60_000
 
@@ -164,6 +170,42 @@ export const unmuteGroupValidator = vine.compile(
 export const snoozeValidator = vine.compile(
   vine.object({
     until: snoozeUntil(),
+  })
+)
+
+/**
+ * When a pause ends: an ISO 8601 time with its zone, strictly in the
+ * future and at most {@link MAX_PAUSE_DAYS} days ahead. No clock skew is
+ * allowed, unlike a snooze: a pause that already ended pauses nothing.
+ */
+const pauseWindow = vine.createRule((value, _options, field) => {
+  if (typeof value !== 'string') return
+  const time = ISO_WITH_ZONE.test(value) ? Date.parse(value) : Number.NaN
+  if (Number.isNaN(time)) {
+    field.report('The {{ field }} field must be an ISO 8601 date with a time zone', 'date', field)
+    return
+  }
+  // Read at validation time, not when the validator was compiled.
+  const now = Date.now()
+  if (time <= now) {
+    field.report('The {{ field }} field must be in the future', 'after', field)
+  } else if (time > now + MAX_PAUSE_DAYS * 24 * 60 * 60 * 1000) {
+    field.report(
+      `The {{ field }} field must be at most ${MAX_PAUSE_DAYS} days ahead`,
+      'before',
+      field
+    )
+  }
+})
+
+/** `POST /pause`: when the pause ends, as a `Date`. */
+export const pauseValidator = vine.compile(
+  vine.object({
+    until: vine
+      .string()
+      .trim()
+      .use(pauseWindow())
+      .transform((value) => new Date(value)),
   })
 )
 

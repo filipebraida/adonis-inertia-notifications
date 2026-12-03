@@ -7,6 +7,7 @@ import { ANY } from '../define_config.js'
 import { translate, type Translator } from '../i18n.js'
 import type {
   InboxPreferencesChanged,
+  NotifiableRef,
   PreferencesResponse,
   PreferencesUpdate,
   ResolvedInboxConfig,
@@ -197,4 +198,46 @@ export function changesOf(
     if (stored.channelEnabled(channel) !== enabled) channels[key] = enabled
   }
   return { categories, channels }
+}
+
+/**
+ * The owner of a pause: the person, in no tenant. Preferences are per owner
+ * and tenant, but a pause is read and written on the owner's `('*', '*')`
+ * row of tenant `''`, whatever tenant it is asked from (decision 2 of
+ * Stage 4).
+ */
+export function pauseOwner(target: NotifiableRef): NotifiableRef {
+  return { type: target.type, id: target.id, tenantId: null }
+}
+
+/**
+ * The settings of a `('*', '*')` row as read: drivers hand JSON back parsed
+ * (pg, mysql2) or as a string (SQLite). Anything that is not an object,
+ * including a string that does not parse, reads as no settings.
+ */
+export function readSettings(raw: unknown): Record<string, unknown> {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return {}
+    }
+  }
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/**
+ * The end of a pause still running at `now`, from the settings
+ * (`paused_until`, ISO in UTC); `null` without one, or when its end has
+ * come: there is no job that ends a pause (decision 16 of Stage 4).
+ */
+export function activePause(settings: Record<string, unknown>, now: number): Date | null {
+  const value = settings.paused_until
+  if (typeof value !== 'string') return null
+  const time = Date.parse(value)
+  if (Number.isNaN(time) || time <= now) return null
+  return new Date(time)
 }

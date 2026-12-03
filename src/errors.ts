@@ -101,3 +101,14 @@ export const E_INBOX_IMPORT_ID_TAKEN = createError<[string]>(
   'E_INBOX_IMPORT_ID_TAKEN',
   500
 )
+
+/**
+ * `inbox.pause()` with an end that is not a date, not in the future, or
+ * more than 366 days ahead: nothing is saved. The
+ * `POST /pause` route refuses the same times with a 422 first.
+ */
+export const E_INBOX_INVALID_PAUSE = createError<[string]>(
+  'Invalid pause: %s',
+  'E_INBOX_INVALID_PAUSE',
+  422
+)

@@ -80,6 +80,8 @@ export function registerInboxRoutes(
     router.delete('/mutes', controller.unmuteGroup).as('unmute_group')
     router.get('/preferences', controller.preferences).as('preferences')
     router.post('/preferences', controller.updatePreferences).as('update_preferences')
+    router.post('/pause', controller.pause).as('pause')
+    router.post('/resume', controller.resume).as('resume')
 
     router.get('/:id', controller.show).where('id', uuid).as('show')
     router.get('/:id/open', controller.open).where('id', uuid).as('open')
