@@ -1727,14 +1727,17 @@ neither gets the prop as before. Whether the user is paused travels in
 `counts.pausedUntil` (the end as ISO, or `null`), there while pausing is on,
 so a newer reading of the counts always wins (see [Pausing](#pausing)).
 
-The prop has `push: { publicKey, worker, subscribed, owner }` only while
-[web push](#web-push) is on: the VAPID public key the browser subscribes
-with, the worker's path with `?v=<hash of the file>`, whether this
-browser's device cookie names a device of the user (read on the write
-connection, never a read replica, as the page acts on a `false`; one
-statement, only when the browser has a device cookie), and the person's
-opaque key (see `push.owner` below; no statement). A lookup that fails
-reads `false`, logged.
+The prop has `push: { publicKey, worker, subscribed, owner, preview,
+genericTitle? }` only while [web push](#web-push) is on: the VAPID public
+key the browser subscribes with, the worker's path with
+`?v=<hash of the file>`, whether this browser's device cookie names a
+device of the user (read on the write connection, never a read replica,
+as the page acts on a `false`; one statement, only when the browser has a
+device cookie), the person's opaque key (see `push.owner` below; no
+statement), `push.preview` (`'full'` or `'generic'`) and, only under
+`'generic'`, `genericTitle` (the translated `inbox.push_generic_title`,
+which the system notifications of an open tab then show alone; no
+statement). A lookup that fails reads `false`, logged.
 
 `counts.latest` is the newest id on top of the inbox (not archived, not
 snoozed past now), `null` when there is none, read in the same statement as
