@@ -1,3 +1,9 @@
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.: the push
+// routes (`src/Http/Controllers/PushController.php`: `subscribe` with its
+// `refresh` rule, `unsubscribe`, the device list, removing a device, and the
+// worker served uncached) and the `open` route (`InboxController::open`:
+// found in any tenant of its owner, marked read, an Inertia visit to another
+// origin answered with Inertia's location).
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 

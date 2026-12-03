@@ -98,6 +98,9 @@ copyright (c) Protone Media B.V.:
   skips the ones of another host or VAPID key (`src/push/sender.ts`, its
   `WebPush/PushSender.php`), and when a stored notification is pushed (its
   `Push::shouldPush`, in `InboxManager`);
+- the push routes and the `open` route (`src/http/inbox_controller.ts`, the
+  reference's `Http/Controllers/PushController.php` and
+  `InboxController::open`);
 - forgetting the device of a shared browser when its user signs out or
   another user signs in (`src/push/session_listeners.ts`, the reference's
   `Listeners/ForgetPushDevice.php`);
