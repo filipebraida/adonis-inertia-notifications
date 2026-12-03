@@ -11,13 +11,14 @@ import {
 import {
   InboxHeader,
   NotificationCenter,
+  NotificationItem,
   NotificationPreferences,
   NotificationsProvider,
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxSharedProp, PreferencesResponse } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
 
 /**
  * What the server renders and what the browser hydrates must agree, also
@@ -297,5 +298,115 @@ test.group('Server render and hydration | pause and preferences', (group) => {
     )
     assert.isNotNull(container.querySelector('table'))
     await unmount()
+  })
+})
+
+test.group('Server render and hydration | an item in the user zone', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const SAO_PAULO = 'America/Sao_Paulo'
+  const hourIn = (iso: string, zone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: zone,
+    }).format(new Date(iso))
+  const absoluteIn = (iso: string, zone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: zone,
+    }).format(new Date(iso))
+  const markup = (html: string) => {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    return div
+  }
+  const snoozedLine = (root: ParentNode) =>
+    root.querySelector('[data-inbox-snoozed-until]')?.textContent ?? null
+  const timeTitle = (root: ParentNode) => root.querySelector('time')?.getAttribute('title') ?? null
+
+  /**
+   * A server in UTC, a browser in São Paulo (UTC-3): one item snoozed for an
+   * hour, one not (its `<time title>`), rendered then hydrated.
+   */
+  async function itemsInSaoPaulo(timeZone: string | undefined) {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    const at = Date.now()
+    const until = new Date(at + 60 * 60 * 1000).toISOString()
+    const createdAt = new Date(at - 2 * 60 * 60 * 1000).toISOString()
+    const inbox = prop({ counts: { unread: 1, unseen: 1, at } })
+    await boot(inbox)
+    const snoozed = item(ID1, { snoozedUntil: until, createdAt })
+    const plain = item('0192f1c0-7a3b-7c1e-9d4f-000000000009', { createdAt })
+    const tree = (
+      <NotificationsProvider page={{ url: '/', props: { inbox } }} timeZone={timeZone} now={at}>
+        <div data-snoozed="">
+          <NotificationItem item={snoozed} now={at} allowedActions={['snooze']} />
+        </div>
+        <div data-plain="">
+          <NotificationItem item={plain} now={at} allowedActions={['snooze']} />
+        </div>
+      </NotificationsProvider>
+    )
+    try {
+      const run = await serverThenHydrate(tree, () => (process.env.TZ = SAO_PAULO))
+      return { ...run, until, createdAt }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  }
+
+  // Final review: fails if the server renders "Snoozed until" and the time's title in
+  // its own zone although the provider names the user's: both jump at hydration.
+  test("with the provider's timeZone the snoozed line and the time title keep their hour", async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    try {
+      const { html, container, errors, until, createdAt, unmount } =
+        await itemsInSaoPaulo(SAO_PAULO)
+      const served = markup(html)
+      const line = snoozedLine(served.querySelector('[data-snoozed]')!)!
+      assert.include(line, hourIn(until, SAO_PAULO))
+      assert.notInclude(line, hourIn(until, 'UTC'))
+      const title = timeTitle(served.querySelector('[data-plain]')!)
+      assert.equal(title, absoluteIn(createdAt, SAO_PAULO))
+      assert.deepEqual(errors, [])
+      process.env.TZ = SAO_PAULO
+      assert.equal(snoozedLine(container.querySelector('[data-snoozed]')!), line)
+      assert.equal(timeTitle(container.querySelector('[data-plain]')!), title)
+      await unmount()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
+  // Fails if a provider without timeZone changes what the server renders.
+  test('without timeZone the snoozed line and the title are in the server zone, as before', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    try {
+      const { html, container, until, createdAt, unmount } = await itemsInSaoPaulo(undefined)
+      const served = markup(html)
+      assert.include(snoozedLine(served.querySelector('[data-snoozed]')!)!, hourIn(until, 'UTC'))
+      assert.equal(timeTitle(served.querySelector('[data-plain]')!), absoluteIn(createdAt, 'UTC'))
+      process.env.TZ = SAO_PAULO
+      assert.include(
+        snoozedLine(container.querySelector('[data-snoozed]')!)!,
+        hourIn(until, SAO_PAULO)
+      )
+      await unmount()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 })

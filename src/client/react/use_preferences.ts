@@ -8,6 +8,7 @@ import {
   type PreferencesStore,
 } from '../core/preferences_store.js'
 import { resolveClientStores, type ClientStores } from './client.js'
+import { useLocale } from './notifications_provider.js'
 import { useSharedState } from './use_notifications.js'
 
 /** The preferences of the signed-in user, and the actions that change them. */
@@ -47,7 +48,9 @@ const serverState = () => SERVER_STATE
  * The notification preferences of the signed-in user and the actions that
  * change them, for building your own preferences screen. Every component
  * shares one store. While the app offers preferences, it loads the table
- * when the component mounts (after showing `initial`, if given).
+ * when the component mounts (after showing `initial`, if given), and again
+ * when the provider's `locale` changes (the labels are translated by the
+ * server), keeping the table shown meanwhile.
  */
 export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences {
   const held = useRef<ClientStores | null>(null)
@@ -71,6 +74,16 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
   useEffect(() => {
     if (enabled) void store.load()
   }, [enabled, store])
+  // The labels are the server's, in the language of the request: when the
+  // app's language changes (the provider's `locale`), the table is read
+  // again, staying on screen meanwhile. Not on mount: the load above runs.
+  const locale = useLocale(undefined)
+  const localeSeen = useRef(locale)
+  useEffect(() => {
+    if (localeSeen.current === locale) return
+    localeSeen.current = locale
+    if (enabled) void store.load()
+  }, [locale, enabled, store])
 
   const shown = useMemo<PreferencesState>(
     () =>

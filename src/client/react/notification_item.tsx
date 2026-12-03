@@ -398,6 +398,11 @@ export const NotificationItem = memo(function NotificationItemComponent({
   }, [inFlight])
   const busy = inFlight !== undefined && lateFor === inFlight
   const hydrated = useHydrated()
+  // Until hydrated, the times that depend on a zone are in the provider's
+  // `timeZone` when it names one (the user's, known to the server), as the
+  // paused line: the server's own zone would show another hour until then.
+  const providedZone = useContext(InboxSnapshotContext)?.timeZone
+  const zone = hydrated ? undefined : providedZone
   const busyControl = busy ? CONTROL_OF[inFlight] : undefined
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =
@@ -588,7 +593,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
             />
             <span key={hydrated ? 'browser' : 'server'} suppressHydrationWarning>
               {itemLabel(labels, 'snoozedUntil', {
-                time: snoozeTime(snoozedUntil, now, locale),
+                time: snoozeTime(snoozedUntil, now, locale, zone),
               })}
             </span>
           </p>
@@ -599,7 +604,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
             // zone for the whole mount.
             key={hydrated ? 'browser' : 'server'}
             dateTime={item.createdAt}
-            title={absoluteTime(item.createdAt, locale)}
+            title={absoluteTime(item.createdAt, locale, zone)}
             // The server's clock, time zone and locale may differ from the browser's.
             suppressHydrationWarning
             className={cn(styles.timeClass, classes.time)}

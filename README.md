@@ -2262,14 +2262,14 @@ createInertiaApp({
 })
 ```
 
-| Provider prop | Description                                                                                                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page`        | Inertia's page object: its inbox prop and its `url` are what the server renders from.                                                                    |
-| `sharedProp`  | The name of the inbox prop, when it is not `inbox`.                                                                                                      |
-| `now`         | The clock of the server render and the hydration. Defaults to the counts' `at`.                                                                          |
-| `timeZone`    | The time zone of every list's day headings (a list's own wins), and of the paused line's hour until hydration.                                           |
-| `labels`      | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](#translations-and-icons). |
-| `locale`      | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins).                                                  |
+| Provider prop | Description                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`        | Inertia's page object: its inbox prop and its `url` are what the server renders from.                                                                                |
+| `sharedProp`  | The name of the inbox prop, when it is not `inbox`.                                                                                                                  |
+| `now`         | The clock of the server render and the hydration. Defaults to the counts' `at`.                                                                                      |
+| `timeZone`    | The time zone of every list's day headings (a list's own wins), and of the paused line's, the "Snoozed until" line's and the item time title's hour until hydration. |
+| `labels`      | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](#translations-and-icons).             |
+| `locale`      | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins).                                                              |
 
 `page` is Inertia's page object (its `props.inbox`, or `sharedProp`, and its
 `url`); `now` defaults to the counts' `at`, the server's clock when it read
@@ -2308,11 +2308,12 @@ function timeZoneOf(ctx: HttpContext): string | null {
 >
 ```
 
-The paused line ("Notifications paused until 3:30 PM") takes the same
-`timeZone` on the server and while hydrating, so its hour does not jump
-once the page hydrates (with a zone that is the browser's); then, like the
-pause and snooze menus, it shows the browser's zone. Without `timeZone`
-the server renders the line in its own zone.
+The paused line ("Notifications paused until 3:30 PM"), an item's
+"Snoozed until …" line and the full date in the title of an item's time
+take the same `timeZone` on the server and while hydrating, so their hour
+does not jump once the page hydrates (with a zone that is the browser's);
+then, like the pause and snooze menus, they show the browser's zone.
+Without `timeZone` the server renders them in its own zone.
 
 **SSR rules.** The client modules never touch `window`, `document` or
 `BroadcastChannel` at import time. Call `initNotifications()` only in the
@@ -2950,7 +2951,9 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
   time is checked by reading the table again (twice at most) before it
   counts as failed.
 - It loads the current table after mount, also with `initial`; that
-  background reload shows nothing. A table that cannot be loaded shows
+  background reload shows nothing. It loads it again when the provider's
+  `locale` changes (the labels are translated by the server), keeping the
+  table shown meanwhile. A table that cannot be loaded shows
   "The preferences could not be loaded." with **Try again**; a reload that
   fails over a table on screen keeps the table, with "The latest
   preferences could not be loaded." and **Try again** above it. Both

@@ -557,6 +557,40 @@ test.group('NotificationPreferences', (group) => {
     )
   })
 
+  // P-L (kit final review): fails if the table keeps the old language after the app's
+  // language changes: its labels are the server's, so it must read them again, with
+  // the table on screen meanwhile.
+  test("a change of the provider's locale reads the table again, keeping it shown", async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const page = { url: '/', props: { inbox: prop({ preferences: true }) } }
+    const tree = (locale: string) => (
+      <NotificationsProvider page={page} locale={locale}>
+        <NotificationPreferences />
+      </NotificationsProvider>
+    )
+    const view = render(tree('en'))
+    await answer(0, ok(table()))
+    assert.lengthOf(calls, 1)
+
+    await act(async () => view.rerender(tree('pt-BR')))
+    assert.lengthOf(calls, 2)
+    assert.isNotNull(view.container.querySelector('table'))
+    assert.isNull(view.container.querySelector('[role="status"]'))
+    assert.isNull(
+      view.container.querySelector('[data-inbox-preferences]')!.getAttribute('aria-busy')
+    )
+    const translated = table()
+    translated.categories[0].label = 'Cobrança'
+    await answer(1, ok(translated))
+    assert.include(view.container.textContent, 'Cobrança')
+
+    // The same locale again reads nothing.
+    await act(async () => view.rerender(tree('pt-BR')))
+    assert.lengthOf(calls, 2)
+  })
+
   test('renders the table on the server from initial, under the provider', ({ assert }) => {
     const page = { url: '/', props: { inbox: prop({ preferences: true }) } }
     const html = withoutWindow(() =>

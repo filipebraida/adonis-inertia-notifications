@@ -230,10 +230,23 @@ export function relativeTime(
   return justNow
 }
 
-/** The date and time in full, for the title of the relative time. An unreadable date is `''`. */
-export function absoluteTime(iso: string, locale: string | undefined): string {
+/**
+ * The date and time in full, for the title of the relative time, in
+ * `timeZone` when given (one `Intl` does not know falls back to the zone in
+ * effect), else in the zone in effect. An unreadable date is `''`.
+ */
+export function absoluteTime(iso: string, locale: string | undefined, timeZone?: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
+  const zone = timeZone === undefined ? undefined : knownZone(timeZone)
+  if (zone !== undefined) {
+    return formatter(
+      `absolute:${zone}`,
+      locale,
+      (tag) =>
+        new Intl.DateTimeFormat(tag, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })
+    ).format(date)
+  }
   // A formatter keeps the zone it was made in: kept by the offset the zone
   // in effect now has at that date, so a zone that changed (the OS's, a
   // server render then the browser's) gets a formatter of its own. Two

@@ -279,8 +279,14 @@ string)` and `resume()` (optimistic, through the answer's counts, read
 - **The paused line** ("Notifications paused until …") is rendered on the
   server and while hydrating in the provider's `timeZone` when it names
   one, so its hour no longer jumps to the browser's zone at hydration;
-  without `timeZone`, as before. `snoozeTime()` and `pausedLine()` take an
-  optional `timeZone` (its calendar days, too).
+  without `timeZone`, as before. So are an item's "Snoozed until …" line
+  and the full date in the title of its time. `snoozeTime()`
+  and `pausedLine()` take an optional `timeZone` (its calendar days,
+  too).
+- **`<NotificationPreferences>` / `usePreferences()`** read the table again
+  when the provider's `locale` changes, keeping it shown: its labels are
+  translated by the server, and a language switch on the page left them in
+  the old language.
 - **Tooltips** no longer show on the focus a component gives back: the
   "More actions" button after a menu choice, Escape or Resume, and the
   snooze button after the snooze times close. After a pause or "Archive
