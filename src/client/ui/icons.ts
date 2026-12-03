@@ -57,7 +57,9 @@ export const icons: Record<string, string> = {
   unmute: BELL,
   // The header's "More actions" button (three dots).
   more: 'M3 10a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM8.5 10a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM15.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z',
-  // The notification center's bell, and its empty list.
+  // The notification center's bell, and its empty list. While notifications
+  // are paused, the bell is struck through, as the reference draws it.
   bell: BELL,
+  paused: BELL_SLASH,
   empty: INBOX,
 }

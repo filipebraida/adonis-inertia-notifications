@@ -58,6 +58,13 @@ copyright (c) Protone Media B.V.:
   operation shown over the server's value, the timer that clears the pause
   at its end in steps below the longest timeout (the reference's
   `pausedUntil` and `watchPause`), and the end of a preset (its `pauseEnd`);
+- the pause and the preferences in the browser UI (`src/client/ui`): the
+  pause times of the header's menu and their names (the reference's
+  `pauseOptions`), the paused line (its `pausedText`), the menu that exists
+  with archive or pause (its `InboxHeader.tsx`), the paused bell's name
+  (its `bellLabel`) and icon, the sections, rows and switches of the
+  preferences table (its `preferencesTable`, `preferenceSections` and
+  `NotificationPreferences.tsx`), and their labels;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

@@ -799,6 +799,29 @@ test.group('Inbox store | fix round 1: the server clock', () => {
     await assert.rejects(() => api.pause(Number.NaN), TypeError)
     assert.lengthOf(urls(), 1)
   })
+
+  // Fails if `serverNow()` is not the estimate `pause(minutes)` counts from: a
+  // menu that shows "until 15:30" from it would disagree with the request.
+  test('serverNow() reads the estimate a preset counts from', async ({ assert }) => {
+    const { api, bindings, clock } = await setup(
+      { [`post ${BASE}/pause`]: () => answer('pause', c(2 * HOUR + 5 * MINUTE, null)) },
+      pauseProp(c(2 * HOUR))
+    )
+    assert.equal(api.serverNow(), 2 * HOUR)
+    clock.advance(5 * MINUTE)
+    assert.equal(api.serverNow(), 2 * HOUR + 5 * MINUTE)
+    void api.pause(30)
+    assert.deepEqual(bindings.requests[0].data, {
+      until: new Date(api.serverNow() + 30 * MINUTE).toISOString(),
+    })
+  })
+
+  // Fails if `serverNow()` is not the browser's clock before stamped counts came.
+  test('serverNow() is the browser clock before stamped counts', async ({ assert }) => {
+    const { api, clock } = await setup({}, pauseProp({ ...c(0), at: 0 }), { start: 2 * HOUR })
+    assert.equal(api.serverNow(), clock.now())
+    assert.equal(api.serverNow(), 2 * HOUR)
+  })
 })
 
 test.group('Inbox store | fix round 1: a sleep through part of a pause', () => {

@@ -12,6 +12,7 @@ import {
   type NotificationCenterOptions,
   supportsPopover,
 } from '../../../src/client/ui/notification_center.ts'
+import { icons } from '../../../src/client/ui/icons.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 
 // Captured before any test swaps the globals: happy-dom's MutationObserver
@@ -284,6 +285,33 @@ test.group('notification center: bell label', (group) => {
     const labels = { bell: 'Inbox', bellNew: 'Inbox ({count})' }
     assert.equal(bellLabel(counts(0), { labels }), 'Inbox')
     assert.equal(bellLabel(counts(2), { labels }), 'Inbox (2)')
+  })
+
+  // Fails if a paused bell does not say so, with or without a count, or the
+  // wrapper ignores its label or translation.
+  test('while paused, wraps the name with inbox_bell_paused', ({ assert }) => {
+    assert.equal(bellLabel(counts(0), { paused: true }), 'Notifications, paused')
+    assert.equal(bellLabel(counts(3), { paused: true }), 'Notifications, 3 new, paused')
+    assert.equal(bellLabel(counts(3), { paused: false }), 'Notifications, 3 new')
+    assert.equal(
+      bellLabel(counts(0), { paused: true, labels: { bellPaused: 'Paused: {label}' } }),
+      'Paused: Notifications'
+    )
+    assert.equal(
+      bellLabel(counts(2), {
+        paused: true,
+        translations: { inbox_bell_paused: '{label} (pausado)' },
+      }),
+      'Notifications, 2 new (pausado)'
+    )
+    setTranslations({ inbox_bell_paused: '{label} — silenced' })
+    assert.equal(bellLabel(counts(0), { paused: true }), 'Notifications — silenced')
+  })
+
+  // Fails if the paused bell has no icon of its own.
+  test('the paused icon is the bell struck through, as muting a thread', ({ assert }) => {
+    assert.isString(icons.paused)
+    assert.equal(icons.paused, icons.mute)
   })
 
   test('formats the badge text with the locale', ({ assert }) => {

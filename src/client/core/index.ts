@@ -103,5 +103,21 @@ export type {
   InboxTabProps,
   SelectionBarLabels,
 } from '../ui/inbox_header.js'
+// The "More actions" menu and the pause, for a custom header on any
+// framework: give them `inbox.serverNow()` as `now`.
+export { headerMenu, pauseChoices, pausedLine } from '../ui/inbox_header.js'
+export type { HeaderMenu, PauseChoice, PausePreset } from '../ui/inbox_header.js'
+// The preferences table and its states, for a custom preferences screen.
+export { preferencesTable, preferencesView } from '../ui/preferences.js'
+export type {
+  PreferencesCell,
+  PreferencesColumn,
+  PreferencesGlobalCell,
+  PreferencesLabels,
+  PreferencesRow,
+  PreferencesSection,
+  PreferencesTable,
+  PreferencesView,
+} from '../ui/preferences.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'
 export type { IconContext, IconResolverFn } from '../ui/icon_resolver.js'

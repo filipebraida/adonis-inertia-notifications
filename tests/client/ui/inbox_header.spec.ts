@@ -9,7 +9,10 @@ import {
   listHref,
   INBOX_FILTERS,
   fallbackScope,
+  headerMenu,
   listScope,
+  pauseChoices,
+  pausedLine,
   scopeUnread,
   tabForKey,
   toggleSelected,
@@ -339,5 +342,186 @@ test.group('inbox header helpers', () => {
       })
       assert.deepEqual(listScope(`/inbox?${c.query}`, state), c.scope, c.query)
     }
+  })
+})
+
+/**
+ * The pause choices and line are in the browser's local time. Node applies
+ * a change of `process.env.TZ` at once, so each case runs in New York and
+ * the instants are absolute.
+ */
+test.group('inbox header: pause', (group) => {
+  const zone = process.env.TZ
+  group.each.setup(() => {
+    process.env.TZ = 'America/New_York'
+  })
+  group.each.teardown(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+
+  const PRESETS: Array<number | 'tomorrow'> = [30, 60, 120, 'tomorrow']
+  // Wednesday 18 Nov 2026, 10:00 in New York.
+  const NOW = Date.parse('2026-11-18T15:00:00Z')
+  const plain = (text: string) => text.replace(/\s/g, ' ')
+  const shown = (choices: ReturnType<typeof pauseChoices>) =>
+    choices.map((choice) => ({
+      key: choice.key,
+      preset: choice.preset,
+      label: choice.label,
+      until: choice.until.toISOString(),
+      time: plain(choice.time),
+    }))
+
+  // Fails if a preset is misnamed, its end is not counted from `now`, or its
+  // time is not the end as the paused line will show it.
+  test('one choice per preset: its name, its end from now, and that end as a time', ({
+    assert,
+  }) => {
+    assert.deepEqual(shown(pauseChoices(PRESETS, NOW, undefined, 'en')), [
+      {
+        key: '30',
+        preset: 30,
+        label: 'For 30 minutes',
+        until: '2026-11-18T15:30:00.000Z',
+        time: '10:30 AM',
+      },
+      {
+        key: '60',
+        preset: 60,
+        label: 'For 1 hour',
+        until: '2026-11-18T16:00:00.000Z',
+        time: '11:00 AM',
+      },
+      {
+        key: '120',
+        preset: 120,
+        label: 'For 2 hours',
+        until: '2026-11-18T17:00:00.000Z',
+        time: '12:00 PM',
+      },
+      {
+        key: 'tomorrow',
+        preset: 'tomorrow',
+        label: 'Until tomorrow',
+        until: '2026-11-19T13:00:00.000Z',
+        time: 'Thu 8:00 AM',
+      },
+    ])
+    // A Date works as `now` too.
+    assert.deepEqual(
+      shown(pauseChoices([30], new Date(NOW), undefined, 'en')),
+      shown(pauseChoices([30], NOW, undefined, 'en'))
+    )
+  })
+
+  // Fails if a pause that ends on another day shows a bare time that reads as today.
+  test('a pause that ends on another day shows its weekday', ({ assert }) => {
+    // Wednesday 23:00 in New York: two hours ends on Thursday.
+    const late = Date.parse('2026-11-19T04:00:00Z')
+    const [choice] = pauseChoices([120], late, undefined, 'en')
+    assert.equal(choice.until.toISOString(), '2026-11-19T06:00:00.000Z')
+    assert.equal(plain(choice.time), 'Thu 1:00 AM')
+  })
+
+  // Fails if a preset that is not a positive number of minutes shows, or a repeated one twice.
+  test('leaves out presets that are not a positive number of minutes, and repeats', ({
+    assert,
+  }) => {
+    const choices = pauseChoices(
+      [0, -15, Number.NaN, 90, 90, 'tomorrow', 'tomorrow'],
+      NOW,
+      undefined,
+      'en'
+    )
+    assert.deepEqual(
+      choices.map((choice) => choice.label),
+      ['For 90 minutes', 'Until tomorrow']
+    )
+  })
+
+  // Fails if labels, the minutes for plurals, or the locale do not reach the names.
+  test('labels in place of the translations, with the minutes and the locale', ({ assert }) => {
+    const labels = {
+      pauseFor: ({ minutes }: Record<string, unknown>) => `${minutes} min`,
+      pauseTomorrow: 'Amanhã',
+    }
+    assert.deepEqual(
+      pauseChoices([45, 180, 'tomorrow'], NOW, labels, 'en').map((choice) => choice.label),
+      ['45 min', '180 min', 'Amanhã']
+    )
+    const pt = pauseChoices([30, 60], NOW, { pauseFor: 'Por {duration}' }, 'pt-BR')
+    assert.deepEqual(
+      pt.map((choice) => [choice.label, plain(choice.time)]),
+      [
+        ['Por 30 minutos', '10:30'],
+        ['Por 1 hora', '11:00'],
+      ]
+    )
+  })
+
+  // Fails if the paused line does not name the end as the snooze times do.
+  test('the paused line: the end today, on another day, and weeks ahead', ({ assert }) => {
+    const line = (until: string, labels?: Parameters<typeof pausedLine>[2], locale = 'en') =>
+      plain(pausedLine(until, NOW, labels, locale))
+    assert.equal(line('2026-11-18T15:30:00Z'), 'Notifications paused until 10:30 AM')
+    assert.equal(line('2026-11-19T13:00:00Z'), 'Notifications paused until Thu 8:00 AM')
+    assert.equal(line('2026-12-24T13:00:00Z'), 'Notifications paused until Thu, Dec 24, 8:00 AM')
+    assert.equal(
+      line('2026-11-18T15:30:00Z', { pausedUntil: 'Pausado até {time}' }, 'pt-BR'),
+      'Pausado até 10:30'
+    )
+    assert.equal(
+      plain(pausedLine(new Date('2026-11-18T15:30:00Z'), new Date(NOW), undefined, 'en')),
+      'Notifications paused until 10:30 AM'
+    )
+  })
+
+  const menuState = (
+    allowedActions: string[],
+    pauseOptions: { presets: Array<number | 'tomorrow'> } | null
+  ) => ({ allowedActions, pauseOptions })
+
+  // Fails if the menu needs archiving to exist, or exists with nothing in it.
+  test('the "More actions" menu exists while archive all or pausing is offered', ({ assert }) => {
+    const all = { filter: 'all' as const }
+    assert.isNull(headerMenu(menuState(['read'], null), all, NOW))
+    assert.deepEqual(headerMenu(menuState(['archive'], null), all, NOW), {
+      archiveAll: true,
+      pause: null,
+    })
+
+    const paused = headerMenu(
+      menuState(['read'], { presets: [30, 'tomorrow'] }),
+      all,
+      NOW,
+      undefined,
+      'en'
+    )
+    assert.isFalse(paused?.archiveAll)
+    assert.equal(paused?.pause?.label, 'Pause notifications')
+    assert.deepEqual(
+      paused?.pause?.choices.map((choice) => choice.key),
+      ['30', 'tomorrow']
+    )
+
+    // In the Unread list, "Archive all" leaves, the pause stays.
+    const unread = headerMenu(menuState(['archive'], { presets: [30] }), { filter: 'unread' }, NOW)
+    assert.isFalse(unread?.archiveAll)
+    assert.lengthOf(unread?.pause?.choices ?? [], 1)
+  })
+
+  // Fails if pausing without a usable preset leaves an empty group, or a menu with nothing.
+  test('pausing without a usable preset is no pause group', ({ assert }) => {
+    assert.isNull(headerMenu(menuState([], { presets: [] }), { filter: 'all' }, NOW))
+    assert.isNull(headerMenu(menuState([], { presets: [0] }), { filter: 'all' }, NOW))
+  })
+
+  // Fails if the group's name ignores its label.
+  test('the pause group takes its label', ({ assert }) => {
+    const menu = headerMenu(menuState([], { presets: [30] }), { filter: 'all' }, NOW, {
+      pause: 'Pausar',
+    })
+    assert.equal(menu?.pause?.label, 'Pausar')
   })
 })

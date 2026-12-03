@@ -90,6 +90,48 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_actors_and_others', { name: 'Liam', count: 5 }), 'Liam and 5 others')
   })
 
+  // Fails if a key of the pause or the preferences is missing, or its English text differs from
+  // the reference (with `{name}` placeholders in place of its `:name`).
+  test('has the English texts of the pause and the preferences', ({ assert }) => {
+    const texts: Record<string, string> = {
+      inbox_bell_paused: '{label}, paused',
+      inbox_pause: 'Pause notifications',
+      inbox_pause_for: 'For {duration}',
+      inbox_pause_tomorrow: 'Until tomorrow',
+      inbox_paused_until: 'Notifications paused until {time}',
+      inbox_resume: 'Resume',
+      inbox_preferences_title: 'Notification preferences',
+      inbox_preferences_category: 'Category',
+      inbox_preferences_locked: 'Always on',
+      inbox_preferences_global: 'All notifications',
+      inbox_preferences_global_description:
+        'Turn a channel off for every category, except those that are always on.',
+      inbox_preferences_toggle: '{category}: {channel}',
+      inbox_preferences_loading: 'Loading preferences…',
+      inbox_preferences_error: 'The preferences could not be loaded.',
+      inbox_preferences_retry: 'Try again',
+      inbox_preferences_save_failed: 'Your preferences could not be saved.',
+      // Not in the reference: only shown when every category is locked (without
+      // preferences configured, nothing renders), and the failed reload of a
+      // table still on screen.
+      inbox_preferences_empty: 'There are no notification preferences you can change.',
+      inbox_preferences_reload_failed: 'The latest preferences could not be loaded.',
+    }
+    for (const [key, text] of Object.entries(texts)) {
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
+    }
+    assert.equal(trans('inbox_bell_paused', { label: 'Notifications' }), 'Notifications, paused')
+    assert.equal(trans('inbox_pause_for', { duration: '30 minutes' }), 'For 30 minutes')
+    assert.equal(
+      trans('inbox_paused_until', { time: '3:30 PM' }),
+      'Notifications paused until 3:30 PM'
+    )
+    assert.equal(
+      trans('inbox_preferences_toggle', { category: 'Comments', channel: 'Email' }),
+      'Comments: Email'
+    )
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

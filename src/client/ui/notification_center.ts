@@ -37,8 +37,14 @@ export interface BellLabelOptions {
   max?: number
   /** The locale of the number; defaults to the browser's. */
   locale?: string
-  /** Text in place of the `inbox_bell` and `inbox_bell_new` translations. */
-  labels?: { bell?: TranslationValue; bellNew?: TranslationValue }
+  /**
+   * Whether notifications are paused (the store's `pausedUntil` is set):
+   * the name is then wrapped by `inbox_bell_paused`, such as
+   * "Notifications, 3 new, paused".
+   */
+  paused?: boolean
+  /** Text in place of the `inbox_bell`, `inbox_bell_new` and `inbox_bell_paused` translations. */
+  labels?: { bell?: TranslationValue; bellNew?: TranslationValue; bellPaused?: TranslationValue }
   /**
    * A table of translations asked before the global one, such as the
    * provider's (`useNotificationLabels().labels`); `labels` still wins.
@@ -47,28 +53,37 @@ export interface BellLabelOptions {
 }
 
 /** The translation key of each bell label. */
-export const BELL_LABEL_KEYS = { bell: 'inbox_bell', bellNew: 'inbox_bell_new' } as const
+export const BELL_LABEL_KEYS = {
+  bell: 'inbox_bell',
+  bellNew: 'inbox_bell_new',
+  bellPaused: 'inbox_bell_paused',
+} as const
 
 /**
  * The accessible name of the bell, with the count when there are new
  * notifications, such as "Notifications, 3 new". `{count}` is the count as
  * the badge shows it ("99+"); a function translation also receives
- * `number`, the count itself, for plurals.
+ * `number`, the count itself, for plurals. While `paused`, that name is
+ * `{label}` of `inbox_bell_paused`, such as "Notifications, 3 new, paused".
  */
 export function bellLabel(
   counts: Pick<InboxCounts, 'unread' | 'unseen'>,
   options: BellLabelOptions = {}
 ): string {
-  const { count = 'unseen', max = 99, locale } = options
+  const { count = 'unseen', max = 99, locale, paused = false } = options
   const labels = labelsFrom(options.labels, options.translations, BELL_LABEL_KEYS) ?? {}
-  const value = counts[count]
-  if (value <= 0) {
-    return labels.bell === undefined ? trans('inbox_bell') : formatTranslation(labels.bell)
+  const text = (name: keyof typeof BELL_LABEL_KEYS, values: TranslationParams = {}) => {
+    const given = labels[name]
+    return given === undefined
+      ? trans(BELL_LABEL_KEYS[name], values)
+      : formatTranslation(given, values)
   }
-  const values = { count: badgeText(value, max, locale), number: value }
-  return labels.bellNew === undefined
-    ? trans('inbox_bell_new', values)
-    : formatTranslation(labels.bellNew, values)
+  const value = counts[count]
+  const name =
+    value <= 0
+      ? text('bell')
+      : text('bellNew', { count: badgeText(value, max, locale), number: value })
+  return paused ? text('bellPaused', { label: name }) : name
 }
 
 /** What a list shortcut runs: the id of the focused notification, and its element. */

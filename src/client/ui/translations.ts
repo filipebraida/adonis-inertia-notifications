@@ -42,6 +42,8 @@ export const DEFAULT_TRANSLATIONS = {
   // count itself, for plurals.
   inbox_bell: 'Notifications',
   inbox_bell_new: 'Notifications, {count} new',
+  // The bell while notifications are paused: `{label}` is its name above.
+  inbox_bell_paused: '{label}, paused',
 
   // What a completed item shows when its result has no text (`result.message`
   // is null: completed by the server API without a message).
@@ -99,6 +101,16 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_more_actions: 'More actions',
   inbox_categories: 'Categories',
   inbox_all_categories: 'All categories',
+  // Pausing notifications, in the "More actions" menu: the name of the group
+  // of times, a time in minutes (`{duration}`, such as "30 minutes" or
+  // "1 hour"; a function value also receives `minutes`), the time that ends
+  // tomorrow morning, the line shown while paused (`{time}`, as the snooze
+  // times show it), and its button.
+  inbox_pause: 'Pause notifications',
+  inbox_pause_for: 'For {duration}',
+  inbox_pause_tomorrow: 'Until tomorrow',
+  inbox_paused_until: 'Notifications paused until {time}',
+  inbox_resume: 'Resume',
 
   // The selection bar (`{count}`: the selected items; a function value can
   // pick a plural).
@@ -127,6 +139,24 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_show_new: '{count} new',
   inbox_view_all: 'View all notifications',
   inbox_update_failed: 'The notification could not be updated.',
+  // The preferences table: its caption, the heading of its first column,
+  // the badge of a locked category, the row of the channels' own switches,
+  // a switch's accessible name (`{category}` and `{channel}`, their labels),
+  // the text when nothing can be changed (every category is locked), and
+  // its states. `inbox_preferences_reload_failed` shows above a table kept
+  // on screen when loading it again failed.
+  inbox_preferences_title: 'Notification preferences',
+  inbox_preferences_category: 'Category',
+  inbox_preferences_locked: 'Always on',
+  inbox_preferences_global: 'All notifications',
+  inbox_preferences_global_description:
+    'Turn a channel off for every category, except those that are always on.',
+  inbox_preferences_toggle: '{category}: {channel}',
+  inbox_preferences_empty: 'There are no notification preferences you can change.',
+  inbox_preferences_loading: 'Loading preferences…',
+  inbox_preferences_error: 'The preferences could not be loaded.',
+  inbox_preferences_reload_failed: 'The latest preferences could not be loaded.',
+  inbox_preferences_retry: 'Try again',
   // A preference switch that could not be saved (it went back).
   inbox_preferences_save_failed: 'Your preferences could not be saved.',
   inbox_dismiss_error: 'Dismiss',

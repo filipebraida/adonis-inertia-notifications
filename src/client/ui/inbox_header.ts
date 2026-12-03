@@ -1,14 +1,19 @@
 // Adapted from inertiaui/notifications (js/notificationCenter.ts), MIT, © Protone Media B.V.
 //
 // Framework-free helpers for the header of the notification center (tabs,
-// category chips, "mark all as read", "archive all") and for its selection:
+// category chips, "mark all as read", the "More actions" menu with "archive
+// all" and the pause times, the paused line) and for its selection:
 // which tabs show and what each one loads, the keyboard of the tab list,
 // the links of a list page and the scope a page reads back from its url.
-// Pure: no DOM, so any framework (and a server render) shares them.
+// Pure: no DOM, so any framework (and a server render) shares them. The
+// pause parts are adapted from js/inbox.ts (`pauseOptions`, `pauseTime`),
+// js/notificationCenter.ts (`pausedText`, `pauseOptionTime`) and
+// react/src/InboxHeader.tsx (the menu exists with archive or pause).
 
 import { askedScope, INBOX_FILTERS, scopeFallback } from '../../inbox_scope.js'
-import type { InboxFilter } from '../core/inbox_reducers.js'
+import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxSharedState } from '../core/inbox_store.js'
+import { snoozeTime } from './inbox_item.js'
 import {
   formatTranslation,
   trans,
@@ -60,6 +65,15 @@ export interface InboxHeaderLabels {
   /** The accessible name of the category chips. */
   categories?: TranslationValue
   allCategories?: TranslationValue
+  /** The name of the group of pause times in the menu. */
+  pause?: TranslationValue
+  /** A pause time in minutes: `{duration}` ("30 minutes", "1 hour"), and `minutes`. */
+  pauseFor?: TranslationValue
+  pauseTomorrow?: TranslationValue
+  /** The line shown while paused; `{time}` (`pausedLine`). */
+  pausedUntil?: TranslationValue
+  /** The button of the paused line. */
+  resume?: TranslationValue
 }
 
 /** Texts of the selection bar, in place of the `inbox_*` translations. */
@@ -91,6 +105,11 @@ export const HEADER_LABEL_KEYS = {
   moreActions: 'inbox_more_actions',
   categories: 'inbox_categories',
   allCategories: 'inbox_all_categories',
+  pause: 'inbox_pause',
+  pauseFor: 'inbox_pause_for',
+  pauseTomorrow: 'inbox_pause_tomorrow',
+  pausedUntil: 'inbox_paused_until',
+  resume: 'inbox_resume',
   selection: 'inbox_selection',
   selectAll: 'inbox_select_all',
   selected: 'inbox_selected',
@@ -224,6 +243,134 @@ export const canArchiveAll = (
   view: { filter: InboxFilter },
   allowedActions: readonly string[]
 ): boolean => view.filter === 'all' && allowedActions.includes('archive')
+
+// ---- the "More actions" menu and the pause ---------------------------------
+
+/** A preset of the pause menu: a number of minutes, or `'tomorrow'` (08:00 the next day). */
+export type PausePreset = number | 'tomorrow'
+
+/** A time of the pause menu. */
+export interface PauseChoice {
+  /** Stable, for a React key: the preset as text (`'30'`, `'tomorrow'`). */
+  key: string
+  /** What a click passes to `inbox.pause()`, which counts it from the click. */
+  preset: PausePreset
+  /** Its name, such as "For 30 minutes" or "Until tomorrow". */
+  label: string
+  /** When it would end, counted from `now`. */
+  until: Date
+  /** That end as the paused line shows it (`snoozeTime`), such as "10:30 AM". */
+  time: string
+}
+
+/**
+ * The times of the pause menu, one per preset (`pauseOptions.presets`), in
+ * order: "For {duration}" for a number of minutes (in hours when they are
+ * whole hours, in the locale), "Until tomorrow" for `'tomorrow'`. Presets
+ * that are not a positive number of minutes are left out, and so is a
+ * repeated one. Each shows its end counted from `now`: give it the store's
+ * clock (`inbox.serverNow()`), the one `inbox.pause(preset)` counts from,
+ * so the time shown is the time sent. The click still passes the `preset`,
+ * not `until`, so a menu left open counts from the click. In the browser's
+ * time zone, as `snoozeTime`. `'tomorrow'` is counted from `now` too, while
+ * the store counts it from the browser's clock: the two differ only when
+ * the clocks fall on either side of local midnight.
+ */
+export function pauseChoices(
+  presets: readonly PausePreset[],
+  now: number | Date,
+  labels?: InboxHeaderLabels,
+  locale?: string
+): PauseChoice[] {
+  const from = new Date(now)
+  const seen = new Set<string>()
+  const choices: PauseChoice[] = []
+  for (const preset of presets) {
+    const valid = preset === 'tomorrow' || (Number.isFinite(preset) && preset > 0)
+    const key = String(preset)
+    if (!valid || seen.has(key)) continue
+    seen.add(key)
+    const until = pauseEnd(preset, from)
+    choices.push({
+      key,
+      preset,
+      label:
+        preset === 'tomorrow'
+          ? headerLabel(labels, 'pauseTomorrow')
+          : pauseForLabel(preset, labels, locale),
+      until,
+      time: snoozeTime(until, from, locale),
+    })
+  }
+  return choices
+}
+
+/** "For 30 minutes", "For 1 hour": hours when they are whole, in the locale. */
+function pauseForLabel(
+  minutes: number,
+  labels: InboxHeaderLabels | undefined,
+  locale?: string
+): string {
+  const hours = minutes % 60 === 0
+  const options: Intl.NumberFormatOptions = {
+    style: 'unit',
+    unit: hours ? 'hour' : 'minute',
+    unitDisplay: 'long',
+  }
+  let format: Intl.NumberFormat
+  try {
+    format = new Intl.NumberFormat(locale, options)
+  } catch {
+    format = new Intl.NumberFormat(undefined, options)
+  }
+  return headerLabel(labels, 'pauseFor', {
+    duration: format.format(hours ? minutes / 60 : minutes),
+    minutes,
+  })
+}
+
+/**
+ * The line shown while paused, such as "Notifications paused until 10:30
+ * AM": the end as `snoozeTime` shows it from `now` (the time alone today,
+ * the weekday within the week, the date beyond), in the browser's time
+ * zone. Give it the store's clock (`inbox.serverNow()`).
+ */
+export function pausedLine(
+  until: string | Date,
+  now: number | Date,
+  labels?: InboxHeaderLabels,
+  locale?: string
+): string {
+  return headerLabel(labels, 'pausedUntil', { time: snoozeTime(until, now, locale) })
+}
+
+/** What the header's "More actions" menu holds. */
+export interface HeaderMenu {
+  /** "Archive all" (`canArchiveAll`). */
+  archiveAll: boolean
+  /** The group of pause times, or `null` while the app does not offer pausing. */
+  pause: null | { label: string; choices: PauseChoice[] }
+}
+
+/**
+ * The header's "More actions" menu: "Archive all" when `canArchiveAll`,
+ * and the pause times while the app offers pausing (`pauseOptions`, with
+ * at least one usable preset), also while already paused (a choice
+ * moves the end). `null` when it would hold neither: no menu button.
+ */
+export function headerMenu(
+  state: Pick<InboxSharedState, 'allowedActions' | 'pauseOptions'>,
+  view: { filter: InboxFilter },
+  now: number | Date,
+  labels?: InboxHeaderLabels,
+  locale?: string
+): HeaderMenu | null {
+  const archiveAll = canArchiveAll(view, state.allowedActions)
+  const choices =
+    state.pauseOptions === null ? [] : pauseChoices(state.pauseOptions.presets, now, labels, locale)
+  const pause = choices.length > 0 ? { label: headerLabel(labels, 'pause'), choices } : null
+  return archiveAll || pause !== null ? { archiveAll, pause } : null
+}
 
 /**
  * The url of a list page with another scope, which the page's tabs and

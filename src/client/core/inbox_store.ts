@@ -365,6 +365,15 @@ export interface InboxApi {
   /** Ends the pause now, as `pause()` does; nothing is sent while not paused. */
   resume(): Promise<void>
   /**
+   * The store's estimate of the server's clock, in milliseconds: the
+   * newest `counts.at` heard plus the time elapsed since it came (the
+   * browser's clock before stamped counts). What `pausedUntil` is judged
+   * by and what `pause(minutes)` counts from; give it as `now` to
+   * `pauseChoices` and `pausedLine`, so the menu's "until 15:30" is the
+   * time the request sends. Read-only: it sends nothing.
+   */
+  serverNow(): number
+  /**
    * Marks every item read, or those of one category, up to the newest one
    * shown: by the view named in `view` (what the user acts from), else by
    * every loaded list outside the archive. Items a view holds in `pending`
@@ -3863,6 +3872,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       event?.preventDefault()
       runAction(linkTo(href), options.bindings ?? null)
     },
+
+    serverNow,
 
     onArrival(listener) {
       arrivalListeners.add(listener)
