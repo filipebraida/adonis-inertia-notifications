@@ -1,0 +1,474 @@
+// Adapted from inertiaui/notifications (js/browserAlerts.ts), MIT, © Protone Media B.V.
+import type { InboxItem } from '../../wire.js'
+import { badgeText } from '../ui/badge_text.js'
+import { trans } from '../ui/translations.js'
+import { CROSS_TAB_CHANNEL } from './cross_tab.js'
+import { onInboxReset, type InboxApi } from './inbox_store.js'
+
+/**
+ * What reaches a user who is not looking at the page. Each is off until it
+ * is turned on; `configure()` changes them while the page runs, and an
+ * option left out keeps its value.
+ */
+export interface AlertsOptions {
+  /** The unread count in the tab's title, "(3) Dashboard" (`inbox_title_count`). */
+  titleCount?: boolean
+  /** The unread count on the installed app's icon (`navigator.setAppBadge`). */
+  appBadge?: boolean
+  /**
+   * A system notification for each arrival while no tab of the app is
+   * visible. Needs the user's permission: ask for it from a click with
+   * `requestNotificationPermission()`.
+   */
+  desktopNotifications?: boolean
+  /**
+   * A sound for each arrival, also while the tab is visible: `true` plays a
+   * built-in chime, a string is the URL of your own audio file.
+   */
+  sound?: boolean | string
+  /** At most one sound per this many ms: a burst plays once. Default 2000; 0 plays each. */
+  soundInterval?: number
+}
+
+/** The Web Lock the tabs of a browser hold in turn: its holder alerts the user. */
+export const ALERTS_LOCK = CROSS_TAB_CHANNEL
+
+export const DEFAULT_SOUND_INTERVAL = 2000
+
+/** What the alerts read from the document: the title, the `<head>`, and whether the tab is in front. */
+export interface AlertsDocument {
+  title: string
+  readonly head: Node | null
+  readonly visibilityState: DocumentVisibilityState
+  addEventListener(type: 'visibilitychange', listener: () => void): void
+  removeEventListener(type: 'visibilitychange', listener: () => void): void
+}
+
+/** The part of the Web Locks API the election uses. */
+export interface AlertsLocks {
+  request(
+    name: string,
+    options: { steal?: boolean; signal?: AbortSignal },
+    callback: () => unknown
+  ): Promise<unknown>
+}
+
+export interface AlertsNavigator {
+  locks?: AlertsLocks
+  userActivation?: { readonly hasBeenActive: boolean }
+  setAppBadge?(count?: number): Promise<void>
+  clearAppBadge?(): Promise<void>
+}
+
+interface SystemNotification {
+  addEventListener(type: 'click' | 'close', listener: () => void): void
+  close(): void
+}
+
+export interface NotificationConstructor {
+  new (title: string, options?: NotificationOptions): SystemNotification
+  readonly permission: NotificationPermission
+}
+
+interface ChimeContext {
+  readonly currentTime: number
+  readonly destination: unknown
+  readonly state?: string
+  resume?(): Promise<void>
+  close?(): Promise<void>
+  createOscillator(): {
+    frequency: { value: number }
+    connect(node: unknown): unknown
+    start(at: number): void
+    stop(at: number): void
+  }
+  createGain(): {
+    gain: {
+      setValueAtTime(value: number, at: number): unknown
+      exponentialRampToValueAtTime(value: number, at: number): unknown
+    }
+    connect(node: unknown): unknown
+  }
+}
+
+interface SoundFile {
+  currentTime: number
+  play(): Promise<void>
+}
+
+/**
+ * The browser the alerts run in. Each entry defaults to the global of the
+ * same name, read when it is first needed; `null` is "not available". For
+ * tests and for a server render, where `document` is missing and the
+ * alerts do nothing.
+ * @internal
+ */
+export interface AlertsEnvironment {
+  document?: AlertsDocument | null
+  navigator?: AlertsNavigator | null
+  Notification?: NotificationConstructor | null
+  AudioContext?: (new () => ChimeContext) | null
+  Audio?: (new (src: string) => SoundFile) | null
+  MutationObserver?: typeof MutationObserver | null
+  /** Brings the window to the front when a system notification is clicked. */
+  focus?: () => void
+  now?: () => number
+}
+
+export interface TabElection {
+  /** Whether this tab is the one that alerts the user. */
+  elected(): boolean
+  /** Leaves the election, so a waiting tab takes over. */
+  stop(): void
+}
+
+/**
+ * Elects one tab of the browser with a Web Lock. A tab the user looks at
+ * takes the lock over (`steal`), the tab it took it from waits again, and a
+ * waiting tab follows once the elected one closes: the elected tab is the
+ * one the user looked at last. Without Web Locks (a site without HTTPS),
+ * the visible tab is elected.
+ */
+export function electTab(name: string, page: AlertsDocument, locks?: AlertsLocks): TabElection {
+  if (!locks) {
+    return { elected: () => page.visibilityState === 'visible', stop: () => {} }
+  }
+
+  let elected = false
+  let stopped = false
+  // Lets go of the lock this tab holds or waits for.
+  let leave: (() => void) | undefined
+
+  const request = (steal: boolean): void => {
+    leave?.()
+    const controller = new AbortController()
+    let release = (): void => {}
+    const attempt = (): void => {
+      controller.abort()
+      release()
+      elected = false
+    }
+    leave = attempt
+    locks
+      .request(name, steal ? { steal: true } : { signal: controller.signal }, () => {
+        // A steal cannot be aborted, so a tab that left meanwhile lets go at once.
+        if (leave !== attempt) return undefined
+        elected = true
+        return new Promise<void>((resolve) => (release = resolve))
+      })
+      .catch(() => {
+        // Another tab took the lock: wait for it again. A tab that left
+        // ignores its own abort.
+        if (leave === attempt && !stopped) {
+          elected = false
+          request(false)
+        }
+      })
+  }
+
+  const onVisibilityChange = (): void => {
+    if (page.visibilityState === 'visible' && !elected) request(true)
+  }
+
+  page.addEventListener('visibilitychange', onVisibilityChange)
+  request(page.visibilityState === 'visible')
+
+  return {
+    elected: () => elected,
+    stop() {
+      stopped = true
+      page.removeEventListener('visibilitychange', onVisibilityChange)
+      leave?.()
+      leave = undefined
+    },
+  }
+}
+
+/**
+ * Asks the user to allow system notifications and resolves with their
+ * choice. Browsers only show the prompt after a gesture, so call it from a
+ * click handler, never on load. Without the Notification API (a server
+ * render, an insecure origin, some mobile browsers) it resolves `'denied'`.
+ */
+export async function requestNotificationPermission(): Promise<NotificationPermission> {
+  const Ctor = (globalThis as { Notification?: typeof Notification }).Notification
+  if (typeof Ctor !== 'function' || typeof Ctor.requestPermission !== 'function') return 'denied'
+  try {
+    // Older Safari takes a callback and returns nothing.
+    return await new Promise<NotificationPermission>((resolve, reject) => {
+      const answer = Ctor.requestPermission(resolve)
+      if (answer) answer.then(resolve, reject)
+    })
+  } catch {
+    return Ctor.permission ?? 'denied'
+  }
+}
+
+export interface BrowserAlerts {
+  /** Turns alerts on or off; an option left out keeps its value. */
+  configure(options: AlertsOptions): void
+  /** Turns every alert off and lets go of everything: the title, the badge, the lock. */
+  destroy(): void
+}
+
+/** Throws on a `soundInterval` that is not a number of ms from 0 up. */
+export function checkAlertsOptions(options: AlertsOptions | undefined): void {
+  const interval = options?.soundInterval
+  if (interval === undefined) return
+  if (!(interval >= 0) || !Number.isFinite(interval)) {
+    throw new RangeError(
+      '[adonis-inertia-notifications] alerts.soundInterval must be a number of ms, 0 or more'
+    )
+  }
+}
+
+const NO_ALERTS: BrowserAlerts = { configure: checkAlertsOptions, destroy: () => {} }
+
+function globalOf<T>(name: string): T | undefined {
+  return (globalThis as Record<string, unknown>)[name] as T | undefined
+}
+
+function pick<T>(given: T | null | undefined, name: string): T | undefined {
+  if (given === null) return undefined
+  return given ?? globalOf<T>(name)
+}
+
+/**
+ * The browser alerts of an inbox: the unread count in the tab's title and
+ * on the app's icon, and, in the one tab the election picks, a sound and a
+ * system notification for each arrival (`inbox.onArrival`, which never
+ * fires for a quiet one: a pause, the throttle, `.quiet()`).
+ *
+ * Everything starts off. Nothing is attached (no store listener, no
+ * observer, no lock, no audio) until an option turns on, and turning it off
+ * detaches it again. Without a document (a server render) it does nothing.
+ */
+export function connectBrowserAlerts(
+  inbox: InboxApi,
+  options: AlertsOptions = {},
+  env: AlertsEnvironment = {}
+): BrowserAlerts {
+  checkAlertsOptions(options)
+  const page = pick(env.document, 'document')
+  if (!page) return NO_ALERTS
+  const nav = (): AlertsNavigator | undefined => pick(env.navigator, 'navigator')
+  const now = env.now ?? (() => Date.now())
+
+  let titleCount = false
+  // The page's own title, and the title written last as the browser reads
+  // it back. A title that differs from the written one was set by the page
+  // (Inertia's <Head>), so it becomes the page's title.
+  let pageTitle = ''
+  let intended: string | undefined
+  let written: string | undefined
+  let observer: MutationObserver | undefined
+  let appBadge = false
+  // The count this tab last put on the app's icon.
+  let badge: number | undefined
+  let desktopNotifications = false
+  let sound: boolean | string = false
+  let soundInterval = DEFAULT_SOUND_INTERVAL
+  let lastSound: number | undefined
+  let audio: { src: string; file: SoundFile } | undefined
+  let chime: ChimeContext | undefined
+  let election: TabElection | undefined
+  let offStore: (() => void) | undefined
+  let offArrival: (() => void) | undefined
+  let offReset: (() => void) | undefined
+  // The system notifications on screen: closed when the inbox becomes
+  // someone else's, whose click would open the previous user's item.
+  const shown = new Set<SystemNotification>()
+  let destroyed = false
+
+  const showTitleCount = (): void => {
+    const changed = page.title !== written
+    if (changed) pageTitle = page.title
+    const { unread } = inbox.store.getSnapshot().counts
+    const title =
+      titleCount && unread > 0
+        ? trans('inbox_title_count', {
+            count: badgeText(unread, 99),
+            number: unread,
+            title: pageTitle,
+          })
+        : pageTitle
+    // Writing the title changes the <head>, which calls this again: only a
+    // new title is written, so the observer and this never loop.
+    if (changed || title !== intended) {
+      intended = title
+      if (page.title !== title) page.title = title
+      written = page.title
+    }
+  }
+
+  const toggleTitleCount = (enabled: boolean): void => {
+    if (enabled === titleCount) return
+    titleCount = enabled
+    showTitleCount()
+    observer?.disconnect()
+    observer = undefined
+    // Inertia replaces the <title> element on visits, which drops the count.
+    const Observer = pick(env.MutationObserver, 'MutationObserver')
+    if (enabled && typeof Observer === 'function' && page.head) {
+      observer = new Observer(showTitleCount)
+      observer.observe(page.head, { childList: true, subtree: true, characterData: true })
+    }
+  }
+
+  const showAppBadge = (): void => {
+    const { ready, counts } = inbox.store.getSnapshot()
+    const count = appBadge ? counts.unread : 0
+    const navigator = nav()
+    // Until the first page brings the counts, the badge keeps the previous
+    // session's count. Signing out (not ready again) clears what this tab set.
+    if (count === badge || (!ready && badge === undefined)) return
+    if (typeof navigator?.setAppBadge !== 'function') return
+    badge = count
+    const result =
+      count > 0
+        ? navigator.setAppBadge(count)
+        : (navigator.clearAppBadge?.() ?? navigator.setAppBadge(0))
+    // A browser may refuse the badge of a site that is not installed.
+    Promise.resolve(result).catch(() => {})
+  }
+
+  const toggleAppBadge = (enabled: boolean): void => {
+    if (enabled === appBadge) return
+    appBadge = enabled
+    showAppBadge()
+  }
+
+  const showSystemNotification = (item: InboxItem): void => {
+    const Ctor = pick(env.Notification, 'Notification')
+    if (typeof Ctor !== 'function' || Ctor.permission !== 'granted') return
+    let notification: SystemNotification
+    try {
+      // The tag is the item's id: a browser that replaces by tag shows one.
+      notification = new Ctor(item.title, {
+        body: item.body ?? undefined,
+        icon: item.actor?.avatar ?? undefined,
+        tag: item.id,
+      })
+    } catch {
+      // Android only shows a service worker's notifications.
+      return
+    }
+    shown.add(notification)
+    // Dismissed by the user, or replaced by the browser: no longer on screen.
+    notification.addEventListener('close', () => shown.delete(notification))
+    // Like a click on the row: marks it read and visits its url.
+    notification.addEventListener('click', () => {
+      if (!shown.delete(notification)) return
+      ;(env.focus ?? (() => globalOf<Window>('window')?.focus()))()
+      notification.close()
+      inbox.open(item)
+    })
+  }
+
+  const playChime = (): void => {
+    const Ctor = pick(env.AudioContext, 'AudioContext')
+    if (typeof Ctor !== 'function') return
+    chime ??= new Ctor()
+    const context = chime
+    if (context.state === 'suspended') context.resume?.().catch(() => {})
+    for (const [index, frequency] of [880, 1320].entries()) {
+      const at = context.currentTime + index * 0.15
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.frequency.value = frequency
+      gain.gain.setValueAtTime(0.2, at)
+      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.4)
+      ;(oscillator.connect(gain) as typeof gain).connect(context.destination)
+      oscillator.start(at)
+      oscillator.stop(at + 0.4)
+    }
+  }
+
+  const playSound = (source: true | string): void => {
+    // Browsers only play sound once the user interacted with the page; a
+    // sound that waited for it would play late.
+    if (nav()?.userActivation?.hasBeenActive === false) return
+    const at = now()
+    if (lastSound !== undefined && at - lastSound < soundInterval) return
+    lastSound = at
+    if (source === true) return playChime()
+    const Ctor = pick(env.Audio, 'Audio')
+    if (typeof Ctor !== 'function') return
+    if (audio?.src !== source) audio = { src: source, file: new Ctor(source) }
+    audio.file.currentTime = 0
+    // A browser that blocks the sound rejects it.
+    Promise.resolve(audio.file.play()).catch(() => {})
+  }
+
+  const alertUser = (item: InboxItem): void => {
+    // Read or archived before it arrived (in another session): no alert.
+    if (!election?.elected() || item.readAt !== null || item.archivedAt !== null) return
+    // A visible tab takes the election over, so a hidden elected tab means
+    // no tab of the app is visible.
+    if (desktopNotifications && page.visibilityState === 'hidden') showSystemNotification(item)
+    if (sound !== false) playSound(sound)
+  }
+
+  const closeShown = (): void => {
+    for (const notification of [...shown]) {
+      shown.delete(notification)
+      notification.close()
+    }
+  }
+
+  /** Attaches what the options on need and detaches what nothing needs any more. */
+  const attach = (): void => {
+    const counting = titleCount || appBadge
+    if (counting && !offStore) {
+      offStore = inbox.store.subscribe(() => {
+        if (titleCount) showTitleCount()
+        if (appBadge) showAppBadge()
+      })
+    } else if (!counting && offStore) {
+      offStore()
+      offStore = undefined
+    }
+
+    // The tab takes part in the election while an alert only one tab gives is on.
+    const alerting = desktopNotifications || sound !== false
+    if (alerting && !election) {
+      election = electTab(ALERTS_LOCK, page, nav()?.locks)
+      offArrival = inbox.onArrival(alertUser)
+      offReset = onInboxReset(inbox, () => {
+        closeShown()
+        lastSound = undefined
+      })
+    } else if (!alerting && election) {
+      election.stop()
+      election = undefined
+      offArrival?.()
+      offReset?.()
+      offArrival = offReset = undefined
+    }
+  }
+
+  const configure = (next: AlertsOptions): void => {
+    if (destroyed) return
+    checkAlertsOptions(next)
+    if (next.titleCount !== undefined) toggleTitleCount(next.titleCount)
+    if (next.appBadge !== undefined) toggleAppBadge(next.appBadge)
+    if (next.desktopNotifications !== undefined) desktopNotifications = next.desktopNotifications
+    if (next.sound !== undefined) sound = next.sound
+    if (next.soundInterval !== undefined) soundInterval = next.soundInterval
+    attach()
+  }
+
+  configure(options)
+
+  return {
+    configure,
+    destroy() {
+      if (destroyed) return
+      configure({ titleCount: false, appBadge: false, desktopNotifications: false, sound: false })
+      destroyed = true
+      shown.clear()
+      void chime?.close?.().catch(() => {})
+      chime = undefined
+    },
+  }
+}

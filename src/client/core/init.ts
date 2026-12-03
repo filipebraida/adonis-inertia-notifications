@@ -1,6 +1,12 @@
 import type { InboxSharedProp } from '../../wire.js'
 import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
 import { connectActionErrorToasts, preferencesFailureToast } from './action_error_toasts.js'
+import {
+  checkAlertsOptions,
+  connectBrowserAlerts,
+  type AlertsOptions,
+  type BrowserAlerts,
+} from './browser_alerts.js'
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
 import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from './http.js'
@@ -70,6 +76,17 @@ export interface InitOptions {
    * a load ends in the list's `error`, which a retry loads again.
    */
   requestTimeout?: number
+  /**
+   * Browser alerts for a user who is not looking at the page: the unread
+   * count in the tab's title (`titleCount`) and on the installed app's icon
+   * (`appBadge`), and, in one tab of the browser, a sound (`sound`: `true`
+   * for the built-in chime or the URL of a file, at most one per
+   * `soundInterval` ms, default 2000) and a system notification while no tab
+   * is visible (`desktopNotifications`, after `requestNotificationPermission()`
+   * from a click). All off by default; `configure({ alerts })` changes them.
+   * Sound and system notifications need `realtime`.
+   */
+  alerts?: AlertsOptions
 }
 
 /** Options that can change while the client runs. */
@@ -78,6 +95,8 @@ export interface RuntimeOptions {
   errorToasts?: ErrorToastsOption
   /** See `InitOptions.arrivalToasts`; `undefined` leaves the current setting. */
   arrivalToasts?: ArrivalToastsOption
+  /** See `InitOptions.alerts`; an option left out keeps its value. */
+  alerts?: AlertsOptions
 }
 
 export interface NotificationsClient {
@@ -123,6 +142,7 @@ const OPTION_KEYS: Array<keyof InitOptions> = [
   'errorToasts',
   'arrivalToasts',
   'requestTimeout',
+  'alerts',
 ]
 
 /** `toasts` is usually an inline object: compared by its entries, not by reference. */
@@ -215,6 +235,15 @@ export function initNotifications(
   const disposers: Array<() => void> = []
   let offErrorToasts: () => void = () => {}
   let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
+  // Created when an option first turns on, so an app without alerts gets
+  // nothing new; a server render (no window) never gets any.
+  checkAlertsOptions(opts.alerts)
+  let alerts: BrowserAlerts | null = null
+  const configureAlerts = (changes: AlertsOptions) => {
+    if (typeof window === 'undefined') return checkAlertsOptions(changes)
+    if (alerts) return alerts.configure(changes)
+    alerts = connectBrowserAlerts(inbox, changes)
+  }
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.
   try {
@@ -287,6 +316,9 @@ export function initNotifications(
 
     // A BroadcastChannel also exists in Node; a server render must not open one.
     if (crossTab && typeof window !== 'undefined') disposers.push(connectCrossTab(inbox))
+
+    if (opts.alerts) configureAlerts(opts.alerts)
+    disposers.push(() => alerts?.destroy())
   } catch (error) {
     for (const dispose of disposers.splice(0)) dispose()
     throw error
@@ -311,6 +343,12 @@ export function initNotifications(
       if (changes.arrivalToasts !== undefined) {
         arrivalToasts = changes.arrivalToasts
         if (active?.client === client) active.opts.arrivalToasts = changes.arrivalToasts
+      }
+      if (changes.alerts !== undefined) {
+        configureAlerts(changes.alerts)
+        if (active?.client === client) {
+          active.opts.alerts = { ...active.opts.alerts, ...changes.alerts }
+        }
       }
     },
     destroy() {

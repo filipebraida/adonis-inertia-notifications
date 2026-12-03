@@ -1327,3 +1327,96 @@ test.group('initNotifications | a failed inbox action with no list on screen', (
     assert.doesNotThrow(() => claimActionErrors(inbox)())
   })
 })
+
+test.group('initNotifications | browser alerts', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    for (const old of document.head.querySelectorAll('title')) old.remove()
+  })
+
+  // Review focus 6: an app that does not opt in is exactly as before.
+  test('without alerts nothing watches the document, and the title is left alone', ({ assert }) => {
+    document.title = 'Dashboard'
+    const Original = globalThis.MutationObserver
+    const add = document.addEventListener
+    let observers = 0
+    const listened: string[] = []
+    globalThis.MutationObserver = class extends Original {
+      constructor(fn: MutationCallback) {
+        super(fn)
+        observers++
+      }
+    }
+    document.addEventListener = function (this: Document, ...args: Parameters<typeof add>) {
+      listened.push(args[0])
+      return add.apply(this, args)
+    } as typeof add
+    try {
+      // What the client attaches by itself (the store's own wake-up on visibility).
+      const run = (opts: InitOptions) => {
+        listened.length = 0
+        const bindings = routedBindings()
+        const client = init(bindings, opts)
+        bindings.emitPage({ inbox: prop({ counts: counts(3, 3) }) })
+        client.destroy()
+        return [...listened]
+      }
+      const baseline = run({})
+      const off = { titleCount: false, appBadge: false, desktopNotifications: false, sound: false }
+      assert.deepEqual(run({ alerts: {} }), baseline)
+      assert.deepEqual(run({ alerts: off }), baseline)
+      assert.equal(document.title, 'Dashboard')
+      assert.equal(observers, 0)
+    } finally {
+      globalThis.MutationObserver = Original
+      document.addEventListener = add
+    }
+  })
+
+  test('alerts turn on at init, change through configure(), and leave with destroy()', ({
+    assert,
+  }) => {
+    document.title = 'Dashboard'
+    const bindings = routedBindings()
+    const client = init(bindings, { alerts: { titleCount: true } })
+    bindings.emitPage({ inbox: prop({ counts: counts(3, 3) }) })
+    assert.equal(document.title, '(3) Dashboard')
+
+    client.configure({ alerts: { titleCount: false } })
+    assert.equal(document.title, 'Dashboard')
+    client.configure({ alerts: { titleCount: true } })
+    assert.equal(document.title, '(3) Dashboard')
+
+    client.destroy()
+    assert.equal(document.title, 'Dashboard')
+  })
+
+  test('configure() turns alerts on in a client created without them', ({ assert }) => {
+    document.title = 'Dashboard'
+    const bindings = routedBindings()
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ counts: counts(2, 2) }) })
+    client.configure({ alerts: { titleCount: true } })
+    assert.equal(document.title, '(2) Dashboard')
+  })
+
+  test('an invalid soundInterval throws at init and leaves nothing attached', ({ assert }) => {
+    const bindings = routedBindings()
+    assert.throws(() => init(bindings, { alerts: { soundInterval: -5 } }), RangeError)
+    assert.equal(bindings.listenerCount(), 0)
+    assert.isNull(getNotificationsClient())
+  })
+
+  test('different alerts on a later call warn like any other option', ({ assert }) => {
+    const client = init(routedBindings(), { alerts: { sound: true } })
+    const { warnings, restore } = captureWarnings()
+    try {
+      assert.strictEqual(init(routedBindings(), { alerts: { sound: true } }), client)
+      assert.lengthOf(warnings, 0)
+      assert.strictEqual(init(routedBindings(), { alerts: { sound: false } }), client)
+      assert.lengthOf(warnings, 1)
+    } finally {
+      restore()
+    }
+  })
+})

@@ -6,6 +6,7 @@ import {
 } from '@inertiaui/vanilla'
 
 import type { InboxCounts } from '../../wire.js'
+import { badgeText } from './badge_text.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxViewState } from '../core/inbox_store.js'
 import { matchesSafely } from './dom.js'
@@ -24,11 +25,7 @@ import {
 export type { Placement }
 export { supportsPopover } from './dom.js'
 
-/** The badge text for a count: the count, or the maximum with a plus, such as "99+". */
-export function badgeText(count: number, max: number, locale?: string): string {
-  const number = new Intl.NumberFormat(locale)
-  return count > max ? `${number.format(max)}+` : number.format(count)
-}
+export { badgeText }
 
 export interface BellLabelOptions {
   /** Which count the bell announces: `unseen` (the default, as the badge) or `unread`. */

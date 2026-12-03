@@ -30,6 +30,7 @@ export {
   itemControls,
   itemHref,
   unreadCount,
+  requestNotificationPermission,
   resolveIcon,
   runItemAction,
   runBatchControl,
@@ -43,6 +44,7 @@ export {
   transmitAdapter,
 } from '../core/index.js'
 export type {
+  AlertsOptions,
   BatchControl,
   BatchControlActions,
   InboxGroup,

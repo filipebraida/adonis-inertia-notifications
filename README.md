@@ -1958,8 +1958,10 @@ exported from `adonis-inertia-notifications/client`: `initNotifications`,
 `runAction`, `InboxHttpError`, `claimActionErrors` and their types, among
 them `InboxViewInitial`, with the framework-free pieces of the pause and
 the preferences: `pauseEnd`, `pauseChoices`, `pausedLine`, `headerMenu`,
-`receives`, `isLocked`, `preferencesTable` and `preferencesView`.
-`InboxHttpError` is exported from `./react` too.)
+`receives`, `isLocked`, `preferencesTable` and `preferencesView`, and
+`requestNotificationPermission` for the [browser alerts](#browser-alerts).
+`InboxHttpError` and `requestNotificationPermission` are exported from
+`./react` too.)
 Bindings of your own (an `InertiaBindings` other than
 `createInertiaBindings()`'s) get `request(method, url, data, headers, { signal })`
 with `'get'`, `'post'` and `'delete'`; `unmuteGroup()` sends `'delete'` with
@@ -2027,6 +2029,7 @@ initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
 | `errorToasts`    | `false`           | A toast when a request fails, in place of Inertia's error dialog. See [Error toasts](#error-toasts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `arrivalToasts`  | `'requested'`     | Which real-time arrivals show a toast: `'requested'`, `'all'` or `'none'`. See [Arrival toasts](#arrival-toasts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `requestTimeout` | `30000`           | Ms an inbox request may wait for its answer (at most 2147483647); then it is aborted and fails with an `InboxTimeoutError` (`.timeout`, from `./client` and `./react`). A load ends in the list's `error`. An action's outcome is unknown: the server may have applied it, so the rows keep the change while its items and the counts are read again (more than 25 items roll back and reload the lists instead), once more 4 s later when the first read says "not applied"; applied, it ends with no error, otherwise it rolls back with `actionError`. Meanwhile `pendingChanges` names the item (the built-in row is `aria-busy`, and so is the control that was pressed). A `seen` report is not read again: the seen tracker reports it later. |
+| `alerts`         | off               | Browser alerts: the unread count in the tab title and on the app icon, a sound and a system notification. See [Browser alerts](#browser-alerts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `flashKey`       | `'notifications'` | Must match `flashKey` in `config/inbox.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `sharedProp`     | `'inbox'`         | Must match `sharedProp` in `config/inbox.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -2120,6 +2123,168 @@ initNotifications({
   reported). A custom http client must rethrow the same error object it
   passed to `http.processError()` (Inertia's XHR and axios clients do), or
   failures of the inbox may toast too.
+
+### Browser alerts
+
+For a user who has the app open but is looking elsewhere: the unread count
+in the tab's title and on the installed app's icon, a sound and a system
+notification when something arrives. Everything is off until you turn it on:
+
+<!-- mirror: tests/types/readme/browser_alerts.ts -->
+
+```ts
+initNotifications({
+  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  alerts: {
+    titleCount: true, // "(3) Dashboard"
+    appBadge: true, // the count on the installed app's icon
+    desktopNotifications: true, // after the user allowed them (below)
+    sound: true, // the built-in chime, or '/sounds/ping.mp3'
+  },
+})
+```
+
+| Option                 | Default | What the user gets                                                                                                                                          |
+| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `titleCount`           | `false` | The unread count in front of the tab's title, "(3) Dashboard", "(99+) Dashboard" above 99; the plain title at 0. Text: `inbox_title_count`.                 |
+| `appBadge`             | `false` | The unread count on the app's icon (`navigator.setAppBadge`), cleared at 0 and on logout. Only for an installed app (a PWA); elsewhere nothing happens.     |
+| `desktopNotifications` | `false` | A system notification for each arrival while no tab of the app is visible, once the user allowed them (`requestNotificationPermission()`, below).           |
+| `sound`                | `false` | A sound for each arrival, also while the tab is visible: `true` is a built-in two-note chime (no file to ship), a string is the URL of your own audio file. |
+| `soundInterval`        | `2000`  | At most one sound per this many ms: a burst of arrivals plays once (the toasts and the count still show each). `0` plays every one.                         |
+
+Change any of them while the page runs with
+`getNotificationsClient()?.configure({ alerts: { ... } })`; an option you
+leave out keeps its value. With none on, nothing is attached: no listener,
+no observer, no lock, no audio object, and the title is never touched. On
+the server render the alerts do nothing.
+
+**Only real-time arrivals alert.** The sound and the system notification
+follow `onArrival` (see [Arrivals](#arrivals)), so they need `realtime`.
+Without it, the title and the badge still follow the counts as pages and
+`poll` bring them, but nothing plays or pops up.
+
+**One tab alerts, not every tab.** Each open tab hears the arrival on its
+own (Transmit delivers it to each; tabs never relay arrivals), so the tabs
+of a browser elect one with a Web Lock named `adonis-inertia-notifications`:
+the tab the user looked at last. A tab that comes to the front takes over,
+and when the elected tab closes a waiting one follows. Three tabs, one
+arrival: one sound, one system notification. The elected tab plays the
+sound whether it is visible or not; it shows the system notification only
+while it is hidden, which means no tab of the app is visible (the user sees
+the toast and the count instead). Without Web Locks (a site served over
+plain `http://` other than `localhost`), the visible tab alerts and the
+hidden ones stay silent; system notifications need HTTPS anyway.
+
+**Sound and autoplay.** Browsers only play sound in a tab the user has
+interacted with (a click, a key). Until then the tab stays silent: the
+sound is skipped, not delayed, so it never plays late (Chromium and Safari
+tell it through `navigator.userActivation`; a browser that blocks the
+sound anyway is ignored). So right after opening a tab from a bookmark, or
+in a tab restored with the browser, the first arrivals are silent until the
+user clicks somewhere in the page. The interval counts only the sounds that
+played.
+
+**The permission button.** Nothing asks for the notification permission on
+load (browsers penalize or hide such prompts). Call
+`requestNotificationPermission()` from a click; it resolves `'granted'`,
+`'denied'` or `'default'` (closed without an answer), and `'denied'` where
+the browser has no notifications (an insecure origin, some mobile
+browsers). Once denied, only the user can undo it, in the browser's site
+settings: hide your button and say where to look.
+
+<!-- mirror: tests/types/readme/alerts_controls.tsx -->
+
+```tsx
+import { useEffect, useState } from 'react'
+import {
+  getNotificationsClient,
+  requestNotificationPermission,
+} from 'adonis-inertia-notifications/react'
+
+// Asks from a click: browsers refuse (or hide) a prompt that comes on load.
+// The permission is read after hydration, so the server render matches.
+function AllowNotificationsButton() {
+  const [permission, setPermission] = useState<NotificationPermission>('denied')
+  useEffect(() => {
+    if (typeof Notification === 'function') setPermission(Notification.permission)
+  }, [])
+  if (permission !== 'default') return null // granted, or the browser said no
+  return (
+    <button
+      type="button"
+      onClick={async () => setPermission(await requestNotificationPermission())}
+    >
+      Show notifications on this computer
+    </button>
+  )
+}
+
+// The mute switch is the app's: it keeps the choice and turns the sound off.
+const MUTED = 'notifications-muted'
+const SOUND = true // or '/sounds/ping.mp3'
+
+function readMuted() {
+  try {
+    return localStorage.getItem(MUTED) === '1'
+  } catch {
+    return false // no storage (the server, a blocked private window): not muted
+  }
+}
+
+// Call once at startup, after `initNotifications()`.
+export function applyMuted() {
+  getNotificationsClient()?.configure({ alerts: { sound: readMuted() ? false : SOUND } })
+}
+
+function MuteToggle() {
+  const [muted, setMuted] = useState(false)
+  useEffect(() => setMuted(readMuted()), [])
+  const toggle = () => {
+    try {
+      localStorage.setItem(MUTED, muted ? '0' : '1')
+    } catch {}
+    getNotificationsClient()?.configure({ alerts: { sound: muted ? SOUND : false } })
+    setMuted(!muted)
+  }
+  return (
+    <button type="button" aria-pressed={muted} onClick={toggle}>
+      {muted ? 'Unmute' : 'Mute'}
+    </button>
+  )
+}
+```
+
+A click on the system notification brings the tab to the front, marks the
+notification read and visits its url, like a click on its row. Its `tag` is
+the notification's id, so a browser that replaces notifications by tag
+shows it once. On Android, a page cannot show a system notification
+without a service worker: nothing pops up there (the sound still plays).
+
+**The title under Inertia's `<Head>`.** The count is added in the browser
+only; the server renders the page's own title. Inertia replaces the
+`<title>` element on visits, so the client watches the `<head>` and puts the
+count back in front of the new title: "(3) Settings - App" after a visit to
+Settings. It writes only when the title changes, so it never loops with
+Inertia. Reading the notifications, here or in another tab, takes the count
+down at once. To word it differently, set `inbox_title_count` (`{count}` as
+the badge shows it, `{number}` the count itself, `{title}` the page's
+title), or a function for plurals:
+
+```ts
+setTranslations({ inbox_title_count: ({ number, title }) => `${title} • ${number} unread` })
+```
+
+**A paused user.** During a pause, a throttled burst or a `.quiet()` send,
+the notification is counted and listed but not announced: the title and the
+badge go up ("(4) Dashboard"), and there is no toast, no sound and no system
+notification. Locked categories and `critical` notifications are never
+quiet, so they sound and pop up even during a pause.
+
+**Mute.** The package has no mute setting of its own: the switch above is
+yours, it keeps the choice (in `localStorage` here) and passes
+`sound: false` through `configure()`. Call `applyMuted()` once after
+`initNotifications()`, so a muted user stays muted on the next visit. The
+same goes for `desktopNotifications`.
 
 ## Components
 
@@ -4742,6 +4907,9 @@ Where this package behaves differently from the reference, on purpose:
   ordered by their `at` like everything else in them.
 - **`<NotificationPreferences>` renders nothing** while the app has no
   preferences configured (the reference says there are none).
+- **One sound per burst.** The browser alerts play at most one sound per
+  `soundInterval` (2 s by default); the reference plays one per arrival.
+  The alerts are options of their own (`alerts`), not of `inbox`.
 
 ## Credits
 
@@ -4754,7 +4922,9 @@ Parts of the UI layer are adapted from inertiaui/notifications, MIT, copyright
 notification center (`NotificationCenter`, `NotificationList`,
 `NotificationItem`, `ItemGroup`, `InboxHeader`, `SelectionBar`, `Tooltip` and
 their DOM controllers, the seen tracker, the handling of item actions, the
-arrival toasts, the snooze, mute and actors controls), the pause in the
+arrival toasts, the snooze, mute and actors controls), the browser alerts
+(the title count, the app badge, the tab election, the sound and the system
+notifications), the pause in the
 header and the bell, and the preferences table and its store
 (`NotificationPreferences`, `usePreferences`). So are the rules of
 the item lifecycle on the server: bringing an ended snooze back and the

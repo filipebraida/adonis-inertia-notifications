@@ -136,6 +136,16 @@ test.group('translations', (group) => {
     )
   })
 
+  // Fails if the tab title's key is missing or its English text differs from the reference
+  // (`(:count) :title`, with `{name}` placeholders).
+  test('has the English text of the unread count in the tab title', ({ assert }) => {
+    assert.equal(DEFAULT_TRANSLATIONS.inbox_title_count, '({count}) {title}')
+    assert.equal(
+      trans('inbox_title_count', { count: '99+', number: 120, title: 'Inbox' }),
+      '(99+) Inbox'
+    )
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

@@ -209,6 +209,7 @@ test.group('public exports', () => {
       'preferencesTable',
       'preferencesView',
       'receives',
+      'requestNotificationPermission',
       'resolveIcon',
       'runAction',
       'runBatchControl',
@@ -257,6 +258,7 @@ test.group('public exports', () => {
       'itemHref',
       'listHref',
       'listScope',
+      'requestNotificationPermission',
       'resolveIcon',
       'runAction',
       'runBatchControl',
@@ -297,5 +299,10 @@ test.group('public exports', () => {
     // `error instanceof InboxHttpError` must hold whichever entry the app imports from.
     assert.strictEqual(react.InboxHttpError, client.InboxHttpError)
     assert.strictEqual(react.claimActionErrors, client.claimActionErrors)
+  })
+
+  test('./react hands out the permission request of the client module', ({ assert }) => {
+    assert.isFunction(client.requestNotificationPermission)
+    assert.strictEqual(react.requestNotificationPermission, client.requestNotificationPermission)
   })
 })

@@ -6,6 +6,10 @@
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient, RuntimeOptions } from './init.js'
 export type { ArrivalToastsOption } from './arrival_toasts.js'
+// The browser alerts are turned on by `initNotifications({ alerts })`; the
+// permission of system notifications is asked from a click in the app.
+export { requestNotificationPermission } from './browser_alerts.js'
+export type { AlertsOptions } from './browser_alerts.js'
 export type {
   ErrorToastContent,
   ErrorToastEntry,

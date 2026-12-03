@@ -117,6 +117,32 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
+### Browser alerts
+
+Optional, all off by default: an app that does not pass `alerts` gets no
+listener, observer, lock or audio, and its title is never touched. See
+[Browser alerts](README.md#browser-alerts).
+
+#### Added
+
+- **`initNotifications({ alerts })`** with `titleCount` (the unread count
+  in the tab's title, re-applied after Inertia replaces the `<title>`),
+  `appBadge` (`navigator.setAppBadge`), `desktopNotifications` (a system
+  notification while no tab of the app is visible; a click focuses the tab
+  and opens the item), `sound` (`true` for a built-in chime, or a URL) and
+  `soundInterval` (at most one sound per 2000 ms by default). Sound and
+  system notifications come from one tab, elected with the Web Lock
+  `adonis-inertia-notifications` (the visible tab without Web Locks), and
+  only for non-quiet real-time arrivals: a paused user's title and badge
+  count, nothing sounds or pops up. `client.configure({ alerts })` changes
+  them at runtime (an option left out keeps its value); an invalid
+  `soundInterval` throws a `RangeError`.
+- **`requestNotificationPermission()`**, from `./client` and `./react`
+  (with the `AlertsOptions` type): asks from a click, resolves `'denied'`
+  without the Notification API.
+- **Translation `inbox_title_count`**: `'({count}) {title}'`, with
+  `{count}` capped at "99+", `{number}` and `{title}`.
+
 ### Arrival without realtime: the `latest` mark
 
 - **`InboxCounts.latest`**: the largest id that is not archived and not

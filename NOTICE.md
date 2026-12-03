@@ -71,6 +71,13 @@ copyright (c) Protone Media B.V.:
   switches, its states, and their classes), the pause group of the header's
   menu, the paused line with Resume and where focus goes after it (its
   `InboxHeader.tsx`), and the paused bell (its `NotificationCenter.tsx`);
+- the browser alerts (`src/client/core/browser_alerts.ts`): the unread
+  count in the tab's title kept under the page's own title, the app badge,
+  the election of one tab by a Web Lock, the built-in chime, the sound and
+  the system notification of an arrival (the reference's `browserAlerts.ts`:
+  `createBrowserAlerts`, `electTab`, `requestNotificationPermission`), the
+  badge text shared with the bell (`src/client/ui/badge_text.ts`, its
+  `badgeText`), and the `inbox_title_count` text;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

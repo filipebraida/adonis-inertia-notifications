@@ -89,6 +89,11 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_actors_and_other: '{name} and {other}',
   inbox_actors_and_others: '{name} and {count} others',
 
+  // The tab's title while notifications are unread (the `titleCount` alert):
+  // `{count}` is the count as the badge shows it ("99+"), `{number}` the
+  // count itself (for plurals), `{title}` the page's own title.
+  inbox_title_count: '({count}) {title}',
+
   // The header of the panel and of the list page: its title (the panel's
   // name), the bulk actions, the tabs and the category chips.
   inbox_title: 'Notifications',
