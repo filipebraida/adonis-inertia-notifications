@@ -2630,7 +2630,10 @@ unset or empty (a machine whose environment has none), push is off and
 the boot logs one warning: `web push is off: "push" in config/inbox.ts
 has no keys and no subject (set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and
 VAPID_SUBJECT to turn it on)`. The app boots, the push column of the
-preferences is accepted, and nothing is pushed. With only some of them
+preferences is accepted, and nothing is pushed. The column still shows in
+the preferences table (its switches are saved, and apply once push is on),
+while the device control does not: a user there can choose pushes they
+cannot turn on. With only some of them
 set, the boot fails, naming what is missing. A production deploy that
 forgot all three therefore runs with push silently off: watch for that
 line, and run `node ace inbox:push:check` in the deploy (it exits with 1
