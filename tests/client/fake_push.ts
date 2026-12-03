@@ -147,6 +147,8 @@ export interface BrowserOptions {
   locks?: boolean
   /** `navigator.permissions` (Safari before 16 has none for notifications). */
   permissions?: boolean
+  /** The page links a web app manifest (`<link rel="manifest">`); on by default. */
+  manifest?: boolean
 }
 
 /**
@@ -216,6 +218,8 @@ export function browser(options: BrowserOptions = {}) {
 
   const page = Object.assign(new EventTarget(), {
     visibilityState: 'visible' as DocumentVisibilityState,
+    querySelector: (selector: string) =>
+      selector === 'link[rel~="manifest"]' && options.manifest !== false ? {} : null,
   })
   const addPage = page.addEventListener.bind(page)
   const removePage = page.removeEventListener.bind(page)

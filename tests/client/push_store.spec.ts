@@ -230,6 +230,30 @@ test.group('push store | the state of push on this device', () => {
     )
   })
 
+  // Task 8 review, Important 1: without a manifest, the Home Screen opens a
+  // Safari tab again, so the instruction could never succeed.
+  test('without a web app manifest, an iPhone or iPad is told push is not available', ({
+    assert,
+  }) => {
+    const iphone = tab(
+      browser({ userAgent: IPHONE, pushManager: false, notification: false, manifest: false })
+    )
+    assert.equal(iphone.state().reason, 'unsupported')
+    assert.isNull(pushDeviceView(iphone.state()))
+    assert.equal(
+      tab(
+        browser({
+          userAgent: IPAD,
+          maxTouchPoints: 5,
+          pushManager: false,
+          notification: false,
+          manifest: false,
+        })
+      ).state().reason,
+      'unsupported'
+    )
+  })
+
   test('tells how to allow notifications the user blocked, also for a device the server knows', ({
     assert,
   }) => {

@@ -314,7 +314,10 @@ and [Web push](README.md#web-push).
   table (`data-inbox-push-device`, `data-state`, a live region that tells
   changes only), with `pushDeviceView` and `otherPushDevices` in
   `./client`, the `inbox_push_*` texts, `PushLabels` in `labels` and the
-  `push` key of `classes`.
+  `push` key of `classes`. On an iPhone or iPad outside the Home Screen it
+  says how to add the site there (`home-screen`) only when the page links a
+  web app manifest; without one it is `unsupported` (no control), as the
+  Home Screen would open a Safari tab again.
 - **Push needs the in-app channel:** `receives()` and the table's push
   switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
   in-app choice.

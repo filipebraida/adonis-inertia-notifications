@@ -185,6 +185,7 @@ interface PushNotificationApi {
 
 interface PushDocument {
   readonly visibilityState: DocumentVisibilityState
+  querySelector?(selectors: string): unknown
   addEventListener(type: 'visibilitychange', listener: () => void): void
   removeEventListener(type: 'visibilitychange', listener: () => void): void
 }
@@ -517,7 +518,11 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       (agent.includes('Macintosh') && (n?.maxTouchPoints ?? 0) > 1)
     const standalone =
       n?.standalone === true || w.matchMedia?.('(display-mode: standalone)').matches === true
-    return ios && !standalone ? 'home-screen' : 'unsupported'
+    // Adding to the Home Screen gives push only to a web app (a manifest):
+    // without one, the icon opens a Safari tab again, so do not ask for it.
+    const found = page()?.querySelector?.('link[rel~="manifest"]')
+    const manifest = found !== null && found !== undefined
+    return ios && !standalone && manifest ? 'home-screen' : 'unsupported'
   }
 
   const container = () => nav()?.serviceWorker
