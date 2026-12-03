@@ -217,7 +217,7 @@ test.group('preferences view', (group) => {
   const state = (
     status: PreferencesState['status'],
     table: PreferencesResponse | null
-  ): PreferencesState => ({ status, data: table })
+  ): PreferencesState => ({ status, data: table, reloading: false })
 
   // Fails if the component would render anything while the app has no preferences.
   test('nothing while preferences are off', ({ assert }) => {

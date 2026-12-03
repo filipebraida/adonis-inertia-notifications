@@ -8,12 +8,15 @@ import { SECOND_REREAD_MS } from './inbox_store.js'
  * server saved, with the choices still being saved shown on top. `idle`
  * before anything loaded (and after the user changed), `loading` during
  * the first load, `error` when the newest load failed. A later load runs
- * with the table still on screen; when it fails, `error` comes with the
- * table kept (`data` not null), and the switches still save.
+ * with the table still on screen (`reloading`); when it fails, `error`
+ * comes with the table kept (`data` not null), and the switches still
+ * save. The error stays until a load succeeds: a save does not clear it.
  */
 export interface PreferencesState {
   status: 'idle' | 'loading' | 'ready' | 'error'
   data: PreferencesResponse | null
+  /** A load runs while a table is on screen (a retry after an error, among others). */
+  reloading: boolean
 }
 
 /**
@@ -30,10 +33,12 @@ export interface PreferencesStore {
   load(): Promise<void>
   /**
    * Shows a table the page already has (a page prop, for the server
-   * render), without a request. Only while `idle`: once the store has
-   * loaded, or is loading, it does nothing, as a page prop restored from
-   * history is stale by nature. The component still calls `load()` after
-   * it, to read the current table.
+   * render), without a request. Only while the store has no table (`idle`,
+   * the first load still on its way, or a failed first load): once it has
+   * one, it does nothing, as a page prop restored from history is stale by
+   * nature. A load on its way is not cancelled, and its answer replaces the
+   * prop. The component still calls `load()` after it, to read the current
+   * table.
    */
   hydrate(data: PreferencesResponse): void
   /**
@@ -71,7 +76,7 @@ interface Cell {
   channel: string
 }
 
-const IDLE: PreferencesState = Object.freeze({ status: 'idle', data: null })
+const IDLE: PreferencesState = Object.freeze({ status: 'idle', data: null, reloading: false })
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -215,6 +220,8 @@ export function createPreferencesStore(
   let reads = 0
   // The newest load on its way.
   let loading: Promise<void> | null = null
+  // Whether the newest load is still waiting for its answer.
+  let pending = false
   // The table as the server saved it.
   let saved: PreferencesResponse | null = null
   // The user's newest choice of each switch being saved, the saves on their
@@ -231,8 +238,8 @@ export function createPreferencesStore(
   let rereading: Promise<boolean> | null = null
   let queued: Promise<boolean> | null = null
 
-  const update = (next: PreferencesState) => {
-    state = next
+  const update = (next: Omit<PreferencesState, 'reloading'>) => {
+    state = { ...next, reloading: pending && next.data !== null }
     for (const listener of [...listeners]) listener()
   }
 
@@ -250,14 +257,19 @@ export function createPreferencesStore(
     const id = ++request
     const startedAt = tick
     // A failed load says so; a table already on screen stays.
-    const fail = () => update({ status: 'error', data: state.data })
+    const fail = () => {
+      pending = false
+      update({ status: 'error', data: state.data })
+    }
     if (opts.url() === '') return fail()
-    if (saved === null) update({ status: 'loading', data: null })
+    pending = true
+    update(saved === null ? { status: 'loading', data: null } : state)
     const running = (async () => {
       try {
         const answer = normalize(await http.preferences())
         if (current !== generation || id !== request) return
         if (answer === null) return fail()
+        pending = false
         // A switch saved after the request started keeps what the server
         // answered to the save: this read may predate it.
         const before = saved
@@ -399,8 +411,9 @@ export function createPreferencesStore(
     },
     load,
     hydrate(data) {
-      // Only the first table: a load (on its way or done) is newer.
-      if (state.status !== 'idle') return
+      // Only the first table: a load that answered is newer. A load on its
+      // way answers over it.
+      if (saved !== null) return
       const answer = normalize(data)
       if (answer === null) return
       saved = answer
@@ -425,6 +438,7 @@ export function createPreferencesStore(
     reset() {
       generation++
       request++
+      pending = false
       saved = null
       loading = null
       rereading = null
@@ -443,7 +457,7 @@ export function createPreferencesStore(
       if (listeners.size > 0) {
         const current = generation
         queueMicrotask(() => {
-          if (current === generation && state === IDLE && opts.url() !== '') void load()
+          if (current === generation && state.status === 'idle' && opts.url() !== '') void load()
         })
       }
     },

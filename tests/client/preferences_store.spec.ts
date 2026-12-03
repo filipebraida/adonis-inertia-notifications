@@ -141,10 +141,10 @@ test.group('preferences store', () => {
 
   test('starts idle, and shows loading while the first load runs', async ({ assert }) => {
     const { store, calls } = make()
-    assert.deepEqual(store.getState(), { status: 'idle', data: null })
+    assert.deepEqual(store.getState(), { status: 'idle', data: null, reloading: false })
 
     const loading = store.load()
-    assert.deepEqual(store.getState(), { status: 'loading', data: null })
+    assert.deepEqual(store.getState(), { status: 'loading', data: null, reloading: false })
     calls[0].resolve(ok(response({ inbox: true, mail: true })))
     await loading
     assert.equal(store.getState().status, 'ready')
@@ -168,7 +168,7 @@ test.group('preferences store', () => {
     const again = store.load()
     calls[1].resolve(ok({ channels: [] }))
     await again
-    assert.deepEqual(store.getState(), { status: 'error', data: null })
+    assert.deepEqual(store.getState(), { status: 'error', data: null, reloading: false })
   })
 
   test('reads a response without groups, from an older server, as no groups', async ({
@@ -203,18 +203,42 @@ test.group('preferences store', () => {
     assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: false, mail: true })
   })
 
-  test('hydrate does nothing while the first load runs: the load is not cancelled', async ({
+  test('hydrate shows the page prop while the first load runs; the load answers over it', async ({
     assert,
   }) => {
     const { store, calls } = make()
 
     const loading = store.load()
     store.hydrate(response({ inbox: false, mail: false }))
-    assert.deepEqual(store.getState(), { status: 'loading', data: null })
+    assert.equal(store.getState().status, 'ready')
+    assert.isTrue(store.getState().reloading)
+    assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: false, mail: false })
 
+    // The load is not cancelled: its answer is newer than the page prop.
     calls[0].resolve(ok(response({ inbox: true, mail: true })))
     await loading
     assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: true, mail: true })
+    assert.equal(store.getState().status, 'ready')
+    assert.isFalse(store.getState().reloading)
+  })
+
+  test("after a user switch, the new user's page prop shows at once though the auto-load already started", async ({
+    assert,
+  }) => {
+    const { store, calls } = await setup()
+    const unsubscribe = store.subscribe(() => {})
+    store.reset()
+    await tick()
+    assert.deepEqual(store.getState(), { status: 'loading', data: null, reloading: false })
+
+    store.hydrate(response({ inbox: false, mail: true }))
+    assert.equal(store.getState().status, 'ready')
+    assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: false, mail: true })
+
+    calls[1].resolve(ok(response({ inbox: true, mail: false })))
+    await tick()
+    assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: true, mail: false })
+    unsubscribe()
   })
 
   test('hydrate does nothing once the table loaded, as a page prop from history is stale', async ({
@@ -230,13 +254,28 @@ test.group('preferences store', () => {
     assert.deepEqual(channels('billing'), { inbox: true, mail: false })
     assert.deepEqual(channels('comments'), { inbox: true })
 
-    // Nor after a failed first load.
+    // Nor after a failed reload that kept the table.
+    const loading = store.load()
+    calls[2].resolve(failed)
+    await loading
+    store.hydrate(response({ inbox: true, mail: true }, { inbox: false }))
+    assert.equal(store.getState().status, 'error')
+    assert.deepEqual(channels('comments'), { inbox: true })
+  })
+
+  test('hydrate shows the page prop after a failed first load: the store had no table', async ({
+    assert,
+  }) => {
     const failing = make()
     const loading = failing.store.load()
     failing.calls[0].resolve(failed)
     await loading
     failing.store.hydrate(response({ inbox: true, mail: true }))
-    assert.deepEqual(failing.store.getState(), { status: 'error', data: null })
+    assert.equal(failing.store.getState().status, 'ready')
+    assert.deepEqual(failing.store.getState().data!.categories[0].channels, {
+      inbox: true,
+      mail: true,
+    })
   })
 
   test('shows a change at once and sends only that change', async ({ assert }) => {
@@ -276,7 +315,7 @@ test.group('preferences store', () => {
     await store.setPreference('billing', 'mail', false)
     await store.setChannel('mail', false)
     assert.lengthOf(calls, 0)
-    assert.deepEqual(store.getState(), { status: 'idle', data: null })
+    assert.deepEqual(store.getState(), { status: 'idle', data: null, reloading: false })
   })
 
   test('undoes a change that fails, and keeps the changes that are still being saved', async ({
@@ -449,9 +488,11 @@ test.group('preferences store', () => {
 
     const loading = store.load()
     assert.equal(store.getState().status, 'ready')
+    assert.isTrue(store.getState().reloading)
     calls[1].resolve(failed)
     await loading
     assert.equal(store.getState().status, 'error')
+    assert.isFalse(store.getState().reloading)
     assert.deepEqual(channels('billing'), { inbox: true, mail: true })
 
     const saving = store.setPreference('billing', 'mail', false)
@@ -460,10 +501,21 @@ test.group('preferences store', () => {
     await saving
     assert.deepEqual(channels('billing'), { inbox: true, mail: false })
 
+    // A save that went through does not clear the error: the table was not read again.
+    assert.equal(store.getState().status, 'error')
+
+    // A retry says it runs, and the error stays until it answers.
     const again = store.load()
+    assert.deepInclude(store.getState(), { status: 'error', reloading: true })
     calls[3].resolve(ok(response({ inbox: true, mail: false })))
     await again
-    assert.equal(store.getState().status, 'ready')
+    assert.deepInclude(store.getState(), { status: 'ready', reloading: false })
+
+    // A retry that fails again stays an error, no longer reloading.
+    const third = store.load()
+    calls[4].resolve(failed)
+    await third
+    assert.deepInclude(store.getState(), { status: 'error', reloading: false })
   })
 
   test('turns a channel off for every category at once, and sends only that switch', async ({
@@ -629,7 +681,7 @@ test.group('preferences store', () => {
 
     assert.lengthOf(calls, 3)
     assert.lengthOf(failures, 0)
-    assert.deepEqual(store.getState(), { status: 'idle', data: null })
+    assert.deepEqual(store.getState(), { status: 'idle', data: null, reloading: false })
     assert.equal(clock.pending(), 0)
   })
 
@@ -732,7 +784,7 @@ test.group('preferences store', () => {
     const switching = store.setChannel('mail', false)
     const loading = store.load()
     store.reset()
-    assert.deepEqual(store.getState(), { status: 'idle', data: null })
+    assert.deepEqual(store.getState(), { status: 'idle', data: null, reloading: false })
 
     calls[1].resolve(ok(response({ inbox: true, mail: false })))
     calls[2].resolve(failed)
@@ -889,7 +941,11 @@ test.group('initNotifications | preferences', (group) => {
     assert.equal(notifications.preferences.getState().status, 'ready')
 
     bindings.emitPage({ inbox: prop({ url: '/inbox', identity: 'user:2' }) })
-    assert.deepEqual(notifications.preferences.getState(), { status: 'idle', data: null })
+    assert.deepEqual(notifications.preferences.getState(), {
+      status: 'idle',
+      data: null,
+      reloading: false,
+    })
   })
 
   test('a logout forgets the preferences, and a destroyed client too', async ({ assert }) => {
@@ -898,7 +954,11 @@ test.group('initNotifications | preferences', (group) => {
     await notifications.preferences.load()
 
     bindings.emitPage({ inbox: null })
-    assert.deepEqual(notifications.preferences.getState(), { status: 'idle', data: null })
+    assert.deepEqual(notifications.preferences.getState(), {
+      status: 'idle',
+      data: null,
+      reloading: false,
+    })
 
     // A table still on screen: the destroyed client loads nothing more.
     bindings.emitPage({ inbox: prop({ url: '/inbox' }) })
@@ -906,7 +966,11 @@ test.group('initNotifications | preferences', (group) => {
     const unsubscribe = notifications.preferences.subscribe(() => {})
     const before = bindings.requests.length
     notifications.destroy()
-    assert.deepEqual(notifications.preferences.getState(), { status: 'idle', data: null })
+    assert.deepEqual(notifications.preferences.getState(), {
+      status: 'idle',
+      data: null,
+      reloading: false,
+    })
     await tick()
     assert.lengthOf(bindings.requests, before)
     unsubscribe()
