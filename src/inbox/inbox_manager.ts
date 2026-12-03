@@ -778,19 +778,16 @@ export class InboxManager {
   ): Promise<InboxNotification> {
     const opts: AnnounceOptions = {}
     if (replaces !== undefined) opts.replaces = replaces
-    // Only a send that may push is counted by `settled()` while it waits.
-    const mayPush = this.#mayPush(message)
+    // A push waiting for its transaction is not in flight: `settled()`
+    // never waits for a transaction (one called inside it would deadlock).
+    // It is registered, synchronously, when the commit hook starts; a
+    // rollback registers nothing. Another hook that throws before this one
+    // stops Lucid's hook runner: this send is then not pushed, and nothing
+    // was registered that could keep `settled()` waiting.
     if (trx && !isNested(trx)) {
-      // `settled()` waits for the commit and the push it starts; a rollback
-      // (or a commit that fails) releases it.
-      let release: (() => void) | null = null
-      if (mayPush) {
-        this.push.track(new Promise<void>((resolve) => (release = resolve)))
-        trx.after('rollback', async () => release?.())
-        rootTransaction(trx).executionPromise.catch(() => release?.())
-      }
-      trx.after('commit', async () => {
-        try {
+      const pushes = this.#mayPush(message)
+      trx.after('commit', () => {
+        const work = (async () => {
           let throttled = false
           try {
             throttled = await this.#countAndFlag(this.db.connection(), target, message, row)
@@ -802,9 +799,9 @@ export class InboxManager {
           if (throttled || quiet) opts.quiet = true
           await this.#announce(target, row.id, null, opts)
           this.#pushAfter(target, message, row, opts.quiet === true, false)
-        } finally {
-          release?.()
-        }
+        })()
+        if (pushes) this.push.track(work.catch(() => {}))
+        return work
       })
       return row
     }
@@ -813,27 +810,35 @@ export class InboxManager {
     await this.#announce(target, row.id, trx, opts)
     if (!trx) {
       this.#pushAfter(target, message, row, opts.quiet === true, false)
-    } else if (mayPush) {
+    } else if (this.#mayPush(message)) {
       // A savepoint: its release is no commit. The push waits for the
-      // outermost transaction to end, then sends only if the row is there;
-      // `settled()` waits with it.
-      const waiting = rootTransaction(trx)
+      // outermost transaction to end (not counted by `settled()` meanwhile),
+      // then sends only if the row is there. Its handler runs as soon as
+      // knex settles the transaction, before Lucid's `commit()` returns, so
+      // a `settled()` after the transaction sees the push.
+      void rootTransaction(trx)
         .executionPromise.then(
           () => this.#pushAfter(target, message, row, opts.quiet === true, true),
           () => {}
         )
         .catch((error) => this.#reportPush(error))
-      this.push.track(waiting)
     }
     return row
   }
 
-  /** Whether a delivery of this message may push: push is on and it asked. No query. */
+  /**
+   * Whether a delivery of this message may push: push is on and it asked.
+   * No query; never throws (a `wantsPush()` that does is logged: no push).
+   */
   #mayPush(message: InboxMessage): boolean {
-    // A message of an older copy of the package cannot ask.
-    return (
-      this.config.push !== null && typeof message.wantsPush === 'function' && message.wantsPush()
-    )
+    if (this.config.push === null) return false
+    try {
+      // A message of an older copy of the package cannot ask.
+      return typeof message.wantsPush === 'function' && message.wantsPush()
+    } catch (error) {
+      this.#reportPush(error)
+      return false
+    }
   }
 
   #reportPush(error: unknown) {

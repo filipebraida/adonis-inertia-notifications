@@ -38,6 +38,12 @@ import { PushSender, type PushPayloadSource, type PushResult } from './sender.js
  */
 export const PUSH_DEVICE_COOKIE = 'inbox_push_device'
 
+/** A default queue longer than this many times `push.concurrency` is logged. */
+const QUEUE_WARNING_FACTOR = 10
+
+/** How often a queue that stays long is logged again, at most. */
+const QUEUE_WARNING_EVERY_MS = 60_000
+
 /** The most devices a person keeps: a new one removes the least recently active. */
 export const MAX_PUSH_DEVICES = 20
 
@@ -131,6 +137,11 @@ export class PushManager {
   #queue: Array<() => void> = []
   /** How many sends of the default dispatcher are running. */
   #running = 0
+  /** When the long queue was last logged (`#now`'s clock), or `null` while it is short. */
+  #queueLoggedAt: number | null = null
+  /** Whether the open link's fallback was logged: once per manager (one per app process). */
+  #openPathWarned = false
+  #now: () => number = Date.now
   #translator: (() => Promise<PushTranslation>) | null = null
   /** The sends started and not yet settled (`settled()`). */
   #inFlight = new Set<Promise<void>>()
@@ -282,6 +293,9 @@ export class PushManager {
       /** Sends through this instead of the global `fetch` (a local fake push service). */
       useFetch: (fetcher: Parameters<PushSender['useFetch']>[0]) => this.#sender.useFetch(fetcher),
       useTimeout: (ms: number) => this.#sender.useTimeout(ms),
+      setClock: (now: () => number) => {
+        this.#now = now
+      },
     }
   }
 
@@ -324,10 +338,14 @@ export class PushManager {
     try {
       return this.#openPath(id)
     } catch (error) {
-      this.logger?.warn(
-        { err: error },
-        'adonis-inertia-notifications: the router could not build the open route of a push; using "routePrefix"'
-      )
+      // Once: it fails the same way for every push (a prefix with a parameter).
+      if (!this.#openPathWarned) {
+        this.#openPathWarned = true
+        this.logger?.warn(
+          { err: error },
+          'adonis-inertia-notifications: the router cannot build the open route of a push (a route parameter around router.notifications()?); the links use "routePrefix" and may not open (said once)'
+        )
+      }
       return null
     }
   }
@@ -385,15 +403,37 @@ export class PushManager {
         this.#running--
         release()
         this.#queue.shift()?.()
+        // Short again: the next time it grows past the mark is logged at once.
+        if (this.#queue.length <= QUEUE_WARNING_FACTOR * limit) this.#queueLoggedAt = null
       })
     }
     if (this.#running < limit) start()
-    else this.#queue.push(start)
+    else {
+      this.#queue.push(start)
+      this.#warnLongQueue(limit)
+    }
   }
 
   /**
-   * Counts a promise in `settled()` until it settles (a push waiting for its
-   * transaction, a queued send). It must never reject.
+   * A queue past {@link QUEUE_WARNING_FACTOR} × `push.concurrency` waiting
+   * sends is logged, then at most once a minute while it stays past it:
+   * every one is held in memory, and lost if the process stops.
+   */
+  #warnLongQueue(limit: number) {
+    const queued = this.#queue.length
+    if (queued <= QUEUE_WARNING_FACTOR * limit) return
+    const now = this.#now()
+    if (this.#queueLoggedAt !== null && now - this.#queueLoggedAt < QUEUE_WARNING_EVERY_MS) return
+    this.#queueLoggedAt = now
+    this.logger?.warn(
+      { queued, concurrency: limit },
+      `adonis-inertia-notifications: ${queued} pushes are waiting to be sent, in memory (push.concurrency ${limit}); for large sends, hand them to a queue through "push.dispatch"`
+    )
+  }
+
+  /**
+   * Counts a promise in `settled()` until it settles (a send queued or
+   * running). It must never reject.
    *
    * @internal
    */
@@ -403,10 +443,20 @@ export class PushManager {
   }
 
   /**
-   * Settles once every push started so far (and any it waits for: a queued
-   * send, a send waiting for its transaction to end) is done: for a script
-   * that exits right after sending, and for tests. Never rejects. A
-   * transaction that never ends keeps it pending.
+   * Settles once every push dispatched so far is done, the ones waiting in
+   * the default dispatcher's queue included: for a script that exits right
+   * after sending, and for tests. Never rejects, never hangs on a
+   * transaction.
+   *
+   * A push of a send made in a transaction is dispatched when that
+   * transaction commits (nothing when it rolls back), so call `settled()`
+   * after the transaction, not inside its callback: there it sees none of
+   * the transaction's pushes. Under a global test transaction (Lucid's
+   * `withGlobalTransaction()`), a send without `useTransaction()` is
+   * dispatched at once, but one in a transaction of its own (a savepoint of
+   * the global one) only when the global transaction commits, which it
+   * never does in that test: the testing fake records pushes when they are
+   * dispatched, so it sees the first kind and not the second.
    */
   async settled(): Promise<void> {
     while (this.#inFlight.size > 0) await Promise.allSettled([...this.#inFlight])

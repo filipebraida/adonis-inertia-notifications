@@ -291,8 +291,8 @@ test.group('web push | delivery', (group) => {
 
     await db.transaction(async (trx) => {
       await manager.store(me, invoice().push().useTransaction(trx))
-      // settled() waits for the commit (fix round m1): not awaited in here.
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      // Inside the transaction nothing is in flight yet: settled() resolves.
+      assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
       assert.lengthOf(service.received, 0)
     })
     await manager.push.settled()
@@ -360,7 +360,7 @@ test.group('web push | delivery', (group) => {
   // Fail open: a read of the devices that fails is logged, the row is stored,
   // and nothing is left unhandled.
   test('a failing read of the devices is logged and never fails the send', async ({ assert }) => {
-    const { manager, db, device, logged } = await open()
+    const { manager, db, device, logged, service } = await open()
     await device(me)
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => unhandled.push(reason)
@@ -371,8 +371,15 @@ test.group('web push | delivery', (group) => {
       assert.isNotNull(row)
       await manager.push.settled()
       await new Promise((resolve) => setTimeout(resolve, 20))
-      assert.isTrue(logged.some((entry) => entry.level === 'error'))
+      assert.isTrue(
+        logged.some(
+          (entry) => entry.level === 'error' && /a push failed/.test(String(entry.args[1]))
+        )
+      )
       assert.deepEqual(unhandled, [])
+      assert.lengthOf(service.received, 0)
+      const stored = await manager.query(me)
+      assert.lengthOf(stored, 1)
     } finally {
       process.off('unhandledRejection', onUnhandled)
       await db.connection().schema.renameTable('push_away', 'inbox_push_subscriptions')
@@ -465,54 +472,75 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.isTrue(logged.some((entry) => entry.level === 'error'))
   })
 
-  // Review m1: settled() covers a push still waiting for its transaction.
+  // Fix round 2 (replaces round 1's m1): settled() waits for the pushes
+  // dispatched and the queue, never for a transaction still open. Called
+  // inside one (a script's own transaction, a global test transaction) it
+  // must resolve, not deadlock; called after the commit it waits for them.
   for (const nested of [false, true]) {
     const where = nested ? 'a savepoint' : 'a transaction'
-    test(`settled() waits for ${where} to commit, then for its push`, async ({ assert }) => {
+    test(`settled() inside ${where} still open resolves at once, nothing sent`, async ({
+      assert,
+    }) => {
       const { manager, db, device, service } = await open()
       await device(me)
       const outer = await db.transaction()
-      const trx = nested ? await outer.transaction() : outer
-      await manager.store(me, invoice().push().useTransaction(trx))
-      if (nested) await trx.commit()
-      const waiting = manager.push.settled()
       try {
-        assert.isTrue(await pendingAfter(waiting, 100))
-      } finally {
-        await outer.commit()
-      }
-      await waiting
-      assert.lengthOf(service.received, 1)
-    })
-
-    test(`settled() is released by ${where} rolled back`, async ({ assert }) => {
-      const { manager, db, device, service } = await open()
-      await device(me)
-      const outer = await db.transaction()
-      const trx = nested ? await outer.transaction() : outer
-      await manager.store(me, invoice().push().useTransaction(trx))
-      if (nested) await trx.commit()
-      const waiting = manager.push.settled()
-      await outer.rollback()
-      assert.isFalse(await pendingAfter(waiting, 2_000))
-      assert.lengthOf(service.received, 0)
-    })
-
-    test(`settled() stays pending while ${where} never ends`, async ({ assert }) => {
-      const { manager, db, device, service } = await open()
-      await device(me)
-      const outer = await db.transaction()
-      const trx = nested ? await outer.transaction() : outer
-      await manager.store(me, invoice().push().useTransaction(trx))
-      if (nested) await trx.commit()
-      try {
-        assert.isTrue(await pendingAfter(manager.push.settled(), 300))
+        const trx = nested ? await outer.transaction() : outer
+        await manager.store(me, invoice().push().useTransaction(trx))
+        if (nested) await trx.commit()
+        assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
         assert.lengthOf(service.received, 0)
       } finally {
         await outer.rollback()
       }
+      assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
+      assert.lengthOf(service.received, 0)
+    })
+
+    test(`settled() after ${where} committed waits for its push`, async ({ assert }) => {
+      const { manager, db, device, service } = await open({
+        answer: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          return { status: 201 }
+        },
+      })
+      await device(me)
+      await db.transaction(async (outer) => {
+        if (!nested) return void (await manager.store(me, invoice().push().useTransaction(outer)))
+        await outer.transaction(async (inner) => {
+          await manager.store(me, invoice().push().useTransaction(inner))
+        })
+      })
+      await manager.push.settled()
+      assert.lengthOf(service.received, 1)
     })
   }
+
+  // Review round 1 N1: another hook of the transaction that throws must not
+  // hang settled() nor make it reject.
+  test('a throwing sibling hook of the transaction neither hangs nor rejects settled()', async ({
+    assert,
+  }) => {
+    const { manager, db, device } = await open()
+    await device(me)
+    const trx = await db.transaction()
+    trx.after('commit', async () => {
+      throw new Error('an app hook')
+    })
+    trx.after('rollback', async () => {
+      throw new Error('an app hook')
+    })
+    await manager.store(me, invoice().push().useTransaction(trx))
+    await trx.commit()
+    assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
+    const rolled = await db.transaction()
+    rolled.after('rollback', async () => {
+      throw new Error('an app hook')
+    })
+    await manager.store(me, invoice().push().useTransaction(rolled))
+    await rolled.rollback()
+    assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
+  })
 
   // Review m2: nothing of the push may fail the send or go unhandled.
   test('a push that throws before its dispatch is logged, never thrown nor unhandled', async ({
@@ -630,7 +658,7 @@ test.group('web push | delivery, fix round 1', (group) => {
   }) => {
     const { app, manager, device, pushedTo } = await open({
       inbox: { routePrefix: '/alerts' },
-      push: { url: 'https://app.acme.test/ignored/path' },
+      push: { url: 'https://app.acme.test/sub/' },
     })
     const router = await app.container.make('router')
     router.group(() => router.notifications()).prefix('/admin')
@@ -639,7 +667,90 @@ test.group('web push | delivery, fix round 1', (group) => {
     await manager.push.settled()
     assert.equal(
       pushedTo(phone)[0].notification.navigate,
-      `https://app.acme.test/admin/alerts/${row!.id}/open`
+      `https://app.acme.test/sub/admin/alerts/${row!.id}/open`
+    )
+  })
+
+  // N2: a link the router cannot build falls back to the prefix, said once.
+  test('a link the router cannot build is warned about once, not per push', async ({ assert }) => {
+    const { app, manager, device, pushedTo, logged } = await open()
+    const router = await app.container.make('router')
+    router.group(() => router.notifications()).prefix('/:tenant')
+    const phone = await device(me)
+    const first = await manager.store(me, invoice().push())
+    await manager.store(me, invoice().push())
+    await manager.push.settled()
+    assert.equal(
+      pushedTo(phone)[0].notification.navigate,
+      `${ORIGIN}/_notifications/${first!.id}/open`
+    )
+    const warnings = logged.filter((entry) => /open route/.test(String(entry.args[1])))
+    assert.lengthOf(warnings, 1)
+  })
+
+  // N4: a growing default queue says so, at most once a minute.
+  test('a long default queue is logged once, then at most once a minute', async ({ assert }) => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const { manager, device, hooks, logged } = await open({
+      push: { concurrency: 1 },
+      answer: async () => {
+        await held
+        return { status: 201 }
+      },
+    })
+    let now = 1_000_000
+    hooks.setClock(() => now)
+    const people = Array.from({ length: 30 }, (_, index) => ({
+      type: 'users',
+      id: String(index + 1),
+      tenantId: null,
+    }))
+    for (const person of people) await device(person)
+    const queueLines = () =>
+      logged.filter((entry) => /waiting to be sent/.test(String(entry.args[1])))
+    for (const person of people.slice(0, 20)) await manager.store(person, invoice().push())
+    // Threshold: 10 × push.concurrency (here 10) waiting.
+    assert.lengthOf(queueLines(), 1)
+    assert.equal((queueLines()[0].args[0] as any).queued, 11)
+    assert.match(String(queueLines()[0].args[1]), /push\.dispatch/)
+    now += 30_000
+    for (const person of people.slice(20, 25)) await manager.store(person, invoice().push())
+    assert.lengthOf(queueLines(), 1)
+    now += 31_000
+    await manager.store(people[25], invoice().push())
+    assert.lengthOf(queueLines(), 2)
+    release()
+    await manager.push.settled()
+  })
+
+  // Caveat of round 1: `wantsPush()` read inside the guard too.
+  test('a message whose wantsPush() throws is stored, the error logged', async ({ assert }) => {
+    const { manager, device, logged } = await open()
+    await device(me)
+    const message = invoice().push()
+    message.wantsPush = () => {
+      throw new Error('odd message')
+    }
+    assert.isNotNull(await manager.store(me, message))
+    await manager.push.settled()
+    assert.isTrue(logged.some((entry) => entry.level === 'error'))
+  })
+
+  // Caveat of round 1: a collapsing row read back from the database carries the pushed tag.
+  test('a collapsing row read back carries the tag of its pushes', async ({ assert }) => {
+    const { manager, device, pushedTo } = await open()
+    const phone = await device(me)
+    const comment = () => invoice('{actors} commented').group('issue-42').collapse(60).push()
+    await manager.store(me, comment().actor({ name: 'Sophie' }))
+    const joined = await manager.store(me, comment().actor({ name: 'Maria' }))
+    await manager.push.settled()
+    const stored = await manager.find(me, joined!.id)
+    const tag = serializeItem(stored!, null).tag
+    assert.match(tag!, /^g:[0-9a-f]{16}$/)
+    assert.deepEqual(
+      pushedTo(phone).map((payload: any) => payload.notification.tag),
+      [tag, tag]
     )
   })
 })

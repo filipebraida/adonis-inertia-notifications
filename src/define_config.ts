@@ -490,8 +490,8 @@ function resolvePush(push: InboxConfig['push'] | null): {
     problems.push("\"push.preview\" must be 'full' or 'generic'")
   }
   const icon = push.icon ?? null
-  if (icon !== null && (typeof icon !== 'string' || icon === '')) {
-    problems.push('"push.icon" must be a URL or a path')
+  if (icon !== null && !isSecureUrl(icon)) {
+    problems.push('"push.icon" must be an absolute https:// URL without a user name or password')
   }
   const url = push.url ?? null
   if (url !== null && !(typeof url === 'string' && /^https?:\/\//.test(url) && URL.canParse(url))) {
@@ -544,6 +544,13 @@ function resolvePush(push: InboxConfig['push'] | null): {
     enumerable: false,
   })
   return { push: resolved, problems, withoutKeys: false }
+}
+
+/** An absolute `https` url without a user name or password (the icon of a push). */
+function isSecureUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^https:\/\//i.test(value) || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.username === '' && url.password === ''
 }
 
 /** Marks a resolved config whose `push` block had no keys and no subject (push off). */

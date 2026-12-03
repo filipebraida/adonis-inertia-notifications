@@ -113,7 +113,8 @@ export default defineConfig({
   // of them set the boot fails, naming what is missing. The subject is a
   // mailto: or https: URL where a push service can reach you (not
   // localhost). Set "url" in production: it is the base of the links a push
-  // opens. Off by default. A preferences column for it is declared like the
+  // opens (keep the path of an app served under a sub-path). "icon" is an
+  // absolute https:// URL. Off by default. A preferences column for it is declared like the
   // others: push: { label: 'Push', via: ['push'] }.
   // push: {
   //   publicKey: env.get('VAPID_PUBLIC_KEY'),
@@ -121,8 +122,9 @@ export default defineConfig({
   //   subject: env.get('VAPID_SUBJECT'),
   //   // ttl: 86400, urgency: 'normal', icon: null, url: null, preview: 'full',
   //   // hosts: ['fcm.googleapis.com', '*.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com'],
-  //   // At most this many pushes are sent at once (the rest wait in memory);
-  //   // for large sends, hand them to your queue with dispatch: (send) => ...
+  //   // At most this many sends run at once, each one notification to all
+  //   // of a person's devices (up to 20 requests); the rest wait in memory.
+  //   // For large sends, hand them to your queue with dispatch: (send) => ...
   //   // concurrency: 50,
   // },
 

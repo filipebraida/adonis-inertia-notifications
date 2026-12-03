@@ -31,7 +31,7 @@ export const config = defineConfig({
     subject: env.get('VAPID_SUBJECT'),
     ttl: 3600,
     urgency: 'high',
-    icon: '/icon.png',
+    icon: 'https://app.acme.test/icon.png',
     url: 'https://app.acme.test',
     hosts: ['fcm.googleapis.com', '*.push.apple.com'],
     preview: 'generic',

@@ -40,13 +40,14 @@ export type PayloadOptions = {
  * - `title` and `body` as the list shows them (translated, the actors of a
  *   collapsed row named), or under `push.preview: 'generic'` a generic
  *   title (`inbox.push_generic_title`, "New notification") and no body;
- * - `navigate`: the absolute url of the row's `open` route: the origin of
- *   `base` (`push.url`, else the origin the device subscribed from; only
- *   its origin counts) and the route's path (`openPath`);
+ * - `navigate`: the absolute url of the row's `open` route: `base`
+ *   (`push.url`, its path kept, for an app under a sub-path behind a
+ *   proxy; else the origin the device subscribed from) followed by the
+ *   route's path (`openPath`);
  * - `tag`: `pushTagOf(row)` (decision 12);
  * - `icon`: the actor's avatar when it is an absolute `https` url without a
- *   user name (not under `'generic'`), else `push.icon` (a path is made
- *   absolute on the origin), when that is `https` too.
+ *   user name (not under `'generic'`; any other avatar is dropped), else
+ *   `push.icon` (checked at boot to be such a url).
  *
  * Its JSON is at most {@link MAX_PAYLOAD_LENGTH} bytes: the body is
  * shortened first, then the title, at a character boundary, each ending
@@ -77,18 +78,21 @@ export function buildPayload(
     body = item.body === '' ? null : item.body
     avatar = secureUrl(item.actor?.avatar ?? null)
   }
-  const origin = new URL(base).origin
+  // The base's path is kept (an app under a sub-path behind a proxy, in
+  // `push.url`); a device's stored origin has none.
+  const root = new URL(base)
+  const prefix = `${root.origin}${root.pathname.replace(/\/+$/, '')}`
   const path = options.openPath
     ? options.openPath(row.id)
     : `${config.routePrefix.replace(/\/+$/, '')}/${row.id}/open`
-  let icon = avatar ?? iconOf(push.icon, origin)
+  let icon = avatar ?? secureUrl(push.icon)
 
   const encode = () => ({
     web_push: DECLARATIVE_WEB_PUSH as typeof DECLARATIVE_WEB_PUSH,
     notification: {
       title,
       ...(body === null ? {} : { body }),
-      navigate: `${origin}${path}`,
+      navigate: `${prefix}${path}`,
       tag: pushTagOf(row),
       ...(icon === null ? {} : { icon }),
       silent: false as const,
@@ -165,15 +169,8 @@ function shorten(text: string, bytes: number): string | null {
 }
 
 /** An absolute `https` url without a user name or password, else `null`. */
-function secureUrl(url: string | null): string | null {
+export function secureUrl(url: string | null): string | null {
   if (url === null || !/^https:\/\//i.test(url) || !URL.canParse(url)) return null
   const parsed = new URL(url)
   return parsed.username === '' && parsed.password === '' ? url : null
-}
-
-/** `push.icon` as an absolute url: a path is resolved on the base. */
-function iconOf(icon: string | null, base: string): string | null {
-  if (icon === null) return null
-  if (/^[a-z][a-z0-9+.-]*:/i.test(icon)) return secureUrl(icon)
-  return URL.canParse(icon, `${base}/`) ? secureUrl(new URL(icon, `${base}/`).href) : null
 }

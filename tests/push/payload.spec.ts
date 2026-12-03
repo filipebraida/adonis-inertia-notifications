@@ -118,13 +118,17 @@ test.group('web push | payload', () => {
   // Decision 13, and review m8: the base gives the origin only; the path is
   // the open route's, as the router builds it (`openPath`), else the
   // configured prefix.
-  test('links to the open route on the origin of the base it is given', ({ assert }) => {
+  test('links to the open route on the base it is given', ({ assert }) => {
     const byRouter = (id: string) => `/t/acme/alerts/${id}/open`
     const cases: Array<[string, ((id: string) => string) | undefined, string]> = [
       ['https://app.acme.test', undefined, `https://app.acme.test/_notifications/${ID}/open`],
       ['https://app.acme.test/', undefined, `https://app.acme.test/_notifications/${ID}/open`],
-      ['https://acme.test/app', byRouter, `https://acme.test/t/acme/alerts/${ID}/open`],
-      ['http://localhost:3333/x/', byRouter, `http://localhost:3333/t/acme/alerts/${ID}/open`],
+      // Fix round 2 (N3): a path of the base (an app under a sub-path
+      // behind a proxy) is kept in front of the route's path.
+      ['https://acme.test/app', byRouter, `https://acme.test/app/t/acme/alerts/${ID}/open`],
+      ['https://acme.test/app/', byRouter, `https://acme.test/app/t/acme/alerts/${ID}/open`],
+      ['http://localhost:3333/x/', byRouter, `http://localhost:3333/x/t/acme/alerts/${ID}/open`],
+      ['https://app.acme.test', byRouter, `https://app.acme.test/t/acme/alerts/${ID}/open`],
     ]
     for (const [base, openPath, expected] of cases) {
       const payload = buildPayload(row(), config(), base, openPath ? { openPath } : {})
@@ -141,17 +145,11 @@ test.group('web push | payload', () => {
       icon(avatar('/avatars/s.png'), { icon: 'https://cdn.acme.test/icon.png' }),
       'https://cdn.acme.test/icon.png'
     )
-    assert.equal(icon(avatar(null), { icon: '/icon-192.png' }), `${ORIGIN}/icon-192.png`)
     assert.equal(icon(avatar('javascript:alert(1)')), undefined)
     assert.equal(icon({}), undefined)
     // Review m5: https only, and no user name or password.
     assert.equal(icon(avatar('http://cdn.acme.test/s.png')), undefined)
     assert.equal(icon(avatar('https://user:pw@cdn.acme.test/s.png')), undefined)
-    assert.equal(icon(avatar(null), { icon: 'http://cdn.acme.test/icon.png' }), undefined)
-    const plain = (pushIcon: string) =>
-      buildPayload(row(avatar(null)), config({ icon: pushIcon }), 'http://localhost:3333')
-        .notification.icon
-    assert.equal(plain('/icon-192.png'), undefined)
   })
 
   // Review m5: an oversized avatar url never costs the body.

@@ -237,11 +237,16 @@ export interface InboxPushConfig {
   ttl?: number
   /** Defaults to `'normal'`. */
   urgency?: InboxPushUrgency
-  /** The icon of a push whose actor has no absolute avatar; an absolute URL or a path. */
+  /**
+   * The icon of a push whose actor has no `https` avatar: an absolute
+   * `https://` URL without a user name (checked at boot).
+   */
   icon?: string | null
   /**
-   * The absolute base of the links a push opens (`https://app.acme.com`).
-   * Defaults to the origin the browser subscribed from.
+   * The absolute base of the links a push opens (`https://app.acme.com`,
+   * or with a path for an app under a sub-path behind a proxy:
+   * `https://acme.com/app`); the open route's path follows it. Defaults to
+   * the origin the browser subscribed from.
    */
   url?: string | null
   /**
@@ -261,9 +266,10 @@ export interface InboxPushConfig {
    */
   dispatch?: (send: () => Promise<void>) => void
   /**
-   * How many pushes the default dispatcher sends at once (each to all of a
-   * person's devices); the others wait in memory, in order. Defaults to 50.
-   * Not applied to a `dispatch` of the app's own.
+   * How many sends the default dispatcher runs at once; each send is one
+   * notification to all of a person's devices (up to 20 requests). The
+   * others wait in memory, in order, logged once the queue passes 10 ×
+   * this. Defaults to 50. Not applied to a `dispatch` of the app's own.
    */
   concurrency?: number
   /**
