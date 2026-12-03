@@ -10,6 +10,7 @@ import { generateVapidKeys } from '../../src/push/keys.js'
 import { PUSH_DEVICE_COOKIE, endpointHash } from '../../src/push/push_manager.js'
 import type { InboxConfig, NotifiableRef, PushSubscribeRequest } from '../../src/types.js'
 import { BASE_URL, setupApp, teardownApp } from '../helpers.js'
+import { fakePush } from '../../src/testing/main.js'
 
 /**
  * The push routes, after the reference's `REF/tests/PushSubscriptionTest.php:64-561`
@@ -294,6 +295,115 @@ test.group('HTTP | push', (group) => {
     const again = await as('1', cookie).post('/push/subscribe', body)
     assert.deepEqual(again.body, { subscribed: true })
     assert.lengthOf(await rows(), 1)
+  })
+
+  // Task 7 fix round 2, m-6 ruling: a refresh recognises the device by
+  // (owner, endpoint hash), whatever the cookie: a changed APP_KEY (the
+  // cookie no longer verifies) or cleared cookies keep the SAME user's push.
+  test("refresh recognises the owner's device by its endpoint, without a readable cookie, and writes the cookie again", async ({
+    assert,
+  }) => {
+    const { as, rows } = await setup()
+    const body = browser()
+    const first = await as('1').post('/push/subscribe', body)
+    const signed = deviceCookie(first)!
+    const [before] = await rows()
+    // Signed with another key: it no longer verifies.
+    const unreadable = `${PUSH_DEVICE_COOKIE}=${signed.value.slice(0, -4)}AAAA`
+    for (const cookie of [unreadable, undefined]) {
+      const keys = browser().keys
+      const res = await as('1', cookie).post('/push/subscribe', { ...body, keys, refresh: true })
+      assert.equal(res.status, 200)
+      assert.deepEqual(res.body, { subscribed: true })
+      const written = deviceCookie(res)
+      assert.isNotNull(written)
+      assert.isFalse(forgot(res))
+      // The cookie names the device again.
+      const devices = await as('1', written!.header).get('/push/devices')
+      assert.deepEqual(
+        devices.body.devices.map((d: any) => [d.id, d.current]),
+        [[before.id, true]]
+      )
+      const after = await rows()
+      assert.lengthOf(after, 1)
+      assert.equal(after[0].id, before.id)
+      // Re-saved as a refresh re-saves: the keys the browser sent.
+      assert.equal(after[0].p256dh, keys.p256dh)
+    }
+  })
+
+  test("a refresh of another owner's endpoint is released: no row moved, none created", async ({
+    assert,
+  }) => {
+    const { as, rows } = await setup()
+    const hers = browser()
+    await as('2').post('/push/subscribe', hers)
+    // Without a cookie, and with the cookie of one of my own devices.
+    const mine = await as('1').post('/push/subscribe', browser())
+    for (const cookie of [undefined, deviceCookie(mine)!.header]) {
+      const res = await as('1', cookie).post('/push/subscribe', { ...hers, refresh: true })
+      assert.deepEqual(res.body, { subscribed: false })
+      assert.isTrue(forgot(res))
+      const all = await rows()
+      assert.lengthOf(all, 2)
+      assert.equal(all.find((row: any) => row.endpoint === hers.endpoint)!.notifiable_id, '2')
+    }
+  })
+
+  test('a refresh of a device removed elsewhere is released, with or without a cookie', async ({
+    assert,
+  }) => {
+    const { as, push, rows } = await setup()
+    const body = browser()
+    const first = await as('1').post('/push/subscribe', body)
+    const [device] = await push.devices(me)
+    await push.removeDevice(me, device.id)
+    for (const cookie of [deviceCookie(first)!.header, undefined]) {
+      const res = await as('1', cookie).post('/push/subscribe', { ...body, refresh: true })
+      assert.deepEqual(res.body, { subscribed: false })
+      assert.isTrue(forgot(res))
+      assert.lengthOf(await rows(), 0)
+    }
+  })
+
+  // A browser whose push service renewed its endpoint: the cookie names
+  // the user's device, the new endpoint has no row yet; kept as before.
+  test("a refresh with a renewed endpoint replaces the cookie's device", async ({ assert }) => {
+    const { as, push } = await setup()
+    const first = await as('1').post('/push/subscribe', browser())
+    const renewed = browser()
+    const res = await as('1', deviceCookie(first)!.header).post('/push/subscribe', {
+      ...renewed,
+      refresh: true,
+    })
+    assert.deepEqual(res.body, { subscribed: true })
+    assert.deepEqual(await idsOf(push, me), [
+      (await push.device(me, endpointHash(renewed.endpoint)))!.id,
+    ])
+  })
+
+  // Task 7 fix round 2, m-2: a push block without keys is off at boot; a
+  // keyless fakePush() turns it on later, and the subscribe route works
+  // then (its validator is built once push is on, not at boot).
+  test('without keys: 404 while off, and the subscribe route works under a keyless fakePush()', async ({
+    assert,
+  }) => {
+    const { as, manager, rows } = await setup({
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined },
+    })
+    const body = browser()
+    assert.equal(await statusOf(as('1').post('/push/subscribe', body)), 404)
+
+    const fake = fakePush(manager)
+    try {
+      const res = await as('1').post('/push/subscribe', body)
+      assert.equal(res.status, 200)
+      assert.deepEqual(res.body, { subscribed: true })
+      assert.lengthOf(await rows(), 1)
+    } finally {
+      await fake.restore()
+    }
+    assert.equal(await statusOf(as('1').post('/push/subscribe', browser())), 404)
   })
 
   // Fails if refresh trusts a cookie that points at another user's device.

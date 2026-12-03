@@ -180,7 +180,11 @@ and [Web push](README.md#web-push).
   the person's, in every tenant), in the create migration, and published
   by `configure` for an app that has an older one.
 - **Routes** in the group: `POST /push/subscribe` (`refresh: true` saves
-  only a device the cookie names as the user's), `POST /push/unsubscribe`,
+  only a device of the user, found by its endpoint whatever the device
+  cookie says, or, for an endpoint no device has, the device the cookie
+  names; it writes the cookie again, never moves another owner's device,
+  and answers `{ subscribed: false }` otherwise, so a changed `APP_KEY` or
+  cleared cookies keep the same user's push), `POST /push/unsubscribe`,
   `POST /push/release` (removes the device of that exact endpoint, whoever
   owns it), `GET /push/devices`, `DELETE /push/devices/:id`; and outside
   it, public, `GET {prefix}/push/worker.js`. The device cookie

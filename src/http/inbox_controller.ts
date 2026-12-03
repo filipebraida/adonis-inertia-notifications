@@ -70,13 +70,18 @@ type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
   #bulkValidator: ReturnType<typeof bulkValidator>
-  #pushSubscribeValidator: ReturnType<typeof pushSubscribeValidator> | null
+  /**
+   * The subscribe route's validator, built for the push block it checks
+   * against once push is on (`fakePush()` may turn push on after boot).
+   */
+  #pushSubscribeValidator: {
+    push: object
+    validator: ReturnType<typeof pushSubscribeValidator>
+  } | null = null
 
   constructor(protected manager: InboxManager) {
     this.#listValidator = listValidator(manager.config)
     this.#bulkValidator = bulkValidator(manager.config)
-    const push = manager.config.push
-    this.#pushSubscribeValidator = push ? pushSubscribeValidator(push.hosts) : null
   }
 
   /**
@@ -269,20 +274,26 @@ export class InboxController {
   /**
    * Saves this browser as a device of the user (`PushSubscribeRequest`)
    * and remembers it in the device cookie. With `refresh: true` (the
-   * page's own re-save) only a device the user still has is saved: one
-   * removed meanwhile answers `subscribed: false` and the cookie is
-   * forgotten, so a page loaded before the removal does not bring it
-   * back. 409 (`PushKeyChangedResponse`) for a subscription made with
-   * another VAPID key than the current one, after the refresh rule (a
+   * page's own re-save) only a device the user still has is saved, found
+   * by its endpoint whatever the cookie says (`push.refreshes`), and the
+   * cookie is written again: one removed meanwhile, or whose endpoint is
+   * another owner's, answers `subscribed: false` and the cookie is
+   * forgotten, so a page loaded before the removal does not bring it back
+   * and a refresh never moves another owner's row. 409
+   * (`PushKeyChangedResponse`) for a subscription made with another VAPID
+   * key than the current one, after the refresh rule (a
    * device the user no longer has is released first). 422 for an endpoint
    * outside `push.hosts` or keys it refuses; 404 while push is off, before
    * validating.
    */
   pushSubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse | void> => {
     this.#ensurePush()
-    const request = await this.#pushSubscribeValidator!.validate(ctx.request.all())
+    const request = await this.#subscribeValidator().validate(ctx.request.all())
     const current = deviceHashOf(ctx)
-    if (request.refresh === true && (await this.manager.push.device(target, current)) === null) {
+    if (
+      request.refresh === true &&
+      !(await this.manager.push.refreshes(target, request.endpoint, current))
+    ) {
       forgetDevice(ctx)
       return { subscribed: false }
     }
@@ -375,6 +386,15 @@ export class InboxController {
     ctx.response.header('Content-Type', 'text/javascript; charset=utf-8')
     ctx.response.header('Cache-Control', 'no-cache')
     return ctx.response.send(source)
+  }
+
+  /** The subscribe route's validator, for the push block now on (`#ensurePush` first). */
+  #subscribeValidator(): ReturnType<typeof pushSubscribeValidator> {
+    const push = this.manager.config.push!
+    if (this.#pushSubscribeValidator?.push !== push) {
+      this.#pushSubscribeValidator = { push, validator: pushSubscribeValidator(push.hosts) }
+    }
+    return this.#pushSubscribeValidator.validator
   }
 
   #ensurePush() {

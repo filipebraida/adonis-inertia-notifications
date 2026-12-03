@@ -356,8 +356,8 @@ export class PushManager {
    * test environment without them) is turned on with a generated pair and
    * its other options (the same generated pair for every fake of the
    * process). The routes answer and the shared prop has its `push` key
-   * then, but the subscribe route's validator and the sign-in and sign-out
-   * listeners were set up at boot, with push off. `null` removes the
+   * then, but the worker's source and the sign-in and sign-out listeners
+   * were set up at boot, with push off. `null` removes the
    * recorder and turns such a block off again. Throws while a fake is
    * already installed.
    *
@@ -845,6 +845,39 @@ export class PushManager {
       .where(personScope(target))
       .where('endpoint_hash', valid)
       .first()
+  }
+
+  /**
+   * Whether a page's re-save (`refresh: true`) of this endpoint may save
+   * it for the target's person: the endpoint's row is this person's
+   * (whatever the device cookie says: one that no longer verifies, after
+   * an `APP_KEY` change, or was cleared, keeps the same user's device),
+   * or no row has the endpoint and the cookie names a device of the
+   * person (a push service that renewed the browser's endpoint). Never
+   * when the endpoint's row is another owner's (a refresh moves no row),
+   * nor for a device removed elsewhere. Read on the write connection, as
+   * `device()`.
+   */
+  async refreshes(
+    target: NotifiableRef,
+    endpoint: string,
+    currentHash: string | null | undefined
+  ): Promise<boolean> {
+    if (typeof endpoint !== 'string') return false
+    const client = this.db.connection(undefined, { mode: 'write' })
+    const row = await client
+      .from(this.config.pushTable)
+      .where('endpoint_hash', endpointHash(endpoint))
+      .select('notifiable_type', 'notifiable_id')
+      .first()
+    if (row) {
+      const owner = personScope(target)
+      return (
+        row.notifiable_type === owner.notifiable_type &&
+        String(row.notifiable_id) === owner.notifiable_id
+      )
+    }
+    return (await this.device(target, currentHash)) !== null
   }
 
   /**
