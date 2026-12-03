@@ -286,6 +286,12 @@ export class InboxController {
         previous: current,
       }
     )
+    // Gone between the write and the read back (a concurrent release, or
+    // another person's subscribe of the same endpoint): not this user's.
+    if (subscription === null) {
+      forgetDevice(ctx)
+      return { subscribed: false }
+    }
     rememberDevice(ctx, subscription.endpointHash)
     return { subscribed: true }
   })

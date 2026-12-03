@@ -231,7 +231,7 @@ test.group('HTTP | push', (group) => {
 
   test('the push routes need a user', async ({ assert }) => {
     const { as, push } = await setup()
-    const stored = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null })
+    const stored = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
     assert.equal(await statusOf(as(null).post('/push/subscribe', browser())), 401)
     assert.equal(
       await statusOf(as(null).post('/push/unsubscribe', { endpoint: stored.endpoint })),
@@ -245,7 +245,7 @@ test.group('HTTP | push', (group) => {
 
   test('an endpoint another user had moves to the one who subscribes', async ({ assert }) => {
     const { as, push } = await setup()
-    const hers = await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null })
+    const hers = (await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null }))!
     const res = await as('1').post('/push/subscribe', browser({ endpoint: hers.endpoint }))
     assert.equal(res.status, 200)
     assert.isFalse(await push.hasDevices(sophie))
@@ -257,7 +257,7 @@ test.group('HTTP | push', (group) => {
   }) => {
     const { as, push } = await setup()
     const first = await as('1').post('/push/subscribe', browser())
-    const other = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null })
+    const other = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
     const renewed = browser()
     await as('1', deviceCookie(first)!.header).post('/push/subscribe', renewed)
     assert.sameMembers(await idsOf(push, me), [
@@ -316,8 +316,8 @@ test.group('HTTP | push', (group) => {
     const { as, push } = await setup()
     const body = browser()
     const first = await as('1').post('/push/subscribe', body)
-    const other = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null })
-    const hers = await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null })
+    const other = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
+    const hers = (await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null }))!
 
     const res = await as('1', deviceCookie(first)!.header).post('/push/unsubscribe', {
       endpoint: body.endpoint,
@@ -337,7 +337,7 @@ test.group('HTTP | push', (group) => {
     const { as, push } = await setup()
     const body = browser()
     const hers = await as('2').post('/push/subscribe', body)
-    const mine = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null })
+    const mine = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
 
     const res = await as('1', deviceCookie(hers)!.header).post('/push/release', {
       endpoint: body.endpoint,
@@ -362,7 +362,7 @@ test.group('HTTP | push', (group) => {
 
   test("GET /push/devices lists the user's devices only", async ({ assert }) => {
     const { as, push } = await setup()
-    const mine = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: CHROME })
+    const mine = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: CHROME }))!
     await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null })
     const res = await as('1').get('/push/devices')
     assert.equal(res.status, 200)
@@ -384,8 +384,8 @@ test.group('HTTP | push', (group) => {
     const { as, push } = await setup()
     const body = browser()
     const first = await as('1').post('/push/subscribe', body)
-    const phone = await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null })
-    const hers = await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null })
+    const phone = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
+    const hers = (await push.subscribe(sophie, browser(), { origin: ORIGIN, userAgent: null }))!
 
     const removed = await as('1').delete(`/push/devices/${phone.id}`)
     assert.equal(removed.status, 200)

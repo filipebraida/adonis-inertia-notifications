@@ -445,16 +445,30 @@ function resolvePause(pause: InboxConfig['pause'] | null): {
 function resolvePush(push: InboxConfig['push'] | null): {
   push: ResolvedInboxPush | null
   problems: string[]
+  withoutKeys: boolean
 } {
   // `null` is "off", as a resolved config holds it.
-  if (push === undefined || push === null) return { push: null, problems: [] }
+  if (push === undefined || push === null) return { push: null, problems: [], withoutKeys: false }
   if (!isPlainObject(push)) {
-    return { push: null, problems: ['"push" must be { publicKey, privateKey, subject, ... }'] }
+    return {
+      push: null,
+      problems: ['"push" must be { publicKey, privateKey, subject, ... }'],
+      withoutKeys: false,
+    }
   }
+  // A block whose keys and subject are all missing is off: the environment
+  // of a machine that has none (a developer's), which boots normally and
+  // says so once (the provider). Some of them only is a mistake.
+  const missing = (['publicKey', 'privateKey', 'subject'] as const).filter(
+    (key) => push[key] === undefined || push[key] === null || push[key] === ''
+  )
+  if (missing.length === 3) return { push: null, problems: [], withoutKeys: true }
   const problems: string[] = []
   for (const key of ['publicKey', 'privateKey'] as const) {
     if (typeof push[key] !== 'string' || push[key] === '') {
-      problems.push(`"push.${key}" must be set (generate a pair with "node ace inbox:push:vapid")`)
+      problems.push(
+        `"push.${key}" must be set (generate a pair with "node ace inbox:push:vapid"), or leave publicKey, privateKey and subject all unset to turn push off`
+      )
     }
   }
   const subject = push.subject as unknown
@@ -519,7 +533,20 @@ function resolvePush(push: InboxConfig['push'] | null): {
     value: String(push.privateKey ?? ''),
     enumerable: false,
   })
-  return { push: resolved, problems }
+  return { push: resolved, problems, withoutKeys: false }
+}
+
+/** Marks a resolved config whose `push` block had no keys and no subject (push off). */
+const PUSH_WITHOUT_KEYS = Symbol('adonis-inertia-notifications.pushWithoutKeys')
+
+/**
+ * Whether the config gave a `push` block whose keys and subject were all
+ * unset, which turns push off: the provider logs it once at boot.
+ *
+ * @internal
+ */
+export function pushWithoutKeys(config: ResolvedInboxConfig): boolean {
+  return (config as unknown as Record<symbol, unknown>)[PUSH_WITHOUT_KEYS] === true
 }
 
 /**
@@ -540,7 +567,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   })
   const { preferences, problems: preferenceProblems } = resolvePreferences(config)
   const { pause, problems: pauseProblems } = resolvePause(config.pause)
-  const { push, problems: pushProblems } = resolvePush(config.push)
+  const { push, problems: pushProblems, withoutKeys } = resolvePush(config.push)
   // `push` in a column's `via` names web push, which only exists while configured.
   // Read from the given channels: a table no category offers is still checked.
   const givenChannels = isPlainObject(config.preferences?.channels)
@@ -548,10 +575,17 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     : []
   const pushViaProblems = givenChannels
     .filter(
-      ([, channel]) =>
-        push === null && isStringList(channel?.via) && channel.via.includes(PUSH_CHANNEL)
+      ([key, channel]) =>
+        push === null &&
+        !withoutKeys &&
+        (isStringList(channel?.via) && channel.via.length > 0 ? channel.via : [key]).includes(
+          PUSH_CHANNEL
+        )
     )
-    .map(([key]) => `channel "${key}" covers "${PUSH_CHANNEL}", which needs the "push" config`)
+    .map(
+      ([key]) =>
+        `channel "${key}" covers "${PUSH_CHANNEL}", which needs the "push" config: "${PUSH_CHANNEL}" is reserved for web push, so configure "push", or rename it (a Facteur channel named "${PUSH_CHANNEL}" in config/notifications.ts and this column's key, or set its "via" to the Facteur channel names)`
+    )
   const resolved: ResolvedInboxConfig = {
     table: config.table ?? 'inbox_notifications',
     notifiableType: config.notifiableType ?? 'users',
@@ -603,5 +637,6 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   Object.defineProperty(resolved, RESOLVED, { value: true })
+  if (withoutKeys) Object.defineProperty(resolved, PUSH_WITHOUT_KEYS, { value: true })
   return resolved
 }

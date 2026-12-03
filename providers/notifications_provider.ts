@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { HttpContext, Router } from '@adonisjs/core/http'
 import type { ApplicationService } from '@adonisjs/core/types'
 
-import { defineConfig, PUSH_CHANNEL } from '../src/define_config.js'
+import { defineConfig, PUSH_CHANNEL, pushWithoutKeys } from '../src/define_config.js'
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
@@ -116,7 +116,7 @@ export default class NotificationsProvider {
     const known = new Set([
       ...Object.keys(channels),
       'inbox',
-      ...(manager.config.push ? [PUSH_CHANNEL] : []),
+      ...(manager.config.push || pushWithoutKeys(manager.config) ? [PUSH_CHANNEL] : []),
     ])
     let logger: { warn(message: string): void } | null = null
     for (const channel of preferences.channels) {
@@ -166,7 +166,17 @@ export default class NotificationsProvider {
    */
   async #wirePush(manager: InboxManager) {
     const push = manager.config.push
-    if (!push) return
+    if (!push) {
+      // A block without its keys and subject (a machine whose environment
+      // has none): push is off, said once so a deploy that forgot them shows.
+      if (pushWithoutKeys(manager.config)) {
+        const logger = await this.app.container.make('logger')
+        logger.warn(
+          'adonis-inertia-notifications: web push is off: "push" in config/inbox.ts has no keys and no subject (set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to turn it on)'
+        )
+      }
+      return
+    }
     const problem = vapidKeyProblem(push.publicKey, push.privateKey)
     if (problem !== null) throw new E_INBOX_INVALID_CONFIG([problem])
     manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))

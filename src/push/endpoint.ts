@@ -24,9 +24,11 @@ function matchesHost(host: string, pattern: string): boolean {
 /**
  * What is wrong with an endpoint, or `null`: it must be an `https` URL of
  * a push service in `hosts`, at most {@link MAX_ENDPOINT_LENGTH}
- * characters, without a user name or password, and written as the URL
- * parser writes it back (as browsers hand it), so the URL stored is the
- * very one the server calls later. The server calls no other host.
+ * characters, without a user name or password, a port or a fragment, and
+ * written as the URL parser writes it back (as browsers hand it), so the
+ * URL stored is the very one the server calls later. The server calls no
+ * other host, and only on the default port. The sender checks every stored
+ * endpoint again with this before it calls it.
  */
 export function endpointProblem(endpoint: unknown, hosts: string[]): string | null {
   if (typeof endpoint !== 'string' || endpoint === '') return 'the endpoint must be an https:// URL'
@@ -39,6 +41,10 @@ export function endpointProblem(endpoint: unknown, hosts: string[]): string | nu
     return 'the endpoint must not carry a user name or a password'
   }
   if (url.href !== endpoint) return 'the endpoint must be a URL as the browser writes it'
+  // A fragment gives a second row for one push resource (which `release`
+  // misses); a port lets the server call an allowed host on any port.
+  if (url.port !== '') return 'the endpoint must not name a port'
+  if (endpoint.includes('#')) return 'the endpoint must not carry a fragment'
   if (!hosts.some((pattern) => matchesHost(url.hostname, pattern))) {
     return `the push service "${url.hostname}" is not in "push.hosts"`
   }

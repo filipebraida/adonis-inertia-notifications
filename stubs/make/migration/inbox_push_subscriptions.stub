@@ -25,8 +25,9 @@ export default class extends BaseSchema {
       // The browser's keys, URL-safe base64: a P-256 point and 16 bytes.
       table.string('p256dh', 100).notNullable()
       table.string('auth', 50).notNullable()
-      // Where the browser subscribed from, for the absolute link of a push.
-      table.string('origin', 255).notNullable()
+      // Where the browser subscribed from, for the absolute link of a push
+      // (null when the request gave no http(s) origin: push.url is then used).
+      table.string('origin', 255).nullable()
       table.text('user_agent').nullable()
       // A DATETIME on MySQL: a browser may name a time past 2038.
       table.dateTime('expires_at').nullable()

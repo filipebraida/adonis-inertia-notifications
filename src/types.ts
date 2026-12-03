@@ -217,16 +217,22 @@ export interface InboxConfig {
 /** How urgently a push service should deliver a push (RFC 8030 `Urgency`). */
 export type InboxPushUrgency = 'very-low' | 'low' | 'normal' | 'high'
 
+/**
+ * Web push. The keys and the subject usually come from the environment
+ * (`env.get('VAPID_PUBLIC_KEY')`), which may not define them on every
+ * machine: with all three unset (or empty) push is off and the boot logs it
+ * once; with only some of them set the boot fails, naming what is missing.
+ */
 export interface InboxPushConfig {
   /** The VAPID public key: a P-256 point of 65 bytes, as URL-safe base64. */
-  publicKey: string
+  publicKey: string | undefined
   /** The VAPID private key: a P-256 scalar of 32 bytes, as URL-safe base64. */
-  privateKey: string
+  privateKey: string | undefined
   /**
    * Where a push service may reach the app's owner: a `mailto:` address or
    * an `https:` URL (Apple refuses `localhost` and example domains).
    */
-  subject: string
+  subject: string | undefined
   /** How long a push service keeps an undelivered push, in seconds. Defaults to 86400. */
   ttl?: number
   /** Defaults to `'normal'`. */

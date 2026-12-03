@@ -227,6 +227,26 @@ test.group('NotificationsProvider | web push', () => {
     await assert.doesNotReject(() => bootWith('better-sqlite3', { push: { ...keys, subject } }))
   })
 
+  // Task 2 review M3: a machine without the keys boots, push off, and says so once.
+  test('a push block without keys and subject boots with push off and one warning', async ({
+    assert,
+  }) => {
+    const warnings = await warningsAtBoot(
+      {
+        categories: { billing: { label: 'Billing' } },
+        preferences: { channels: { inbox: {}, push: { via: ['push'] } } },
+        push: { publicKey: undefined, privateKey: undefined, subject: undefined } as any,
+      },
+      { channels: { inbox: {} } }
+    )
+    const ours = warnings.filter((w) => w.includes('adonis-inertia-notifications'))
+    assert.lengthOf(ours, 1)
+    assert.include(ours[0], 'web push is off')
+    assert.include(ours[0], 'VAPID_PUBLIC_KEY')
+    const quiet = await warningsAtBoot({ push: { ...generateVapidKeys(), subject } })
+    assert.isEmpty(quiet.filter((w) => w.includes('adonis-inertia-notifications')))
+  })
+
   // Off = zero cost: no key check, no file read.
   test('without push nothing about it is read at boot', async ({ assert }) => {
     for (const [inbox, worker] of [

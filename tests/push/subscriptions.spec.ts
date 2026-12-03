@@ -4,6 +4,7 @@ import { v7 } from 'uuid'
 
 import { generateVapidKeys } from '../../src/push/keys.js'
 import { MAX_PUSH_DEVICES, endpointHash } from '../../src/push/push_manager.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef, PushSubscribeRequest } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -108,7 +109,7 @@ test.group('inbox.push | subscriptions', (group) => {
   test('stores the browser of the owner, by the SHA-256 of its endpoint', async ({ assert }) => {
     const { push, keys, meta, rows } = await setup()
     const body = browser()
-    const subscription = await push.subscribe(me, body, meta)
+    const subscription = (await push.subscribe(me, body, meta))!
 
     const [row] = await rows()
     assert.lengthOf(await rows(), 1)
@@ -131,7 +132,7 @@ test.group('inbox.push | subscriptions', (group) => {
   test('stores when the browser says the subscription expires', async ({ assert }) => {
     const { push, meta } = await setup()
     for (const ms of [1794996000000, 4070937600000, 253402214399000]) {
-      const subscription = await push.subscribe(me, browser({ expirationTime: ms }), meta)
+      const subscription = (await push.subscribe(me, browser({ expirationTime: ms }), meta))!
       assert.equal(subscription.expiresAt?.toMillis(), ms, String(ms))
     }
   })
@@ -170,6 +171,13 @@ test.group('inbox.push | subscriptions', (group) => {
       `https://fcm.googleapis.com/fcm/send/${'x'.repeat(2048)}`,
       'fcm.googleapis.com/fcm/send/x',
       '',
+      // Task 2 review M1: a fragment would give a second row for one push
+      // resource (which `release` misses), and a port would let the server
+      // call an allowed host on any port. Browsers hand neither.
+      'https://fcm.googleapis.com/fcm/send/x#a',
+      'https://fcm.googleapis.com/fcm/send/x#',
+      'https://web.push.apple.com:8080/x',
+      'https://fcm.googleapis.com:8443/fcm/send/x',
     ]) {
       await refuses(
         assert,
@@ -202,7 +210,7 @@ test.group('inbox.push | subscriptions', (group) => {
         hosts: ['push.acme.test'],
       },
     })
-    await push.subscribe(me, browser({ endpoint: 'https://push.acme.test:8443/s/1' }), meta)
+    await push.subscribe(me, browser({ endpoint: 'https://push.acme.test/s/1' }), meta)
     await assert.rejects(() =>
       push.subscribe(me, browser({ endpoint: 'https://fcm.googleapis.com/fcm/send/x' }), meta)
     )
@@ -242,8 +250,8 @@ test.group('inbox.push | subscriptions', (group) => {
     const { push, meta, rows } = await setup()
     const first = browser()
     const again = browser({ endpoint: first.endpoint })
-    const stored = await push.subscribe(me, first, meta)
-    const renewed = await push.subscribe(me, again, { origin: ORIGIN, userAgent: SAFARI_IPHONE })
+    const stored = (await push.subscribe(me, first, meta))!
+    const renewed = (await push.subscribe(me, again, { origin: ORIGIN, userAgent: SAFARI_IPHONE }))!
     const all = await rows()
     assert.lengthOf(all, 1)
     assert.equal(renewed.id, stored.id)
@@ -326,9 +334,17 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.deepEqual(await idsOf(push, me), [mine.id])
   })
 
+  // Each time is computed once: computing it again for the expectation read
+  // the clock again, and a second that ticked in between moved it (a flaky
+  // run on Postgres had every activeAt one second early).
   test('lists the devices of the owner, the most recently active first', async ({ assert }) => {
     const { push, store } = await setup()
-    const at = (n: number) => new Date(Math.floor(minutesAgo(n).getTime() / 1000) * 1000)
+    const now = Date.now()
+    const times = new Map<number, Date>()
+    const at = (n: number) => {
+      if (!times.has(n)) times.set(n, new Date(Math.floor((now - n * 60_000) / 1000) * 1000))
+      return times.get(n)!
+    }
     const phone = await store(me, { userAgent: SAFARI_IPHONE, updatedAt: at(10) })
     const laptop = await store(me, { updatedAt: at(5) })
     const unknown = await store(me, { userAgent: null, updatedAt: at(1) })
@@ -422,6 +438,52 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.equal(found?.id, mine.id)
     assert.isNull(await push.device(me, hers.hash))
     assert.isNull(await push.device(me, 'not a hash'))
+  })
+
+  // Task 2 review M5: the origin comes from request headers. Only an http(s)
+  // origin is kept, as the base of the links of the device's pushes; anything
+  // else is stored as null (the sender then needs "push.url").
+  test('keeps the origin only when it is an http(s) origin', async ({ assert }) => {
+    const { push, rows } = await setup()
+    const cases: Array<[string, string | null]> = [
+      ['https://app.acme.test', 'https://app.acme.test'],
+      ['http://localhost:3333', 'http://localhost:3333'],
+      ['https://app.acme.test/path', null],
+      ['https://app.acme.test/', null],
+      ['javascript:alert(1)', null],
+      ['null', null],
+      ['', null],
+      ['https://user@app.acme.test', null],
+      ['HTTPS://APP.ACME.TEST', null],
+      [`https://${'a'.repeat(250)}.test`, null],
+    ]
+    for (const [origin, stored] of cases) {
+      const body = browser()
+      const subscription = (await push.subscribe(me, body, { origin, userAgent: null }))!
+      assert.strictEqual(subscription.origin, stored, origin)
+      const all = await rows()
+      const row = all.find((one: any) => one.endpoint === body.endpoint)
+      assert.strictEqual(row.origin, stored, origin)
+    }
+  })
+
+  // Task 2 review M6: the row read back after the upsert is the owner's; an
+  // endpoint another request moved or removed in between answers null.
+  test("answers null when the row is no longer the owner's after the upsert", async ({
+    assert,
+  }) => {
+    const { push, db, meta } = await setup()
+    const body = browser()
+    const hooks = (push as any)[INBOX_TEST_HOOKS]()
+    hooks.afterUpsert(async () => {
+      await db
+        .from('inbox_push_subscriptions')
+        .where('endpoint_hash', endpointHash(body.endpoint))
+        .update({ notifiable_id: sophie.id })
+    })
+    assert.isNull(await push.subscribe(me, body, meta))
+    hooks.afterUpsert(null)
+    assert.isNotNull(await push.subscribe(me, browser(), meta))
   })
 
   test('refuses to subscribe while push is off', async ({ assert }) => {

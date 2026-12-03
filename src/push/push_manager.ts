@@ -13,6 +13,7 @@ import {
   E_INBOX_OWNER_TOO_LONG,
 } from '../errors.js'
 import { isDeadlock, MAX_OWNER_LENGTH, sqlDateTime } from '../inbox/inbox_query.js'
+import { INBOX_TEST_HOOKS } from '../inbox/internal.js'
 import type {
   InboxPushSettings,
   NotifiableRef,
@@ -43,6 +44,20 @@ const MAX_ORIGIN = 255
 /** How many times an upsert MySQL rolled back as a deadlock runs again. */
 const UPSERT_ATTEMPTS = 5
 
+/**
+ * The origin as stored: an `http(s)` origin (`https://app.acme.com`, the
+ * way `URL.origin` writes it) of at most 255 characters, else `null`. It
+ * comes from request headers, so anything else is dropped rather than
+ * kept as the base of a push's link (Task 2 review M5).
+ */
+export function storedOrigin(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '' || value.length > MAX_ORIGIN) return null
+  if (!URL.canParse(value)) return null
+  const url = new URL(value)
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  return url.origin === value ? value : null
+}
+
 /** An endpoint hash as the cookie and the table hold it. */
 const HASH = /^[0-9a-f]{64}$/
 
@@ -58,8 +73,12 @@ export function asEndpointHash(value: unknown): string | null {
 
 /** What `subscribe` needs besides the browser's subscription. */
 export type PushSubscribeContext = {
-  /** The origin the browser subscribed from (`https://app.acme.com`), at most 255 characters. */
-  origin: string
+  /**
+   * The origin the browser subscribed from (`https://app.acme.com`), the
+   * base of its pushes' links while `push.url` is unset. Stored only when it
+   * is an http(s) origin of at most 255 characters, else as `null`.
+   */
+  origin: string | null
   /** The browser's user agent, for the device list; cut to 1000 characters. */
   userAgent: string | null
   /**
@@ -80,6 +99,8 @@ export type PushSubscribeContext = {
 export class PushManager {
   #worker: { source: string; version: string } | null = null
   #workerUrl: (() => string) | null = null
+  /** Test hook: runs after `subscribe` wrote its row, before it reads it back. */
+  #afterUpsert: (() => Promise<void>) | null = null
 
   constructor(
     readonly config: ResolvedInboxConfig,
@@ -94,7 +115,7 @@ export class PushManager {
 
   /**
    * Stores the browser's subscription for the target's person and answers
-   * it. One row per endpoint (by its hash): an endpoint another person had
+   * it (`null` when another request moved or removed the row meanwhile). One row per endpoint (by its hash): an endpoint another person had
    * moves to this one (a browser has one endpoint), and one this person
    * had is renewed and becomes the most recently active. The subscription
    * the browser had before under another endpoint (`previous`) is removed
@@ -110,7 +131,7 @@ export class PushManager {
     target: NotifiableRef,
     request: PushSubscribeRequest,
     context: PushSubscribeContext
-  ): Promise<PushSubscription> {
+  ): Promise<PushSubscription | null> {
     const push = this.config.push
     if (!push) {
       throw new E_INBOX_INVALID_CONFIG([
@@ -134,12 +155,7 @@ export class PushManager {
         'expirationTime must be null or whole milliseconds up to the year 9999',
       ])
     }
-    const origin = context.origin
-    if (typeof origin !== 'string' || origin === '' || origin.length > MAX_ORIGIN) {
-      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([
-        `the origin must be at most ${MAX_ORIGIN} characters`,
-      ])
-    }
+    const origin = storedOrigin(context.origin)
 
     const owner = personScope(target)
     const hash = endpointHash(endpoint)
@@ -167,9 +183,14 @@ export class PushManager {
         .where('endpoint_hash', previous)
         .delete()
     }
+    await this.#afterUpsert?.()
+    // Scoped to the owner: a concurrent subscribe of another person (or a
+    // release) may have taken or removed the row since the upsert.
     const subscription = await PushSubscription.query({ client })
+      .where(owner)
       .where('endpoint_hash', hash)
-      .firstOrFail()
+      .first()
+    if (!subscription) return null
     await this.#keepNewest(client, owner, subscription.id)
     return subscription
   }
@@ -214,6 +235,15 @@ export class PushManager {
     const excess = others.slice(MAX_PUSH_DEVICES - 1).map((row: { id: string }) => row.id)
     if (excess.length === 0) return
     await client.from(this.config.pushTable).where(owner).whereIn('id', excess).delete()
+  }
+
+  /** @internal The package's own tests. */
+  [INBOX_TEST_HOOKS]() {
+    return {
+      afterUpsert: (hook: (() => Promise<void>) | null) => {
+        this.#afterUpsert = hook
+      },
+    }
   }
 
   /** Removes the person's subscription of this endpoint; whether there was one. */

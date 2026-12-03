@@ -104,10 +104,17 @@ export default defineConfig({
 
   // Web push: a notification on the user's devices with the app closed.
   // Generate the keys with "node ace inbox:push:vapid" and keep them in the
-  // environment (import env from '#start/env'). The subject is a mailto: or
-  // https: URL where a push service can reach you (not localhost). Off by
-  // default. A preferences column for it is declared like the others:
-  // push: { label: 'Push', via: ['push'] }.
+  // environment (import env from '#start/env'), declared optional in
+  // start/env.ts so a machine without them still boots:
+  //   VAPID_PUBLIC_KEY: Env.schema.string.optional(),
+  //   VAPID_PRIVATE_KEY: Env.schema.string.optional(),
+  //   VAPID_SUBJECT: Env.schema.string.optional(),
+  // With all three unset push is off (the boot logs it once); with only some
+  // of them set the boot fails, naming what is missing. The subject is a
+  // mailto: or https: URL where a push service can reach you (not
+  // localhost). Set "url" in production: it is the base of the links a push
+  // opens. Off by default. A preferences column for it is declared like the
+  // others: push: { label: 'Push', via: ['push'] }.
   // push: {
   //   publicKey: env.get('VAPID_PUBLIC_KEY'),
   //   privateKey: env.get('VAPID_PRIVATE_KEY'),

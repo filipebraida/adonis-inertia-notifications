@@ -25,9 +25,10 @@ export const config = defineConfig({
     channels: { inbox: { label: 'In the app' }, push: { label: 'Push', via: ['push'] } },
   },
   push: {
-    publicKey: env.get('VAPID_PUBLIC_KEY')!,
-    privateKey: env.get('VAPID_PRIVATE_KEY')!,
-    subject: 'mailto:ops@acme.test',
+    // Possibly undefined (a machine without the keys): all three unset is push off.
+    publicKey: env.get('VAPID_PUBLIC_KEY'),
+    privateKey: env.get('VAPID_PRIVATE_KEY'),
+    subject: env.get('VAPID_SUBJECT'),
     ttl: 3600,
     urgency: 'high',
     icon: '/icon.png',
@@ -81,7 +82,7 @@ export const payload: wire.PushPayload = {
 } satisfies PushPayload
 
 export function rejects() {
-  // @ts-expect-error the subject is required
+  // @ts-expect-error the subject is required (it may be undefined, not left out)
   defineConfig({ push: { publicKey: 'a', privateKey: 'b' } })
   // @ts-expect-error urgency is one of the RFC 8030 values
   defineConfig({ push: { publicKey: 'a', privateKey: 'b', subject: 's', urgency: 'urgent' } })

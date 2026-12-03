@@ -36,9 +36,12 @@ export class PushSubscription extends BaseModel {
   @column()
   declare auth: string
 
-  /** The origin the browser subscribed from, for the absolute link of a push. */
+  /**
+   * The origin the browser subscribed from, for the absolute link of a push
+   * while `push.url` is unset; `null` when the request gave no http(s) origin.
+   */
   @column()
-  declare origin: string
+  declare origin: string | null
 
   @column()
   declare userAgent: string | null

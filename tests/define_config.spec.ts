@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { defineConfig } from '../src/define_config.js'
+import { defineConfig, pushWithoutKeys } from '../src/define_config.js'
 
 test.group('defineConfig', () => {
   test('returns the defaults', ({ assert }) => {
@@ -909,6 +909,72 @@ test.group('defineConfig | push', () => {
       on.preferences!.channels.map((channel) => channel.via),
       [['inbox'], ['push']]
     )
+  })
+
+  // Task 2 review M3 (the controller's ruling): a machine without the keys
+  // boots with push off; a block with only some of them is a mistake.
+  test('is off when the keys and the subject are all missing', ({ assert }) => {
+    for (const block of [
+      { publicKey: undefined, privateKey: undefined, subject: undefined },
+      { publicKey: '', privateKey: '', subject: '' },
+      { publicKey: undefined, privateKey: '', subject: undefined, ttl: 60 },
+      {},
+    ]) {
+      const config = defineConfig({ push: block as any })
+      assert.isNull(config.push, JSON.stringify(block))
+      assert.isTrue(pushWithoutKeys(config), JSON.stringify(block))
+    }
+    assert.isFalse(pushWithoutKeys(defineConfig({})))
+    assert.isFalse(pushWithoutKeys(defineConfig({ push: PUSH })))
+    // Through defineConfig again, as the provider may.
+    assert.isTrue(pushWithoutKeys(defineConfig(defineConfig({ push: {} as any }))))
+  })
+
+  test('names what is missing when only some of the keys and the subject are set', ({ assert }) => {
+    const cases: Array<[Record<string, unknown>, string[], string[]]> = [
+      [{ ...PUSH, privateKey: undefined }, ['"push.privateKey"'], ['"push.publicKey"']],
+      [{ ...PUSH, publicKey: '' }, ['"push.publicKey"'], ['"push.privateKey"']],
+      [{ ...PUSH, subject: undefined }, ['"push.subject"'], ['"push.publicKey"']],
+      [
+        { publicKey: 'public', privateKey: undefined, subject: undefined },
+        ['"push.privateKey"', '"push.subject"'],
+        ['"push.publicKey"'],
+      ],
+    ]
+    for (const [block, named, notNamed] of cases) {
+      try {
+        defineConfig({ push: block as any })
+        assert.fail(`accepted ${JSON.stringify(block)}`)
+      } catch (error: any) {
+        assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+        for (const name of named) assert.include(error.message, name, JSON.stringify(block))
+        for (const name of notNamed) assert.notInclude(error.message, name, JSON.stringify(block))
+      }
+    }
+  })
+
+  test('a column covering "push" boots while push is off for missing keys', ({ assert }) => {
+    const preferences = {
+      channels: { inbox: { label: 'In the app' }, push: { label: 'Push', via: ['push'] } },
+    }
+    const categories = { billing: { label: 'Billing' } }
+    const config = defineConfig({ categories, preferences, push: { publicKey: undefined } as any })
+    assert.isNull(config.push)
+  })
+
+  // Task 2 review M7: a Stage 4 app with a column or a Facteur channel named
+  // "push" learns how to get out of it.
+  test('says how to rename a column or a Facteur channel named "push"', ({ assert }) => {
+    const preferences = { channels: { inbox: { label: 'In the app' }, push: { label: 'Push' } } }
+    const categories = { billing: { label: 'Billing' } }
+    try {
+      defineConfig({ categories, preferences })
+      assert.fail('accepted')
+    } catch (error: any) {
+      assert.include(error.message, 'reserved for web push')
+      assert.include(error.message, 'rename')
+      assert.include(error.message, 'via')
+    }
   })
 
   test('a resolved config goes through again unchanged', ({ assert }) => {
