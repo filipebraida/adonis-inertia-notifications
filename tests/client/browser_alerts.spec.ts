@@ -9,6 +9,7 @@ import * as workerThreads from 'node:worker_threads'
 import { test } from '@japa/runner'
 
 import {
+  ALERTS_HIDDEN_MESSAGE,
   ALERTS_LOCK,
   connectBrowserAlerts,
   electTab,
@@ -19,6 +20,8 @@ import {
 } from '../../src/client/core/browser_alerts.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import type { InboxItem } from '../../src/wire.ts'
+import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
+import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
 import { FakeLockManager } from './fake_locks.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 import { BASE_URL, scratchDir } from '../helpers.ts'
@@ -187,6 +190,29 @@ function browser() {
       : Promise.resolve()
   }
 
+  // The browser's BroadcastChannel, between the tabs of this browser only:
+  // a message reaches every other open channel of the name, a task later.
+  const channels = new Set<WorldChannel>()
+  const broadcasts: unknown[] = []
+  class WorldChannel {
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    constructor(readonly name: string) {
+      channels.add(this)
+    }
+    postMessage(data: unknown) {
+      broadcasts.push(data)
+      for (const other of channels) {
+        if (other === this || other.name !== this.name) continue
+        setTimeout(() => {
+          if (channels.has(other)) other.onmessage?.({ data: structuredClone(data) })
+        })
+      }
+    }
+    close() {
+      channels.delete(this)
+    }
+  }
+
   const navigator = {
     get locks() {
       return world.locks
@@ -217,6 +243,7 @@ function browser() {
       Audio: FakeAudio,
       MutationObserver: null,
       window: { focus: () => void focused.push(name) },
+      BroadcastChannel: WorldChannel as unknown as typeof BroadcastChannel,
       storage,
       now: () => world.time,
       wallNow: () => world.wall ?? world.time,
@@ -249,6 +276,9 @@ function browser() {
 
   return Object.assign(world, {
     tab,
+    channels,
+    broadcasts,
+    Channel: WorldChannel as unknown as typeof BroadcastChannel,
     Notification: FakeNotification,
     navigator,
     storageApi: storage,
@@ -1321,7 +1351,107 @@ test.group('browser alerts | sound window (fix round 1)', () => {
   })
 })
 
-test.group('browser alerts | the holder is a visible tab (fix round 1)', () => {
+/**
+ * Election sequences of fix round 2, run on the fake Web Locks with the
+ * fake channel, and again on Node's own LockManager and BroadcastChannel.
+ */
+/** Elections a test started, stopped after it even when an assertion fails. */
+const running = new Set<{ stop(): void }>()
+function tracked<T extends { stop(): void }>(election: T): T {
+  running.add(election)
+  return election
+}
+
+function runtimes() {
+  const real = workerThreads as unknown as {
+    locks: FakeLockManager
+    BroadcastChannel: typeof BroadcastChannel
+  }
+  return [
+    { label: 'fake', locks: new FakeLockManager(), Channel: browser().Channel },
+    { label: 'node', locks: real.locks, Channel: real.BroadcastChannel },
+  ]
+}
+
+test.group('browser alerts | the holder is a visible tab (fix round 2)', (group) => {
+  // A failed assertion must not leave two tabs stealing from each other.
+  group.each.teardown(() => {
+    for (const election of running) election.stop()
+    running.clear()
+  })
+
+  test('three tabs: the hidden holder hands over to the visible tab, not the older hidden one', async ({
+    assert,
+  }) => {
+    for (const { label, locks, Channel } of runtimes()) {
+      const name = `r2-three-${Math.random()}`
+      const pageA = fakePage('visible')
+      const pageB = fakePage('hidden')
+      const pageC = fakePage('hidden')
+      const b = tracked(electTab(name, pageB, locks, Channel))
+      await settle()
+      const a = tracked(electTab(name, pageA, locks, Channel))
+      await settle()
+      const c = tracked(electTab(name, pageC, locks, Channel))
+      await settle()
+      // C is looked at (another window), then A again: C waits, visible.
+      pageC.show()
+      await settle()
+      pageA.show()
+      await settle()
+      assert.deepEqual([a.elected(), b.elected(), c.elected()], [true, false, false], label)
+      pageA.hide()
+      await settle()
+      assert.deepEqual([a.elected(), b.elected(), c.elected()], [false, false, true], label)
+      for (const t of [a, b, c]) t.stop()
+      await settle()
+    }
+  })
+
+  test('a hidden-visible-hidden flip leaves no hidden holder while a visible tab waits', async ({
+    assert,
+  }) => {
+    for (const { label, locks, Channel } of runtimes()) {
+      const name = `r2-flip-${Math.random()}`
+      const pageX = fakePage('visible')
+      const pageW = fakePage('hidden')
+      const x = tracked(electTab(name, pageX, locks, Channel))
+      await settle()
+      const w = tracked(electTab(name, pageW, locks, Channel))
+      await settle()
+      pageW.show()
+      await settle()
+      pageX.hide()
+      pageX.show()
+      await settle()
+      // X holds, W is visible and waits.
+      assert.deepEqual([x.elected(), w.elected()], [true, false], label)
+      pageX.hide()
+      await tick()
+      pageX.show()
+      pageX.hide()
+      await settle()
+      assert.deepEqual([x.elected(), w.elected()], [false, true], label)
+      x.stop()
+      w.stop()
+      await settle()
+    }
+  })
+
+  test('a lone holder that goes hidden keeps the lock: no moment without one', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+    await t.arrive('lone')
+    assert.lengthOf(b.shown, 1)
+  })
+
   /** Window B is visible and elected; window A, waiting, is restored and takes over. */
   async function twoWindows() {
     const b = browser()
@@ -1335,7 +1465,7 @@ test.group('browser alerts | the holder is a visible tab (fix round 1)', () => {
     return { b, winA, winB }
   }
 
-  test('the elected window hidden while another is visible: the visible one holds it', async ({
+  test('A elected, B visible in another window, A goes hidden: B takes it, sounds, no system notification', async ({
     assert,
   }) => {
     const { b, winA, winB } = await twoWindows()
@@ -1347,7 +1477,7 @@ test.group('browser alerts | the holder is a visible tab (fix round 1)', () => {
     assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 1 })
   })
 
-  test('both hidden: exactly one holds it and shows one notification', async ({ assert }) => {
+  test('every tab hidden: exactly one holder, one notification', async ({ assert }) => {
     const { b, winA, winB } = await twoWindows()
     winA.page.hide()
     await settle()
@@ -1368,14 +1498,155 @@ test.group('browser alerts | the holder is a visible tab (fix round 1)', () => {
     assert.lengthOf(b.shown, 1)
   })
 
-  test('alone, a tab that goes hidden gets the lock back', async ({ assert }) => {
+  test('a visible tab with its alerts off ignores the broadcast', async ({ assert }) => {
+    const b = browser()
+    const holder = b.tab({ desktopNotifications: true }, { name: 'H' })
+    await settle()
+    const off = b.tab({ desktopNotifications: true }, { visibility: 'hidden' })
+    await settle()
+    off.alerts.configure({ desktopNotifications: false })
+    off.page.show()
+    holder.page.hide()
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+    await holder.arrive('ig')
+    assert.lengthOf(b.shown, 1)
+  })
+
+  test('a visible waiting tab ignores the cross-tab relay’s messages', async ({ assert }) => {
+    for (const { label, locks, Channel } of runtimes()) {
+      const name = `r2-relay-${Math.random()}`
+      const holder = tracked(electTab(name, fakePage('visible'), locks, Channel))
+      await settle()
+      const waitingPage = fakePage('hidden')
+      const waiting = tracked(electTab(name, waitingPage, locks, Channel))
+      await settle()
+      // Visible without an event (another window), waiting.
+      ;(waitingPage as { visibilityState: DocumentVisibilityState }).visibilityState = 'visible'
+      const relay = new Channel(name)
+      relay.postMessage({
+        tab: 'other',
+        scope: 'x',
+        msg: { event: 'changed', change: { action: 'read', ids: [] }, counts: counts(0, 0) },
+      })
+      await settle()
+      assert.deepEqual([holder.elected(), waiting.elected()], [true, false], label)
+      relay.close()
+      holder.stop()
+      waiting.stop()
+      await settle()
+    }
+  })
+
+  test('a hidden tab that hears the broadcast does nothing: the hidden holder keeps it', async ({
+    assert,
+  }) => {
+    for (const { label, locks, Channel } of runtimes()) {
+      const name = `r2-hidden-${Math.random()}`
+      const holderPage = fakePage('visible')
+      const holder = tracked(electTab(name, holderPage, locks, Channel))
+      await settle()
+      const other = tracked(electTab(name, fakePage('hidden'), locks, Channel))
+      await settle()
+      holderPage.hide()
+      await settle()
+      assert.deepEqual([holder.elected(), other.elected()], [true, false], label)
+      holder.stop()
+      other.stop()
+      await settle()
+    }
+  })
+
+  test('the cross-tab relay (an older tab’s reader) ignores the alerts’ message', async ({
+    assert,
+  }) => {
+    FakeBroadcastChannel.reset()
+    const reader = inboxWith()
+    reader.api.hydrate(prop({ counts: counts(2, 2) }))
+    let received = 0
+    const receive = reader.api.receive
+    reader.api.receive = (...args) => (received++, receive(...args))
+    const off = connectCrossTab(reader.api, {
+      BroadcastChannel: FakeBroadcastChannel as unknown as typeof BroadcastChannel,
+    })
+    const sender = new FakeBroadcastChannel('adonis-inertia-notifications')
+    sender.postMessage(ALERTS_HIDDEN_MESSAGE)
+    await settle()
+    assert.equal(received, 0)
+    assert.deepEqual(reader.api.store.getSnapshot().counts.unread, 2)
+    off()
+    sender.close()
+  })
+})
+
+test.group('browser alerts | fix round 2', () => {
+  test('completing an action item closes its system notification', async ({ assert }) => {
     const b = browser()
     const t = b.tab({ desktopNotifications: true })
     await settle()
     t.page.hide()
+    await t.arrive('cp1')
+    await t.arrive('cp2')
+    await t.api.receive(
+      { event: 'changed', change: { action: 'complete', ids: ['cp1'] }, counts: counts(1, 1, 90) },
+      'realtime'
+    )
+    assert.deepEqual(
+      b.shown.map(({ closed }) => closed),
+      [true, false]
+    )
+  })
+
+  test('an item back under a new id closes the old id’s notification', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
     await settle()
-    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
-    await t.arrive('v4')
-    assert.lengthOf(b.shown, 1)
+    t.page.hide()
+    await t.arrive('old')
+    t.table[`get ${BASE}/new`] = ok({ item: item('new', { url: '/invoices/new' }) })
+    await t.api.receive(
+      { event: 'arrived', id: 'new', replaces: 'old', counts: counts(1, 1, 90) },
+      'realtime'
+    )
+    await tick()
+    assert.deepEqual(
+      b.shown.map(({ options, closed }) => [options.tag, closed]),
+      [
+        ['old', true],
+        ['new', false],
+      ]
+    )
+  })
+
+  test('an attach with every alert off neither marks the window nor replaces a live one', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const win = { focus() {} }
+    const alone = b.tab({}, { env: { window: win } })
+    alone.alerts.configure({ sound: false, titleCount: false })
+    assert.deepEqual(Object.getOwnPropertySymbols(win), [])
+
+    const live = b.tab({ titleCount: true }, { env: { window: win } })
+    b.tab({}, { env: { window: win } })
+    b.tab({ sound: false }, { env: { window: win } })
+    live.api.hydrate(prop({ counts: counts(4, 4, 1) }))
+    assert.equal(live.page.title, '(4) Dashboard')
+  })
+
+  test('after a user switch, a dismissed notification’s click opens nothing', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true }, { name: 'main' })
+    await settle()
+    t.page.hide()
+    await t.arrive('gen')
+    b.shown[0].dismiss()
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    b.shown[0].click()
+    await tick()
+    assert.deepEqual(b.focused, [])
+    assert.deepEqual(t.bindings.visits, [])
   })
 })
