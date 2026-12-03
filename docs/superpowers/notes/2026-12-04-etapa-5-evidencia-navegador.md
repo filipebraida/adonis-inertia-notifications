@@ -220,7 +220,7 @@ This is the second half of the done criterion (decision 24). Only the author can
 
 1. In `apps/web`, generate a pair: `node ace inbox:push:vapid`. Put the printed `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` lines in `apps/web/.env`, and set `VAPID_SUBJECT=mailto:<an address on a domain you own>` (not `localhost`, not `example.com`). `APP_URL` stays `http://localhost:3333` (localhost counts as secure, so push works there over plain http).
 2. Restart `pnpm dev` (the three variables are read at boot). The boot no longer prints "web push is off".
-3. `node ace inbox:push:check` (from `apps/web`): every line `[ success ]`, ending with "Web push is ready". The "Links" line shows `http://localhost:3333`. Exit code 0.
+3. `node ace inbox:push:check` (from `apps/web`): every line `[ success ]`, ending with "Web push is ready". The "Links" line shows each device's origin (the kit no longer sets `push.url`; before a device subscribes it says there is nothing to check yet). Exit code 0.
 4. Your admin's id, for the commands below: `docker exec adonisjs-starter-kit_pgsql psql -U <your db user> -d <your dev db> -tAc "select id from users where email='admin@repo.com'"` (or pgAdmin on :5050).
 
 **The run (Chrome; then the same in Firefox if you can)**
