@@ -67,7 +67,7 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
       owner: { type: 'users', id: '1' },
       tenantId: null,
       id: row!.id,
-      exempt: false,
+      critical: false,
     })
     // Nothing secret, no text of the notification.
     assert.notInclude(jobs[0], 'INV-7')
@@ -137,8 +137,31 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     await device(me)
     await manager.setPreferences(me, { preferences: { billing: { push: false } } })
     await manager.store(me, invoice().push()[MARK_CRITICAL]())
-    assert.isTrue(job().exempt)
+    assert.isTrue(job().critical)
     await manager.push.deliver(job())
+    assert.lengthOf(service.received, 1)
+  })
+
+  // Re-review of fix wave A, N4: a job is data that crossed a queue. Whether
+  // the row's category is locked is read from the config and the row again;
+  // only `critical`, which no row stores, travels in the job.
+  test('a job claiming an exemption the row does not have pushes nothing past the preference', async ({
+    assert,
+  }) => {
+    const { manager, device, service, job } = await queued({
+      ...WITH_PUSH_COLUMN,
+      categories: { ...CATEGORIES, security: { label: 'Security', locked: true } },
+    })
+    await device(me)
+    await manager.store(me, invoice().push())
+    await manager.setPreferences(me, { preferences: { billing: { push: false } } })
+    await manager.push.deliver({ ...job(), exempt: true, critical: false } as PushJob)
+    assert.lengthOf(service.received, 0)
+
+    // A locked category is exempt from what the row and the config say.
+    await manager.store(me, invoice('Sign-in from a new device').category('security').push())
+    assert.isFalse(job(1).critical)
+    await manager.push.deliver(job(1))
     assert.lengthOf(service.received, 1)
   })
 
@@ -161,7 +184,7 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
       owner: { type: 'users', id: '1' },
       tenantId: null,
       id: row!.id,
-      exempt: false,
+      critical: false,
     }
     for (const bad of [
       null,
@@ -172,7 +195,8 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
       { ...good, owner: null },
       { ...good, tenantId: 7 },
       { ...good, id: '' },
-      { ...good, exempt: 'no' },
+      { ...good, critical: 'no' },
+      { kind: good.kind, owner: good.owner, tenantId: null, id: good.id },
     ]) {
       await assert.rejects(
         () => manager.push.deliver(bad as never),

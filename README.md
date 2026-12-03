@@ -1344,7 +1344,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `push.forgetDevice(ctx)`                                                                                                         | What a sign-out does to this browser's device: clears the cookie on this response, removes the device, never rejects. See [Shared computers](#shared-computers).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `push.send(target, payload)` / `push.sendTest(target)`                                                                           | Send a payload (or the test push) to every device of the target's person now, and answer what happened to each (`PushResult[]`: `subscription`, `status`, `delivered`, `removed`, `skipped`, `reason`). Inbox notifications push on their own (`.push()`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `push.settled()`                                                                                                                 | Settles once every push dispatched so far is done. See [Sending in scripts and transactions](#sending-in-scripts-and-transactions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `push.deliver(job)`                                                                                                              | Sends the push a `PushJob` describes (what `push.dispatch` got): reads the row again and pushes it only if it still may (not gone, read, archived or quiet; the owner's push preference, unless `exempt`; the devices). For a queue's worker in another process. See [Large sends](#large-sends).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `push.deliver(job)`                                                                                                              | Sends the push a `PushJob` describes (what `push.dispatch` got): reads the row again and pushes it only if it still may (not gone, read, archived or quiet; the owner's push preference, unless the row's category is locked or the job says `critical`; the devices). Not counted by `settled()`. For a queue's worker in another process. See [Large sends](#large-sends).                                                                                                                                                                                                                                                                                                                                                                                |
 | `push.enabled`                                                                                                                   | Whether push is configured.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `prune(days?)`                                                                                                                   | Delete items read or archived more than `days` ago (default `pruneAfterDays`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
@@ -3010,7 +3010,9 @@ For large sends, send the notifications from your queue's jobs (a job
 per batch of recipients) and await `inbox.push.settled()` at the end of
 each job, so a job ends only once its pushes are out. Or hand each push
 to your queue: `push.dispatch(send, job)` replaces the default
-dispatcher, and gets each push twice over, use one or the other:
+dispatcher, and gets each push in two forms. For each push, call **either**
+`send()` in this process **or** `inbox.push.deliver(job)` in a worker,
+never both: both push it twice.
 
 - `send`, its sending in this process, a function that never rejects (it
   logs its own failures) and is counted by `settled()` once it starts.
@@ -3018,17 +3020,21 @@ dispatcher, and gets each push twice over, use one or the other:
   process). Being a function, it cannot be stored by a queue that
   persists its jobs.
 - `job`, the same push as plain JSON (`PushJob`:
-  `{ kind: 'adonis-inertia-notifications:push', owner: { type, id }, tenantId, id, exempt }`,
-  the row's owner, tenant and id, and whether the send was critical or of
-  a locked category; nothing secret, no text). Store it in a queue that
+  `{ kind: 'adonis-inertia-notifications:push', owner: { type, id }, tenantId, id, critical }`,
+  the row's owner, tenant and id, and whether the send was critical;
+  nothing secret, no text). Store it in a queue that
   persists its jobs (Redis, a database), and have its worker, in any
   process, call `await inbox.push.deliver(job)`. That reads the row again:
   one that is gone, read or archived by then pushes nothing, nor one that
   arrived quietly, nor one whose owner turned the push off meanwhile
-  (unless `exempt`); the devices are read then, and the dead ones are
-  removed as in a direct send. It never rejects for a failed send (logged),
-  only for something that is not such a job (a `TypeError`). `settled()`
-  does not wait for a job: the queue does.
+  (unless the row's category is locked, which is read again from your
+  config and the row, or the job says `critical`); the devices are read
+  then, and the dead ones are removed as in a direct send. It never
+  rejects for a failed send (logged), only for something that is not such
+  a job (a `TypeError`). `deliver(job)` is not counted by `settled()`: the
+  queue awaits it. The job is trusted as far as `critical` goes (no row
+  stores it, so a job claiming it skips the owner's push preference):
+  keep the queue private, and never build a job from a request.
 
 <!-- mirror: tests/types/readme/push_queue.ts -->
 

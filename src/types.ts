@@ -358,10 +358,12 @@ export type PushJob = {
   /** The row's id. */
   id: string
   /**
-   * The send was critical or of a locked category: the owner's push
-   * preference does not apply to it, as for a direct send.
+   * The send was critical (which no row stores): the owner's push
+   * preference does not apply to it, as for a direct send. Whether the
+   * row's category is locked is read again when the job runs, not taken
+   * from it. Trusted: a job must come from the app's own queue.
    */
-  exempt: boolean
+  critical: boolean
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */

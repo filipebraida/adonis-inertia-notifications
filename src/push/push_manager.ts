@@ -427,9 +427,14 @@ export class PushManager {
    * row is read again, by its owner, tenant and id; a row that is gone,
    * read, archived, or arrived quietly (quiet, a pause, over the throttle)
    * pushes nothing, nor does one whose owner's push preference is now off
-   * (unless the send was critical or of a locked category), or while push
-   * is off; the devices are read then. Sent like a direct push: the dead
+   * (unless the row's category is locked, read from the config and the
+   * row, or the job says the send was `critical`), or while push is off;
+   * the devices are read then. Sent like a direct push: the dead
    * subscriptions are removed, and every failure is logged, never thrown.
+   *
+   * The job is trusted as far as `critical` goes (no row stores it): take
+   * jobs only from the app's own queue, never from a request. Its other
+   * fields only name a row, read again by its owner.
    *
    * Rejects (a `TypeError`) only for something that is not such a job.
    *
@@ -924,10 +929,10 @@ function pushJobOf(value: unknown): PushJob {
     !nonEmpty(owner.id) ||
     !(job.tenantId === null || nonEmpty(job.tenantId)) ||
     !nonEmpty(job.id) ||
-    typeof job.exempt !== 'boolean'
+    typeof job.critical !== 'boolean'
   ) {
     throw new TypeError(
-      `adonis-inertia-notifications: inbox.push.deliver() takes the job push.dispatch was given ({ kind: '${PUSH_JOB_KIND}', owner: { type, id }, tenantId, id, exempt }), as JSON.parse(JSON.stringify(job)) gives it back`
+      `adonis-inertia-notifications: inbox.push.deliver() takes the job push.dispatch was given ({ kind: '${PUSH_JOB_KIND}', owner: { type, id }, tenantId, id, critical }), as JSON.parse(JSON.stringify(job)) gives it back`
     )
   }
   return {
@@ -935,7 +940,7 @@ function pushJobOf(value: unknown): PushJob {
     owner: { type: owner.type, id: owner.id },
     tenantId: job.tenantId as string | null,
     id: job.id,
-    exempt: job.exempt,
+    critical: job.critical,
   }
 }
 

@@ -345,15 +345,15 @@ function isNested(trx: TransactionClientContract): boolean {
   return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
 }
 
-/**
- * The outermost transaction of a savepoint, as knex holds it: its
- * `executionPromise` settles once it committed or rolled back.
- */
 /** Whether a query client is a transaction that already ended (committed or rolled back). */
 function finished(client: QueryClientContract): boolean {
   return client.isTransaction && (client as TransactionClientContract).isCompleted === true
 }
 
+/**
+ * The outermost transaction of a savepoint, as knex holds it: its
+ * `executionPromise` settles once it committed or rolled back.
+ */
 function rootTransaction(trx: TransactionClientContract): { executionPromise: Promise<unknown> } {
   type Knex = { parentTransaction?: Knex; executionPromise: Promise<unknown> }
   let current = trx.knexClient as unknown as Knex
@@ -916,7 +916,12 @@ export class InboxManager {
         owner: { type: target.type, id: target.id },
         tenantId: target.tenantId ?? null,
         id: row.id,
-        exempt,
+        // Only what no row stores travels: a locked category is read again
+        // from the row when the job runs (a notification whose own category
+        // locks it, though the row has none, counts as critical here).
+        critical:
+          message.isCritical() ||
+          (exempt && !isLockedCategory(this.config.categories, row.category)),
       }
       this.push.dispatch(async () => {
         const client = await this.#connectionAfterCommit()
@@ -958,7 +963,8 @@ export class InboxManager {
    * row is read again by its owner, tenant and id. One that is gone, read
    * or archived pushes nothing, nor one that arrived quietly (`quiet`, a
    * pause, over the throttle: the flags it was stored with), nor one whose
-   * owner's push preference is off now (unless the job is `exempt`).
+   * owner's push preference is off now (unless the row's category is
+   * locked, read here, or the job says the send was `critical`).
    */
   async #deliverJob(job: PushJob): Promise<void> {
     const target: NotifiableRef = { type: job.owner.type, id: job.owner.id, tenantId: job.tenantId }
@@ -970,7 +976,8 @@ export class InboxManager {
     if (!row || row.readAt !== null || row.archivedAt !== null || row.quiet || row.throttled) {
       return
     }
-    if (!job.exempt && !(await this.#pushAllowed(client, target, row, undefined))) return
+    const exempt = job.critical || isLockedCategory(this.config.categories, row.category)
+    if (!exempt && !(await this.#pushAllowed(client, target, row, undefined))) return
     await this.push.deliverRow(target, row)
   }
 
