@@ -39,6 +39,7 @@ import {
   type ItemControl,
   type SnoozeOption,
 } from '../ui/inbox_item.js'
+import { focusQuietly } from '../ui/overlay.js'
 import * as styles from './classes.js'
 import type { InboxClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
@@ -287,7 +288,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       const active = document.activeElement
       if (!blurred && (active === null || active === document.body)) {
         const row = root.current?.closest<HTMLElement>('[data-inbox-item]') ?? null
-        ;(snoozeButton() ?? row)?.focus({ preventScroll: true })
+        focusQuietly(snoozeButton() ?? row, { preventScroll: true })
       }
     }
     return undefined
@@ -297,7 +298,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       void runItemControl(actions, 'unsnooze', id)
     } else if (options) {
       // From a time (H while one has the focus): the focus goes back to the button.
-      snoozeButton()?.focus()
+      focusQuietly(snoozeButton())
       setOptions(null)
     } else {
       setUpdated(false)
@@ -320,7 +321,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       setOptions(fresh)
       return
     }
-    snoozeButton()?.focus()
+    focusQuietly(snoozeButton())
     setOptions(null)
     void runItemControl(actions, 'snooze', item, until)
   }
@@ -330,7 +331,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.preventDefault()
     event.stopPropagation()
-    snoozeButton()?.focus()
+    focusQuietly(snoozeButton())
     setOptions(null)
   }
   // Focus that leaves the item closes its times (a click elsewhere, Tab

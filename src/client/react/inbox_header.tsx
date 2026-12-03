@@ -35,7 +35,7 @@ import {
   type PauseChoice,
 } from '../ui/inbox_header.js'
 import { badgeText } from '../ui/notification_center.js'
-import { supportsPopover } from '../ui/overlay.js'
+import { focusQuietly, holdQuietFocus, releaseQuietFocus, supportsPopover } from '../ui/overlay.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
@@ -251,7 +251,13 @@ export function InboxHeader({
       popover: () => menuElement.current,
       position: { placement: 'bottom-end', offset: 4 },
       menu: true,
-      onOpenChange: setMenuOpen,
+      // Closing gives the focus back to the button right after this, and
+      // that focus shows no tooltip (see `holdQuietFocus`).
+      onOpenChange: (next) => {
+        if (!next) holdQuietFocus(menuButton.current)
+        setMenuOpen(next)
+      },
+      onClosed: () => releaseQuietFocus(menuButton.current),
     }))
 
   useLayoutEffect(() => {
@@ -336,7 +342,7 @@ export function InboxHeader({
   const resume = (event: MouseEvent<HTMLButtonElement>) => {
     const around = event.currentTarget.closest<HTMLElement>('[data-inbox-panel], [data-inbox-page]')
     void state.resume()
-    ;(menuButton.current ?? around ?? headerElement.current)?.focus()
+    focusQuietly(menuButton.current ?? around ?? headerElement.current)
   }
 
   // The paused line's time: the server's (the counts' stamp) on the server

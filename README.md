@@ -3420,7 +3420,10 @@ actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined
 - The icon-only controls show a tooltip with their name and shortcut
   (`<Tooltip>`, a `popover="manual"`), or a `title` without the Popover API.
   The control's accessible name already says it, so the tooltip is not
-  referred to with `aria-describedby`.
+  referred to with `aria-describedby`. It shows on hover and on keyboard
+  focus the user moves there, not on the focus a component gives back
+  (the snooze times or the "More actions" menu closing, Resume): one
+  Escape then closes the panel.
 - The title starts with a screen-reader-only "Unread:" on unread items, so
   in tests query the title by `[data-inbox-title]`, not by its text.
 

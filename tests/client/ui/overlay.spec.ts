@@ -1,7 +1,13 @@
 // Adapted from inertiaui/notifications (js/overlay.ts behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
-import { createInboxTooltip, type InboxTooltipOptions } from '../../../src/client/ui/overlay.ts'
+import {
+  createInboxTooltip,
+  focusQuietly,
+  holdQuietFocus,
+  releaseQuietFocus,
+  type InboxTooltipOptions,
+} from '../../../src/client/ui/overlay.ts'
 
 type ControllerOptions = Parameters<NonNullable<InboxTooltipOptions['createController']>>[0]
 
@@ -98,6 +104,34 @@ test.group('notification center: tooltip', () => {
     visible = true
     tooltip.onFocusIn(focusOn(button))
     assert.deepEqual(t.created[0]!.calls, ['focusin'])
+  })
+
+  // Fails if the focus the component gives back (a menu closing) shows the
+  // tooltip, or if the mark outlives it and hides a later keyboard focus.
+  test('a focus the component gives back shows no tooltip; the next one does', ({ assert }) => {
+    const t = setup()
+    const tooltip = t.build()
+    const button = document.createElement('button')
+    const matches = button.matches.bind(button)
+    button.matches = ((selector: string) =>
+      selector === ':focus-visible' ? true : matches(selector)) as typeof button.matches
+    button.addEventListener('focusin', (event) => tooltip.onFocusIn(event))
+    document.body.append(button)
+    try {
+      holdQuietFocus(button)
+      tooltip.onFocusIn(focusOn(button))
+      releaseQuietFocus(button)
+      focusQuietly(button)
+      assert.lengthOf(t.created, 0)
+      tooltip.onFocusIn(focusOn(button))
+      assert.deepEqual(t.created[0]!.calls, ['focusin'])
+      // Nothing to focus: nothing happens.
+      focusQuietly(null)
+      holdQuietFocus(undefined)
+      releaseQuietFocus(null)
+    } finally {
+      button.remove()
+    }
   })
 
   test('one tooltip shows at a time', ({ assert }) => {

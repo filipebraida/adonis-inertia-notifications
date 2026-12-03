@@ -35,6 +35,41 @@ export interface InboxTooltip {
 // The tooltip that shows, across the whole page: one at a time.
 let shown: TooltipController | null = null
 
+// Controls the component itself is about to focus (a menu closing gives the
+// focus back to its button): that focus shows no tooltip.
+const quiet = new WeakSet<Element>()
+
+/**
+ * Marks `element` so that the focus the component moves to it next shows
+ * no tooltip, until {@link releaseQuietFocus}. A focus the component gives
+ * back after a menu choice or close is not the user moving to the control:
+ * its tooltip would only be noise, and Escape would first dismiss it
+ * instead of closing the panel. A user who then moves to the control by
+ * keyboard still gets it.
+ */
+export function holdQuietFocus(element: Element | null | undefined): void {
+  if (element) quiet.add(element)
+}
+
+/** Ends {@link holdQuietFocus}: the next keyboard focus shows the tooltip again. */
+export function releaseQuietFocus(element: Element | null | undefined): void {
+  if (element) quiet.delete(element)
+}
+
+/** Focuses `element` from the component's code, without showing its tooltip. */
+export function focusQuietly(
+  element: HTMLElement | null | undefined,
+  options?: FocusOptions
+): void {
+  if (!element) return
+  holdQuietFocus(element)
+  try {
+    element.focus(options)
+  } finally {
+    releaseQuietFocus(element)
+  }
+}
+
 /**
  * The behaviour of the tooltips of the notification center's controls: a
  * tooltip shows after a short delay for a pointer that hovers and for
@@ -90,6 +125,7 @@ export function createInboxTooltip(options: InboxTooltipOptions): InboxTooltip {
     onPointerLeave: () => controller?.onMouseLeave(),
     onPointerDown: () => void controller?.hide(),
     onFocusIn: (event) => {
+      if (event.target instanceof Element && quiet.has(event.target)) return
       if (event.target instanceof Element && matchesSafely(event.target, ':focus-visible')) {
         initialize().onFocusIn()
       }

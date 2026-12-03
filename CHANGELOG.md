@@ -264,6 +264,12 @@ string)` and `resume()` (optimistic, through the answer's counts, read
   one, so its hour no longer jumps to the browser's zone at hydration;
   without `timeZone`, as before. `snoozeTime()` and `pausedLine()` take an
   optional `timeZone` (its calendar days, too).
+- **Tooltips** no longer show on the focus a component gives back: the
+  "More actions" button after a menu choice, Escape or Resume, and the
+  snooze button after the snooze times close. After a pause or "Archive
+  all" chosen by keyboard, one Escape closes the panel (it took two: the
+  first only dismissed the tooltip). Keyboard focus the user moves to a
+  control still shows its tooltip.
 - A snoozed item that wakes clears its row's `throttled` flag, as a
   `key()` replacement and a collapse do: the flag is the one of the row's
   latest delivery, and a wake is not counted against the throttle.

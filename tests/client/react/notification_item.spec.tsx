@@ -1410,3 +1410,87 @@ test.group('ItemGroup', (group) => {
     assert.equal(document.querySelector('[data-custom]')?.getAttribute('data-custom'), String(NOW))
   })
 })
+
+/**
+ * The Popover API and `:focus-visible` (as after a key press), which
+ * happy-dom lacks, for `fn`: the tooltips run as in a browser.
+ */
+async function withKeyboardBrowser(fn: () => Promise<void>) {
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+  const matches = Element.prototype.matches
+  proto.showPopover = function () {}
+  proto.hidePopover = function () {}
+  proto.getAnimations = () => []
+  proto.animate = () => ({ finished: Promise.resolve(), cancel() {} })
+  Element.prototype.matches = function (this: Element, selector: string) {
+    if (selector === ':focus-visible') return this === document.activeElement
+    if (selector === ':popover-open') return false
+    return matches.call(this, selector)
+  } as typeof matches
+  try {
+    await fn()
+  } finally {
+    // Unmount while the stubs are still there: the tooltips clean up.
+    cleanup()
+    getNotificationsClient()?.destroy()
+    Element.prototype.matches = matches
+    delete proto.showPopover
+    delete proto.hidePopover
+    delete proto.getAnimations
+    delete proto.animate
+  }
+}
+
+test.group('NotificationItem | no tooltip on the focus the snooze times give back', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')
+  const later = (): SnoozeOption[] => [
+    { key: 'soon', label: 'Soon', until: new Date(Date.now() + 3_600_000) },
+  ]
+
+  // Fails if the snooze button shows its tooltip when a time chosen by
+  // keyboard gives the focus back: the first Escape would only dismiss it.
+  test('a time chosen by keyboard returns the focus without the tooltip', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      await boot()
+      const { root, control } = mount({ snooze: later })
+      await act(async () => fireEvent.click(control('snooze')!))
+      const option = root.querySelector<HTMLElement>('[data-inbox-snooze-option="soon"]')!
+      assert.equal(document.activeElement, option)
+      await act(async () => {
+        fireEvent.click(option)
+        await tick(400)
+      })
+      assert.equal(document.activeElement, control('snooze'))
+      assert.isNull(tooltip())
+    })
+  })
+
+  // Fails if Escape in the times gives the focus back with the tooltip.
+  test('Escape in the times returns the focus without the tooltip', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      await boot()
+      const { root, control } = mount({ snooze: later })
+      await act(async () => fireEvent.click(control('snooze')!))
+      const option = root.querySelector<HTMLElement>('[data-inbox-snooze-option]')!
+      await act(async () => {
+        fireEvent.keyDown(option, { key: 'Escape' })
+        await tick(400)
+      })
+      assert.equal(document.activeElement, control('snooze'))
+      assert.isNull(tooltip())
+
+      // The user moving to the button by keyboard still gets it.
+      control('snooze')!.blur()
+      await act(async () => {
+        control('snooze')!.focus()
+        await tick(400)
+      })
+      assert.isNotNull(tooltip())
+    })
+  })
+})

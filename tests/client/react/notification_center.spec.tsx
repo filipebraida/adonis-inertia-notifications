@@ -1835,6 +1835,46 @@ test.group('NotificationCenter | pause', (group) => {
     await act(async () => fireEvent.click(menuButton))
     assert.isNotNull(m.panel().querySelector('[data-inbox-pause-option="30"]'))
   })
+
+  // Fails if a pause chosen by keyboard gives the focus back to "More
+  // actions" with its tooltip: the first Escape would only dismiss the
+  // tooltip, and a second one close the panel (one, with the mouse).
+  test('after a pause chosen by keyboard, one Escape closes the panel', async ({ assert }) => {
+    // Keyboard focus (:focus-visible) and the animations of the tooltips.
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    const matches = elementProto.matches
+    proto.getAnimations = () => []
+    proto.animate = () => ({ finished: Promise.resolve(), cancel() {} })
+    elementProto.matches = function (this: Element, selector: string) {
+      if (selector === ':focus-visible') return this === document.activeElement
+      return matches.call(this, selector)
+    }
+    restore.push(() => {
+      cleanup()
+      elementProto.matches = matches
+      delete proto.getAnimations
+      delete proto.animate
+    })
+    await boot({ shared: { counts: pausedCounts(null), pause: { presets: [30] } } })
+    const m = mount()
+    await openPanel(m)
+    const menuButton = m.panel().querySelector<HTMLElement>('[data-inbox-menu-button]')!
+    menuButton.focus()
+    await act(async () => fireEvent.keyDown(menuButton, { key: 'ArrowDown' }))
+    await settle()
+    const option = m.panel().querySelector<HTMLElement>('[data-inbox-pause-option="30"]')!
+    option.focus()
+    await act(async () => {
+      fireEvent.keyDown(option, { key: 'Enter' })
+      fireEvent.click(option)
+      await tick(400)
+    })
+    assert.strictEqual(document.activeElement, menuButton)
+    assert.isNull(document.querySelector('[role="tooltip"]'))
+    await key(menuButton, 'Escape')
+    await settle()
+    assert.isFalse(m.panel().matches(':popover-open'))
+  })
 })
 
 test.group('NotificationCenter | server render', (group) => {

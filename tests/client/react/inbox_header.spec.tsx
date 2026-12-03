@@ -1086,3 +1086,136 @@ test.group('InboxHeader | pause, fix round 1', (group) => {
     assert.equal(header.getAttribute('tabindex'), '-1')
   })
 })
+
+/**
+ * The Popover API and `:focus-visible` (as after a key press), which
+ * happy-dom lacks, for `fn`: the tooltips and the menu run as in a browser.
+ */
+async function withKeyboardBrowser(fn: () => Promise<void>) {
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+  const matches = Element.prototype.matches
+  proto.showPopover = function () {}
+  proto.hidePopover = function () {}
+  proto.getAnimations = () => []
+  proto.animate = () => ({ finished: Promise.resolve(), cancel() {} })
+  Element.prototype.matches = function (this: Element, selector: string) {
+    if (selector === ':focus-visible') return this === document.activeElement
+    if (selector === ':popover-open') return false
+    return matches.call(this, selector)
+  } as typeof matches
+  try {
+    await fn()
+  } finally {
+    // Unmount while the stubs are still there: the tooltips clean up.
+    cleanup()
+    getNotificationsClient()?.destroy()
+    Element.prototype.matches = matches
+    delete proto.showPopover
+    delete proto.hidePopover
+    delete proto.getAnimations
+    delete proto.animate
+  }
+}
+
+test.group('InboxHeader | no tooltip on the focus the menu gives back', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')
+
+  // Fails if the "More actions" button shows its tooltip when the menu
+  // closes after a choice by keyboard: the first Escape would then only
+  // dismiss the tooltip, and a second one close the panel.
+  test('a pause chosen from the menu returns the focus without the tooltip', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      await boot({ pause: { presets: [30] } })
+      const { menuButton, menu } = mount()
+      menuButton()!.focus()
+      await act(async () => fireEvent.keyDown(menuButton()!, { key: 'ArrowDown' }))
+      await settle()
+      // The keyboard focus that opened it showed the tooltip; the menu hid it.
+      const option = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="30"]')!
+      option.focus()
+      await act(async () => {
+        fireEvent.keyDown(option, { key: 'Enter' })
+        fireEvent.click(option)
+        await tick(400)
+      })
+      assert.isNull(menu())
+      assert.strictEqual(document.activeElement, menuButton())
+      assert.isNull(tooltip())
+    })
+  })
+
+  // Fails if "Archive all" (the same menu, the same close) shows it.
+  test('"Archive all" returns the focus without the tooltip', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      const { client } = await boot()
+      await act(async () => {
+        await client.inbox.view('center').load()
+      })
+      const { menuButton, menu } = mount()
+      await act(async () => fireEvent.click(menuButton()!))
+      await settle()
+      const archiveAll = menu()!.querySelector<HTMLElement>('[data-inbox-archive-all]')!
+      await act(async () => {
+        fireEvent.click(archiveAll)
+        await tick(400)
+      })
+      assert.isNull(menu())
+      assert.strictEqual(document.activeElement, menuButton())
+      assert.isNull(tooltip())
+    })
+  })
+
+  // Fails if Escape in the menu gives the focus back with the tooltip.
+  test('Escape in the menu returns the focus without the tooltip', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      await boot({ pause: { presets: [30] } })
+      const { menuButton, menu } = mount()
+      await act(async () => fireEvent.click(menuButton()!))
+      await settle()
+      const option = menu()!.querySelector<HTMLElement>('[role="menuitem"]')!
+      await act(async () => {
+        option.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+        await tick(400)
+      })
+      assert.isNull(menu())
+      assert.strictEqual(document.activeElement, menuButton())
+      assert.isNull(tooltip())
+    })
+  })
+
+  // Fails if the rule hides the tooltip from a user who moves to the
+  // button by keyboard (WCAG 1.4.13 keeps it, dismissed by Escape).
+  test('keyboard focus that the user moves to the button still shows the tooltip', async ({
+    assert,
+  }) => {
+    await withKeyboardBrowser(async () => {
+      await boot({ pause: { presets: [30] } })
+      const { menuButton, menu } = mount()
+      // The menu closed once before: no mark is left behind.
+      await act(async () => fireEvent.click(menuButton()!))
+      await settle()
+      await act(async () => {
+        menu()!
+          .querySelector<HTMLElement>('[role="menuitem"]')!
+          .dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+          )
+        await tick(400)
+      })
+      menuButton()!.blur()
+      await act(async () => {
+        menuButton()!.focus()
+        await tick(400)
+      })
+      assert.isNotNull(tooltip())
+      assert.equal(tooltip()!.textContent, 'More actions')
+    })
+  })
+})
