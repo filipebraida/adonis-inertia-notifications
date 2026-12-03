@@ -36,6 +36,8 @@ export type InboxSharedActions = Pick<
   | 'batch'
   | 'open'
   | 'refresh'
+  | 'pause'
+  | 'resume'
 > & {
   /** Runs a notification action (visit, external link or DOM event) through this client. */
   runAction(action: ActionData): void
@@ -121,6 +123,8 @@ export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedA
       batch: inbox.batch,
       open: inbox.open,
       refresh: inbox.refresh,
+      pause: inbox.pause,
+      resume: inbox.resume,
       clearActionError: inbox.clearError,
       runAction: (action) => runAction(action, bindings),
       runItemAction: (item, index, event) => runItemAction(inbox, item, index, bindings, event),

@@ -1,0 +1,559 @@
+// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx behaviour, demo-app/tests/Browser/PreferencesTest.php), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
+import {
+  NotificationPreferences,
+  NotificationsProvider,
+  usePreferences,
+  type NotificationPreferencesProps,
+  type UsePreferences,
+} from '../../../src/client/react/index.ts'
+import type { InboxSharedProp, PreferencesResponse } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+
+const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
+
+/**
+ * The table: email and the inbox, each with its own switch; `billing`
+ * offers both, `comments` only the inbox and sits in the `social` group,
+ * `security` is locked.
+ */
+function table(
+  billing: Record<string, boolean> = { inbox: true, mail: true },
+  { mail = true, locked = false }: { mail?: boolean; locked?: boolean } = {}
+): PreferencesResponse {
+  return {
+    channels: [
+      {
+        key: 'inbox',
+        label: 'In the app',
+        globalSwitch: false,
+        enabled: true,
+        digest: false,
+        inbox: true,
+        push: false,
+      },
+      {
+        key: 'mail',
+        label: 'Email',
+        globalSwitch: true,
+        enabled: mail,
+        digest: false,
+        inbox: false,
+        push: false,
+      },
+    ],
+    groups: [{ key: 'social', label: 'Social', description: 'People you work with.' }],
+    categories: [
+      {
+        key: 'billing',
+        label: 'Billing',
+        description: 'Invoices and receipts.',
+        group: null,
+        locked,
+        channels: billing,
+        frequency: null,
+      },
+      {
+        key: 'comments',
+        label: 'Comments',
+        description: null,
+        group: 'social',
+        locked,
+        channels: { inbox: true },
+        frequency: null,
+      },
+      {
+        key: 'security',
+        label: 'Security',
+        description: null,
+        group: null,
+        locked: true,
+        channels: { inbox: true, mail: true },
+        frequency: null,
+      },
+    ],
+  }
+}
+
+interface Call {
+  req: RecordedRequest
+  resolve(res: HttpResponseLike): void
+}
+
+/**
+ * A client whose preferences requests wait for the test (`calls`); the
+ * inbox's own requests answer at once. `preferences` is the shared prop's flag.
+ */
+async function boot(over: Partial<InboxSharedProp> = { preferences: true }) {
+  const bindings = fakeBindings()
+  const calls: Call[] = []
+  bindings.respond((req) => {
+    if (req.url.startsWith(`${BASE}/preferences`)) {
+      return new Promise((resolve) => calls.push({ req, resolve }))
+    }
+    return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
+  })
+  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  await act(async () => {
+    bindings.emitPage({ inbox: prop(over) })
+  })
+  const answer = async (index: number, res: HttpResponseLike) => {
+    await act(async () => {
+      calls[index].resolve(res)
+      await tick()
+    })
+  }
+  return { bindings, client, calls, answer }
+}
+
+function mount(props: NotificationPreferencesProps = {}) {
+  const view = render(<NotificationPreferences {...props} />)
+  const root = view.container
+  const $ = <E extends Element = HTMLElement>(selector: string) => root.querySelector<E>(selector)
+  const switchOf = (key: string) =>
+    root.querySelector<HTMLButtonElement>(`[data-inbox-preference="${key}"]`)!
+  const channelSwitch = (key: string) =>
+    root.querySelector<HTMLButtonElement>(`[data-inbox-preference-channel="${key}"]`)!
+  return { view, root, $, switchOf, channelSwitch }
+}
+
+const posts = (calls: Call[]) => calls.filter(({ req }) => req.method === 'post')
+
+test.group('NotificationPreferences', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('loads on mount and shows a status while the first load runs', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const { $ } = mount()
+    assert.lengthOf(calls, 1)
+    assert.deepInclude(calls[0].req, { method: 'get', url: `${BASE}/preferences` })
+
+    const status = $('[role="status"]')!
+    assert.equal(status.textContent, 'Loading preferences…')
+    assert.isNull($('table'))
+
+    await answer(0, ok(table()))
+    assert.isNull($('[role="status"]'))
+    assert.isNotNull($('table'))
+  })
+
+  test('the table: caption, a column per channel, the global row, a section per group', async ({
+    assert,
+  }) => {
+    const { answer } = await boot()
+    const { root, $ } = mount()
+    await answer(0, ok(table()))
+
+    const tableElement = $('table')!
+    const caption = tableElement.querySelector('caption')!
+    assert.equal(caption.textContent, 'Notification preferences')
+    assert.include(caption.className, 'sr-only')
+
+    const heads = [...tableElement.querySelectorAll('thead th')]
+    assert.deepEqual(
+      heads.map((th) => [th.getAttribute('scope'), th.textContent]),
+      [
+        ['col', 'Category'],
+        ['col', 'In the app'],
+        ['col', 'Email'],
+      ]
+    )
+
+    const bodies = [...tableElement.querySelectorAll('tbody')]
+    // The global row, the categories outside a group, then each group.
+    assert.isTrue(bodies[0].hasAttribute('data-inbox-preferences-global'))
+    assert.equal(bodies[1].getAttribute('data-inbox-preference-group'), '')
+    assert.equal(bodies[2].getAttribute('data-inbox-preference-group'), 'social')
+    assert.lengthOf(bodies, 3)
+
+    // The global row: its header, and a switch only for the channel with one.
+    const global = bodies[0].querySelector('th[scope="row"]')!
+    assert.include(global.textContent, 'All notifications')
+    assert.include(global.textContent, 'except those that are always on')
+    assert.lengthOf(bodies[0].querySelectorAll('[role="switch"]'), 1)
+    assert.equal(
+      root.querySelector('[data-inbox-preference-channel="mail"]')!.getAttribute('aria-label'),
+      'All notifications: Email'
+    )
+
+    // The group's heading spans the row.
+    const heading = bodies[2].querySelector('th[scope="rowgroup"]')!
+    assert.equal(heading.getAttribute('colspan'), '3')
+    assert.include(heading.textContent, 'Social')
+    assert.include(heading.textContent, 'People you work with.')
+
+    // Each category: its header with the description, and a switch per offered channel.
+    const billing = bodies[1].querySelector('[data-inbox-preference-category="billing"]')!
+    const name = billing.querySelector('th[scope="row"]')!
+    assert.include(name.textContent, 'Billing')
+    assert.include(name.textContent, 'Invoices and receipts.')
+    assert.notInclude(name.textContent, 'Always on')
+    assert.lengthOf(billing.querySelectorAll('td'), 2)
+    const comments = bodies[2].querySelector('[data-inbox-preference-category="comments"]')!
+    // An empty cell where the category does not offer the channel.
+    assert.lengthOf(comments.querySelectorAll('td'), 2)
+    assert.lengthOf(comments.querySelectorAll('[role="switch"]'), 1)
+  })
+
+  test('a switch is a button with role switch, its state, its name and its key', async ({
+    assert,
+  }) => {
+    const { answer } = await boot()
+    const { switchOf } = mount()
+    await answer(0, ok(table({ inbox: true, mail: false })))
+
+    const mail = switchOf('billing.mail')
+    assert.equal(mail.tagName, 'BUTTON')
+    assert.equal(mail.type, 'button')
+    assert.equal(mail.getAttribute('role'), 'switch')
+    assert.equal(mail.getAttribute('aria-checked'), 'false')
+    assert.equal(mail.getAttribute('aria-label'), 'Billing: Email')
+    assert.isNull(mail.getAttribute('aria-disabled'))
+    assert.equal(switchOf('billing.inbox').getAttribute('aria-checked'), 'true')
+  })
+
+  test('a click turns a switch over at once and saves only that switch', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const { switchOf } = mount()
+    await answer(0, ok(table()))
+
+    await act(async () => fireEvent.click(switchOf('billing.mail')))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    assert.deepInclude(posts(calls)[0].req, {
+      method: 'post',
+      url: `${BASE}/preferences`,
+      data: { preferences: { billing: { mail: false } } },
+    })
+    await answer(1, ok(table({ inbox: true, mail: false })))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+  })
+
+  test('Space and Enter reach the switch as a native button: focusable, enabled, a click each', async ({
+    assert,
+  }) => {
+    // The browser turns Space and Enter on a focused <button> into a click
+    // (the test DOM does not); the switch adds no key handling of its own,
+    // so a key never toggles it twice.
+    const { calls, answer } = await boot()
+    const { switchOf } = mount()
+    await answer(0, ok(table()))
+
+    const mail = switchOf('billing.mail')
+    mail.focus()
+    assert.strictEqual(document.activeElement, mail)
+    assert.isFalse(mail.disabled)
+    // No tabindex of its own: a button is in the tab order.
+    assert.isFalse(mail.hasAttribute('tabindex'))
+    await act(async () => {
+      fireEvent.keyDown(mail, { key: 'Enter' })
+      fireEvent.keyDown(mail, { key: ' ' })
+    })
+    // The keys themselves change nothing: only the click the browser sends.
+    assert.lengthOf(posts(calls), 0)
+    await act(async () => fireEvent.click(mail))
+    assert.equal(mail.getAttribute('aria-checked'), 'false')
+    assert.lengthOf(posts(calls), 1)
+  })
+
+  test('a locked category: the badge, its switches on, aria-disabled in the tab order, a click does nothing', async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const { root, switchOf } = mount()
+    await answer(0, ok(table()))
+
+    const row = root.querySelector('[data-inbox-preference-category="security"]')!
+    assert.include(row.querySelector('th')!.textContent, 'Always on')
+    const mail = switchOf('security.mail')
+    assert.equal(mail.getAttribute('aria-checked'), 'true')
+    assert.equal(mail.getAttribute('aria-disabled'), 'true')
+    // Still focusable, so a screen reader user finds it and hears why.
+    assert.isFalse(mail.disabled)
+    // No tabindex of its own: a button is in the tab order.
+    assert.isFalse(mail.hasAttribute('tabindex'))
+
+    await act(async () => fireEvent.click(mail))
+    assert.equal(mail.getAttribute('aria-checked'), 'true')
+    assert.lengthOf(posts(calls), 0)
+  })
+
+  test('the global switch turns the channel off: its column reads off and disabled, the choices stay', async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const { switchOf, channelSwitch } = mount()
+    await answer(0, ok(table()))
+
+    assert.equal(channelSwitch('mail').getAttribute('aria-checked'), 'true')
+    await act(async () => fireEvent.click(channelSwitch('mail')))
+    assert.equal(channelSwitch('mail').getAttribute('aria-checked'), 'false')
+    assert.deepInclude(posts(calls)[0].req, { data: { channels: { mail: false } } })
+    // The category's switch reads off (not received) and cannot change while the channel is off.
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    assert.equal(switchOf('billing.mail').getAttribute('aria-disabled'), 'true')
+    await act(async () => fireEvent.click(switchOf('billing.mail')))
+    assert.lengthOf(posts(calls), 1)
+
+    await answer(1, ok(table(undefined, { mail: false })))
+    await act(async () => fireEvent.click(channelSwitch('mail')))
+    await answer(2, ok(table()))
+    // Back on: the choice per category was kept.
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'true')
+    assert.isNull(switchOf('billing.mail').getAttribute('aria-disabled'))
+  })
+
+  test('a save that fails puts the switch back and shows the error toast', async ({ assert }) => {
+    const { client, answer } = await boot()
+    const { switchOf } = mount()
+    await answer(0, ok(table()))
+
+    await act(async () => fireEvent.click(switchOf('billing.mail')))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    await answer(1, failed)
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'true')
+    const toasts = client.toast.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.equal(toasts[0].type, 'error')
+    assert.equal(toasts[0].title, 'Your preferences could not be saved.')
+  })
+
+  test('the first load fails: the error and a retry that loads again', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const { $ } = mount()
+    await answer(0, failed)
+
+    const error = $('[data-inbox-preferences-error]')!
+    assert.include(error.textContent, 'The preferences could not be loaded.')
+    assert.isNull($('table'))
+    const retry = $<HTMLButtonElement>('[data-inbox-preferences-retry]')!
+    assert.equal(retry.textContent, 'Try again')
+
+    await act(async () => fireEvent.click(retry))
+    assert.lengthOf(calls, 2)
+    assert.isNotNull($('[role="status"]'))
+    await answer(1, ok(table()))
+    assert.isNotNull($('table'))
+    assert.isNull($('[data-inbox-preferences-error]'))
+  })
+
+  test('a reload that fails keeps the table with an inline error; the retry shows its progress', async ({
+    assert,
+  }) => {
+    const { client, calls, answer } = await boot()
+    const { $, switchOf } = mount()
+    await answer(0, ok(table()))
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
+
+    await act(async () => void client.preferences.load())
+    // A reload keeps the table, marked busy.
+    assert.equal($('[data-inbox-preferences]')!.getAttribute('aria-busy'), 'true')
+    await answer(1, failed)
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
+
+    const inline = $('[data-inbox-preferences-reload-error]')!
+    assert.include(inline.textContent, 'The latest preferences could not be loaded.')
+    assert.isNotNull($('table'))
+    // The switches still save.
+    assert.isNull(switchOf('billing.mail').getAttribute('aria-disabled'))
+
+    const retry = () => $<HTMLButtonElement>('[data-inbox-preferences-retry]')!
+    await act(async () => fireEvent.click(retry()))
+    assert.lengthOf(calls, 3)
+    // Running: the table stays, the retry says so and ignores more clicks.
+    assert.isNotNull($('table'))
+    assert.equal(retry().getAttribute('aria-busy'), 'true')
+    assert.equal(retry().getAttribute('aria-disabled'), 'true')
+    await act(async () => fireEvent.click(retry()))
+    assert.lengthOf(calls, 3)
+
+    await answer(2, ok(table()))
+    assert.isNull($('[data-inbox-preferences-reload-error]'))
+  })
+
+  test('renders nothing and loads nothing while the app has no preferences', async ({ assert }) => {
+    const { calls, bindings } = await boot({})
+    const { root } = mount()
+    await act(async () => await tick())
+    assert.equal(root.innerHTML, '')
+    assert.lengthOf(calls, 0)
+
+    // Turned on by the shared prop: the table loads.
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ preferences: true }) })
+      await tick()
+    })
+    assert.lengthOf(calls, 1)
+  })
+
+  test('every category locked: the empty text, or renderEmpty', async ({ assert }) => {
+    const { answer } = await boot()
+    const { $, view } = mount()
+    await answer(0, ok(table(undefined, { locked: true })))
+    assert.equal(
+      $('[data-inbox-preferences-empty]')!.textContent,
+      'There are no notification preferences you can change.'
+    )
+    assert.isNull($('table'))
+
+    view.rerender(<NotificationPreferences renderEmpty={() => <em>Nothing here</em>} />)
+    assert.equal($('[data-inbox-preferences-empty]')!.innerHTML, '<em>Nothing here</em>')
+  })
+
+  test('initial shows the table at once, without a spinner, and loads the current one after', async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const { $, switchOf } = mount({ initial: table({ inbox: true, mail: false }) })
+    assert.isNull($('[role="status"]'))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    assert.lengthOf(calls, 1)
+
+    await answer(0, ok(table()))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'true')
+  })
+
+  test('render props replace the category, the group and the channel; labels and classes apply', async ({
+    assert,
+  }) => {
+    const { answer } = await boot()
+    const { root, $ } = mount({
+      renderCategory: (row) => <b data-own-category="">{row.label.toUpperCase()}</b>,
+      renderGroup: (section) => <i>{`group ${section.key}`}</i>,
+      renderChannel: (column) => <u>{column.key}</u>,
+      labels: { title: 'Choices', toggle: '{channel} for {category}' },
+      classes: { table: 'own-table', switch: 'own-switch', row: 'own-row' },
+    })
+    await answer(0, ok(table()))
+
+    assert.equal($('caption')!.textContent, 'Choices')
+    assert.deepEqual(
+      [...root.querySelectorAll('thead th')].map((th) => th.innerHTML),
+      ['Category', '<u>inbox</u>', '<u>mail</u>']
+    )
+    assert.equal($('[data-inbox-preference-category="billing"] th')!.textContent, 'BILLING')
+    assert.equal($('th[scope="rowgroup"]')!.textContent, 'group social')
+    assert.equal(
+      $('[data-inbox-preference="billing.mail"]')!.getAttribute('aria-label'),
+      'Email for Billing'
+    )
+    assert.include($('table')!.className, 'own-table')
+    assert.include($('[data-inbox-preference="billing.mail"]')!.className, 'own-switch')
+    assert.include($('[data-inbox-preference-category="billing"]')!.className, 'own-row')
+  })
+
+  test("the provider's texts fill the labels the component was not given", async ({ assert }) => {
+    const { answer } = await boot()
+    const view = render(
+      <NotificationsProvider
+        page={{ url: '/', props: { inbox: prop({ preferences: true }) } }}
+        labels={{ inbox_preferences_category: 'Categoria', inbox_preferences_locked: 'Sempre' }}
+      >
+        <NotificationPreferences />
+      </NotificationsProvider>
+    )
+    await answer(0, ok(table()))
+    assert.equal(view.container.querySelector('thead th')!.textContent, 'Categoria')
+    assert.include(
+      view.container.querySelector('[data-inbox-preference-category="security"]')!.textContent,
+      'Sempre'
+    )
+  })
+
+  test('renders the table on the server from initial, under the provider', ({ assert }) => {
+    const page = { url: '/', props: { inbox: prop({ preferences: true }) } }
+    const html = withoutWindow(() =>
+      renderToString(
+        <NotificationsProvider page={page}>
+          <NotificationPreferences initial={table()} />
+        </NotificationsProvider>
+      )
+    )
+    assert.include(html, '<table')
+    assert.include(html, 'data-inbox-preference="billing.mail"')
+    assert.notInclude(html, 'role="status"')
+
+    // Without preferences in the prop, nothing.
+    const off = withoutWindow(() =>
+      renderToString(
+        <NotificationsProvider page={{ url: '/', props: { inbox: prop() } }}>
+          <NotificationPreferences initial={table()} />
+        </NotificationsProvider>
+      )
+    )
+    assert.equal(off, '')
+  })
+})
+
+test.group('usePreferences', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('shares the state of the component and saves through the same store', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    let seen: UsePreferences | null = null
+    function Own() {
+      seen = usePreferences()
+      return null
+    }
+    const { switchOf } = mount()
+    render(<Own />)
+    // Each loads on mount.
+    assert.lengthOf(calls, 2)
+    assert.equal(seen!.status, 'loading')
+    assert.isTrue(seen!.enabled)
+    await answer(0, ok(table()))
+    await answer(1, ok(table()))
+    assert.equal(seen!.status, 'ready')
+    assert.isFalse(seen!.reloading)
+    assert.deepEqual(seen!.data!.categories[0].channels, { inbox: true, mail: true })
+
+    await act(async () => void seen!.setPreference('billing', 'mail', false))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    await act(async () => void seen!.setChannel('mail', false))
+    assert.deepInclude(posts(calls)[1].req, { data: { channels: { mail: false } } })
+
+    await act(async () => void seen!.reload())
+    assert.isTrue(seen!.reloading)
+  })
+
+  test('while the app has no preferences: not enabled, idle, and no load', async ({ assert }) => {
+    const { calls } = await boot({})
+    let seen: UsePreferences | null = null
+    function Own() {
+      seen = usePreferences()
+      return null
+    }
+    render(<Own />)
+    await act(async () => await tick())
+    assert.isFalse(seen!.enabled)
+    assert.equal(seen!.status, 'idle')
+    assert.lengthOf(calls, 0)
+  })
+})
+
+/** Runs `fn` as if on a server: no `window` and no `document` globals. */
+function withoutWindow<T>(fn: () => T): T {
+  const names = ['window', 'document'] as const
+  const descriptors = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name)!)
+  for (const name of names) Reflect.deleteProperty(globalThis, name)
+  try {
+    return fn()
+  } finally {
+    names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
+  }
+}

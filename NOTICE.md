@@ -65,6 +65,12 @@ copyright (c) Protone Media B.V.:
   (its `bellLabel`) and icon, the sections, rows and switches of the
   preferences table (its `preferencesTable`, `preferenceSections` and
   `NotificationPreferences.tsx`), and their labels;
+- the pause and the preferences in the React components (`src/client/react`):
+  `NotificationPreferences` and `usePreferences` (the reference's
+  `NotificationPreferences.tsx` and `usePreferences.ts`: the table, its
+  switches, its states, and their classes), the pause group of the header's
+  menu, the paused line with Resume and where focus goes after it (its
+  `InboxHeader.tsx`), and the paused bell (its `NotificationCenter.tsx`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

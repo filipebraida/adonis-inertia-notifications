@@ -2,13 +2,14 @@ import { InboxHttp } from '../core/http.js'
 import { createInboxApi } from '../core/inbox_store.js'
 import type { InertiaBindings } from '../core/inertia.js'
 import { getNotificationsClient, type NotificationsClient } from '../core/init.js'
+import { createPreferencesStore } from '../core/preferences_store.js'
 import { createToastApi } from '../core/toast_store.js'
 
 const MISSING_INIT =
   '[adonis-inertia-notifications] call initNotifications() before createInertiaApp'
 
 /** What a hook needs from a client: its stores and the bindings `runAction` visits through. */
-export type ClientStores = Pick<NotificationsClient, 'inbox' | 'toast' | 'bindings'>
+export type ClientStores = Pick<NotificationsClient, 'inbox' | 'toast' | 'bindings' | 'preferences'>
 
 /** Stands in during a server render without a client; nothing is ever sent through it. */
 const detachedBindings: InertiaBindings = {
@@ -40,10 +41,14 @@ export function resolveClientStores(held: ClientStores | null): ClientStores {
   if (client) return client
   if (held) return held
   if (typeof window !== 'undefined') throw new Error(MISSING_INIT)
-  detached ??= {
-    inbox: createInboxApi(new InboxHttp(detachedBindings, { baseUrl: () => '', uid: () => null })),
-    toast: createToastApi(),
-    bindings: detachedBindings,
+  if (!detached) {
+    const http = new InboxHttp(detachedBindings, { baseUrl: () => '', uid: () => null })
+    detached = {
+      inbox: createInboxApi(http),
+      toast: createToastApi(),
+      bindings: detachedBindings,
+      preferences: createPreferencesStore(http, { url: () => '' }),
+    }
   }
   return detached
 }

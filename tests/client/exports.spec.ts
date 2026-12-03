@@ -238,6 +238,7 @@ test.group('public exports', () => {
       'NotificationCenter',
       'NotificationItem',
       'NotificationList',
+      'NotificationPreferences',
       'NotificationsProvider',
       'SelectionBar',
       'Toaster',
@@ -274,6 +275,7 @@ test.group('public exports', () => {
       'unreadCount',
       'useNotificationLabels',
       'useNotifications',
+      'usePreferences',
       'useSelection',
       'useToasts',
     ])

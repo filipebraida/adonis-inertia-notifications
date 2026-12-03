@@ -146,6 +146,15 @@ function normalize(value: unknown): PreferencesResponse | null {
 }
 
 /**
+ * A preferences table handed in by the page (a page prop), read as the
+ * store reads an answer; `null` when it is not one. Internal: the React
+ * component shows it on the server render, before the store has it.
+ */
+export function readPreferences(value: unknown): PreferencesResponse | null {
+  return normalize(value)
+}
+
+/**
  * Whether the user receives the category on the channel, as the server
  * decides it: always for a locked category, and for what the preferences
  * do not cover (a category outside the table, a channel the category does

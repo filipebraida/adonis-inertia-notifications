@@ -21,6 +21,7 @@ import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
+import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -1732,6 +1733,106 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
       posts().filter((url) => url.endsWith('/read')),
       1
     )
+  })
+})
+
+test.group('NotificationCenter | pause', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [emulatePopover(), stubObserver()]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.reverse().forEach((fn) => fn())
+  })
+
+  const HOUR = 60 * 60 * 1000
+  const pausedCounts = (pausedUntil: string | null): InboxCounts => ({
+    ...countsOf(5),
+    at: Date.now(),
+    pausedUntil,
+  })
+  const iconPath = (bell: HTMLElement) => bell.querySelector('svg path')!.getAttribute('d')
+
+  test('while paused the bell says so: its name, data-inbox-paused and the paused icon', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + HOUR).toISOString()
+    const { bindings } = await boot({
+      shared: { counts: pausedCounts(until), pause: { presets: [30] } },
+    })
+    const m = mount()
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new, paused')
+    assert.equal(m.bell().getAttribute('data-inbox-paused'), '')
+    assert.equal(iconPath(m.bell()), builtInIcons.paused)
+
+    // A resume from elsewhere (newer counts): the bell is back.
+    await act(async () => {
+      bindings.emitPage({
+        inbox: prop({
+          counts: pausedCounts(null),
+          channel: CHANNEL,
+          pause: { presets: [30] },
+        }),
+      })
+    })
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new')
+    assert.isFalse(m.bell().hasAttribute('data-inbox-paused'))
+    assert.equal(iconPath(m.bell()), builtInIcons.bell)
+  })
+
+  test('the bell leaves its paused state on its own when the pause ends', async ({ assert }) => {
+    const until = new Date(Date.now() + 80).toISOString()
+    await boot({ shared: { counts: pausedCounts(until), pause: { presets: [30] } } })
+    const m = mount()
+    assert.isTrue(m.bell().hasAttribute('data-inbox-paused'))
+    await act(async () => await tick(150))
+    assert.isFalse(m.bell().hasAttribute('data-inbox-paused'))
+  })
+
+  test('with pausing off, a pause in the counts changes nothing on the bell', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + HOUR).toISOString()
+    await boot({ shared: { counts: pausedCounts(until) } })
+    const m = mount()
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new')
+    assert.isFalse(m.bell().hasAttribute('data-inbox-paused'))
+    assert.equal(iconPath(m.bell()), builtInIcons.bell)
+  })
+
+  test('bellPaused from the labels prop, or the provider', async ({ assert }) => {
+    const until = new Date(Date.now() + HOUR).toISOString()
+    const shared = { counts: pausedCounts(until), pause: { presets: [30] } }
+    await boot({ shared })
+    const m = mount({ labels: { bellPaused: '{label} (em pausa)' } })
+    assert.equal(m.bell().getAttribute('aria-label'), 'Notifications, 5 new (em pausa)')
+    cleanup()
+
+    const view = render(
+      <NotificationsProvider
+        page={{ url: '/', props: { inbox: prop({ ...shared, channel: CHANNEL }) } }}
+        labels={{ inbox_bell_paused: '{label} — pausado' }}
+      >
+        <NotificationCenter />
+      </NotificationsProvider>
+    )
+    assert.equal(
+      view.container.querySelector('[data-inbox-bell]')!.getAttribute('aria-label'),
+      'Notifications, 5 new — pausado'
+    )
+  })
+
+  test('the open panel shows the paused line and the pause in its menu', async ({ assert }) => {
+    const until = new Date(Date.now() + HOUR).toISOString()
+    await boot({ shared: { counts: pausedCounts(until), pause: { presets: [30] } } })
+    const m = mount()
+    await openPanel(m)
+    assert.isNotNull(m.panel().querySelector('[aria-live="polite"] [data-inbox-paused-until]'))
+    const menuButton = m.panel().querySelector<HTMLElement>('[data-inbox-menu-button]')!
+    await act(async () => fireEvent.click(menuButton))
+    assert.isNotNull(m.panel().querySelector('[data-inbox-pause-option="30"]'))
   })
 })
 

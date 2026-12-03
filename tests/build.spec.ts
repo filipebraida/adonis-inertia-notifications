@@ -153,6 +153,10 @@ test.group('build output', (group) => {
     // The notification center follows the shadcn variables too.
     assert.include(shadcn, '--color-inbox-surface: var(--popover)')
     assert.include(shadcn, '--radius-inbox:')
+    // The preferences' switches have tokens of their own.
+    assert.include(theme, '--color-inbox-switch:')
+    assert.include(theme, '--color-inbox-switch-checked:')
+    assert.include(shadcn, '--color-inbox-switch-checked: var(--primary)')
     assert.notInclude(theme, 'iui-')
   })
 
@@ -197,6 +201,8 @@ test.group('build output', (group) => {
     assert.isFunction(built.NotificationCenter)
     assert.isFunction(built.NotificationList)
     assert.isFunction(built.NotificationsProvider)
+    assert.isFunction(built.NotificationPreferences)
+    assert.isFunction(built.usePreferences)
     const { files, packages } = await reachable(entry)
     const scanned = [...files].filter(([file]) => file.startsWith(CLIENT_DIR))
     const source = scanned.map(([, code]) => code).join('\n')
@@ -234,6 +240,10 @@ test.group('build output', (group) => {
       'bg-inbox-surface sticky bottom-[var(--inbox-sticky-bottom,0px)] z-20',
       'border-inbox-border sticky top-[var(--inbox-sticky-top,0px)] z-10',
       'sticky top-[var(--inbox-sticky-top,0px)] z-20 flex h-0 justify-center',
+      // The preferences table and the pause.
+      'group/switch bg-inbox-switch aria-checked:bg-inbox-switch-checked',
+      'group-aria-checked/switch:translate-x-4',
+      'bg-inbox-control-hover text-inbox-foreground mx-4 mt-1 mb-2 flex',
     ]) {
       assert.include(source, name)
     }

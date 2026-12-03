@@ -79,6 +79,8 @@ export interface NotificationCenterLabels
   bell?: InboxListLabels['empty']
   /** With new ones (`inbox_bell_new`); `{count}` is the count as the badge shows it. */
   bellNew?: InboxListLabels['empty']
+  /** While notifications are paused (`inbox_bell_paused`); `{label}` is the name above. */
+  bellPaused?: InboxListLabels['empty']
 }
 
 /** What `renderTrigger` receives: the content of the bell button. */
@@ -408,11 +410,16 @@ export function NotificationCenter({
   // ---- the bell -----------------------------------------------------------
 
   const badgeCount = state.counts[count]
+  // "Paused" on the first render is the server's (its snapshot judges the
+  // pause by the counts' stamp), so a pause that ended before hydration
+  // leaves only after it; the store's timer ends it on time afterwards.
+  const paused = state.pausedUntil !== null
   const bellName = bellLabel(state.counts, {
     count,
     max: maxCount,
     locale,
-    labels: { bell: labels?.bell, bellNew: labels?.bellNew },
+    paused,
+    labels: { bell: labels?.bell, bellNew: labels?.bellNew, bellPaused: labels?.bellPaused },
   })
   const shownBadge = badge !== 'none' && badgeCount > 0
   const bellContent = renderTrigger ? (
@@ -420,7 +427,7 @@ export function NotificationCenter({
   ) : (
     <>
       <Icon
-        name="bell"
+        name={paused ? 'paused' : 'bell'}
         context="inbox"
         icons={icons}
         resolver={resolver}
@@ -460,6 +467,7 @@ export function NotificationCenter({
         aria-controls={ids.panel}
         aria-label={bellName}
         data-inbox-bell=""
+        data-inbox-paused={paused ? '' : undefined}
         className={bellClass}
         onKeyDown={onBellKeyDown}
       >
@@ -469,7 +477,13 @@ export function NotificationCenter({
   } else if (href !== undefined) {
     // Without the Popover API the panel cannot open: the bell leads to the full page.
     bell = (
-      <a href={href} aria-label={bellName} data-inbox-bell="" className={bellClass}>
+      <a
+        href={href}
+        aria-label={bellName}
+        data-inbox-bell=""
+        data-inbox-paused={paused ? '' : undefined}
+        className={bellClass}
+      >
         {bellContent}
       </a>
     )
@@ -480,6 +494,7 @@ export function NotificationCenter({
         aria-label={bellName}
         aria-disabled="true"
         data-inbox-bell=""
+        data-inbox-paused={paused ? '' : undefined}
         className={bellClass}
       >
         {bellContent}

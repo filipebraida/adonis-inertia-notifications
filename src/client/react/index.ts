@@ -173,6 +173,22 @@ export type {
   NotificationListProps,
 } from './notification_list.js'
 export type { NotificationListClasses } from './classes.js'
+export { NotificationPreferences } from './notification_preferences.js'
+export type { NotificationPreferencesProps } from './notification_preferences.js'
+export { usePreferences } from './use_preferences.js'
+export type { UsePreferences, UsePreferencesOptions } from './use_preferences.js'
+export type { PreferencesClasses } from './classes.js'
+export type {
+  PreferencesCell,
+  PreferencesColumn,
+  PreferencesGlobalCell,
+  PreferencesLabels,
+  PreferencesRow,
+  PreferencesSection,
+  PreferencesTable,
+} from '../core/index.js'
+export type { PreferencesState } from '../core/index.js'
+export type { PreferencesResponse } from '../../wire.js'
 export { NotificationsProvider, useNotificationLabels } from './notifications_provider.js'
 export type {
   NotificationLabels,

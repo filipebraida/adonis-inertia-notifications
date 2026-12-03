@@ -1,11 +1,13 @@
 // Adapted from inertiaui/notifications (react/src/InboxHeader.tsx), MIT, © Protone Media B.V.
 import { createPopoverController, isRightToLeft, type PopoverController } from '@inertiaui/vanilla'
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -20,20 +22,24 @@ import {
   fallbackScope,
   HEADER_LABEL_KEYS,
   headerLabel,
+  headerMenu,
   inboxTabId,
   inboxTabs,
   listHref,
+  pausedLine,
   scopeUnread,
   tabForKey,
   type InboxHeaderLabels,
   type InboxScope,
   type InboxTabProps,
+  type PauseChoice,
 } from '../ui/inbox_header.js'
 import { badgeText } from '../ui/notification_center.js'
 import { supportsPopover } from '../ui/overlay.js'
 import * as styles from './classes.js'
 import type { InboxHeaderClasses } from './classes.js'
-import { useLabels, useLocale } from './notifications_provider.js'
+import { resolveClientStores, type ClientStores } from './client.js'
+import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { Tooltip } from './tooltip.js'
 import { useNotifications } from './use_notifications.js'
@@ -100,6 +106,8 @@ export interface InboxHeaderProps {
 /** Warned once per page: a custom header row without the title's id. */
 let warnedTitleId = false
 
+const subscribeNothing = () => () => {}
+
 /** What `renderHeader` receives to build the header row. */
 export interface InboxHeaderRenderProps {
   /** The id the panel's title must carry (`aria-labelledby` of the panel and of the tab list). */
@@ -164,6 +172,15 @@ export function InboxHeader({
   renderHeader,
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
+  const held = useRef<ClientStores | null>(null)
+  const stores = (held.current = resolveClientStores(held.current))
+  const snapshot = useContext(InboxSnapshotContext)
+  // `false` on the server and while hydrating.
+  const hydrated = useSyncExternalStore(
+    subscribeNothing,
+    () => true,
+    () => false
+  )
   // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, HEADER_LABEL_KEYS)
   const locale = useLocale(localeProp)
@@ -188,6 +205,12 @@ export function InboxHeader({
   const unread = scopeUnread(state, scope)
   const readable = canMarkAllRead(scope)
   const archivable = canArchiveAll(scope, state.allowedActions)
+  // "Archive all" and the pause times. Their ends are counted from the
+  // store's estimate of the server's clock, the one a preset counts from;
+  // the menu shows only in the browser, after a click.
+  const menuItems = headerMenu(state, scope, stores.inbox.serverNow(), labels, locale)
+  const hasMenu = menuItems !== null
+  const pauseLabelId = useId()
 
   const menuButton = useRef<HTMLButtonElement>(null)
   const menuElement = useRef<HTMLDivElement>(null)
@@ -212,14 +235,14 @@ export function InboxHeader({
     return () => controller.cleanup()
   }, [menuOpen])
 
-  // The menu closes with the panel, and when "Archive all" is no longer
-  // offered (another tab, or the server stopped allowing archiving): its
+  // The menu closes with the panel, and when it no longer offers anything
+  // (another tab, or the server stopped allowing archiving and pausing): its
   // button leaves, and the menu must not come back already open with it.
   useEffect(() => {
-    if (open && archivable) return
+    if (open && hasMenu) return
     menuController.current?.close(false)
     setMenuOpen(false)
-  }, [open, archivable])
+  }, [open, hasMenu])
 
   // A view on a scope nobody offers anymore (a tab removed from the config,
   // the archive without archiving, a dropped category) would sit on a 422
@@ -275,6 +298,17 @@ export function InboxHeader({
   }
   const archiveAll = () => {
     if (archivable && state.items.length > 0) void state.archiveAll()
+  }
+  // A number of minutes counts from the click; "Until tomorrow" sends the
+  // end its item showed, so the time shown is the time sent.
+  const pause = (choice: PauseChoice) =>
+    void state.pause(choice.preset === 'tomorrow' ? choice.until : choice.preset)
+  // The line leaves with its Resume button, so focus moves to the menu
+  // button, or else to the panel or the page around the header.
+  const resume = (event: MouseEvent<HTMLButtonElement>) => {
+    const around = event.currentTarget.closest<HTMLElement>('[data-inbox-panel], [data-inbox-page]')
+    void state.resume()
+    ;(menuButton.current ?? around)?.focus()
   }
 
   const rowProps: InboxHeaderRenderProps = {
@@ -348,7 +382,7 @@ export function InboxHeader({
     )
   }
 
-  const actions = (readable || archivable) && (
+  const actions = (readable || hasMenu) && (
     <div className={panel ? styles.panelActionsClass : styles.listActionsClass}>
       {readable && (
         <button
@@ -362,7 +396,7 @@ export function InboxHeader({
           {t('markAllAsRead')}
         </button>
       )}
-      {archivable && (
+      {menuItems && (
         <>
           <Tooltip text={t('moreActions')}>
             <button
@@ -409,23 +443,57 @@ export function InboxHeader({
                 menu().close(true)
               }}
             >
-              <button
-                type="button"
-                role="menuitem"
-                data-inbox-archive-all=""
-                aria-disabled={state.items.length === 0 || undefined}
-                className={styles.menuItemClass}
-                onClick={archiveAll}
-              >
-                <Icon
-                  name="archive"
-                  context="inbox"
-                  icons={icons}
-                  resolver={iconResolver}
-                  className={styles.menuIconClass}
-                />
-                {t('archiveAll')}
-              </button>
+              {menuItems.archiveAll && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-inbox-archive-all=""
+                  aria-disabled={state.items.length === 0 || undefined}
+                  className={styles.menuItemClass}
+                  onClick={archiveAll}
+                >
+                  <Icon
+                    name="archive"
+                    context="inbox"
+                    icons={icons}
+                    resolver={iconResolver}
+                    className={styles.menuIconClass}
+                  />
+                  {t('archiveAll')}
+                </button>
+              )}
+              {menuItems.archiveAll && menuItems.pause && (
+                <div role="separator" className={styles.menuSeparatorClass} />
+              )}
+              {menuItems.pause && (
+                <div role="group" aria-labelledby={pauseLabelId}>
+                  <div id={pauseLabelId} className={styles.menuLabelClass}>
+                    <Icon
+                      name="paused"
+                      context="inbox"
+                      icons={icons}
+                      resolver={iconResolver}
+                      className={styles.menuIconClass}
+                    />
+                    {menuItems.pause.label}
+                  </div>
+                  {menuItems.pause.choices.map((choice) => (
+                    <button
+                      key={choice.key}
+                      type="button"
+                      role="menuitem"
+                      data-inbox-pause-option={choice.key}
+                      className={styles.menuPresetClass}
+                      onClick={() => pause(choice)}
+                    >
+                      {choice.label}{' '}
+                      <span data-inbox-pause-time="" className={styles.pauseTimeClass}>
+                        {choice.time}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>
@@ -433,8 +501,49 @@ export function InboxHeader({
     </div>
   )
 
+  // While the app offers pausing: a polite live region, so the line is
+  // announced when a pause starts or ends. "Paused" on the first render is
+  // the server's (its snapshot judges the pause by the counts' stamp), so a
+  // pause that ended before hydration leaves only after it. The time is the
+  // browser's (its zone, the store's clock) once hydrated.
+  const lineNow = hydrated
+    ? stores.inbox.serverNow()
+    : (snapshot?.now ?? (state.counts.at > 0 ? state.counts.at : 0))
+  const pausedRow = state.pauseOptions !== null && (
+    <div aria-live="polite">
+      {state.pausedUntil !== null && (
+        <p data-inbox-paused-until="" className={styles.pausedClass}>
+          <Icon
+            name="paused"
+            context="inbox"
+            icons={icons}
+            resolver={iconResolver}
+            className={styles.pausedIconClass}
+          />
+          {/* A new node once hydrated: hydration keeps the server's text. */}
+          <span
+            key={hydrated ? 'browser' : 'server'}
+            suppressHydrationWarning
+            className="min-w-0 flex-1"
+          >
+            {pausedLine(state.pausedUntil, lineNow, labels, locale)}
+          </span>
+          <button
+            type="button"
+            data-inbox-resume=""
+            className={styles.resumeClass}
+            onClick={resume}
+          >
+            {t('resume')}
+          </button>
+        </p>
+      )}
+    </div>
+  )
+
   return (
     <div data-inbox-header="" className={cn(styles.headerClass, classes.header)}>
+      {!panel && pausedRow}
       {panel ? (
         <>
           {renderHeader ? (
@@ -447,6 +556,7 @@ export function InboxHeader({
               {actions}
             </div>
           )}
+          {pausedRow}
           <div
             role="tablist"
             aria-labelledby={title}

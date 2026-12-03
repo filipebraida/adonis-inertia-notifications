@@ -7,7 +7,12 @@ import {
   getNotificationsClient,
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
-import { InboxHeader, inboxTabId, type InboxHeaderProps } from '../../../src/client/react/index.ts'
+import {
+  InboxHeader,
+  inboxTabId,
+  snoozeTime,
+  type InboxHeaderProps,
+} from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -700,5 +705,206 @@ test.group('InboxHeader', (group) => {
     assert.isNotNull(root.querySelector('[data-custom-archive]'))
     assert.lengthOf(tabs(), 5)
     assert.equal(tabs()[0].tagName, 'A')
+  })
+})
+
+test.group('InboxHeader | pause', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const HOUR = 60 * 60 * 1000
+  const PRESETS: Array<number | 'tomorrow'> = [30, 120, 'tomorrow']
+  /** Counts stamped now by the server, paused until `pausedUntil`. */
+  const pausedCounts = (pausedUntil: string | null = null): InboxCounts => ({
+    ...fullCounts(5),
+    at: Date.now(),
+    pausedUntil,
+  })
+  const pauseOn = (pausedUntil: string | null = null, over: Partial<InboxSharedProp> = {}) =>
+    boot({ counts: pausedCounts(pausedUntil), pause: { presets: PRESETS }, ...over })
+  const answerWith = (bindings: ReturnType<typeof fakeBindings>, pausedUntil: string | null) =>
+    bindings.respond((req) =>
+      req.method === 'get'
+        ? ok({ items: [item(ID1)], nextCursor: null, counts: pausedCounts(pausedUntil) })
+        : ok({
+            change: { action: req.url.endsWith('/resume') ? 'resume' : 'pause', ids: [] },
+            counts: pausedCounts(pausedUntil),
+          })
+    )
+
+  test('the menu has a group of pause times, after "Archive all", each with its end', async ({
+    assert,
+  }) => {
+    await pauseOn()
+    const { menuButton, menu } = mount()
+    await act(async () => fireEvent.click(menuButton()!))
+
+    const pause = menu()!.querySelector<HTMLElement>('[role="group"]')!
+    const name = document.getElementById(pause.getAttribute('aria-labelledby')!)!
+    assert.equal(name.textContent, 'Pause notifications')
+    assert.isNotNull(menu()!.querySelector('[role="separator"]'))
+    const options = [...pause.querySelectorAll<HTMLElement>('[data-inbox-pause-option]')]
+    assert.deepEqual(
+      options.map((option) => [option.getAttribute('role'), option.dataset.inboxPauseOption]),
+      [
+        ['menuitem', '30'],
+        ['menuitem', '120'],
+        ['menuitem', 'tomorrow'],
+      ]
+    )
+    assert.match(options[0].textContent!, /^For 30 minutes /)
+    assert.match(options[1].textContent!, /^For 2 hours /)
+    assert.match(options[2].textContent!, /^Until tomorrow /)
+    // Each shows its end, as the paused line would.
+    const end = new Date(Date.now() + 30 * 60 * 1000)
+    assert.equal(
+      options[0].querySelector('[data-inbox-pause-time]')!.textContent,
+      snoozeTime(end, Date.now(), undefined)
+    )
+  })
+
+  test('the menu exists for pausing alone: no "Archive all", no separator', async ({ assert }) => {
+    await pauseOn(null, { allowedActions: ['read', 'unread'] })
+    const { menuButton, menu } = mount()
+    assert.isNotNull(menuButton())
+    await act(async () => fireEvent.click(menuButton()!))
+    assert.isNull(menu()!.querySelector('[data-inbox-archive-all]'))
+    assert.isNull(menu()!.querySelector('[role="separator"]'))
+    assert.lengthOf(menu()!.querySelectorAll('[data-inbox-pause-option]'), 3)
+    // The first item takes the focus.
+    await settle()
+    assert.strictEqual(document.activeElement, menu()!.querySelector('[role="menuitem"]'))
+  })
+
+  test('the menu stays in a tab that cannot archive, while pausing is offered', async ({
+    assert,
+  }) => {
+    await pauseOn()
+    const { menuButton, tab } = mount()
+    await act(async () => fireEvent.click(tab('unread')))
+    await settle()
+    assert.isNotNull(menuButton())
+  })
+
+  test('a minute preset pauses from the click; "Until tomorrow" sends the end its label showed', async ({
+    assert,
+  }) => {
+    const { bindings, posts } = await pauseOn()
+    const { menuButton, menu } = mount()
+
+    await act(async () => fireEvent.click(menuButton()!))
+    const thirty = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="30"]')!
+    await act(async () => {
+      fireEvent.click(thirty)
+      await tick()
+    })
+    const first = posts().at(-1)!
+    assert.equal(first.url, `${BASE}/pause`)
+    const sent = Date.parse((first.data as { until: string }).until)
+    assert.closeTo(sent - Date.now(), 30 * 60 * 1000, 5000)
+    // The menu closed, and focus went back to its button.
+    assert.isNull(menu())
+    assert.strictEqual(document.activeElement, menuButton())
+
+    answerWith(bindings, null)
+    await act(async () => fireEvent.click(menuButton()!))
+    const tomorrow = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="tomorrow"]')!
+    const shown = tomorrow.querySelector('[data-inbox-pause-time]')!.textContent
+    await act(async () => {
+      fireEvent.click(tomorrow)
+      await tick()
+    })
+    const until = new Date((posts().at(-1)!.data as { until: string }).until)
+    assert.equal(until.getHours(), 8)
+    assert.equal(snoozeTime(until, Date.now(), undefined), shown)
+  })
+
+  test('while paused: the line in a polite live region, and Resume, which focuses the menu button', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const { bindings, posts } = await pauseOn(until)
+    const { root, menuButton } = mount()
+
+    const live = root.querySelector<HTMLElement>('[aria-live="polite"]')!
+    const line = live.querySelector<HTMLElement>('[data-inbox-paused-until]')!
+    assert.equal(
+      line.textContent,
+      `Notifications paused until ${snoozeTime(until, Date.now(), undefined)}Resume`
+    )
+    const resume = line.querySelector<HTMLButtonElement>('[data-inbox-resume]')!
+    assert.equal(resume.textContent, 'Resume')
+
+    answerWith(bindings, null)
+    resume.focus()
+    await act(async () => {
+      fireEvent.click(resume)
+      await tick()
+    })
+    assert.equal(posts().at(-1)!.url, `${BASE}/resume`)
+    // The line left with the focused button: focus is on the menu button.
+    assert.isNull(root.querySelector('[data-inbox-paused-until]'))
+    assert.isNotNull(live.isConnected ? live : null)
+    assert.strictEqual(document.activeElement, menuButton())
+  })
+
+  test('Resume without a menu button focuses the panel', async ({ assert }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const { bindings } = await pauseOn(until)
+    const view = render(
+      <div data-inbox-panel="" tabIndex={-1}>
+        <InboxHeader
+          variant="panel"
+          titleId="inbox-title"
+          view="center"
+          renderHeader={({ titleId }) => <h2 id={titleId}>Mine</h2>}
+        />
+      </div>
+    )
+    answerWith(bindings, null)
+    const resume = view.container.querySelector<HTMLButtonElement>('[data-inbox-resume]')!
+    resume.focus()
+    await act(async () => {
+      fireEvent.click(resume)
+      await tick()
+    })
+    assert.strictEqual(document.activeElement, view.container.querySelector('[data-inbox-panel]'))
+  })
+
+  test('the line leaves on its own when the pause ends', async ({ assert }) => {
+    const until = new Date(Date.now() + 80).toISOString()
+    await pauseOn(until)
+    const { root } = mount()
+    assert.isNotNull(root.querySelector('[data-inbox-paused-until]'))
+    await act(async () => await tick(150))
+    assert.isNull(root.querySelector('[data-inbox-paused-until]'))
+  })
+
+  test('the provider texts and the labels prop reach the pause', async ({ assert }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    await pauseOn(until)
+    const { root, menuButton, menu } = mount({
+      labels: { pausedUntil: 'Pausado até {time}', resume: 'Retomar', pause: 'Pausar' },
+    })
+    assert.match(root.querySelector('[data-inbox-paused-until]')!.textContent!, /^Pausado até /)
+    assert.equal(root.querySelector('[data-inbox-resume]')!.textContent, 'Retomar')
+    await act(async () => fireEvent.click(menuButton()!))
+    assert.include(menu()!.querySelector('[role="group"]')!.textContent, 'Pausar')
+  })
+
+  test('with pausing off there is no pause group, no line and no live region', async ({
+    assert,
+  }) => {
+    await boot({
+      counts: { ...fullCounts(5), pausedUntil: new Date(Date.now() + HOUR).toISOString() },
+    })
+    const { root, menuButton, menu } = mount()
+    assert.isNull(root.querySelector('[aria-live]'))
+    assert.isNull(root.querySelector('[data-inbox-paused-until]'))
+    await act(async () => fireEvent.click(menuButton()!))
+    assert.isNull(menu()!.querySelector('[role="group"]'))
+    assert.lengthOf(menu()!.querySelectorAll('[role="menuitem"]'), 1)
   })
 })

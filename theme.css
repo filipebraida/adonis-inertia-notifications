@@ -38,6 +38,8 @@
   --color-inbox-unread: var(--color-blue-600);
   --color-inbox-tooltip: var(--color-gray-900);
   --color-inbox-tooltip-foreground: #ffffff;
+  --color-inbox-switch: var(--color-gray-500);
+  --color-inbox-switch-checked: var(--color-blue-600);
 
   --radius-inbox: 0.5rem;
 }
@@ -85,6 +87,8 @@
         --color-inbox-unread: var(--color-blue-400);
         --color-inbox-tooltip: var(--color-zinc-700);
         --color-inbox-tooltip-foreground: var(--color-zinc-100);
+        --color-inbox-switch: var(--color-zinc-500);
+        --color-inbox-switch-checked: var(--color-blue-400);
       }
     }
   }

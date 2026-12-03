@@ -380,3 +380,97 @@ export const listSelectionClass =
  */
 export const pagePillRowClass =
   'sticky top-[var(--inbox-sticky-top,0px)] z-20 flex h-0 justify-center'
+
+// The pause: its group in the header's "More actions" menu and the line
+// shown while paused.
+
+/** The name of the pause times, above them in the menu. */
+export const menuLabelClass =
+  'text-inbox-muted-foreground flex items-center gap-2 px-2 pt-1.5 pb-1 text-xs font-medium'
+
+/** A pause time in the menu, indented under its name. */
+export const menuPresetClass =
+  'hover:bg-inbox-control-hover focus-visible:bg-inbox-control-hover flex w-full items-center gap-2 rounded-md px-2 py-1.5 ps-8 text-start text-sm outline-hidden aria-disabled:pointer-events-none aria-disabled:opacity-50'
+
+export const menuSeparatorClass = 'bg-inbox-border -mx-1 my-1 h-px'
+
+/** When a pause time ends, at the end of its item. */
+export const pauseTimeClass = 'text-inbox-muted-foreground ms-auto ps-6 tabular-nums'
+
+/** "Notifications paused until …", with its Resume button. */
+export const pausedClass =
+  'bg-inbox-control-hover text-inbox-foreground mx-4 mt-1 mb-2 flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-xs'
+
+export const pausedIconClass = 'text-inbox-icon size-4 shrink-0'
+
+export const resumeClass =
+  'text-inbox-foreground hover:bg-inbox-surface focus-visible:ring-inbox-ring -my-1 -me-1.5 shrink-0 rounded-md px-2 py-1 font-semibold focus-visible:ring-2 focus-visible:outline-hidden'
+
+// The preferences table.
+
+/**
+ * Class names added to the parts of `NotificationPreferences`, merged over
+ * the built-in ones.
+ */
+export type PreferencesClasses = Partial<
+  Record<
+    | 'preferences'
+    | 'table'
+    | 'head'
+    | 'group'
+    | 'row'
+    | 'label'
+    | 'description'
+    | 'badge'
+    | 'switch'
+    | 'error',
+    string
+  >
+>
+
+export const preferencesClass = 'text-inbox-foreground'
+
+/** Lets the table scroll sideways on a narrow screen. */
+export const preferencesTableScrollClass = 'overflow-x-auto'
+
+export const preferencesTableClass = 'w-full border-collapse text-sm'
+
+export const preferencesHeadClass =
+  'text-inbox-muted-foreground px-4 py-2.5 text-start text-xs font-medium'
+
+export const preferencesChannelHeadClass =
+  'text-inbox-muted-foreground w-20 px-2 py-2.5 text-center text-xs font-medium sm:w-24'
+
+export const preferencesRowClass = 'border-inbox-border border-t'
+
+/** The heading of a group of categories, across the row. */
+export const preferencesGroupClass =
+  'bg-inbox-control-hover/50 px-4 pt-4 pb-2 text-start font-normal'
+
+export const preferencesGroupLabelClass = 'text-inbox-foreground block font-semibold'
+
+/** The name of a category (and of the global row), wide enough to read on phones, where the table scrolls sideways. */
+export const preferencesCategoryClass = 'min-w-36 px-4 py-3 text-start align-top font-normal'
+
+export const preferencesLabelClass = 'text-inbox-foreground font-medium'
+
+export const preferencesCategoryLabelClass = 'text-inbox-foreground me-2 font-medium'
+
+/** The "Always on" badge of a locked category. */
+export const preferencesLockedClass =
+  'bg-inbox-control-hover text-inbox-muted-foreground inline-block rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap'
+
+export const preferencesDescriptionClass = 'text-inbox-muted-foreground mt-0.5 block'
+
+export const preferencesCellClass = 'px-2 py-3 text-center align-middle'
+
+/** The message above a table kept after a reload failed, with its retry. */
+export const preferencesErrorClass =
+  'border-inbox-border text-inbox-foreground flex items-center justify-between gap-3 border-b px-4 py-2 text-sm'
+
+/** A switch; the thumb moves to the end when it is on. */
+export const switchClass =
+  'group/switch bg-inbox-switch aria-checked:bg-inbox-switch-checked focus-visible:ring-inbox-ring focus-visible:ring-offset-inbox-surface relative inline-flex h-5 w-9 shrink-0 items-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden aria-disabled:cursor-default aria-disabled:opacity-50 forced-colors:border motion-safe:transition-colors'
+
+export const switchThumbClass =
+  'bg-inbox-surface ms-0.5 size-4 rounded-full shadow-sm forced-color-adjust-none group-aria-checked/switch:translate-x-4 forced-colors:bg-[ButtonText] forced-colors:group-aria-checked/switch:bg-[Highlight] motion-safe:transition-transform rtl:group-aria-checked/switch:-translate-x-4'

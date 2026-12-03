@@ -39,6 +39,8 @@
   --color-inbox-unread: var(--primary);
   --color-inbox-tooltip: var(--foreground);
   --color-inbox-tooltip-foreground: var(--background);
+  --color-inbox-switch: var(--muted-foreground);
+  --color-inbox-switch-checked: var(--primary);
 
   --radius-inbox: calc(var(--radius) - 2px);
 }
