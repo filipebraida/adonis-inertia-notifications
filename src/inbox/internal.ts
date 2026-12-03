@@ -31,8 +31,13 @@ export const MARK_INBOX_VERDICT: unique symbol = Symbol.for(
 /** Reads what {@link MARK_INBOX_VERDICT} recorded, or `null`. */
 export const INBOX_VERDICT: unique symbol = Symbol.for('adonis-inertia-notifications.inboxVerdict')
 
-/** The inbox verdict `withInboxRules()` recorded for one owner. */
-export type InboxVerdict = { target: NotifiableRef; allowed: boolean }
+/**
+ * The inbox verdict `withInboxRules()` recorded for one owner. `holdsOnce`:
+ * the class has a channel builder other than `asInboxMessage`, so another
+ * channel depends on a `once()` key and `store()` keeps it in a hidden row
+ * when the inbox is switched off.
+ */
+export type InboxVerdict = { target: NotifiableRef; allowed: boolean; holdsOnce?: boolean }
 
 /**
  * `withInboxRules()` resolved a category the config marks `locked` (from

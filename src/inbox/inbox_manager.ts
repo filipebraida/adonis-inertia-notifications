@@ -349,6 +349,18 @@ function sameOwner(a: NotifiableRef, b: NotifiableRef): boolean {
   return a.type === b.type && a.id === b.id && (a.tenantId ?? '') === (b.tenantId ?? '')
 }
 
+/**
+ * Whether a switched-off `once()` send keeps its key in a hidden row: only
+ * when `withInboxRules()` decided it for this same owner and the class has
+ * a channel other than the inbox, whose repeat the key prevents.
+ */
+function holdsOnceFor(target: NotifiableRef, message: InboxMessage): boolean {
+  // A message of an older copy of the package has no mark.
+  const decided: InboxVerdict | null =
+    typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
+  return decided !== null && decided.holdsOnce === true && sameOwner(decided.target, target)
+}
+
 /** How many rows an UPDATE or DELETE reports, whatever shape the driver gives. */
 function affectedRows(result: unknown): number {
   return Number(Array.isArray(result) ? result[0] : result)
@@ -638,11 +650,16 @@ export class InboxManager {
     // A muted thread takes nothing new, whatever path the send would take
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
-    // Neither does a category the owner switched off for the inbox; a
-    // `once()` key is still used up, in a row the owner never sees, so the
-    // other channels are not sent the same thing again.
+    // Neither does a category the owner switched off for the inbox. When
+    // `withInboxRules()` decided this send for this owner and the class has
+    // another channel, a `once()` key is still used up, in a row the owner
+    // never sees, so the other channels are not sent the same thing again.
+    // Otherwise (no mixin, an inbox-only class, another owner) nothing
+    // depends on the key and nothing is stored.
     if (await this.#skipsAsSwitchedOff(trx ?? this.db.connection(), target, message)) {
-      if (message.getOnce() !== null) await this.#holdOnce(target, message, type, trx)
+      if (message.getOnce() !== null && holdsOnceFor(target, message)) {
+        await this.#holdOnce(target, message, type, trx)
+      }
       return null
     }
 

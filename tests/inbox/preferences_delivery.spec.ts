@@ -315,6 +315,36 @@ class TrialEnding extends withInboxRules(Notification<any, { once: string; key?:
   }
 }
 
+/** TrialEnding with the inbox alone: no other channel depends on its `once()` key. */
+class TrialEndingInboxOnly extends withInboxRules(Notification<any, { once: string }>) {
+  static options = {
+    name: 'TrialEndingInboxOnly',
+    category: 'billing',
+    deliverBy: { inbox: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    return InboxMessage.make('Your trial ends soon').from(this).once(this.params.once)
+  }
+}
+
+/** TrialEnding without the mixin: no channel asks the inbox about its `once()` key. */
+class TrialEndingNoRules extends Notification<any, { once: string }> {
+  static options = {
+    name: 'TrialEndingNoRules',
+    category: 'billing',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    return InboxMessage.make('Your trial ends soon').from(this).once(this.params.once)
+  }
+
+  asFakeMessage() {
+    return { text: 'trial ending' }
+  }
+}
+
 /** Mail only, naming its category asynchronously. */
 class AsyncCategory extends withInboxRules(Notification<any, DeliveryParams>) {
   static options = {
@@ -958,16 +988,48 @@ test.group('Preferences | once() with the inbox off', (group) => {
     )
   })
 
-  // Fails if store() without the mixin does not hold the key either.
-  test('store() alone holds the once key and wouldStore() then refuses it', async ({ assert }) => {
+  // Fails if store() alone (no mixin) keeps a hidden row: no other channel
+  // asks for the key, so the row would only clutter the Archived list.
+  test('store() alone keeps nothing for a once() send with the inbox off', async ({ assert }) => {
     const { manager, stored, announced } = await onceSetup()
     const message = () =>
       InboxMessage.make('Invoice').type('invoice').category('billing').once('inv:1')
 
     assert.isNull(await manager.store(me, message()))
-    assert.isFalse(await manager.wouldStore(me, message()))
     assert.isNull(await manager.store(me, message()))
-    assert.lengthOf(await stored(), 1)
+    assert.lengthOf(await stored(), 0)
+    assert.deepEqual(announced, [])
+  })
+
+  // Fails if an inbox-only class with the mixin keeps a hidden row: an
+  // opt-in broadcast with once() would put an archived item in the Archived
+  // list of every user who never opted in.
+  test('an inbox-only class with the mixin keeps nothing for once() with the inbox off', async ({
+    assert,
+  }) => {
+    const { facteur, stored, announced } = await onceSetup()
+    const send = () =>
+      facteur.notification(TrialEndingInboxOnly).params({ once: 'trial:7' }).to(member).send()
+
+    await send()
+    await send()
+    assert.lengthOf(await stored(), 0)
+    assert.deepEqual(announced, [])
+  })
+
+  // Fails if a class without the mixin keeps a hidden row: its other
+  // channels never ask the inbox, so the key protects nothing.
+  test('a class without the mixin keeps nothing for once() with the inbox off', async ({
+    assert,
+  }) => {
+    const { facteur, sent, stored, announced } = await onceSetup()
+    const send = () =>
+      facteur.notification(TrialEndingNoRules).params({ once: 'trial:8' }).to(member).send()
+
+    await send()
+    await send()
+    assert.sameMembers(sent, ['inbox', 'fake', 'inbox', 'fake'])
+    assert.lengthOf(await stored(), 0)
     assert.deepEqual(announced, [])
   })
 })

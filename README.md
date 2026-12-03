@@ -893,11 +893,16 @@ export default class WeeklyDigest extends withInboxRules(Notification<User, { te
   or a used `once()` key do): with every channel switched off nothing goes
   out, but Facteur still runs the class's `afterSend()` and emits its
   "sent" event for that send.
-- **`once()` and a switched-off inbox.** The key is used up all the same,
-  so that the same send is skipped on every channel next time: a hidden
-  row holds it (stored read, archived and quiet, it shows in the Archived
-  list); with `key()`, an existing keyed row keeps its content and only
-  records the once key. That row is a row like any other: `inbox:prune`
+- **`once()` and a switched-off inbox.** When the class uses
+  `withInboxRules()` and has another channel (an `as<Channel>Message()`
+  other than `asInboxMessage()`), the key is used up all the same, so that
+  the same send is skipped on every channel next time: a hidden row holds
+  it (stored read, archived and quiet, it shows in the Archived list); with
+  `key()`, an existing keyed row keeps its content and only records the
+  once key. An inbox-only class, a class without the mixin, or an inbox
+  the mixin did not decide for (a `.via()` inbox of another owner) stores
+  nothing: no other channel asks for the key, so an opt-in broadcast with
+  `once()` leaves no archived item with the users who never opted in. That row is a row like any other: `inbox:prune`
   deletes it `pruneAfterDays` after the send, and so does deleting it from
   the archive, which frees the key: the same `once()` send then goes out
   again on the other channels. A user who unarchives it gets the item they

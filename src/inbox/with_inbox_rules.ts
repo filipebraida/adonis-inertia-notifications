@@ -110,8 +110,10 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *     send's tenant. The channels other than the inbox follow that
  *     recipient's choices, whatever `.via()` names.
  *   - A `once()` send whose category is switched off for the inbox still
- *     uses up its key (`store()` keeps a hidden row: read and archived), so
- *     the same send again is skipped on every channel.
+ *     uses up its key when the class has another channel (an
+ *     `as<Channel>Message` other than `asInboxMessage`): `store()` keeps a
+ *     hidden row (read and archived), so the same send again is skipped on
+ *     every channel. An inbox-only class keeps nothing.
  *   - The read runs in the inbox message's transaction (a savepoint of it).
  *     A class with no inbox message has no way to hand its transaction
  *     over: send it after the commit, not inside an open transaction (on
@@ -343,8 +345,32 @@ function switchOff(
   // An older copy of the package's message has no such mark: its inbox
   // channel then reads on its own.
   if (message && typeof message[MARK_INBOX_VERDICT] === 'function') {
-    message[MARK_INBOX_VERDICT](owner, on.get('asInboxMessage') !== false)
+    message[MARK_INBOX_VERDICT](
+      owner,
+      on.get('asInboxMessage') !== false,
+      hasOtherBuilder(notification)
+    )
   }
+}
+
+/**
+ * Whether the class builds for a channel other than the inbox (any
+ * `as<Channel>Message` method but `asInboxMessage`, own or inherited): only
+ * then does a `once()` key protect another channel from a repeat, so only
+ * then does `store()` keep it in a hidden row when the inbox is off.
+ */
+function hasOtherBuilder(notification: object): boolean {
+  for (
+    let proto: object | null = notification;
+    proto !== null && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'asInboxMessage' || !/^as[A-Z]\w*Message$/.test(name)) continue
+      if (typeof (notification as Record<string, unknown>)[name] === 'function') return true
+    }
+  }
+  return false
 }
 
 async function report(

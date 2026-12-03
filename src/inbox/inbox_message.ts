@@ -287,10 +287,11 @@ export class InboxMessage {
 
   /**
    * @internal `withInboxRules()` read the owner's preferences for this send:
-   * whether the `inbox` channel is on for that owner.
+   * whether the `inbox` channel is on for that owner, and whether another
+   * channel of the class depends on a `once()` key (`holdsOnce`).
    */
-  [MARK_INBOX_VERDICT](target: NotifiableRef, allowed: boolean): this {
-    this.#inboxVerdict = { target: { ...target }, allowed }
+  [MARK_INBOX_VERDICT](target: NotifiableRef, allowed: boolean, holdsOnce = false): this {
+    this.#inboxVerdict = { target: { ...target }, allowed, holdsOnce }
     return this
   }
 

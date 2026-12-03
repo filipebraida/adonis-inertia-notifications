@@ -193,7 +193,9 @@ translator?)`, `setPreferences(target, update, translator?)` (ignores
   category, or one outside the config, always sends; so do a locked
   category and Facteur's `critical`. The inbox channel skips a category
   switched off for `inbox` (a `once()` key is still used up by a hidden
-  row, read and archived). `withInboxRules()` reads the choices once per
+  row, read and archived, when `withInboxRules()` decided the send and the
+  class has another channel; an inbox-only class or one without the mixin
+  stores nothing). `withInboxRules()` reads the choices once per
   send and turns each switched-off channel's `as<Channel>Message()` into
   one answering `null`, so only that channel is skipped; without the mixin
   the other channels keep sending. An optional `notificationCategory()` on
