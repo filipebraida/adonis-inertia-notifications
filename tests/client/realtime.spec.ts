@@ -1016,10 +1016,10 @@ test.group('startPolling', (group) => {
     dispose()
   })
 
-  // Fails if a poll that finds more unread items (an arrival no message announced, a
-  // snooze the read brought back) leaves the open list without them, as without realtime
-  // nothing else would bring them.
-  test('a poll that finds unread rising reloads the loaded lists', async ({ assert }) => {
+  // Fails if a poll whose counts carry a newer mark (an arrival no message announced, a
+  // snooze the read brought back) leaves the open list without it, as without realtime
+  // nothing else would bring it.
+  test('a poll that finds a newer mark reloads the loaded lists', async ({ assert }) => {
     const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
     // The mark (`latest`) is what tells the arrival: the newest id on top.
     const marked = (c: InboxCounts, latest: string) => ({ ...c, latest })

@@ -457,9 +457,9 @@ test.group('Inbox store | an arrival around an own write that failed, without re
     assert.equal(firstPageReads(urls()), 1)
   })
 
-  // Fails if a raising write that fails leaves its +1 in what the fresh counts are
-  // compared with: another answer already brought the arrival (level with the optimistic
-  // counts, so nothing was owed), and the fresh counts, without the +1, look like no rise.
+  // Fails if the newer mark another answer brought while a raising write was in flight
+  // (put aside, unread level with the optimistic counts) is lost when that write fails:
+  // the lists must reload once.
   test('a failed unread, an arrival level with its +1 meanwhile: the lists reload once', async ({
     assert,
   }) => {
@@ -505,9 +505,33 @@ test.group('Inbox store | an arrival around an own write that failed, without re
     assert.equal(state().verifyFrom, ID1)
   })
 
-  // Fails if the reload a large timed-out batch starts does not settle a rise owed: the
-  // next answer would reload every list again for an arrival they already show.
-  test('a large timed-out batch: its reload settles an owed rise', async ({ assert }) => {
+  // Window (a) after a large timed-out batch: fails if the counts read beside its reload
+  // are taken in silence; an arrival between the page read and the counts read would be
+  // counted and never listed.
+  test('a large timed-out batch: an arrival between its page read and its counts read reloads once more', async ({
+    assert,
+  }) => {
+    let reads = 0
+    const { api, ids, timeOut, urls, table } = await setup({
+      ...listed,
+      [`post ${BASE}/batch`]: hang,
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(3, 3, 50), NEW) }),
+    })
+    // The reload's page was read before NEW arrived; the counts, after.
+    table[`get ${BASE}`] = () =>
+      reads++ === 0
+        ? list([item(ID1), item(ID2)], mark(counts(2, 2, 40), ID1))
+        : list([item(NEW), item(ID1), item(ID2)], mark(counts(3, 3, 60), NEW))
+    await timeOut(() => api.batch('read', many))
+    await tick()
+    await tick()
+    assert.deepEqual(ids(), [NEW, ID1, ID2])
+    assert.equal(firstPageReads(urls()), 2)
+  })
+
+  // Fails if the reload a large timed-out batch starts does not settle a mark put aside:
+  // the next answer would reload every list again for an arrival they already show.
+  test('a large timed-out batch: its reload settles a mark put aside', async ({ assert }) => {
     const first = deferred<HttpResponseLike>()
     const { api, urls, clock, table } = await setup({
       ...listed,
@@ -522,7 +546,7 @@ test.group('Inbox store | an arrival around an own write that failed, without re
     const a = api.read(ID1)
     const big = api.batch('read', many)
     await tick()
-    // The read applied, and NEW arrived: a rise, owed while the batch is out.
+    // The read applied, and NEW arrived: a newer mark, put aside while the batch is out.
     first.resolve(
       ok({ change: { action: 'read', ids: [ID1] }, counts: mark(counts(2, 2, 10), NEW) })
     )

@@ -865,6 +865,19 @@ test.group('Inbox store | snooze and the latest mark, without realtime', () => {
     assert.equal(firstPageReads(d.urls()), 1)
   })
 
+  // A snooze ended by hand on another device keeps the item's id: the mark does not
+  // move. Fails if the poll that counts it again does not reload the inbox list.
+  test('a snooze ended by hand elsewhere: the poll reloads, the mark level', async ({ assert }) => {
+    const d = await loaded({ [`get ${BASE}/counts`]: ok({ counts: mark(3, 5, A) }) }, mark(2, 0, A))
+    d.table[`get ${BASE}`] = list([item(A), item(B), item(C)], mark(3, 6, A))
+    d.table[`get ${BASE}?filter=snoozed`] = list([], mark(3, 6, A))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(d.state().items), [A, B, C])
+    assert.equal(firstPageReads(d.urls()), 1)
+  })
+
   // Fails if a mark that went down (the top snoozed elsewhere, out of the list) reloads,
   // or if it hides what arrives after it: a new id is newer than any id the lists had.
   test('a snooze of the top elsewhere reloads nothing; an arrival after it does', async ({
@@ -1091,9 +1104,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   })
 
   // Fails if the answer of a write (here the seen report the lists send all the time)
-  // that brings the higher unread count first uses it up: the poll then finds nothing
-  // rising and the moved row stays listed under its old id (seen in a browser).
-  test('a write answer that brings the rise first reloads and marks the tail too', async ({
+  // that brings the newer mark first is taken in silence: the moved row would stay
+  // listed under its old id (seen in a browser).
+  test('a write answer that brings the newer mark first reloads and marks the tail too', async ({
     assert,
   }) => {
     const d = await deep()
@@ -1128,10 +1141,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   const firstPageReads = (d: Awaited<ReturnType<typeof deep>>) =>
     d.bindings.requests.filter((r) => r.method === 'get' && r.url === BASE).length
 
-  // Fails if the rise an answer brings while another own write is in flight (skipped by
-  // the guard: it could be that write's change) is then forgotten: the second answer and
-  // the poll compare against counts that already hold it, and nothing ever reloads.
-  test('two writes in flight, the first answer brings the rise: the lists reload once after the second', async ({
+  // Fails if the newer mark an answer brings while another own write is in flight (put
+  // aside until it lands) is then forgotten, or reloads before that write's answer.
+  test('two writes in flight, the first answer brings the newer mark: the lists reload once after the second', async ({
     assert,
   }) => {
     const d = await deep()
@@ -1153,9 +1165,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if the rise owed is not forgotten once the lists reloaded for it: a later
-  // answer or poll with nothing new would reload them again.
-  test('an owed rise reloads once: a later answer or poll does not reload again', async ({
+  // Fails if a mark put aside is not consumed once the lists reloaded for it: a later
+  // answer or poll with the same mark would reload them again.
+  test('a mark put aside reloads once: a later answer or poll does not reload again', async ({
     assert,
   }) => {
     const d = await deep()
@@ -1180,9 +1192,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if the poll does not settle a rise owed: with one own write left in flight
-  // forever, nothing else would.
-  test('an owed rise: the next poll reloads, once', async ({ assert }) => {
+  // Fails if the poll does not settle a mark put aside: with one own write left in
+  // flight forever, nothing else would.
+  test('a mark put aside: the next poll reloads, once', async ({ assert }) => {
     const d = await deep()
     const answers = heldSeen(d)
     const a = d.api.batch('seen', [id(9)])
@@ -1202,9 +1214,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if an owed rise outlives a reload of every list for another reason (here
-  // `refresh()`): the second answer would reload them all again.
-  test('an owed rise is settled by a reload of the lists for another reason', async ({
+  // Fails if a mark put aside outlives a reload of every list for another reason (here
+  // `refresh()`) whose pages carry it: the second answer would reload them all again.
+  test('a mark put aside is settled by a reload of the lists for another reason', async ({
     assert,
   }) => {
     const d = await deep()
@@ -1225,9 +1237,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if an owed rise outlives an identity switch: the new inbox's first answer
+  // Fails if a mark put aside outlives an identity switch: the new inbox's first answer
   // would reload its lists for the previous inbox's arrival.
-  test('an owed rise is forgotten on a reset', async ({ assert }) => {
+  test('a mark put aside is forgotten on a reset', async ({ assert }) => {
     const d = await deep()
     const answers = heldSeen(d)
     const a = d.api.batch('seen', [id(9)])
@@ -1249,9 +1261,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if an owed rise outlives a page event whose moved revision reloads every
+  // Fails if a mark put aside outlives a page event whose moved revision reloads every
   // loaded list: the second answer would reload them all again.
-  test('an owed rise is settled by a page that moved the revision', async ({ assert }) => {
+  test('a mark put aside is settled by a page that moved the revision', async ({ assert }) => {
     const d = await deep()
     const answers = heldSeen(d)
     const a = d.api.batch('seen', [id(9)])
@@ -1271,9 +1283,10 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if an owed rise outlives realtime going live: the messages say what arrives
-  // from then on (and the reconnect reloads), yet the next poll would reload for it.
-  test('an owed rise is forgotten when realtime goes live', async ({ assert }) => {
+  // Fails if a mark put aside outlives realtime going live (through the store alone;
+  // `connectRealtime` catches it up first): the messages say what arrives from then on,
+  // yet the next poll would reload for it.
+  test('a mark put aside is forgotten when realtime goes live', async ({ assert }) => {
     const d = await deep()
     const answers = heldSeen(d)
     const a = d.api.batch('seen', [id(9)])
@@ -1291,9 +1304,9 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if a rolled-back own write leaves its change in what an owed rise expects: here
-  // the failed unread's +1 would stay, and the arrival owed would never reload the lists.
-  test('an owed rise: an own write that fails and rolls back is taken out of it', async ({
+  // Fails if an own write that fails and rolls back (an unread, which raises the counts)
+  // makes a mark put aside meanwhile be lost: the lists must still reload once.
+  test('a mark put aside: an own write that fails and rolls back does not lose it', async ({
     assert,
   }) => {
     const d = await deep()
@@ -1315,16 +1328,16 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     d.off()
   })
 
-  // Fails if the next page's answer (no realtime) takes a rise first seen there in
+  // Fails if the next page's answer (no realtime) takes a newer mark first seen there in
   // silence: the first page is never read again, and the moved row never shows on top.
-  test('a next page that first shows the rise reloads the first page, keeping the page loaded', async ({
+  test('a next page that first shows a newer mark reloads the first page, keeping the page loaded', async ({
     assert,
   }) => {
     const clock = manualClock()
     const ctx = inboxWith(
       {
         [`get ${BASE}`]: list(rows(P1), before(counts(0, 0)), id(7)),
-        // `id(5)` moved to the top meanwhile: page 2 lacks it, its counts show the rise.
+        // `id(5)` moved to the top meanwhile: page 2 lacks it, its counts carry `TOP`.
         [`get ${BASE}?cursor=${id(7)}`]: list(rows([id(6), id(4)]), after(5), id(4)),
       },
       { clock }
@@ -1349,9 +1362,10 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     off()
   })
 
-  // Fails if a tail check's answer (no realtime) takes a rise first seen there in
-  // silence; and if the reload it starts, whose own tail check sees no rise, reloads again.
-  test('a tail check that first shows the rise reloads the first page, once', async ({
+  // Fails if a tail check's answer (no realtime) takes a newer mark first seen there in
+  // silence; and if the reload it starts, whose own tail check has the same mark, reloads
+  // again.
+  test('a tail check that first shows a newer mark reloads the first page, once', async ({
     assert,
   }) => {
     const d = await deep()

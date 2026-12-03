@@ -421,12 +421,10 @@ test.group('Inbox store | optimistic actions', () => {
     assert.deepEqual(urls(), [`post ${BASE}/${ID1}/read`, `post ${BASE}/${ID2}/read`])
   })
 
-  // Fails if the unread count an owed rise expects ignores an own change made after the
-  // rise was put aside: a read made since lowers it, so an arrival that then leaves the
-  // final answer level with the old expectation must still reload the lists.
-  test('an owed rise expects the own changes made since: an arrival above them reloads', async ({
-    assert,
-  }) => {
+  // Fails if an arrival is missed around overlapping own writes: own reads keep lowering
+  // the unread count, so the last answer's unread looks level with an earlier one, and
+  // only its newer mark tells the arrival.
+  test('overlapping own writes: the newer mark of the last answer reloads', async ({ assert }) => {
     const first = deferred<HttpResponseLike>()
     const second = deferred<HttpResponseLike>()
     const third = deferred<HttpResponseLike>()
@@ -1421,9 +1419,13 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     assert.equal(d.reads(), 0)
   })
 
-  // Fails if an item an own unarchive brings back counts as an arrival when it is newer
-  // than what the lists were read with (it was archived before they were read).
-  test('unarchiving an item newer than the lists mark reloads nothing', async ({ assert }) => {
+  // An own unarchive of an item newer than what the lists were read with (archived
+  // before they were read): its answer's mark is newer than the lists', and the item
+  // says nothing of what else arrived below it, so the lists reload. Fails if that costs
+  // more than one reload, or none (the mark of a list rises only from its own reads).
+  test('unarchiving an item newer than the lists mark costs one reload, no more', async ({
+    assert,
+  }) => {
     const d = await marked({
       [`get ${BASE}?filter=archived`]: list(
         [item(NEW, { archivedAt: '2026-01-01T00:00:00.000Z' })],
@@ -1433,10 +1435,13 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
       [`get ${BASE}/counts`]: ok({ counts: mark(4, 3, NEW) }),
     })
     await d.api.view('archived').load({ filter: 'archived' })
+    d.table[`get ${BASE}`] = withNew(mark(4, 2, NEW))
     await d.api.unarchive(NEW)
+    await tick()
     await d.api.refresh({ list: false })
     await tick()
-    assert.equal(d.reads(), 0)
+    assert.equal(d.reads(), 1)
+    assert.deepEqual(d.ids(), [NEW, ...three])
   })
 
   // Window (a): fails if the counts `refresh()` reads beside its page reads are taken in
@@ -1534,6 +1539,77 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     await tick()
     assert.equal(d.reads(), 2)
     assert.deepEqual(d.ids(), [NEW, ...three])
+  })
+
+  // An item older than the mark, unarchived (or unsnoozed by hand) on another device:
+  // it keeps its id, so the mark does not move. Fails if the poll that counts it does
+  // not reload the lists, or if the reload's own counts start another one.
+  test('a poll whose unread rose with the mark level reloads the lists once', async ({
+    assert,
+  }) => {
+    const OLD = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, ID1) }) })
+    d.table[`get ${BASE}`] = list(
+      [...three, OLD].map((id) => item(id)),
+      mark(4, 6, ID1)
+    )
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [...three, OLD])
+    assert.equal(d.reads(), 1)
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(4, 7, ID1) })
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // Fails if the fallback on unread rising reads an own write's answer (or the poll after
+  // it, level with that answer) as a change made elsewhere.
+  test('an own write that raises unread is no reason to reload, nor the poll after it', async ({
+    assert,
+  }) => {
+    const OLD = '0192f1c0-7a3b-7c1e-9d4f-000000000000'
+    const d = await marked({
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], mark(2, 1, ID1)),
+      [`post ${BASE}/${ID1}/unread`]: change('unread', [ID1], mark(3, 2, ID1)),
+      [`get ${BASE}?filter=archived`]: list(
+        [item(OLD, { archivedAt: '2026-01-01T00:00:00.000Z' })],
+        mark(3, 3, ID1)
+      ),
+      [`post ${BASE}/${OLD}/unarchive`]: change('unarchive', [OLD], mark(4, 4, ID1)),
+      [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, ID1) }),
+    })
+    await d.api.read(ID1)
+    await d.api.unread(ID1)
+    await d.api.view('archived').load({ filter: 'archived' })
+    await d.api.unarchive(OLD)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
+  })
+
+  // Fails if a list keeps the previous inbox's mark across a switch to another one: a
+  // higher mark left over would hide the new inbox's arrivals.
+  test('a switch to another inbox forgets the marks of its lists', async ({ assert }) => {
+    const NEWER = '0192f1c0-7a3b-7c1e-9d4f-00000000000a'
+    const d = await marked({
+      [`get ${BASE}`]: list(
+        [NEWER, ...three].map((id) => item(id)),
+        mark(4, 0, NEWER)
+      ),
+    })
+    await d.api.view().load()
+    d.table[`get ${BASE}`] = list([item(ID3)], mark(1, 10, ID3))
+    d.api.hydrate(prop({ identity: 'someone-else', counts: mark(1, 10, ID3) }))
+    await d.api.view().load()
+    assert.deepEqual(d.ids(), [ID3])
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(2, 11, NEW) })
+    d.table[`get ${BASE}`] = list([item(NEW), item(ID3)], mark(2, 12, NEW))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [NEW, ID3])
   })
 
   // Fails if anything reloads on the mark while realtime is live: the messages do that.

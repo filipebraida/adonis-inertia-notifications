@@ -292,17 +292,37 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     )
   })
 
+  // Fails if a row that moved to the top, learned through an item fetch, raises the list's
+  // mark: an arrival older than its new id (W, which came before the re-key) would then
+  // never reload the list, while the bell counts it.
+  test('a moved row learned by an item fetch does not hide an arrival older than its new id', async ({
+    assert,
+  }) => {
+    const W = '0192f1c0-7a3b-7c1e-9d4f-000000000008'
+    const { api, state, table } = await loaded({
+      [`get ${BASE}`]: list([item(ID1), item(ID2)], mark(counts(2, 2), ID1)),
+      // W arrived, then ID2 was re-keyed to the top as NEW: the user opens ID2.
+      [`get ${BASE}/${ID2}`]: one(NEW),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(3, 3, 20), NEW) }),
+    })
+    await fetchInboxItem(api, ID2)
+    assert.deepEqual(idsOf(state().items), [NEW, ID1])
+    table[`get ${BASE}`] = list([item(NEW), item(W), item(ID1)], mark(counts(3, 3, 30), NEW))
+    await api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(state().items), [NEW, W, ID1])
+  })
+
   // Fails if the fresh counts read after a failed action on a moved id are judged against
   // the optimistic counts, which still hold the failed read: level with the counts before
   // it, they would look like an arrival and reload the list for nothing.
   test('a failed action on a moved id, nothing arrived: no reload', async ({ assert }) => {
     const answer = deferred<HttpResponseLike>()
     const { api, urls } = await loaded({
-      [`get ${BASE}`]: list([item(ID1), item(ID2)], mark(counts(2, 2), ID1)),
       [`post ${BASE}/${ID2}/read`]: () => answer.promise,
       [`get ${BASE}/${ID2}`]: one(NEW),
-      // NEW on top: the row that moved, which the item fetch already placed.
-      [`get ${BASE}/counts`]: ok({ counts: mark(counts(2, 2, 20), NEW) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 20) }),
     })
     const reading = api.read(ID2)
     await fetchInboxItem(api, ID2)
@@ -333,9 +353,9 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     return { ...ctx, answer, fresh }
   }
 
-  // Fails if a raising write that fails while the counts are still its optimistic ones owes
-  // no rise: an answer that lands before the fresh counts, level with the +1 (an arrival,
-  // the unread not applied), and the fresh counts after it, both look like no rise.
+  // Fails if an arrival is lost around a raising write that fails: a poll lands before the
+  // fresh counts, level in unread with the +1 (an arrival, the unread not applied), and
+  // only its newer mark tells the arrival; the fresh counts carry the same mark.
   test('a failed unread, an answer level with its +1 before the fresh counts: the lists reload once', async ({
     assert,
   }) => {
@@ -368,15 +388,15 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     )
   })
 
-  // Fails if the rise owed for that failed unread is not settled by fresh counts that show
-  // nothing arrived (judged against the counts before it): a later poll would reload.
+  // Fails if that failed unread reloads anything when nothing arrived: neither the fresh
+  // counts nor a later poll (unread back where it was) is a reason to.
   test('a failed unread, nothing arrived: no reload', async ({ assert }) => {
-    const { api, urls, answer, fresh } = await failedUnread([mark(counts(0, 0, 30), NEW)])
+    const { api, urls, answer, fresh } = await failedUnread([counts(0, 0, 30)])
     const writing = api.unread(ID1)
     await fetchInboxItem(api, ID2)
     answer.resolve({ status: 500, headers: {}, data: {} })
     await tick()
-    fresh.resolve(ok({ counts: mark(counts(0, 0, 20), NEW) }))
+    fresh.resolve(ok({ counts: counts(0, 0, 20) }))
     await writing
     await tick()
     await api.refresh({ list: false })

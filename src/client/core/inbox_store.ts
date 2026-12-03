@@ -906,9 +906,10 @@ interface ViewCtl {
   // (`InboxViewState.filter`): with snoozing off, a `snoozed` list fetches
   // `all` (see `fetchPage`), and goes back to `snoozed` once it is on.
   requested: InboxFilter | null
-  // The newest `latest` mark this list was read with (its first pages), or
-  // raised to an id it was given since (see `listsLatest`). `undefined`
-  // until one comes.
+  // The newest `latest` mark this list was read with, from its own first
+  // pages only (see `listsLatest`): an item it was given otherwise (a row
+  // that moved to the top, an own unarchive) says nothing of what arrived
+  // below that item's id. `undefined` until one comes.
   latest: string | null | undefined
   // Old ids of rows that moved to the top while this view held arrivals:
   // the row stays where the reader sees it (dead: its id is retired, so an
@@ -991,7 +992,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * the lists behind it reload once, with the tail marked
    * (`settleArrivals`). A write may hang until it times out: a poll stops
    * waiting for writes for what was heard before it, so an arrival waits
-   * one poll at most. A reload whose page carries the mark raises its list
+   * at most until the poll after the one that first carried it. A reload whose page carries the mark raises its list
    * to it, so the same mark never reloads again; one that fails leaves the
    * list behind, and the next answer tries again. `undefined`: nothing
    * heard.
@@ -1921,9 +1922,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   function placeItem(v: ViewCtl, item: InboxItem, drop?: string) {
     const current = vget(v)
-    // Known to this list from now on (an arrival, a row that moved to the
-    // top): no arrival to catch up when a mark names it.
-    if (current.loaded) v.latest = higherMark(listsLatest(v), item.id)
     // `drop`: a row that leaves in the same change (the old id of a row
     // that moved to the top), so no state shows the notification twice or
     // not at all.
@@ -2044,7 +2042,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
     if (msg.event === 'arrived') return arrivedInView(v, msg.id, msg.replaces)
     const { change } = msg
-    // Never true today: `isRealtimeMessage` already dropped these.
+    // `pause` and `resume` change the user, not items (their state is in
+    // the counts, already taken); any other action the store does not
+    // apply was already dropped by `isRealtimeMessage`.
     if (!isAppliedAction(change.action)) return
     if (change.action === 'mute' || change.action === 'unmute') {
       // `isRealtimeMessage` made sure a group change names its group.
@@ -2220,11 +2220,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const res = await ownWrite(call)
       close(false)
       if (epoch !== startEpoch) return true
-      // Back in the inbox by this very write: no arrival, whatever its id.
-      if ((action === 'unarchive' || action === 'unsnooze') && res.change.ids.length > 0) {
-        const top = res.change.ids.reduce((a, b) => (b > a ? b : a))
-        for (const v of views.values()) v.latest = higherMark(listsLatest(v), top)
-      }
       if (action === 'delete') {
         for (const v of views.values()) {
           for (const id of ids) v.tombstones.add(id)
@@ -2649,6 +2644,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     http.abortAll()
     for (const v of views.values()) {
       v.seq++
+      v.latest = undefined
       v.superseded.clear()
       v.pages = 0
       v.buffered = null
@@ -2846,13 +2842,33 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * threads, a next page (`loadMore`), a tail check, a poll (`poll`).
    * Without realtime, a `latest` mark newer than a list's says something
    * arrived that the list lacks (see `heardLatest`); with realtime its own
-   * message does that. Returns the reloads it started.
+   * message does that. A poll also reloads on unread rising with the mark
+   * level (see below). Returns the reloads it started.
    */
   function takeAnswerCounts(next: InboxCounts, poll = false) {
+    const before = get().counts
     setCounts(next)
     const heardBefore = heardLatest !== undefined
     hear(next.latest)
-    return settleArrivals({ overWrites: poll && heardBefore })
+    const reloads = settleArrivals({ overWrites: poll && heardBefore })
+    // An item that came back under its old id (unarchived, or unsnoozed by
+    // hand, on another device) leaves the mark level: a poll that finds
+    // unread rising with the mark level, and no own write in flight that
+    // could explain it, reloads the loaded lists once. Their reads take
+    // their counts plainly, so they start no other.
+    if (
+      poll &&
+      reloads.length === 0 &&
+      !realtimeLive &&
+      writesInFlight === 0 &&
+      get().counts === next &&
+      next.unread > before.unread &&
+      next.latest !== undefined &&
+      next.latest === before.latest
+    ) {
+      return reloadLoaded(true)
+    }
+    return reloads
   }
 
   /**

@@ -1247,6 +1247,13 @@ the client compares it with the mark its lists were read with to tell that
 something arrived (see [Hooks for custom UIs](#hooks-for-custom-uis)). A server from before
 it leaves it out; the client then reloads no list on its own.
 
+An item unarchived or unsnoozed by hand keeps its id, so the mark does not
+move for it: a poll whose `unread` rose with the mark level, while no own
+write is in flight, reloads the loaded lists once instead. When such a
+change on another device coincides with an own write in flight, that poll
+skips it and the next one sees no rise: the item then shows after the next
+reload or page visit.
+
 `revision` is **opaque**: compare it, never parse it. It changes when items are
 added, updated or removed, so a client can tell whether its cached list is
 stale (timestamps have second precision on SQLite and MySQL). It is `null` when
@@ -3176,12 +3183,17 @@ page, a tail check, another list's page) with a newer mark reloads the
 lists read with an older one, once, with their tail to verify; the pages
 loaded stay, merged below the fresh first page. It waits for the page
 reads in flight (their marks may already show it) and for the own writes
-in flight, but no longer than the next poll. An own action that brings no
-new item never reloads, unread rising or not, and a reload whose page
-carries the same mark starts no other. A reload that fails is tried again
-on the next answer. With realtime live the messages do this instead, and
-an arrival seen before the channel went live reloads the lists then. A
-server that sends no `latest` gets no reload from the counts at all.
+in flight: until those writes answer or, at the latest, until the poll
+after the answer or poll that first carried the mark. A list's mark only
+rises with its own page reads, so a row it learned another way (a row
+that moved to the top, found by an item fetch; an own unarchive of an item
+newer than the mark) costs one background reload, never a missed arrival.
+An own action that brings no item back on top never reloads, unread
+rising or not, and a reload whose page carries the same mark starts no
+other. A reload that fails is tried again on the next answer. With
+realtime live the messages do this instead, and an arrival seen before the
+channel went live reloads the lists then. A server that sends no `latest`
+gets no reload from the counts at all.
 
 `verify()` is cheap to call again: a second call joins the running check,
 and it does nothing while no row is to verify.
