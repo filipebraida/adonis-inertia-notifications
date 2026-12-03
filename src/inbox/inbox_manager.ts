@@ -1742,10 +1742,7 @@ export class InboxManager {
       typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
     if (decided !== null && sameOwner(decided.target, target)) return !decided.allowed
     try {
-      const allowed = await this.#inSavepoint(client, (c) =>
-        this.#allowsOn(c, target, message.getCategory(), INBOX_CHANNEL)
-      )
-      return !allowed
+      return !(await this.#allowsOn(client, target, message.getCategory(), INBOX_CHANNEL))
     } catch (error) {
       this.logger?.error(
         { err: error, target },
@@ -2057,7 +2054,8 @@ export class InboxManager {
     const entry = preferenceCategory(preferences, category)
     const decides = undecided(preferences, entry, channel)
     if (decides === true) return true
-    const stored = await this.#storedPreferences(client, target)
+    // The savepoint only around the read: none when nothing is read.
+    const stored = await this.#inSavepoint(client, (c) => this.#storedPreferences(c, target))
     return verdict(stored, entry!, decides)
   }
 

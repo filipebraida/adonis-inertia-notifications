@@ -977,6 +977,34 @@ test.group('Preferences | fail open in a transaction', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
+  // Fails if store() opens a savepoint in the caller's transaction when no
+  // preferences read runs (no category, one outside the table, locked).
+  test('store() in a transaction opens a savepoint only for a read', async ({ assert }) => {
+    const { db, manager } = await setup()
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    const savepoints = () => statements.filter((sql) => /savepoint/i.test(sql))
+    try {
+      await db.transaction(async (trx) => {
+        const message = (category: string | null) => {
+          const direct = InboxMessage.make('Direct').type('direct').useTransaction(trx)
+          return category === null ? direct : direct.category(category)
+        }
+        await manager.store(me, message(null))
+        await manager.store(me, message('other'))
+        await manager.store(me, message('account'))
+        assert.deepEqual(savepoints(), [])
+        // A category of the table reads, in a savepoint.
+        await manager.store(me, message('billing'))
+        assert.isNotEmpty(savepoints())
+      })
+    } finally {
+      knex.off('query', listener)
+    }
+  })
+
   // Fails if a preferences read that fails inside the caller's transaction
   // aborts it (Postgres): the store and the caller's own work would fail.
   test("a failed read leaves the caller's transaction usable and stores", async ({ assert }) => {

@@ -60,9 +60,12 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   `.via({ inbox: {...} })` is not seen: such a send goes out on every
  *   channel, and only the inbox channel applies the rules.
  * - A class with Facteur's `critical` goes through a muted thread, whether
- *   or not its builder calls `.from(this)`; so does a category the config
- *   marks `locked`, taken as below (the message is marked locked even when
- *   it carries no category itself).
+ *   or not its builder calls `.from(this)`; so does, while preferences are
+ *   on, a category the config marks `locked`, taken as below (the message
+ *   is marked locked even when it carries no category itself). With
+ *   preferences off a locked category does not exist for the mixin: it
+ *   resolves no category and marks nothing locked (the inbox channel alone
+ *   still lets a message whose own category is locked through a mute).
  * - Preferences (when the config has them), after the mute and `once()`
  *   checks: one read of the recipient's choices per send, then each
  *   `as<Channel>Message()` of a channel switched off for the category is
@@ -82,16 +85,21 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *     Facteur still runs `afterSend()` (and emits its "sent" event) for
  *     that send in which every channel was skipped.
  *   - The category is the class's `notificationCategory()` (awaited when
- *     async); `null` or `undefined` there means "no opinion", never
+ *     async; called only while preferences are on, so never with them off;
+ *     one that throws is logged and the preferences are not applied to
+ *     that send, while the mute and `once()` verdict, decided without it,
+ *     stands); `null` or `undefined` there means "no opinion", never
  *     "uncategorized", and falls back to the inbox message's category, then
  *     to Facteur's `static options.category`. To always send, use a locked
  *     category or `critical`. A class without an inbox (mail only) names
  *     its category either way.
- *   - The class's category wins over the message's, for the inbox too: a
- *     message whose own category the recipient switched off is still
- *     stored when the class's category is on (one decision per send, the
- *     same on every channel). Without the mixin the inbox channel only has
- *     the message's category, and decides by it. Keep the two the same.
+ *   - The class's category wins over the message's for the recipient's own
+ *     inbox: a message whose own category the recipient switched off is
+ *     still stored when the class's category is on (one decision per
+ *     send, the same on every channel). An inbox the mixin did not decide
+ *     for (a `.via()` inbox of another owner) is decided by the message's
+ *     own category, and so is every inbox without the mixin. Keep the two
+ *     the same.
  *   - Only categories of the preferences table are checked: no category, or
  *     one outside the config, always sends; so do a locked category and a
  *     class with Facteur's `critical`. Such a send reads nothing.
@@ -190,11 +198,20 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
     self.tenantId
   )
   const hasInbox = typeof self.asInboxMessage === 'function'
-  const checksPreferences = preferences !== null && !critical
-  // The class's own say on the category: needed for the preferences, and
-  // for a locked category to pass the mute.
-  const named =
-    checksPreferences || (target !== null && hasInbox) ? await namedCategory(self) : null
+  // The class's own say on the category, asked only while preferences are
+  // on (off = zero cost). One that throws fails open for the preferences
+  // alone: the mute and `once()` verdict below never depends on it.
+  let named: string | null = null
+  let categoryFailed = false
+  if (preferences !== null && !critical) {
+    try {
+      named = await namedCategory(self)
+    } catch (error) {
+      categoryFailed = true
+      await report(notification, target, error, 'category')
+    }
+  }
+  const checksPreferences = preferences !== null && !critical && !categoryFailed
 
   // The message is built once: for the inbox rules when there is a target,
   // and for its category when the preferences need it.
@@ -205,7 +222,8 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
     named ??
     message?.getCategory() ??
     (typeof options?.category === 'string' ? options.category : null)
-  const locked = isLockedCategory(categories, category)
+  // Locked is a preferences notion: with them off the mixin marks nothing.
+  const locked = preferences !== null && isLockedCategory(categories, category)
   // Like critical: the inbox channel gets a message that passes the mute,
   // whether or not the category is on the message itself.
   if (message && locked && typeof message[MARK_LOCKED] === 'function') message[MARK_LOCKED]()
@@ -320,13 +338,20 @@ function switchOff(
   }
 }
 
-async function report(notification: object, target: NotifiableRef | null, error: unknown) {
+async function report(
+  notification: object,
+  target: NotifiableRef | null,
+  error: unknown,
+  what: 'check' | 'category' = 'check'
+) {
   try {
     const logger = await app.container.make('logger')
     const message =
-      error instanceof NotAnInboxMessage
-        ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
-        : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
+      what === 'category'
+        ? 'adonis-inertia-notifications: withInboxRules() notificationCategory() failed, preferences not applied (mute and once() still are)'
+        : error instanceof NotAnInboxMessage
+          ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
+          : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
     logger.error({ err: error, notification: notification.constructor.name, target }, message)
   } catch {
     // No logger either: nothing more to do, the send goes on.

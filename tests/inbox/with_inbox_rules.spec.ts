@@ -154,6 +154,43 @@ class AccountByMethod extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** How many times `notificationCategory()` was called, over the whole test. */
+let categoryCalls = 0
+
+/** A class whose `notificationCategory()` throws, in thread 7. */
+class ThrowingCategory extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'ThrowingCategory',
+    category: 'billing',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  notificationCategory(): string {
+    categoryCalls++
+    throw new Error('category lookup down')
+  }
+
+  asInboxMessage() {
+    built++
+    const message = InboxMessage.make('Throwing').from(this).group('thread:7')
+    if (this.params.once) message.once(this.params.once)
+    return message
+  }
+
+  asFakeMessage() {
+    return { text: 'throwing' }
+  }
+}
+
+/** Preferences on, with a locked category and one a user can switch. */
+const WITH_PREFERENCES: InboxConfig = {
+  categories: {
+    account: { label: 'Account', locked: true },
+    billing: { label: 'Billing' },
+  },
+  preferences: { channels: { inbox: { label: 'In the app' }, fake: { label: 'Fake' } } },
+}
+
 /** A critical class whose builder returns something that is not an InboxMessage. */
 class NotAMessage extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -431,9 +468,8 @@ test.group('withInboxRules', (group) => {
   test('a class locked by its options or notificationCategory() goes through a mute', async ({
     assert,
   }) => {
-    const { facteur, manager, sent, rows } = await setup({
-      categories: { account: { label: 'Account', locked: true } },
-    })
+    // Preferences on: with them off, `notificationCategory()` is never called.
+    const { facteur, manager, sent, rows } = await setup(WITH_PREFERENCES)
     await manager.mute(me, 'thread:7')
 
     await facteur.notification(AccountByOptions).params({}).to(user).send()
@@ -442,6 +478,51 @@ test.group('withInboxRules', (group) => {
     assert.sameMembers(sent, ['inbox', 'fake', 'inbox', 'fake'])
     assert.lengthOf(await rows(), 2)
     assert.equal(built, 2)
+  })
+
+  // Fails if a `notificationCategory()` that throws cancels the mute: the
+  // mute and once() verdict stands, only the preferences fail open.
+  test('a throwing notificationCategory() does not undo a mute or a once() skip', async ({
+    assert,
+  }) => {
+    const { app, facteur, manager, sent, rows } = await setup(WITH_PREFERENCES)
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    categoryCalls = 0
+
+    await manager.mute(me, 'thread:7')
+    await facteur.notification(ThrowingCategory).params({}).to(user).send()
+    assert.deepEqual(sent.splice(0), [])
+    assert.lengthOf(await rows(), 0)
+
+    await manager.unmute(me, 'thread:7')
+    await manager.store(me, InboxMessage.make('First').type('first').once('once-1'))
+    await facteur.notification(ThrowingCategory).params({ once: 'once-1' }).to(user).send()
+    assert.deepEqual(sent.splice(0), [])
+    assert.lengthOf(await rows(), 1)
+
+    // Not muted, not sent before: it goes out on every channel, logged.
+    await facteur.notification(ThrowingCategory).params({}).to(user).send()
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.equal(categoryCalls, 3)
+    assert.isAtLeast(logged.length, 1)
+  })
+
+  // Fails if `notificationCategory()` is called while preferences are off
+  // (off = zero cost).
+  test('with preferences off notificationCategory() is never called', async ({ assert }) => {
+    const { facteur, manager, sent } = await setup()
+    categoryCalls = 0
+    await manager.mute(me, 'thread:7')
+
+    await facteur.notification(ThrowingCategory).params({}).to(user).send()
+    await facteur.notification(ThrowingCategory).params({}).to(user).tenant('org-9').send()
+
+    assert.equal(categoryCalls, 0)
+    assert.sameMembers(sent, ['inbox', 'fake'])
   })
 
   // Fails if the mixin stops checking the notifiable's own target (the one
