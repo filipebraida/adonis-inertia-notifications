@@ -691,6 +691,40 @@ test.group('Pause | snoozes that wake', (group) => {
     assert.notProperty(arrived[0], 'quiet')
   })
 
+  // Fails if a row stored quietly keeps its quiet mark when it wakes with
+  // sound: a wake brings the row back to the top as an arrival, like a
+  // key() replacement or a collapse, and writes `quiet` either way.
+  test('a wake with sound clears the quiet mark of a row stored quietly', async ({ assert }) => {
+    const { manager, arrived, quietRow } = await setup()
+    // Stored during a pause, so quiet; it wakes after the pause ended.
+    await manager.pause(me, from(HOUR))
+    const old = await due(manager, me)
+    assert.isTrue(await quietRow(old))
+    await manager.resume(me)
+    arrived.length = 0
+    await manager.wake(me)
+    assert.lengthOf(arrived, 1)
+    assert.notProperty(arrived[0], 'quiet')
+    assert.isFalse(await quietRow(arrived[0].id))
+  })
+
+  // Fails if a locked category's wake during a pause keeps the quiet mark
+  // of a row the message's own quiet() stored quietly.
+  test('a wake of a locked category during a pause clears the quiet mark', async ({ assert }) => {
+    const { manager, arrived, quietRow } = await setup()
+    const old = await due(
+      manager,
+      me,
+      InboxMessage.make('New sign-in').type('signin').category('security').quiet()
+    )
+    assert.isTrue(await quietRow(old))
+    await manager.pause(me, from(HOUR))
+    arrived.length = 0
+    await manager.counts(me)
+    assert.lengthOf(arrived, 1)
+    assert.isFalse(await quietRow(arrived[0].id))
+  })
+
   // Fails if wakeAll() ignores the pause, quiets an owner who is not
   // paused, or reads the pause once per row instead of once per owner.
   test("wakeAll() follows each owner's pause, reading it once per owner", async ({ assert }) => {

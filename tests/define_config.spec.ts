@@ -430,6 +430,23 @@ test.group('defineConfig | preferences', () => {
     assert.isUndefined(config.categories.billing.locked)
   })
 
+  // Fails if `optIn`, `description` or an empty `channels` list without a
+  // `preferences` block stops being accepted and ignored: an app that
+  // removes the block to switch preferences off keeps its categories as
+  // they are. (A channel or group named there is still refused: see below.)
+  test('ignores optIn, description and an empty channels list without preferences', ({
+    assert,
+  }) => {
+    const config = defineConfig({
+      categories: {
+        product: { label: 'Product', optIn: true, description: 'News', channels: [] },
+        billing: { label: 'Billing' },
+      },
+    })
+    assert.isNull(config.preferences)
+    assert.deepEqual(Object.keys(config.categories), ['product', 'billing'])
+  })
+
   // Fails if a locked category can read as opt-in: it would start off for
   // everyone, and nobody could turn it on.
   test('locked wins over optIn', ({ assert }) => {

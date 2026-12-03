@@ -87,9 +87,9 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   - The category is the class's `notificationCategory()` (awaited when
  *     async; called only while the config has preferences or a locked
  *     category, so never with neither; one that throws is logged and the
- *     preferences are not applied to
- *     that send, while the mute and `once()` verdict, decided without it,
- *     stands); `null` or `undefined` there means "no opinion", never
+ *     preferences are not applied to that send, while the mute and
+ *     `once()` verdict, decided without it, stands; the locked rule then
+ *     takes the message's or the options' category, as below); `null` or `undefined` there means "no opinion", never
  *     "uncategorized", and falls back to the inbox message's category, then
  *     to Facteur's `static options.category`. To always send, use a locked
  *     category or `critical`. A class without an inbox (mail only) names
@@ -211,7 +211,8 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
       named = await namedCategory(self)
     } catch (error) {
       categoryFailed = true
-      await report(notification, target, error, 'category')
+      // Without preferences only the locked rule was asking: say so.
+      await report(notification, target, error, preferences ? 'category' : 'locked category')
     }
   }
   const checksPreferences = preferences !== null && !critical && !categoryFailed
@@ -350,16 +351,18 @@ async function report(
   notification: object,
   target: NotifiableRef | null,
   error: unknown,
-  what: 'check' | 'category' = 'check'
+  what: 'check' | 'category' | 'locked category' = 'check'
 ) {
   try {
     const logger = await app.container.make('logger')
     const message =
       what === 'category'
         ? 'adonis-inertia-notifications: withInboxRules() notificationCategory() failed, preferences not applied (mute and once() still are)'
-        : error instanceof NotAnInboxMessage
-          ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
-          : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
+        : what === 'locked category'
+          ? "adonis-inertia-notifications: withInboxRules() notificationCategory() failed, the locked rule used the inbox message's or the class options' category; sending anyway"
+          : error instanceof NotAnInboxMessage
+            ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
+            : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
     logger.error({ err: error, notification: notification.constructor.name, target }, message)
   } catch {
     // No logger either: nothing more to do, the send goes on.

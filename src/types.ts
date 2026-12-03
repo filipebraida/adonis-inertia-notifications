@@ -28,7 +28,10 @@ export interface InboxCategoryConfig {
   group?: string
   /** Always sent and never shown as a choice: account and security notices. */
   locked?: boolean
-  /** Off until the user turns it on. A locked category is never opt-in. */
+  /**
+   * Off until the user turns it on. A locked category is never opt-in.
+   * Ignored, like `description`, while the config has no `preferences`.
+   */
   optIn?: boolean
 }
 

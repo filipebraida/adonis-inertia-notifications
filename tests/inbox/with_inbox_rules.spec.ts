@@ -533,6 +533,55 @@ test.group('withInboxRules', (group) => {
     assert.isAtLeast(logged.length, 1)
   })
 
+  // Fails if the log of a throwing `notificationCategory()` talks of
+  // preferences in an app that has none (a pause-only app with a locked
+  // category), or if that app loses the locked rule: the category falls
+  // back to the message's, then to the class options', and the send goes on.
+  test('a throwing notificationCategory() without preferences logs the fallback', async ({
+    assert,
+  }) => {
+    const { app, facteur, manager, sent, rows } = await setup({
+      categories: { billing: { label: 'Billing', locked: true } },
+      pause: {},
+    })
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+
+    // `billing` (the options' category) is locked: it passes the mute.
+    await manager.mute(me, 'thread:7')
+    await facteur.notification(ThrowingCategory).params({}).to(user).send()
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.lengthOf(await rows(), 1)
+
+    const messages = logged.map((entry) => String(entry[1]))
+    assert.lengthOf(messages, 1)
+    assert.notMatch(messages[0], /preferences/)
+    assert.match(messages[0], /notificationCategory\(\) failed/)
+    assert.match(messages[0], /locked rule used the inbox message's or the class options' category/)
+    assert.match(messages[0], /sending anyway/)
+  })
+
+  // Fails if the log of a throwing `notificationCategory()` with preferences
+  // stops saying the preferences were not applied to that send.
+  test('a throwing notificationCategory() with preferences logs that they were not applied', async ({
+    assert,
+  }) => {
+    const { app, facteur } = await setup(WITH_PREFERENCES)
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+
+    await facteur.notification(ThrowingCategory).params({}).to(user).send()
+    const messages = logged.map((entry) => String(entry[1]))
+    assert.lengthOf(messages, 1)
+    assert.match(messages[0], /notificationCategory\(\) failed, preferences not applied/)
+  })
+
   // Fails if `notificationCategory()` is called while preferences are off
   // (off = zero cost).
   test('with preferences off notificationCategory() is never called', async ({ assert }) => {

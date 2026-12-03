@@ -1609,7 +1609,8 @@ export class InboxManager {
    *
    * While the owner is paused the row comes back quietly (stored `quiet`,
    * announced `quiet`), by the rule of a new arrival (decision 9 of Stage
-   * 4), except a row of a locked category. A row does not keep whether its
+   * 4), except a row of a locked category. Otherwise the row's `quiet`
+   * mark is cleared, whatever it was stored with. A row does not keep whether its
    * message was critical, so a woken critical item is quiet too. The pause
    * is read before the row's transaction, on the manager's connection
    * (`pausedOf`, once per owner for a sweep).
@@ -1639,7 +1640,9 @@ export class InboxManager {
           snoozed_until: null,
           read_at: null,
           seen_at: null,
-          ...(quiet ? { quiet: true } : {}),
+          // Written either way, as a key() replacement or a collapse does:
+          // a row stored quietly (a pause, quiet()) wakes with sound.
+          quiet,
         })
         await this.#announce(target, moved.id, trx, {
           replaces: moved.replaces,

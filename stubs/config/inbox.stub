@@ -43,7 +43,10 @@ export default defineConfig({
   // literal texts), in display order. Each gets an unread count.
   // With preferences on, a category also takes a description, the
   // channels it offers (all by default), a group, locked (always sent, no
-  // switch) and optIn (off until the user turns it on).
+  // switch) and optIn (off until the user turns it on). Without a
+  // preferences block, description and optIn are ignored, a channel or
+  // group named here is a boot error, and locked still lets the category
+  // through a mute and a pause.
   // categories: {
   //   billing: { label: 'Billing' },
   //   deploys: { label: 'Deploys' },
