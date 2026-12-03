@@ -185,7 +185,10 @@ and [Web push](README.md#web-push).
 - **Routes** in the group: `POST /push/subscribe` (`refresh: true` saves
   only a device of the user, found by its endpoint whatever the device
   cookie says, or, for an endpoint no device has, the device the cookie
-  names; it writes the cookie again, never moves another owner's device,
+  names; it writes the cookie again, never moves another owner's device
+  (the write itself is conditional on the owner, so a concurrent subscribe
+  of another person keeps the endpoint; `refresh: true` in the context of
+  `inbox.push.subscribe()` does the same),
   and answers `{ subscribed: false }` otherwise, so a changed `APP_KEY` or
   cleared cookies keep the same user's push), `POST /push/unsubscribe`,
   `POST /push/release` (removes the device of that exact endpoint, whoever

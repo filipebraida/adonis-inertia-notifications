@@ -123,6 +123,13 @@ export type PushSubscribeContext = {
    * comes with another endpoint.
    */
   previous?: string | null
+  /**
+   * A page's re-save (`refresh: true`): saves only a row of this owner, or
+   * a new one, never moving a row another owner holds (`null` then, and
+   * `previous` is left alone). The write itself is conditional, so it holds
+   * against a concurrent subscribe of another person.
+   */
+  refresh?: boolean
 }
 
 /** The VAPID pair `fakePush()` turns a keyless block on with: one per process. */
@@ -244,7 +251,8 @@ export class PushManager {
     const owner = personScope(target)
     const hash = endpointHash(endpoint)
     const client = this.db.connection()
-    await this.#upsert(client, {
+    const write = context.refresh === true ? this.#saveOwn.bind(this) : this.#upsert.bind(this)
+    const saved = await write(client, owner, {
       ...owner,
       endpoint,
       endpoint_hash: hash,
@@ -258,6 +266,7 @@ export class PushManager {
       expires_at: expirationTime === null ? null : sqlDateTime(client, new Date(expirationTime)),
       vapid_public_key: applicationServerKey,
     })
+    if (!saved) return null
 
     const previous = asEndpointHash(context.previous)
     if (previous !== null && previous !== hash) {
@@ -297,18 +306,69 @@ export class PushManager {
    * the statement back as a deadlock (its insert takes gap locks on the
    * unique index): it runs again, up to {@link UPSERT_ATTEMPTS} times.
    */
-  async #upsert(client: QueryClientContract, fields: Record<string, unknown>) {
+  async #upsert(
+    client: QueryClientContract,
+    _owner: PersonScope,
+    fields: Record<string, unknown>
+  ): Promise<boolean> {
     const merged = [...Object.keys(fields), 'updated_at']
-    for (let attempt = 0; ; attempt++) {
+    await this.#retryingDeadlocks(async () => {
       const now = sqlDateTime(client, new Date())
+      await client
+        .knexQuery()
+        .table(this.config.pushTable)
+        .insert({ id: v7(), ...fields, created_at: now, updated_at: now })
+        .onConflict(['endpoint_hash'])
+        .merge(merged)
+    })
+    return true
+  }
+
+  /**
+   * A refresh's write: updates the row of the endpoint hash only while it
+   * is the owner's, else inserts it unless a row has the hash. `false` when
+   * it wrote nothing (another owner holds the endpoint). Two plain
+   * statements, the condition in the update's `WHERE`, so it reads the
+   * same on SQLite, Postgres and MySQL (whose `ON DUPLICATE KEY UPDATE`
+   * takes no condition).
+   */
+  async #saveOwn(
+    client: QueryClientContract,
+    owner: PersonScope,
+    fields: Record<string, unknown>
+  ): Promise<boolean> {
+    const table = this.config.pushTable
+    return this.#retryingDeadlocks(async () => {
+      const now = sqlDateTime(client, new Date())
+      const updated = await client
+        .from(table)
+        .where(owner)
+        .where('endpoint_hash', fields.endpoint_hash as string)
+        .update({ ...fields, updated_at: now })
+      if (affected(updated) > 0) return true
+      await client
+        .knexQuery()
+        .table(table)
+        .insert({ id: v7(), ...fields, created_at: now, updated_at: now })
+        .onConflict(['endpoint_hash'])
+        .ignore()
+      // Inserted, or ignored for a row of the hash (another owner's, or this
+      // owner's written meanwhile): only the owner's row counts.
+      const row = await client
+        .from(table)
+        .where(owner)
+        .where('endpoint_hash', fields.endpoint_hash as string)
+        .select('id')
+        .first()
+      return Boolean(row)
+    })
+  }
+
+  /** Runs `write` again when MySQL rolls it back as a deadlock, up to {@link UPSERT_ATTEMPTS} times. */
+  async #retryingDeadlocks<T>(write: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
       try {
-        await client
-          .knexQuery()
-          .table(this.config.pushTable)
-          .insert({ id: v7(), ...fields, created_at: now, updated_at: now })
-          .onConflict(['endpoint_hash'])
-          .merge(merged)
-        return
+        return await write()
       } catch (error) {
         if (!isDeadlock(error) || attempt >= UPSERT_ATTEMPTS - 1) throw error
       }
@@ -1078,7 +1138,7 @@ function usableOwner(owner: unknown): { notifiable_type: string; notifiable_id: 
   return { notifiable_type: type, notifiable_id: text }
 }
 
-/** The rows a delete removed: drivers answer a number, or an array holding it. */
+/** The rows a delete or an update touched: drivers answer a number, or an array holding it. */
 function affected(result: unknown): number {
   const value = Array.isArray(result) ? result[0] : result
   return typeof value === 'number' ? value : Number(value ?? 0)

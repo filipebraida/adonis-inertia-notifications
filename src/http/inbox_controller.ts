@@ -318,6 +318,7 @@ export class InboxController {
         origin: originOf(ctx),
         userAgent: ctx.request.header('user-agent') ?? null,
         previous: current,
+        refresh: request.refresh === true,
       }
     )
     // Gone between the write and the read back (a concurrent release, or

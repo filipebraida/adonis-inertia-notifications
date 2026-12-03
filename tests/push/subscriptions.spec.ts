@@ -270,6 +270,42 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.lengthOf(await push.devices(me), 1)
   })
 
+  // Final review M-1: the refresh's own write is conditional on the owner,
+  // so another session taking the endpoint after `refreshes()` keeps it.
+  test("a refresh's save never moves a row another owner holds, nor touches the previous one", async ({
+    assert,
+  }) => {
+    const { push, meta, store, rows } = await setup()
+    const hers = await store(sophie)
+    const previous = await store(me)
+    const body = browser({ endpoint: hers.endpoint })
+    const saved = await push.subscribe(me, body, {
+      ...meta,
+      previous: previous.hash,
+      refresh: true,
+    })
+    assert.isNull(saved)
+    const all = await rows()
+    const row = all.find((one: { id: string }) => one.id === hers.id)
+    assert.equal(row.notifiable_id, '2')
+    assert.notEqual(row.p256dh, body.keys.p256dh)
+    assert.deepEqual(await idsOf(push, me), [previous.id])
+
+    // Its own device is still re-saved, and a new endpoint is still stored.
+    const mine = await store(me)
+    const again = browser({ endpoint: mine.endpoint })
+    const resaved = await push.subscribe(me, again, { ...meta, refresh: true })
+    assert.equal(resaved?.id, mine.id)
+    assert.equal(resaved?.p256dh, again.keys.p256dh)
+    const renewed = await push.subscribe(me, browser(), {
+      ...meta,
+      previous: mine.hash,
+      refresh: true,
+    })
+    assert.isNotNull(renewed)
+    assert.sameMembers(await idsOf(push, me), [previous.id, renewed!.id])
+  })
+
   test("removes the previous subscription of this browser, only when it is the owner's", async ({
     assert,
   }) => {
