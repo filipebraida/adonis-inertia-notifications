@@ -188,7 +188,8 @@ and [Web push](README.md#web-push).
   names; it writes the cookie again, never moves another owner's device
   (the write itself is conditional on the owner, so a concurrent subscribe
   of another person keeps the endpoint; `refresh: true` in the context of
-  `inbox.push.subscribe()` does the same),
+  `inbox.push.subscribe()` does the same; what it answers is read back on
+  the write connection, never a read replica),
   and answers `{ subscribed: false }` otherwise, so a changed `APP_KEY` or
   cleared cookies keep the same user's push), `POST /push/unsubscribe`,
   `POST /push/release` (removes the device of that exact endpoint, whoever
@@ -198,7 +199,8 @@ and [Web push](README.md#web-push).
   Endpoints must be `https`, on `push.hosts`, at most 2048 characters, with
   no user name, port or fragment (`E_INBOX_INVALID_PUSH_SUBSCRIPTION`,
   422). A person keeps their 20 most recently active devices.
-- **The shared prop's `push`** (`{ publicKey, worker, subscribed }`), only
+- **The shared prop's `push`** (`{ publicKey, worker, subscribed, owner,
+preview, genericTitle? }`), only
   while push is on; `subscribed` is read on the write connection.
 - **A push column in the preferences**, declared by the app
   (`push: { label: 'Push', via: ['push'] }`); a column covering `push`
@@ -236,26 +238,33 @@ and [Web push](README.md#web-push).
   sends as a direct push does; it rejects only what is not such a job. Call
   `send()` or `deliver(job)` for a push, never both (it would push twice);
   `deliver(job)` is not counted by `settled()`. A hook that throws, or
-  returns a promise (or thenable) that rejects, is logged and that push is
-  not sent (return the queue's promise; one the hook discards with `void`
-  is out of reach). And
+  returns a promise (or thenable) that rejects, is logged as a push that
+  may not have been sent (the hook may have run `send` before it failed;
+  return the queue's promise; one the hook discards with `void` is out of
+  reach). And
   `push.concurrency` (default 50): the default dispatcher runs at most that
   many sends at once per process, each one notification to all of a
   person's devices (up to 20 requests); the others wait in memory, in
   order (each send reads its row again right before it goes out, so one
-  read, archived or deleted while it waited pushes nothing), and a queue past 10 × `push.concurrency` is logged (again at most
+  read, archived or deleted while it waited pushes nothing; that read, and
+  the one of `deliver(job)`, runs on the write connection, so a read
+  replica that has not applied the insert yet does not drop the push), and a queue past 10 × `push.concurrency` is logged (again at most
   once a minute). `inbox.push.settled()` waits for every push dispatched,
   queued or running; a push of a send in a transaction is dispatched when
   the transaction commits, so call it after the transaction (inside, it
   resolves without those pushes; it never waits for a transaction).
 - `push.preview: 'generic'` (the `inbox.push_generic_title` text, no body,
   no avatar). The link is the package's `open` route as the router builds
-  it, after `push.url` (its path kept, for an app under a sub-path), else
+  it, after `push.url` (its path kept, only for an app behind a proxy that
+  adds a sub-path the router does not know; an app that prefixes its own
+  routes must not set it, the router already puts the prefix in), else
   after the origin of the page the device subscribed from; a link the
   router cannot build falls back to `routePrefix`, logged once.
 - Devices a push service answers 404 or 410 for, and expired ones, are
   removed; one made with another VAPID public key is skipped and logged
-  once per send ("must subscribe again"); one whose host left
+  once per send ("must subscribe again"; the stored key is read the same
+  way as the config's, so a device stored with the key as written, padded
+  or in the standard alphabet, still receives); one whose host left
   `push.hosts`, or with no base for its link, is skipped and kept.
   Redirects are never followed; at most 4 KB of a refusal's body is read.
   A 400, 401 or 403 is logged and the device kept (a wrong VAPID setup
@@ -288,7 +297,8 @@ and [Web push](README.md#web-push).
   `devices`, `removeDevice`, `hasDevices`, `device`, `forgetDevice(ctx)`
   (a sign-out for an app's own flows: clears the cookie on that response,
   resolves once the device is removed, tries a failing delete three times
-  before it logs it, never rejects), `forgetOwner(target)`
+  before it logs it, so a flow that awaits it may wait for all three,
+  never rejects), `forgetOwner(target)`
   (every device of a person, for an account deleted), `send`,
   `sendTest`, `settled`, `enabled`. `settled()` also waits for the
   listeners' deletions. From the root: `buildPayload`, `encrypt`,
@@ -376,7 +386,9 @@ and [Web push](README.md#web-push).
   is off because no key is set), the keys, the subject (a warning for
   `localhost` or `example.com`, which Apple refuses), the table, the worker
   route and its file, the push preference column (a warning), the base of
-  the links (a warning) and `push.ownerOf` (the boot's warning). Says the
+  the links (`push.url`, else each device's origin; with no device yet, a
+  fresh deploy, it passes: nothing to check until one subscribes) and
+  `push.ownerOf` (the boot's warning). Says the
   fix of each failure, and exits with 1 when one fails. It boots the app
   itself, so keys that stop the boot are reported as a failed check.
 - `node ace inbox:push:test <id>`: sends a test push (no inbox row,
