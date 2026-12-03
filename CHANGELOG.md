@@ -198,8 +198,9 @@ and [Web push](README.md#web-push).
   VAPID RFC 8292), not awaited by the send. Never for a quiet arrival
   (`quiet()`, a pause, over the throttle), a category switched off for the
   inbox or for the push column, a muted thread, a repeated `once()`, a
-  rolled-back send (savepoints included) or a wake; a locked category or a
-  critical notification pushes during a pause.
+  rolled-back send (savepoints included) or a wake; a pause never quiets a
+  locked category or a critical notification, so they push during a pause
+  (`.quiet()` and the throttle still quiet them, and then they do not push).
 - `POST /push/subscribe` takes `applicationServerKey`, the key the
   subscription was made with (a P-256 point, 422 otherwise), and stores
   the device with it (the current key when it is left out). One that is
@@ -316,7 +317,14 @@ and [Web push](README.md#web-push).
   push (the shared prop's `push.owner`, an opaque key of the person, tells
   them apart; a server without it falls back to the inbox's `identity`),
   and `client.destroy()` closes and releases nothing. The push store's
-  requests are its own, so the inbox's switch does not abort them.
+  requests are its own, so the inbox's switch does not abort them. The last
+  person is remembered across pages without push (a signed-out page from
+  history): the next page of another person still closes their pushes.
+- After a 409 `vapid-key-changed`, the page uses the key the server told it
+  instead of its prop's; "Turn on" handles that answer as the check of each
+  page does (one replacement, then `failed`), and a retry saves the
+  subscription the browser holds without removing the server's device:
+  only `disable()` posts `/push/unsubscribe`.
 
 #### Added: commands
 
@@ -343,11 +351,14 @@ and [Web push](README.md#web-push).
 #### Added: testing
 
 - `fakePush(inbox)` in `./testing`: records each push instead of sending
-  it (`recorded()`: owner, device id and the payload as it would be sent,
-  after the real sender's rules for each device), runs pushes at once
-  rather than through `push.dispatch`, and with a `push` block whose keys
-  are unset turns the sending on with a generated pair; `restore()` waits
-  for the pushes in flight. It records at dispatch: under a global test
+  it (`recorded()`: owner, device id, the payload as it would be sent,
+  after the real sender's rules for each device, and `source`, what it was
+  built from: the row's id, type, category and its title as the message
+  gave it, with its values and untranslated), runs pushes at once rather
+  than through `push.dispatch`, and with a `push` block whose keys are
+  unset turns the sending on with a pair generated once per process;
+  `restore()` waits for the pushes in flight. One fake at a time per inbox:
+  a second `fakePush()` before `restore()` throws. It records at dispatch: under a global test
   transaction, a send made in a transaction of its own is not pushed during
   the test, and when the global transaction commits
   (`db.commitGlobalTransaction()`) it is pushed then (its row re-checked on
@@ -355,7 +366,10 @@ and [Web push](README.md#web-push).
 - `assertPushed(assert, fake, target, titleOrPredicate)`,
   `assertNotPushed(…)` and `assertNothingPushed(assert, fake)`: they wait
   for the pushes in flight, and their messages say what was pushed
-  instead.
+  instead. A title matches the title sent, the message's title as it gave
+  it, or that title formatted untranslated, so a push sent under
+  `preview: 'generic'` or a translated title is still found; a failure
+  names both (`"Invoice {number} paid" sent as "New notification"`).
 - `createPushSubscription(inbox, target, overrides?)`: stores a device
   with a generated key pair and returns its private key and auth secret,
   to decrypt a real send.

@@ -226,8 +226,8 @@ the config. Its `down()` drops the table.
 
 > **Required before you deploy with `push` configured.** The devices live
 > in `inbox_push_subscriptions`. Without the table, the first
-> `POST /push/subscribe` and `GET /push/devices` answer 500 ("no such
-> table"), each push fails and is logged (the notification is still
+> `POST /push/subscribe` and `GET /push/devices` answer 500 (the
+> database's error that the table does not exist, in its own words), each push fails and is logged (the notification is still
 > stored), and the shared prop reads "not subscribed" and logs the error.
 > Nothing says so at boot: `node ace inbox:push:check` does. An app with
 > push off never reads the table.
@@ -1082,7 +1082,8 @@ and the bell shows that notifications are paused. It is off by default.
   during a pause is quiet too.
 - **Web push follows the inbox**: a quiet arrival is not
   [pushed](#what-pushes-and-what-does-not), and the push is dropped, not
-  kept for the end of the pause. Locked and `critical` ones push.
+  kept for the end of the pause. Locked and `critical` ones push (unless
+  `.quiet()` or the throttle made them quiet).
 - **Only the inbox is paused.** Mail and the other channels go out as
   usual during a pause (a later release holds them for a digest). Until
   then, a class that must not mail during a pause has to check
@@ -2438,9 +2439,10 @@ setTranslations({ inbox_title_count: ({ number, title }) => `${title} • ${numb
 **A paused user.** During a pause, a throttled burst or a `.quiet()` send,
 the notification is counted and listed but not announced: the title and the
 badge go up ("(4) Dashboard"), and there is no toast, no sound and no system
-notification. Locked categories and `critical` notifications are never
-quiet, so they sound and pop up even during a pause. The same rule decides
-a [push](#what-pushes-and-what-does-not).
+notification. A pause never quiets locked categories and `critical`
+notifications, so they sound and pop up during a pause; `.quiet()` and a
+category's throttle still make them quiet. The same rule decides a
+[push](#what-pushes-and-what-does-not).
 
 **Mute.** The package has no mute setting of its own: the switch above is
 yours, it keeps the choice (in `localStorage` here) and passes
@@ -2501,7 +2503,13 @@ the shared prop has no `push` key and no service worker is registered.
 
 3. **Configure `push`**, and add a push column to the
    [preferences](#preferences) so users choose which categories reach
-   their devices:
+   their devices. The column is optional: push works without it (it then
+   follows the in-app choice alone). An app that had no `preferences`
+   block turns the whole [preferences](#preferences) feature on by adding
+   the one below (the preferences screen, its routes, and the
+   `inbox_preferences` table, which must exist: see
+   [Upgrading: the preferences table](#upgrading-the-preferences-table-inbox_preferences)).
+   To keep preferences off, leave the `preferences` block out.
 
    <!-- mirror: tests/types/readme/push_config.ts -->
 
@@ -2699,9 +2707,10 @@ that would raise a toast and a sound). Every one of these must hold:
 - **It arrives announced.** A quiet arrival does not push: `.quiet()`,
   a paused user ([Pausing](#pausing)), a category over its
   [throttle](#throttling-per-category-throttle). The push is dropped,
-  not kept for later: the user finds the item in the inbox. A locked
-  category and a `critical` notification are never quiet, so they push
-  during a pause.
+  not kept for later: the user finds the item in the inbox. A pause
+  never quiets a locked category or a `critical` notification, so they
+  push during a pause; `.quiet()` and the throttle do quiet them, and then
+  they do not push.
 - **The user's push choice allows it:** the push column for the item's
   category is on (and its own switch, if the column has one). A push
   needs the app's choice too: the table disables the push switch of a
@@ -2762,8 +2771,9 @@ the item is stored either way.
   translated in the app's **default locale** (with `@adonisjs/i18n`;
   untranslated without it): a stored item carries no locale of its
   reader. A push fits in one 4 KB record: the body is shortened first,
-  then the title, each ending with "…"; an icon is dropped before a text
-  has to give way to it.
+  then the title, each ending with "…"; the icon is dropped instead when a
+  cut would leave no body (or no title), so a long avatar URL never costs
+  the whole text.
 - **The icon** is the actor's avatar when it is an absolute `https` URL,
   else `push.icon`, else none.
 - **The link** (`navigate`) is the item's `GET {prefix}/:id/open`, as the
@@ -2843,50 +2853,75 @@ control is unverified), never from another worker.
 
 A push subscription belongs to the browser, not to the session: once
 subscribed, the browser receives whatever the server sends to it, whoever
-is signed in. The server forgets a browser's device at these points:
+is signed in. The server finds "this browser's device" through the device
+cookie the browser got when it subscribed (`inbox_push_device`: signed,
+`httpOnly`, `sameSite: lax`, a year). It forgets a browser's device at
+these points:
 
-| What happens in the browser                                  | Its device                                                                                                                                                                                      |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The user signs out (`session_auth:logged_out`)               | Removed, whoever owns it; the device cookie is cleared on the sign-out response.                                                                                                                |
-| Another user signs in (`session_auth:login_succeeded`)       | The previous user's device is removed at once. The browser still holds the subscription: the next page's check releases it (see below), and closes the previous user's notifications on screen. |
-| The same user signs in again                                 | Kept.                                                                                                                                                                                           |
-| The same user switches tenant                                | Kept, and nothing changes in the page: the device, the pushes on screen and the answers in flight are the person's (`push.owner`).                                                              |
-| A remember-me sign-in on a later request                     | Nothing changes (that event is not a sign-in).                                                                                                                                                  |
-| An admin impersonates a user (the guard logs them in)        | The admin's device on that browser is removed, on purpose.                                                                                                                                      |
-| The cookie was cleared but the browser kept its subscription | The next page of a signed-in user releases it (see below).                                                                                                                                      |
-| The session **expires** without a sign-out                   | Kept: **its pushes keep arriving in that browser** until someone signs in there or signs out.                                                                                                   |
+| What happens in the browser                                           | Its device                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The user signs out (`session_auth:logged_out`)                        | **With the device cookie:** removed, whoever owns it, and the cookie is cleared on the sign-out response. **Without it** (cleared, or no longer verifying), nothing is removed: see "Without the device cookie" below.                                                                            |
+| Another user signs in (`session_auth:login_succeeded`)                | **With the device cookie:** the previous user's device is removed at once. **Without it**, nothing is removed at the sign-in. Either way the browser still holds the subscription: the new user's next page check releases it (see below), and the previous user's notifications on screen close. |
+| The same user signs in again                                          | Kept.                                                                                                                                                                                                                                                                                             |
+| The same user switches tenant                                         | Kept, and nothing changes in the page: the device, the pushes on screen and the answers in flight are the person's (`push.owner`).                                                                                                                                                                |
+| A remember-me sign-in on a later request                              | Nothing changes (that event is not a sign-in).                                                                                                                                                                                                                                                    |
+| An admin impersonates a user (the guard logs them in)                 | With the device cookie, the admin's device on that browser is removed, on purpose.                                                                                                                                                                                                                |
+| The cookie was cleared (or no longer verifies), the subscription kept | The next page of a signed-in user releases it, **whoever that user is, the same one too**: push is then off in that browser until the user turns it on again.                                                                                                                                     |
+| The session **expires** without a sign-out                            | Kept: **its pushes keep arriving in that browser** (see the gap below).                                                                                                                                                                                                                           |
 
 The package listens to the session guard's two events by name, without
-importing `@adonisjs/auth`; it does nothing with push off. After another
-user's sign-in, the browser keeps a stale device cookie: it names a
-device that is gone, which every route reads as "no device". Only the
-routes that own it clear or replace it: subscribe, unsubscribe, release
-(when it holds that endpoint's hash), removing this browser's device, and
-a sign-out. The cookie (`inbox_push_device`) is signed, `httpOnly`,
-`sameSite: lax`, and lasts a year.
+importing `@adonisjs/auth`; it does nothing with push off. Both listeners
+find the device through the cookie the sign-in or sign-out request
+carries. After another user's sign-in, the browser keeps a stale device
+cookie: it names a device that is gone, which every route reads as "no
+device". Only the routes that own it clear or replace it: subscribe,
+unsubscribe, release (when it holds that endpoint's hash), removing this
+browser's device, and a sign-out.
 
-**The check of each page.** On each page load where notifications are
-allowed, the page sends the subscription the browser holds back to the
-server (`POST {prefix}/push/subscribe` with `refresh: true`). The server
-saves it only when the device cookie names a device of the signed-in
-user; otherwise it answers `{ subscribed: false }`, and only then does the
-page release it: `POST {prefix}/push/release` (which removes the row of
-that exact endpoint, whoever owns it: holding the endpoint proves the
-browser holds it), the browser's own unsubscribe, and every notification
-of the worker on screen closes. An error status, no answer, a redirect to
-a login page, an HTML or empty body leave the subscription alone. The
-page never subscribes by itself: only the user's click does (and a
-device the server confirmed whose VAPID key changed gets a new
-subscription). Every subscribe, refresh, unsubscribe and release runs
-under one Web Lock, `adonis-inertia-notifications:push`, held until the
-server answered, so two tabs never interleave them. Then the new user
-turns push on for themselves with one click.
+**The check of each page** covers what the listeners cannot see (no
+cookie, a sign-in the listeners missed). On each page load where
+notifications are allowed and the browser holds a subscription of the
+package's worker, the page sends it back to the server
+(`POST {prefix}/push/subscribe` with `refresh: true`). The server saves it
+only when the device cookie names a device of the signed-in user;
+otherwise it answers `{ subscribed: false }`, and only that explicit answer
+makes the page release it: `POST {prefix}/push/release` (which removes the
+row of that exact endpoint, whoever owns it: holding the endpoint proves
+the browser holds it), the browser's own unsubscribe, and every
+notification of the worker on screen closes. An error status, no answer,
+a redirect to a login page, an HTML or empty body leave the subscription
+alone. A 409 `vapid-key-changed` (a device the server knows, subscribed
+with a key from before a rotation) replaces the subscription instead, as
+[Keys](#keys-rotation-and-environments) says. The page never subscribes by
+itself: only the user's click does (and a device the server confirmed
+whose VAPID key changed gets a new subscription). Every subscribe,
+refresh, unsubscribe and release runs under one Web Lock,
+`adonis-inertia-notifications:push`, held until the server answered, so
+two tabs never interleave them. Then the new user turns push on for
+themselves with one click.
+
+**Pushes on screen when the person changes.** Each page's shared prop
+names the person (`push.owner`, an opaque key). When a page names another
+person than the last one this page knew (pages without push in between,
+such as a signed-out page from history, do not make it forget), every
+notification of the worker on screen closes; a sign-out page closes them
+too. The same person in another tenant closes nothing.
+
+**Without the device cookie.** A browser that still holds a subscription
+but not its cookie (the cookies were cleared but not the site's data, or
+the cookie no longer verifies) is not seen by the sign-out or sign-in
+listeners. Only the check of the next signed-in page releases it, as
+above; a sign-out made before such a page leaves the device receiving.
 
 **The gap that remains: a session that expires.** A session that ends
 without a sign-out (it timed out, the browser was closed with a
 session-only cookie) fires no event, and a signed-out page has no inbox
-prop, so nothing releases the browser: the previous user's pushes keep
-showing on that computer until someone signs in or out there. What to do:
+prop, so nothing releases the browser. On a browser nobody else signs in
+to, the previous user's pushes keep showing until a send to it fails
+(the push service answers that the subscription is gone, and the device
+is removed), or the device is removed from another browser (the list of
+other devices, "Remove"). Another user's sign-in there removes it (with the
+device cookie) or its next page releases it. What to do:
 
 - set `push.preview: 'generic'`, so a lock screen and the notification
   centre show "New notification" and nothing of its content;
@@ -3106,11 +3141,16 @@ VAPID public key, each must subscribe again`. A device gets pushes again
   (`applicationServerKey`); the server stores the device with it, and
   answers a key it no longer signs with by a 409 carrying the current
   key, which also covers a page rendered before the deploy (its prop has
-  the old key). The server's device and the cookie stay until the new
-  subscription is saved, which replaces the old row: when that save fails
-  (a network error, an expired session), the control shows "failed" with
-  "Try again", which saves the subscription the browser now holds without
-  asking for the permission again; push never turns itself off. The old
+  the old key). From that answer on, the page uses the key it was told
+  instead of its prop's (the next page brings the new key anyway), so
+  "Turn on" in a page rendered before the deploy subscribes with the
+  current key too: its save's 409 replaces the subscription once and saves
+  again (a second refusal ends in "failed"). The server's device and the
+  cookie stay until the new subscription is saved, which replaces the old
+  row: when that save fails (a network error, an expired session), the
+  control shows "failed" with "Try again", which saves the subscription the
+  browser now holds without asking for the permission again and without
+  removing anything on the server; push never turns itself off. The old
   subscription cannot be restored once replaced (a browser holds one
   subscription per worker), so a device whose user never retries stays
   skipped until it opens the app again.
@@ -3154,7 +3194,9 @@ What was verified, and how:
   (`getNotifications()`, on Android in particular), the 500 ms wait before
   the worker opens a window (Firefox lets a worker open one only shortly
   after the click), what Brave and iOS do, the key check after a
-  rotation (`applicationServerKey`), and whether a message the worker posts
+  rotation (`applicationServerKey`, and the 409 `vapid-key-changed`
+  reaching the page through Inertia's HTTP client, from the check of each
+  page and from "Turn on"), and whether a message the worker posts
   to a page it does not control carries the worker as its `source` (the
   page visits a link only then).
 
@@ -3172,39 +3214,38 @@ What was verified, and how:
 
 ### Troubleshooting web push
 
-| Symptom                                                                                                                                      | Cause                                                                                                                                                                | Fix                                                                                                                                                          |
-| -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The boot logs "web push is off: "push" in config/inbox.ts has no keys and no subject", and no control shows.                                 | The three `VAPID_*` variables are empty in this environment.                                                                                                         | Set the three (from `node ace inbox:push:vapid`).                                                                                                            |
-| The app does not boot: `"push.privateKey" must be set …` (or `publicKey`), or `"push.subject" must be a mailto: address or an https:// URL`. | Some of the three are set, not all.                                                                                                                                  | Set all three, or none to keep push off.                                                                                                                     |
-| The app does not boot: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are not one P-256 pair".                                                      | The keys come from two pairs (two environments, two runs of the command).                                                                                            | Copy both from one `inbox:push:vapid` output, or rotate (every device subscribes again).                                                                     |
-| The app does not boot: "Web push needs VAPID_PUBLIC_KEY …" or "… is not a valid P-256 private key".                                          | A key was cut or changed when copied.                                                                                                                                | Copy both keys again from the same pair.                                                                                                                     |
-| The app does not boot: `channel "push" covers "push", which needs the "push" config`.                                                        | A preference column covers `push` and `config/inbox.ts` has no `push` block.                                                                                         | Add the `push` block (its values may be empty), or rename the column.                                                                                        |
-| No push column in the preferences table.                                                                                                     | The app did not declare one.                                                                                                                                         | Add `push: { label: 'Push', via: ['push'] }` to `preferences.channels`, and `'push'` to the `channels` of the categories that list theirs.                   |
-| No device control.                                                                                                                           | Push is off (no `push` in the shared prop), the component is not on the page, or the browser has no web push.                                                        | Run `node ace inbox:push:check`; render `<NotificationPreferences>` or `<PushDevices>`, or build the control with `usePush()`.                               |
-| The control says push needs a secure connection.                                                                                             | The page is on plain `http://`, not `localhost`.                                                                                                                     | Serve it over HTTPS.                                                                                                                                         |
-| An iPhone says push only works from the Home Screen.                                                                                         | Safari on iOS offers push only to a site on the Home Screen.                                                                                                         | Add a web app manifest (`"display": "standalone"`); the user adds the site to the Home Screen and opens it from there.                                       |
-| Turning push on fails in Brave.                                                                                                              | Brave turns off Google's push service.                                                                                                                               | Turn on "Use Google services for push messaging" in Brave's privacy settings, then try again.                                                                |
-| "Push notifications could not be turned on" (the control's `failed`).                                                                        | Saving the subscription failed: its push service is not in `push.hosts` (422), the table is missing (500), the worker did not activate in 10 s, or a request failed. | Look at the `POST {prefix}/push/subscribe` answer and the server log: add the host to `push.hosts`, run the migration, check the worker route answers.       |
-| The first `POST {prefix}/push/subscribe` or `GET {prefix}/push/devices` answers 500 ("no such table").                                       | Push is on and the migration did not run.                                                                                                                            | `node ace configure adonis-inertia-notifications`, then `node ace migration:run`. `inbox:push:check` reports it.                                             |
-| The boot warns that `resolveNotifiableUsing()` is set without `push.ownerOf`, and push turns off at each sign-in.                            | The sign-in cannot tell the user's own device apart.                                                                                                                 | Set `push.ownerOf` to give the resolver's owner (see [Apps with their own guard or resolver](#apps-with-their-own-guard-or-resolver)).                       |
-| `inbox:push:test` shows 403 from `web.push.apple.com`, such as `BadJwtToken`.                                                                | Apple refuses the subject (as inertiaui/notifications reports).                                                                                                      | Set `VAPID_SUBJECT` to an address or URL on a domain you own, not `localhost` or `example.com`.                                                              |
-| `inbox:push:test` shows another 400, 401 or 403.                                                                                             | The push service refuses the VAPID token: a wrong subject, or a subscription made with another key than the one stored.                                              | Run `node ace inbox:push:check`; then open the app on that device (the page's check replaces a subscription of an older key), or turn push off and on there. |
-| `inbox:push:test` shows `removed` with 404 or 410.                                                                                           | The user blocked notifications or cleared the site's data, and the push service forgot the subscription.                                                             | Nothing: the device was removed. The user can turn push on again.                                                                                            |
-| `inbox:push:test` shows `removed` with "the subscription expired".                                                                           | The browser gave an expiry time that passed.                                                                                                                         | Turn push on again in that browser.                                                                                                                          |
-| `inbox:push:test` shows `skipped` with "another VAPID public key".                                                                           | The device subscribed before the keys were rotated.                                                                                                                  | Open the app on that device with notifications allowed.                                                                                                      |
-| `inbox:push:test` shows `skipped` with an endpoint "not allowed".                                                                            | The device's push service left `push.hosts` after it subscribed.                                                                                                     | Add the host back, or let the user turn push on in a browser whose push service is listed.                                                                   |
-| `inbox:push:test` shows `skipped` with "no origin to link to".                                                                               | No `push.url`, and the device stored no origin.                                                                                                                      | Set `push.url`.                                                                                                                                              |
-| `inbox:push:test` shows `failed` with "did not answer" or a network error.                                                                   | The server cannot reach the push service.                                                                                                                            | Allow outgoing HTTPS from the server to the hosts of `push.hosts`.                                                                                           |
-| `inbox:push:test` shows 413.                                                                                                                 | The push is larger than the push service takes.                                                                                                                      | Use a shorter `push.icon` and `push.url`: the package fits the title and body in one 4 KB record, not the rest.                                              |
-| `inbox:push:test` shows 429.                                                                                                                 | The push service limits how many pushes it takes from your server.                                                                                                   | Try again later; spread large sends (see [Large sends](#large-sends)).                                                                                       |
-| The push services accept the test push, but nothing shows.                                                                                   | The system silences the browser (Focus, Do Not Disturb), or a desktop Chrome is not running.                                                                         | Allow notifications for the browser in the system settings; keep the browser running.                                                                        |
-| No notification is pushed.                                                                                                                   | The message does not call `.push()`, or the notification does not go through the `inbox` channel.                                                                    | Call `.push()` on the `InboxMessage`, and deliver by `inbox`.                                                                                                |
-| A notification arrives without a push.                                                                                                       | It arrived quietly (a pause, its throttle, `.quiet()`), or the user turned push off for its category.                                                                | Nothing. See [What pushes and what does not](#what-pushes-and-what-does-not).                                                                                |
-| A category is never pushed to a user.                                                                                                        | The user receives that category only by other channels: a push needs the in-app choice on.                                                                           | Nothing; the table shows the push switch disabled, "Push needs In the app on".                                                                               |
-| Pushes stop after a deploy, logged as skipped for "another VAPID public key".                                                                | The deploy brought other keys.                                                                                                                                       | Deploy the old keys, or let each device subscribe again (see [Keys](#keys-rotation-and-environments)).                                                       |
-| A device listed under "Other devices" that no longer exists.                                                                                 | That browser lost its subscription (site data cleared); the server keeps its row until a push to it is refused.                                                      | Nothing, or "Remove" it: the row goes at its next push (404 or 410) anyway.                                                                                  |
-| The previous user's pushes show on a shared computer.                                                                                        | The session expired without a sign-out.                                                                                                                              | See [Shared computers](#shared-computers): `preview: 'generic'`, sign out, or remove the device.                                                             |
-| A new worker version does not reach signed-out browsers.                                                                                     | The worker route is behind an auth middleware of an enclosing group.                                                                                                 | Register `router.notifications()` outside that group (see [The service worker](#the-service-worker)).                                                        |
+| Symptom                                                                                                                                      | Cause                                                                                                                                                                                                                                                                           | Fix                                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The boot logs "web push is off: "push" in config/inbox.ts has no keys and no subject", and no control shows.                                 | The three `VAPID_*` variables are empty in this environment.                                                                                                                                                                                                                    | Set the three (from `node ace inbox:push:vapid`).                                                                                                            |
+| The app does not boot: `"push.privateKey" must be set …` (or `publicKey`), or `"push.subject" must be a mailto: address or an https:// URL`. | Some of the three are set, not all.                                                                                                                                                                                                                                             | Set all three, or none to keep push off.                                                                                                                     |
+| The app does not boot: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are not one P-256 pair".                                                      | The keys come from two pairs (two environments, two runs of the command).                                                                                                                                                                                                       | Copy both from one `inbox:push:vapid` output, or rotate (every device subscribes again).                                                                     |
+| The app does not boot: "Web push needs VAPID_PUBLIC_KEY …" or "… is not a valid P-256 private key".                                          | A key was cut or changed when copied.                                                                                                                                                                                                                                           | Copy both keys again from the same pair.                                                                                                                     |
+| The app does not boot: `channel "push" covers "push", which needs the "push" config`.                                                        | A preference column covers `push` and `config/inbox.ts` has no `push` block.                                                                                                                                                                                                    | Add the `push` block (its values may be empty), or rename the column.                                                                                        |
+| No push column in the preferences table.                                                                                                     | The app did not declare one.                                                                                                                                                                                                                                                    | Add `push: { label: 'Push', via: ['push'] }` to `preferences.channels`, and `'push'` to the `channels` of the categories that list theirs.                   |
+| No device control.                                                                                                                           | Push is off (no `push` in the shared prop), the component is not on the page, or the browser has no web push.                                                                                                                                                                   | Run `node ace inbox:push:check`; render `<NotificationPreferences>` or `<PushDevices>`, or build the control with `usePush()`.                               |
+| The control says push needs a secure connection.                                                                                             | The page is on plain `http://`, not `localhost`.                                                                                                                                                                                                                                | Serve it over HTTPS.                                                                                                                                         |
+| An iPhone says push only works from the Home Screen.                                                                                         | Safari on iOS offers push only to a site on the Home Screen.                                                                                                                                                                                                                    | Add a web app manifest (`"display": "standalone"`); the user adds the site to the Home Screen and opens it from there.                                       |
+| Turning push on fails in Brave.                                                                                                              | Brave turns off Google's push service.                                                                                                                                                                                                                                          | Turn on "Use Google services for push messaging" in Brave's privacy settings, then try again.                                                                |
+| "Push notifications could not be turned on" (the control's `failed`).                                                                        | Saving the subscription failed: its push service is not in `push.hosts` (422), the table is missing (500), the worker did not activate in 10 s, a request failed, or the server answered 409 `vapid-key-changed` again after the one replacement (servers with different keys). | Look at the `POST {prefix}/push/subscribe` answer and the server log: add the host to `push.hosts`, run the migration, check the worker route answers.       |
+| The first `POST {prefix}/push/subscribe` or `GET {prefix}/push/devices` answers 500 (the database says the table does not exist).            | Push is on and the migration did not run.                                                                                                                                                                                                                                       | `node ace configure adonis-inertia-notifications`, then `node ace migration:run`. `inbox:push:check` reports it.                                             |
+| The boot warns that `resolveNotifiableUsing()` is set without `push.ownerOf`, and push turns off at each sign-in.                            | The sign-in cannot tell the user's own device apart.                                                                                                                                                                                                                            | Set `push.ownerOf` to give the resolver's owner (see [Apps with their own guard or resolver](#apps-with-their-own-guard-or-resolver)).                       |
+| `inbox:push:test` shows 403 from `web.push.apple.com`, such as `BadJwtToken`.                                                                | Apple refuses the subject (as inertiaui/notifications reports).                                                                                                                                                                                                                 | Set `VAPID_SUBJECT` to an address or URL on a domain you own, not `localhost` or `example.com`.                                                              |
+| `inbox:push:test` shows another 400, 401 or 403.                                                                                             | The push service refuses the VAPID token: a wrong subject, or a subscription made with another key than the one stored (a browser that does not tell its key is stored with the current one).                                                                                   | Run `node ace inbox:push:check`; then open the app on that device (the page's check replaces a subscription of an older key), or turn push off and on there. |
+| `inbox:push:test` shows `removed` with 404 or 410.                                                                                           | The user blocked notifications or cleared the site's data, and the push service forgot the subscription.                                                                                                                                                                        | Nothing: the device was removed. The user can turn push on again.                                                                                            |
+| `inbox:push:test` shows `removed` with "the subscription expired".                                                                           | The browser gave an expiry time that passed.                                                                                                                                                                                                                                    | Turn push on again in that browser.                                                                                                                          |
+| `inbox:push:test` shows `skipped` with "another VAPID public key".                                                                           | The device subscribed before the keys were rotated.                                                                                                                                                                                                                             | Open the app on that device with notifications allowed.                                                                                                      |
+| `inbox:push:test` shows `skipped` with an endpoint "not allowed".                                                                            | The device's push service left `push.hosts` after it subscribed.                                                                                                                                                                                                                | Add the host back, or let the user turn push on in a browser whose push service is listed.                                                                   |
+| `inbox:push:test` shows `skipped` with "no origin to link to".                                                                               | No `push.url`, and the device stored no origin.                                                                                                                                                                                                                                 | Set `push.url`.                                                                                                                                              |
+| `inbox:push:test` shows `failed` with "did not answer" or a network error.                                                                   | The server cannot reach the push service.                                                                                                                                                                                                                                       | Allow outgoing HTTPS from the server to the hosts of `push.hosts`.                                                                                           |
+| `inbox:push:test` shows 429.                                                                                                                 | The push service limits how many pushes it takes from your server.                                                                                                                                                                                                              | Try again later; spread large sends (see [Large sends](#large-sends)).                                                                                       |
+| The push services accept the test push, but nothing shows.                                                                                   | The system silences the browser (Focus, Do Not Disturb), or a desktop Chrome is not running.                                                                                                                                                                                    | Allow notifications for the browser in the system settings; keep the browser running.                                                                        |
+| No notification is pushed.                                                                                                                   | The message does not call `.push()`, or the notification does not go through the `inbox` channel.                                                                                                                                                                               | Call `.push()` on the `InboxMessage`, and deliver by `inbox`.                                                                                                |
+| A notification arrives without a push.                                                                                                       | It arrived quietly (a pause, its throttle, `.quiet()`), or the user turned push off for its category.                                                                                                                                                                           | Nothing. See [What pushes and what does not](#what-pushes-and-what-does-not).                                                                                |
+| A category is never pushed to a user.                                                                                                        | The user receives that category only by other channels: a push needs the in-app choice on.                                                                                                                                                                                      | Nothing; the table shows the push switch disabled, "Push needs In the app on".                                                                               |
+| Pushes stop after a deploy, logged as skipped for "another VAPID public key".                                                                | The deploy brought other keys.                                                                                                                                                                                                                                                  | Deploy the old keys, or let each device subscribe again (see [Keys](#keys-rotation-and-environments)).                                                       |
+| A device listed under "Other devices" that no longer exists.                                                                                 | That browser lost its subscription (site data cleared); the server keeps its row until a push to it is refused.                                                                                                                                                                 | Nothing, or "Remove" it: the row goes at its next push (404 or 410) anyway.                                                                                  |
+| The previous user's pushes show on a shared computer.                                                                                        | The session expired without a sign-out, or the browser signed out without its device cookie (and no signed-in page loaded since).                                                                                                                                               | See [Shared computers](#shared-computers): `preview: 'generic'`, sign out, or remove the device.                                                             |
+| A new worker version does not reach signed-out browsers.                                                                                     | The worker route is behind an auth middleware of an enclosing group.                                                                                                                                                                                                            | Register `router.notifications()` outside that group (see [The service worker](#the-service-worker)).                                                        |
 
 ## Components
 
@@ -5360,21 +5401,21 @@ export function PushOnThisDevice() {
 }
 ```
 
-| Field / action     | Description                                                                                                                                                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `available`        | The app sends pushes (the shared prop has `push`).                                                                                                                                                                                                  |
-| `supported`        | This browser can receive pushes.                                                                                                                                                                                                                    |
-| `permission`       | The browser's notification permission (`'default'`, `'granted'`, `'denied'`).                                                                                                                                                                       |
-| `subscribed`       | This device receives the signed-in user's pushes.                                                                                                                                                                                                   |
-| `busy`             | Turning push on or off is in progress.                                                                                                                                                                                                              |
-| `reason`           | Why push cannot turn on here, or why the last request failed: `'insecure'` (not HTTPS), `'unsupported'`, `'home-screen'` (iPhone and iPad outside the Home Screen), `'blocked'` (the user blocked notifications), `'brave'`, `'failed'`; or `null`. |
-| `request`          | `{ action: 'subscribe' \| 'unsubscribe', status: 'pending' \| 'brave' \| 'failed' }` while a request runs or after it failed (its retry runs the same action); `null` once it succeeded.                                                            |
-| `devices`          | The user's devices (`PushDevice[]`, this one marked `current`) once `loadDevices()` ran, else `null`.                                                                                                                                               |
-| `deviceState`      | The device control's state: `'off'`, `'on'`, `'busy'`, `'blocked'`, `'home-screen'`, `'insecure'`, `'brave'` or `'failed'`; `null` while the control hides (no push, or a browser without it).                                                      |
-| `enable()`         | Turns push on for this device. Call it from a click: it asks for the permission first (a prompt outside a click is refused or hidden by browsers), registers the worker, subscribes and saves the subscription.                                     |
-| `disable()`        | Turns push off for this device: the server first, then the browser. A failure leaves it on, with `request` failed.                                                                                                                                  |
-| `loadDevices()`    | Loads `devices`.                                                                                                                                                                                                                                    |
-| `removeDevice(id)` | Removes another device: it leaves `devices` at once, and comes back with the toast `inbox_push_remove_failed` (id `inbox:push-remove-failed`) when the server refuses. Use `disable()` for this device.                                             |
+| Field / action     | Description                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `available`        | The app sends pushes (the shared prop has `push`).                                                                                                                                                                                                                                                                                                                         |
+| `supported`        | This browser can receive pushes.                                                                                                                                                                                                                                                                                                                                           |
+| `permission`       | The browser's notification permission (`'default'`, `'granted'`, `'denied'`).                                                                                                                                                                                                                                                                                              |
+| `subscribed`       | This device receives the signed-in user's pushes.                                                                                                                                                                                                                                                                                                                          |
+| `busy`             | Turning push on or off is in progress.                                                                                                                                                                                                                                                                                                                                     |
+| `reason`           | Why push cannot turn on here, or why the last request failed: `'insecure'` (not HTTPS), `'unsupported'`, `'home-screen'` (iPhone and iPad outside the Home Screen), `'blocked'` (the user blocked notifications), `'brave'`, `'failed'`; or `null`.                                                                                                                        |
+| `request`          | `{ action: 'subscribe' \| 'unsubscribe', status: 'pending' \| 'brave' \| 'failed' }` while a request runs or after it failed (its retry runs the same action); `null` once it succeeded.                                                                                                                                                                                   |
+| `devices`          | The user's devices (`PushDevice[]`, this one marked `current`) once `loadDevices()` ran, else `null`.                                                                                                                                                                                                                                                                      |
+| `deviceState`      | The device control's state: `'off'`, `'on'`, `'busy'`, `'blocked'`, `'home-screen'`, `'insecure'`, `'brave'` or `'failed'`; `null` while the control hides (no push, or a browser without it).                                                                                                                                                                             |
+| `enable()`         | Turns push on for this device. Call it from a click: it asks for the permission first (a prompt outside a click is refused or hidden by browsers), registers the worker, subscribes and saves the subscription. A save answered 409 `vapid-key-changed` subscribes once more with the key the answer carries. It never removes the server's device: only `disable()` does. |
+| `disable()`        | Turns push off for this device: the server first, then the browser. A failure leaves it on, with `request` failed.                                                                                                                                                                                                                                                         |
+| `loadDevices()`    | Loads `devices`.                                                                                                                                                                                                                                                                                                                                                           |
+| `removeDevice(id)` | Removes another device: it leaves `devices` at once, and comes back with the toast `inbox_push_remove_failed` (id `inbox:push-remove-failed`) when the server refuses. Use `disable()` for this device.                                                                                                                                                                    |
 
 - Nothing asks for the permission on load; only `enable()` does.
 - On the server, and while hydrating, the state is "unavailable"; the
@@ -5963,34 +6004,51 @@ import {
   fakePush,
 } from 'adonis-inertia-notifications/testing'
 
-test('a paid invoice is pushed, unless the user paused', async ({ assert, cleanup }) => {
+test('a paid invoice is pushed, unless the user turned pushes off for invoices', async ({
+  assert,
+  cleanup,
+}) => {
   const fake = fakePush(inbox)
   cleanup(() => fake.restore())
   const target = { type: 'users', id: String(user.id), tenantId: null }
   await createPushSubscription(inbox, target)
+  const [first, second] = await InvoiceFactory.createMany(2)
 
   // A real send, not facteur.fake(): the inbox channel decides the push.
-  await facteur.notification(InvoicePaid).params({ number: 'INV-7' }).to(user).send()
-  await assertPushed(assert, fake, target, 'Invoice INV-7 paid')
+  await facteur.notification(InvoicePaid).params({ invoice: first }).to(user).send()
+  await assertPushed(assert, fake, target, `Invoice ${first.number} paid`)
   await assertPushed(assert, fake, target, (notification) =>
     notification.navigate.endsWith('/open')
   )
 
-  // Paused, the same send is stored and arrives quietly: no push.
-  await inbox.pause(target, new Date(Date.now() + 60 * 60 * 1000))
-  await facteur.notification(InvoicePaid).params({ number: 'INV-8' }).to(user).send()
-  await assertNotPushed(assert, fake, target, 'Invoice INV-8 paid')
+  // The push column off for invoices: the same send is stored, not pushed.
+  await inbox.setPreferences(target, { preferences: { invoices: { push: false } } })
+  await facteur.notification(InvoicePaid).params({ invoice: second }).to(user).send()
+  await assertNotPushed(assert, fake, target, `Invoice ${second.number} paid`)
 })
 ```
 
-| Helper                                                    | What it does                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fakePush(inbox)`                                         | Records each push instead of sending it, and returns the fake: `recorded()` (each push, oldest first, one per device: `{ owner: { type, id }, subscription, payload }`, the payload as it would be sent) and `restore()` (waits for the pushes in flight, then sends for real again). While installed, a push runs at once, not through `push.dispatch`. Throws while `config/inbox.ts` has no `push` block.             |
-| `createPushSubscription(inbox, target, overrides?)`       | Stores a device of the target's person with a key pair generated for it, as `POST /push/subscribe` does, and returns `{ id, endpoint, keys: { p256dh, auth }, privateKey }`. `overrides`: `endpoint` (by default on `fcm.googleapis.com` when `push.hosts` allows it, else on the first host it allows), `userAgent`, `origin` (default `http://localhost`, the base of its links without `push.url`), `expirationTime`. |
-| `assertPushed(assert, fake, target, titleOrPredicate)`    | Fails unless a push to the target's person matches: its title, or a predicate given the payload's `notification` (`title`, `body`, `navigate`, `tag`, `icon`, `data`) and the whole record. The message says what was pushed instead, or that the person has no device.                                                                                                                                                  |
-| `assertNotPushed(assert, fake, target, titleOrPredicate)` | Fails if a push to the target's person matches, naming it and how many devices got it.                                                                                                                                                                                                                                                                                                                                   |
-| `assertNothingPushed(assert, fake)`                       | Fails if anything was pushed to anyone, listing each title and owner.                                                                                                                                                                                                                                                                                                                                                    |
+| Helper                                                    | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fakePush(inbox)`                                         | Records each push instead of sending it, and returns the fake: `recorded()` (each push, oldest first, one per device: `{ owner: { type, id }, subscription, payload, source }`, the payload as it would be sent, and `source`, what it was built from: `{ id, type, category, title, titleValues, untranslatedTitle }` for an inbox row, `null` for `inbox.push.send()`) and `restore()` (waits for the pushes in flight, then sends for real again; calling it again does nothing). While installed, a push runs at once, not through `push.dispatch`. Throws while `config/inbox.ts` has no `push` block, and while another fake is installed on the same inbox (await its `restore()` first). |
+| `createPushSubscription(inbox, target, overrides?)`       | Stores a device of the target's person with a key pair generated for it, as `POST /push/subscribe` does, and returns `{ id, endpoint, keys: { p256dh, auth }, privateKey }`. `overrides`: `endpoint` (by default on `fcm.googleapis.com` when `push.hosts` allows it, else on the first host it allows), `userAgent`, `origin` (default `http://localhost`, the base of its links without `push.url`), `expirationTime`.                                                                                                                                                                                                                                                                         |
+| `assertPushed(assert, fake, target, titleOrPredicate)`    | Fails unless a push to the target's person matches: a title, or a predicate given the payload's `notification` (`title`, `body`, `navigate`, `tag`, `icon`, `data`) and the whole record (with `source`). The message says what was pushed instead, or that the person has no device.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `assertNotPushed(assert, fake, target, titleOrPredicate)` | Fails if a push to the target's person matches (the same matching), naming it and how many devices got it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `assertNothingPushed(assert, fake)`                       | Fails if anything was pushed to anyone, listing each title and owner.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
+- **What a title matches.** A string matches a push when it equals any of
+  three titles: the title **sent** (`payload.notification.title`, after
+  the translation and `push.preview`), the message's title **as it gave
+  it** (`source.title`: the translation key or the literal, such as
+  `'Invoice {number} paid'`), or that title **formatted with its values,
+  untranslated** (`source.untranslatedTitle`: `'Invoice INV-7 paid'`). So
+  under `push.preview: 'generic'` (every push sent as "New notification")
+  or with a translated title, `assertNotPushed(…, 'Invoice INV-7 paid')`
+  still fails for a push that was sent, and a failure names both titles
+  (`"Invoice {number} paid" sent as "New notification"`). A push that
+  `inbox.push.send()` sent as is has no `source`: only its sent title
+  matches. For anything else, match with a predicate on the record
+  (`(_, push) => push.source?.category === 'invoices'`).
 - **The assertions wait for the pushes in flight** (`inbox.push.settled()`)
   before they look, so `await` them: a push goes out after the send
   resolves, and an `assertNotPushed` that did not wait would pass for a
@@ -6004,14 +6062,21 @@ test('a paid invoice is pushed, unless the user paused', async ({ assert, cleanu
   `keys.auth`, as RFC 8291 describes).
 - **Devices are a person's**: a target's tenant does not narrow what the
   assertions look at.
+- **One fake at a time** per inbox: a second `fakePush()` before the
+  first one's `restore()` resolved throws. `restore()` in `cleanup` (as
+  above) keeps tests apart.
 - **Without keys in the test environment** (a `push` block whose three
-  values are unset), `fakePush()` turns the sending on with a generated key
-  pair and the block's other options (`preview`, `url`...), and `restore()`
-  turns it off again. Call it before `createPushSubscription()`, which
-  stores the device with the key push runs with. Only the sending is
-  turned on: the push routes, the shared prop's `push` key and the sign-in
-  and sign-out listeners are set up at boot, with push off. To test those,
-  give the test environment keys (a pair of its own, from
+  values are unset), `fakePush()` turns push on with a key pair generated
+  once per process (every fake of the run uses the same pair, so a device
+  stored under an earlier fake is still pushed to) and the block's other
+  options (`preview`, `url`...), and `restore()` turns it off again. Call
+  it before `createPushSubscription()`, which stores the device with the
+  key push runs with. While it is on, the push routes answer and the
+  shared prop has its `push` key, but what was set up at boot with push
+  off stays off: the sign-in and sign-out listeners do not run, the
+  worker route answers 404, and `POST {prefix}/push/subscribe` fails with
+  a 500 (its validator was not built). To test the routes, the prop or the
+  listeners, give the test environment keys (a pair of its own, from
   `node ace inbox:push:vapid`).
 
 **Under a global transaction.** Suites that wrap each test in

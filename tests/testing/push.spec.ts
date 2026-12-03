@@ -582,6 +582,49 @@ test.group('testing: fakePush without keys, and one fake at a time', (group) => 
   })
 })
 
+// Review of Task 7, m-3: the README's "Testing push" example, run on the
+// config of "Turn it on" step 3 exactly (no pause), with step 5's message
+// (stored here directly: the package's suite has no Facteur notification).
+test.group('testing: the README example on the "Turn it on" config', (group) => {
+  group.each.teardown(teardown)
+
+  test('pushed, then not pushed once the push column is off for invoices', async ({ assert }) => {
+    const { manager } = await open({
+      inbox: {
+        categories: {
+          invoices: { label: 'Invoices' },
+          account: { label: 'Account and security', locked: true },
+        },
+        preferences: {
+          channels: {
+            inbox: { label: 'In the app' },
+            push: { label: 'Push', via: ['push'] },
+          },
+        },
+      },
+    })
+    const fake = faked(manager)
+    const target = { type: 'users', id: '1', tenantId: null }
+    await createPushSubscription(manager, target)
+    const paid = (bill: { id: number; number: string }) =>
+      InboxMessage.make('Invoice {number} paid', { number: bill.number })
+        .type('InvoicePaid')
+        .category('invoices')
+        .url(`/invoices/${bill.id}`)
+        .push()
+
+    await manager.store(target, paid({ id: 7, number: 'INV-7' }))
+    await assertPushed(assert, fake, target, 'Invoice INV-7 paid')
+    await assertPushed(assert, fake, target, (notification) =>
+      notification.navigate.endsWith('/open')
+    )
+
+    await manager.setPreferences(target, { preferences: { invoices: { push: false } } })
+    await manager.store(target, paid({ id: 8, number: 'INV-8' }))
+    await assertNotPushed(assert, fake, target, 'Invoice INV-8 paid')
+  })
+})
+
 async function keys() {
   const { generateVapidKeys } = await import('../../src/push/keys.js')
   return generateVapidKeys()

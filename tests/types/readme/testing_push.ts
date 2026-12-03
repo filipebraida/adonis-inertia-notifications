@@ -14,13 +14,21 @@ declare function test(
 ): void
 declare const user: { id: number; notificationTargets(): Record<string, unknown> }
 
-// The class the example sends: a notification of category "invoices" that pushes.
-class InvoicePaid extends Notification<typeof user, { number: string }> {
+// The class the example sends: step 5 of "Turn it on" (category
+// "invoices", a push column in the preferences of step 3).
+interface Invoice {
+  id: number
+  number: string
+}
+declare const InvoiceFactory: { createMany(count: number): Promise<Invoice[]> }
+
+class InvoicePaid extends Notification<typeof user, { invoice: Invoice }> {
   static options = { name: 'InvoicePaid', category: 'invoices', deliverBy: { inbox: true } }
 
   asInboxMessage() {
-    return InboxMessage.make('Invoice {number} paid', { number: this.params.number })
+    return InboxMessage.make('Invoice {number} paid', { number: this.params.invoice.number })
       .from(this)
+      .url(`/invoices/${this.params.invoice.id}`)
       .push()
   }
 }
@@ -35,22 +43,26 @@ import {
   fakePush,
 } from 'adonis-inertia-notifications/testing'
 
-test('a paid invoice is pushed, unless the user paused', async ({ assert, cleanup }) => {
+test('a paid invoice is pushed, unless the user turned pushes off for invoices', async ({
+  assert,
+  cleanup,
+}) => {
   const fake = fakePush(inbox)
   cleanup(() => fake.restore())
   const target = { type: 'users', id: String(user.id), tenantId: null }
   await createPushSubscription(inbox, target)
+  const [first, second] = await InvoiceFactory.createMany(2)
 
   // A real send, not facteur.fake(): the inbox channel decides the push.
-  await facteur.notification(InvoicePaid).params({ number: 'INV-7' }).to(user).send()
-  await assertPushed(assert, fake, target, 'Invoice INV-7 paid')
+  await facteur.notification(InvoicePaid).params({ invoice: first }).to(user).send()
+  await assertPushed(assert, fake, target, `Invoice ${first.number} paid`)
   await assertPushed(assert, fake, target, (notification) =>
     notification.navigate.endsWith('/open')
   )
 
-  // Paused, the same send is stored and arrives quietly: no push.
-  await inbox.pause(target, new Date(Date.now() + 60 * 60 * 1000))
-  await facteur.notification(InvoicePaid).params({ number: 'INV-8' }).to(user).send()
-  await assertNotPushed(assert, fake, target, 'Invoice INV-8 paid')
+  // The push column off for invoices: the same send is stored, not pushed.
+  await inbox.setPreferences(target, { preferences: { invoices: { push: false } } })
+  await facteur.notification(InvoicePaid).params({ invoice: second }).to(user).send()
+  await assertNotPushed(assert, fake, target, `Invoice ${second.number} paid`)
 })
 // #endregion
