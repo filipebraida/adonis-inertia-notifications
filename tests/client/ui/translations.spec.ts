@@ -116,6 +116,9 @@ test.group('translations', (group) => {
       // table still on screen.
       inbox_preferences_empty: 'There are no notification preferences you can change.',
       inbox_preferences_reload_failed: 'The latest preferences could not be loaded.',
+      // Not in the reference: what a disabled switch's name adds, and why.
+      inbox_preferences_toggle_disabled: '{label}, {reason}',
+      inbox_preferences_channel_off: '{channel} is turned off in {global}',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)

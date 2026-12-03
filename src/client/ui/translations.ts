@@ -152,6 +152,11 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_global_description:
     'Turn a channel off for every category, except those that are always on.',
   inbox_preferences_toggle: '{category}: {channel}',
+  // A disabled switch's name adds why (`{label}` is the name above,
+  // `{reason}` the locked badge's text or the channel off), so it is heard
+  // when the switch takes focus. `{channel}` and `{global}` are labels.
+  inbox_preferences_toggle_disabled: '{label}, {reason}',
+  inbox_preferences_channel_off: '{channel} is turned off in {global}',
   inbox_preferences_empty: 'There are no notification preferences you can change.',
   inbox_preferences_loading: 'Loading preferences…',
   inbox_preferences_error: 'The preferences could not be loaded.',

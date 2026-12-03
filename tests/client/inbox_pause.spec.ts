@@ -6,6 +6,7 @@ import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { pauseEnd } from '../../src/client/core/inbox_reducers.ts'
+import { pauseChoices } from '../../src/client/ui/inbox_header.ts'
 import { createInboxApi, serverSharedState } from '../../src/client/core/inbox_store.ts'
 import type { ToastApi } from '../../src/client/core/toast_store.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../src/wire.ts'
@@ -784,20 +785,51 @@ test.group('Inbox store | fix round 1: the server clock', () => {
     assert.deepEqual(bindings.requests[0].data, { until: at(150) })
   })
 
-  // Fails if "tomorrow" is not 08:00 of the next local day by the browser.
-  test('tomorrow is local wall-clock, and bad presets are refused', async ({ assert }) => {
-    const { api, bindings, clock, urls } = await setup(
+  // Fails if "tomorrow" is not 08:00 of the next local day by the server clock estimate.
+  test('tomorrow is local wall-clock by the server clock, and bad presets are refused', async ({
+    assert,
+  }) => {
+    const { api, bindings, urls } = await setup(
       { [`post ${BASE}/pause`]: () => answer('pause', c(5, null)) },
       pauseProp(c(2 * HOUR))
     )
     void api.pause('tomorrow')
     assert.deepEqual(bindings.requests[0].data, {
-      until: pauseEnd('tomorrow', new Date(clock.now())).toISOString(),
+      until: pauseEnd('tomorrow', new Date(api.serverNow())).toISOString(),
     })
     await assert.rejects(() => api.pause(0), TypeError)
     await assert.rejects(() => api.pause(-5), TypeError)
     await assert.rejects(() => api.pause(Number.NaN), TypeError)
     assert.lengthOf(urls(), 1)
+  })
+
+  // Fails if "tomorrow" follows the browser's clock: with the browser 10 min
+  // fast, past local midnight while the server is not, the menu (counted from
+  // `serverNow()`) says Friday 8:00 and the click would send Saturday 8:00.
+  test('tomorrow across local midnight: the server clock picks the day, as the menu does', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    try {
+      // Friday 2 Jan 1970 00:00 UTC is local midnight here.
+      const MIDNIGHT = DAY
+      const { api, bindings } = await setup(
+        { [`post ${BASE}/pause`]: () => answer('pause', c(MIDNIGHT, null)) },
+        pauseProp(c(MIDNIGHT - 5 * MINUTE)),
+        { start: MIDNIGHT + 5 * MINUTE }
+      )
+      // The server is at Thursday 23:55, the browser at Friday 00:05.
+      assert.equal(api.serverNow(), MIDNIGHT - 5 * MINUTE)
+      const [choice] = pauseChoices(['tomorrow'], api.serverNow())
+      void api.pause('tomorrow')
+      const sent = (bindings.requests[0].data as { until: string }).until
+      assert.equal(sent, new Date(MIDNIGHT + 8 * HOUR).toISOString())
+      assert.equal(sent, choice.until.toISOString())
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   // Fails if `serverNow()` is not the estimate `pause(minutes)` counts from: a

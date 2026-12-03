@@ -29,6 +29,13 @@ export interface PreferencesLabels {
   globalDescription?: TranslationValue
   /** A switch's accessible name: `{category}` and `{channel}`, their labels. */
   toggle?: TranslationValue
+  /**
+   * A disabled switch's accessible name: `{label}` (the `toggle` text) and
+   * `{reason}` (the `locked` text, or `channelOff`).
+   */
+  toggleDisabled?: TranslationValue
+  /** Why a switch is disabled while its channel is off: `{channel}`, and `{global}` (the `global` text). */
+  channelOff?: TranslationValue
   /** Shown in place of the table when nothing can be changed (every category is locked). */
   empty?: TranslationValue
   loading?: TranslationValue
@@ -49,6 +56,8 @@ export const PREFERENCES_LABEL_KEYS = {
   global: 'inbox_preferences_global',
   globalDescription: 'inbox_preferences_global_description',
   toggle: 'inbox_preferences_toggle',
+  toggleDisabled: 'inbox_preferences_toggle_disabled',
+  channelOff: 'inbox_preferences_channel_off',
   empty: 'inbox_preferences_empty',
   loading: 'inbox_preferences_loading',
   error: 'inbox_preferences_error',
@@ -93,7 +102,16 @@ export interface PreferencesCell {
    * at its own switch. Shown with `aria-disabled`, kept in the tab order.
    */
   disabled: boolean
-  /** Such as "Comments: Email" (`inbox_preferences_toggle`). */
+  /** Why it is disabled: `null` while it is not; a locked category wins over a channel off. */
+  reason: null | 'locked' | 'channelOff'
+  /**
+   * Such as "Comments: Email" (`inbox_preferences_toggle`). A disabled
+   * switch adds why (`inbox_preferences_toggle_disabled`): "Account: Email,
+   * Always on", or "Comments: Email, Email is turned off in All
+   * notifications". In the name, not a description, so a screen reader says
+   * it whenever the switch takes focus: a description is read late, or not
+   * at all, depending on the reader and its settings.
+   */
   ariaLabel: string
 }
 
@@ -115,7 +133,11 @@ export interface PreferencesSection {
 }
 
 export interface PreferencesTable {
-  /** The channels, in order: one column of switches each. */
+  /**
+   * The channels, in order: one column of switches each. A channel no
+   * category offers and without a switch of its own has none, so it has no
+   * column; every row's cells and the global row's line up with these.
+   */
   columns: PreferencesColumn[]
   /**
    * The row of the channels' own switches, while some channel has one;
@@ -141,20 +163,25 @@ export function preferencesTable(
 ): PreferencesTable {
   const toggle = (category: string, channel: string) =>
     preferencesLabel(labels, 'toggle', { category, channel })
-  const columns = data.channels.map(({ key, label }) => ({ key, label }))
+  const globalLabel = preferencesLabel(labels, 'global')
+  const channels = data.channels.filter(
+    (channel) =>
+      channel.globalSwitch ||
+      data.categories.some((category) => Object.hasOwn(category.channels, channel.key))
+  )
+  const columns = channels.map(({ key, label }) => ({ key, label }))
 
   let global: PreferencesTable['global'] = null
-  if (data.channels.some((channel) => channel.globalSwitch)) {
-    const label = preferencesLabel(labels, 'global')
+  if (channels.some((channel) => channel.globalSwitch)) {
     global = {
-      label,
+      label: globalLabel,
       description: preferencesLabel(labels, 'globalDescription'),
-      cells: data.channels.map((channel) =>
+      cells: channels.map((channel) =>
         channel.globalSwitch
           ? {
               channel: channel.key,
               checked: channel.enabled,
-              ariaLabel: toggle(label, channel.label),
+              ariaLabel: toggle(globalLabel, channel.label),
             }
           : null
       ),
@@ -168,16 +195,30 @@ export function preferencesTable(
       label: category.label,
       description: category.description,
       locked,
-      cells: data.channels.map((channel) =>
-        Object.hasOwn(category.channels, channel.key)
-          ? {
-              channel: channel.key,
-              checked: receives(data, category.key, channel.key),
-              disabled: locked || !channel.enabled,
-              ariaLabel: toggle(category.label, channel.label),
-            }
-          : null
-      ),
+      cells: channels.map((channel) => {
+        if (!Object.hasOwn(category.channels, channel.key)) return null
+        const reason = locked ? 'locked' : channel.enabled ? null : 'channelOff'
+        const name = toggle(category.label, channel.label)
+        return {
+          channel: channel.key,
+          checked: receives(data, category.key, channel.key),
+          disabled: reason !== null,
+          reason,
+          ariaLabel:
+            reason === null
+              ? name
+              : preferencesLabel(labels, 'toggleDisabled', {
+                  label: name,
+                  reason:
+                    reason === 'locked'
+                      ? preferencesLabel(labels, 'locked')
+                      : preferencesLabel(labels, 'channelOff', {
+                          channel: channel.label,
+                          global: globalLabel,
+                        }),
+                }),
+        }
+      }),
     }
   }
 
@@ -215,8 +256,11 @@ export type PreferencesView =
   | { kind: 'loading'; text: string }
   /** The first load failed: the message and a button that loads again. */
   | { kind: 'error'; text: string; retry: string }
-  /** Nothing can be changed: no category, or every one is locked. */
-  | { kind: 'empty'; text: string }
+  /**
+   * Nothing can be changed: no category, or every one is locked. `error`
+   * as in a table: loading it again failed.
+   */
+  | { kind: 'empty'; text: string; error: null | { text: string; retry: string } }
   | {
       kind: 'table'
       table: PreferencesTable
@@ -256,8 +300,15 @@ export function preferencesView(
         }
       : { kind: 'loading', text: preferencesLabel(labels, 'loading') }
   }
+  const error =
+    status === 'error'
+      ? {
+          text: preferencesLabel(labels, 'reloadFailed'),
+          retry: preferencesLabel(labels, 'retry'),
+        }
+      : null
   if (data.categories.every((category) => isLocked(data, category.key))) {
-    return { kind: 'empty', text: preferencesLabel(labels, 'empty') }
+    return { kind: 'empty', text: preferencesLabel(labels, 'empty'), error }
   }
   return {
     kind: 'table',
@@ -265,12 +316,6 @@ export function preferencesView(
     title: preferencesLabel(labels, 'title'),
     category: preferencesLabel(labels, 'category'),
     locked: preferencesLabel(labels, 'locked'),
-    error:
-      status === 'error'
-        ? {
-            text: preferencesLabel(labels, 'reloadFailed'),
-            retry: preferencesLabel(labels, 'retry'),
-          }
-        : null,
+    error,
   }
 }

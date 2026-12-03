@@ -117,11 +117,25 @@ export function NotificationPreferences({
     )
   }
 
+  // A reload that failed while a table (or the empty text) stays on screen.
+  const reloadError = view.error && (
+    <div
+      data-inbox-preferences-reload-error=""
+      className={cn(styles.preferencesErrorClass, classes.error)}
+    >
+      <p>{view.error.text}</p>
+      {retryButton(view.error.retry)}
+    </div>
+  )
+
   if (view.kind === 'empty') {
     return root(
-      <div data-inbox-preferences-empty="" className={styles.stateClass}>
-        {renderEmpty ? renderEmpty() : <p>{view.text}</p>}
-      </div>
+      <>
+        {reloadError}
+        <div data-inbox-preferences-empty="" className={styles.stateClass}>
+          {renderEmpty ? renderEmpty() : <p>{view.text}</p>}
+        </div>
+      </>
     )
   }
 
@@ -153,15 +167,7 @@ export function NotificationPreferences({
 
   return root(
     <>
-      {view.error && (
-        <div
-          data-inbox-preferences-reload-error=""
-          className={cn(styles.preferencesErrorClass, classes.error)}
-        >
-          <p>{view.error.text}</p>
-          {retryButton(view.error.retry)}
-        </div>
-      )}
+      {reloadError}
       <div className={styles.preferencesTableScrollClass}>
         <table className={cn(styles.preferencesTableClass, classes.table)}>
           <caption className="sr-only">{view.title}</caption>

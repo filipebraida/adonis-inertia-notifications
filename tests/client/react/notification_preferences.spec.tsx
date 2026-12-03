@@ -280,8 +280,10 @@ test.group('NotificationPreferences', (group) => {
     const mail = switchOf('security.mail')
     assert.equal(mail.getAttribute('aria-checked'), 'true')
     assert.equal(mail.getAttribute('aria-disabled'), 'true')
-    // Still focusable, so a screen reader user finds it and hears why.
+    // Still focusable, so a screen reader user finds it and hears why: the
+    // name says it.
     assert.isFalse(mail.disabled)
+    assert.match(mail.getAttribute('aria-label')!, /, Always on$/)
     // No tabindex of its own: a button is in the tab order.
     assert.isFalse(mail.hasAttribute('tabindex'))
 
@@ -304,6 +306,11 @@ test.group('NotificationPreferences', (group) => {
     // The category's switch reads off (not received) and cannot change while the channel is off.
     assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
     assert.equal(switchOf('billing.mail').getAttribute('aria-disabled'), 'true')
+    // Its name says the global row is why.
+    assert.match(
+      switchOf('billing.mail').getAttribute('aria-label')!,
+      /, Email is turned off in All notifications$/
+    )
     await act(async () => fireEvent.click(switchOf('billing.mail')))
     assert.lengthOf(posts(calls), 1)
 
@@ -410,6 +417,28 @@ test.group('NotificationPreferences', (group) => {
 
     view.rerender(<NotificationPreferences renderEmpty={() => <em>Nothing here</em>} />)
     assert.equal($('[data-inbox-preferences-empty]')!.innerHTML, '<em>Nothing here</em>')
+  })
+
+  // Fails if a failed reload of a table with nothing to change hides its error and retry.
+  test('every category locked and a reload fails: the empty text with the inline error and retry', async ({
+    assert,
+  }) => {
+    const { client, calls, answer } = await boot()
+    const { $ } = mount()
+    await answer(0, ok(table(undefined, { locked: true })))
+    assert.isNull($('[data-inbox-preferences-reload-error]'))
+
+    await act(async () => void client.preferences.load())
+    await answer(1, failed)
+    assert.isNotNull($('[data-inbox-preferences-empty]'))
+    const inline = $('[data-inbox-preferences-reload-error]')!
+    assert.include(inline.textContent, 'The latest preferences could not be loaded.')
+
+    await act(async () => fireEvent.click($<HTMLButtonElement>('[data-inbox-preferences-retry]')!))
+    assert.lengthOf(calls, 3)
+    await answer(2, ok(table(undefined, { locked: true })))
+    assert.isNull($('[data-inbox-preferences-reload-error]'))
+    assert.isNotNull($('[data-inbox-preferences-empty]'))
   })
 
   test('initial shows the table at once, without a spinner, and loads the current one after', async ({

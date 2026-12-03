@@ -349,9 +349,9 @@ export interface InboxApi {
   unmuteGroup(group: string): Promise<void>
   /**
    * Pauses the user's notifications until `until`: a preset of the menu
-   * (`pauseOptions.presets`: a number of minutes, counted from the store's
-   * estimate of the server's clock, or `'tomorrow'`, 08:00 of the next day
-   * in the browser's time zone), a `Date`, or an ISO string. `pausedUntil`
+   * (`pauseOptions.presets`: a number of minutes, or `'tomorrow'`, 08:00 of
+   * the next day in the browser's time zone; both counted from the store's
+   * estimate of the server's clock, `serverNow()`), a `Date`, or an ISO string. `pausedUntil`
    * shows it at once, and the server's answer settles it. While paused, new
    * notifications are stored and counted but arrive quietly (no toast),
    * mentions included; locked categories and critical ones aside. The
@@ -3798,11 +3798,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       )
     },
     pause(until) {
-      // A preset counts from the server's clock (minutes), or is 08:00 of
-      // the browser's next day (`'tomorrow'`): see `pauseEnd`.
+      // A preset counts from the estimate of the server's clock, as the menu
+      // that shows its end does (`pauseChoices` with `serverNow()`): minutes
+      // from now, or 08:00 of the next day in the browser's time zone
+      // (`'tomorrow'`), so a fast or slow browser clock never picks another
+      // day than the one the menu showed. See `pauseEnd`.
       const time =
         until === 'tomorrow'
-          ? pauseEnd('tomorrow', new Date(clock.now())).getTime()
+          ? pauseEnd('tomorrow', new Date(serverNow())).getTime()
           : typeof until === 'number'
             ? Number.isFinite(until) && until > 0
               ? pauseEnd(until, new Date(serverNow())).getTime()

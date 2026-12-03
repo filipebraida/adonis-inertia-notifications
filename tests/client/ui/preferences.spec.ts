@@ -114,8 +114,20 @@ test.group('preferences table', (group) => {
       description: 'Replies to you',
       locked: false,
       cells: [
-        { channel: 'inbox', checked: true, disabled: false, ariaLabel: 'Comments: In-app' },
-        { channel: 'mail', checked: false, disabled: false, ariaLabel: 'Comments: Email' },
+        {
+          channel: 'inbox',
+          checked: true,
+          disabled: false,
+          reason: null,
+          ariaLabel: 'Comments: In-app',
+        },
+        {
+          channel: 'mail',
+          checked: false,
+          disabled: false,
+          reason: null,
+          ariaLabel: 'Comments: Email',
+        },
       ],
     })
     const billing = preferencesTable(data()).sections[0].rows[0]
@@ -125,18 +137,33 @@ test.group('preferences table', (group) => {
     )
   })
 
-  // Fails if a locked category shows a choice the server ignores, or can be switched.
-  test('a locked category: on and disabled on every channel it offers', ({ assert }) => {
+  // Fails if a locked category shows a choice the server ignores, can be switched,
+  // or its switch, reached by Tab, does not say why it is fixed.
+  test('a locked category: on and disabled on every channel it offers, its name says why', ({
+    assert,
+  }) => {
     const account = preferencesTable(data()).sections[0].rows[1]
     assert.isTrue(account.locked)
     assert.deepEqual(account.cells, [
-      { channel: 'inbox', checked: true, disabled: true, ariaLabel: 'Account: In-app' },
-      { channel: 'mail', checked: true, disabled: true, ariaLabel: 'Account: Email' },
+      {
+        channel: 'inbox',
+        checked: true,
+        disabled: true,
+        reason: 'locked',
+        ariaLabel: 'Account: In-app, Always on',
+      },
+      {
+        channel: 'mail',
+        checked: true,
+        disabled: true,
+        reason: 'locked',
+        ariaLabel: 'Account: Email, Always on',
+      },
     ])
   })
 
   // Fails if a channel turned off at its switch still shows its categories on,
-  // or lets them be switched.
+  // lets them be switched, or its switches do not say that the global row is the cause.
   test('a channel off at its switch: its cells off and disabled, the global switch off', ({
     assert,
   }) => {
@@ -152,7 +179,8 @@ test.group('preferences table', (group) => {
       channel: 'mail',
       checked: false,
       disabled: true,
-      ariaLabel: 'Comments: Email',
+      reason: 'channelOff',
+      ariaLabel: 'Comments: Email, Email is turned off in All notifications',
     })
     assert.deepEqual(table.global?.cells[1], {
       channel: 'mail',
@@ -181,6 +209,51 @@ test.group('preferences table', (group) => {
     assert.isNull(table.global)
   })
 
+  // Fails if a locked category's switch on a channel turned off names the channel
+  // as the cause: it still receives, being locked.
+  test('locked wins over a channel turned off', ({ assert }) => {
+    const table = preferencesTable(
+      data({
+        channels: [channel('mail', 'Email', { globalSwitch: true, enabled: false })],
+        categories: [category('account', 'Account', { locked: true, channels: { mail: true } })],
+      })
+    )
+    assert.include(table.sections[0].rows[0].cells[0], {
+      checked: true,
+      reason: 'locked',
+      ariaLabel: 'Account: Email, Always on',
+    })
+  })
+
+  // Fails if a channel no category offers and without a switch keeps an empty
+  // column, or the cells stop lining up with the columns.
+  test('a channel with no switch that no category offers has no column', ({ assert }) => {
+    const table = preferencesTable(
+      data({
+        channels: [
+          channel('sms', 'SMS'),
+          channel('inbox', 'In-app', { inbox: true }),
+          channel('push', 'Push', { globalSwitch: true }),
+          channel('mail', 'Email', { globalSwitch: true }),
+        ],
+        categories: [category('billing', 'Billing', { channels: { inbox: true, mail: false } })],
+      })
+    )
+    // Push stays: its own switch is something to choose.
+    assert.deepEqual(
+      table.columns.map((column) => column.key),
+      ['inbox', 'push', 'mail']
+    )
+    assert.deepEqual(
+      table.global?.cells.map((cell) => cell?.channel ?? null),
+      [null, 'push', 'mail']
+    )
+    assert.deepEqual(
+      table.sections[0].rows[0].cells.map((cell) => cell?.channel ?? null),
+      ['inbox', null, 'mail']
+    )
+  })
+
   // Fails if every category locked breaks the table, or makes a switch active.
   test('every category locked: every cell on and disabled', ({ assert }) => {
     const table = preferencesTable(
@@ -200,8 +273,22 @@ test.group('preferences table', (group) => {
 
   // Fails if labels or the translation table do not reach the accessible names.
   test('labels and translations name the switches and the global row', ({ assert }) => {
-    const labels = { toggle: '{channel} for {category}', global: 'Everything' }
+    const labels = {
+      toggle: '{channel} for {category}',
+      global: 'Everything',
+      locked: 'Fixed',
+      toggleDisabled: '{label} [{reason}]',
+    }
     const table = preferencesTable(data(), labels)
+    assert.equal(table.sections[0].rows[1].cells[0]?.ariaLabel, 'In-app for Account [Fixed]')
+    const off = preferencesTable(
+      data({
+        channels: [channel('mail', 'Email', { globalSwitch: true, enabled: false })],
+        categories: [category('comments', 'Comments', { channels: { mail: true } })],
+      }),
+      { channelOff: '{channel} off ({global})', global: 'All' }
+    )
+    assert.equal(off.sections[0].rows[0].cells[0]?.ariaLabel, 'Comments: Email, Email off (All)')
     assert.equal(table.sections[0].rows[0].cells[0]?.ariaLabel, 'In-app for Billing')
     assert.equal(table.global?.label, 'Everything')
     assert.equal(table.global?.cells[1]?.ariaLabel, 'Email for Everything')
@@ -275,7 +362,11 @@ test.group('preferences view', (group) => {
 
   // Fails if nothing to choose shows a table of fixed switches instead of the empty text.
   test('empty when every category is locked, or there is none', ({ assert }) => {
-    const empty = { kind: 'empty', text: 'There are no notification preferences you can change.' }
+    const empty = {
+      kind: 'empty',
+      text: 'There are no notification preferences you can change.',
+      error: null,
+    }
     const locked = data({
       categories: [
         category('account', 'Account', { locked: true }),
@@ -284,6 +375,16 @@ test.group('preferences view', (group) => {
     })
     assert.deepEqual(preferencesView(true, state('ready', locked)), empty)
     assert.deepEqual(preferencesView(true, state('ready', data({ categories: [] }))), empty)
+  })
+
+  // Fails if a failed reload of a table with nothing to change loses its error and retry.
+  test('empty after a failed reload: the inline error with the retry', ({ assert }) => {
+    const locked = data({ categories: [category('account', 'Account', { locked: true })] })
+    assert.deepEqual(preferencesView(true, state('error', locked)), {
+      kind: 'empty',
+      text: 'There are no notification preferences you can change.',
+      error: { text: 'The latest preferences could not be loaded.', retry: 'Try again' },
+    })
   })
 
   // Fails if labels do not reach the texts of the states.

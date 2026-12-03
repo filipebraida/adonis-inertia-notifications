@@ -272,9 +272,7 @@ export interface PauseChoice {
  * clock (`inbox.serverNow()`), the one `inbox.pause(preset)` counts from,
  * so the time shown is the time sent. The click still passes the `preset`,
  * not `until`, so a menu left open counts from the click. In the browser's
- * time zone, as `snoozeTime`. `'tomorrow'` is counted from `now` too, while
- * the store counts it from the browser's clock: the two differ only when
- * the clocks fall on either side of local midnight.
+ * time zone, as `snoozeTime`.
  */
 export function pauseChoices(
   presets: readonly PausePreset[],
