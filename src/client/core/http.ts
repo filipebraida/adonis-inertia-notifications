@@ -168,6 +168,16 @@ export class InboxHttp {
     return this.send('post', this.path('preferences'), update)
   }
 
+  /** Pauses the user's notifications until `until` (ISO, `POST /pause`); 404 while pausing is off. */
+  pause(until: string): Promise<ChangeResponse> {
+    return this.send('post', this.path('pause'), { until })
+  }
+
+  /** Ends the user's pause (`POST /resume`); 404 while pausing is off. */
+  resume(): Promise<ChangeResponse> {
+    return this.send('post', this.path('resume'))
+  }
+
   /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */
   seenItems(ids: string[]): Promise<ChangeResponse> {
     return this.send('post', this.path('seen/items'), { ids })

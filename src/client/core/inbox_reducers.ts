@@ -113,6 +113,23 @@ export function isSnoozed(item: Pick<InboxItem, 'snoozedUntil'>, now: Date): boo
   return Number.isNaN(until) || until > now.getTime()
 }
 
+/**
+ * When a pause of the preset ends, counted from `now` (the moment of the
+ * call by default, so a menu left open does not shorten it): after its
+ * number of minutes, or for `'tomorrow'`, at 08:00 the next day in the
+ * browser's time zone (across a year end and a change of the clocks, as
+ * the browser's calendar says). The server only receives the instant.
+ * Adapted from inertiaui/notifications (js/inbox.ts, `pauseEnd`), MIT,
+ * © Protone Media B.V.
+ */
+export function pauseEnd(preset: number | 'tomorrow', now: Date = new Date()): Date {
+  if (preset !== 'tomorrow') return new Date(now.getTime() + preset * 60_000)
+  const end = new Date(now.getTime())
+  end.setDate(now.getDate() + 1)
+  end.setHours(8, 0, 0, 0)
+  return end
+}
+
 /** `snoozedUntil` set: held out of the inbox (the server's word, see `isSnoozed`). */
 const held = (item: InboxItem) => item.snoozedUntil !== null && item.snoozedUntil !== undefined
 

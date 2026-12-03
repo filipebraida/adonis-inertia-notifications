@@ -104,7 +104,31 @@ export interface InboxSharedState {
    * missing, which is usually `shareInbox` not wired).
    */
   signedOut: boolean
+  /**
+   * The pause menu's presets while the app offers pausing (the shared
+   * prop's `pause`); `null` while it does not (the key absent, or `null`).
+   */
+  pause: InboxPauseOptions | null
+  /**
+   * When the user's pause ends (ISO), while it has not: the newest
+   * `pause()` or `resume()` still being saved, or else the server's
+   * `counts.pausedUntil`. `null` when not paused, while pausing is off,
+   * and with counts that do not say (an older server). A timer clears it
+   * at its end, by this browser's clock, without a request: the server
+   * alone decides what a pause quiets, the clock only what shows.
+   */
+  pausedUntil: string | null
+  /**
+   * Whether the app offers notification preferences (the shared prop's
+   * `preferences: true`): the preferences routes answer, so a settings
+   * screen can show the table. `false` when the key is absent (preferences
+   * off, or an older server).
+   */
+  preferences: boolean
 }
+
+/** The pause menu's presets: minutes, or `'tomorrow'` (see `pauseEnd`). */
+export type InboxPauseOptions = NonNullable<InboxSharedProp['pause']>
 
 /** One list of the page (the panel, a full page, a widget), by name. */
 export interface InboxViewState {
@@ -321,6 +345,20 @@ export interface InboxApi {
    */
   unmuteGroup(group: string): Promise<void>
   /**
+   * Pauses the user's notifications until `until` (a `Date`, or an ISO
+   * string; `pauseEnd()` turns a preset into one): `pausedUntil` shows it
+   * at once, and the server's answer settles it. While paused, new
+   * notifications are stored and counted but arrive quietly (no toast),
+   * mentions included; locked categories and critical ones aside. The
+   * server decides what is in the future (a refused time comes back as
+   * `actionError`, and the pause goes). Rejects with a `TypeError`, without
+   * any change or request, when `until` is not a valid date; does nothing
+   * while the app does not offer pausing (`pause` is `null`).
+   */
+  pause(until: Date | string): Promise<void>
+  /** Ends the pause now, as `pause()` does; nothing is sent while not paused. */
+  resume(): Promise<void>
+  /**
    * Marks every item read, or those of one category, up to the newest one
    * shown: by the view named in `view` (what the user acts from), else by
    * every loaded list outside the archive. Items a view holds in `pending`
@@ -476,6 +514,9 @@ function initialShared(): InboxSharedState {
     pendingChanges: {},
     inboxAbsent: false,
     signedOut: false,
+    pause: null,
+    pausedUntil: null,
+    preferences: false,
   }
 }
 
@@ -528,7 +569,55 @@ export function serverSharedState(prop: InboxSharedProp | null | undefined): Inb
     categoryFilter: chipsOf(prop).length > 0,
     filterCategories: chipsOf(prop),
     selectable: prop.selectable ?? true,
+    pause: pauseOf(prop),
+    // By the server's clock (the stamp of the counts), so the server's
+    // render and the browser's hydration agree whatever the browser's
+    // clock says; the store's own state then follows the browser's.
+    pausedUntil: pauseShown(
+      pauseOf(prop),
+      prop.counts.pausedUntil,
+      typeof prop.counts.at === 'number' ? prop.counts.at : -Infinity
+    ),
+    preferences: prop.preferences === true,
   }
+}
+
+/**
+ * The prop's pause options, `null` while it offers none (absent, `null`,
+ * or not an object). Presets that are not a list read as none.
+ */
+function pauseOf(prop: InboxSharedProp): InboxPauseOptions | null {
+  const pause = prop.pause as unknown
+  if (typeof pause !== 'object' || pause === null) return null
+  const presets = (pause as { presets?: unknown }).presets
+  return Array.isArray(presets) ? (pause as InboxPauseOptions) : { presets: [] }
+}
+
+function samePause(a: InboxPauseOptions | null, b: InboxPauseOptions | null) {
+  if (a === b) return true
+  return a !== null && b !== null && sameEntries(a.presets, b.presets)
+}
+
+/**
+ * The pause to show: `until` while pausing is offered and it is a time
+ * after `now`; `null` otherwise (no pause, pausing off, counts that do
+ * not say, a time gone by or not a time).
+ */
+function pauseShown(
+  pause: InboxPauseOptions | null,
+  until: string | null | undefined,
+  now: number
+): string | null {
+  if (pause === null || typeof until !== 'string') return null
+  const end = parseTime(until)
+  return end !== null && end > now ? until : null
+}
+
+/** Whether two pause ends are the same instant (`null`: not paused). */
+function samePauseEnd(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b
+  const ta = parseTime(a)
+  return ta !== null && ta === parseTime(b)
 }
 
 const NO_CHIPS: InboxCategory[] = []
@@ -639,6 +728,7 @@ function sameCounts(a: InboxCounts, b: InboxCounts) {
     a.at === b.at &&
     a.latest === b.latest &&
     a.wakeAt === b.wakeAt &&
+    a.pausedUntil === b.pausedUntil &&
     sameMap(a.categories, b.categories) &&
     sameMap(a.tabs, b.tabs)
   )
@@ -968,7 +1058,22 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
   const views = new Map<string, ViewCtl>()
   const get = shared.get
-  const patch = (next: Partial<InboxSharedState>) => shared.set({ ...get(), ...next })
+  // `pause()` and `resume()` waiting for their answer, oldest first: the
+  // newest one shows over the server's value (see `pausedUntil`).
+  const pauseOps: Array<{ until: string | null }> = []
+  // The pause the state shows, worked out on every write of the state, so
+  // it always matches the counts (and the operations) it sits next to.
+  const shownPause = (s: InboxSharedState): string | null => {
+    const pending = pauseOps.length > 0 ? pauseOps[pauseOps.length - 1].until : undefined
+    const until = pending === undefined ? s.counts.pausedUntil : pending
+    return pauseShown(s.pause, until, options.clock?.now() ?? Date.now())
+  }
+  const setShared = (next: InboxSharedState) => {
+    const pausedUntil = shownPause(next)
+    shared.set(pausedUntil === next.pausedUntil ? next : { ...next, pausedUntil })
+    armPause()
+  }
+  const patch = (next: Partial<InboxSharedState>) => setShared({ ...get(), ...next })
   const setCounts = (next: InboxCounts) => {
     const counts = latest(get().counts, next)
     if (counts !== get().counts) patch({ counts })
@@ -2691,6 +2796,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     replaced.clear()
     changedAt.clear()
     groupMutes.clear()
+    // Their answers are the previous inbox's (see `setPause`).
+    pauseOps.length = 0
     resetWake()
     for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
@@ -3131,7 +3238,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // A timer can sleep through its time (a laptop asleep, a background tab):
   // the page coming back to the front arms it again.
   const onFront = () => {
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') armWake()
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      armWake()
+      refreshPause()
+    }
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFront)
   if (typeof window !== 'undefined') {
@@ -3144,6 +3254,120 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       window.removeEventListener('pageshow', onFront)
       window.removeEventListener('focus', onFront)
     }
+  }
+
+  // ---- the pause --------------------------------------------------------
+  // Adapted from inertiaui/notifications (js/inbox.ts: `pausedUntil`,
+  // `watchPause`, `pause()` and `resume()`), MIT, © Protone Media B.V.
+
+  // The timer that clears the pause at its end, and the end it waits for.
+  let pauseTimer: unknown = null
+  let pauseTimerFor: string | null = null
+
+  /**
+   * Arms the timer for the end of the pause shown (`pausedUntil`), or
+   * disarms it when nothing is paused. Every write of the state calls it;
+   * it keeps a timer armed for the same end. Past the longest timeout, it
+   * wakes up to arm again, closer.
+   */
+  function armPause() {
+    // A server render has no use for it, and a timer would hold its process.
+    if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
+    const until = get().pausedUntil
+    if (until !== null && until === pauseTimerFor && pauseTimer !== null) return
+    disarmPause()
+    const end = parseTime(until)
+    if (until === null || end === null) return
+    pauseTimerFor = until
+    pauseTimer = clock.setTimer(
+      () => {
+        pauseTimer = null
+        pauseTimerFor = null
+        refreshPause()
+      },
+      Math.min(Math.max(0, end - clock.now()), MAX_TIMER_MS)
+    )
+  }
+
+  function disarmPause() {
+    if (pauseTimer !== null) clock.clearTimer(pauseTimer)
+    pauseTimer = null
+    pauseTimerFor = null
+  }
+
+  /**
+   * Works the pause out again (its end may have passed, an operation
+   * settled): a new state only when what shows changes; the timer either way.
+   */
+  function refreshPause() {
+    if (destroyed) return
+    if (shownPause(get()) !== get().pausedUntil) patch({})
+    else armPause()
+  }
+
+  /**
+   * Pauses until `until` (ISO), or resumes (`null`): shown at once, over
+   * the server's value, until the answer. The answer's counts are taken
+   * like any write's (`takeAnswerCounts`), and relayed to the other tabs.
+   * A failure goes back to the server's value as last known (the newest
+   * counts, nothing undone blindly) and sets `actionError`. A timeout reads
+   * the counts again (twice, a few seconds apart, while the slow request
+   * may still commit) before deciding: the pause stays on screen meanwhile.
+   */
+  async function setPause(until: string | null): Promise<void> {
+    const startEpoch = epoch
+    const op = { until }
+    pauseOps.push(op)
+    patch({ actionError: null })
+    // An answer settles its operation and every one made before it: the
+    // server read them first, or their own answers carry a newer `at`.
+    const settle = (answered: boolean) => {
+      const index = pauseOps.indexOf(op)
+      if (index === -1) return
+      pauseOps.splice(answered ? 0 : index, answered ? index + 1 : 1)
+    }
+    try {
+      const res = await ownWrite(() => (until === null ? http.resume() : http.pause(until)))
+      if (epoch !== startEpoch || destroyed) return
+      settle(true)
+      takeAnswerCounts(res.counts)
+      refreshPause()
+      emit({ event: 'changed', change: res.change, counts: res.counts })
+    } catch (error) {
+      if (epoch !== startEpoch || destroyed) return
+      if (error instanceof InboxTimeoutError && (await pauseApplied(until, startEpoch))) {
+        settle(true)
+        refreshPause()
+        return
+      }
+      if (epoch !== startEpoch || destroyed) return
+      settle(false)
+      patch({ actionError: toError(error) })
+    }
+  }
+
+  /**
+   * Whether a timed-out pause or resume was saved all the same: the
+   * server's counts read again show its end (`null`: resumed), twice at
+   * most. The counts read are an answer like any other. `false` when they
+   * cannot be read, or the inbox changed meanwhile.
+   */
+  async function pauseApplied(until: string | null, startEpoch: number): Promise<boolean> {
+    for (let read = 0; read < 2; read++) {
+      if (read > 0) await pause(SECOND_REREAD_MS, startEpoch)
+      if (destroyed || epoch !== startEpoch) return false
+      let counts: InboxCounts
+      try {
+        const res = await http.counts()
+        counts = res.counts
+      } catch {
+        return false
+      }
+      if (destroyed || epoch !== startEpoch) return false
+      takeAnswerCounts(counts)
+      if (samePauseEnd(counts.pausedUntil ?? null, until)) return true
+    }
+    return false
   }
 
   function createView(name: string): ViewCtl {
@@ -3283,7 +3507,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // `pendingActions` is also the lock of the actions still running:
         // they release it themselves once they settle. Dropping it here
         // would let a second click run the same action again.
-        shared.set({
+        setShared({
           ...initialShared(),
           pendingActions: get().pendingActions,
           pendingChanges: get().pendingChanges,
@@ -3359,6 +3583,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         next.filterCategories = filterCategories
       }
       if (selectable !== s.selectable) next.selectable = selectable
+      // Pausing and preferences turned on or off with the config: the
+      // prop says so on every page (absent keys are off).
+      const pauseOptions = pauseOf(prop)
+      if (!samePause(pauseOptions, s.pause)) next.pause = pauseOptions
+      const preferences = prop.preferences === true
+      if (preferences !== s.preferences) next.preferences = preferences
       // Another inbox starts from its own counts; the same one only moves
       // forward in time.
       const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
@@ -3487,6 +3717,25 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         (startEpoch) => groupUnmuted(group, startEpoch)
       )
     },
+    pause(until) {
+      const time =
+        until instanceof Date
+          ? until.getTime()
+          : typeof until === 'string'
+            ? Date.parse(until)
+            : Number.NaN
+      if (Number.isNaN(time)) {
+        return Promise.reject(
+          new TypeError('[adonis-inertia-notifications] pause needs a valid date for `until`')
+        )
+      }
+      if (destroyed || !get().ready || get().pause === null) return Promise.resolve()
+      return setPause(new Date(time).toISOString())
+    },
+    resume() {
+      if (destroyed || get().pausedUntil === null) return Promise.resolve()
+      return setPause(null)
+    },
     markAllRead: (scope) => act(markAll('read', scope)),
     markAllSeen: (scope) => act(markAll('seen', { view: scope?.view })),
     archiveAll: (scope) => act(markAll('archive', scope)),
@@ -3567,6 +3816,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       reset()
       destroyed = true
       resetWake()
+      disarmPause()
       offWake()
       offFront()
       for (const v of views.values()) {

@@ -202,6 +202,7 @@ test.group('public exports', () => {
       'itemHref',
       'listHref',
       'listScope',
+      'pauseEnd',
       'receives',
       'resolveIcon',
       'runAction',

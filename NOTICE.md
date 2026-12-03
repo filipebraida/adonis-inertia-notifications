@@ -53,6 +53,11 @@ copyright (c) Protone Media B.V.:
   toast, forgetting the previous user's answers (the reference's
   `createPreferencesStore`), reading the answer (its `parsePreferences`) and
   `receives`;
+- the pause in the browser's inbox store (`src/client/core/inbox_store.ts`
+  and `inbox_reducers.ts`): pausing and resuming at once, the newest
+  operation shown over the server's value, the timer that clears the pause
+  at its end in steps below the longest timeout (the reference's
+  `pausedUntil` and `watchPause`), and the end of a preset (its `pauseEnd`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

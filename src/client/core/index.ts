@@ -33,6 +33,7 @@ export type { PreferencesState, PreferencesStore } from './preferences_store.js'
 export type {
   InboxApi,
   InboxBatchAction,
+  InboxPauseOptions,
   InboxSharedState,
   InboxState,
   InboxView,
@@ -43,7 +44,9 @@ export type {
   OpenClick,
 } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
-export { isSnoozed } from './inbox_reducers.js'
+// The end of a pause preset ("for 30 minutes", "until tomorrow"), for a
+// custom pause menu: hand it to `inbox.pause()` at the moment of the click.
+export { isSnoozed, pauseEnd } from './inbox_reducers.js'
 export type {
   ActionClick,
   PromiseMessages,
