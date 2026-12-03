@@ -1,3 +1,5 @@
+import type { NotifiableRef } from '../types.js'
+
 /**
  * Keys of the manager's internals that only the package's own tests reach.
  * This module is no entry of the package (see `exports` in package.json
@@ -16,18 +18,32 @@ export const INBOX_TEST_HOOKS: unique symbol = Symbol('adonis-inertia-notificati
 export const MARK_CRITICAL: unique symbol = Symbol.for('adonis-inertia-notifications.markCritical')
 
 /**
- * `withInboxRules()` read the preferences for a send and found the `inbox`
- * channel on: it marks the message with the owner it read them for, so
- * `store()` does not read them again for that owner. Registered symbols,
- * like {@link MARK_CRITICAL}, so a message of another copy of the package
- * carries the same marks. Not part of the message's API.
+ * `withInboxRules()` read an owner's preferences for a send: it marks the
+ * message with the owner and the `inbox` verdict (allowed or not), so
+ * `store()` does not read them again when it stores for that same owner.
+ * For any other target (a `.via()` inbox) `store()` reads its own.
+ * Registered symbols, like {@link MARK_CRITICAL}, so a message of another
+ * copy of the package carries the same marks. Not part of the message's API.
  */
-export const MARK_INBOX_ALLOWED: unique symbol = Symbol.for(
-  'adonis-inertia-notifications.markInboxAllowed'
+export const MARK_INBOX_VERDICT: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.markInboxVerdict'
 )
-/** Reads the owner {@link MARK_INBOX_ALLOWED} recorded, or `null`. */
-export const INBOX_ALLOWED_FOR: unique symbol = Symbol.for(
-  'adonis-inertia-notifications.inboxAllowedFor'
+/** Reads what {@link MARK_INBOX_VERDICT} recorded, or `null`. */
+export const INBOX_VERDICT: unique symbol = Symbol.for('adonis-inertia-notifications.inboxVerdict')
+
+/** The inbox verdict `withInboxRules()` recorded for one owner. */
+export type InboxVerdict = { target: NotifiableRef; allowed: boolean }
+
+/**
+ * `withInboxRules()` resolved a category the config marks `locked` (from
+ * `notificationCategory()`, the message or Facteur's options): the message
+ * then goes through a mute and the preferences even when it carries no
+ * category itself, like {@link MARK_CRITICAL}.
+ */
+export const MARK_LOCKED: unique symbol = Symbol.for('adonis-inertia-notifications.markLocked')
+/** Reads whether {@link MARK_LOCKED} was set. */
+export const IS_MARKED_LOCKED: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.isMarkedLocked'
 )
 
 /**

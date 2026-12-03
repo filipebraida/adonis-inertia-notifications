@@ -9,6 +9,7 @@ import type {
   InboxPreferencesChanged,
   PreferencesResponse,
   PreferencesUpdate,
+  ResolvedInboxConfig,
   ResolvedInboxPreferences,
   ResolvedPreferenceCategory,
   ResolvedPreferenceChannel,
@@ -16,6 +17,19 @@ import type {
 
 /** The name of the package's inbox channel in Facteur (`InboxChannel.name`). */
 export const INBOX_CHANNEL = 'inbox'
+
+/**
+ * Whether the config marks the category `locked` (always sent, never a
+ * choice): it goes through a mute and every preference, whether or not
+ * preferences are on.
+ */
+export function isLockedCategory(
+  categories: ResolvedInboxConfig['categories'],
+  category: string | null
+): boolean {
+  if (category === null || !Object.hasOwn(categories, category)) return false
+  return categories[category]?.locked === true
+}
 
 /** One stored row, as read: `enabled` is `null` on a settings row or a row without a value. */
 export type PreferenceRow = { category: string; channel: string; enabled: unknown }

@@ -2,7 +2,14 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import { checkFieldLengths } from './inbox_query.js'
-import { INBOX_ALLOWED_FOR, MARK_CRITICAL, MARK_INBOX_ALLOWED } from './internal.js'
+import {
+  INBOX_VERDICT,
+  IS_MARKED_LOCKED,
+  MARK_CRITICAL,
+  MARK_INBOX_VERDICT,
+  MARK_LOCKED,
+  type InboxVerdict,
+} from './internal.js'
 import type { InboxData, NotifiableRef, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
@@ -35,7 +42,8 @@ export class InboxMessage {
   #quiet = false
   #mention = false
   #critical = false
-  #inboxAllowedFor: NotifiableRef | null = null
+  #inboxVerdict: InboxVerdict | null = null
+  #locked = false
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
   #trx: TransactionClientContract | null = null
@@ -145,7 +153,10 @@ export class InboxMessage {
    * Sends this only once per recipient. Alone: skipped when any of the
    * recipient's notifications has this key. With `key()`: skipped when the
    * keyed notification was already replaced by a send with this once key,
-   * so a replayed event never brings an older state back.
+   * so a replayed event never brings an older state back. The key is used
+   * up even when the recipient switched the category off for the inbox: a
+   * row they never see (read and archived) holds it, so with
+   * `withInboxRules()` the other channels are not sent it again either.
    */
   once(k: string): this {
     this.#once = k
@@ -275,17 +286,28 @@ export class InboxMessage {
   }
 
   /**
-   * @internal `withInboxRules()` read the owner's preferences and found the
-   * `inbox` channel on for this send.
+   * @internal `withInboxRules()` read the owner's preferences for this send:
+   * whether the `inbox` channel is on for that owner.
    */
-  [MARK_INBOX_ALLOWED](target: NotifiableRef): this {
-    this.#inboxAllowedFor = { ...target }
+  [MARK_INBOX_VERDICT](target: NotifiableRef, allowed: boolean): this {
+    this.#inboxVerdict = { target: { ...target }, allowed }
     return this
   }
 
-  /** @internal The owner {@link MARK_INBOX_ALLOWED} recorded, or `null`. */
-  [INBOX_ALLOWED_FOR](): NotifiableRef | null {
-    return this.#inboxAllowedFor
+  /** @internal What {@link MARK_INBOX_VERDICT} recorded, or `null`. */
+  [INBOX_VERDICT](): InboxVerdict | null {
+    return this.#inboxVerdict
+  }
+
+  /** @internal `withInboxRules()` resolved a locked category for this send. */
+  [MARK_LOCKED](): this {
+    this.#locked = true
+    return this
+  }
+
+  /** @internal Whether {@link MARK_LOCKED} was set. */
+  [IS_MARKED_LOCKED](): boolean {
+    return this.#locked
   }
 
   getTransaction(): TransactionClientContract | null {

@@ -265,6 +265,67 @@ class MailOnly extends withInboxRules(Notification<any, DeliveryParams>) {
   }
 }
 
+/** Mail only, with a helper builder and the builder of a channel the send does not use. */
+class MailWithHelpers extends withInboxRules(Notification<any, DeliveryParams>) {
+  static options = {
+    name: 'MailWithHelpers',
+    category: 'billing',
+    deliverBy: { fake: true, sms: false, push: true } as Record<string, boolean>,
+  }
+
+  asFakeMessage() {
+    return { text: this.asPlainMessage() }
+  }
+
+  asPlainMessage() {
+    return 'mail with helpers'
+  }
+
+  asSmsMessage() {
+    return { text: 'sms' }
+  }
+
+  /** `push` is in deliverBy, but the notifiable has no push target. */
+  asPushMessage() {
+    return { text: 'push' }
+  }
+}
+
+/** A daily reminder in `billing`, sent with `once()` (and `key()` when given). */
+class TrialEnding extends withInboxRules(Notification<any, { once: string; key?: string }>) {
+  static options = {
+    name: 'TrialEnding',
+    category: 'billing',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Your trial ends soon').from(this).once(this.params.once)
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+
+  asFakeMessage() {
+    return { text: 'trial ending' }
+  }
+}
+
+/** Mail only, naming its category asynchronously. */
+class AsyncCategory extends withInboxRules(Notification<any, DeliveryParams>) {
+  static options = {
+    name: 'AsyncCategory',
+    deliverBy: { fake: true } as Record<string, boolean>,
+  }
+
+  async notificationCategory() {
+    return 'billing'
+  }
+
+  asFakeMessage() {
+    return { text: 'async' }
+  }
+}
+
 /** Decision 3: `notificationCategory()`, else the message's, else Facteur's options. */
 class Flexible extends withInboxRules(Notification<any, DeliveryParams>) {
   static options = {
@@ -358,7 +419,9 @@ test.group('Preferences | delivery', (group) => {
 
     await facteur.notification(InvoicePaid).params({}).to(member).send()
 
-    assert.deepEqual(sent, ['fake'])
+    // The inbox channel is called and its store() skips: the mixin never
+    // nulls the inbox builder (a `.via()` inbox may be someone else's).
+    assert.sameMembers(sent, ['inbox', 'fake'])
     assert.deepEqual(await rows(), [])
     assert.equal(built, 1)
   })
@@ -398,24 +461,53 @@ test.group('Preferences | delivery', (group) => {
     const { facteur, manager, sent, rows } = await setup()
 
     await facteur.notification(ProductNews).params({}).to(member).send()
-    assert.deepEqual(sent, [])
+    assert.deepEqual(sent.splice(0), ['inbox'])
     assert.deepEqual(await rows(), [])
 
     await manager.setPreferences(me, { preferences: { product: { fake: true } } })
     await facteur.notification(ProductNews).params({}).to(member).send()
-    assert.deepEqual(sent, ['fake'])
+    assert.sameMembers(sent.splice(0), ['inbox', 'fake'])
     assert.deepEqual(await rows(), [])
   })
 
-  // Fails if every channel off does not answer false from shouldSend()
-  // (Facteur would then still run afterSend and count a send).
-  test('every channel off: shouldSend() answers false', async ({ assert }) => {
-    const { app, manager } = await setup()
+  // Fails if a class with an inbox builder answers false on preference
+  // grounds: the inbox channel decides for its real target, which may be a
+  // `.via()` inbox the mixin cannot see.
+  test('with an inbox builder, shouldSend() leaves the inbox to decide', async ({ assert }) => {
+    const { manager, sent, rows, facteur } = await setup()
     await manager.setPreferences(me, { preferences: { billing: { inbox: false, fake: false } } })
     const notification = new InvoicePaid({ to: member, params: {}, tenantId: undefined } as any)
 
-    assert.isFalse(await notification.shouldSend())
-    assert.isOk(app)
+    assert.isTrue(await notification.shouldSend())
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+    assert.deepEqual(sent, ['inbox'])
+    assert.deepEqual(await rows(), [])
+  })
+
+  // Fails if every channel this send uses being off does not answer false
+  // (Facteur would then still run afterSend() for a send of nothing).
+  test('without an inbox builder, every channel of the send off answers false', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { fake: false } } })
+    const make = (Class: new (ctx: any) => { shouldSend(): unknown }) =>
+      new Class({ to: member, params: {}, tenantId: undefined } as any)
+
+    assert.isFalse(await make(MailOnly).shouldSend())
+    // A helper `as*Message` and the builder of a channel the send does not
+    // use (deliverBy false, or no target) are not channels of this send.
+    assert.isFalse(await make(MailWithHelpers).shouldSend())
+  })
+
+  // Fails if an async `notificationCategory()` is ignored instead of awaited.
+  test('an async notificationCategory() is awaited', async ({ assert }) => {
+    const { facteur, manager, sent } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { fake: false } } })
+
+    await facteur.notification(AsyncCategory).params({}).to(member).send()
+
+    assert.deepEqual(sent, [])
   })
 
   // Fails if a locked category or Facteur's `critical` follow the switches
@@ -474,9 +566,10 @@ test.group('Preferences | delivery', (group) => {
     // Facteur's options: billing, whose fake channel is off.
     await send({})
     assert.deepEqual(sent.splice(0), ['inbox'])
-    // The message's: product, opt-in, so nothing at all.
+    // The message's: product, opt-in, so nothing but the inbox channel's
+    // call, whose store() skips it.
     await send({ messageCategory: 'product' })
-    assert.deepEqual(sent.splice(0), [])
+    assert.deepEqual(sent.splice(0), ['inbox'])
     // The class's wins over the message's: billing again, and the inbox
     // stores the product message under the class's verdict.
     await send({ classCategory: 'billing', messageCategory: 'product' })
@@ -639,6 +732,41 @@ test.group('Preferences | delivery', (group) => {
     assert.isNull(stored)
   })
 
+  // Fails if the notifiable's own inbox choice decides for a `.via()` inbox
+  // of another owner (the mixin must never null the inbox builder).
+  test("a via inbox of another owner is stored by that owner's choice", async ({ assert }) => {
+    const { facteur, manager, sent, rows, preferenceReads } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
+
+    const reads = await preferenceReads(() =>
+      facteur
+        .notification(InvoicePaid)
+        .params({})
+        .to(member)
+        .via({ inbox: { notifiableId: '2' }, fake: { to: 'pascal' } } as any)
+        .send()
+    )
+
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.deepEqual(await rows(), ['InvoicePaid'])
+    // The mixin read the notifiable's; the store read its own target's.
+    assert.lengthOf(reads, 2)
+  })
+
+  // Fails if a switched-off inbox is read again by store() for the owner
+  // the mixin already read it for.
+  test('an inbox off is decided once, by the mixin, for its own owner', async ({ assert }) => {
+    const { facteur, manager, rows, preferenceReads } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
+
+    const reads = await preferenceReads(() =>
+      facteur.notification(InvoicePaid).params({}).to(member).send()
+    )
+
+    assert.deepEqual(await rows(), [])
+    assert.lengthOf(reads, 1)
+  })
+
   // Fails if the mixin ignores the send's tenant (decision 2: per tenant).
   test('a choice in one tenant does not hold in another', async ({ assert }) => {
     const { facteur, manager, sent } = await setup()
@@ -677,5 +805,180 @@ test.group('Preferences | delivery', (group) => {
     })
 
     assert.deepEqual(reads, [])
+  })
+})
+
+test.group('Preferences | once() with the inbox off', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  async function onceSetup() {
+    const ctx = await setup()
+    const announced: string[] = []
+    ctx.manager.setBroadcaster({
+      arrived: (_t, payload) => {
+        announced.push(`arrived:${payload.id}`)
+      },
+      changed: () => {
+        announced.push('changed')
+      },
+    })
+    await ctx.manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
+    const stored = async () => {
+      const found = await ctx.db
+        .from('inbox_notifications')
+        .select('unique_key', 'read_at', 'seen_at', 'archived_at', 'quiet', 'collapsed')
+      return found.map((row: any) => ({
+        key: row.unique_key as string,
+        hidden: row.read_at !== null && row.seen_at !== null && row.archived_at !== null,
+        quiet: Boolean(row.quiet),
+        collapsed: typeof row.collapsed === 'string' ? JSON.parse(row.collapsed) : row.collapsed,
+      }))
+    }
+    const counts = async () => {
+      const { unread, unseen, latest } = await ctx.manager.counts(me)
+      return { unread, unseen, latest }
+    }
+    return { ...ctx, announced, stored, counts }
+  }
+
+  // Fails if a once() send with the inbox switched off leaves no row: the
+  // key is never used up, so a daily job mails the same thing every day.
+  test('a once() send holds its key in a hidden row; the same send again goes nowhere', async ({
+    assert,
+  }) => {
+    const { facteur, sent, announced, stored, counts } = await onceSetup()
+    const before = await counts()
+    const send = () =>
+      facteur.notification(TrialEnding).params({ once: 'trial-ending:42' }).to(member).send()
+
+    await send()
+    assert.sameMembers(sent.splice(0), ['inbox', 'fake'])
+    const rows = await stored()
+    assert.lengthOf(rows, 1)
+    assert.deepInclude(rows[0], { key: 'trial-ending:42', hidden: true, quiet: true })
+    assert.deepEqual(await counts(), before)
+    assert.deepEqual(announced, [])
+
+    await send()
+    assert.deepEqual(sent, [])
+    assert.lengthOf(await stored(), 1)
+  })
+
+  // Fails if `once()` with `key()` loses its dedup with the inbox off: the
+  // key's row (new, hidden; or existing, untouched) must keep the once key.
+  test('once() with key() holds the once key, hidden or on the visible keyed row', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, announced, stored } = await onceSetup()
+    const send = (once: string) =>
+      facteur.notification(TrialEnding).params({ once, key: 'trial:42' }).to(member).send()
+
+    await send('day-1')
+    await send('day-1')
+    assert.sameMembers(sent.splice(0), ['inbox', 'fake'])
+    let rows = await stored()
+    assert.lengthOf(rows, 1)
+    assert.isTrue(rows[0].hidden)
+    assert.deepEqual(rows[0].collapsed.once, ['day-1'])
+
+    // The inbox on again: the next key() send replaces the row, visible.
+    await manager.setPreferences(me, { preferences: { billing: { inbox: true } } })
+    await send('day-2')
+    assert.sameMembers(sent.splice(0), ['inbox', 'fake'])
+    rows = await stored()
+    assert.isFalse(rows[0].hidden)
+    announced.splice(0)
+
+    // Off again: the visible row stays as it is and takes the once key.
+    await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
+    await send('day-3')
+    await send('day-3')
+    assert.sameMembers(sent.splice(0), ['inbox', 'fake'])
+    rows = await stored()
+    assert.lengthOf(rows, 1)
+    assert.isFalse(rows[0].hidden)
+    assert.deepEqual(rows[0].collapsed.once, ['day-1', 'day-2', 'day-3'])
+    assert.deepEqual(announced, [])
+  })
+
+  // Fails if the hidden row also catches critical or locked sends, which
+  // store as usual, or a send without once(), which stores nothing.
+  test('critical and locked once() sends store as usual; without once() nothing', async ({
+    assert,
+  }) => {
+    const { manager, stored } = await onceSetup()
+    class Critical {
+      static options = { name: 'Critical', category: 'billing', critical: true }
+    }
+
+    const critical = InboxMessage.make('Card').type('card').from(new Critical()).once('card:1')
+    assert.isNotNull(await manager.store(me, critical))
+    const locked = InboxMessage.make('Password').type('pw').category('account').once('pw:1')
+    assert.isNotNull(await manager.store(me, locked))
+    const plain = InboxMessage.make('Invoice').type('invoice').category('billing')
+    assert.isNull(await manager.store(me, plain))
+
+    const rows = await stored()
+    assert.sameMembers(
+      rows.map((row) => `${row.key}:${row.hidden}`),
+      ['card:1:false', 'pw:1:false']
+    )
+  })
+
+  // Fails if store() without the mixin does not hold the key either.
+  test('store() alone holds the once key and wouldStore() then refuses it', async ({ assert }) => {
+    const { manager, stored, announced } = await onceSetup()
+    const message = () =>
+      InboxMessage.make('Invoice').type('invoice').category('billing').once('inv:1')
+
+    assert.isNull(await manager.store(me, message()))
+    assert.isFalse(await manager.wouldStore(me, message()))
+    assert.isNull(await manager.store(me, message()))
+    assert.lengthOf(await stored(), 1)
+    assert.deepEqual(announced, [])
+  })
+})
+
+test.group('Preferences | fail open in a transaction', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a preferences read that fails inside the caller's transaction
+  // aborts it (Postgres): the store and the caller's own work would fail.
+  test("a failed read leaves the caller's transaction usable and stores", async ({ assert }) => {
+    const { db, facteur, manager, logged } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
+    const table = InboxPreference.table
+    InboxPreference.table = 'inbox_preferences_missing'
+    try {
+      await db.transaction(async (trx) => {
+        const row = await manager.store(
+          me,
+          InboxMessage.make('Direct').type('direct').category('billing').useTransaction(trx)
+        )
+        assert.isNotNull(row)
+        // The mixin's read fails too, in the same transaction.
+        await facteur
+          .notification(Flexible)
+          .params({ trx, messageCategory: 'billing' })
+          .to(member)
+          .send()
+        const found = await trx.from('inbox_notifications').count('* as n').first()
+        assert.equal(Number(found.n), 2)
+      })
+    } finally {
+      InboxPreference.table = table
+    }
+
+    const rows = await db.from('inbox_notifications').select('type')
+    assert.sameMembers(
+      rows.map((row: { type: string }) => row.type),
+      ['direct', 'flexible']
+    )
+    // store() alone, then the mixin and the store of its send.
+    assert.lengthOf(logged, 3)
   })
 })

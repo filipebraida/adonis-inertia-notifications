@@ -115,6 +115,45 @@ class AccountNotice extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** Locked through Facteur's options, with a builder that never calls `.from(this)`. */
+class AccountByOptions extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'AccountByOptions',
+    category: 'account',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    built++
+    return InboxMessage.make('Account').type('account').group('thread:7')
+  }
+
+  asFakeMessage() {
+    return { text: 'account' }
+  }
+}
+
+/** Locked through `notificationCategory()` alone. */
+class AccountByMethod extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'AccountByMethod',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  notificationCategory() {
+    return 'account'
+  }
+
+  asInboxMessage() {
+    built++
+    return InboxMessage.make('Account').type('account').group('thread:7')
+  }
+
+  asFakeMessage() {
+    return { text: 'account' }
+  }
+}
+
 /** A critical class whose builder returns something that is not an InboxMessage. */
 class NotAMessage extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -385,6 +424,24 @@ test.group('withInboxRules', (group) => {
     assert.sameMembers(sent, ['inbox', 'fake'])
     assert.lengthOf(await rows(), 1)
     assert.equal(built, 1)
+  })
+
+  // Fails if the locked bypass needs the category on the message: the mixin
+  // marks it locked from the category it resolved (decision 3), like critical.
+  test('a class locked by its options or notificationCategory() goes through a mute', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, rows } = await setup({
+      categories: { account: { label: 'Account', locked: true } },
+    })
+    await manager.mute(me, 'thread:7')
+
+    await facteur.notification(AccountByOptions).params({}).to(user).send()
+    await facteur.notification(AccountByMethod).params({}).to(user).send()
+
+    assert.sameMembers(sent, ['inbox', 'fake', 'inbox', 'fake'])
+    assert.lengthOf(await rows(), 2)
+    assert.equal(built, 2)
   })
 
   // Fails if the mixin stops checking the notifiable's own target (the one

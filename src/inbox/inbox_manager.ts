@@ -53,7 +53,13 @@ import {
   whereSnoozed,
   wholeSeconds,
 } from './inbox_query.js'
-import { INBOX_ALLOWED_FOR, INBOX_TEST_HOOKS, InboxRowGoneError } from './internal.js'
+import {
+  INBOX_TEST_HOOKS,
+  INBOX_VERDICT,
+  IS_MARKED_LOCKED,
+  InboxRowGoneError,
+  type InboxVerdict,
+} from './internal.js'
 import {
   type CollapsedState,
   InboxNotification,
@@ -66,6 +72,7 @@ import {
   changesOf,
   coveredChannels,
   INBOX_CHANNEL,
+  isLockedCategory,
   preferenceCategory,
   preferencesResponse,
   StoredPreferences,
@@ -568,8 +575,15 @@ export class InboxManager {
    * Persists a message for the target and announces it. Returns `null` when
    * nothing was stored: a group the target muted, a category the target
    * switched off for the `inbox` channel (see `allows`; never a critical
-   * message), a `once()` key already sent, or a `key()` held by a row
-   * stored with `once()` alone (see `wouldStore`).
+   * message or a locked category), a `once()` key already sent, or a
+   * `key()` held by a row stored with `once()` alone (see `wouldStore`).
+   *
+   * A `once()` send of a category switched off for the inbox still uses up
+   * its key, so that a repeat is skipped on every channel: without
+   * `key()`, a row stored read, seen, archived and quiet; with `key()`, a
+   * new keyed row stored so, or the `once()` key added to the existing
+   * keyed row, left as it is. Nothing is announced or counted against the
+   * throttle, and `null` is returned.
    *
    * - No key: a new row.
    * - `once()` alone: a new row, unless any row of the target has that key.
@@ -613,8 +627,13 @@ export class InboxManager {
     // A muted thread takes nothing new, whatever path the send would take
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
-    // Neither does a category the owner switched off for the inbox.
-    if (await this.#skipsAsSwitchedOff(trx ?? this.db.connection(), target, message)) return null
+    // Neither does a category the owner switched off for the inbox; a
+    // `once()` key is still used up, in a row the owner never sees, so the
+    // other channels are not sent the same thing again.
+    if (await this.#skipsAsSwitchedOff(trx ?? this.db.connection(), target, message)) {
+      if (message.getOnce() !== null) await this.#holdOnce(target, message, type, trx)
+      return null
+    }
 
     const minutes = message.getCollapseMinutes()
     if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, trx)
@@ -1217,7 +1236,8 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     key: string,
-    collapsed: CollapsedState
+    collapsed: CollapsedState,
+    { hidden = false }: { hidden?: boolean } = {}
   ): Promise<string> {
     const id = v7()
     const stamp = sqlDateTime(client, new Date())
@@ -1232,8 +1252,10 @@ export class InboxManager {
         category: message.getCategory(),
         group_key: message.getGroup(),
         data: JSON.stringify(message.toData()),
-        quiet: message.isQuiet(),
+        quiet: hidden || message.isQuiet(),
         collapsed: JSON.stringify(collapsed),
+        // A row that only holds a `once()` key: read, seen and archived.
+        ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),
         created_at: stamp,
         updated_at: stamp,
       })
@@ -1585,13 +1607,18 @@ export class InboxManager {
   }
 
   /**
-   * Whether `store()` would keep this message for the target, by the rules
-   * that skip a send before anything is written: a muted thread, a `once()`
+   * Whether the send is skipped whole, on every channel: `false` for a
+   * muted thread (not a mention, critical or locked message), a `once()`
    * key already sent (a row with that key, or in the list of the keyed row
    * of the message's `key()`), and a `key()` held by a row stored with
    * `once()` alone. `withInboxRules()` asks it from a notification's
    * `shouldSend()`, so the other channels are skipped with the inbox.
    * Reads in the message's transaction when it has one.
+   *
+   * Preferences are not part of it: a category switched off is a choice
+   * per channel, not a skip of the send. So `true` does not promise a row:
+   * `store()` may still keep nothing visible for a category the target
+   * switched off for the inbox (see `allows`).
    *
    * A check before the write: two sends racing can both pass it while
    * `store()` keeps only one, so the other channels may still send twice.
@@ -1629,22 +1656,41 @@ export class InboxManager {
     const group = message.getGroup()
     if (group === null || !this.config.actions.mute) return false
     if (message.isMention() || message.isCritical()) return false
-    if (this.#isLocked(message.getCategory())) return false
+    if (this.#isLocked(message)) return false
     return this.#isMuted(client, target, group)
   }
 
-  /** Whether the config marks the category `locked` (always sent, never a choice). */
-  #isLocked(category: string | null): boolean {
-    if (category === null || !Object.hasOwn(this.config.categories, category)) return false
-    return this.config.categories[category]?.locked === true
+  /**
+   * Whether the message is of a locked category: its own, or the one
+   * `withInboxRules()` resolved for its send (its mark).
+   */
+  #isLocked(message: InboxMessage): boolean {
+    // A message of an older copy of the package has no mark.
+    if (typeof message[IS_MARKED_LOCKED] === 'function' && message[IS_MARKED_LOCKED]()) return true
+    return isLockedCategory(this.config.categories, message.getCategory())
+  }
+
+  /**
+   * Runs a read in a savepoint when `client` is a transaction, so a read
+   * that fails (a missing table, say) does not abort the caller's
+   * transaction on Postgres: the failure is then the read's alone.
+   */
+  async #inSavepoint<R>(
+    client: QueryClientContract,
+    read: (client: QueryClientContract) => Promise<R>
+  ): Promise<R> {
+    if (!client.isTransaction) return read(client)
+    return (client as TransactionClientContract).transaction((savepoint) => read(savepoint))
   }
 
   /**
    * Whether `store()` skips the message because the target switched its
-   * category off for the `inbox` channel (`allows`). Never a critical
-   * message; no query while preferences are off, or when
-   * `withInboxRules()` already read them for this target (its mark on the
-   * message). A read that fails stores anyway and is logged (the stage's
+   * category off for the `inbox` channel (`allows`). Never a critical or
+   * locked message. No query while preferences are off, or when
+   * `withInboxRules()` already decided for this same target (its mark on
+   * the message); for any other target (a `.via()` inbox) the target's own
+   * choice is read. The read runs in a savepoint of the message's
+   * transaction; one that fails stores anyway and is logged (the stage's
    * "fail open": a preference must not cost a notification to an outage).
    */
   async #skipsAsSwitchedOff(
@@ -1652,19 +1698,89 @@ export class InboxManager {
     target: NotifiableRef,
     message: InboxMessage
   ): Promise<boolean> {
-    if (!this.config.preferences || message.isCritical()) return false
+    if (!this.config.preferences || message.isCritical() || this.#isLocked(message)) return false
     // A message of an older copy of the package has no mark.
-    const allowedFor =
-      typeof message[INBOX_ALLOWED_FOR] === 'function' ? message[INBOX_ALLOWED_FOR]() : null
-    if (allowedFor !== null && sameOwner(allowedFor, target)) return false
+    const decided: InboxVerdict | null =
+      typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
+    if (decided !== null && sameOwner(decided.target, target)) return !decided.allowed
     try {
-      return !(await this.#allowsOn(client, target, message.getCategory(), INBOX_CHANNEL))
+      const allowed = await this.#inSavepoint(client, (c) =>
+        this.#allowsOn(c, target, message.getCategory(), INBOX_CHANNEL)
+      )
+      return !allowed
     } catch (error) {
       this.logger?.error(
         { err: error, target },
         'adonis-inertia-notifications: reading preferences failed, storing anyway'
       )
       return false
+    }
+  }
+
+  /**
+   * Uses up the `once()` key of a send whose category the target switched
+   * off for the inbox, without showing anything (see `store()`). The rows
+   * are written as the other paths write them: an insert that ignores a
+   * conflict, then the keyed row read with a lock (outside SQLite), in the
+   * caller's transaction or in one of the manager's own, run again on a
+   * deadlock.
+   */
+  async #holdOnce(
+    target: NotifiableRef,
+    message: InboxMessage,
+    type: string,
+    trx: TransactionClientContract | null
+  ): Promise<void> {
+    const once = message.getOnce() as string
+    const key = message.getKey()
+    if (key === null) {
+      // Any row with the key already holds it; the insert then does nothing.
+      await this.#insertIgnore(
+        trx ?? this.db.connection(),
+        target,
+        message,
+        type,
+        once,
+        ONCE_STATE,
+        {
+          hidden: true,
+        }
+      )
+      return
+    }
+    const hold = async (client: TransactionClientContract) => {
+      // As `#storeKeyed`: no locking read that could find nothing (MySQL gap locks).
+      const seen = await inboxQuery(target, client).where('unique_key', key).select('id').first()
+      const inserted = seen
+        ? undefined
+        : await this.#insertIgnore(client, target, message, type, key, keyedState(message), {
+            hidden: true,
+          })
+      const query = inboxQuery(target, client).where('unique_key', key)
+      if (!isSqlite(client)) query.forUpdate()
+      const row = await query.first()
+      if (!row || row.id === inserted || refusesReplacement(row, once)) return
+      const state = row.collapsed
+      const sent = state?.once ?? []
+      await client
+        .knexQuery()
+        .table(this.config.table)
+        .where('id', row.id)
+        .update({
+          collapsed: JSON.stringify({
+            ...(state ?? { v: 1 }),
+            keyed: true,
+            once: [...sent, once].slice(-MAX_ONCE_KEYS),
+          }),
+        })
+    }
+    if (trx) return hold(trx)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.transaction(hold)
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+      }
     }
   }
 
@@ -1882,8 +1998,9 @@ export class InboxManager {
   /**
    * `allows` for every Facteur channel the preferences cover, by channel
    * name, with at most one query. Empty while preferences are off. Reads
-   * in `trx` when given (a send's transaction: on SQLite's one-connection
-   * pool a read outside it would wait forever).
+   * in a savepoint of `trx` when given (a send's transaction: on SQLite's
+   * one-connection pool a read outside it would wait forever, and the
+   * savepoint keeps a failed read from aborting it on Postgres).
    */
   async channelVerdicts(
     target: NotifiableRef,
@@ -1901,7 +2018,9 @@ export class InboxManager {
       else pending.push([channel, decides])
     }
     if (pending.length === 0) return verdicts
-    const stored = await this.#storedPreferences(trx ?? this.db.connection(), target)
+    const stored = await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
+      this.#storedPreferences(client, target)
+    )
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
     return verdicts
   }
