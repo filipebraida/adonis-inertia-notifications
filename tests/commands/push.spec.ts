@@ -329,13 +329,18 @@ test.group('commands | inbox:push:check', (group) => {
     assert.include(output, 'in-app choice alone')
   })
 
-  test('warns without push.url nor a stored origin, and passes with an origin', async ({
+  // Final re-review N-3: a fresh deploy has no device yet. Without push.url
+  // the links use each device's origin, which is right for most apps, so
+  // nothing tells it to set push.url (only for a proxy's sub-path).
+  test('without push.url nor a device yet, says the links will use each device origin; passes with an origin', async ({
     assert,
   }) => {
     const { app, db } = await setup({ push: { url: undefined } })
     const before = await run(app, PushCheck)
     assert.equal(before.exitCode, 0, before.output)
-    assert.match(before.output, /Links.*push\.url/)
+    assert.match(before.output, /Links: .*each device's origin.*until a device subscribes/)
+    assert.notMatch(before.output, /warn/i)
+    assert.notInclude(before.output, 'set push.url')
 
     const now = sqlDateTime(db.connection(), new Date())
     await db.table('inbox_push_subscriptions').insert({
@@ -356,6 +361,7 @@ test.group('commands | inbox:push:check', (group) => {
     const after = await run(app, PushCheck)
     assert.equal(after.exitCode, 0, after.output)
     assert.include(after.output, 'https://app.acme.test')
+    assert.include(after.output, 'a proxy adds')
     assert.notInclude(after.output, 'fcm.googleapis.com/fcm/send')
   })
 

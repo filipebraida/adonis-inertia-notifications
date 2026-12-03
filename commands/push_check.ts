@@ -276,14 +276,15 @@ export default class PushCheck extends BaseCommand {
     if (origin !== null) {
       this.#pass(
         label,
-        `${origin} (each device's origin; set push.url only for an app under a sub-path)`
+        `${origin} (each device's origin; set push.url only when a proxy adds a sub-path the router does not know)`
       )
       return
     }
-    this.#warn(
+    // A fresh deploy: no device yet. Without push.url each device's links
+    // use the origin it subscribes from, which is what most apps want.
+    this.#pass(
       label,
-      'no push.url and no device with an origin: a push has no absolute link to open',
-      'set push.url in config/inbox.ts to the public url of the app'
+      "each device's origin (no push.url): nothing to check until a device subscribes"
     )
   }
 

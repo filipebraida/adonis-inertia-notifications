@@ -244,9 +244,11 @@ export interface InboxPushConfig {
   icon?: string | null
   /**
    * The absolute base of the links a push opens (`https://app.acme.com`,
-   * or with a path for an app under a sub-path behind a proxy:
-   * `https://acme.com/app`); the open route's path follows it. Defaults to
-   * the origin the browser subscribed from.
+   * or with a path for an app behind a proxy that adds a sub-path the
+   * router does not know: `https://acme.com/app`); the open route's path
+   * follows it. Defaults to the origin the browser subscribed from. An app
+   * that prefixes its own routes must not set it: the router already puts
+   * that prefix in each link.
    */
   url?: string | null
   /**
