@@ -81,6 +81,12 @@ import type {
   NotificationListPageProps,
   ProvidedLabels,
   TranslationOverrides,
+  UsePush,
+  PushState,
+  PushDevice,
+  PushLabels,
+  PushDeviceView,
+  OtherPushDevice,
 } from '../../src/client/react/index.ts'
 import type {
   InboxViewInitial as ClientInboxViewInitial,
@@ -167,6 +173,12 @@ export type PublicTypes = [
   TranslationOverrides,
   ClientInboxViewInitial,
   ClientTranslationOverrides,
+  UsePush,
+  PushState,
+  PushDevice,
+  PushLabels,
+  PushDeviceView,
+  OtherPushDevice,
 ]
 
 /** Compile-time: the store's internal hooks are not part of the public `ToastApi`. */
@@ -203,11 +215,14 @@ test.group('public exports', () => {
       'itemHref',
       'listHref',
       'listScope',
+      // Web push on this device: the device control's view model (Stage 5, Task 6).
+      'otherPushDevices',
       'pauseChoices',
       'pauseEnd',
       'pausedLine',
       'preferencesTable',
       'preferencesView',
+      'pushDeviceView',
       // The tag of an item on a device, shared with the server (Stage 5, decision 12).
       'pushTagOf',
       'receives',
@@ -280,6 +295,7 @@ test.group('public exports', () => {
       'useNotificationLabels',
       'useNotifications',
       'usePreferences',
+      'usePush',
       'useSelection',
       'useToasts',
     ])

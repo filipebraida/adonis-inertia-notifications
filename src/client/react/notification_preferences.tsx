@@ -1,5 +1,14 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 
 import type { PreferencesResponse } from '../../wire.js'
 import { cn } from '../ui/cn.js'
@@ -11,11 +20,21 @@ import {
   type PreferencesRow,
   type PreferencesSection,
 } from '../ui/preferences.js'
+import { absoluteTime } from '../ui/inbox_item.js'
+import {
+  PUSH_LABEL_KEYS,
+  otherPushDevices,
+  pushDeviceView,
+  pushLabel,
+  type PushLabels,
+} from '../ui/push_device.js'
 import * as styles from './classes.js'
 import type { PreferencesClasses } from './classes.js'
-import { useLabels } from './notifications_provider.js'
+import { resolveClientStores, type ClientStores } from './client.js'
+import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
 import { usePreferences } from './use_preferences.js'
+import { usePush } from './use_push.js'
 
 export interface NotificationPreferencesProps {
   /**
@@ -25,14 +44,17 @@ export interface NotificationPreferencesProps {
    * current table loads after mount all the same.
    */
   initial?: PreferencesResponse | null
-  /** Texts, in place of the `inbox_preferences_*` translations; `{category}` and `{channel}` are replaced. */
-  labels?: PreferencesLabels
+  /**
+   * Texts, in place of the `inbox_preferences_*` translations (`{category}`
+   * and `{channel}` are replaced), and of the `inbox_push_*` ones for the
+   * push control.
+   */
+  labels?: PreferencesLabels & PushLabels
   /** Class names added to the parts of the component. */
   classes?: PreferencesClasses
   /**
-   * The locale of the component's dates and numbers. The table shows none
-   * yet (frequencies and notification hours come with digests); accepted
-   * now so a screen passes it once.
+   * The locale of the component's dates: when each of the user's other
+   * push devices was last active. The provider's when left out.
    */
   locale?: string
   /** Replaces the label, badge and description of each category. */
@@ -47,6 +69,209 @@ export interface NotificationPreferencesProps {
 
 const NO_CLASSES: PreferencesClasses = {}
 
+/** The translation keys of every text the component shows. */
+const LABEL_KEYS = { ...PREFERENCES_LABEL_KEYS, ...PUSH_LABEL_KEYS }
+
+const subscribeNothing = () => () => {}
+
+/** `false` on the server and while hydrating, `true` right after. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeNothing,
+    () => true,
+    () => false
+  )
+}
+
+/**
+ * Web push on this device, below the table: what it is, a button that turns
+ * it on or off, and the user's other devices with a button that removes
+ * each. Nothing while the app sends no pushes (no `push` in the shared
+ * prop) or the browser has no web push. The state shows after hydration:
+ * the server cannot know the browser's.
+ */
+function PushDeviceControl({
+  labels,
+  classes,
+  locale,
+}: {
+  labels: (PreferencesLabels & PushLabels) | undefined
+  classes: PreferencesClasses
+  locale: string | undefined
+}) {
+  const push = usePush()
+  const held = useRef<ClientStores | null>(null)
+  const stores = (held.current = resolveClientStores(held.current))
+  const snapshot = useContext(InboxSnapshotContext)
+  const hydrated = useHydrated()
+  const view = pushDeviceView(push, labels)
+  const titleId = useId()
+  const devicesId = useId()
+  const section = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+
+  // The list loads while the control shows.
+  const shown = view !== null
+  const { loadDevices } = push
+  useEffect(() => {
+    if (shown) void loadDevices()
+  }, [shown, loadDevices])
+
+  // The live region tells a change made while the page is open, never the
+  // state the page arrived with: the first one seen is only remembered.
+  const text = view?.text ?? null
+  const [announcement, setAnnouncement] = useState('')
+  const lastText = useRef<string | null>(null)
+  useEffect(() => {
+    if (!hydrated || text === null) return
+    if (lastText.current === null) {
+      lastText.current = text
+      return
+    }
+    if (lastText.current === text) return
+    lastText.current = text
+    setAnnouncement(text)
+  }, [hydrated, text])
+
+  // "Active 5 minutes ago": the server's clock (the provider's) and zone
+  // until hydrated, then the store's estimate of the server's clock in the
+  // browser's zone. The list only shows once loaded in the browser.
+  const now = hydrated ? stores.inbox.serverNow() : (snapshot?.now ?? 0)
+  const zone = hydrated ? undefined : snapshot?.timeZone
+  const others = otherPushDevices(push.devices, labels, locale, now)
+
+  // A removed device leaves at once: the focus goes to the next one's
+  // button, else the previous one's, else the control's button (or the
+  // control itself), so it never stays on a button that is gone.
+  const refocus = useRef<number | null>(null)
+  const count = others.length
+  useLayoutEffect(() => {
+    const index = refocus.current
+    if (index === null) return
+    refocus.current = null
+    const buttons = list.current?.querySelectorAll<HTMLButtonElement>(
+      '[data-inbox-push-other-device-remove]'
+    )
+    const next =
+      buttons && buttons.length > 0
+        ? buttons[Math.min(index, buttons.length - 1)]
+        : (button.current ?? section.current)
+    next?.focus()
+  }, [count])
+
+  if (view === null) return null
+  const busy = view.state === 'busy'
+  const run = () => {
+    if (busy || !view.button) return
+    void (view.button.action === 'subscribe' ? push.enable() : push.disable())
+  }
+
+  return (
+    <div
+      ref={section}
+      tabIndex={-1}
+      data-inbox-push-device=""
+      data-state={view.state}
+      aria-busy={busy || undefined}
+      aria-labelledby={titleId}
+      role="group"
+      className={cn(styles.preferencesPushClass, classes.push)}
+    >
+      <div className={styles.preferencesPushHeaderClass}>
+        <div className={styles.preferencesPushTextClass}>
+          <span
+            id={titleId}
+            data-inbox-push-device-title=""
+            className={cn(styles.preferencesLabelClass, classes.label)}
+          >
+            {view.title}
+          </span>
+          <span
+            data-inbox-push-device-status=""
+            className={cn(
+              view.hint ? styles.preferencesPushHintClass : styles.preferencesDescriptionClass,
+              classes.description
+            )}
+          >
+            {view.text}
+          </span>
+        </div>
+        {view.button && (
+          <button
+            ref={button}
+            type="button"
+            data-inbox-push-device-button=""
+            aria-disabled={busy || undefined}
+            className={cn(
+              view.button.primary ? styles.itemPrimaryActionClass : styles.itemSecondaryActionClass,
+              styles.preferencesPushButtonClass
+            )}
+            onClick={run}
+          >
+            {busy && <Icon name="spinner" context="inbox" className={styles.actionSpinnerClass} />}
+            {view.button.label}
+          </button>
+        )}
+      </div>
+      <div data-inbox-push-device-announcement="" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
+      {others.length > 0 && (
+        <div data-inbox-push-other-devices="" className={styles.preferencesPushDevicesClass}>
+          <h3 id={devicesId} className={styles.preferencesPushDevicesHeadingClass}>
+            {pushLabel(labels, 'pushDevices')}
+          </h3>
+          <ul
+            ref={list}
+            aria-labelledby={devicesId}
+            className={styles.preferencesPushDevicesListClass}
+          >
+            {others.map((device, index) => (
+              <li
+                key={device.id}
+                data-inbox-push-other-device={device.id}
+                className={styles.preferencesPushDeviceClass}
+              >
+                <div className={styles.preferencesPushBodyClass}>
+                  <span
+                    data-inbox-push-other-device-name=""
+                    className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+                  >
+                    {device.name}
+                  </span>
+                  <time
+                    // A new node once hydrated: the title keeps its zone otherwise.
+                    key={hydrated ? 'browser' : 'server'}
+                    dateTime={device.activeAt}
+                    title={absoluteTime(device.activeAt, locale, zone)}
+                    suppressHydrationWarning
+                    className={cn(styles.preferencesDescriptionClass, classes.description)}
+                  >
+                    {device.active}
+                  </time>
+                </div>
+                <button
+                  type="button"
+                  aria-label={device.removeLabel}
+                  data-inbox-push-other-device-remove=""
+                  className={cn(styles.itemSecondaryActionClass, styles.preferencesPushButtonClass)}
+                  onClick={() => {
+                    refocus.current = index
+                    void push.removeDevice(device.id)
+                  }}
+                >
+                  {pushLabel(labels, 'pushDeviceRemove')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * A table of the notification categories, with a switch per channel, each
  * saved as the user changes it (and put back, with an error toast, when it
@@ -56,6 +281,7 @@ export function NotificationPreferences({
   initial,
   labels: labelsProp,
   classes = NO_CLASSES,
+  locale: localeProp,
   renderCategory,
   renderGroup,
   renderChannel,
@@ -63,7 +289,8 @@ export function NotificationPreferences({
 }: NotificationPreferencesProps) {
   const preferences = usePreferences({ initial })
   // Its own texts, then the provider's, then the global translations.
-  const labels = useLabels(labelsProp, PREFERENCES_LABEL_KEYS)
+  const labels = useLabels(labelsProp, LABEL_KEYS)
+  const locale = useLocale(localeProp)
   // Only a reload the user asked for (the retry) shows progress: the load
   // that runs on every mount over a table already shown stays invisible.
   const [retrying, setRetrying] = useState(false)
@@ -149,6 +376,7 @@ export function NotificationPreferences({
         <div data-inbox-preferences-empty="" className={styles.stateClass}>
           {renderEmpty ? renderEmpty() : <p>{view.text}</p>}
         </div>
+        <PushDeviceControl labels={labels} classes={classes} locale={locale} />
       </>
     )
   }
@@ -304,6 +532,7 @@ export function NotificationPreferences({
           ))}
         </table>
       </div>
+      <PushDeviceControl labels={labels} classes={classes} locale={locale} />
     </>
   )
 }

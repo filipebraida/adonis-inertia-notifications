@@ -3,13 +3,17 @@ import { createInboxApi } from '../core/inbox_store.js'
 import type { InertiaBindings } from '../core/inertia.js'
 import { getNotificationsClient, type NotificationsClient } from '../core/init.js'
 import { createPreferencesStore } from '../core/preferences_store.js'
+import { createPushStore } from '../core/push_store.js'
 import { createToastApi } from '../core/toast_store.js'
 
 const MISSING_INIT =
   '[adonis-inertia-notifications] call initNotifications() before createInertiaApp'
 
 /** What a hook needs from a client: its stores and the bindings `runAction` visits through. */
-export type ClientStores = Pick<NotificationsClient, 'inbox' | 'toast' | 'bindings' | 'preferences'>
+export type ClientStores = Pick<
+  NotificationsClient,
+  'inbox' | 'toast' | 'bindings' | 'preferences' | 'push'
+>
 
 /** Stands in during a server render without a client; nothing is ever sent through it. */
 const detachedBindings: InertiaBindings = {
@@ -43,11 +47,14 @@ export function resolveClientStores(held: ClientStores | null): ClientStores {
   if (typeof window !== 'undefined') throw new Error(MISSING_INIT)
   if (!detached) {
     const http = new InboxHttp(detachedBindings, { baseUrl: () => '', uid: () => null })
+    const inbox = createInboxApi(http)
     detached = {
-      inbox: createInboxApi(http),
+      inbox,
       toast: createToastApi(),
       bindings: detachedBindings,
       preferences: createPreferencesStore(http, { url: () => '' }),
+      // Never given a page: it stays idle.
+      push: createPushStore({ http, inbox }),
     }
   }
   return detached

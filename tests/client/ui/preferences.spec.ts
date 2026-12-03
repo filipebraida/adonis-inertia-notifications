@@ -189,6 +189,43 @@ test.group('preferences table', (group) => {
     })
   })
 
+  // Decision 15 of Stage 5: the push switch of a category waits for its in-app switch.
+  test('push needs the category in the app: disabled with the reason while in-app is off', ({
+    assert,
+  }) => {
+    const withPush = data({
+      channels: [
+        channel('inbox', 'In-app', { inbox: true }),
+        channel('push', 'Push', { push: true }),
+      ],
+      categories: [
+        category('comments', 'Comments', { channels: { inbox: false, push: true } }),
+        category('billing', 'Billing', { channels: { inbox: true, push: true } }),
+        category('account', 'Account', { locked: true, channels: { inbox: false, push: true } }),
+      ],
+    })
+    const rows = preferencesTable(withPush).sections[0].rows
+    assert.deepEqual(rows[0].cells[1], {
+      channel: 'push',
+      checked: false,
+      disabled: true,
+      reason: 'needsInbox',
+      ariaLabel: 'Comments: Push, Push needs In-app on',
+    })
+    // The in-app switch itself stays free.
+    assert.deepInclude(rows[0].cells[0], { disabled: false, reason: null })
+    assert.deepInclude(rows[1].cells[1], { checked: true, disabled: false, reason: null })
+    // Locked wins: always on, and says so.
+    assert.deepInclude(rows[2].cells[1], { checked: true, reason: 'locked' })
+    assert.equal(
+      preferencesLabel({ needsInbox: '{channel} precisa de {inbox}' }, 'needsInbox', {
+        channel: 'Push',
+        inbox: 'No app',
+      }),
+      'Push precisa de No app'
+    )
+  })
+
   // Fails if the global row is missing while a channel has a switch, or its
   // cells do not line up with the columns.
   test('the global row: a switch for each channel that has one, aligned with the columns', ({

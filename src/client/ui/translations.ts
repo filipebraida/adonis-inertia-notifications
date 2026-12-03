@@ -164,6 +164,10 @@ export const DEFAULT_TRANSLATIONS = {
   // when the switch takes focus. `{channel}` and `{global}` are labels.
   inbox_preferences_toggle_disabled: '{label}, {reason}',
   inbox_preferences_channel_off: '{channel} is turned off in {global}',
+  // Why a push switch is disabled while the category is off in the app
+  // (push only sends what the inbox stores): `{channel}` and `{inbox}` are
+  // the labels of the push and in-app channels.
+  inbox_preferences_needs_inbox: '{channel} needs {inbox} on',
   inbox_preferences_empty: 'There are no notification preferences you can change.',
   inbox_preferences_loading: 'Loading preferences…',
   inbox_preferences_error: 'The preferences could not be loaded.',
@@ -171,6 +175,37 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_retry: 'Try again',
   // A preference switch that could not be saved (it went back).
   inbox_preferences_save_failed: 'Your preferences could not be saved.',
+  // Web push on this device, below the preferences table: the control's
+  // name, its text per state, its button per state; then the user's other
+  // devices (`{browser}`, `{platform}`, `{time}` such as "5 minutes ago",
+  // `{device}` the name above), and the toast of a removal that failed.
+  inbox_push_device: 'Push notifications on this device',
+  inbox_push_off:
+    'Off. Turn them on to get notifications on this device, even when the app is closed.',
+  inbox_push_on: 'On. This device gets the categories you chose for push notifications.',
+  inbox_push_turn_on: 'Turn on for this device',
+  inbox_push_turn_off: 'Turn off',
+  inbox_push_turning_on: 'Turning on…',
+  inbox_push_turning_off: 'Turning off…',
+  inbox_push_blocked:
+    "Notifications are blocked for this site. Allow them in your browser's site settings to turn on push notifications.",
+  inbox_push_home_screen:
+    'On iPhone and iPad, push notifications only work from the Home Screen. Tap Share, choose Add to Home Screen, and open the app from there.',
+  inbox_push_insecure:
+    'Push notifications need a secure connection. Open this site over HTTPS to turn them on.',
+  inbox_push_brave:
+    'Brave blocks push notifications until you turn on "Use Google services for push messaging" in its privacy settings. Turn it on, then try again.',
+  inbox_push_failed: 'Push notifications could not be turned on for this device.',
+  inbox_push_failed_off: 'Push notifications could not be turned off for this device.',
+  inbox_push_retry: 'Try again',
+  inbox_push_devices: 'Other devices with push notifications',
+  inbox_push_device_name: '{browser} on {platform}',
+  inbox_push_device_unknown: 'Unknown browser',
+  inbox_push_device_active: 'Active {time}',
+  inbox_push_device_active_now: 'Active just now',
+  inbox_push_device_remove: 'Remove',
+  inbox_push_device_remove_label: 'Remove {device}',
+  inbox_push_remove_failed: 'The device could not be removed.',
   inbox_dismiss_error: 'Dismiss',
   // The list page: its button of the next page, and its day headings.
   inbox_load_more: 'Load more',

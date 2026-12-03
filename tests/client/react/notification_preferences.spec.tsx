@@ -1,4 +1,5 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx behaviour, demo-app/tests/Browser/PreferencesTest.php), MIT, © Protone Media B.V.
+import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
@@ -8,17 +9,35 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
+import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import {
   NotificationPreferences,
   NotificationsProvider,
   usePreferences,
+  usePush,
   type NotificationPreferencesProps,
   type UsePreferences,
+  type UsePush,
 } from '../../../src/client/react/index.ts'
-import type { InboxSharedProp, PreferencesResponse } from '../../../src/wire.ts'
+import type {
+  InboxPushSettings,
+  InboxSharedProp,
+  PreferencesResponse,
+  PushDevice,
+} from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
+import {
+  IPHONE,
+  browser,
+  settings,
+  settle,
+  subscribed,
+  type Answer,
+  type Browser,
+} from '../fake_push.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+import { PIN_TABLE } from './preferences_pin.ts'
 
 const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
 
@@ -676,3 +695,339 @@ function withoutWindow<T>(fn: () => T): T {
     names.forEach((name, index) => Object.defineProperty(globalThis, name, descriptors[index]))
   }
 }
+
+// Web push on this device (Task 6 of Stage 5), after REF/react/src/NotificationPreferences.tsx:256-320.
+test.group('NotificationPreferences | push on this device', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    setPushEnvironment(null)
+  })
+
+  const phone: PushDevice = {
+    id: '1',
+    browser: 'Safari',
+    platform: 'iOS',
+    activeAt: '2026-11-20T09:00:00.000Z',
+    current: false,
+  }
+  const laptop: PushDevice = {
+    id: '2',
+    browser: 'Chrome',
+    platform: 'macOS',
+    activeAt: '2026-11-22T09:00:00.000Z',
+    current: true,
+  }
+  const tablet: PushDevice = {
+    id: '3',
+    browser: null,
+    platform: null,
+    activeAt: '2026-11-01T09:00:00.000Z',
+    current: false,
+  }
+
+  /**
+   * A client in the browser `b`, on a page whose prop has `push` (unless
+   * null), with the pinned table; push routes answer as `answer` says, or
+   * as the package's with the given devices.
+   */
+  async function bootPush(
+    b: Browser,
+    push: InboxPushSettings | null,
+    opts: { devices?: PushDevice[]; answer?: Answer; locale?: string } = {}
+  ) {
+    setPushEnvironment(b.env)
+    const bindings = fakeBindings()
+    let devices = opts.devices ?? []
+    let saved = PIN_TABLE
+    bindings.respond((req) => {
+      if (req.url === `${BASE}/preferences` && req.method === 'post') {
+        // Saves the choices the request carries, as the server does.
+        const choices = (req.data?.preferences ?? {}) as Record<string, Record<string, boolean>>
+        saved = {
+          ...saved,
+          categories: saved.categories.map((category) => ({
+            ...category,
+            channels: { ...category.channels, ...choices[category.key] },
+          })),
+        }
+        return ok(saved)
+      }
+      if (req.url === `${BASE}/preferences`) return ok(saved)
+      if (req.url.startsWith(`${BASE}/push/`)) {
+        if (opts.answer) return opts.answer(req)
+        if (req.method === 'delete') {
+          devices = devices.filter((device) => !req.url.endsWith(`/${device.id}`))
+          return ok({ devices })
+        }
+        if (req.url.endsWith('/push/devices')) return ok({ devices })
+        return subscribed(req.url.endsWith('/push/subscribe'))
+      }
+      return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
+    })
+    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const inbox = prop({ preferences: true, ...(push ? { push } : {}) })
+    await act(async () => bindings.emitPage({ inbox }))
+    const view = render(
+      <NotificationsProvider page={{ url: '/settings', props: { inbox } }} locale={opts.locale}>
+        <NotificationPreferences />
+      </NotificationsProvider>
+    )
+    await act(async () => await settle())
+    const root = view.container
+    const $ = <E extends Element = HTMLElement>(selector: string) => root.querySelector<E>(selector)
+    const control = () => $('[data-inbox-push-device]')
+    const status = () => $('[data-inbox-push-device-status]')?.textContent ?? null
+    const announced = () => $('[data-inbox-push-device-announcement]')?.textContent ?? null
+    const button = () => $<HTMLButtonElement>('[data-inbox-push-device-button]')
+    return { client, bindings, view, root, $, control, status, announced, button }
+  }
+
+  test('without push in the prop, it renders exactly what it rendered before', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { root, bindings } = await bootPush(b, null)
+    const pinned = readFileSync('tests/fixtures/preferences_markup.html', 'utf8').trim()
+    assert.equal(root.innerHTML, pinned)
+    assert.notInclude(
+      bindings.requests.map((r) => r.url),
+      `${BASE}/push/devices`
+    )
+    assert.equal(b.calls.getRegistration, 0)
+  })
+
+  test('off: below the table, its name, its state and the button that turns it on', async ({
+    assert,
+  }) => {
+    const { control, status, announced, button, root } = await bootPush(browser(), settings())
+    const element = control()!
+    assert.equal(element.getAttribute('data-state'), 'off')
+    // Below the table.
+    assert.notEqual(
+      root.querySelector('table')!.compareDocumentPosition(element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      0
+    )
+    assert.equal(
+      element.querySelector('[data-inbox-push-device-title]')!.textContent,
+      'Push notifications on this device'
+    )
+    assert.equal(
+      status(),
+      'Off. Turn them on to get notifications on this device, even when the app is closed.'
+    )
+    // The state the page arrived with is not announced.
+    assert.equal(announced(), '')
+    assert.equal(
+      element.querySelector('[data-inbox-push-device-announcement]')!.getAttribute('aria-live'),
+      'polite'
+    )
+    assert.equal(button()!.textContent, 'Turn on for this device')
+    assert.equal(button()!.getAttribute('type'), 'button')
+  })
+
+  test('a click turns it on: busy while it runs, then on, each change announced', async ({
+    assert,
+  }) => {
+    const b = browser()
+    let answer!: (res: HttpResponseLike) => void
+    const { control, status, announced, button } = await bootPush(b, settings(), {
+      answer: (req) =>
+        req.url.endsWith('/push/subscribe')
+          ? new Promise((resolve) => (answer = resolve))
+          : ok({ devices: [] }),
+    })
+    await act(async () => {
+      fireEvent.click(button()!)
+      await settle()
+    })
+    assert.equal(b.Notification.requests, 1)
+    assert.equal(control()!.getAttribute('data-state'), 'busy')
+    assert.equal(control()!.getAttribute('aria-busy'), 'true')
+    assert.equal(button()!.getAttribute('aria-disabled'), 'true')
+    assert.equal(status(), 'Turning on…')
+    assert.equal(announced(), 'Turning on…')
+
+    // A click while it runs does nothing.
+    await act(async () => fireEvent.click(button()!))
+    assert.equal(b.Notification.requests, 1)
+
+    await act(async () => {
+      answer(subscribed(true))
+      await settle()
+    })
+    assert.equal(control()!.getAttribute('data-state'), 'on')
+    assert.equal(button()!.textContent, 'Turn off')
+    assert.equal(
+      announced(),
+      'On. This device gets the categories you chose for push notifications.'
+    )
+  })
+
+  test('each state: its data-state, its text, and a button only where one helps', async ({
+    assert,
+  }) => {
+    const cases: Array<[Browser, string, string | null]> = [
+      [browser({ permission: 'denied' }), 'blocked', null],
+      [browser({ secure: false, serviceWorker: false, pushManager: false }), 'insecure', null],
+      [
+        browser({ userAgent: IPHONE, pushManager: false, notification: false }),
+        'home-screen',
+        null,
+      ],
+    ]
+    for (const [b, state, label] of cases) {
+      const { control, button, status } = await bootPush(b, settings())
+      assert.equal(control()!.getAttribute('data-state'), state, state)
+      assert.isNotEmpty(status())
+      assert.equal(button()?.textContent ?? null, label, state)
+      cleanup()
+      getNotificationsClient()?.destroy()
+    }
+
+    const failing = browser()
+    const { control, button, announced } = await bootPush(failing, settings(), {
+      answer: () => ({ status: 500, headers: {}, data: {} }),
+    })
+    await act(async () => {
+      fireEvent.click(button()!)
+      await settle()
+    })
+    assert.equal(control()!.getAttribute('data-state'), 'failed')
+    assert.equal(button()!.textContent, 'Try again')
+    assert.equal(announced(), 'Push notifications could not be turned on for this device.')
+  })
+
+  test('hidden in a browser without web push', async ({ assert }) => {
+    const { control, root } = await bootPush(browser({ pushManager: false }), settings())
+    assert.isNull(control())
+    assert.isNotNull(root.querySelector('table'))
+  })
+
+  test('the other devices: a list with a heading, each named, when active, and its remove', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { $, root, bindings } = await bootPush(b, settings(true), {
+      devices: [laptop, phone, tablet],
+      locale: 'en',
+    })
+    assert.include(
+      bindings.requests.map((r) => `${r.method} ${r.url}`),
+      `get ${BASE}/push/devices`
+    )
+    const list = $('[data-inbox-push-other-devices] ul')!
+    const heading = $('[data-inbox-push-other-devices] h3')!
+    assert.equal(heading.textContent, 'Other devices with push notifications')
+    assert.equal(list.getAttribute('aria-labelledby'), heading.id)
+    const rows = [...root.querySelectorAll('[data-inbox-push-other-device]')]
+    // This device is not among them.
+    assert.deepEqual(
+      rows.map((row) => row.getAttribute('data-inbox-push-other-device')),
+      ['1', '3']
+    )
+    assert.equal(
+      rows[0].querySelector('[data-inbox-push-other-device-name]')!.textContent,
+      'Safari on iOS'
+    )
+    const time = rows[0].querySelector('time')!
+    assert.equal(time.getAttribute('datetime'), phone.activeAt)
+    assert.match(time.textContent!, /^Active /)
+    assert.isNotEmpty(time.getAttribute('title'))
+    const remove = rows[0].querySelector('[data-inbox-push-other-device-remove]')!
+    assert.equal(remove.getAttribute('aria-label'), 'Remove Safari on iOS')
+    assert.equal(remove.textContent, 'Remove')
+  })
+
+  test('removing a device: it leaves at once, and the focus goes to the next one', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { $, root } = await bootPush(b, settings(true), { devices: [laptop, phone, tablet] })
+    const first = $<HTMLButtonElement>('[data-inbox-push-other-device="1"] button')!
+    first.focus()
+    await act(async () => {
+      fireEvent.click(first)
+      await settle()
+    })
+    const rows = [...root.querySelectorAll('[data-inbox-push-other-device]')]
+    assert.deepEqual(
+      rows.map((row) => row.getAttribute('data-inbox-push-other-device')),
+      ['3']
+    )
+    assert.strictEqual(document.activeElement, $('[data-inbox-push-other-device="3"] button'))
+
+    // The last one: the list goes, and the focus goes to the control's button.
+    await act(async () => {
+      fireEvent.click($('[data-inbox-push-other-device="3"] button')!)
+      await settle()
+    })
+    assert.isNull($('[data-inbox-push-other-devices]'))
+    assert.strictEqual(document.activeElement, $('[data-inbox-push-device-button]'))
+  })
+
+  test('a removal that fails puts the device back and shows the error toast', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { $, client } = await bootPush(b, settings(true), {
+      answer: (req) => {
+        if (req.method === 'delete') return { status: 500, headers: {}, data: {} }
+        if (req.url.endsWith('/push/devices')) return ok({ devices: [laptop, phone] })
+        return subscribed(true)
+      },
+    })
+    await act(async () => {
+      fireEvent.click($('[data-inbox-push-other-device="1"] button')!)
+      await settle()
+    })
+    assert.isNotNull($('[data-inbox-push-other-device="1"]'))
+    assert.include(
+      client.toast.store.getSnapshot().toasts.map((t) => t.title),
+      'The device could not be removed.'
+    )
+  })
+
+  test('the push switch of a category off in the app: aria-disabled, and its name says why', async ({
+    assert,
+  }) => {
+    const { $ } = await bootPush(browser(), settings())
+    assert.isNull($('[data-inbox-preference="billing.push"]')!.getAttribute('aria-disabled'))
+    // Billing is on in the app: turn it off.
+    await act(async () => {
+      fireEvent.click($('[data-inbox-preference="billing.inbox"]')!)
+      await settle()
+    })
+    const push = $('[data-inbox-preference="billing.push"]')!
+    assert.equal(push.getAttribute('aria-disabled'), 'true')
+    assert.equal(push.getAttribute('aria-checked'), 'false')
+    assert.equal(push.getAttribute('aria-label'), 'Billing: Push, Push needs In the app on')
+  })
+
+  test('usePush: the state, the control’s state and the actions of the same store', async ({
+    assert,
+  }) => {
+    const b = browser()
+    await bootPush(b, settings())
+    let seen: UsePush | null = null
+    function Own() {
+      seen = usePush()
+      return null
+    }
+    render(<Own />)
+    assert.deepInclude(seen!, { available: true, subscribed: false, deviceState: 'off' })
+    await act(async () => {
+      await seen!.enable()
+      await settle()
+    })
+    assert.deepInclude(seen!, { subscribed: true, deviceState: 'on' })
+    assert.isFunction(seen!.disable)
+    assert.isFunction(seen!.loadDevices)
+    assert.isFunction(seen!.removeDevice)
+  })
+})

@@ -27,7 +27,17 @@ export const counts = (unread: number, unseen: number, at = 0): InboxCounts => (
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
 export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
-  return { ...itemFixture, id, readAt: null, seenAt: null, archivedAt: null, result: null, ...over }
+  // A plain item's tag is its id (decision 12 of Stage 5).
+  return {
+    ...itemFixture,
+    id,
+    tag: id,
+    readAt: null,
+    seenAt: null,
+    archivedAt: null,
+    result: null,
+    ...over,
+  }
 }
 
 export const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({

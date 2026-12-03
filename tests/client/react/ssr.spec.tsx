@@ -8,6 +8,7 @@ import {
   getNotificationsClient,
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
+import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import {
   InboxHeader,
   NotificationCenter,
@@ -15,8 +16,14 @@ import {
   NotificationPreferences,
   NotificationsProvider,
 } from '../../../src/client/react/index.ts'
-import type { InboxCounts, InboxSharedProp, PreferencesResponse } from '../../../src/wire.ts'
+import type {
+  InboxCounts,
+  InboxSharedProp,
+  PreferencesResponse,
+  PushDevice,
+} from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
+import { browser, settings } from '../fake_push.ts'
 import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
 
@@ -408,5 +415,63 @@ test.group('Server render and hydration | an item in the user zone', (group) => 
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone
     }
+  })
+})
+
+test.group('Server render and hydration | push on this device', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    setPushEnvironment(null)
+  })
+
+  test('push in the prop: no control on the server, no warning, then the browser’s state and devices', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    setPushEnvironment(b.env)
+    const devices: PushDevice[] = [
+      {
+        id: '1',
+        browser: 'Safari',
+        platform: 'iOS',
+        activeAt: '2026-11-20T09:00:00.000Z',
+        current: false,
+      },
+    ]
+    const inbox = prop({ preferences: true, push: settings(true) })
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.url === `${BASE}/preferences`) return ok(PREFERENCES)
+      if (req.url === `${BASE}/push/devices`) return ok({ devices })
+      if (req.url.startsWith(`${BASE}/push/`)) return ok({ subscribed: true })
+      return ok({ items: [], nextCursor: null, counts: inbox.counts })
+    })
+    initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    await act(async () => bindings.emitPage({ inbox }))
+    await act(async () => await tick(20))
+    const tree = (
+      <NotificationsProvider
+        page={{ url: '/settings', props: { inbox } }}
+        timeZone="America/Sao_Paulo"
+        locale="en"
+      >
+        <NotificationPreferences initial={PREFERENCES} />
+      </NotificationsProvider>
+    )
+    const { html, errors, container, unmount } = await serverThenHydrate(tree)
+    assert.notInclude(html, 'data-inbox-push-device')
+    assert.deepEqual(errors, [])
+    await act(async () => await tick(20))
+    const control = container.querySelector('[data-inbox-push-device]')!
+    assert.equal(control.getAttribute('data-state'), 'on')
+    assert.equal(
+      container.querySelector('[data-inbox-push-other-device-name]')?.textContent,
+      'Safari on iOS'
+    )
+    // The state the page arrived with is not announced.
+    assert.equal(container.querySelector('[data-inbox-push-device-announcement]')!.textContent, '')
+    await unmount()
   })
 })

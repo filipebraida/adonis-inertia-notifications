@@ -102,6 +102,18 @@ copyright (c) Protone Media B.V.:
   `push_test.ts`: the reference's `Console/VapidCommand.php`,
   `CheckPushCommand.php` and `TestPushCommand.php`), and the subject
   domains Apple refuses (its `WebPush/Vapid.php`);
+- web push in the browser: the service worker (`src/push/worker.js`, the
+  reference's `resources/push/worker.js`), the push store
+  (`src/client/core/push_store.ts`, its `js/push.ts`: the states and their
+  reasons, turning push on and off, the check of each page, the devices,
+  the worker's messages), the device control's view model and the other
+  devices (`src/client/ui/push_device.ts`, its `pushDeviceView` and
+  `otherPushDevices`), `usePush` (`src/client/react/use_push.ts`, its
+  `react/src/usePush.ts`), the device control and the other devices in
+  `NotificationPreferences` (its `NotificationPreferences.tsx`), the
+  `inbox_push_*` texts (its `preferences_push_*`), and the rule that push
+  needs the in-app channel (its `inboxAllows`, in `receives` and the
+  preferences table);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

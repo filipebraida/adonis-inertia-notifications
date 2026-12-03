@@ -6,7 +6,7 @@
 // (what the user receives, what is locked) are the preferences store's
 // `receives` and `isLocked`, not worked out again here.
 
-import { isLocked, receives, type PreferencesState } from '../core/preferences_store.js'
+import { isLocked, needsInbox, receives, type PreferencesState } from '../core/preferences_store.js'
 import type { PreferencesResponse } from '../../wire.js'
 import {
   formatTranslation,
@@ -36,6 +36,11 @@ export interface PreferencesLabels {
   toggleDisabled?: TranslationValue
   /** Why a switch is disabled while its channel is off: `{channel}`, and `{global}` (the `global` text). */
   channelOff?: TranslationValue
+  /**
+   * Why a push switch is disabled while the category is off in the app:
+   * `{channel}` (the push channel's label) and `{inbox}` (the in-app one's).
+   */
+  needsInbox?: TranslationValue
   /** Shown in place of the table when nothing can be changed (every category is locked). */
   empty?: TranslationValue
   loading?: TranslationValue
@@ -58,6 +63,7 @@ export const PREFERENCES_LABEL_KEYS = {
   toggle: 'inbox_preferences_toggle',
   toggleDisabled: 'inbox_preferences_toggle_disabled',
   channelOff: 'inbox_preferences_channel_off',
+  needsInbox: 'inbox_preferences_needs_inbox',
   empty: 'inbox_preferences_empty',
   loading: 'inbox_preferences_loading',
   error: 'inbox_preferences_error',
@@ -98,12 +104,16 @@ export interface PreferencesCell {
   /** The user receives the category on the channel (`receives`). */
   checked: boolean
   /**
-   * The switch does nothing: the category is locked, or the channel is off
-   * at its own switch. Shown with `aria-disabled`, kept in the tab order.
+   * The switch does nothing: the category is locked, the channel is off at
+   * its own switch, or it is the push channel and the category is off in
+   * the app. Shown with `aria-disabled`, kept in the tab order.
    */
   disabled: boolean
-  /** Why it is disabled: `null` while it is not; a locked category wins over a channel off. */
-  reason: null | 'locked' | 'channelOff'
+  /**
+   * Why it is disabled: `null` while it is not; a locked category wins over
+   * a channel off, which wins over `needsInbox` (decision 15 of Stage 5).
+   */
+  reason: null | 'locked' | 'channelOff' | 'needsInbox'
   /**
    * Such as "Comments: Email" (`inbox_preferences_toggle`). A disabled
    * switch adds why (`inbox_preferences_toggle_disabled`): "Account: Email,
@@ -170,6 +180,7 @@ export function preferencesTable(
       data.categories.some((category) => Object.hasOwn(category.channels, channel.key))
   )
   const columns = channels.map(({ key, label }) => ({ key, label }))
+  const inboxLabel = data.channels.find((channel) => channel.inbox)?.label ?? ''
 
   let global: PreferencesTable['global'] = null
   if (channels.some((channel) => channel.globalSwitch)) {
@@ -197,7 +208,13 @@ export function preferencesTable(
       locked,
       cells: channels.map((channel) => {
         if (!Object.hasOwn(category.channels, channel.key)) return null
-        const reason = locked ? 'locked' : channel.enabled ? null : 'channelOff'
+        const reason = locked
+          ? 'locked'
+          : !channel.enabled
+            ? 'channelOff'
+            : needsInbox(data, category.key, channel.key)
+              ? 'needsInbox'
+              : null
         const name = toggle(category.label, channel.label)
         return {
           channel: channel.key,
@@ -212,10 +229,15 @@ export function preferencesTable(
                   reason:
                     reason === 'locked'
                       ? preferencesLabel(labels, 'locked')
-                      : preferencesLabel(labels, 'channelOff', {
-                          channel: channel.label,
-                          global: globalLabel,
-                        }),
+                      : reason === 'channelOff'
+                        ? preferencesLabel(labels, 'channelOff', {
+                            channel: channel.label,
+                            global: globalLabel,
+                          })
+                        : preferencesLabel(labels, 'needsInbox', {
+                            channel: channel.label,
+                            inbox: inboxLabel,
+                          }),
                 }),
         }
       }),

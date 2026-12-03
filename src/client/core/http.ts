@@ -7,6 +7,9 @@ import {
   type MutesResponse,
   type PreferencesResponse,
   type PreferencesUpdate,
+  type PushDevicesResponse,
+  type PushSubscribeRequest,
+  type PushSubscribeResponse,
 } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 
@@ -176,6 +179,36 @@ export class InboxHttp {
   /** Ends the user's pause (`POST /resume`); 404 while pausing is off. */
   resume(): Promise<ChangeResponse> {
     return this.send('post', this.path('resume'))
+  }
+
+  /**
+   * Saves this browser's push subscription as a device of the user (`POST
+   * /push/subscribe`); with `refresh`, only re-saves a device the server
+   * already knows as this user's, and answers `subscribed: false` otherwise.
+   * 404 while push is off.
+   */
+  pushSubscribe(body: PushSubscribeRequest): Promise<PushSubscribeResponse> {
+    return this.send('post', this.path('push/subscribe'), body)
+  }
+
+  /** Forgets the user's own subscription of this endpoint (`POST /push/unsubscribe`). */
+  pushUnsubscribe(endpoint: string): Promise<PushSubscribeResponse> {
+    return this.send('post', this.path('push/unsubscribe'), { endpoint })
+  }
+
+  /** Forgets any subscription of this endpoint, whoever owns it (`POST /push/release`). */
+  pushRelease(endpoint: string): Promise<PushSubscribeResponse> {
+    return this.send('post', this.path('push/release'), { endpoint })
+  }
+
+  /** The user's devices (`GET /push/devices`). */
+  pushDevices(): Promise<PushDevicesResponse> {
+    return this.send('get', this.path('push/devices'))
+  }
+
+  /** Removes one of the user's devices (`DELETE /push/devices/:id`); answers the list. */
+  removePushDevice(id: string): Promise<PushDevicesResponse> {
+    return this.send('delete', this.path(`push/devices/${encodeURIComponent(id)}`))
   }
 
   /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */

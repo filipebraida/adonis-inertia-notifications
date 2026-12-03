@@ -862,6 +862,61 @@ test.group('preferences helpers', () => {
     assert.isTrue(receives(on, 'billing', 'slack'))
   })
 
+  // Decision 15 of Stage 5, after REF/js/preferences.ts:251-270 (`inboxAllows`).
+  test('receives: push needs the category on in the app (in-app off means no push)', ({
+    assert,
+  }) => {
+    const channel = (key: string, marks: { inbox?: boolean; push?: boolean } = {}) => ({
+      key,
+      label: key,
+      globalSwitch: true,
+      enabled: true,
+      digest: false as const,
+      inbox: marks.inbox ?? false,
+      push: marks.push ?? false,
+    })
+    const cat = (key: string, channels: Record<string, boolean>, locked = false) => ({
+      key,
+      label: key,
+      description: null,
+      group: null,
+      locked,
+      channels,
+      frequency: null,
+    })
+    const data = {
+      channels: [
+        channel('inbox', { inbox: true }),
+        channel('push', { push: true }),
+        channel('mail'),
+      ],
+      groups: [],
+      categories: [
+        cat('billing', { inbox: false, push: true, mail: true }),
+        cat('comments', { inbox: true, push: true }),
+        cat('security', { inbox: false, push: true }, true),
+        // Offers push but not the in-app channel: the server always lets it through.
+        cat('deploys', { push: true }),
+      ],
+    }
+    assert.isFalse(receives(data, 'billing', 'push'))
+    // Only push depends on it: email does not.
+    assert.isTrue(receives(data, 'billing', 'mail'))
+    assert.isTrue(receives(data, 'comments', 'push'))
+    assert.isTrue(receives(data, 'security', 'push'))
+    assert.isTrue(receives(data, 'deploys', 'push'))
+
+    // The in-app channel turned off at its own switch turns push off too.
+    const inboxOff = {
+      ...data,
+      channels: [{ ...data.channels[0], enabled: false }, data.channels[1], data.channels[2]],
+    }
+    assert.isFalse(receives(inboxOff, 'comments', 'push'))
+    // Without an in-app channel in the table, push follows its own choice.
+    const noInbox = { ...data, channels: [data.channels[1], data.channels[2]] }
+    assert.isTrue(receives(noInbox, 'billing', 'push'))
+  })
+
   test('isLocked: only a locked category of the table', ({ assert }) => {
     const data = response({ inbox: true, mail: true })
     assert.isTrue(isLocked(data, 'security'))

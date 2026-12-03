@@ -1,0 +1,1290 @@
+// Adapted from inertiaui/notifications (js/push.test.ts, js/pushArrivals.test.ts), MIT, © Protone Media B.V.
+//
+// Where it departs from the reference, on purpose (the binding rule of the
+// server task's re-review): the page never subscribes a device by itself
+// (only `enable()` and a rotated key of a device the server knows do), it
+// re-saves any subscription the browser holds with `refresh: true`, and it
+// releases one only when THAT answer says the server does not know it as
+// this user's. Every subscribe, refresh, unsubscribe and release runs under
+// one cross-tab Web Lock, held until the server's answer arrives.
+import { test } from '@japa/runner'
+
+import { InboxHttp } from '../../src/client/core/http.ts'
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { createInboxApi, type InboxApi } from '../../src/client/core/inbox_store.ts'
+import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import type { InitOptions } from '../../src/client/core/init.ts'
+import {
+  INITIAL_PUSH,
+  PUSH_LOCK,
+  PUSH_SHOWN_MESSAGE,
+  PUSH_VISIT_MESSAGE,
+  base64UrlBytes,
+  createPushStore,
+  type PushState,
+  type PushStore,
+  setPushEnvironment,
+} from '../../src/client/core/push_store.ts'
+import { pushDeviceView } from '../../src/client/ui/push_device.ts'
+import type { InboxPushSettings, PushDevice } from '../../src/wire.ts'
+import { fakeAdapter } from './fake_adapter.ts'
+import {
+  IPAD,
+  IPHONE,
+  KEY,
+  PREVIOUS_KEY,
+  SCOPE,
+  SCRIPT,
+  Shown,
+  browser,
+  failed,
+  settings,
+  settle,
+  subscribed,
+  type Answer,
+  type Browser,
+  type FakeRegistration,
+} from './fake_push.ts'
+import { fakeBindings, type FakeBindings, type RecordedRequest } from './helpers.ts'
+import { BASE, counts, item, ok, prop } from './inbox_setup.ts'
+
+/**
+ * A tab with a push store, on a page whose shared prop has `push`, for the
+ * signed-in user `user:1`. Push routes answer like the package's (a device
+ * the server knows: `refresh` answers true), unless `answer` says otherwise.
+ */
+function tab(
+  b: Browser,
+  push: InboxPushSettings | null = settings(),
+  answer?: Answer,
+  extra: {
+    seesToast?: (id: string) => boolean
+    bindings?: FakeBindings
+    inboxRoutes?: Record<string, HttpResponseLike>
+  } = {}
+) {
+  const bindings = extra.bindings ?? fakeBindings()
+  const requests: RecordedRequest[] = []
+  bindings.respond((req) => {
+    if (req.url.startsWith(`${BASE}/push/`)) {
+      requests.push(req)
+      b.log.push(`${req.method} ${req.url.slice(BASE.length)}`)
+      if (answer) return answer(req)
+      if (req.url.endsWith('/push/devices')) return ok({ devices: [] })
+      return subscribed(req.url.endsWith('/push/subscribe'))
+    }
+    return extra.inboxRoutes?.[`${req.method} ${req.url}`] ?? { status: 404, headers: {}, data: {} }
+  })
+  let api: InboxApi
+  const http = new InboxHttp(bindings, {
+    baseUrl: () => api.store.getSnapshot().url,
+    uid: () => null,
+  })
+  api = createInboxApi(http, { bindings })
+  api.hydrate(prop({ identity: 'user:1', counts: counts(1, 1, 1) }))
+  const failures: unknown[] = []
+  const store = createPushStore({
+    http,
+    inbox: api,
+    bindings,
+    env: b.env,
+    seesToast: extra.seesToast,
+    onFailure: (error) => failures.push(error),
+  })
+  store.hydrate(push)
+  /** The next page of the app, as `initNotifications` hands it over: the inbox first. */
+  const show = (next: InboxPushSettings | null | undefined, identity = 'user:1', at = 2) => {
+    api.hydrate(prop({ identity, counts: counts(1, 1, at) }))
+    store.hydrate(next)
+  }
+  const signOut = () => {
+    api.hydrate(null)
+    store.hydrate(undefined)
+  }
+  return {
+    store,
+    api,
+    bindings,
+    requests,
+    failures,
+    show,
+    signOut,
+    state: (): PushState => store.getSnapshot(),
+    urls: () => requests.map((r) => `${r.method} ${r.url.slice(BASE.length)}`),
+  }
+}
+
+/** Clicks the device control's button, as the component does. */
+const press = (store: PushStore) =>
+  pushDeviceView(store.getSnapshot())?.button?.action === 'subscribe'
+    ? store.enable()
+    : store.disable()
+
+test.group('push store | push off', () => {
+  test('without the push key nothing is read, registered, locked or listened to', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const t = tab(b, null)
+    await settle()
+    t.show(undefined)
+    await settle()
+
+    assert.deepInclude(t.state(), { available: false, subscribed: false, reason: null })
+    assert.isNull(pushDeviceView(t.state()))
+    assert.equal(b.calls.getRegistration, 0)
+    assert.deepEqual(b.calls.register, [])
+    assert.equal(b.calls.start, 0)
+    assert.deepEqual(b.lockRequests, [])
+    assert.deepEqual(b.listeners, { message: 0, visibility: 0, permission: 0 })
+    assert.equal(b.queries(), 0)
+    assert.deepEqual(t.requests, [])
+  })
+
+  test('push turned off on a later page lets go of every listener', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b)
+    await settle()
+    assert.equal(b.listeners.message, 1)
+    t.show(undefined)
+    await settle()
+    assert.deepEqual(b.listeners, { message: 0, visibility: 0, permission: 0 })
+    assert.isFalse(t.state().available)
+  })
+})
+
+test.group('push store | the state of push on this device', () => {
+  test('is off until the user turns it on', ({ assert }) => {
+    const b = browser()
+    const t = tab(b)
+    assert.deepEqual(t.state(), {
+      available: true,
+      supported: true,
+      permission: 'default',
+      subscribed: false,
+      busy: false,
+      reason: null,
+      request: null,
+      devices: null,
+    })
+    assert.equal(pushDeviceView(t.state())?.state, 'off')
+  })
+
+  test('is on while the server knows the subscription this browser holds', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    assert.deepInclude(t.state(), { subscribed: true, reason: null })
+    assert.equal(pushDeviceView(t.state())?.state, 'on')
+  })
+
+  test('tells that push needs a secure connection', ({ assert }) => {
+    const t = tab(browser({ secure: false, serviceWorker: false, pushManager: false }))
+    assert.deepInclude(t.state(), { supported: false, reason: 'insecure' })
+    assert.equal(pushDeviceView(t.state())?.state, 'insecure')
+  })
+
+  test('hides in a browser without web push', ({ assert }) => {
+    assert.isNull(pushDeviceView(tab(browser({ pushManager: false })).state()))
+    assert.equal(tab(browser({ serviceWorker: false })).state().reason, 'unsupported')
+    assert.equal(tab(browser({ notification: false })).state().reason, 'unsupported')
+    // Safari before 16 on a Mac, which a touch screen does not make an iPad.
+    assert.equal(
+      tab(browser({ userAgent: IPAD, pushManager: false, notification: false })).state().reason,
+      'unsupported'
+    )
+  })
+
+  test('asks iPhone and iPad users to open the site from the Home Screen', ({ assert }) => {
+    const iphone = tab(browser({ userAgent: IPHONE, pushManager: false, notification: false }))
+    assert.equal(pushDeviceView(iphone.state())?.state, 'home-screen')
+    // An iPad asks for desktop pages: only its touch screen tells it from a Mac.
+    assert.equal(
+      tab(
+        browser({ userAgent: IPAD, maxTouchPoints: 5, pushManager: false, notification: false })
+      ).state().reason,
+      'home-screen'
+    )
+    // Opened from the Home Screen, on an iOS with web push.
+    assert.deepInclude(tab(browser({ userAgent: IPHONE, standalone: true })).state(), {
+      supported: true,
+      reason: null,
+    })
+    // Opened from the Home Screen, on an iOS without it.
+    assert.equal(
+      tab(
+        browser({ userAgent: IPHONE, standalone: true, pushManager: false, notification: false })
+      ).state().reason,
+      'unsupported'
+    )
+  })
+
+  test('tells how to allow notifications the user blocked, also for a device the server knows', ({
+    assert,
+  }) => {
+    const t = tab(browser({ permission: 'denied' }), settings(true))
+    assert.deepInclude(t.state(), { permission: 'denied', subscribed: false, reason: 'blocked' })
+    assert.equal(pushDeviceView(t.state())?.state, 'blocked')
+  })
+
+  test('follows the permission the user changes in the site settings', async ({ assert }) => {
+    const b = browser({ permission: 'denied' })
+    const t = tab(b)
+    await settle()
+
+    b.Notification.permission = 'default'
+    b.page.dispatchEvent(new Event('visibilitychange'))
+    assert.deepInclude(t.state(), { permission: 'default', reason: null })
+
+    // Where the Permissions API tells it while the page stays visible.
+    b.Notification.permission = 'denied'
+    b.status.dispatchEvent(new Event('change'))
+    assert.deepInclude(t.state(), { permission: 'denied', reason: 'blocked' })
+  })
+
+  test('tells Brave users to turn on Google services for push messaging', async ({ assert }) => {
+    const b = browser({ brave: true })
+    const t = tab(b)
+    b.installed().subscribeError = new DOMException('Registration failed', 'AbortError')
+    await t.store.enable()
+    assert.deepInclude(t.state(), { subscribed: false, busy: false, reason: 'brave' })
+    assert.deepInclude(pushDeviceView(t.state()), { state: 'brave' })
+  })
+
+  test('shows a request that failed with a button that tries again', async ({ assert }) => {
+    const b = browser()
+    let failing = true
+    const t = tab(b, settings(), () => (failing ? failed : subscribed(true)))
+    await t.store.enable()
+    assert.equal(pushDeviceView(t.state())?.state, 'failed')
+    assert.equal(pushDeviceView(t.state())?.button?.action, 'subscribe')
+
+    failing = false
+    await press(t.store)
+    assert.deepInclude(t.state(), { subscribed: true, reason: null, request: null })
+  })
+
+  test('is busy while push turns on, and ignores another click meanwhile', async ({ assert }) => {
+    const b = browser()
+    let answer!: (res: HttpResponseLike) => void
+    const t = tab(b, settings(), () => new Promise((resolve) => (answer = resolve)))
+    const enabling = t.store.enable()
+    void t.store.enable()
+    assert.deepInclude(pushDeviceView(t.state()), { state: 'busy' })
+    assert.equal(pushDeviceView(t.state())?.button?.action, 'subscribe')
+    assert.equal(b.Notification.requests, 1)
+
+    await settle()
+    answer(subscribed(true))
+    await enabling
+    assert.deepInclude(t.state(), { busy: false, subscribed: true })
+  })
+
+  test('is busy while push turns off', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    let answer!: (res: HttpResponseLike) => void
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/unsubscribe')
+        ? new Promise((resolve) => (answer = resolve))
+        : subscribed(true)
+    )
+    await settle()
+    const disabling = t.store.disable()
+    assert.deepInclude(pushDeviceView(t.state()), { state: 'busy' })
+    assert.equal(pushDeviceView(t.state())?.button?.action, 'unsubscribe')
+    await settle()
+    answer(subscribed(false))
+    await disabling
+    assert.deepInclude(t.state(), { busy: false, subscribed: false })
+  })
+
+  test('keeps the action of a request while the permission changes', async ({ assert }) => {
+    const b = browser()
+    let answer!: (res: HttpResponseLike) => void
+    const t = tab(b, settings(), () => new Promise((resolve) => (answer = resolve)))
+    const enabling = t.store.enable()
+    await settle()
+    // Allowing notifications in the prompt tells the page the permission changed.
+    b.page.dispatchEvent(new Event('visibilitychange'))
+    assert.deepInclude(t.state(), {
+      permission: 'granted',
+      busy: true,
+      request: { action: 'subscribe', status: 'pending' },
+    })
+    answer(subscribed(true))
+    await enabling
+    assert.deepInclude(t.state(), { subscribed: true, busy: false, reason: null, request: null })
+  })
+
+  test('turning off fails, then the user resets the permission: the retry turns off', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    let failing = true
+    const t = tab(b, settings(true), (req) =>
+      failing && req.url.endsWith('/unsubscribe') ? failed : subscribed(true)
+    )
+    await settle()
+    await t.store.disable()
+    b.Notification.permission = 'default'
+    b.page.dispatchEvent(new Event('visibilitychange'))
+    assert.deepInclude(t.state(), {
+      reason: 'failed',
+      request: { action: 'unsubscribe', status: 'failed' },
+    })
+    assert.equal(pushDeviceView(t.state())?.button?.action, 'unsubscribe')
+
+    failing = false
+    await press(t.store)
+    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint })
+    assert.deepInclude(t.state(), { subscribed: false, reason: null, request: null })
+  })
+})
+
+test.group('push store | turning push on and off', () => {
+  test('asks for permission, registers the worker in its own scope, subscribes and saves', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b)
+    await t.store.enable()
+    const registration = b.registration()!
+    assert.equal(b.Notification.requests, 1)
+    assert.deepEqual(b.calls.register, [[SCRIPT, { scope: SCOPE }]])
+    assert.deepEqual(registration.subscribeCalls, [
+      { userVisibleOnly: true, applicationServerKey: base64UrlBytes(KEY) },
+    ])
+    assert.deepEqual(
+      t.requests.map((r) => [r.method, r.url, r.data]),
+      [
+        [
+          'post',
+          `${BASE}/push/subscribe`,
+          {
+            endpoint: registration.subscription!.endpoint,
+            expirationTime: null,
+            keys: { p256dh: 'BPublicKeyOfTheBrowser', auth: 'AuthSecret' },
+          },
+        ],
+      ]
+    )
+    assert.deepInclude(t.state(), {
+      permission: 'granted',
+      subscribed: true,
+      busy: false,
+      reason: null,
+    })
+  })
+
+  test('asks for permission first, synchronously, while the click counts as a gesture', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b)
+    const enabling = t.store.enable()
+    assert.equal(b.Notification.requests, 1)
+    assert.equal(b.calls.getRegistration, 0)
+    assert.deepEqual(b.lockRequests, [])
+    await enabling
+    assert.equal(b.log[0], 'ask permission')
+  })
+
+  test('nothing asks for the permission while the page loads and checks', async ({ assert }) => {
+    const b = browser()
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    t.show(settings(true))
+    await settle()
+    assert.equal(b.Notification.requests, 0)
+  })
+
+  test('stops when the user blocks notifications in the prompt, or closes it', async ({
+    assert,
+  }) => {
+    const denied = browser({ prompt: 'denied' })
+    const t = tab(denied)
+    await t.store.enable()
+    assert.deepEqual(denied.calls.register, [])
+    assert.deepEqual(t.requests, [])
+    assert.deepInclude(t.state(), { permission: 'denied', busy: false, reason: 'blocked' })
+
+    const closed = browser({ prompt: 'default' })
+    const u = tab(closed)
+    await u.store.enable()
+    assert.deepEqual(closed.calls.register, [])
+    assert.deepInclude(u.state(), { permission: 'default', busy: false, reason: null })
+    assert.equal(pushDeviceView(u.state())?.state, 'off')
+  })
+
+  test('keeps the subscription the browser has for the key', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    await t.store.disable()
+    b.installed()
+    const again = b.registration()!.subscribed()
+    await t.store.enable()
+    assert.equal(again.unsubscribed, 0)
+    assert.equal(t.requests.at(-1)?.data?.endpoint, again.endpoint)
+    assert.notEqual(subscription.endpoint, again.endpoint)
+  })
+
+  test('undoes the subscription it made when saving fails', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b, settings(), () => failed)
+    await t.store.enable()
+    const registration = b.registration()!
+    assert.lengthOf(registration.subscribeCalls, 1)
+    assert.isNull(registration.subscription)
+    assert.deepInclude(t.state(), { subscribed: false, busy: false, reason: 'failed' })
+  })
+
+  test('reports a service worker that does not install', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b)
+    b.container.registerError = new TypeError('A bad HTTP response code (404) was received.')
+    await t.store.enable()
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+    assert.deepEqual(t.requests, [])
+  })
+
+  test('turns off on the server first, then in the browser', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    b.log.length = 0
+    await t.store.disable()
+    assert.deepEqual(b.log, [
+      'post /push/unsubscribe',
+      `browser unsubscribe ${subscription.endpoint}`,
+    ])
+    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint })
+    assert.deepInclude(t.state(), { subscribed: false, busy: false, reason: null })
+  })
+
+  test('stays on when the server fails to turn it off', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/unsubscribe') ? failed : subscribed(true)
+    )
+    await settle()
+    await t.store.disable()
+    assert.equal(subscription.unsubscribed, 0)
+    assert.deepInclude(t.state(), { subscribed: true, reason: 'failed' })
+    assert.deepInclude(pushDeviceView(t.state()), { state: 'failed' })
+    assert.equal(pushDeviceView(t.state())?.button?.action, 'unsubscribe')
+  })
+})
+
+test.group('push store | the check of each page', () => {
+  test('re-saves the subscription the browser holds once per page, with refresh, without asking', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    // The next Inertia page: same page load, no new check.
+    t.show(settings(true))
+    await settle()
+    assert.deepEqual(
+      t.requests.map((r) => [r.url, r.data]),
+      [[`${BASE}/push/subscribe`, { ...subscription.toJSON(), refresh: true }]]
+    )
+    assert.equal(b.Notification.requests, 0)
+    assert.lengthOf(b.registration()!.subscribeCalls, 0)
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('releases a subscription the server does not know as this user’s: release, then the browser', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(false), (req) => subscribed(!req.url.endsWith('/push/subscribe')))
+    await settle()
+    assert.deepEqual(b.log, [
+      'post /push/subscribe',
+      'post /push/release',
+      `browser unsubscribe ${subscription.endpoint}`,
+    ])
+    assert.deepEqual(t.requests[1].data, { endpoint: subscription.endpoint })
+    assert.lengthOf(b.registration()!.subscribeCalls, 0)
+    assert.deepInclude(t.state(), { subscribed: false, reason: null })
+  })
+
+  test('a device removed from another device: the refresh refuses it and the page lets it go', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true), (req) => subscribed(!req.url.endsWith('/push/subscribe')))
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/release'])
+    assert.equal(subscription.unsubscribed, 1)
+    assert.deepInclude(t.state(), { subscribed: false, reason: null })
+  })
+
+  test('never releases on the prop alone: a lagging page says false, the refresh says true', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(false))
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+    assert.equal(subscription.unsubscribed, 0)
+    assert.isTrue(t.state().subscribed)
+    // A later page rendered from the same lagging read changes nothing.
+    t.show(settings(false))
+    await settle()
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('a refresh that fails releases nothing and keeps the device as the prop says', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const t = tab(b, settings(true), () => failed)
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+    assert.equal(subscription.unsubscribed, 0)
+    assert.deepInclude(t.state(), { subscribed: true, reason: null })
+  })
+
+  test('never subscribes by itself: a browser that lost its subscription shows off', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed()
+    const t = tab(b, settings(true))
+    await settle()
+    assert.lengthOf(b.registration()!.subscribeCalls, 0)
+    assert.deepEqual(t.requests, [])
+    assert.deepInclude(t.state(), { subscribed: false, reason: null })
+    assert.equal(pushDeviceView(t.state())?.state, 'off')
+  })
+
+  test('never registers a worker in a browser that never turned push on', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const t = tab(b, settings(false))
+    await settle()
+    assert.deepEqual(b.calls.register, [])
+    assert.deepEqual(t.requests, [])
+    assert.deepEqual(b.lockRequests, [])
+    assert.isFalse(t.state().subscribed)
+  })
+
+  test('replaces the subscription of a rotated key on a device the server knows', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const previous = b.installed().subscribed(PREVIOUS_KEY)
+    const t = tab(b, settings(true))
+    await settle()
+    const current = b.registration()!.subscription!
+    assert.deepEqual(b.log, [
+      'post /push/subscribe',
+      'post /push/unsubscribe',
+      `browser unsubscribe ${previous.endpoint}`,
+      'browser subscribe',
+      'post /push/subscribe',
+    ])
+    assert.equal(t.requests[0].data?.refresh, true)
+    assert.deepEqual(t.requests[1].data, { endpoint: previous.endpoint })
+    assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(KEY))
+    assert.deepEqual(t.requests[2].data, current.toJSON())
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('a rotated key on a device the server does not know is released, never subscribed', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const previous = b.installed().subscribed(PREVIOUS_KEY)
+    const t = tab(b, settings(false), (req) => subscribed(!req.url.endsWith('/push/subscribe')))
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/release'])
+    assert.equal(previous.unsubscribed, 1)
+    assert.lengthOf(b.registration()!.subscribeCalls, 0)
+    assert.isFalse(t.state().subscribed)
+  })
+
+  test('a rotated key that cannot subscribe again shows failed, with a retry', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed(PREVIOUS_KEY)
+    registration.subscribeError = new DOMException('Registration failed', 'AbortError')
+    registration.failOnce = true
+    const t = tab(b, settings(true))
+    await settle()
+    assert.deepInclude(t.state(), {
+      subscribed: false,
+      reason: 'failed',
+      request: { action: 'subscribe', status: 'failed' },
+    })
+    // A later page rendered with the same answer keeps what this page found.
+    t.show(settings(true))
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+
+    await press(t.store)
+    assert.isTrue(t.state().subscribed)
+    assert.isNull(t.state().request)
+  })
+
+  test('leaves the device alone until the user allowed notifications', async ({ assert }) => {
+    const b = browser({ permission: 'default' })
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    assert.equal(b.calls.getRegistration, 0)
+    assert.deepEqual(t.requests, [])
+  })
+
+  test('checks once the user allows notifications while the page shows', async ({ assert }) => {
+    const b = browser({ permission: 'default' })
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    b.Notification.permission = 'granted'
+    b.status.dispatchEvent(new Event('change'))
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+  })
+
+  test("leaves the app's own service worker alone", async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const own = b.installed('https://app.test/', 'https://app.test/sw.js').subscribed(PREVIOUS_KEY)
+    const t = tab(b, settings(false))
+    await settle()
+    assert.equal(own.unsubscribed, 0)
+    assert.deepEqual(b.calls.register, [])
+    assert.deepEqual(t.requests, [])
+  })
+
+  test('installs the version of the worker the page links', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed(SCOPE, `https://app.test${BASE}/push/worker.js?v=old`).subscribed()
+    tab(b, settings(true))
+    await settle()
+    assert.deepEqual(b.calls.register, [[SCRIPT, { scope: SCOPE }]])
+  })
+})
+
+test.group('push store | one lock for every write', () => {
+  test('each subscribe, refresh, unsubscribe and release is sent while the lock is held', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed(PREVIOUS_KEY)
+    const held: string[] = []
+    const t = tab(b, settings(false), (req) => {
+      held.push(`${req.url.slice(BASE.length)} ${b.locks.count(PUSH_LOCK).held}`)
+      return subscribed(req.url.endsWith('/push/subscribe'))
+    })
+    await settle()
+    await t.store.disable()
+    await t.store.enable()
+    assert.isTrue(held.length >= 4)
+    assert.deepEqual(
+      held.filter((line) => !line.endsWith(' 1')),
+      []
+    )
+    assert.notEqual(PUSH_LOCK, 'adonis-inertia-notifications')
+  })
+
+  test('two tabs never interleave: the second waits for the first one’s answer', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const first = tab(b, settings(true), async (req) => {
+      await gate
+      return subscribed(req.url.endsWith('/push/subscribe'))
+    })
+    await settle()
+    const second = tab(b, settings(true))
+    const disabling = second.store.disable()
+    await settle()
+    // The first tab's refresh still waits: the second sent nothing yet.
+    assert.deepEqual(first.urls(), ['post /push/subscribe'])
+    assert.deepEqual(second.requests, [])
+    release()
+    await disabling
+    assert.deepEqual(b.log.slice(0, 2), ['post /push/subscribe', 'post /push/unsubscribe'])
+  })
+
+  test('without Web Locks (an insecure origin has none) it runs all the same', async ({
+    assert,
+  }) => {
+    const b = browser({ locks: false })
+    const t = tab(b)
+    await t.store.enable()
+    assert.isTrue(t.state().subscribed)
+  })
+})
+
+test.group('push store | devices', () => {
+  const phone: PushDevice = {
+    id: '1',
+    browser: 'Safari',
+    platform: 'iOS',
+    activeAt: '2026-11-20T09:00:00.000Z',
+    current: false,
+  }
+  const laptop: PushDevice = {
+    id: '2',
+    browser: 'Chrome',
+    platform: 'macOS',
+    activeAt: '2026-11-22T09:00:00.000Z',
+    current: true,
+  }
+  const tablet: PushDevice = {
+    id: '3',
+    browser: null,
+    platform: null,
+    activeAt: '2026-11-01T09:00:00.000Z',
+    current: false,
+  }
+
+  /** Answers like the routes, with the devices; holds the requests whose url ends with `held`. */
+  const routes = (devices: PushDevice[], options: { held?: string; fail?: string } = {}) => {
+    const releases: Array<() => void> = []
+    const answer: Answer = async (req) => {
+      if (options.held !== undefined && req.url.endsWith(options.held)) {
+        await new Promise<void>((resolve) => releases.push(resolve))
+      }
+      if (options.fail !== undefined && req.url.includes(options.fail)) return failed
+      if (req.method === 'delete') {
+        const id = req.url.split('/').at(-1)
+        devices = devices.filter((device) => device.id !== id)
+        return ok({ devices })
+      }
+      if (req.url.endsWith('/push/devices')) return ok({ devices })
+      return subscribed(req.url.endsWith('/push/subscribe'))
+    }
+    return { answer, release: () => releases.splice(0).forEach((fn) => fn()) }
+  }
+
+  test('no list until it loads, and only the devices the answer describes', async ({ assert }) => {
+    const t = tab(browser(), settings(), () =>
+      ok({
+        devices: [
+          laptop,
+          { ...phone, browser: '', platform: 7 },
+          { id: 4, activeAt: '2026-11-22T09:00:00Z' },
+          { id: '5' },
+          'tablet',
+        ],
+      })
+    )
+    assert.isNull(t.state().devices)
+    await t.store.loadDevices()
+    assert.deepEqual(t.state().devices, [laptop, { ...phone, browser: null, platform: null }])
+    assert.deepEqual(t.urls(), ['get /push/devices'])
+  })
+
+  test('removes another device at once, and keeps it out once the server removed it', async ({
+    assert,
+  }) => {
+    const { answer, release } = routes([laptop, phone, tablet], { held: '/1' })
+    const t = tab(browser(), settings(), answer)
+    await t.store.loadDevices()
+    const removing = t.store.removeDevice(phone.id)
+    assert.deepEqual(t.state().devices, [laptop, tablet])
+    assert.deepEqual(
+      [t.requests.at(-1)?.method, t.requests.at(-1)?.url],
+      ['delete', `${BASE}/push/devices/1`]
+    )
+    release()
+    await removing
+    assert.deepEqual(t.state().devices, [laptop, tablet])
+    assert.deepEqual(t.failures, [])
+  })
+
+  test('puts a device back in its place and reports the failure when removing it fails', async ({
+    assert,
+  }) => {
+    const { answer } = routes([laptop, phone, tablet], { fail: '/push/devices/' })
+    const t = tab(browser(), settings(), answer)
+    await t.store.loadDevices()
+    await t.store.removeDevice(phone.id)
+    assert.deepEqual(t.state().devices, [laptop, phone, tablet])
+    assert.lengthOf(t.failures, 1)
+  })
+
+  test('keeps a removed device out of a list that loaded before the server removed it', async ({
+    assert,
+  }) => {
+    const { answer, release } = routes([laptop, phone], { held: '/push/devices' })
+    const t = tab(browser(), settings(), answer)
+    const first = t.store.loadDevices()
+    release()
+    await first
+    const loading = t.store.loadDevices()
+    await t.store.removeDevice(phone.id)
+    release()
+    await loading
+    assert.deepEqual(t.state().devices, [laptop])
+  })
+
+  test('loads the list again once this device turns push on or off, while the list shows', async ({
+    assert,
+  }) => {
+    const { answer } = routes([laptop])
+    const t = tab(browser({ permission: 'granted' }), settings(), answer)
+    const lists = () => t.requests.filter((r) => r.url.endsWith('/push/devices'))
+    await t.store.enable()
+    assert.lengthOf(lists(), 0)
+    await t.store.loadDevices()
+    await t.store.disable()
+    await settle()
+    await t.store.enable()
+    await settle()
+    assert.lengthOf(lists(), 3)
+  })
+
+  test('forgets the devices of the previous user', async ({ assert }) => {
+    const t = tab(browser(), settings(), routes([laptop, phone]).answer)
+    await t.store.loadDevices()
+    t.show(settings(), 'user:2')
+    assert.isNull(t.state().devices)
+  })
+})
+
+test.group('push store | another user', () => {
+  test('forgets the state of the previous user, and checks again for the next', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    assert.isTrue(t.state().subscribed)
+
+    t.signOut()
+    assert.deepInclude(t.state(), { available: false, subscribed: false })
+
+    // Another user signs in on the same computer: the server does not know it as theirs.
+    const answer = (req: RecordedRequest) => subscribed(!req.url.endsWith('/push/subscribe'))
+    t.bindings.respond((req) => {
+      t.requests.push(req)
+      return answer(req)
+    })
+    t.show(settings(false), 'user:2')
+    await settle()
+    assert.deepInclude(t.state(), { available: true, subscribed: false })
+    assert.deepEqual(t.urls(), [
+      'post /push/subscribe',
+      'post /push/subscribe',
+      'post /push/release',
+    ])
+  })
+
+  test('drops the late answers of the previous user, and sends nothing for them', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    let answer!: (res: HttpResponseLike) => void
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/push/subscribe') && req.data?.refresh
+        ? new Promise((resolve) => (answer = resolve))
+        : subscribed(false)
+    )
+    await settle()
+    // The refresh of user 1 is on its way when user 2 signs in.
+    t.show(undefined, 'user:2')
+    answer(subscribed(false))
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+    assert.equal(b.registration()!.subscription!.unsubscribed, 0)
+    assert.isFalse(t.state().available)
+  })
+
+  test('reset() forgets everything at once', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    await t.store.loadDevices()
+    t.store.reset()
+    assert.deepInclude(t.state(), { available: false, subscribed: false, devices: null })
+  })
+})
+
+test.group('push store | the page and the worker', () => {
+  const visitMessage = (data: unknown) => {
+    const answered: unknown[] = []
+    const port = { postMessage: (value: unknown) => void answered.push(value) }
+    return { event: Object.assign(new Event('message'), { data, ports: [port] }), answered }
+  }
+
+  const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
+  const OPEN = `https://app.test${BASE}/${ID}/open`
+
+  test('starts the messages the worker posted while the page loaded', ({ assert }) => {
+    const b = browser()
+    tab(b)
+    assert.equal(b.calls.start, 1)
+  })
+
+  test('visits a clicked push with Inertia through the item, and answers the worker', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b, settings(), undefined, {
+      inboxRoutes: {
+        [`get ${BASE}/${ID}`]: ok({ item: item(ID, { url: '/invoices/7' }) }),
+        [`post ${BASE}/${ID}/read`]: ok({
+          change: { action: 'read', ids: [ID] },
+          counts: counts(0, 0, 9),
+        }),
+      },
+    })
+    const { event, answered } = visitMessage({ type: PUSH_VISIT_MESSAGE, url: OPEN, id: ID })
+    b.container.dispatchEvent(event)
+    assert.deepEqual(answered, [true])
+    await settle()
+    assert.deepEqual(
+      t.bindings.visits.map(({ url }) => url),
+      ['/invoices/7']
+    )
+    assert.include(
+      t.bindings.requests.map((r) => `${r.method} ${r.url}`),
+      `post ${BASE}/${ID}/read`
+    )
+  })
+
+  test('an item of another site leaves the page, as the inbox opens it', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b, settings(), undefined, {
+      inboxRoutes: {
+        [`get ${BASE}/${ID}`]: ok({ item: item(ID, { url: 'https://status.example.com/' }) }),
+      },
+    })
+    const original = globalThis.window.location.assign
+    const assigned: string[] = []
+    Object.defineProperty(globalThis.window.location, 'assign', {
+      value: (url: string) => void assigned.push(url),
+      configurable: true,
+    })
+    try {
+      b.container.dispatchEvent(visitMessage({ type: PUSH_VISIT_MESSAGE, url: OPEN, id: ID }).event)
+      await settle()
+    } finally {
+      Object.defineProperty(globalThis.window.location, 'assign', {
+        value: original,
+        configurable: true,
+      })
+    }
+    assert.deepEqual(t.bindings.visits, [])
+    assert.deepEqual(assigned, ['https://status.example.com/'])
+  })
+
+  test('an item the inbox cannot find is opened through its link, with Inertia', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b)
+    b.container.dispatchEvent(visitMessage({ type: PUSH_VISIT_MESSAGE, url: OPEN, id: ID }).event)
+    await settle()
+    assert.deepEqual(
+      t.bindings.visits.map(({ url }) => url),
+      [OPEN]
+    )
+  })
+
+  test('ignores an unsafe link and other messages', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b)
+    const unsafe = visitMessage({ type: PUSH_VISIT_MESSAGE, url: 'javascript:alert(1)' })
+    b.container.dispatchEvent(unsafe.event)
+    b.container.dispatchEvent(visitMessage({ type: 'cache-updated', url: '/' }).event)
+    await settle()
+    assert.deepEqual(unsafe.answered, [])
+    assert.deepEqual(t.bindings.visits, [])
+  })
+
+  /** A device that shows the pushes of the given items, with a page that checked it. */
+  async function showing(
+    shown: Shown[],
+    extra: Parameters<typeof tab>[3] = {}
+  ): Promise<ReturnType<typeof tab> & { registration: FakeRegistration; b: Browser }> {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    registration.shown.push(...shown)
+    const t = tab(b, settings(true), undefined, extra)
+    await settle()
+    return { ...t, registration, b }
+  }
+
+  test('closes the push of an item read, archived, deleted or completed, here or elsewhere', async ({
+    assert,
+  }) => {
+    const pushes = ['n1', 'n2', 'n3', 'n4', 'n5'].map((id) => new Shown(`k:${id}`, { id }))
+    const t = await showing(pushes)
+    await t.api.receive(
+      { event: 'changed', change: { action: 'read', ids: ['n1'] }, counts: counts(4, 4, 5) },
+      'tab'
+    )
+    await t.api.receive(
+      { event: 'changed', change: { action: 'archive', ids: ['n2'] }, counts: counts(3, 3, 6) },
+      'realtime'
+    )
+    await t.api.receive(
+      { event: 'changed', change: { action: 'unread', ids: ['n3'] }, counts: counts(3, 3, 7) },
+      'realtime'
+    )
+    await t.api.receive(
+      { event: 'changed', change: { action: 'delete', ids: ['n4'] }, counts: counts(2, 2, 8) },
+      'realtime'
+    )
+    await t.api.receive(
+      { event: 'changed', change: { action: 'complete', ids: ['n5'] }, counts: counts(1, 1, 9) },
+      'realtime'
+    )
+    await settle()
+    assert.deepEqual(
+      pushes.map(({ closed }) => closed),
+      [true, true, false, true, true]
+    )
+  })
+
+  test('closes the push of an item read in this tab', async ({ assert }) => {
+    const push = new Shown('k:n1', { id: 'n1' })
+    const other = new Shown('k:n1', { id: 'older' })
+    const t = await showing([push, other], {
+      inboxRoutes: {
+        [`post ${BASE}/n1/read`]: ok({
+          change: { action: 'read', ids: ['n1'] },
+          counts: counts(0, 0, 9),
+        }),
+      },
+    })
+    await t.api.read('n1')
+    await settle()
+    // Only that item's: another push of the thread is not this item.
+    assert.deepEqual([push.closed, other.closed], [true, false])
+  })
+
+  test('closes the push of an arrival whose toast the user sees', async ({ assert }) => {
+    const push = new Shown('k:a1', { id: 'a1' })
+    const t = await showing([push], {
+      seesToast: (id) => id === 'a1',
+      inboxRoutes: { [`get ${BASE}/a1`]: ok({ item: item('a1', { tag: 'k:a1' }) }) },
+    })
+    await t.api.receive({ event: 'arrived', id: 'a1', counts: counts(2, 2, 9) }, 'realtime')
+    await settle()
+    assert.isTrue(push.closed)
+    assert.include(t.registration.tagQueries, 'k:a1')
+  })
+
+  test('closes a push that shows after the toast the user sees, and keeps one whose toast is gone', async ({
+    assert,
+  }) => {
+    let seen = new Set(['s1'])
+    const t = await showing([], { seesToast: (id) => seen.has(id) })
+    const first = new Shown('k:s1', { id: 's1' })
+    t.registration.shown.push(first)
+    t.b.container.dispatchEvent(
+      Object.assign(new Event('message'), {
+        data: { type: PUSH_SHOWN_MESSAGE, tag: 'k:s1', id: 's1' },
+        ports: [],
+      })
+    )
+    await settle()
+    assert.isTrue(first.closed)
+
+    seen = new Set()
+    const second = new Shown('k:s2', { id: 's2' })
+    t.registration.shown.push(second)
+    t.b.container.dispatchEvent(
+      Object.assign(new Event('message'), {
+        data: { type: PUSH_SHOWN_MESSAGE, tag: 'k:s2', id: 's2' },
+        ports: [],
+      })
+    )
+    await settle()
+    assert.isFalse(second.closed)
+  })
+
+  test('hands the alerts the registration of the worker, once one is active', async ({
+    assert,
+  }) => {
+    const none = tab(browser({ permission: 'granted' }))
+    assert.isUndefined(await none.store.registration())
+
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    const t = tab(b)
+    assert.strictEqual(await t.store.registration(), registration)
+    t.show(undefined)
+    assert.isUndefined(await t.store.registration())
+  })
+})
+
+test.group('push store | initNotifications', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    setPushEnvironment(null)
+  })
+
+  const CHANNEL = 'inbox/user-1'
+
+  /** A client on a page of user 1, with the browser `b` and the push routes answering as the package's. */
+  async function boot(b: Browser, push: InboxPushSettings | null, opts: InitOptions = {}) {
+    setPushEnvironment(b.env)
+    const bindings = fakeBindings()
+    const pushRequests: RecordedRequest[] = []
+    let answer: Answer | undefined
+    bindings.respond((req) => {
+      if (req.url.startsWith(`${BASE}/push/`)) {
+        pushRequests.push(req)
+        if (answer) return answer(req)
+        if (req.url.endsWith('/push/devices')) return ok({ devices: [] })
+        return subscribed(req.url.endsWith('/push/subscribe'))
+      }
+      if (req.method === 'get' && req.url === `${BASE}/a1`) {
+        return ok({ item: item('a1', { tag: 'k:a1', toast: 'info' }) })
+      }
+      return { status: 404, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const client = initNotifications(bindings, { realtime: adapter, crossTab: false, ...opts })
+    const page = (next: InboxPushSettings | null | undefined, identity = 'user:1', at = 1) =>
+      bindings.emitPage({
+        inbox: prop({
+          identity,
+          channel: CHANNEL,
+          counts: counts(1, 1, at),
+          ...(next === undefined || next === null ? {} : { push: next }),
+        }),
+      })
+    page(push)
+    await settle()
+    return {
+      client,
+      bindings,
+      adapter,
+      page,
+      pushRequests,
+      respond: (fn: Answer) => (answer = fn),
+    }
+  }
+
+  test('a page without push: the client’s push is idle and touches nothing', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { client, pushRequests } = await boot(b, null, {
+      alerts: { desktopNotifications: true, sound: true },
+    })
+    assert.deepEqual(client.push.getSnapshot(), INITIAL_PUSH)
+    assert.equal(b.calls.getRegistration, 0)
+    assert.deepEqual(b.lockRequests, [])
+    assert.deepEqual(b.listeners, { message: 0, visibility: 0, permission: 0 })
+    assert.deepEqual(pushRequests, [])
+  })
+
+  test('a page with push: the store follows it, and the check of the page runs', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const subscription = b.installed().subscribed()
+    const { client, pushRequests } = await boot(b, settings(true))
+    assert.deepInclude(client.push.getSnapshot(), { available: true, subscribed: true })
+    assert.deepEqual(
+      pushRequests.map((r) => r.data),
+      [{ ...subscription.toJSON(), refresh: true }]
+    )
+  })
+
+  test('another user signs in: the store resets before it reads the new page', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { client, page, pushRequests, respond } = await boot(b, settings(true))
+    respond((req) => subscribed(!req.url.endsWith('/push/subscribe')))
+    page(settings(false), 'user:2', 2)
+    await settle()
+    assert.deepEqual(
+      pushRequests.map((r) => r.url.slice(BASE.length)),
+      ['/push/subscribe', '/push/subscribe', '/push/release']
+    )
+    assert.deepInclude(client.push.getSnapshot(), { available: true, subscribed: false })
+  })
+
+  test('a page from history does not move the device’s mark', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { client, bindings } = await boot(b, settings(true))
+    bindings.emitPage(
+      { inbox: prop({ identity: 'user:1', channel: CHANNEL, push: settings(false) }) },
+      'history'
+    )
+    await settle()
+    assert.isTrue(client.push.getSnapshot().subscribed)
+  })
+
+  test('a device that cannot be removed comes back with the error toast', async ({ assert }) => {
+    const b = browser()
+    const device: PushDevice = {
+      id: '7',
+      browser: 'Firefox',
+      platform: 'Linux',
+      activeAt: '2026-11-20T09:00:00.000Z',
+      current: false,
+    }
+    const { client, respond } = await boot(b, settings())
+    respond((req) => (req.method === 'delete' ? failed : ok({ devices: [device] })))
+    await client.push.loadDevices()
+    await client.push.removeDevice('7')
+    assert.deepEqual(client.push.getSnapshot().devices, [device])
+    assert.deepInclude(
+      client.toast.store.getSnapshot().toasts.map((t) => [t.id, t.title]),
+      ['inbox:push-remove-failed', 'The device could not be removed.']
+    )
+  })
+
+  test('the push of an arrival whose toast the user sees closes; in a hidden tab it stays', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const { adapter } = await boot(b, settings(true), { arrivalToasts: 'all' })
+    const push = new Shown('k:a1', { id: 'a1' })
+    registration.shown.push(push)
+    adapter.emit(CHANNEL, { event: 'arrived', id: 'a1', counts: counts(2, 2, 5) })
+    await settle()
+    assert.isTrue(push.closed)
+  })
+
+  test('a hidden tab keeps the push of an arrival', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const { adapter } = await boot(b, settings(true), { arrivalToasts: 'all' })
+    const push = new Shown('k:a1', { id: 'a1' })
+    registration.shown.push(push)
+    b.page.visibilityState = 'hidden'
+    adapter.emit(CHANNEL, { event: 'arrived', id: 'a1', counts: counts(2, 2, 5) })
+    await settle()
+    assert.isFalse(push.closed)
+  })
+})

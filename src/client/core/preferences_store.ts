@@ -158,7 +158,9 @@ export function readPreferences(value: unknown): PreferencesResponse | null {
  * Whether the user receives the category on the channel, as the server
  * decides it: always for a locked category, and for what the preferences
  * do not cover (a category outside the table, a channel the category does
- * not offer); otherwise while both the choice and the channel are on.
+ * not offer); otherwise while both the choice and the channel are on. The
+ * push channel also needs the category on in the app (decision 15 of
+ * Stage 5: push only sends what the inbox stores), see `needsInbox`.
  */
 export function receives(data: PreferencesResponse, category: string, channel: string): boolean {
   const entry = data.categories.find(({ key }) => key === category)
@@ -166,7 +168,25 @@ export function receives(data: PreferencesResponse, category: string, channel: s
   const choice = entry.channels[channel]
   const own = data.channels.find(({ key }) => key === channel)
   if (choice === undefined || !own) return true
-  return own.enabled && choice
+  return own.enabled && choice && !needsInbox(data, category, channel)
+}
+
+/**
+ * Whether the category's push waits for its in-app channel: the channel is
+ * the push one (`push` mark), the table has another channel marked `inbox`
+ * that the category offers, and the user does not receive the category
+ * there (that choice off, or the in-app channel off at its own switch). A
+ * locked category never waits. Internal: `receives` and the table use it.
+ */
+export function needsInbox(data: PreferencesResponse, category: string, channel: string): boolean {
+  const own = data.channels.find(({ key }) => key === channel)
+  if (!own?.push || own.inbox) return false
+  const entry = data.categories.find(({ key }) => key === category)
+  const inbox = data.channels.find((candidate) => candidate.inbox)
+  if (!entry || entry.locked || !inbox) return false
+  const choice = entry.channels[inbox.key]
+  if (choice === undefined) return false
+  return !(inbox.enabled && choice)
 }
 
 /** Whether the category is locked: always sent, its switches shown on and fixed. */

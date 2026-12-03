@@ -183,6 +183,8 @@ export type { NotificationListClasses } from './classes.js'
 export { NotificationPreferences } from './notification_preferences.js'
 export type { NotificationPreferencesProps } from './notification_preferences.js'
 export { usePreferences } from './use_preferences.js'
+export { usePush } from './use_push.js'
+export type { UsePush } from './use_push.js'
 export type { UsePreferences, UsePreferencesOptions } from './use_preferences.js'
 export type { PreferencesClasses } from './classes.js'
 export type {
@@ -195,6 +197,17 @@ export type {
   PreferencesTable,
 } from '../core/index.js'
 export type { PreferencesState } from '../core/index.js'
+export type {
+  OtherPushDevice,
+  PushDeviceState,
+  PushDeviceView,
+  PushLabels,
+  PushReason,
+  PushRequestState,
+  PushState,
+  PushStore,
+} from '../core/index.js'
+export type { InboxPushSettings, PushDevice } from '../../wire.js'
 export type { PreferencesResponse } from '../../wire.js'
 export { NotificationsProvider, useNotificationLabels } from './notifications_provider.js'
 export type {

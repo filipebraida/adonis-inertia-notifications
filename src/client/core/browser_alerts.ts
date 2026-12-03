@@ -15,7 +15,12 @@
 //   stop; a user switch, or turning the notifications off, drops every
 //   click target;
 // - one instance per window: a second one that turns something on (a
-//   duplicated copy of the package, a hot reload) replaces the first.
+//   duplicated copy of the package, a hot reload) replaces the first;
+// - the system notification's tag is the item's thread (`pushTagOf`), and
+//   while the push worker is active it is shown through its registration
+//   (decision 6 of Stage 5): it works on Android, and its click goes the
+//   way of a push's (the worker asks a window to open the item's link).
+import { pushTagOf } from '../../push/tag.js'
 import type { InboxItem, RealtimeMessage } from '../../wire.js'
 import { badgeText } from '../ui/badge_text.js'
 import { trans } from '../ui/translations.js'
@@ -87,6 +92,8 @@ export interface AlertsNavigator {
 interface SystemNotification {
   addEventListener(type: 'click' | 'close', listener: () => void): void
   close(): void
+  /** Set on one shown through the push worker's registration. */
+  readonly tag?: string
 }
 
 export interface NotificationConstructor {
@@ -147,10 +154,31 @@ export interface AlertsEnvironment {
   now?: () => number
   /** The wall clock in ms, shared by the tabs. Defaults to `Date.now()`. */
   wallNow?: () => number
+  /**
+   * The push worker's registration while it is active (the push store's):
+   * system notifications are shown through it. Without it, or when it
+   * resolves `undefined`, they are `new Notification(...)`.
+   */
+  registration?: () => Promise<AlertsRegistration | undefined>
 }
 
 export interface AlertsWindow {
   focus?(): void
+  /** Where the link of a notification shown through the push worker is resolved. */
+  location?: { readonly href: string }
+}
+
+/** A notification on screen in the push worker's registration. */
+interface WorkerNotification {
+  readonly tag: string
+  readonly data?: unknown
+  close(): void
+}
+
+/** The parts of the push worker's registration the alerts show through. */
+export interface AlertsRegistration {
+  showNotification(title: string, options?: NotificationOptions): Promise<void>
+  getNotifications(filter?: { tag?: string }): Promise<readonly WorkerNotification[]>
 }
 
 export type AlertsStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -473,17 +501,81 @@ export function connectBrowserAlerts(
     }
   }
 
+  /** The absolute link of the package's `open` route for the item, which the push worker opens. */
+  const openLink = (item: InboxItem): string => {
+    const path = `${inbox.store.getSnapshot().url.replace(/\/+$/, '')}/${encodeURIComponent(item.id)}/open`
+    try {
+      return new URL(path, win?.location?.href).href
+    } catch {
+      return path
+    }
+  }
+
+  /** Shows it through the push worker's registration; its click is the worker's. */
+  const showThrough = async (
+    registration: AlertsRegistration,
+    item: InboxItem,
+    shownOptions: NotificationOptions
+  ): Promise<void> => {
+    const tag = shownOptions.tag!
+    await registration.showNotification(item.title, {
+      ...shownOptions,
+      data: { id: item.id, navigate: openLink(item) },
+    })
+    // The one of the same tag it replaced on screen is no longer there.
+    for (const [entry] of shown) if (entry.tag === tag) shown.delete(entry)
+    const entry: SystemNotification = {
+      tag,
+      addEventListener: () => {},
+      // Only this item's: another item of the thread may show under the tag.
+      close: () =>
+        void registration
+          .getNotifications({ tag })
+          .then((list) => {
+            for (const notification of list) {
+              const data = notification.data as { id?: unknown } | null | undefined
+              if (data?.id === item.id) notification.close()
+            }
+          })
+          .catch(() => {}),
+    }
+    shown.set(entry, item.id)
+  }
+
   const showSystemNotification = (item: InboxItem): void => {
     const Ctor = pick(env.Notification, 'Notification')
     if (typeof Ctor !== 'function' || Ctor.permission !== 'granted') return
+    // The tag is the item's thread: a browser that replaces by tag shows
+    // one per thread, and the push of the same thread replaces it.
+    const shownOptions: NotificationOptions = {
+      body: item.body ?? undefined,
+      icon: item.actor?.avatar ?? undefined,
+      tag: pushTagOf(item),
+    }
+    if (!env.registration) return showConstructed(Ctor, item, shownOptions)
+    const shownIn = generation
+    const fallback = () => {
+      if (shownIn === generation && desktopNotifications) showConstructed(Ctor, item, shownOptions)
+    }
+    void env
+      .registration()
+      .then((registration) => {
+        // Another user, or the notifications went off, while it was looked up.
+        if (shownIn !== generation || !desktopNotifications) return
+        if (!registration) return fallback()
+        return showThrough(registration, item, shownOptions).catch(fallback)
+      })
+      .catch(fallback)
+  }
+
+  const showConstructed = (
+    Ctor: NotificationConstructor,
+    item: InboxItem,
+    shownOptions: NotificationOptions
+  ): void => {
     let notification: SystemNotification
     try {
-      // The tag is the item's id: a browser that replaces by tag shows one.
-      notification = new Ctor(item.title, {
-        body: item.body ?? undefined,
-        icon: item.actor?.avatar ?? undefined,
-        tag: item.id,
-      })
+      notification = new Ctor(item.title, shownOptions)
     } catch {
       // Android only shows a service worker's notifications.
       return

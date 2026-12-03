@@ -97,3 +97,20 @@ export function preferencesFailureToast(toast: ToastApi): () => void {
     toast.error(trans('inbox_preferences_save_failed'), { id: PREFERENCES_ERROR_TOAST_ID })
   }
 }
+
+/**
+ * The id of the toast of a push device that could not be removed (it came
+ * back in the list): failures in a row replace it instead of stacking.
+ */
+export const PUSH_DEVICE_ERROR_TOAST_ID = 'inbox:push-remove-failed'
+
+/**
+ * The push store's `onFailure`: another device could not be removed, and
+ * came back in the list, which does not say why by itself. The text is the
+ * `inbox_push_remove_failed` translation, read at the time of the failure.
+ */
+export function pushFailureToast(toast: ToastApi): () => void {
+  return () => {
+    toast.error(trans('inbox_push_remove_failed'), { id: PUSH_DEVICE_ERROR_TOAST_ID })
+  }
+}

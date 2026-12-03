@@ -424,7 +424,8 @@ export type PreferencesClasses = Partial<
     | 'description'
     | 'badge'
     | 'switch'
-    | 'error',
+    | 'error'
+    | 'push',
     string
   >
 >
@@ -475,3 +476,30 @@ export const switchClass =
 
 export const switchThumbClass =
   'bg-inbox-surface ms-0.5 size-4 rounded-full shadow-sm forced-color-adjust-none group-aria-checked/switch:translate-x-4 forced-colors:bg-[ButtonText] forced-colors:group-aria-checked/switch:bg-[Highlight] motion-safe:transition-transform rtl:group-aria-checked/switch:-translate-x-4'
+
+// Web push on this device, below the preferences table.
+
+/** The push control and the user's other devices. */
+export const preferencesPushClass =
+  'border-inbox-border text-inbox-foreground mt-2 border-t px-4 py-3 text-sm focus:outline-hidden'
+
+/** Its name and text, with the button at the end (below them on a narrow screen). */
+export const preferencesPushHeaderClass =
+  'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'
+
+export const preferencesPushTextClass = 'min-w-0'
+
+/** The text that tells the user what to do (blocked, home screen, insecure, Brave, failed). */
+export const preferencesPushHintClass = 'text-inbox-foreground mt-0.5 block'
+
+export const preferencesPushButtonClass = 'shrink-0 self-start sm:self-center'
+
+export const preferencesPushDevicesClass = 'border-inbox-border mt-3 border-t pt-3'
+
+export const preferencesPushDevicesHeadingClass = 'text-inbox-muted-foreground text-xs font-medium'
+
+export const preferencesPushDevicesListClass = 'mt-1'
+
+export const preferencesPushDeviceClass = 'flex items-center justify-between gap-3 py-2'
+
+export const preferencesPushBodyClass = 'min-w-0'

@@ -146,6 +146,50 @@ test.group('translations', (group) => {
     )
   })
 
+  // Fails if a key of web push is missing or its English text differs from the reference
+  // (`preferences_push_*`, renamed `inbox_push_*`, with `{name}` placeholders).
+  test('has the English texts of web push on this device', ({ assert }) => {
+    const texts: Record<string, string> = {
+      inbox_push_device: 'Push notifications on this device',
+      inbox_push_off:
+        'Off. Turn them on to get notifications on this device, even when the app is closed.',
+      inbox_push_on: 'On. This device gets the categories you chose for push notifications.',
+      inbox_push_turn_on: 'Turn on for this device',
+      inbox_push_turn_off: 'Turn off',
+      inbox_push_turning_on: 'Turning on…',
+      inbox_push_turning_off: 'Turning off…',
+      inbox_push_blocked:
+        "Notifications are blocked for this site. Allow them in your browser's site settings to turn on push notifications.",
+      inbox_push_home_screen:
+        'On iPhone and iPad, push notifications only work from the Home Screen. Tap Share, choose Add to Home Screen, and open the app from there.',
+      inbox_push_insecure:
+        'Push notifications need a secure connection. Open this site over HTTPS to turn them on.',
+      inbox_push_brave:
+        'Brave blocks push notifications until you turn on "Use Google services for push messaging" in its privacy settings. Turn it on, then try again.',
+      inbox_push_failed: 'Push notifications could not be turned on for this device.',
+      inbox_push_failed_off: 'Push notifications could not be turned off for this device.',
+      inbox_push_retry: 'Try again',
+      inbox_push_devices: 'Other devices with push notifications',
+      inbox_push_device_name: '{browser} on {platform}',
+      inbox_push_device_unknown: 'Unknown browser',
+      inbox_push_device_active: 'Active {time}',
+      inbox_push_device_remove: 'Remove',
+      inbox_push_device_remove_label: 'Remove {device}',
+      inbox_push_remove_failed: 'The device could not be removed.',
+      // Not in the reference: under a minute ("Active just now", not "Active Just now").
+      inbox_push_device_active_now: 'Active just now',
+      // Not in the reference: why a push switch is disabled (decision 15).
+      inbox_preferences_needs_inbox: '{channel} needs {inbox} on',
+    }
+    for (const [key, text] of Object.entries(texts)) {
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
+    }
+    assert.equal(
+      trans('inbox_push_device_name', { browser: 'Chrome', platform: 'macOS' }),
+      'Chrome on macOS'
+    )
+  })
+
   test('uses {name} placeholders, leaves unknown ones and repeats known ones', ({ assert }) => {
     setTranslations({ toast_dismiss: '{title} / {title} / {other}' })
     assert.equal(trans('toast_dismiss', { title: 'A' }), 'A / A / {other}')

@@ -36,6 +36,16 @@ export { itemHref, unreadCount } from './inbox_store.js'
 export { pushTagOf } from '../../push/tag.js'
 export { isLocked, receives } from './preferences_store.js'
 export type { PreferencesState, PreferencesStore } from './preferences_store.js'
+// Web push on this device (`client.push`), and the device control's view
+// model, for a control of your own on any framework.
+export type { PushReason, PushRequestState, PushState, PushStore } from './push_store.js'
+export { otherPushDevices, pushDeviceView } from '../ui/push_device.js'
+export type {
+  OtherPushDevice,
+  PushDeviceState,
+  PushDeviceView,
+  PushLabels,
+} from '../ui/push_device.js'
 export type {
   InboxApi,
   InboxBatchAction,

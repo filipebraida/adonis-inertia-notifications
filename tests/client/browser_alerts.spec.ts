@@ -1685,3 +1685,171 @@ test.group('browser alerts | re-review 2', () => {
     assert.deepEqual(t.bindings.visits, [])
   })
 })
+
+test.group('browser alerts | through the push worker (decision 6 of Stage 5)', () => {
+  /** The push worker's registration: what it shows, and the tags the alerts looked up. */
+  function workerRegistration() {
+    const shown: Array<{
+      title: string
+      options: NotificationOptions
+      closed: boolean
+      close(): void
+      readonly tag: string
+      readonly data: unknown
+    }> = []
+    const lookups: Array<string | undefined> = []
+    const registration = {
+      scope: 'https://app.test/_notifications/push/',
+      active: { scriptURL: 'https://app.test/_notifications/push/worker.js?v=1' },
+      shown,
+      lookups,
+      async showNotification(title: string, options: NotificationOptions = {}) {
+        const entry = {
+          title,
+          options,
+          closed: false,
+          close() {
+            entry.closed = true
+          },
+          get tag() {
+            return options.tag ?? ''
+          },
+          get data() {
+            return options.data
+          },
+        }
+        // A notification of the same tag replaces the one on screen.
+        for (const other of shown) if (other.tag === entry.tag) other.closed = true
+        shown.push(entry)
+      },
+      async getNotifications(filter: { tag?: string } = {}) {
+        lookups.push(filter.tag)
+        return shown.filter((n) => !n.closed && (filter.tag === undefined || n.tag === filter.tag))
+      },
+    }
+    return registration
+  }
+
+  const env = (registration: ReturnType<typeof workerRegistration> | undefined) => ({
+    registration: async () => registration as never,
+    window: { focus() {}, location: { href: 'https://app.test/dashboard' } },
+  })
+
+  test('the tag is the thread’s (pushTagOf), so the push of the thread replaces it', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('th1', { tag: 'k:thread' })
+    assert.equal(b.shown[0].options.tag, 'k:thread')
+  })
+
+  test('shown through the registration when the push worker is active, with its link', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const registration = workerRegistration()
+    const t = b.tab({ desktopNotifications: true }, { env: env(registration) })
+    await settle()
+    t.page.hide()
+    await t.arrive('w1', { tag: 'k:w', actor: { name: 'Sophie', avatar: '/a.png' } })
+    await settle()
+    assert.deepEqual(b.shown, [])
+    assert.deepEqual(
+      registration.shown.map(({ title, options }) => [title, options]),
+      [
+        [
+          'Invoice 42 paid',
+          {
+            body: 'Paid by Ana',
+            icon: '/a.png',
+            tag: 'k:w',
+            data: { id: 'w1', navigate: `https://app.test${BASE}/w1/open` },
+          },
+        ],
+      ]
+    )
+  })
+
+  test('without an active worker, or without permission, as before', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true }, { env: env(undefined) })
+    await settle()
+    t.page.hide()
+    await t.arrive('w2')
+    await settle()
+    assert.lengthOf(b.shown, 1)
+
+    const registration = workerRegistration()
+    b.permission = 'default'
+    const u = b.tab({ desktopNotifications: true }, { env: env(registration) })
+    await settle()
+    u.page.hide()
+    await u.arrive('w3')
+    await settle()
+    assert.deepEqual(registration.shown, [])
+  })
+
+  test('closes the one shown through the registration when its item is read, by its id', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const registration = workerRegistration()
+    const t = b.tab({ desktopNotifications: true }, { env: env(registration) })
+    await settle()
+    t.page.hide()
+    await t.arrive('r1', { tag: 'k:r1' })
+    await t.arrive('r2', { tag: 'k:r2' })
+    await settle()
+    await t.api.receive(
+      { event: 'changed', change: { action: 'read', ids: ['r1'] }, counts: counts(1, 1, 90) },
+      'realtime'
+    )
+    await settle()
+    assert.deepEqual(
+      registration.shown.map(({ closed }) => closed),
+      [true, false]
+    )
+    assert.include(registration.lookups, 'k:r1')
+  })
+
+  test('a user switch closes those shown through the registration', async ({ assert }) => {
+    const b = browser()
+    const registration = workerRegistration()
+    const t = b.tab({ desktopNotifications: true }, { env: env(registration) })
+    await settle()
+    t.page.hide()
+    await t.arrive('s1')
+    await settle()
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    await settle()
+    assert.isTrue(registration.shown[0].closed)
+  })
+
+  test('an arrival whose registration answers after a user switch shows nothing', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const registration = workerRegistration()
+    let resolve!: (value: never) => void
+    const t = b.tab(
+      { desktopNotifications: true },
+      {
+        env: {
+          registration: () => new Promise<never>((done) => (resolve = done)),
+          window: { focus() {}, location: { href: 'https://app.test/dashboard' } },
+        },
+      }
+    )
+    await settle()
+    t.page.hide()
+    await t.arrive('late')
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    resolve(registration as never)
+    await settle()
+    assert.deepEqual(registration.shown, [])
+    assert.deepEqual(b.shown, [])
+  })
+})

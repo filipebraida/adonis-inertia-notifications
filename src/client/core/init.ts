@@ -1,6 +1,10 @@
 import type { InboxSharedProp } from '../../wire.js'
 import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
-import { connectActionErrorToasts, preferencesFailureToast } from './action_error_toasts.js'
+import {
+  connectActionErrorToasts,
+  preferencesFailureToast,
+  pushFailureToast,
+} from './action_error_toasts.js'
 import {
   checkAlertsOptions,
   connectBrowserAlerts,
@@ -13,6 +17,7 @@ import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from './http.js'
 import { createInboxApi, onInboxReset, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
 import { createPreferencesStore, type PreferencesStore } from './preferences_store.js'
+import { createPushStore, type PushStore } from './push_store.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
 import {
   connectToastSources,
@@ -108,6 +113,12 @@ export interface NotificationsClient {
    * inbox becomes someone else's.
    */
   preferences: PreferencesStore
+  /**
+   * Web push on this device (`usePush()` in React): idle while the page's
+   * inbox prop has no `push`. Forgotten when the inbox becomes someone
+   * else's.
+   */
+  push: PushStore
   /**
    * Changes options without re-creating the client (a Storybook story
    * switching error toasts on, say). The previous listeners are removed
@@ -230,6 +241,17 @@ export function initNotifications(
     url: () => (destroyed ? '' : inbox.store.getSnapshot().url),
     onFailure: preferencesFailureToast(toast),
   })
+  // Idle (nothing read, registered, locked or listened to) until a page's
+  // prop has `push`.
+  const push = createPushStore({
+    http,
+    inbox,
+    bindings,
+    // The item's toast is open (the store adds: in a tab in front).
+    seesToast: (id) =>
+      toast.store.getSnapshot().toasts.some((t) => t.id === id && t.state !== 'closing'),
+    onFailure: pushFailureToast(toast),
+  })
 
   let lastProp: InboxSharedProp | null = null
   const disposers: Array<() => void> = []
@@ -241,7 +263,9 @@ export function initNotifications(
   let alerts: BrowserAlerts | null = null
   const configureAlerts = (changes: AlertsOptions) => {
     if (alerts) return alerts.configure(changes)
-    alerts = connectBrowserAlerts(inbox, changes)
+    // Shown through the push worker's registration when it is active
+    // (decision 6 of Stage 5), so its click goes the way of a push.
+    alerts = connectBrowserAlerts(inbox, changes, { registration: push.registration })
   }
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.
@@ -271,6 +295,8 @@ export function initNotifications(
         if (prop !== null && prop === lastProp) return
         lastProp = prop
         inbox.hydrate(prop, { source })
+        // After the inbox, whose reset (another user) the push store hears first.
+        push.hydrate(prop?.push, { stale: source === 'history' || source === 'cached' })
       })
     )
 
@@ -328,6 +354,7 @@ export function initNotifications(
     inbox,
     toast,
     preferences,
+    push,
     bindings,
     configure(changes) {
       if (destroyed) return
@@ -362,6 +389,7 @@ export function initNotifications(
       // Answers in flight land nowhere, and later inbox calls do nothing.
       inbox.destroy()
       preferences.reset()
+      push.destroy()
       if (active?.client === client) active = null
     },
   }
