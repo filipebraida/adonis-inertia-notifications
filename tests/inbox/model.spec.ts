@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 import { v7 } from 'uuid'
 
 import { InboxMute } from '../../src/inbox/models/inbox_mute.js'
+import { InboxPreference } from '../../src/inbox/models/inbox_preference.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import type { InboxData } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -132,6 +133,87 @@ test.group('InboxNotification', () => {
   test('the provider applies the configured table name', async ({ assert }) => {
     const { app } = await setupApp({ inbox: { table: 'inbox_notifications' } })
     assert.equal(InboxNotification.table, 'inbox_notifications')
+    await teardownApp(app)
+  })
+
+  // Fails if the preferences table loses its unique key, or "no tenant"
+  // stops colliding: a NULL tenant would let the same choice be stored twice.
+  test('a choice is stored once per notifiable, tenant, category and channel', async ({
+    assert,
+  }) => {
+    const { app, db } = await setupApp()
+    const choice = {
+      notifiableType: 'users',
+      notifiableId: '1',
+      category: 'billing',
+      channel: 'mail',
+      enabled: false,
+    }
+    const created = await InboxPreference.create({ ...choice, tenantId: '' })
+    assert.isNumber(created.id)
+    await assert.rejects(() => InboxPreference.create({ ...choice, tenantId: '' }))
+    // Left out, the tenant is '' too, and collides the same way.
+    await assert.rejects(() =>
+      db.table('inbox_preferences').insert({
+        notifiable_type: 'users',
+        notifiable_id: '1',
+        category: 'billing',
+        channel: 'mail',
+        created_at: '2026-12-01 00:00:00',
+        updated_at: '2026-12-01 00:00:00',
+      })
+    )
+    // Another tenant, channel or category is another choice.
+    await InboxPreference.create({ ...choice, tenantId: 'acme' })
+    await InboxPreference.create({ ...choice, tenantId: '', channel: 'inbox' })
+    await InboxPreference.create({ ...choice, tenantId: '', category: '*' })
+    await teardownApp(app)
+  })
+
+  // Fails if `enabled` stops reading as true, false or null (MySQL hands back
+  // 0/1), or `settings` stops round-tripping as an object.
+  test('keeps enabled as a nullable boolean and settings as an object', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    const owner = { notifiableType: 'users', notifiableId: '1', tenantId: '' }
+    const settings = { pausedUntil: '2026-12-03T10:00:00.000Z' }
+    const settingsRow = await InboxPreference.create({
+      ...owner,
+      category: '*',
+      channel: '*',
+      enabled: null,
+      settings,
+    })
+    const found = await InboxPreference.findOrFail(settingsRow.id)
+    assert.isNull(found.enabled)
+    assert.deepEqual(found.settings, settings)
+    for (const enabled of [true, false]) {
+      const choice = await InboxPreference.create({
+        ...owner,
+        category: `c${enabled}`,
+        channel: 'mail',
+        enabled,
+      })
+      const read = await InboxPreference.findOrFail(choice.id)
+      assert.strictEqual(read.enabled, enabled)
+      assert.isNull(read.settings)
+    }
+    // Some drivers hand JSON back as a string.
+    const [{ id }] = await db
+      .table('inbox_preferences')
+      .insert({
+        notifiable_type: 'users',
+        notifiable_id: '2',
+        category: '*',
+        channel: '*',
+        settings: JSON.stringify(settings),
+        created_at: '2026-12-01 00:00:00',
+        updated_at: '2026-12-01 00:00:00',
+      })
+      .returning('id')
+      .then((ids: any[]) => ids.map((value) => (typeof value === 'object' ? value : { id: value })))
+    const raw = await InboxPreference.findOrFail(id)
+    assert.deepEqual(raw.settings, settings)
+    assert.equal(raw.tenantId, '')
     await teardownApp(app)
   })
 })

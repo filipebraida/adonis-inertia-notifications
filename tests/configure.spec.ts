@@ -32,12 +32,23 @@ const APP_DIR = new URL('./tests/tmp/configure-app/', BASE_URL)
  * Runs the real Configure command against a scratch app, so the codemods
  * actually rewrite adonisrc.ts and start/kernel.ts.
  */
-async function runConfigure(times = 1, migrations: Record<string, string> = {}) {
+async function runConfigure(
+  times = 1,
+  migrations: Record<string, string> = {},
+  opts: {
+    /** Where the given migrations are written; `database/migrations` by default. */
+    dir?: string
+    /** The app's `config/database.ts`, for the migration paths it names. */
+    database?: Record<string, unknown>
+  } = {}
+) {
+  const dir = opts.dir ?? 'database/migrations'
   await rm(APP_DIR, { recursive: true, force: true })
   await mkdir(new URL('start/', APP_DIR), { recursive: true })
   await mkdir(new URL('database/migrations/', APP_DIR), { recursive: true })
+  await mkdir(new URL(`${dir}/`, APP_DIR), { recursive: true })
   for (const [name, contents] of Object.entries(migrations)) {
-    await writeFile(new URL(`database/migrations/${name}`, APP_DIR), contents)
+    await writeFile(new URL(`${dir}/${name}`, APP_DIR), contents)
   }
   await writeFile(new URL('adonisrc.ts', APP_DIR), ADONISRC)
   await writeFile(new URL('start/kernel.ts', APP_DIR), KERNEL)
@@ -50,6 +61,7 @@ async function runConfigure(times = 1, migrations: Record<string, string> = {}) 
   const ignitor = new IgnitorFactory()
     .withCoreProviders()
     .withCoreConfig()
+    .merge({ config: opts.database ? { database: opts.database } : {} })
     .create(APP_DIR, {
       importer: (filePath) => {
         if (filePath.startsWith('./') || filePath.startsWith('../')) {
@@ -85,9 +97,32 @@ const LEGACY_CREATE = readFile(
   'utf8'
 )
 
-async function published(suffix: string) {
-  const files = await readdir(new URL('database/migrations/', APP_DIR))
+async function published(suffix: string, dir = 'database/migrations') {
+  const files = await readdir(new URL(`${dir}/`, APP_DIR)).catch(() => [] as string[])
   return files.filter((file) => file.endsWith(suffix))
+}
+
+/**
+ * A create migration published before preferences existed: it has the
+ * lifecycle schema (the `throttled` column) and no preferences table.
+ */
+const LIFECYCLE_CREATE = LEGACY_CREATE.then((source) =>
+  source.replace(
+    "table.boolean('quiet').notNullable().defaultTo(false)",
+    "table.boolean('quiet').notNullable().defaultTo(false)\n      table.boolean('throttled').notNullable().defaultTo(false)"
+  )
+)
+
+/** An app like the starter kit: its migrations live in modules. */
+const MODULE_DIR = 'app/notifications/database/migrations'
+const MODULE_DATABASE = {
+  connection: 'postgres',
+  connections: {
+    postgres: {
+      client: 'pg',
+      migrations: { paths: ['app/core/database/migrations', MODULE_DIR] },
+    },
+  },
 }
 
 test.group('configure', (group) => {
@@ -179,8 +214,81 @@ test.group('configure', (group) => {
 
       await runConfigure(1, { [name]: current.replaceAll("'", quote) })
       assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
+      assert.lengthOf(await published('_inbox_preferences.ts'), 0)
     })
   }
+
+  // Fails if configure stops adding the preferences table to an app whose
+  // create migration predates it, or adds it twice.
+  test('publishes the preferences migration once for an app without the table', async ({
+    assert,
+  }) => {
+    const create = await LIFECYCLE_CREATE
+    assert.include(create, "'throttled'")
+    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
+    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
+    const preferences = await published('_inbox_preferences.ts')
+    assert.lengthOf(preferences, 1)
+    assert.isAbove(Number.parseInt(preferences[0]), 1700000000000)
+    assert.include(await read(`database/migrations/${preferences[0]}`), "'inbox_preferences'")
+  })
+
+  // The first release's table needs both: the alter one and the preferences one.
+  test('an app with the first table gets the lifecycle and the preferences migrations', async ({
+    assert,
+  }) => {
+    await runConfigure(2, {
+      '1700000000000_create_inbox_notifications_table.ts': await LEGACY_CREATE,
+    })
+    assert.lengthOf(await published('_inbox_lifecycle.ts'), 1)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 1)
+  })
+
+  // Fails if a new app gets the preferences migration on top of a create one
+  // that already makes the table (its migrate would fail).
+  test('a new app gets no preferences migration, the create one has the table', async ({
+    assert,
+  }) => {
+    await runConfigure(2)
+    const [create] = await published('_create_inbox_notifications_table.ts')
+    assert.include(await read(`database/migrations/${create}`), "'inbox_preferences'")
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+  })
+
+  // Fails if configure only looks in database/migrations: an app whose
+  // migrations live in a module (the starter kit) would get a second create
+  // migration, and its migrate would fail with "table already exists"; or
+  // the new one would land in a folder its migrate never reads.
+  test('finds the create migration in a module folder the app configured', async ({ assert }) => {
+    await runConfigure(
+      2,
+      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { dir: MODULE_DIR, database: MODULE_DATABASE }
+    )
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_inbox_lifecycle.ts', MODULE_DIR), 0)
+    // Next to the create one, where the app's migrate reads.
+    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
+  })
+
+  test('a new app with module folders gets the create migration in the first one', async ({
+    assert,
+  }) => {
+    const { logs } = await runConfigure(2, {}, { dir: MODULE_DIR, database: MODULE_DATABASE })
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
+    assert.lengthOf(
+      await published('_create_inbox_notifications_table.ts', 'app/core/database/migrations'),
+      1
+    )
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts', MODULE_DIR), 0)
+    assert.notInclude(logs.join('\n'), 'error')
+  })
 
   test('prints the next steps', async ({ assert }) => {
     const { logs } = await runConfigure()

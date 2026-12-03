@@ -9,8 +9,12 @@ export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
  * when nothing changes, so React rows keep their identity.
  */
 
-/** The change actions the store applies: every one of the wire. */
-export type AppliedAction = InboxChange['action']
+/**
+ * The change actions the store applies to items: every one of the wire but
+ * `pause` and `resume`, which change the user, not items. Their state
+ * travels in the counts (`pausedUntil`), which every message carries.
+ */
+export type AppliedAction = Exclude<InboxChange['action'], 'pause' | 'resume'>
 
 /**
  * The actions that change items by id. Muting changes a group (`ids` is
@@ -19,9 +23,9 @@ export type AppliedAction = InboxChange['action']
 export type IdAction = Exclude<AppliedAction, 'mute' | 'unmute'>
 
 /**
- * Every action of the wire, `true` when the store knows how to apply it.
- * `satisfies` makes the build fail when the wire type gains an action this
- * list misses. Today the store applies them all; an action added to the wire
+ * Every item action of the wire, `true` when the store knows how to apply
+ * it. `satisfies` makes the build fail when the wire type gains an action
+ * this list misses. Today the store applies them all; an action added to the wire
  * starts `false` (dropped like an unknown action) until the store code that
  * applies it turns it `true`.
  */
@@ -39,7 +43,7 @@ const ACTIONS = {
   unsnooze: true,
   mute: true,
   unmute: true,
-} satisfies Record<InboxChange['action'], boolean>
+} satisfies Record<AppliedAction, boolean>
 
 /**
  * Whether the store applies this action. Own keys only, so a name such as

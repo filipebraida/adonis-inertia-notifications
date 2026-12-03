@@ -156,6 +156,40 @@ test.group('connectCrossTab', (group) => {
     disposeB()
   })
 
+  // Fails if the cross-tab reader drops a pause or a resume (the other tab would keep its
+  // old bell), or lets a malformed one through.
+  test('a pause or resume from another tab brings its counts, a malformed one does not', async ({
+    assert,
+  }) => {
+    const b = await tab()
+    const disposeB = connectCrossTab(b.api, { BroadcastChannel: BC })
+    const raw = new FakeBroadcastChannel('adonis-inertia-notifications')
+    const scope = `${b.state().identity}||${BASE}`
+    const send = (change: object, c: object) =>
+      raw.postMessage({ tab: 'other', scope, msg: { event: 'changed', change, counts: c } })
+    const until = new Date(Date.now() + 3_600_000).toISOString()
+
+    send({ action: 'pause', ids: [ID1] }, { ...counts(2, 2, 10), pausedUntil: until })
+    send({ action: 'pause', ids: [] }, { ...counts(2, 2, 10), pausedUntil: 42 })
+    await tick()
+    assert.isUndefined(b.state().counts.pausedUntil)
+
+    send({ action: 'pause', ids: [] }, { ...counts(2, 2, 10), pausedUntil: until })
+    await tick()
+    assert.equal(b.state().counts.pausedUntil, until)
+
+    send({ action: 'resume', ids: [] }, { ...counts(2, 2, 20), pausedUntil: null })
+    await tick()
+    assert.isNull(b.state().counts.pausedUntil)
+    // Items are left alone.
+    assert.deepEqual(
+      b.state().items.map((i) => i.id),
+      [ID1, ID2]
+    )
+    raw.close()
+    disposeB()
+  })
+
   // Fails if the relay of a bulk change that touched no row is dropped by the other tab's
   // reader: it would miss the counts the server sent with it.
   test('a "mark all" that changed no row still reaches the other tab', async ({ assert }) => {

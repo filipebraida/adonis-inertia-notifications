@@ -9,13 +9,14 @@ import { BASE_URL, DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
 
-const TABLES = ['inbox_notifications', 'inbox_mutes']
+const TABLES = ['inbox_notifications', 'inbox_mutes', 'inbox_preferences']
 
 /** The body of a migration stub as `make` publishes it, without its export header. */
 async function renderStub(name: string): Promise<string> {
   const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
   const data = {
-    app: { migrationsPath: (file: string) => `database/migrations/${file}` },
+    app: { makePath: (...parts: string[]) => parts.join('/') },
+    folder: 'database/migrations',
     time: 1700000000000,
     exports: () => '',
   }
@@ -159,10 +160,20 @@ test.group('lifecycle migration', (group) => {
     assert.equal(suite, await renderStub('inbox_lifecycle'))
   })
 
+  // Same, for the migration that brings the preferences table to an app
+  // that ran an older create migration.
+  test('the suite runs the published preferences stub', async ({ assert }) => {
+    const suite = await readFile(
+      new URL('tests/migrations/3_inbox_preferences.ts', BASE_URL),
+      'utf8'
+    )
+    assert.equal(suite, await renderStub('inbox_preferences'))
+  })
+
   // Fails if the alter stub and the create stub disagree on any column,
   // default or index: an upgraded app would run on another schema than a
   // new one.
-  test('the old table plus the alter one is the new create stub, column by column', async ({
+  test('the old table plus the alter ones is the new create stub, column by column', async ({
     assert,
   }) => {
     const upgraded = await schemaOf('tests/migrations')
@@ -195,11 +206,30 @@ test.group('lifecycle migration', (group) => {
       upgraded.inbox_mutes.indexes.map((i) => i.name),
       'inbox_mutes_unique'
     )
+    assert.includeMembers(
+      upgraded.inbox_preferences.columns.map((c) => c.name),
+      [
+        'id',
+        'notifiable_type',
+        'notifiable_id',
+        'tenant_id',
+        'category',
+        'channel',
+        'enabled',
+        'settings',
+        'created_at',
+        'updated_at',
+      ]
+    )
+    assert.include(
+      upgraded.inbox_preferences.indexes.map((i) => i.name),
+      'inbox_preferences_unique'
+    )
   })
 
-  // Fails if the alter migration's down() leaves anything behind (or fails),
+  // Fails if the alter migrations' down() leave anything behind (or fail),
   // so a rollback would not give back the first release's table.
-  test('rolling the alter one back gives the old table back', async ({ assert }) => {
+  test('rolling the alter ones back gives the old table back', async ({ assert }) => {
     const legacy = await schemaOf(
       await migrationsDir('schema-legacy', {
         '1_create_inbox_notifications_table.ts': await readFile(
@@ -214,7 +244,7 @@ test.group('lifecycle migration', (group) => {
       const { MigrationRunner } = await import('@adonisjs/lucid/migration')
       const down = new MigrationRunner(db, app, {
         direction: 'down',
-        step: 1,
+        step: 2,
         connectionName: 'primary',
       })
       await down.run()
@@ -222,8 +252,41 @@ test.group('lifecycle migration', (group) => {
       const rolledBack = await describeSchema(db)
       assert.deepEqual(rolledBack.inbox_notifications, legacy.inbox_notifications)
       assert.isFalse(await db.connection().schema.hasTable('inbox_mutes'))
+      assert.isFalse(await db.connection().schema.hasTable('inbox_preferences'))
     } finally {
       await teardownApp(app)
     }
   })
+})
+
+test.group('preferences table', (group) => {
+  group.each.timeout(30_000)
+
+  // Fails if the unique key of the preferences table grows past what MySQL
+  // can index (3072 bytes): the create migration would fail there. Every
+  // column of it is counted at its widest (4 bytes a character in utf8mb4).
+  test('its unique key fits in a MySQL index', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const result = await db.rawQuery(
+        `select s.column_name as col, c.character_octet_length as bytes
+           from information_schema.statistics s
+           join information_schema.columns c
+             on c.table_schema = s.table_schema and c.table_name = s.table_name
+            and c.column_name = s.column_name
+          where s.table_schema = database() and s.table_name = 'inbox_preferences'
+            and s.index_name = 'inbox_preferences_unique'`
+      )
+      const parts = rowsOf(result)
+      assert.sameMembers(
+        parts.map((p) => p.col),
+        ['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel']
+      )
+      const bytes = parts.reduce((sum, p) => sum + Number(p.bytes), 0)
+      assert.isAtMost(bytes, 3072)
+      assert.equal(bytes, 5 * 100 * 4)
+    } finally {
+      await teardownApp(app)
+    }
+  }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
 })

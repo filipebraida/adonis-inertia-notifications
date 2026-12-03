@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -17,6 +18,7 @@ function render(source: string): string {
       makePath: (...parts: string[]) => parts.join('/'),
     },
     string,
+    folder: 'database/migrations',
     name: 'InvoicePaid',
     time: 1700000000000,
     exports: (value: unknown) => `<!--EXPORT_START-->${JSON.stringify(value)}<!--EXPORT_END-->`,
@@ -40,6 +42,49 @@ test.group('stubs', () => {
     // Postgres apps want jsonb (indexable, and what their lint rules ask
     // for); knex maps it to json or text elsewhere.
     assert.include(output, "table.jsonb('data')")
+    assert.notInclude(output, 'table.json(')
+    // A new app gets the preferences table with the rest.
+    assert.include(output, "preferencesTableName = 'inbox_preferences'")
+    assert.include(output, 'createTable(this.preferencesTableName')
+    assert.include(output, 'dropTable(this.preferencesTableName)')
+  })
+
+  // Fails if a migration stub ignores the folder configure picks: an app whose
+  // migrations live in a module would get a file its migrate never runs.
+  test('migration stubs publish into the given folder', ({ assert }) => {
+    const data = {
+      app: { makePath: (...parts: string[]) => parts.join('/') },
+      folder: 'app/notifications/database/migrations',
+      time: 1700000000000,
+      exports: (value: unknown) => `<!--EXPORT_START-->${JSON.stringify(value)}<!--EXPORT_END-->`,
+    }
+    for (const [name, file] of [
+      ['inbox_notifications', 'create_inbox_notifications_table'],
+      ['inbox_lifecycle', 'inbox_lifecycle'],
+      ['inbox_preferences', 'inbox_preferences'],
+    ]) {
+      const source = readFileSync(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
+      const output = compile(source, { props: Object.keys(data) })(data)
+      assert.include(
+        output,
+        `"to":"app/notifications/database/migrations/1700000000000_${file}.ts"`,
+        name
+      )
+    }
+  })
+
+  // Fails if the preferences stub stops rendering or loses its table: apps
+  // installed before preferences get the table from it.
+  test('preferences migration stub renders its destination and creates only its table', async ({
+    assert,
+  }) => {
+    const source = await readFile(join(stubsRoot, 'make/migration/inbox_preferences.stub'), 'utf8')
+    assert.notInclude(source, '`')
+    const output = render(source)
+    assert.include(output, '"to":"database/migrations/1700000000000_inbox_preferences.ts"')
+    assert.include(output, 'createTable(this.tableName')
+    assert.include(output, "tableName = 'inbox_preferences'")
+    assert.notInclude(output, 'inbox_notifications')
     assert.notInclude(output, 'table.json(')
   })
 
@@ -88,6 +133,12 @@ test.group('stubs', () => {
     assert.include(output, '// throttle: {')
     assert.include(output, "// throttleStore: 'redis'")
     assert.include(output, 'All, Unread, Snoozed and Archived')
+    // Fails if preferences and pause are missing from the stub, or shown on:
+    // both stay off until uncommented.
+    assert.include(output, '// preferences: {')
+    assert.include(output, "//     inbox: { label: 'In the app' },")
+    assert.include(output, "account: { label: 'Account', locked: true }")
+    assert.include(output, "// pause: { presets: [30, 60, 120, 'tomorrow'] },")
     // Regression: tempura 0.4.1 (the engine Adonis uses) failed to compile this
     // stub while a comment in it contained backticks.
     assert.include(output, 'inbox:prune')

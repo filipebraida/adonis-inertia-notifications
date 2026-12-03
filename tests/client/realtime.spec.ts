@@ -182,6 +182,64 @@ test.group('isRealtimeMessage', () => {
     }
   })
 
+  // Fails if the validator drops a pause or a resume: the other tabs and devices would
+  // keep showing the bell as it was until a reload.
+  test('accepts pause and resume, which change the user and name no item', ({ assert }) => {
+    const paused = { ...c, pausedUntil: '2026-12-03T10:00:00.000Z' }
+    assert.isTrue(
+      isRealtimeMessage({ event: 'changed', change: { action: 'pause', ids: [] }, counts: paused })
+    )
+    assert.isTrue(
+      isRealtimeMessage({
+        event: 'changed',
+        change: { action: 'resume', ids: [] },
+        counts: { ...c, pausedUntil: null },
+      })
+    )
+    // A server that does not send `pausedUntil` (pausing off) still gets through.
+    assert.isTrue(
+      isRealtimeMessage({ event: 'changed', change: { action: 'resume', ids: [] }, counts: c })
+    )
+  })
+
+  // Fails if a pause naming items, or counts with an end the client cannot read, reach
+  // the store.
+  test('refuses a pause or resume naming items, and an unreadable pausedUntil', ({ assert }) => {
+    for (const change of [
+      { action: 'pause', ids: [ID1] },
+      { action: 'resume', ids: [ID1] },
+      { action: 'pause' },
+    ]) {
+      assert.isFalse(
+        isRealtimeMessage({ event: 'changed', change, counts: c }),
+        JSON.stringify(change)
+      )
+    }
+    for (const pausedUntil of [1764666000000, 'tomorrow', '', true]) {
+      const bad = { ...c, pausedUntil }
+      assert.isFalse(
+        isRealtimeMessage({ event: 'changed', change: { action: 'pause', ids: [] }, counts: bad }),
+        String(pausedUntil)
+      )
+      assert.isFalse(
+        isRealtimeMessage({ event: 'arrived', id: ID1, counts: bad }),
+        String(pausedUntil)
+      )
+    }
+  })
+
+  test('accepts counts carrying pausedUntil on every message', ({ assert }) => {
+    const paused = { ...c, pausedUntil: '2026-12-03T10:00:00.000Z' }
+    assert.isTrue(isRealtimeMessage({ event: 'arrived', id: ID1, counts: paused }))
+    assert.isTrue(
+      isRealtimeMessage({
+        event: 'changed',
+        change: { action: 'read', ids: [ID1] },
+        counts: paused,
+      })
+    )
+  })
+
   // Fails if a bulk change that touched no row (a "mark all" on nothing) is dropped: the
   // other tabs would miss its counts.
   test('accepts a change of no item from the bulk and batch actions', ({ assert }) => {

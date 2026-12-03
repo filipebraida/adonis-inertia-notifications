@@ -215,6 +215,14 @@ export type InboxCounts = {
    * the client reads again.
    */
   wakeAt?: string
+  /**
+   * When the user's pause ends (ISO); `null` when not paused. Absent while
+   * pausing is off in the config, or from a server older than it: the
+   * client then reads it as not paused. Read with the counts, so the rule
+   * "the newest `at` wins" orders a pause and a resume like any change. A
+   * past time reads as not paused: no job ends a pause.
+   */
+  pausedUntil?: string | null
 }
 
 /**
@@ -257,7 +265,13 @@ export interface InboxChange {
     | 'unsnooze'
     | 'mute'
     | 'unmute'
-  /** The items changed; `[]` for `mute` and `unmute`, which change a group. */
+    | 'pause'
+    | 'resume'
+  /**
+   * The items changed; `[]` for `mute` and `unmute`, which change a group,
+   * and for `pause` and `resume`, which change the user (the end of the
+   * pause travels in `counts.pausedUntil`).
+   */
   ids: string[]
   /** `snooze`: when the items come back (ISO). */
   until?: string
@@ -357,6 +371,18 @@ export type InboxSharedProp = {
   tabs: InboxTab[]
   /** Whether items can be selected for batch actions (the `/batch` route). */
   selectable: boolean
+  /**
+   * The pause menu's presets (minutes, or `'tomorrow'`, 8:00 the next day
+   * in the browser's time); `null` while pausing is off. Absent from a
+   * server older than it. Whether the user is paused is in
+   * `counts.pausedUntil`.
+   */
+  pause?: { presets: Array<number | 'tomorrow'> } | null
+  /**
+   * Whether the preferences routes answer (preferences are configured and
+   * some category offers a channel). Absent from a server older than it.
+   */
+  preferences?: boolean
 }
 
 /**
@@ -436,6 +462,54 @@ export type InboxMuteEntry = {
 export interface MutesResponse {
   mutes: InboxMuteEntry[]
   counts: InboxCounts
+}
+
+/**
+ * `GET /preferences`: the table of the user's choices in the current
+ * tenant, in config order. Labels and descriptions arrive translated.
+ * Absent choices read as the default (on, or off for an opt-in category),
+ * so the answer always holds a value for every cell. An alias, not an
+ * interface, so a page can receive it as a prop.
+ */
+export type PreferencesResponse = {
+  channels: Array<{
+    key: string
+    label: string
+    /** Whether the user can turn the whole channel off. */
+    globalSwitch: boolean
+    /** The channel's own switch, `true` when it has none. */
+    enabled: boolean
+    /** Reserved for the digests of a later release: always `false`. */
+    digest: false
+    /** The channel covers the inbox. */
+    inbox: boolean
+    /** The channel covers web push. */
+    push: boolean
+  }>
+  groups: Array<{ key: string; label: string; description: string | null }>
+  categories: Array<{
+    key: string
+    label: string
+    description: string | null
+    group: string | null
+    /** Always sent: shown on and not switchable. */
+    locked: boolean
+    /** The choice for each channel the category offers, by channel key. */
+    channels: Record<string, boolean>
+    /** Reserved for the digests of a later release: always `null`. */
+    frequency: null
+  }>
+}
+
+/**
+ * `POST /preferences` body: the choices to change, by category then
+ * channel, and the channels' own switches. Locked or unknown categories,
+ * channels a category does not offer and channels without a switch are
+ * ignored. Answers a `PreferencesResponse`.
+ */
+export type PreferencesUpdate = {
+  preferences?: Record<string, Record<string, boolean>>
+  channels?: Record<string, boolean>
 }
 
 /** `GET /counts` */

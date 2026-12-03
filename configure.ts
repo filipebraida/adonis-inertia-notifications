@@ -1,9 +1,43 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import type Configure from '@adonisjs/core/commands/configure'
 
 import { stubsRoot } from './stubs/main.js'
+
+type Codemods = Awaited<ReturnType<Configure['createCodemods']>>
+
+/**
+ * The migration folders the app's migrate reads, as Lucid finds them: the
+ * `migrations.paths` of the default connection in `config/database.ts`
+ * (an app may keep them in modules, as the starter kit does), else the
+ * app's migrations directory. Relative to the app root.
+ */
+function migrationFolders(command: Configure): string[] {
+  const app = command.app
+  const database = app.config.get<any>('database', null)
+  const paths = database?.connections?.[database?.connection]?.migrations?.paths
+  const folders = Array.isArray(paths)
+    ? paths.filter((path): path is string => typeof path === 'string' && path !== '')
+    : []
+  if (folders.length > 0) {
+    return folders.map((folder) => (isAbsolute(folder) ? app.relativePath(folder) : folder))
+  }
+  return [app.relativePath(app.migrationsPath()) || 'database/migrations']
+}
+
+/** The migrations already in the app, each with the folder it is in. */
+async function publishedMigrations(command: Configure, folders: string[]) {
+  const found: Array<{ folder: string; file: string }> = []
+  for (const folder of folders) {
+    const files = await readdir(command.app.makePath(folder)).catch(() => [] as string[])
+    for (const file of files) found.push({ folder, file })
+  }
+  return found
+}
+
+/** Whether a migration's source names a table, in any quote style (a formatter may rewrite them). */
+const names = (contents: string, word: string) => new RegExp(`(['"\`])${word}\\1`).test(contents)
 
 /**
  * An app that ran the first create migration lacks the lifecycle schema
@@ -13,22 +47,48 @@ import { stubsRoot } from './stubs/main.js'
  */
 async function publishLifecycle(
   command: Configure,
-  codemods: Awaited<ReturnType<Configure['createCodemods']>>,
-  createPath: string,
+  codemods: Codemods,
+  folder: string,
+  create: string,
   published: string[]
 ) {
-  const action = 'create database/migrations/*_inbox_lifecycle.ts'
+  const action = `create ${folder}/*_inbox_lifecycle.ts`
   if (published.some((file) => file.endsWith('_inbox_lifecycle.ts'))) {
     command.logger.action(action).skipped('already exists')
     return
   }
-  const contents = await readFile(createPath, 'utf8').catch(() => '')
-  // Any quote style: a formatter may have rewritten the published file.
-  if (/(['"`])throttled\1/.test(contents)) {
+  if (names(create, 'throttled')) {
     command.logger.action(action).skipped('the create migration already has it')
     return
   }
   await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_lifecycle.stub', {
+    folder,
+    time: Date.now(),
+  })
+}
+
+/**
+ * Same for the preferences table: an app whose create migration predates it
+ * gets the migration that creates it, once, next to the create one.
+ */
+async function publishPreferences(
+  command: Configure,
+  codemods: Codemods,
+  folder: string,
+  create: string,
+  published: string[]
+) {
+  const action = `create ${folder}/*_inbox_preferences.ts`
+  if (published.some((file) => file.endsWith('_inbox_preferences.ts'))) {
+    command.logger.action(action).skipped('already exists')
+    return
+  }
+  if (names(create, 'inbox_preferences')) {
+    command.logger.action(action).skipped('the create migration already has it')
+    return
+  }
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_preferences.stub', {
+    folder,
     time: Date.now(),
   })
 }
@@ -40,18 +100,29 @@ export async function configure(command: Configure) {
   /**
    * The migration file name carries a timestamp, so running configure again
    * would publish a second copy and the next migrate would fail with "table
-   * already exists". Publish it only once.
+   * already exists". Publish it only once, looking in every folder the
+   * app's migrate reads; the migrations that bring an older table up to
+   * date go next to it.
    */
-  const migrationsDir = command.app.migrationsPath()
-  const published = await readdir(migrationsDir).catch(() => [] as string[])
-  const create = published.find((file) => file.endsWith('_create_inbox_notifications_table.ts'))
+  const folders = migrationFolders(command)
+  const migrations = await publishedMigrations(command, folders)
+  const published = migrations.map(({ file }) => file)
+  const create = migrations.find(({ file }) =>
+    file.endsWith('_create_inbox_notifications_table.ts')
+  )
   if (create) {
     command.logger
-      .action('create database/migrations/*_create_inbox_notifications_table.ts')
+      .action(`create ${create.folder}/*_create_inbox_notifications_table.ts`)
       .skipped('already exists')
-    await publishLifecycle(command, codemods, join(migrationsDir, create), published)
+    const contents = await readFile(
+      join(command.app.makePath(create.folder), create.file),
+      'utf8'
+    ).catch(() => '')
+    await publishLifecycle(command, codemods, create.folder, contents, published)
+    await publishPreferences(command, codemods, create.folder, contents, published)
   } else {
     await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
+      folder: folders[0],
       time: Date.now(),
     })
   }

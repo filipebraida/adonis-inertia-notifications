@@ -17,6 +17,59 @@ export type InboxMetaValue = string | number | boolean
 export interface InboxCategoryConfig {
   /** Shown on the chip and in the panel; a translation key or a literal. */
   label: string
+  /** Shown under the label on the preferences screen; a translation key or a literal. */
+  description?: string
+  /**
+   * The preference channels (keys of `preferences.channels`) a user can
+   * turn this category on or off for. Defaults to every configured one.
+   */
+  channels?: string[]
+  /** The group (a key of `preferences.groups`) the category is listed under. */
+  group?: string
+  /** Always sent and never shown as a choice: account and security notices. */
+  locked?: boolean
+  /** Off until the user turns it on. A locked category is never opt-in. */
+  optIn?: boolean
+}
+
+/** A column of switches on the preferences screen. */
+export interface InboxPreferenceChannelConfig {
+  /** A translation key or a literal; defaults to the channel's key. */
+  label?: string
+  /** The Facteur channels this switch covers; defaults to `[key]`. */
+  via?: string[]
+  /** Whether the user can turn the whole channel off at once. Defaults to true. */
+  globalSwitch?: boolean
+}
+
+/** A heading the preferences screen lists categories under. */
+export interface InboxPreferenceGroupConfig {
+  /** A translation key or a literal. */
+  label: string
+  description?: string
+}
+
+/**
+ * Lets users choose, per category, which channels reach them. The
+ * categories themselves (and their `channels`, `group`, `locked`, `optIn`)
+ * are the entries of `categories`.
+ */
+export interface InboxPreferencesConfig {
+  /** The columns of the table, by key, in display order. */
+  channels: Record<string, InboxPreferenceChannelConfig>
+  /** The headings, by key, in display order. */
+  groups?: Record<string, InboxPreferenceGroupConfig>
+}
+
+/** A pause preset: minutes from now, or 8:00 tomorrow in the browser's time. */
+export type InboxPausePreset = number | 'tomorrow'
+
+export interface InboxPauseConfig {
+  /**
+   * The choices of the pause menu, in order: whole minutes (at most 366
+   * days) or `'tomorrow'`. Defaults to `[30, 60, 120, 'tomorrow']`.
+   */
+  presets?: InboxPausePreset[]
 }
 
 /**
@@ -124,6 +177,17 @@ export interface InboxConfig {
    * when left out or `null`.
    */
   throttleStore?: string | null
+  /**
+   * Per category and channel choices for each user. Off (no reads, no
+   * routes answering) until at least one channel is configured and a
+   * category offers one.
+   */
+  preferences?: InboxPreferencesConfig
+  /**
+   * Lets users pause notifications for a while: new items arrive quietly.
+   * Off by default; `{}` turns it on with the default presets.
+   */
+  pause?: false | InboxPauseConfig
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */
@@ -134,10 +198,53 @@ export interface InboxThrottleConfig {
   seconds: number
 }
 
-export type ResolvedInboxConfig = Required<Omit<InboxConfig, 'actions' | 'categoryFilter'>> & {
+/** A preference channel with its defaults filled in. */
+export interface ResolvedPreferenceChannel {
+  key: string
+  label: string
+  via: string[]
+  globalSwitch: boolean
+}
+
+export interface ResolvedPreferenceGroup {
+  key: string
+  label: string
+  description: string | null
+}
+
+/** A category of the preferences table: one that offers at least one channel. */
+export interface ResolvedPreferenceCategory {
+  key: string
+  label: string
+  description: string | null
+  group: string | null
+  /** The channels it offers, in the order of `preferences.channels`. */
+  channels: string[]
+  locked: boolean
+  /** Always false when `locked`. */
+  optIn: boolean
+}
+
+export interface ResolvedInboxPreferences {
+  channels: ResolvedPreferenceChannel[]
+  groups: ResolvedPreferenceGroup[]
+  categories: ResolvedPreferenceCategory[]
+}
+
+export interface ResolvedInboxPause {
+  presets: InboxPausePreset[]
+}
+
+export type ResolvedInboxConfig = Required<
+  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause'>
+> & {
   actions: Required<NonNullable<InboxConfig['actions']>>
   /** The chips, in order, each with its label; empty when there are none. */
   categoryFilter: Array<Required<InboxCategoryFilterEntry>>
+  /** `null` while preferences are off: no channel, or no category offers one. */
+  preferences: ResolvedInboxPreferences | null
+  /** `null` while pausing is off. */
+  pause: ResolvedInboxPause | null
 }
 
 export interface NotifiableRef {

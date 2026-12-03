@@ -48,6 +48,55 @@ export const lifecycle = {
   filter: 'snoozed' satisfies wire.NotificationListPageProps['filter'],
 }
 
+/**
+ * Compile-time: preferences and pause. Each line stops compiling if its
+ * field leaves the contract or changes shape.
+ */
+export const preferences = {
+  paused: {
+    unread: 0,
+    unseen: 0,
+    at: 0,
+    pausedUntil: '2026-12-03T10:00:00.000Z',
+  } satisfies wire.InboxCounts,
+  notPaused: { unread: 0, unseen: 0, at: 0, pausedUntil: null } satisfies wire.InboxCounts,
+  pause: { action: 'pause', ids: [] } satisfies wire.InboxChange,
+  resume: { action: 'resume', ids: [] } satisfies wire.InboxChange,
+  shared: {
+    pause: { presets: [30, 60, 120, 'tomorrow'] },
+    preferences: true,
+  } satisfies Pick<wire.InboxSharedProp, 'pause' | 'preferences'>,
+  response: {
+    channels: [
+      {
+        key: 'mail',
+        label: 'Email',
+        globalSwitch: true,
+        enabled: true,
+        digest: false,
+        inbox: false,
+        push: false,
+      },
+    ],
+    groups: [{ key: 'you', label: 'You', description: null }],
+    categories: [
+      {
+        key: 'account',
+        label: 'Account',
+        description: null,
+        group: 'you',
+        locked: true,
+        channels: { mail: true },
+        frequency: null,
+      },
+    ],
+  } satisfies wire.PreferencesResponse,
+  update: {
+    preferences: { team: { mail: false } },
+    channels: { mail: true },
+  } satisfies wire.PreferencesUpdate,
+}
+
 test.group('wire module', () => {
   test('imports and augments nothing, so a browser build can use it', async ({ assert }) => {
     assert.lengthOf(checks, 6)

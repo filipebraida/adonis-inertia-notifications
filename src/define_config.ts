@@ -1,5 +1,13 @@
 import { E_INBOX_INVALID_CONFIG } from './errors.js'
-import type { InboxCategoryFilterEntry, InboxConfig, ResolvedInboxConfig } from './types.js'
+import type {
+  InboxCategoryFilterEntry,
+  InboxConfig,
+  InboxPausePreset,
+  ResolvedInboxConfig,
+  ResolvedInboxPause,
+  ResolvedInboxPreferences,
+  ResolvedPreferenceCategory,
+} from './types.js'
 
 /**
  * Category and tab keys: a letter first, so a key never looks like an
@@ -18,6 +26,36 @@ const META_KEY = /^\w+$/
 const RESERVED_TABS = new Set(['all', 'unread', 'archived', 'snoozed'])
 
 const isLabel = (value: unknown) => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * Category and channel keys are stored in the preferences table, whose
+ * columns hold 100 characters; `*` stands there for "every category" and
+ * "every channel".
+ */
+const MAX_PREFERENCE_KEY = 100
+const ANY = '*'
+
+/** A pause lasts at most 366 days, like a snooze: in minutes. */
+const MAX_PAUSE_MINUTES = 366 * 24 * 60
+const DEFAULT_PAUSE_PRESETS: InboxPausePreset[] = [30, 60, 120, 'tomorrow']
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string' && entry !== '')
+
+/** What is wrong with a key of a preference channel or group. */
+function preferenceKeyProblem(kind: string, key: string): string | null {
+  if (key === ANY) return `${kind} "${key}" is reserved: "*" stands for every ${kind}`
+  if (key.length > MAX_PREFERENCE_KEY) {
+    return `${kind} "${key}" is longer than ${MAX_PREFERENCE_KEY} characters`
+  }
+  if (!KEY.test(key)) {
+    return `${kind} "${key}" must start with a letter and only use letters, digits, "-" and "_"`
+  }
+  return null
+}
 
 /**
  * The chips of the category filter, each with its label, and what is wrong
@@ -74,7 +112,9 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
   const categories = Object.keys(config.categories)
 
   for (const key of categories) {
-    if (!KEY.test(key)) {
+    if (key === ANY) {
+      problems.push(`category "${key}" is reserved: "*" stands for every category`)
+    } else if (!KEY.test(key)) {
       problems.push(
         `category "${key}" must start with a letter and only use letters, digits, "-" and "_"`
       )
@@ -174,13 +214,215 @@ function throttleProblems(config: ResolvedInboxConfig): string[] {
 }
 
 /**
+ * The provider resolves the config of `config/inbox.ts`, which is already
+ * resolved, once more: a resolved `preferences` (lists where the input has
+ * objects by key) is read back as the input it came from, and `null` as
+ * none.
+ */
+function asPreferencesInput(value: unknown): InboxConfig['preferences'] {
+  if (value === null || value === undefined) return undefined
+  if (!isPlainObject(value) || !Array.isArray(value.channels)) {
+    return value as InboxConfig['preferences']
+  }
+  const resolved = value as unknown as ResolvedInboxPreferences
+  return {
+    channels: Object.fromEntries(
+      resolved.channels.map(({ key, label, via, globalSwitch }) => [
+        key,
+        { label, via, globalSwitch },
+      ])
+    ),
+    groups: Object.fromEntries(
+      (resolved.groups ?? []).map(({ key, label, description }) => [
+        key,
+        description === null ? { label } : { label, description },
+      ])
+    ),
+  }
+}
+
+/**
+ * The preferences table: its channels, groups and the categories that offer
+ * a channel, with every default filled in, and what is wrong with the
+ * config. `null` when there is nothing to choose: no channel, or no
+ * category offering one. The preference fields of a category are checked
+ * even then, so a category naming a channel nobody configured fails at
+ * boot instead of being ignored.
+ */
+function resolvePreferences(config: InboxConfig): {
+  preferences: ResolvedInboxPreferences | null
+  problems: string[]
+} {
+  const problems: string[] = []
+  const given = asPreferencesInput(config.preferences)
+  if (given !== undefined && !isPlainObject(given)) {
+    return { preferences: null, problems: ['"preferences" must be { channels, groups? }'] }
+  }
+  if (given !== undefined && given.channels !== undefined && !isPlainObject(given.channels)) {
+    problems.push('"preferences.channels" must be an object of channels by key')
+  }
+  if (given !== undefined && given.groups !== undefined && !isPlainObject(given.groups)) {
+    problems.push('"preferences.groups" must be an object of groups by key')
+  }
+  const channelEntries = isPlainObject(given?.channels) ? Object.entries(given.channels) : []
+  const groupEntries = isPlainObject(given?.groups) ? Object.entries(given.groups) : []
+
+  const channels: ResolvedInboxPreferences['channels'] = []
+  for (const [key, channel] of channelEntries) {
+    const keyProblem = preferenceKeyProblem('channel', key)
+    if (keyProblem) problems.push(keyProblem)
+    if (!isPlainObject(channel)) {
+      problems.push(`channel "${key}" must be { label?, via?, globalSwitch? }`)
+      continue
+    }
+    if (channel.label !== undefined && !isLabel(channel.label)) {
+      problems.push(`channel "${key}": label must be a non-empty string`)
+    }
+    if (channel.via !== undefined && (!isStringList(channel.via) || channel.via.length === 0)) {
+      problems.push(`channel "${key}": via must list at least one Facteur channel name`)
+    }
+    if (channel.globalSwitch !== undefined && typeof channel.globalSwitch !== 'boolean') {
+      problems.push(`channel "${key}": globalSwitch must be a boolean`)
+    }
+    channels.push({
+      key,
+      label: typeof channel.label === 'string' ? channel.label : key,
+      via: isStringList(channel.via) && channel.via.length > 0 ? [...channel.via] : [key],
+      globalSwitch: typeof channel.globalSwitch === 'boolean' ? channel.globalSwitch : true,
+    })
+  }
+
+  const groups: ResolvedInboxPreferences['groups'] = []
+  for (const [key, group] of groupEntries) {
+    const keyProblem = preferenceKeyProblem('group', key)
+    if (keyProblem) problems.push(keyProblem)
+    if (!isPlainObject(group) || !isLabel(group.label)) {
+      problems.push(`group "${key}" needs a label`)
+      continue
+    }
+    if (group.description !== undefined && typeof group.description !== 'string') {
+      problems.push(`group "${key}": description must be a string`)
+    }
+    groups.push({
+      key,
+      label: String(group.label),
+      description: typeof group.description === 'string' ? group.description : null,
+    })
+  }
+
+  const channelKeys = channels.map((c) => c.key)
+  const groupKeys = new Set(groups.map((g) => g.key))
+  const categories: ResolvedPreferenceCategory[] = []
+  for (const [key, category] of Object.entries(config.categories ?? {})) {
+    if (!isPlainObject(category)) continue
+    if (given !== undefined && key.length > MAX_PREFERENCE_KEY) {
+      problems.push(`category "${key}" is longer than ${MAX_PREFERENCE_KEY} characters`)
+    }
+    if (category.description !== undefined && typeof category.description !== 'string') {
+      problems.push(`category "${key}": description must be a string`)
+    }
+    for (const flag of ['locked', 'optIn'] as const) {
+      if (category[flag] !== undefined && typeof category[flag] !== 'boolean') {
+        problems.push(`category "${key}": ${flag} must be a boolean`)
+      }
+    }
+    let offered = channelKeys
+    if (category.channels !== undefined) {
+      if (!isStringList(category.channels)) {
+        problems.push(`category "${key}": channels must be a list of preference channel keys`)
+      } else {
+        const seen = new Set<string>()
+        for (const channel of category.channels) {
+          if (!channelKeys.includes(channel)) {
+            problems.push(
+              `category "${key}" offers the channel "${channel}", which is not in "preferences.channels"`
+            )
+          }
+          if (seen.has(channel))
+            problems.push(`category "${key}" lists "${channel}" more than once`)
+          seen.add(channel)
+        }
+        // In the order of the columns, whatever the order given.
+        offered = channelKeys.filter((channel) => seen.has(channel))
+      }
+    }
+    if (category.group !== undefined) {
+      if (typeof category.group !== 'string' || !groupKeys.has(category.group)) {
+        problems.push(
+          `category "${key}" is in the group "${String(category.group)}", which is not in "preferences.groups"`
+        )
+      }
+    }
+    if (offered.length === 0) continue
+    const locked = category.locked === true
+    categories.push({
+      key,
+      label: category.label,
+      description: category.description ?? null,
+      group: category.group ?? null,
+      channels: [...offered],
+      locked,
+      // A locked category is always sent: it cannot start off.
+      optIn: !locked && category.optIn === true,
+    })
+  }
+
+  const on = channels.length > 0 && categories.length > 0
+  return { preferences: on ? { channels, groups, categories } : null, problems }
+}
+
+/**
+ * The pause menu: `null` while pausing is off, otherwise its presets in
+ * order, each once, whole minutes within the cap or `'tomorrow'`.
+ */
+function resolvePause(pause: InboxConfig['pause'] | null): {
+  pause: ResolvedInboxPause | null
+  problems: string[]
+} {
+  // `null` is what a resolved config holds for "off" (see `asPreferencesInput`).
+  if (pause === undefined || pause === false || pause === null) {
+    return { pause: null, problems: [] }
+  }
+  if (!isPlainObject(pause)) {
+    return { pause: null, problems: ['"pause" must be false or { presets? }'] }
+  }
+  if (pause.presets === undefined)
+    return { pause: { presets: [...DEFAULT_PAUSE_PRESETS] }, problems: [] }
+  if (!Array.isArray(pause.presets) || pause.presets.length === 0) {
+    return { pause: null, problems: ['"pause.presets" must list at least one preset'] }
+  }
+  const problems: string[] = []
+  const presets: InboxPausePreset[] = []
+  for (const preset of pause.presets as unknown[]) {
+    const valid =
+      preset === 'tomorrow' ||
+      (Number.isInteger(preset) &&
+        (preset as number) > 0 &&
+        (preset as number) <= MAX_PAUSE_MINUTES)
+    if (!valid) {
+      problems.push(
+        `"pause.presets" entry ${JSON.stringify(preset) ?? String(preset)} must be 'tomorrow' or whole minutes from 1 to ${MAX_PAUSE_MINUTES}`
+      )
+      continue
+    }
+    if (!presets.includes(preset as InboxPausePreset)) presets.push(preset as InboxPausePreset)
+  }
+  return { pause: { presets }, problems }
+}
+
+/**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
-export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
+export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): ResolvedInboxConfig {
+  // A resolved config is resolved again by the provider: it reads as the
+  // input it came from, but for `preferences` and `pause` (see `asPreferencesInput`).
+  const config = given as InboxConfig
   const { chips, problems: chipProblems } = categoryChips(config.categoryFilter, {
     ...config.categories,
   })
+  const { preferences, problems: preferenceProblems } = resolvePreferences(config)
+  const { pause, problems: pauseProblems } = resolvePause(config.pause)
   const resolved: ResolvedInboxConfig = {
     table: config.table ?? 'inbox_notifications',
     notifiableType: config.notifiableType ?? 'users',
@@ -207,6 +449,8 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     mutesTable: config.mutesTable ?? 'inbox_mutes',
     throttle: { ...config.throttle },
     throttleStore: config.throttleStore ?? null,
+    preferences,
+    pause,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -215,7 +459,13 @@ export function defineConfig(config: InboxConfig = {}): ResolvedInboxConfig {
     ])
   }
 
-  const problems = [...centerProblems(resolved), ...chipProblems, ...throttleProblems(resolved)]
+  const problems = [
+    ...centerProblems(resolved),
+    ...chipProblems,
+    ...throttleProblems(resolved),
+    ...preferenceProblems,
+    ...pauseProblems,
+  ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   return resolved

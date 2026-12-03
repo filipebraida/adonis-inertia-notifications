@@ -64,10 +64,18 @@ const LOG_PREFIX = '[adonis-inertia-notifications]'
 /** Changes that only ever come for one item, never from a bulk or batch request. */
 const PER_ITEM_ACTIONS = new Set(['complete', 'update', 'retract'])
 
+/** Pausing and resuming change the user: no item, the end in the counts. */
+const USER_ACTIONS = new Set(['pause', 'resume'])
+
+const isTime = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value))
+
 function isCounts(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
   const c = value as Record<string, unknown>
-  return typeof c.unread === 'number' && typeof c.unseen === 'number'
+  // `pausedUntil` is absent (pausing off, or an older server), `null` (not
+  // paused) or a time the client can set a timer for.
+  const pausedUntil = c.pausedUntil === undefined || c.pausedUntil === null || isTime(c.pausedUntil)
+  return typeof c.unread === 'number' && typeof c.unseen === 'number' && pausedUntil
 }
 
 /**
@@ -91,7 +99,10 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   }
   if (m.event !== 'changed' || typeof m.change !== 'object' || m.change === null) return false
   const change = m.change as Record<string, unknown>
-  if (typeof change.action !== 'string' || !isAppliedAction(change.action)) return false
+  if (typeof change.action !== 'string') return false
+  // The store applies nothing to items for these, only their counts.
+  if (USER_ACTIONS.has(change.action)) return Array.isArray(change.ids) && change.ids.length === 0
+  if (!isAppliedAction(change.action)) return false
   if (!Array.isArray(change.ids) || !change.ids.every((id) => typeof id === 'string')) return false
   // Muting changes a group: its `ids` are empty and its group must be named,
   // or the store would apply a change to nothing it can find. Every other
@@ -105,7 +116,7 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
   if (change.group !== undefined && typeof change.group !== 'string') return false
   // A snooze without its time is not one the store can apply.
   if (change.action === 'snooze') {
-    return typeof change.until === 'string' && !Number.isNaN(Date.parse(change.until))
+    return isTime(change.until)
   }
   return true
 }

@@ -15,6 +15,8 @@ import type {
   InboxResult,
   InboxSharedProp,
   NotificationListPageProps,
+  PreferencesResponse,
+  PreferencesUpdate,
 } from '../../src/wire.js'
 
 /** Fails to compile unless `Value` is assignable to `Target`. */
@@ -25,6 +27,21 @@ export type ItemIsJson = Assignable<InboxItem, JSONDataTypes>
 export type ActionIsJson = Assignable<ActionData, JSONDataTypes>
 export type ResultIsJson = Assignable<InboxResult, JSONDataTypes>
 export type SharedPropIsJson = Assignable<InboxSharedProp, JSONDataTypes>
+
+// Preferences can be handed to a page as a prop (no spinner before the
+// table on the server render), and the shared prop keeps being JSON with
+// the pause and preferences fields set.
+export type PreferencesAreJson = Assignable<PreferencesResponse, JSONDataTypes>
+export type PreferencesArePageProps = Assignable<
+  { preferences: PreferencesResponse },
+  ComponentProps
+>
+export type UpdateIsJson = Assignable<PreferencesUpdate, JSONDataTypes>
+export const sharedWithPause = {
+  pause: { presets: [30, 'tomorrow'] },
+  preferences: true,
+} satisfies Pick<InboxSharedProp, 'pause' | 'preferences'>
+export const sharedWithoutPause: Pick<InboxSharedProp, 'pause'> = { pause: null }
 
 // The page's props are what `@adonisjs/inertia` 5 asks of a component
 // (`InertiaPages[page] extends ComponentProps`, a record of JSON values)...

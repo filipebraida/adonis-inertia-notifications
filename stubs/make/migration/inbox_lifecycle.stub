@@ -1,5 +1,5 @@
 {{{
-  exports({ to: app.migrationsPath(time + '_inbox_lifecycle.ts') })
+  exports({ to: app.makePath(folder, time + '_inbox_lifecycle.ts') })
 }}}
 import { BaseSchema } from '@adonisjs/lucid/schema'
 

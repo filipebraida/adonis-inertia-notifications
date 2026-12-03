@@ -25,8 +25,19 @@ export { flashToasts } from './src/toast/flash.js'
 export * as errors from './src/errors.js'
 export type {
   InboxConfig,
+  InboxCategoryConfig,
   InboxThrottleConfig,
+  InboxPreferencesConfig,
+  InboxPreferenceChannelConfig,
+  InboxPreferenceGroupConfig,
+  InboxPauseConfig,
+  InboxPausePreset,
   ResolvedInboxConfig,
+  ResolvedInboxPreferences,
+  ResolvedPreferenceChannel,
+  ResolvedPreferenceGroup,
+  ResolvedPreferenceCategory,
+  ResolvedInboxPause,
   NotifiableRef,
   InboxBroadcaster,
 } from './src/types.js'

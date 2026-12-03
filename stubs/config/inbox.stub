@@ -41,9 +41,13 @@ export default defineConfig({
 
   // The keys given to .category(), with their labels (translation keys or
   // literal texts), in display order. Each gets an unread count.
+  // With preferences on, a category also takes a description, the
+  // channels it offers (all by default), a group, locked (always sent, no
+  // switch) and optIn (off until the user turns it on).
   // categories: {
   //   billing: { label: 'Billing' },
   //   deploys: { label: 'Deploys' },
+  //   account: { label: 'Account', locked: true },
   // },
 
   // Show the categories as filter chips in the panel: true for every category,
@@ -72,4 +76,20 @@ export default defineConfig({
 
   // The store of config/limiter.ts the throttle counts in; its default store when unset.
   // throttleStore: 'redis',
+
+  // Let users choose, per category, which channels reach them. Each channel
+  // is a column of switches: via lists the Facteur channels it covers (its
+  // key by default) and globalSwitch lets the user turn it all off (true by
+  // default). Off until a channel is configured and a category offers it.
+  // preferences: {
+  //   channels: {
+  //     inbox: { label: 'In the app' },
+  //     mail: { label: 'Email', via: ['mail'] },
+  //   },
+  //   groups: { work: { label: 'Work' } },
+  // },
+
+  // Let users pause notifications for a while: new items arrive quietly.
+  // The presets are minutes, or 'tomorrow' (8:00 the next day). Off by default.
+  // pause: { presets: [30, 60, 120, 'tomorrow'] },
 })

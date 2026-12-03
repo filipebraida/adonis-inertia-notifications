@@ -29,6 +29,8 @@ test.group('defineConfig', () => {
       mutesTable: 'inbox_mutes',
       throttle: {},
       throttleStore: null,
+      preferences: null,
+      pause: null,
     })
   })
 
@@ -289,5 +291,354 @@ test.group('defineConfig', () => {
       () => defineConfig({ tabs: [{ key: 'everything', label: 'X', meta: {} }] }),
       /matches everything/
     )
+  })
+})
+
+/** A category config with preferences, as the README shows it. */
+const channels = {
+  inbox: { label: 'notifications.channels.inbox' },
+  mail: { label: 'notifications.channels.mail', via: ['mail', 'ses'], globalSwitch: false },
+}
+
+test.group('defineConfig | preferences', () => {
+  // Fails if preferences stop being off by default: an app that never
+  // configured them would pay for a read on every send.
+  test('are off without the block, without channels, or when no category offers one', ({
+    assert,
+  }) => {
+    assert.isNull(defineConfig({}).preferences)
+    assert.isNull(defineConfig({ categories: { billing: { label: 'Billing' } } }).preferences)
+    assert.isNull(
+      defineConfig({
+        categories: { billing: { label: 'Billing' } },
+        preferences: { channels: {} },
+      }).preferences
+    )
+    // Channels but no category: nothing to choose.
+    assert.isNull(defineConfig({ preferences: { channels } }).preferences)
+    // Every category offers no channel.
+    assert.isNull(
+      defineConfig({
+        categories: { billing: { label: 'Billing', channels: [] } },
+        preferences: { channels },
+      }).preferences
+    )
+  })
+
+  // Fails if a default changes: via is the key, the switch is on, a category
+  // offers every channel, nothing is locked or opt-in.
+  test('fill in the defaults of channels and categories', ({ assert }) => {
+    const config = defineConfig({
+      categories: { billing: { label: 'Billing' } },
+      preferences: { channels: { inbox: {}, mail: { label: 'Email' } } },
+    })
+    assert.deepEqual(config.preferences, {
+      channels: [
+        { key: 'inbox', label: 'inbox', via: ['inbox'], globalSwitch: true },
+        { key: 'mail', label: 'Email', via: ['mail'], globalSwitch: true },
+      ],
+      groups: [],
+      categories: [
+        {
+          key: 'billing',
+          label: 'Billing',
+          description: null,
+          group: null,
+          channels: ['inbox', 'mail'],
+          locked: false,
+          optIn: false,
+        },
+      ],
+    })
+  })
+
+  test('keep what is given, in config order, with groups', ({ assert }) => {
+    const config = defineConfig({
+      categories: {
+        account: { label: 'Account', locked: true, group: 'you' },
+        // Listed in another order than the channels: the columns keep theirs.
+        team: { label: 'Team', description: 'Invites', channels: ['mail', 'inbox'], optIn: true },
+        comments: { label: 'Comments', channels: ['inbox'], group: 'work' },
+      },
+      preferences: {
+        channels,
+        groups: {
+          work: { label: 'Work' },
+          you: { label: 'You', description: 'About your account' },
+        },
+      },
+    })
+    assert.deepEqual(config.preferences, {
+      channels: [
+        { key: 'inbox', label: 'notifications.channels.inbox', via: ['inbox'], globalSwitch: true },
+        {
+          key: 'mail',
+          label: 'notifications.channels.mail',
+          via: ['mail', 'ses'],
+          globalSwitch: false,
+        },
+      ],
+      groups: [
+        { key: 'work', label: 'Work', description: null },
+        { key: 'you', label: 'You', description: 'About your account' },
+      ],
+      categories: [
+        {
+          key: 'account',
+          label: 'Account',
+          description: null,
+          group: 'you',
+          channels: ['inbox', 'mail'],
+          locked: true,
+          optIn: false,
+        },
+        {
+          key: 'team',
+          label: 'Team',
+          description: 'Invites',
+          group: null,
+          channels: ['inbox', 'mail'],
+          locked: false,
+          optIn: true,
+        },
+        {
+          key: 'comments',
+          label: 'Comments',
+          description: null,
+          group: 'work',
+          channels: ['inbox'],
+          locked: false,
+          optIn: false,
+        },
+      ],
+    })
+    // The categories stay where they were, with their new fields, for the
+    // chips, the counts and the tabs.
+    assert.deepEqual(Object.keys(config.categories), ['account', 'team', 'comments'])
+    assert.equal(config.categories.team.label, 'Team')
+  })
+
+  // Fails if a locked category can read as opt-in: it would start off for
+  // everyone, and nobody could turn it on.
+  test('locked wins over optIn', ({ assert }) => {
+    const config = defineConfig({
+      categories: { account: { label: 'Account', locked: true, optIn: true } },
+      preferences: { channels },
+    })
+    assert.include(config.preferences!.categories[0], { locked: true, optIn: false })
+  })
+
+  test('a category that offers no channel is left out of the table', ({ assert }) => {
+    const config = defineConfig({
+      categories: {
+        billing: { label: 'Billing' },
+        system: { label: 'System', channels: [] },
+      },
+      preferences: { channels },
+    })
+    assert.deepEqual(
+      config.preferences!.categories.map((c) => c.key),
+      ['billing']
+    )
+  })
+
+  // Fails if a category with only a label stops being valid next to
+  // preferences, or the old shape of the config breaks.
+  test('a category with only a label stays valid, with or without preferences', ({ assert }) => {
+    assert.doesNotThrow(() => defineConfig({ categories: { billing: { label: 'Billing' } } }))
+    assert.doesNotThrow(() =>
+      defineConfig({ categories: { billing: { label: 'Billing' } }, preferences: { channels } })
+    )
+  })
+
+  test('reject a category channel or group that is not configured, naming it', ({ assert }) => {
+    assert.throws(
+      () =>
+        defineConfig({
+          categories: { billing: { label: 'Billing', channels: ['sms'] } },
+          preferences: { channels },
+        }),
+      /category "billing".*"sms"/
+    )
+    // Without preferences no channel is configured.
+    assert.throws(
+      () => defineConfig({ categories: { billing: { label: 'Billing', channels: ['inbox'] } } }),
+      /category "billing".*"inbox"/
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories: { billing: { label: 'Billing', group: 'money' } },
+          preferences: { channels, groups: { work: { label: 'Work' } } },
+        }),
+      /category "billing".*"money"/
+    )
+    assert.throws(
+      () => defineConfig({ categories: { billing: { label: 'Billing', group: 'money' } } }),
+      /category "billing".*"money"/
+    )
+  })
+
+  // Fails if "*" can be a key: it stands for "every category" or "every
+  // channel" in the stored rows.
+  test('reject "*" as a channel, group or category key', ({ assert }) => {
+    const label = { label: 'X' }
+    assert.throws(
+      () =>
+        defineConfig({
+          categories: { billing: label },
+          preferences: { channels: { '*': {} } },
+        }),
+      /channel "\*"/
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories: { billing: label },
+          preferences: { channels, groups: { '*': label } },
+        }),
+      /group "\*"/
+    )
+    assert.throws(
+      () => defineConfig({ categories: { '*': label }, preferences: { channels } }),
+      /category "\*"/
+    )
+  })
+
+  // Fails if a key longer than the preference columns (100 characters) gets
+  // through: the database would refuse it, or MySQL cut it short.
+  test('reject a key longer than 100 characters, naming it', ({ assert }) => {
+    const long = `k${'x'.repeat(100)}`
+    const fits = `k${'x'.repeat(99)}`
+    const label = { label: 'X' }
+    assert.throws(
+      () =>
+        defineConfig({ categories: { billing: label }, preferences: { channels: { [long]: {} } } }),
+      new RegExp(`channel "${long}".*100`)
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories: { billing: label },
+          preferences: { channels, groups: { [long]: label } },
+        }),
+      new RegExp(`group "${long}".*100`)
+    )
+    assert.throws(
+      () => defineConfig({ categories: { [long]: label }, preferences: { channels } }),
+      new RegExp(`category "${long}".*100`)
+    )
+    assert.doesNotThrow(() =>
+      defineConfig({
+        categories: { [fits]: label },
+        preferences: { channels: { [fits]: {} }, groups: { [fits]: label } },
+      })
+    )
+  })
+
+  test('reject fields of the wrong type', ({ assert }) => {
+    const base = { preferences: { channels } }
+    for (const [category, pattern] of [
+      [{ label: 'B', locked: 'yes' }, /locked/],
+      [{ label: 'B', optIn: 1 }, /optIn/],
+      [{ label: 'B', channels: 'inbox' }, /channels/],
+      [{ label: 'B', description: 3 }, /description/],
+    ] as const) {
+      assert.throws(
+        () => defineConfig({ ...base, categories: { billing: category as any } }),
+        pattern
+      )
+    }
+    const categories = { billing: { label: 'B' } }
+    assert.throws(
+      () => defineConfig({ categories, preferences: { channels: { mail: { via: [] } } } }),
+      /channel "mail".*via/
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories,
+          preferences: { channels: { mail: { globalSwitch: 1 as any } } },
+        }),
+      /channel "mail".*globalSwitch/
+    )
+    assert.throws(
+      () =>
+        defineConfig({ categories, preferences: { channels, groups: { work: { label: '' } } } }),
+      /group "work".*label/
+    )
+    assert.throws(() => defineConfig({ categories, preferences: 'yes' as any }), /preferences/)
+  })
+
+  // Fails if the provider's second pass (it resolves the resolved config
+  // again) changes or refuses preferences and pause.
+  test('a resolved config goes through again unchanged', ({ assert }) => {
+    for (const config of [
+      defineConfig({}),
+      defineConfig({ pause: {} }),
+      defineConfig({
+        categories: {
+          account: { label: 'Account', locked: true, group: 'you' },
+          team: { label: 'Team', channels: ['mail'], optIn: true },
+        },
+        preferences: { channels, groups: { you: { label: 'You', description: 'Yours' } } },
+        pause: { presets: ['tomorrow', 15] },
+      }),
+    ]) {
+      assert.deepEqual(defineConfig(config as any), config)
+    }
+  })
+
+  test('report the problems with the invalid-config code', ({ assert }) => {
+    try {
+      defineConfig({ preferences: { channels: { '*': {} } } })
+      assert.fail('should throw')
+    } catch (error) {
+      assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
+    }
+  })
+})
+
+test.group('defineConfig | pause', () => {
+  // Fails if pausing is on without being asked for.
+  test('is off without the block, or with false', ({ assert }) => {
+    assert.isNull(defineConfig({}).pause)
+    assert.isNull(defineConfig({ pause: false }).pause)
+  })
+
+  test('defaults its presets', ({ assert }) => {
+    assert.deepEqual(defineConfig({ pause: {} }).pause, { presets: [30, 60, 120, 'tomorrow'] })
+  })
+
+  // Pausing works without preferences: it needs the table, not the config.
+  test('needs no preferences', ({ assert }) => {
+    const config = defineConfig({ pause: { presets: [15] } })
+    assert.isNull(config.preferences)
+    assert.deepEqual(config.pause, { presets: [15] })
+  })
+
+  test('keeps the given presets in order, without duplicates', ({ assert }) => {
+    assert.deepEqual(
+      defineConfig({ pause: { presets: ['tomorrow', 45, 45, 'tomorrow', 5] } }).pause,
+      {
+        presets: ['tomorrow', 45, 5],
+      }
+    )
+  })
+
+  // Fails if a preset the routes would refuse (not whole minutes, past the
+  // 366-day cap) gets through to the menu.
+  test('rejects presets that are not positive whole minutes up to 366 days', ({ assert }) => {
+    for (const preset of [0, -5, 1.5, Number.NaN, Infinity, '30', 'later', null, 366 * 1440 + 1]) {
+      assert.throws(
+        () => defineConfig({ pause: { presets: [preset as any] } }),
+        /pause/,
+        String(preset)
+      )
+    }
+    assert.doesNotThrow(() => defineConfig({ pause: { presets: [366 * 1440] } }))
+    assert.throws(() => defineConfig({ pause: { presets: [] } }), /pause/)
+    assert.throws(() => defineConfig({ pause: { presets: 30 as any } }), /pause/)
+    assert.throws(() => defineConfig({ pause: true as any }), /pause/)
   })
 })
