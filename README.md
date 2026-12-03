@@ -61,6 +61,10 @@ What you get:
   with no scheduler to run), mute a thread, collapse a burst of sends into
   one item with its actors ("Sophie and 3 others"), throttle a noisy
   category, and import the notifications you already have.
+- **Preferences and pause** — users choose, per category and channel,
+  what reaches them (locked and opt-in categories, a switch per channel),
+  and pause their notifications for a while. Both are optional: off until
+  configured.
 - **Shared prop** — every Inertia page receives the counts and the newest ids;
   the list itself is fetched as JSON when the panel opens.
 - **Toasts** — `ctx.toast` survives redirects (session flash), shows on the
@@ -93,7 +97,9 @@ node ace add adonis-inertia-notifications
 
 - publishes `config/inbox.ts` and the `create_inbox_notifications_table`
   migration (or, in an app that already has an older one, the
-  `inbox_lifecycle` migration: see [Upgrading an existing install](#upgrading-an-existing-install-inbox_lifecycle));
+  `inbox_lifecycle` and `inbox_preferences` migrations it lacks: see
+  [Upgrading an existing install](#upgrading-an-existing-install-inbox_lifecycle)
+  and [the preferences table](#upgrading-the-preferences-table-inbox_preferences));
 - registers the provider and the commands in `adonisrc.ts`;
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps below.
@@ -121,8 +127,9 @@ the table and migrate again; the
 [CHANGELOG](CHANGELOG.md) has the steps.
 
 The migrations create the default table names (`inbox_notifications`,
-`inbox_mutes`). With another `table` or `mutesTable` in `config/inbox.ts`,
-edit the published migrations before running them.
+`inbox_mutes`) and `inbox_preferences`, whose name is fixed. With another
+`table` or `mutesTable` in `config/inbox.ts`, edit the published
+migrations before running them.
 
 ### Upgrading an existing install (`inbox_lifecycle`)
 
@@ -168,6 +175,46 @@ migration. On MySQL every index fits the 3072-byte key limit (the widest,
 `inbox_notifications_collapse`: three 100-character owner columns, the
 255-character group and a timestamp, about 2.2 KB in utf8mb4), and `TIMESTAMP`
 columns end in 2038, which is why a snooze is at most 366 days long.
+
+### Upgrading: the preferences table (`inbox_preferences`)
+
+> **Required before you deploy with `preferences` or `pause` turned on.**
+> Both live in `inbox_preferences`. Without the table, with `preferences`
+> on, every read of the choices fails: the sends still go out on every
+> channel (the read fails open and is logged) and the preferences routes
+> answer 500. With `pause` on, every read of the counts fails: the routes
+> that answer counts fail, the shared prop is `null` and the realtime
+> messages are dropped. An app with neither turned on never reads the
+> table.
+
+The create migration of this version creates it. An app whose create
+migration is older gets it from configure:
+
+```sh
+node ace configure adonis-inertia-notifications
+node ace migration:run
+```
+
+It publishes `<time>_inbox_preferences.ts` next to the create migration,
+in whichever folder that one is (the `migrations.paths` of the default
+connection in `config/database.ts`, or `database/migrations`), only when
+the create migration does not create the table and no
+`*_inbox_preferences.ts` is there yet. Or copy
+`stubs/make/migration/inbox_preferences.stub` of the package by hand. It
+creates `inbox_preferences`, whose name is fixed:
+
+- `id`; `notifiable_type`, `notifiable_id` and `tenant_id` (100
+  characters, the tenant `''` when there is none); `category` and
+  `channel` (100 characters); `enabled` (boolean, nullable); `settings`
+  (JSON, nullable); `created_at`, `updated_at`;
+- the unique index `inbox_preferences_unique` over the owner, the tenant,
+  the category and the channel (five 100-character columns, 2000 bytes on
+  MySQL).
+
+A row is a choice the user made (a category on a channel), a channel's own
+switch (category `*`), or the person's settings (category and channel `*`,
+tenant `''`), which hold the pause. `*` is therefore refused as a key in
+the config. Its `down()` drops the table.
 
 ## Setup
 
@@ -676,7 +723,8 @@ channel.
   channels, so a target given only through `.via({ inbox: {...} })` is not
   seen: such a send goes out on every channel, and only the inbox channel
   skips. A notifiable without an inbox target, or a class without
-  `asInboxMessage()`, is sent as usual.
+  `asInboxMessage()`, is sent as usual by these rules (the
+  [preferences](#preferences) still apply to it).
 - It **fails open**: if the check throws (the database is down, the builder
   throws), the error is logged through the app's logger and the send goes
   on, on every channel. The inbox channel then fails on its own. Losing a
@@ -685,7 +733,338 @@ channel.
   `target`); a builder that returns something else than an `InboxMessage`
   is logged as such.
 - A class with Facteur's `critical` goes through a muted thread, whether or
-  not its `asInboxMessage()` calls `.from(this)`.
+  not its `asInboxMessage()` calls `.from(this)`, and so does a category
+  the config marks `locked`, whichever way the class names it (see below).
+- With [preferences](#preferences) configured, it also skips, one by one,
+  the channels the recipient switched off for the notification's category.
+
+### Preferences
+
+Users choose, in a table of categories by channels, what reaches them and
+how: comments in the app but not by email, product news not at all. A
+category can be **locked** (always sent and shown without a switch, for
+account and security notices) or **opt-in** (off until the user turns it
+on), and a channel can have a switch of its own that turns it off for
+every category at once. It is optional: an app that configures no
+preferences reads nothing more on a send, gets no new key in the shared
+prop, and `<NotificationPreferences>` renders nothing.
+
+**Turning it on**
+
+1. Run the `inbox_preferences` migration before you deploy: a new install
+   already has it, an older one gets it from `configure` (see
+   [Upgrading: the preferences table](#upgrading-the-preferences-table-inbox_preferences)).
+2. Describe the table in `config/inbox.ts`: the preference fields go on
+   the `categories` you already have, the channels and groups in a
+   `preferences` block.
+3. Extend the notification classes that also send by mail (or any channel
+   other than the inbox) with [`withInboxRules()`](#every-channel-withinboxrules).
+   Without it only the inbox applies the choices: the class keeps sending
+   mail for a category the user switched off.
+4. Put [`<NotificationPreferences>`](#notificationpreferences-the-preferences-screen)
+   on a settings page.
+
+<!-- mirror: tests/types/readme/preferences_config.ts -->
+
+```ts
+// config/inbox.ts
+import { defineConfig } from 'adonis-inertia-notifications'
+
+export default defineConfig({
+  categories: {
+    comments: { label: 'Comments', description: 'Replies on your issues', group: 'work' },
+    deploys: { label: 'Deploys', channels: ['inbox'], group: 'work' },
+    product: { label: 'Product news', optIn: true },
+    account: { label: 'Account and security', locked: true },
+  },
+  preferences: {
+    channels: {
+      inbox: { label: 'In the app' },
+      mail: { label: 'Email', via: ['mail'] },
+    },
+    groups: { work: { label: 'Work' } },
+  },
+})
+```
+
+- `preferences.channels` are the columns, in order. Each has a `label`,
+  the Facteur channels it covers (`via`, its own key by default, so
+  `inbox` covers the inbox channel and `mail` Facteur's `mail`) and
+  `globalSwitch` (default `true`): a switch in an "All notifications" row
+  that turns the channel off for every category.
+- On a category: `description` (shown under its label), `channels` (the
+  preference channels it offers, every one by default; `[]` leaves it out
+  of the table), `group` (a key of `preferences.groups`, a heading of the
+  table), `locked` (always on; it wins over `optIn`) and `optIn` (off
+  until the user turns it on). Labels and descriptions are translation
+  keys or literal texts, like the category labels.
+- Preferences are on once a channel is configured and a category offers
+  it; otherwise they are off (`config.preferences` is `null`).
+- Without a `preferences` block, `description` and `optIn` are ignored,
+  and a category's `channels` or `group` naming anything is a boot error.
+  `locked` still counts: a locked category goes through a mute and a
+  [pause](#pausing) with or without preferences.
+
+**What is checked**
+
+- **Only the categories of the table.** A notification without a
+  category, or with one the config does not list, is **always sent**, on
+  every channel, even with the whole channel switched off. So is a
+  category that offers no channel (`channels: []`). Give a notification a
+  category for the user to be able to turn it off.
+- **Locked and critical always send.** A locked category and a class with
+  Facteur's `critical` option go out on every channel, whatever the user
+  chose (they also go through a mute, and arrive with sound during a
+  pause).
+- A channel that no preference channel covers (`via`), or that the
+  category does not offer, is always sent.
+- Otherwise a channel goes out when its own switch is on (or it has none)
+  **and** the user's choice for the category is on. Without a stored
+  choice the choice is the default: on, or off for an `optIn` category.
+- A mention (`.mention()`) follows the choice like any notification of its
+  category: unlike a mute, preferences have no exception for it.
+- Only a choice that differs from the current value is stored. A cell the
+  user never changed, or saved at the value it already had (a screen that
+  saves the whole table), keeps following the config: turning `optIn` on
+  or off later moves it for those users too. A stored choice stays.
+- Switching a channel off keeps the choices under it: switched on again,
+  each category is back where the user left it.
+- **Per user and tenant**, like mutes: the choices made in one tenant do
+  not hold in another, so a user who belongs to two chooses twice. (The
+  [pause](#pausing) is the person's, in every tenant.)
+- Facteur's own preferences (its `notification_preferences` table, read
+  through its database adapter) are not used: the package neither reads nor
+  writes them, because that table has no categories, opt-in or owner type.
+  If your app turned them on, they still apply on their own, on top.
+
+**On delivery**
+
+- The **inbox** channel always applies the choice for `inbox`, with or
+  without the mixin: a category switched off there is not stored (nothing
+  shown, counted or announced), and the other channels go on.
+- The **other channels** apply the choices only through
+  `withInboxRules()`. Its `shouldSend()` reads the user's choices once (one
+  query per send) and replaces each `as<Channel>Message()` of a channel
+  switched off for the category, on that instance, by one that answers
+  `null`, which Facteur takes as "skip this channel": the other channels
+  still go out. This holds on a plain send, with `.via()` and with
+  `useDriverBatching()`. `asInboxMessage()` still runs once per send.
+- **The category** of a send is the class's `notificationCategory()` when
+  it defines one (sync or async), else the inbox message's `.category()`,
+  else Facteur's `static options.category`. A `null` or `undefined` answer
+  means "no opinion" and falls back to the next one; it never means
+  "uncategorized" (to always send, use a locked category or `critical`).
+  A class without an inbox message (mail only) names its category there
+  or in its options:
+
+<!-- mirror: tests/types/readme/notification_category.ts -->
+
+```ts
+import { Notification } from '@facteurjs/adonisjs/types'
+import { withInboxRules } from 'adonis-inertia-notifications'
+
+export default class WeeklyDigest extends withInboxRules(Notification<User, { team: string }>) {
+  static options = { name: 'Weekly digest', deliverBy: { mail: true } }
+
+  // No inbox message to carry a category: the class names it.
+  notificationCategory() {
+    return this.params.team === 'ops' ? 'deploys' : 'comments'
+  }
+
+  // asMailMessage() { ... }: skipped while the user switched the category off by mail
+}
+```
+
+- The class's category wins over the message's, for the recipient's own
+  inbox too: one decision per send, the same on every channel. An inbox
+  the mixin did not decide for (a class without it, a `.via({ inbox })`
+  of another owner) goes by the message's own category: keep the two the
+  same.
+- **Whose choices.** The notifiable's inbox target
+  (`notificationTargets().inbox`), or without one its `id` with the
+  configured `notifiableType`, in the send's tenant. A send with
+  `.via({ inbox })` naming another owner stores by **that owner's** choice
+  for `inbox`, while the other channels follow the notifiable's. An
+  anonymous send (`.via()` without `.to()`) has nobody's choices: it goes
+  out on every channel.
+- `shouldSend()` never answers `false` because of preferences (only a mute
+  or a used `once()` key do): with every channel switched off nothing goes
+  out, but Facteur still runs the class's `afterSend()` and emits its
+  "sent" event for that send.
+- **`once()` and a switched-off inbox.** The key is used up all the same,
+  so that the same send is skipped on every channel next time: a hidden
+  row holds it (stored read, archived and quiet, it shows in the Archived
+  list); with `key()`, an existing keyed row keeps its content and only
+  records the once key. That row is a row like any other: `inbox:prune`
+  deletes it `pruneAfterDays` after the send, and so does deleting it from
+  the archive, which frees the key: the same `once()` send then goes out
+  again on the other channels. A user who unarchives it gets the item they
+  had opted out of in their list.
+- **Transactions.** The read runs in the inbox message's transaction
+  (`useTransaction()`), in a savepoint of it, so a failed read leaves your
+  transaction usable. A class without an inbox message has no way to hand
+  its transaction over: send it after the commit. Inside an open
+  transaction on SQLite, whose pool has one connection, such a send waits
+  forever.
+- **It fails open.** A read that fails sends on every channel (the inbox
+  stores) and is logged through the app's logger. A
+  `notificationCategory()` that throws is logged too: the preferences are
+  not applied to that send (the category for the locked rule falls back to
+  the message's, then the options'), while a mute and `once()` still are.
+- While preferences are off nothing is read, and `notificationCategory()`
+  is only called when the config has a locked category.
+- `inbox.import()` stores past notifications whatever the choices say.
+
+**From your code** (the manager, see [Inbox manager](#inbox-manager-servicesmain)):
+
+<!-- mirror: tests/types/readme/preferences_manager.ts -->
+
+```ts
+await inbox.preferencesFor(target) // { channels, groups, categories }: the table
+await inbox.setPreferences(target, {
+  preferences: { comments: { mail: false } }, // a category on a channel
+  channels: { mail: true }, // a channel's own switch
+})
+await inbox.allows(target, 'comments', 'mail') // false: a Facteur channel name
+await inbox.channelVerdicts(target, 'comments') // { inbox: true, mail: false }
+```
+
+`setPreferences()` ignores, without refusing, a category that is unknown
+or locked, a channel the category does not offer and a channel without a
+switch, as the route does, and answers the table as it then is.
+
+**Events.** A save that changed something emits
+`inbox:preferences_changed` on the app's emitter, typed in `EventsList`,
+with `{ target, categories, channels }`: only what this save changed, by
+category then channel, and the channels' own switches (either may be empty,
+never both). Nothing is emitted when nothing changed. Pausing emits
+`inbox:paused` (`{ target, until }`) and `inbox:resumed` (`{ target }`):
+
+<!-- mirror: tests/types/readme/inbox_events.ts -->
+
+```ts
+// start/events.ts
+import emitter from '@adonisjs/core/services/emitter'
+
+emitter.on('inbox:preferences_changed', ({ target, categories, channels }) => {
+  // Only what this save changed: { comments: { mail: false } }, { mail: true }
+  console.log(target.id, categories, channels)
+})
+emitter.on('inbox:paused', ({ target, until }) => console.log(target.id, until))
+emitter.on('inbox:resumed', ({ target }) => console.log(target.id))
+```
+
+- They are emitted once the write is committed, and awaited inside the
+  request that made it: a slow listener delays that answer, so queue heavy
+  work. A listener that throws is logged and never fails the save, which
+  is already done.
+- Listeners must be idempotent: two identical saves at the same moment can
+  both emit `inbox:preferences_changed` (the stored state is the same).
+- `inbox:paused` is emitted for a new pause and for a new end of a running
+  one, not for the same end again; `inbox:resumed` only when a pause was
+  running. Both are emitted while pausing is off too, since the write
+  happened.
+
+**Routes.** `GET /preferences` answers the user's table in the tenant
+(`PreferencesResponse`), with its labels in the request's language.
+`POST /preferences` takes `{ preferences?, channels? }` (`PreferencesUpdate`:
+at least one; JSON booleans only, a 422 otherwise), saves what may be saved
+and answers the table. Both answer 404 while preferences are off. There is
+no realtime for preferences, as in the reference: another tab sees a
+change the next time it loads the table.
+
+### Pausing
+
+A user pauses notifications for a while ("for 1 hour", "until tomorrow")
+and resumes when they want. While paused, new inbox notifications are still
+stored and counted, but they **arrive quietly**: no toast, no `onArrival`,
+and the bell shows that notifications are paused. It is off by default.
+
+**Turning it on**
+
+1. Run the `inbox_preferences` migration before you deploy (the pause is
+   stored there), even without `preferences`; see
+   [Upgrading: the preferences table](#upgrading-the-preferences-table-inbox_preferences).
+   With pausing on and no table, every counts read fails until you
+   migrate: the routes that answer counts fail (500), the shared prop is
+   `null` and the realtime messages are dropped. A send still stores,
+   with sound, and logs the error.
+2. Add `pause: {}` to `config/inbox.ts`. Its `presets` are the menu's
+   choices, in order: whole minutes (1 minute to 366 days) or `'tomorrow'`
+   (8:00 the next day, in the browser's time zone); the default is
+   `[30, 60, 120, 'tomorrow']`, a repeated one is dropped, and anything
+   else, an empty list or `pause: true` fails at boot:
+
+   ```ts
+   pause: { presets: [15, 60, 'tomorrow'] },
+   ```
+
+3. Nothing to render: the "More actions" menu of `<NotificationCenter>`
+   and `<NotificationList>` gains the pause times, the header shows
+   "Notifications paused until 3:30 PM" with a Resume button, and the bell
+   is marked paused (see [Pause in the components](#pause-in-the-components)).
+
+**What a pause does**
+
+- It quiets **everything but locked categories and `critical`**
+  notifications, mentions included, with or without preferences (in the
+  reference it only quiets configured categories, so without preferences
+  it did nothing). A quiet arrival is stored `quiet` and announced as
+  `arrived { quiet: true }`, like a throttled one; a throttled arrival
+  during a pause is quiet too.
+- **Only the inbox is paused.** Mail and the other channels go out as
+  usual during a pause (a later release holds them for a digest). Until
+  then, a class that must not mail during a pause has to check
+  `inbox.pausedUntil()` itself.
+- A toast your code queues (`ctx.toast`) is not an arrival: it still shows.
+- **The pause is the person's**, in every tenant: pausing in one tenant
+  pauses the others. The user's other tabs in the same tenant see it at
+  once (realtime and the tabs of the browser); tabs in another tenant see
+  it on their next read.
+- **It ends by itself.** There is no scheduler: an ended pause reads as no
+  pause everywhere, and an open tab clears its paused state at the end
+  time with no request.
+- **A snooze that ends during a pause** comes back quietly, by the same
+  rule, except for a locked category. A stored item keeps its message's
+  category but not whether it was critical, so a critical item wakes
+  quietly. So does an item locked only through the class's
+  `notificationCategory()` (its message carries another category, or
+  none): it arrived with sound, and wakes quietly.
+- A pause saved while pausing is off (`inbox.pause()` works either way)
+  does nothing until pausing is turned on.
+- If reading the pause fails during a send or a wake, the notification
+  arrives with sound and the error is logged.
+
+**From your code:**
+
+<!-- mirror: tests/types/readme/pausing.ts -->
+
+```ts
+await inbox.pause(target, new Date(Date.now() + 60 * 60 * 1000)) // for an hour
+await inbox.pausedUntil(target) // the Date it ends, or null
+await inbox.resume(target) // true: a pause was running
+```
+
+`pause()` throws `E_INBOX_INVALID_PAUSE` for an end that is not a valid
+date, not in the future, or more than **366 days** ahead. The end is kept
+in UTC on the person's settings row of `inbox_preferences` (tenant `''`).
+`pausedUntil()` answers `null` while pausing is off. The events are listed
+under [Preferences](#preferences).
+
+**Routes.** `POST /pause` takes `{ until }` (an ISO 8601 time with `Z` or
+`±HH:MM`, in the future and at most 366 days ahead: no clock skew is
+allowed, a 422 otherwise) and `POST /resume` takes nothing. Both answer
+`{ change: { action, ids: [] }, counts }`, whose `counts.pausedUntil` is the
+end saved (`null` after a resume, with or without a pause). When the pause
+changed, the user's other tabs are told with a `changed` message of the
+same change. Both answer 404 while pausing is off.
+
+**On the wire.** While pausing is on, every `counts` (each answer, each
+realtime message, the shared prop) carries `pausedUntil`: the end as ISO,
+or `null`. The client takes the newest counts by their `at`, so a late
+answer never undoes a newer pause. While pausing is off the field is not
+there, and the shared prop has no `pause` key. A pause costs one small
+query per counts read while it is on, and nothing while it is off.
 
 ### `ToastAction`
 
@@ -854,7 +1233,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | Method                                                             | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list(target, { filter?, tab?, category?, cursor?, perPage? })`    | One page, newest first: `{ rows, nextCursor }`. `filter` is `all`, `unread`, `snoozed` (the running snoozes) or `archived`; `tab` is a configured tab key. It does **not** bring ended snoozes back (they stay in their old place until a read that wakes: `counts()` (and the model's `inboxCounts()`), `page()`, `wake()`, the GET routes or the shared prop).                                                                                                                                                                                                                                                                                                          |
-| `counts(target, { wake? })`                                        | `{ unread, unseen, at, latest, visible }` (plus `categories` / `tabs` when configured, and `wakeAt` while a snooze is set), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `counts(target, { wake? })`                                        | `{ unread, unseen, at, latest, visible }` (plus `categories` / `tabs` when configured, `wakeAt` while a snooze is set, and `pausedUntil` while pausing is on), archived and snoozed items excluded. Brings back the ended snoozes first, unless `wake: false`.                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `query(target)`                                                    | Lucid query builder already scoped to the target.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `find(target, id)`                                                 | One item or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `findByAnyId(target, id)`                                          | Like `find`, also by an id the item had before it moved to the top (a wake, a `key()` re-send, a collapse): found while that id is among the item's last 20 and the item among the owner's 200 newest, `null` otherwise. Does not wake.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -865,7 +1244,13 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `mute(target, group)` / `unmute(target, group)`                    | Mute or unmute a thread for the target in its tenant. See [Muting threads](#muting-threads).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `isMuted(target, group)` / `mutedGroups(target, groups)`           | Whether the target muted the group, or which of the groups (a `Set`), as stored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `mutes(target)`                                                    | The target's mutes in its tenant, newest first, at most 500: `{ group, mutedAt }[]`. See [Muting threads](#muting-threads).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `wouldStore(target, message)`                                      | Whether `store()` would store the message now (mute and once rules): what `withInboxRules()` asks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `wouldStore(target, message)`                                      | Whether `store()` would store the message now (mute and once rules): what `withInboxRules()` asks. Preferences are not part of it: `true` does not promise a row for a category switched off for the inbox.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `preferencesFor(target, translator?)`                              | The target's preferences table in its tenant (`PreferencesResponse`): the channels with their own switch, the groups, the categories with the choice on each channel they offer (a locked one reads on). Labels are translated with `translator` (such as `ctx.i18n`), as written without one. Empty lists while preferences are off. See [Preferences](#preferences).                                                                                                                                                                                                                                                                                                    |
+| `setPreferences(target, update, translator?)`                      | Saves `{ preferences?: { [category]: { [channel]: boolean } }, channels?: { [channel]: boolean } }` and answers the table. Ignores an unknown or locked category, an unoffered channel and a channel without a switch; stores only what differs from the current value; emits `inbox:preferences_changed` when something changed.                                                                                                                                                                                                                                                                                                                                         |
+| `allows(target, category, channel)`                                | Whether a send of that category goes out on that **Facteur** channel for the target: what the inbox channel and `withInboxRules()` apply. `true` without a query while preferences are off, and for no category, one outside the table, a locked one, or a channel the preference channels do not cover or the category does not offer.                                                                                                                                                                                                                                                                                                                                   |
+| `channelVerdicts(target, category, trx?)`                          | The same for every Facteur channel the preference channels cover, with one query: `{ inbox: true, mail: false }`. In `trx` (a savepoint of it) when given.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `pause(target, until)` / `resume(target)`                          | Pause the person's notifications until a `Date` (in the future, at most 366 days ahead; `E_INBOX_INVALID_PAUSE` otherwise), or end the pause (`true` when one was running). Saved even while pausing is off. See [Pausing](#pausing).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pausedUntil(target)`                                              | When the person's pause ends, or `null`: not paused, ended, or pausing off.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `complete(target, { id } \| { key }, { action?, message? })`       | Record the outcome of an actionable item (also marks it read). `false` when nothing was done: no such item, or, by id, the item moved to the top under a new id meanwhile (by key it follows the row).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `update(target, key, message \| (data) => data)`                   | Rewrite a keyed item in place (progress, status). Read/seen/archived are kept. A function may run again when the row moved to the top meanwhile: keep it free of side effects. `false` when the target has no item with that key.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `retract(target, key)`                                             | Delete a keyed item that stopped being true.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -1110,28 +1495,34 @@ that moved to the top under a new id while the request ran (a wake, a
 `key()` re-send, a collapse), it answers 404, and the item's arrival names
 the id it replaces.
 
-| Route                               | Description                                                                                                                                                                                                                                                                                         |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `snoozed`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                                  |
-| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                       |
-| `GET /_notifications/:id`           | One item. Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest (404 otherwise).                                                                                                                             |
-| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe). Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest; otherwise (and for an id never seen) 404, with no redirect to the list. |
-| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                                    |
-| `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored.       |
-| `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                          |
-| `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                           |
-| `GET /_notifications/mutes`         | The threads the user muted in the tenant, newest first, at most 500: `{ mutes: [{ group, mutedAt }], counts }`. Named `inbox.mutes`.                                                                                                                                                                |
-| `DELETE /_notifications/mutes`      | Body: `{ group }` (1 to 255 characters). Ends that mute, with no item of the group needed; idempotent. The change is `{ action: 'unmute', ids: [], group }`. Named `inbox.unmute_group`.                                                                                                            |
-| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.               |
-| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                                     |
-| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                              |
+| Route                               | Description                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /_notifications`               | List. Query: `filter` (`all`, `unread`, `snoozed`, `archived`), `tab`, `category`, `cursor`, `per_page` (≤ `maxPerPage`). Returns `{ items, nextCursor, counts }`.                                                                                                                                                                             |
+| `GET /_notifications/counts`        | `{ counts }`.                                                                                                                                                                                                                                                                                                                                  |
+| `GET /_notifications/:id`           | One item. Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest (404 otherwise).                                                                                                                                                                        |
+| `GET /_notifications/:id/open`      | Marks the item read and redirects to its `url` (or `/` if the url is unsafe). Also takes an id the item had before it moved to the top, while that id is among the item's last 20 and the item among the user's 200 newest; otherwise (and for an id never seen) 404, with no redirect to the list.                                            |
+| `POST /_notifications/:id/read`     | Also `unread`, `archive`, `unarchive`, `delete`.                                                                                                                                                                                                                                                                                               |
+| `POST /_notifications/:id/complete` | Body: `{ action }`: the index of an action that declares a `result` (422 otherwise: out of range, no result, or no `action`, as in the reference; a bare completion is for the server API). The text shown is that action's `result`, resolved when read; a `message` in the body is ignored.                                                  |
+| `POST /_notifications/:id/snooze`   | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (60 s of clock skew allowed) and at most 366 days ahead (422 otherwise). Also `unsnooze`, without a body. Named `inbox.snooze` / `inbox.unsnooze`.                                                                                                                     |
+| `POST /_notifications/:id/mute`     | Mutes the item's thread (`group`) for the user in the tenant; 404 for an item without a group. Also `unmute`. The change is `{ action, ids: [], group }`.                                                                                                                                                                                      |
+| `GET /_notifications/mutes`         | The threads the user muted in the tenant, newest first, at most 500: `{ mutes: [{ group, mutedAt }], counts }`. Named `inbox.mutes`.                                                                                                                                                                                                           |
+| `DELETE /_notifications/mutes`      | Body: `{ group }` (1 to 255 characters). Ends that mute, with no item of the group needed; idempotent. The change is `{ action: 'unmute', ids: [], group }`. Named `inbox.unmute_group`.                                                                                                                                                       |
+| `GET /_notifications/preferences`   | The user's preferences table in the tenant (`PreferencesResponse`), labels in the request's language. Named `inbox.preferences`.                                                                                                                                                                                                               |
+| `POST /_notifications/preferences`  | Body: `{ preferences?: { [category]: { [channel]: boolean } }, channels?: { [channel]: boolean } }`, at least one, JSON booleans only (422 otherwise). Saves what may be changed, ignores the rest (an unknown or locked category, an unoffered channel, a channel without a switch) and answers the table. Named `inbox.update_preferences`.  |
+| `POST /_notifications/pause`        | Body: `{ until }`, an ISO 8601 time with `Z` or `±HH:MM`, in the future (no clock skew allowed) and at most 366 days ahead (422 otherwise). The change is `{ action: 'pause', ids: [] }` and its `counts.pausedUntil` is the end saved. Also `resume`, without a body (`{ action: 'resume', ids: [] }`). Named `inbox.pause` / `inbox.resume`. |
+| `POST /_notifications/read`         | Mark all read. Also `seen`, `archive`. Body: `{ before?, category?, tab? }` (validated like the list's; `tab` and `category` compose, so it acts on the list on screen). `POST /archive` also takes `onlyRead: true` (a JSON boolean): archive what was read, leave the unread items.                                                          |
+| `POST /_notifications/seen/items`   | Mark the given items seen. Body: `{ ids }` (1 to 100 uuids; foreign ids are ignored). Works with `selectable: false`. Named `inbox.seen_items`.                                                                                                                                                                                                |
+| `POST /_notifications/batch`        | Body: `{ action, ids }` (at most 100 ids; foreign ids are ignored): `read`, `unread`, `archive`, `unarchive`, `delete`, `snooze` (with `until`, as above) or `unsnooze`. 404 with `selectable: false`.                                                                                                                                         |
 
 > `GET /:id/open` marks the item read **on a GET**, by design: it is the link
 > you put in emails and push notifications.
 
 Actions turned off in the config answer 404 (`actions.snooze: false` for
 the snooze routes and a batch snooze, `actions.mute: false` for the mute
-routes and `/mutes`).
+routes and `/mutes`). So do the preferences routes while preferences are
+off, and the pause routes while pausing is off: they are registered either
+way, so the app's route list does not change with the config. The
+preferences routes answer the table alone, without `counts`.
 
 The list's `filter`, `tab` and `category` compose. A tab lists its
 not-archived items; `filter=unread` narrows it to the unread ones and
@@ -1240,6 +1631,12 @@ the `unread` inside `categories[]` and `tabs[]` is the reading at page load.
 the earliest one, already ended or not. The client reads the counts again
 at that time, which brings the item back (see [Snoozing](#snoozing)).
 
+The prop has `pause: { presets }` (the menu's choices) only while pausing
+is on, and `preferences: true` only while preferences are on: an app with
+neither gets the prop as before. Whether the user is paused travels in
+`counts.pausedUntil` (the end as ISO, or `null`), there while pausing is on,
+so a newer reading of the counts always wins (see [Pausing](#pausing)).
+
 `counts.latest` is the newest id on top of the inbox (not archived, not
 snoozed past now), `null` when there is none, read in the same statement as
 `unread`. Ids sort by time, and an item that comes back on top (a snooze
@@ -1294,7 +1691,8 @@ Before the routes are registered it falls back to `routePrefix`.
 Every JSON shape the server sends (`InboxItem`, `InboxCounts`, `ActionData`,
 `InboxChange`, `ToastData`, `InboxSharedProp`, `NotificationListPageProps`
 and the route responses `ListResponse`, `ItemResponse`, `ChangeResponse`,
-`CountsResponse`) lives in one
+`CountsResponse`, `PreferencesResponse`, with the body `PreferencesUpdate`)
+lives in one
 module without AdonisJS imports or augmentations, so a browser tsconfig can use
 it directly:
 
@@ -1311,7 +1709,13 @@ The item lifecycle shows on the wire as: `InboxItem.snoozedUntil` (ISO or
 `InboxChange` actions `snooze` (with `until`), `unsnooze`, `mute` and
 `unmute` (with `group`); and the `arrived` message's `replaces` (the id
 an item had before it moved to the top) and `quiet: true` (counted and
-listed, no toast).
+listed, no toast). Preferences and the pause show as `PreferencesResponse`
+and `PreferencesUpdate` (type aliases, so a page can take the table as a
+prop), `InboxCounts.pausedUntil` (ISO or `null`, absent while pausing is
+off), `InboxChange` actions `pause` and `resume` (with `ids: []`), and
+`InboxSharedProp.pause` (`{ presets }`) and `InboxSharedProp.preferences`
+(`true`), both absent while off. An older server leaves them out; the
+client reads that as off.
 The module also exports the two header names the client needs:
 `TRANSMIT_UID_HEADER` (`x-transmit-uid`, the realtime connection id of the tab
 making a change, left out of the broadcast) and `TOASTS_HEADER`
@@ -1357,6 +1761,7 @@ an exception handler can tell them apart (`error instanceof errors.E_INBOX_FIELD
 | `E_INBOX_OWNER_TOO_LONG`                           | 500    | A notifiable type, notifiable id or tenant id is over 100 characters (any read or write of that inbox).                                                                                                    |
 | `E_INBOX_FIELD_TOO_LONG`                           | 500    | A key, once key, type, category or group is over 255 characters: `store()`, `import()`, `update()`, `InboxMessage.group()`, `mute()` and `unmute()`, before anything is written.                           |
 | `E_INBOX_IMPORT_ID_TAKEN`                          | 500    | `import()` / `importMany()` meets its id on another recipient's row.                                                                                                                                       |
+| `E_INBOX_INVALID_PAUSE`                            | 422    | `inbox.pause()` gets an end that is not a valid date, not in the future, or more than 366 days ahead. Nothing is saved.                                                                                    |
 | `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY` | 500    | The app's own code passes a tab or category the config does not have (`list()`, `page()`). Request input answers 422 instead.                                                                              |
 | `E_INBOX_UNAUTHENTICATED`                          | 401    | `inbox.page(ctx)` without a logged-in notifiable.                                                                                                                                                          |
 | `E_INBOX_NO_ROUTER`                                | 500    | `toRoute()` before the app booted.                                                                                                                                                                         |
@@ -1386,8 +1791,10 @@ or before 1970.
   polled every 30 s (`fallbackPoll`), which also covers the case the browser
   does not recover from: a proxy answering the event stream with an HTTP
   error (a 502 or 503 during a deploy) closes it for good.
-- **Modular apps.** `configure` publishes the migration to
-  `database/migrations`; move it wherever your migrations live.
+- **Modular apps.** `configure` publishes the create migration to the
+  first of the `migrations.paths` of the default connection in
+  `config/database.ts` (`database/migrations` without them), and the
+  upgrade migrations next to the create migration, wherever it is.
 
 ## Configuration
 
@@ -1420,6 +1827,9 @@ export default defineConfig({
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,
+  // { channels: { inbox: { label: 'In the app' } } } turns preferences on (see "Preferences")
+  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
+  pause: false,
 })
 ```
 
@@ -1497,6 +1907,26 @@ export default defineConfig({
     label to show;
   - a missing label.
 
+**Preferences and pause.** `preferences` and `pause` are off until
+configured; their fields are described in [Preferences](#preferences) and
+[Pausing](#pausing). With them, `defineConfig` also fails at boot on:
+
+- a category's `channels` entry or `group` that `preferences` does not
+  configure (also without a `preferences` block, where nothing is), a
+  channel listed twice;
+- `*` as a channel, group or category key (it stands for "every category"
+  or "every channel" in the stored rows), and, with a `preferences` block,
+  a key over 100 characters;
+- a channel, group or field of the wrong type (`locked`, `optIn` and
+  `globalSwitch` are booleans, `via` a non-empty list of channel names);
+- a pause preset that is not whole minutes from 1 to 366 days or
+  `'tomorrow'`, an empty `presets` list, and `pause: true`.
+
+Pass `defineConfig` your input, not a copy of what it returned: the
+resolved config is marked so the provider does not resolve it twice, and a
+spread copy (`{ ...defineConfig(x), more }`) loses the mark, is read as
+input again, and with preferences on is refused at boot.
+
 ## Client
 
 The React client lives in `adonis-inertia-notifications/react`: the
@@ -1507,7 +1937,10 @@ also re-exports the types you render with (`InboxItem`, `InboxCounts`,
 exported from `adonis-inertia-notifications/client`: `initNotifications`,
 `getNotificationsClient`, `createInertiaBindings`, `transmitAdapter`,
 `runAction`, `InboxHttpError`, `claimActionErrors` and their types, among
-them `InboxViewInitial`. `InboxHttpError` is exported from `./react` too.)
+them `InboxViewInitial`, with the framework-free pieces of the pause and
+the preferences: `pauseEnd`, `pauseChoices`, `pausedLine`, `headerMenu`,
+`receives`, `isLocked`, `preferencesTable` and `preferencesView`.
+`InboxHttpError` is exported from `./react` too.)
 Bindings of your own (an `InertiaBindings` other than
 `createInertiaBindings()`'s) get `request(method, url, data, headers, { signal })`
 with `'get'`, `'post'` and `'delete'`; `unmuteGroup()` sends `'delete'` with
@@ -1675,13 +2108,14 @@ Everything ready-made lives in `adonis-inertia-notifications/react`, styled
 with Tailwind and adapted from
 [inertiaui/notifications](https://github.com/inertiaui/notifications):
 
-| Component                                                          | What it is                                                                                                        |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr) | Wraps the app in both entries, so the server renders the inbox as the page's props describe it.                   |
-| [`<Toaster>`](#toaster)                                            | The toasts: one, next to `<App>`.                                                                                 |
-| [`<NotificationCenter>`](#notificationcenter)                      | The bell and its panel, in your layout's header.                                                                  |
-| [`<NotificationList>`](#notificationlist-the-list-page)            | Every notification, on a page of its own.                                                                         |
-| [Building blocks](#building-blocks)                                | `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection`, for a layout of your own. |
+| Component                                                                      | What it is                                                                                                        |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr)             | Wraps the app in both entries, so the server renders the inbox as the page's props describe it.                   |
+| [`<Toaster>`](#toaster)                                                        | The toasts: one, next to `<App>`.                                                                                 |
+| [`<NotificationCenter>`](#notificationcenter)                                  | The bell and its panel, in your layout's header.                                                                  |
+| [`<NotificationList>`](#notificationlist-the-list-page)                        | Every notification, on a page of its own.                                                                         |
+| [`<NotificationPreferences>`](#notificationpreferences-the-preferences-screen) | The user's preferences table, on a settings page (renders nothing while preferences are off).                     |
+| [Building blocks](#building-blocks)                                            | `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection`, for a layout of your own. |
 
 They read the client's stores, so a read in the panel shows on the page, in
 another tab and on another device at once. For markup entirely of your own,
@@ -2038,23 +2472,23 @@ import { NotificationCenter } from 'adonis-inertia-notifications/react'
 - Without the Popover API the bell is a plain link to `href` (or, without
   `href`, an `aria-disabled` button): the page takes the panel's place.
 
-| Prop                           | Default         | Description                                                                                                                                                                                                                                |
-| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `view`                         | `'center'`      | The store view the panel reads: its list, tab, pages, held arrivals and seen tracking. See "Two bells" below.                                                                                                                              |
-| `href`                         |                 | The url of the page with every notification; the footer links to it.                                                                                                                                                                       |
-| `badge`                        | `'count'`       | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                                       |
-| `count`                        | `'unseen'`      | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                                           |
-| `maxCount`                     | `99`            | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                                            |
-| `group`                        | `true`          | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                                  |
-| `placement`                    | `'bottom-end'`  | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                                     |
-| `open` / `onOpenChange`        |                 | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                                |
-| `onItemClick(item, event)`     |                 | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                                    |
-| `onAction(item, index, event)` |                 | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                                 |
-| `labels`                       |                 | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `loading`, `empty`, `emptyUnread`, `emptySnoozed`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
-| `classes`                      |                 | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                                   |
-| `icons` / `iconResolver`       |                 | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                                             |
-| `locale`                       | the browser's   | Relative times and numbers. Defaults to the provider's `locale`, then the browser's.                                                                                                                                                       |
-| `snooze`                       | `snoozeOptions` | `(now: Date) => SnoozeOption[]`: the snooze times of the rows and of the selection bar (`{ key, label, until }`). Keep it stable.                                                                                                          |
+| Prop                           | Default         | Description                                                                                                                                                                                                                                              |
+| ------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`                         | `'center'`      | The store view the panel reads: its list, tab, pages, held arrivals and seen tracking. See "Two bells" below.                                                                                                                                            |
+| `href`                         |                 | The url of the page with every notification; the footer links to it.                                                                                                                                                                                     |
+| `badge`                        | `'count'`       | What the bell shows: `'count'`, `'dot'` or `'none'`.                                                                                                                                                                                                     |
+| `count`                        | `'unseen'`      | What the badge counts: `'unseen'` or `'unread'`.                                                                                                                                                                                                         |
+| `maxCount`                     | `99`            | The highest count the badge, tabs and chips show ("99+" above).                                                                                                                                                                                          |
+| `group`                        | `true`          | Show items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                                                |
+| `placement`                    | `'bottom-end'`  | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally `-start`/`-end`.                                                                                                                                                                   |
+| `open` / `onOpenChange`        |                 | Open or close it from elsewhere; `onOpenChange(open)` reports every change.                                                                                                                                                                              |
+| `onItemClick(item, event)`     |                 | Runs before an item opens; `event.preventDefault()` handles it instead.                                                                                                                                                                                  |
+| `onAction(item, index, event)` |                 | Runs before an item's action; `event.preventDefault()` handles it instead.                                                                                                                                                                               |
+| `labels`                       |                 | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `bellPaused`, `loading`, `empty`, `emptyUnread`, `emptySnoozed`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
+| `classes`                      |                 | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                                                 |
+| `icons` / `iconResolver`       |                 | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                                                           |
+| `locale`                       | the browser's   | Relative times and numbers. Defaults to the provider's `locale`, then the browser's.                                                                                                                                                                     |
+| `snooze`                       | `snoozeOptions` | `(now: Date) => SnoozeOption[]`: the snooze times of the rows and of the selection bar (`{ key, label, until }`). Keep it stable.                                                                                                                        |
 
 **Two bells.** Two `<NotificationCenter>` on the same `view` share one list
 on purpose: the same component rendered in two places (a header and a
@@ -2087,9 +2521,11 @@ renderFooter?: (p: { href: string | undefined; close(): void }) => ReactNode
 
 `renderHeader` receives `{ titleId, title, filter, tab, category, unread,
 canMarkAllRead, markAllRead(), markAllReadPending, canArchiveAll,
-archiveAll(), allowedActions, load(scope), close() }` and replaces the
+archiveAll(), allowedActions, load(scope), close(), pauseMenu, pausedUntil,
+pausedText, pause(choice), resume() }` and replaces the
 header row (the title, "Mark all as read" and the "More actions" menu); the
-tabs and the category chips stay below it, as in the reference. Give your
+tabs and the category chips stay below it, as in the reference. The pause
+props are described under [`<InboxHeader>`](#inboxheader-selectionbar-and-useselection). Give your
 heading `id={titleId}`: it names the panel and its tab list. Show your
 own "Mark all as read" and "Archive all" only while `canMarkAllRead` and
 `canArchiveAll` are true (neither is offered in the Snoozed list):
@@ -2218,6 +2654,40 @@ is held no toast is raised:
 const { inbox } = getNotificationsClient()!
 useEffect(() => claimActionErrors(inbox), [inbox])
 ```
+
+#### Pause in the components
+
+With `pause` in the config, the header of the panel and of the list page
+offers the pause, as in the reference; without it, nothing below shows and
+the menu is as before.
+
+- The "More actions" menu exists when "Archive all" **or** the pause is
+  offered. It holds a group named "Pause notifications" (`role="group"`)
+  with one item per preset: "For 30 minutes", "For 2 hours", "Until
+  tomorrow", each with its end time. The group stays while paused: a choice
+  moves the end. A number of minutes counts from the click.
+- While paused, a line "Notifications paused until 3:30 PM" with a
+  **Resume** button shows under the panel's title (on the page, above the
+  toolbar). Resume moves the focus to the menu button, or to the panel or
+  the page when there is no menu, or to the header itself.
+- A separate screen-reader-only live region says "Notifications paused
+  until …" when a pause starts or its end moves, and "Notifications
+  resumed" when it ends (by Resume, at its end, or from another tab), never
+  the state the page arrived with.
+- The bell is marked paused: the `paused` icon (a struck-through bell),
+  `data-inbox-paused` and the name "Notifications, 3 new, paused"
+  (`inbox_bell_paused`).
+- The times follow the store's estimate of the server's clock
+  (`inbox.serverNow()`), so a browser clock that is off neither changes
+  what the server quiets nor makes a pause click fail. The line and the
+  bell leave at the end time by themselves. The server render and the
+  hydration agree, even when the pause ended in between.
+
+In tests, query the pause by `[data-inbox-pause-option="<preset>"]` (the
+menu items, `30` or `tomorrow`), `[data-inbox-pause-time]` (their end),
+`[data-inbox-paused-until]` (the line), `[data-inbox-resume]`,
+`[data-inbox-pause-announcer]` (the live region) and `[data-inbox-paused]`
+(the bell).
 
 ### `<NotificationList>` (the list page)
 
@@ -2386,6 +2856,116 @@ In tests, the page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
 `[data-inbox-list]` (one per day), `[data-inbox-load-more]` and
 `[data-inbox-sentinel]`, plus the panel's.
 
+### `<NotificationPreferences>` (the preferences screen)
+
+The table of [preferences](#preferences): a row per category, a column per
+channel, a switch in each cell, saved as the user flips it. Put it on a
+settings page. Pass the table as a page prop (`initial`), so the server
+renders it and the browser starts with it instead of a spinner:
+
+<!-- mirror: tests/types/readme/preferences_route.ts -->
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+
+router
+  .get('/settings/notifications', async (ctx) => {
+    const target = await inbox.targetFor(ctx)
+    // The table as it is now, in the request's language: the page shows it
+    // at once, also in the server render.
+    const preferences = target ? await inbox.preferencesFor(target, ctx.i18n) : null
+    return ctx.inertia.render('settings/notifications', { preferences })
+  })
+  .use(middleware.auth())
+```
+
+(`ctx.i18n` is there with `@adonisjs/i18n`; without it, or with
+`translate: false`, leave the second argument out and the labels go out as
+written, as the route sends them.)
+
+<!-- mirror: tests/types/readme/preferences_page.tsx -->
+
+```tsx
+// inertia/pages/settings/notifications.tsx
+import {
+  NotificationPreferences,
+  type PreferencesResponse,
+} from 'adonis-inertia-notifications/react'
+
+export default function NotificationSettings(props: { preferences: PreferencesResponse | null }) {
+  return (
+    <section>
+      <h2>Notifications</h2>
+      <NotificationPreferences initial={props.preferences} />
+    </section>
+  )
+}
+```
+
+- It renders **nothing** while the app has no preferences configured (the
+  shared prop has no `preferences: true`), and loads nothing: wrap your
+  heading in the same check (`usePreferences().enabled`) if it should go
+  too. With every category locked it shows "There are no notification
+  preferences you can change." (`renderEmpty` replaces it).
+- Each switch is saved on its own, at once on screen. Two quick clicks on
+  one switch end on the last one; a switch that cannot be saved goes back
+  to the saved value and shows one error toast ("Your preferences could not
+  be saved.", `inbox_preferences_save_failed`). A save without an answer in
+  time is checked by reading the table again (twice at most) before it
+  counts as failed.
+- It loads the current table after mount, also with `initial`; that
+  background reload shows nothing. A table that cannot be loaded shows
+  "The preferences could not be loaded." with **Try again**; a reload that
+  fails over a table on screen keeps the table, with "The latest
+  preferences could not be loaded." and **Try again** above it.
+- Without `initial` the first render is a loading state (`role="status"`).
+  Pass the page prop itself, the object Inertia gives the page, not a copy
+  made on each render: a given object is shown and hydrated once, so after
+  another user signs in in the same tab, the previous user's table is not
+  shown again.
+- In development, React's StrictMode runs the mount effect twice, so the
+  component sends two `GET /preferences` on mount; the first answer is
+  dropped. Production sends one.
+- Markup: a `<table>` with a screen-reader-only `<caption>`, a column
+  header per channel (`<th scope="col">`), the "All notifications" row of
+  the channels that have their own switch
+  (`<tbody data-inbox-preferences-global>`), the categories without a
+  group (`<tbody data-inbox-preference-group="">`), then a
+  `<tbody data-inbox-preference-group="<key>">` per group with its heading
+  (`<th scope="rowgroup">`). Each category is a `<th scope="row">` with its
+  description and, when locked, an "Always on" badge. A channel that no
+  category offers and that has no switch gets no column; a channel a
+  category does not offer is an empty cell.
+- Each switch is a `<button role="switch" aria-checked>` named "Comments:
+  Email". A locked category, or a category under a channel switched off,
+  shows `aria-disabled` (it stays in the tab order and ignores clicks) and
+  says why in its name: "Account: Email, Always on", "Comments: Email,
+  Email is turned off in All notifications". Space and Enter flip it, as
+  any button.
+
+| Prop                    | Description                                                                                                                                                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial`               | `PreferencesResponse \| null`: the table the page already has (`inbox.preferencesFor()`), shown on the server and on the first render.                                                                                                                              |
+| `labels`                | `PreferencesLabels`: `title` (the caption), `category`, `locked`, `global`, `globalDescription`, `toggle` (`{category}`, `{channel}`), `toggleDisabled`, `channelOff`, `empty`, `loading`, `error`, `reloadFailed`, `retry`. The save toast reads the translations. |
+| `classes`               | `PreferencesClasses`: `preferences` (the root), `table`, `head`, `group`, `row`, `label`, `description`, `badge`, `switch`, `error`.                                                                                                                                |
+| `locale`                | Accepted for later releases; the table shows no dates or numbers yet.                                                                                                                                                                                               |
+| `renderCategory(row)`   | Replaces the label, badge and description of a category (`PreferencesRow`: `key`, `label`, `description`, `locked`, `cells`).                                                                                                                                       |
+| `renderGroup(group)`    | Replaces a group's heading (`{ key, label, description }`).                                                                                                                                                                                                         |
+| `renderChannel(column)` | Replaces a channel's column heading (`{ key, label }`).                                                                                                                                                                                                             |
+| `renderEmpty()`         | Replaces the text shown when every category is locked.                                                                                                                                                                                                              |
+
+The switches use two theme tokens, `--color-inbox-switch` (off) and
+`--color-inbox-switch-checked` (on); `shadcn.css` maps them to
+`--muted-foreground` and `--primary`.
+
+In tests, query the parts by `[data-inbox-preferences]` (the root, with
+`aria-busy` while a retry runs), `[data-inbox-preferences-loading]`,
+`[data-inbox-preferences-error]`, `[data-inbox-preferences-empty]`,
+`[data-inbox-preferences-reload-error]`, `[data-inbox-preferences-retry]`,
+`[data-inbox-preference-category="<key>"]` (a row),
+`[data-inbox-preference="<category>.<channel>"]` (a switch) and
+`[data-inbox-preference-channel="<channel>"]` (a channel's own switch).
+
 ### Keyboard
 
 In the panel and on the list page:
@@ -2540,96 +3120,117 @@ An empty string is a text (no word at all, as `toast_type_default`): an
 i18n library that treats `''` as missing needs a fallback to the default.
 The keys and their English defaults:
 
-| Key                               | Default                                  |
-| --------------------------------- | ---------------------------------------- |
-| `toaster_label`                   | `Notifications`                          |
-| `toaster_label_with_hotkey`       | `{label} ({hotkey})`                     |
-| `toaster_hotkey_alt`              | `Alt`                                    |
-| `toaster_hotkey_ctrl`             | `Ctrl`                                   |
-| `toaster_hotkey_meta`             | `Meta`                                   |
-| `toaster_hotkey_shift`            | `Shift`                                  |
-| `toaster_hotkey_separator`        | `+`                                      |
-| `toast_dismiss`                   | `Dismiss: {title}`                       |
-| `toast_count`                     | `×{count}`                               |
-| `toast_type_default`              | (empty: no word)                         |
-| `toast_type_success`              | `Success`                                |
-| `toast_type_info`                 | `Info`                                   |
-| `toast_type_warning`              | `Warning`                                |
-| `toast_type_error`                | `Error`                                  |
-| `toast_type_loading`              | (empty: no word)                         |
-| `error_toast_403`                 | `This action is unauthorized.`           |
-| `error_toast_419`                 | `This page has expired.`                 |
-| `error_toast_419_description`     | `Refresh the page and try again.`        |
-| `error_toast_429`                 | `Too many requests.`                     |
-| `error_toast_429_description`     | `Wait a moment and try again.`           |
-| `error_toast_5xx`                 | `Something went wrong.`                  |
-| `error_toast_5xx_description`     | `Try again later.`                       |
-| `error_toast_network`             | `You appear to be offline.`              |
-| `error_toast_network_description` | `Check your connection and try again.`   |
-| `inbox_bell`                      | `Notifications`                          |
-| `inbox_bell_new`                  | `Notifications, {count} new`             |
-| `inbox_result_done`               | `Done`                                   |
-| `inbox_item_control`              | `{action}: {title}`                      |
-| `inbox_mark_as_read`              | `Mark as read`                           |
-| `inbox_mark_as_unread`            | `Mark as unread`                         |
-| `inbox_archive`                   | `Archive`                                |
-| `inbox_unarchive`                 | `Move to inbox`                          |
-| `inbox_delete`                    | `Delete`                                 |
-| `inbox_snooze`                    | `Snooze`                                 |
-| `inbox_unsnooze`                  | `Unsnooze`                               |
-| `inbox_snooze_until`              | `Snooze until`                           |
-| `inbox_snoozed_until`             | `Snoozed until {time}`                   |
-| `inbox_snooze_later_today`        | `Later today`                            |
-| `inbox_snooze_tomorrow`           | `Tomorrow`                               |
-| `inbox_snooze_next_week`          | `Next week`                              |
-| `inbox_snooze_times_updated`      | `The times were updated`                 |
-| `inbox_mute`                      | `Mute thread`                            |
-| `inbox_unmute`                    | `Unmute thread`                          |
-| `inbox_muted`                     | `Thread muted`                           |
-| `inbox_actors_and_other`          | `{name} and {other}`                     |
-| `inbox_actors_and_others`         | `{name} and {count} others`              |
-| `inbox_select`                    | `Select: {title}`                        |
-| `inbox_unread_state`              | `Unread`                                 |
-| `inbox_just_now`                  | `Just now`                               |
-| `inbox_show_more`                 | `Show {count} more`                      |
-| `inbox_show_less`                 | `Show less`                              |
-| `inbox_title`                     | `Notifications`                          |
-| `inbox_all`                       | `All`                                    |
-| `inbox_unread`                    | `Unread`                                 |
-| `inbox_snoozed`                   | `Snoozed`                                |
-| `inbox_archived`                  | `Archived`                               |
-| `inbox_mark_all_as_read`          | `Mark all as read`                       |
-| `inbox_archive_all`               | `Archive all`                            |
-| `inbox_more_actions`              | `More actions`                           |
-| `inbox_categories`                | `Categories`                             |
-| `inbox_all_categories`            | `All categories`                         |
-| `inbox_selection`                 | `Selected notifications`                 |
-| `inbox_select_all`                | `Select all`                             |
-| `inbox_selected`                  | `{count} selected`                       |
-| `inbox_read_selected`             | `Mark selected as read`                  |
-| `inbox_unread_selected`           | `Mark selected as unread`                |
-| `inbox_snooze_selected`           | `Snooze selected`                        |
-| `inbox_unsnooze_selected`         | `Unsnooze selected`                      |
-| `inbox_archive_selected`          | `Archive selected`                       |
-| `inbox_unarchive_selected`        | `Move selected to inbox`                 |
-| `inbox_delete_selected`           | `Delete selected`                        |
-| `inbox_clear_selection`           | `Clear selection`                        |
-| `inbox_loading`                   | `Loading notifications…`                 |
-| `inbox_empty`                     | `You have no notifications.`             |
-| `inbox_empty_unread`              | `You have no unread notifications.`      |
-| `inbox_empty_snoozed`             | `You have no snoozed notifications.`     |
-| `inbox_empty_archived`            | `You have no archived notifications.`    |
-| `inbox_error`                     | `The notifications could not be loaded.` |
-| `inbox_retry`                     | `Try again`                              |
-| `inbox_show_new`                  | `{count} new`                            |
-| `inbox_view_all`                  | `View all notifications`                 |
-| `inbox_update_failed`             | `The notification could not be updated.` |
-| `inbox_dismiss_error`             | `Dismiss`                                |
-| `inbox_load_more`                 | `Load more`                              |
-| `inbox_today`                     | `Today`                                  |
-| `inbox_yesterday`                 | `Yesterday`                              |
-| `inbox_toast_view`                | `View`                                   |
-| `inbox_toast_view_alt`            | `Also in your notifications.`            |
+| Key                                    | Default                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------- |
+| `toaster_label`                        | `Notifications`                                                           |
+| `toaster_label_with_hotkey`            | `{label} ({hotkey})`                                                      |
+| `toaster_hotkey_alt`                   | `Alt`                                                                     |
+| `toaster_hotkey_ctrl`                  | `Ctrl`                                                                    |
+| `toaster_hotkey_meta`                  | `Meta`                                                                    |
+| `toaster_hotkey_shift`                 | `Shift`                                                                   |
+| `toaster_hotkey_separator`             | `+`                                                                       |
+| `toast_dismiss`                        | `Dismiss: {title}`                                                        |
+| `toast_count`                          | `×{count}`                                                                |
+| `toast_type_default`                   | (empty: no word)                                                          |
+| `toast_type_success`                   | `Success`                                                                 |
+| `toast_type_info`                      | `Info`                                                                    |
+| `toast_type_warning`                   | `Warning`                                                                 |
+| `toast_type_error`                     | `Error`                                                                   |
+| `toast_type_loading`                   | (empty: no word)                                                          |
+| `error_toast_403`                      | `This action is unauthorized.`                                            |
+| `error_toast_419`                      | `This page has expired.`                                                  |
+| `error_toast_419_description`          | `Refresh the page and try again.`                                         |
+| `error_toast_429`                      | `Too many requests.`                                                      |
+| `error_toast_429_description`          | `Wait a moment and try again.`                                            |
+| `error_toast_5xx`                      | `Something went wrong.`                                                   |
+| `error_toast_5xx_description`          | `Try again later.`                                                        |
+| `error_toast_network`                  | `You appear to be offline.`                                               |
+| `error_toast_network_description`      | `Check your connection and try again.`                                    |
+| `inbox_bell`                           | `Notifications`                                                           |
+| `inbox_bell_new`                       | `Notifications, {count} new`                                              |
+| `inbox_result_done`                    | `Done`                                                                    |
+| `inbox_item_control`                   | `{action}: {title}`                                                       |
+| `inbox_mark_as_read`                   | `Mark as read`                                                            |
+| `inbox_mark_as_unread`                 | `Mark as unread`                                                          |
+| `inbox_archive`                        | `Archive`                                                                 |
+| `inbox_unarchive`                      | `Move to inbox`                                                           |
+| `inbox_delete`                         | `Delete`                                                                  |
+| `inbox_snooze`                         | `Snooze`                                                                  |
+| `inbox_unsnooze`                       | `Unsnooze`                                                                |
+| `inbox_snooze_until`                   | `Snooze until`                                                            |
+| `inbox_snoozed_until`                  | `Snoozed until {time}`                                                    |
+| `inbox_snooze_later_today`             | `Later today`                                                             |
+| `inbox_snooze_tomorrow`                | `Tomorrow`                                                                |
+| `inbox_snooze_next_week`               | `Next week`                                                               |
+| `inbox_snooze_times_updated`           | `The times were updated`                                                  |
+| `inbox_mute`                           | `Mute thread`                                                             |
+| `inbox_unmute`                         | `Unmute thread`                                                           |
+| `inbox_muted`                          | `Thread muted`                                                            |
+| `inbox_actors_and_other`               | `{name} and {other}`                                                      |
+| `inbox_actors_and_others`              | `{name} and {count} others`                                               |
+| `inbox_select`                         | `Select: {title}`                                                         |
+| `inbox_unread_state`                   | `Unread`                                                                  |
+| `inbox_just_now`                       | `Just now`                                                                |
+| `inbox_show_more`                      | `Show {count} more`                                                       |
+| `inbox_show_less`                      | `Show less`                                                               |
+| `inbox_title`                          | `Notifications`                                                           |
+| `inbox_all`                            | `All`                                                                     |
+| `inbox_unread`                         | `Unread`                                                                  |
+| `inbox_snoozed`                        | `Snoozed`                                                                 |
+| `inbox_archived`                       | `Archived`                                                                |
+| `inbox_mark_all_as_read`               | `Mark all as read`                                                        |
+| `inbox_archive_all`                    | `Archive all`                                                             |
+| `inbox_more_actions`                   | `More actions`                                                            |
+| `inbox_categories`                     | `Categories`                                                              |
+| `inbox_all_categories`                 | `All categories`                                                          |
+| `inbox_selection`                      | `Selected notifications`                                                  |
+| `inbox_select_all`                     | `Select all`                                                              |
+| `inbox_selected`                       | `{count} selected`                                                        |
+| `inbox_read_selected`                  | `Mark selected as read`                                                   |
+| `inbox_unread_selected`                | `Mark selected as unread`                                                 |
+| `inbox_snooze_selected`                | `Snooze selected`                                                         |
+| `inbox_unsnooze_selected`              | `Unsnooze selected`                                                       |
+| `inbox_archive_selected`               | `Archive selected`                                                        |
+| `inbox_unarchive_selected`             | `Move selected to inbox`                                                  |
+| `inbox_delete_selected`                | `Delete selected`                                                         |
+| `inbox_clear_selection`                | `Clear selection`                                                         |
+| `inbox_loading`                        | `Loading notifications…`                                                  |
+| `inbox_empty`                          | `You have no notifications.`                                              |
+| `inbox_empty_unread`                   | `You have no unread notifications.`                                       |
+| `inbox_empty_snoozed`                  | `You have no snoozed notifications.`                                      |
+| `inbox_empty_archived`                 | `You have no archived notifications.`                                     |
+| `inbox_error`                          | `The notifications could not be loaded.`                                  |
+| `inbox_retry`                          | `Try again`                                                               |
+| `inbox_show_new`                       | `{count} new`                                                             |
+| `inbox_view_all`                       | `View all notifications`                                                  |
+| `inbox_update_failed`                  | `The notification could not be updated.`                                  |
+| `inbox_dismiss_error`                  | `Dismiss`                                                                 |
+| `inbox_load_more`                      | `Load more`                                                               |
+| `inbox_today`                          | `Today`                                                                   |
+| `inbox_yesterday`                      | `Yesterday`                                                               |
+| `inbox_toast_view`                     | `View`                                                                    |
+| `inbox_toast_view_alt`                 | `Also in your notifications.`                                             |
+| `inbox_bell_paused`                    | `{label}, paused`                                                         |
+| `inbox_pause`                          | `Pause notifications`                                                     |
+| `inbox_pause_for`                      | `For {duration}`                                                          |
+| `inbox_pause_tomorrow`                 | `Until tomorrow`                                                          |
+| `inbox_paused_until`                   | `Notifications paused until {time}`                                       |
+| `inbox_resume`                         | `Resume`                                                                  |
+| `inbox_resumed`                        | `Notifications resumed`                                                   |
+| `inbox_preferences_title`              | `Notification preferences`                                                |
+| `inbox_preferences_category`           | `Category`                                                                |
+| `inbox_preferences_locked`             | `Always on`                                                               |
+| `inbox_preferences_global`             | `All notifications`                                                       |
+| `inbox_preferences_global_description` | `Turn a channel off for every category, except those that are always on.` |
+| `inbox_preferences_toggle`             | `{category}: {channel}`                                                   |
+| `inbox_preferences_toggle_disabled`    | `{label}, {reason}`                                                       |
+| `inbox_preferences_channel_off`        | `{channel} is turned off in {global}`                                     |
+| `inbox_preferences_empty`              | `There are no notification preferences you can change.`                   |
+| `inbox_preferences_loading`            | `Loading preferences…`                                                    |
+| `inbox_preferences_error`              | `The preferences could not be loaded.`                                    |
+| `inbox_preferences_reload_failed`      | `The latest preferences could not be loaded.`                             |
+| `inbox_preferences_retry`              | `Try again`                                                               |
+| `inbox_preferences_save_failed`        | `Your preferences could not be saved.`                                    |
 
 `{time}` in `inbox_snoozed_until` is `snoozeTime()`'s text ("9:00 AM"
 today, "Tue 9:00 AM" within the week, "Mon, Nov 23, 9:00 AM" on a later
@@ -2637,6 +3238,15 @@ day with today's weekday or six or more calendar days ahead, with the year
 when it is not this one). `{count}` in `inbox_actors_and_others` is
 the number of the other actors (`actorCount - 1`); give it a function for
 plurals.
+
+`{label}` in `inbox_bell_paused` is the bell's name without the pause
+("Notifications, 3 new"). `{duration}` in `inbox_pause_for` is the preset
+in the locale ("30 minutes", "2 hours"); a function value also gets
+`minutes`. `{time}` in `inbox_paused_until` is the end as `snoozeTime()`
+shows it. A disabled switch is named with `inbox_preferences_toggle_disabled`:
+`{label}` is its `inbox_preferences_toggle` name and `{reason}` is
+`inbox_preferences_locked`, or `inbox_preferences_channel_off` (`{global}`
+is `inbox_preferences_global`).
 
 The names of actors in a **title or body** ("Sophie and 2 others" through
 `{actors}`) are made on the server, from the translation keys
@@ -2651,7 +3261,7 @@ icon (Heroicons). Names are the toast types (`success`, `info`, `warning`,
 `error`), the names toasts carry (`.icon('cloud')`) and the built-in parts
 (`dismiss`, `spinner`, and for the notification center `notification`,
 `read`, `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`,
-`unarchive`, `delete`, `result`, `more`, `bell`, `empty`), with the
+`unarchive`, `delete`, `result`, `more`, `bell`, `paused`, `empty`), with the
 context `toast` or `inbox`. A component's `icons` and `iconResolver` props
 win over it. `resolveIcon(name, context)` returns what a component would use. With
 Lucide:
@@ -2909,9 +3519,14 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   `listScope(url, state)` reads the scope back from a url, with the
   header's fallback for what the app does not offer (`state.ready: false`:
   the url as it asks).
+- With `pause` in the config, the menu also holds the pause times and the
+  header shows the paused line with Resume (see
+  [Pause in the components](#pause-in-the-components)); the menu exists
+  when it offers "Archive all" or the pause.
 - `labels` (`InboxHeaderLabels`: `title`, `all`, `unread`, `snoozed`, `archived`,
   `markAllAsRead`, `archiveAll`, `moreActions`, `categories`,
-  `allCategories`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
+  `allCategories`, `pause`, `pauseFor`, `pauseTomorrow`, `pausedUntil`,
+  `resume`, `resumed`), `classes` (`InboxHeaderClasses`: `header`, `tab`,
   `category`, `menu`, `control`, `selection`), `renderTab(tab)` (receives
   `{ key, filter, tab, label, selected, count }`), `maxCount` (default 99)
   and `locale`.
@@ -2919,8 +3534,16 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
   title with "Mark all as read" and the menu; on the page, those actions.
   The tabs and the chips stay. It receives `{ titleId, title, filter, tab,
 category, unread, canMarkAllRead, markAllRead(), markAllReadPending,
-canArchiveAll, archiveAll(), allowedActions, load(scope) }`; in the
-  panel, give your heading `id={titleId}`.
+canArchiveAll, archiveAll(), allowedActions, load(scope), pauseMenu,
+pausedUntil, pausedText, pause(choice), resume() }`; in the
+  panel, give your heading `id={titleId}`. The pause props: `pauseMenu`
+  (`null` while pausing is off, else `{ label, choices }`, each choice with
+  `key`, `preset`, `label`, `until`, `time` and `choose()`), `pausedUntil`
+  (ISO or `null`), `pausedText` (the line's text, or `null`),
+  `pause(choice)` and `resume()` (which moves no focus: place it yourself
+  when your row hides its own Resume). The built-in paused line, with its
+  Resume button, still shows under a custom row: a row that prints
+  `pausedText` too shows it twice.
 - `<SelectionBar view selected onChange />` renders nothing until an item
   the view lists is selected, and never with `selectable: false`. It has
   the select-all checkbox (all the view's loaded items; indeterminate on a
@@ -2975,20 +3598,23 @@ enters it.
 
 Shared state (the same in every view):
 
-| State                                          | Type                                                            | Description                                                                                                                                                                              |
-| ---------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready`                                        | `boolean`                                                       | The shared prop was seen (false on a logged-out page).                                                                                                                                   |
-| `counts`                                       | `{ unread; unseen; at; latest?; visible?; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                           |
-| `categories` / `tabs`                          | `{ key; label; unread }[]`                                      | The configured categories and tabs (`[]` when none).                                                                                                                                     |
-| `selectable`                                   | `boolean`                                                       | Whether items can be selected for `batch()` (default `true`).                                                                                                                            |
-| `actionError`                                  | `Error \| null`                                                 | The last action that failed (its optimistic change was rolled back in every view).                                                                                                       |
-| `pendingActions`                               | `Record<string, number>`                                        | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                           |
-| `pendingChanges`                               | `Record<string, string>`                                        | Item id → name of the change asked for by item (read, archive, snooze, mute…; one item or a batch) still waiting for the server's answer. Not `seen` reports nor the bulk "all" changes. |
-| `channel`, `url`, `allowedActions`, `revision` |                                                                 | From the shared prop.                                                                                                                                                                    |
-| `identity`                                     | `string \| null`                                                | The shared prop's opaque key of whose inbox this is; a change of it (or of `channel` / `url`) is another inbox: every list and count is dropped.                                         |
-| `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                                    | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                       |
-| `inboxAbsent`                                  | `boolean`                                                       | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.   |
-| `signedOut`                                    | `boolean`                                                       | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                     |
+| State                                          | Type                                                                          | Description                                                                                                                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                                        | `boolean`                                                                     | The shared prop was seen (false on a logged-out page).                                                                                                                                   |
+| `counts`                                       | `{ unread; unseen; at; latest?; visible?; pausedUntil?; categories?; tabs? }` | Kept current by page visits, realtime, other tabs and polling.                                                                                                                           |
+| `categories` / `tabs`                          | `{ key; label; unread }[]`                                                    | The configured categories and tabs (`[]` when none).                                                                                                                                     |
+| `selectable`                                   | `boolean`                                                                     | Whether items can be selected for `batch()` (default `true`).                                                                                                                            |
+| `actionError`                                  | `Error \| null`                                                               | The last action that failed (its optimistic change was rolled back in every view).                                                                                                       |
+| `pendingActions`                               | `Record<string, number>`                                                      | Item id → index of the action `runItemAction` is running (see Action results).                                                                                                           |
+| `pendingChanges`                               | `Record<string, string>`                                                      | Item id → name of the change asked for by item (read, archive, snooze, mute…; one item or a batch) still waiting for the server's answer. Not `seen` reports nor the bulk "all" changes. |
+| `pauseOptions`                                 | `{ presets } \| null`                                                         | The pause menu's presets (`30`, `'tomorrow'`…); `null` while the app does not offer pausing. See [Pausing](#pausing-from-your-own-ui).                                                   |
+| `pausedUntil`                                  | `string \| null`                                                              | When the user's pause ends (ISO), `null` when not paused. Judged by the store's estimate of the server's clock, and cleared at the end by itself.                                        |
+| `preferences`                                  | `boolean`                                                                     | Whether the app offers preferences (the shared prop's `preferences`).                                                                                                                    |
+| `channel`, `url`, `allowedActions`, `revision` |                                                                               | From the shared prop.                                                                                                                                                                    |
+| `identity`                                     | `string \| null`                                                              | The shared prop's opaque key of whose inbox this is; a change of it (or of `channel` / `url`) is another inbox: every list and count is dropped.                                         |
+| `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                                                  | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                       |
+| `inboxAbsent`                                  | `boolean`                                                                     | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.   |
+| `signedOut`                                    | `boolean`                                                                     | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                     |
 
 View state:
 
@@ -3026,6 +3652,7 @@ View state:
 | `snooze(id, until)` / `unsnooze(id)`   | Snooze an item until a `Date` (out of the inbox lists and counts at once, into a loaded `'snoozed'` list), or end its snooze. An invalid `until` rejects with a `TypeError`, one not in the future with a `RangeError`, before any change or request. The item comes back by itself, on top and unread: the store refreshes when `counts.wakeAt` comes.                                                             |
 | `mute(item)` / `unmute(item)`          | Mute or unmute the item's thread (`item.group`): every loaded item of the group shows `muted` at once, in every list; no count moves. Nothing is sent for an item without a group or a thread already in that state.                                                                                                                                                                                                |
 | `mutes()` / `unmuteGroup(group)`       | The muted threads (`GET /mutes`: `{ group, mutedAt }[]`, rejects on failure), and the unmute of one by its group, optimistic like `unmute(item)`; for a muted-threads screen.                                                                                                                                                                                                                                       |
+| `pause(until)` / `resume()`            | Pause the user's notifications (a preset, a `Date` or an ISO string), or end the pause; optimistic. See [Pausing](#pausing-from-your-own-ui).                                                                                                                                                                                                                                                                       |
 | `batch(action, ids, { until? })`       | `'read' \| 'unread' \| 'seen' \| 'archive' \| 'unarchive' \| 'delete' \| 'snooze' \| 'unsnooze'` on the given ids, in requests of 100, each optimistic with its own rollback. Resolves with the ids of the requests the server took (a seen tracker sends the others again). `'snooze'` needs `until`. `'seen'` always works and fails silently; the others answer 404 (an `actionError`) when `selectable` is off. |
 | `open(item, event?)`                   | Marks the item read (not awaited) and visits its `url` like an action (Inertia for this origin, a plain navigation otherwise, unsafe urls refused). A modified click is left to the browser; a prevented one does nothing.                                                                                                                                                                                          |
 | `refresh({ list? })`                   | Refetch the counts (and every loaded view, unless `list: false`; with it, the views still reload when the counts show more unread items than the store knew). A failure shows nothing.                                                                                                                                                                                                                              |
@@ -3358,6 +3985,124 @@ does nothing; nothing touches the DOM at import. `IntersectionObserver`,
 ```ts
 const stop = getNotificationsClient()!.inbox.onArrival((item) => playSound(item))
 ```
+
+#### Pausing from your own UI
+
+With `pause` in the config, `pauseOptions` holds the menu's presets and
+`pausedUntil` the end of the user's pause; `pause()` and `resume()` change
+it:
+
+<!-- mirror: tests/types/readme/pause_control.tsx -->
+
+```tsx
+import { useNotifications } from 'adonis-inertia-notifications/react'
+
+function PauseControl() {
+  const { pauseOptions, pausedUntil, pause, resume } = useNotifications()
+  if (pauseOptions === null) return null // the app does not offer pausing
+  if (pausedUntil !== null) {
+    return (
+      <button type="button" onClick={() => void resume()}>
+        Resume
+      </button>
+    )
+  }
+  return pauseOptions.presets.map((preset) => (
+    <button key={String(preset)} type="button" onClick={() => void pause(preset)}>
+      {preset === 'tomorrow' ? 'Until tomorrow' : `For ${preset} minutes`}
+    </button>
+  ))
+}
+```
+
+- `pause(until)` takes a preset (a number of minutes, or `'tomorrow'`:
+  8:00 the next day in the browser's time zone), a `Date` or an ISO
+  string. Pass the preset at the click, not a time computed when the menu
+  opened: the store counts it from its estimate of the server's clock
+  (`inbox.serverNow()`, the newest `counts.at` plus the time since it
+  came), so a browser clock that is off does not move the end.
+- Both are optimistic: `pausedUntil` changes at once and the answer's
+  counts settle it. A failure goes back to what the server last said and
+  sets `actionError` (the error toast, or the banner of a list on screen); a
+  request without an answer in time reads the counts again before it
+  counts as failed. `pause()` rejects with a `TypeError`, sending nothing,
+  for an invalid date or a preset that is not a positive number of
+  minutes; it does nothing while `pauseOptions` is `null`, and `resume()`
+  nothing while not paused.
+- `pausedUntil` clears by itself when the end comes (a timer, no
+  request), and follows other tabs and devices through the counts, the
+  newest `at` winning. A counts without `pausedUntil` (pausing off, or an
+  older server) reads as not paused.
+- `./client` exports what the built-in header uses, for a menu of your
+  own: `pauseChoices(presets, now, labels?, locale?)` (per preset its
+  `label`, such as "For 30 minutes", its end `until` and that end's
+  `time`, such as "3:30 PM"), `pausedLine(until, now, labels?, locale?)`
+  ("Notifications paused until 3:30 PM"),
+  `headerMenu(state, view, now, labels?, locale?)` (what the "More
+  actions" menu holds, `null` for no menu) and `pauseEnd(preset, now?)`.
+  Give them the store's clock as `now`:
+  `getNotificationsClient()!.inbox.serverNow()`.
+
+### `usePreferences()`
+
+The store `<NotificationPreferences>` is built on, for a preferences
+screen of your own. Every component shares it.
+
+<!-- mirror: tests/types/readme/preference_switch.tsx -->
+
+```tsx
+import { usePreferences } from 'adonis-inertia-notifications/react'
+
+function MailSwitch({ category }: { category: string }) {
+  const { enabled, data, setPreference } = usePreferences()
+  const entry = data?.categories.find((candidate) => candidate.key === category)
+  // Preferences off, the table not loaded yet, or no mail for this category.
+  if (!enabled || !entry || !('mail' in entry.channels)) return null
+  const on = entry.channels.mail
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-disabled={entry.locked}
+      onClick={() => {
+        if (!entry.locked) void setPreference(category, 'mail', !on)
+      }}
+    >
+      Email
+    </button>
+  )
+}
+```
+
+`usePreferences({ initial? })` returns:
+
+| Field                                  | Description                                                                                                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                              | Whether the app offers preferences (the shared prop's `preferences`). While `false` nothing loads: the routes answer 404.                                                                 |
+| `status`                               | `'idle' \| 'loading' \| 'ready' \| 'error'`. `'loading'` only while there is no table yet; a failed reload is `'error'` with `data` kept.                                                 |
+| `data`                                 | The table (`PreferencesResponse`), or `null`. With `initial`, the table given until the store has its own.                                                                                |
+| `reloading`                            | A load runs while a table shows (a retry, the reload after mount).                                                                                                                        |
+| `setPreference(category, channel, on)` | Turns a category on or off on a channel, shown at once. One request per switch at a time, the newest value last; a failure puts the saved value back with the error toast. Never rejects. |
+| `setChannel(channel, on)`              | The same for a channel's own switch (ignored for a channel without one).                                                                                                                  |
+| `reload()`                             | Reads the table again (the retry of an error).                                                                                                                                            |
+
+It loads the table when it mounts, while `enabled`. Locked categories,
+channels a category does not offer and unchanged values send nothing. A
+change of user (another identity in the shared prop, a logout) forgets
+the table and drops the answers still on their way. Outside React the
+same store is `getNotificationsClient()!.preferences` (`load()`,
+`hydrate(table)`, `setPreference()`, `setChannel()`, `getState()`,
+`subscribe()`).
+
+For a table of your own, `./client` exports the pieces the component
+renders: `receives(data, category, channel)` (whether that category gets
+that channel, as the server decides it: locked, an unknown category or an
+unoffered channel answer `true`), `isLocked(data, category)`,
+`preferencesTable(data, labels?)` (the columns, the "All notifications"
+row and the sections with their cells, aligned, each with its accessible
+name and why it is disabled) and `preferencesView(enabled, state, labels?)`
+(which of loading, error, empty or the table to show).
 
 ### `useToasts()` and `toast`
 
@@ -3798,6 +4543,99 @@ message names the current id. They only read: a check never brings a
 snooze back. A failure names what was expected and what was found ("it is
 archived", "it was not found", "its snooze ended at …").
 
+### Testing preferences and the pause
+
+Four more helpers check what is stored, through the same manager:
+
+| Helper                                                              | Fails unless                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assertPreferenceSet(assert, inbox, target, category, channel, on)` | The target's choice for the category on that channel, in its tenant, is `on`: what it saved, else the default (on; off for `optIn`). A locked category is always on. A channel switched off as a whole keeps the choices under it, and this reads the choice. |
+| `assertChannelPreferenceSet(assert, inbox, target, channel, on)`    | The channel's own switch, in the target's tenant, is `on` (on until the user turns it off).                                                                                                                                                                   |
+| `assertPaused(assert, inbox, target, until?)`                       | The person is paused now (in any tenant); with `until`, the pause ends at that time, to the second.                                                                                                                                                           |
+| `assertNotPaused(assert, inbox, target)`                            | The person is not paused (never was, resumed, or the end passed).                                                                                                                                                                                             |
+
+So that a typo cannot pass, they fail for a category that is not in the
+preferences table, a channel the category does not offer, a channel that
+is not configured or has no switch, and while the feature they check is off
+(preferences, or pausing: a pause stored then does nothing). The message
+names what was expected and what was found ("but it is off", "but the
+category "product" does not offer the channel "mail" (it offers: inbox)").
+
+**Facteur's `fake()` does not run `shouldSend()`.** `facteur.fake()`
+records a send before the notification's `shouldSend()` runs, so a send
+recorded there tells nothing of what `withInboxRules()` would have skipped:
+a category switched off, a muted thread, a used `once()` key. Test those
+with a real send. The inbox stores for real (assert on the database or the
+manager), and the other channels go to a `TestChannel` from
+`adonis-inertia-notifications/testing`, which records each message it gets
+and sends nothing. Put it in place of the real channel while testing:
+
+<!-- mirror: tests/types/readme/test_channel.ts -->
+
+```ts
+// config/notifications.ts
+import app from '@adonisjs/core/services/app'
+import { channels, defineConfig } from '@facteurjs/adonisjs'
+import { inboxChannel } from 'adonis-inertia-notifications'
+import { TestChannel } from 'adonis-inertia-notifications/testing'
+
+// In tests, the mail goes to this channel, which records it and sends nothing.
+export const sentMail = new TestChannel('mail')
+
+const config = defineConfig({
+  // ...
+  channels: {
+    inbox: inboxChannel(),
+    mail: app.inTest ? sentMail : channels.mail(),
+  },
+})
+```
+
+<!-- mirror: tests/types/readme/testing_preferences.ts -->
+
+```ts
+import facteur from '@facteurjs/adonisjs/services/main'
+import inbox from 'adonis-inertia-notifications/services/main'
+import {
+  assertNotPaused,
+  assertPaused,
+  assertPreferenceSet,
+} from 'adonis-inertia-notifications/testing'
+
+test('a category switched off by mail sends no mail', async ({ client, assert }) => {
+  const target = { type: 'users', id: String(user.id), tenantId: null }
+  await client
+    .post('/_notifications/preferences')
+    .json({ preferences: { billing: { mail: false } } })
+    .accept('json')
+    .loginAs(user)
+  await assertPreferenceSet(assert, inbox, target, 'billing', 'mail', false)
+
+  // A real send, not facteur.fake(): the class's withInboxRules() reads the choice.
+  sentMail.clear()
+  await facteur.notification(InvoicePaid).params({}).to(user).send()
+  assert.lengthOf(sentMail.sent, 0)
+})
+
+test('pausing for an hour', async ({ client, assert }) => {
+  const target = { type: 'users', id: String(user.id), tenantId: null }
+  const until = new Date(Date.now() + 60 * 60 * 1000)
+  await client
+    .post('/_notifications/pause')
+    .json({ until: until.toISOString() })
+    .accept('json')
+    .loginAs(user)
+  await assertPaused(assert, inbox, target, until)
+  await client.post('/_notifications/resume').accept('json').loginAs(user)
+  await assertNotPaused(assert, inbox, target)
+})
+```
+
+`TestChannel` has the channel's `name`, `sent` (each send since the last
+`clear()`, oldest first: `{ message, targets, tenantId, to }`) and
+`clear()`; one instance lives as long as the test process, so clear it at
+the start of each test.
+
 ## Differences from inertiaui/notifications
 
 Where this package behaves differently from the reference, on purpose:
@@ -3822,6 +4660,24 @@ Where this package behaves differently from the reference, on purpose:
 - **Other channels.** Mutes and `once()` skip mail and the other channels
   only through `withInboxRules()` on the notification class (Facteur has no
   global hook); see [Every channel](#every-channel-withinboxrules).
+- **Preferences in the categories.** The preference fields (`description`,
+  `channels`, `group`, `locked`, `optIn`) go on the `categories` entries
+  the chips and counts already use, and the channels and groups in
+  `preferences: { channels, groups }` (the reference has a separate
+  `preferences.categories`). The choices live in a table of the package,
+  `inbox_preferences`, not in Facteur's.
+- **Preferences per tenant, the pause per person.** The choices hold in one
+  tenant, like mutes; the pause holds in every tenant of the person (the
+  reference keeps both for the user as a whole).
+- **The pause quiets everything** but locked categories and `critical`,
+  mentions included, with or without preferences (the reference quiets
+  only configured categories). Until digests, mail and the other channels
+  still go out during a pause (the reference holds them in its digest
+  table).
+- **The end of the pause travels in the counts** (`counts.pausedUntil`),
+  ordered by their `at` like everything else in them.
+- **`<NotificationPreferences>` renders nothing** while the app has no
+  preferences configured (the reference says there are none).
 
 ## Credits
 
@@ -3834,12 +4690,15 @@ Parts of the UI layer are adapted from inertiaui/notifications, MIT, copyright
 notification center (`NotificationCenter`, `NotificationList`,
 `NotificationItem`, `ItemGroup`, `InboxHeader`, `SelectionBar`, `Tooltip` and
 their DOM controllers, the seen tracker, the handling of item actions, the
-arrival toasts, the snooze, mute and actors controls). So are the rules of
+arrival toasts, the snooze, mute and actors controls), the pause in the
+header and the bell, and the preferences table and its store
+(`NotificationPreferences`, `usePreferences`). So are the rules of
 the item lifecycle on the server: bringing an ended snooze back and the
 `inbox:unsnooze` command, the delivery rule of muted threads
 (`withInboxRules()`), the replacement rules of `key()` and `once()`,
-collapsing with actors, the per-category throttle, the import and the
-by-key actions for every recipient. Each adapted file names its source at
+collapsing with actors, the per-category throttle, the import, the
+by-key actions for every recipient, the preferences (what is checked, the
+channel switches, locked and opt-in categories) and the pause. Each adapted file names its source at
 the top. The built-in
 icons are [Heroicons](https://heroicons.com), MIT, copyright (c) Tailwind Labs,
 Inc. The full license texts are in [NOTICE.md](NOTICE.md).

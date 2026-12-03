@@ -109,7 +109,20 @@ test.group('build output', (group) => {
     assert.isTrue(Object.hasOwn(pkg.exports, './testing'))
     const entry = join(OUT_DIR, 'src/testing/main.js')
     const built = await import(pathToFileURL(entry).href)
-    for (const name of ['readToasts', 'assertToast', 'assertNoToasts']) {
+    for (const name of [
+      'readToasts',
+      'assertToast',
+      'assertNoToasts',
+      'assertSnoozed',
+      'assertNotSnoozed',
+      'assertMuted',
+      'assertNotMuted',
+      'assertPreferenceSet',
+      'assertChannelPreferenceSet',
+      'assertPaused',
+      'assertNotPaused',
+      'TestChannel',
+    ]) {
       assert.isFunction(built[name], name)
     }
     // The types are re-exported (declarations come from the sources).

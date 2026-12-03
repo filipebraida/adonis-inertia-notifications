@@ -29,5 +29,8 @@ export default defineConfig({
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,
+  // { channels: { inbox: { label: 'In the app' } } } turns preferences on (see "Preferences")
+  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
+  pause: false,
 })
 // #endregion

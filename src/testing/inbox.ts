@@ -1,5 +1,5 @@
 import type { InboxManager } from '../inbox/inbox_manager.js'
-import type { NotifiableRef } from '../types.js'
+import type { NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import type { ToastAssert } from './toasts.js'
 
 /**
@@ -149,4 +149,132 @@ export async function assertNotMuted(
     assert,
     `Expected the group "${group}" not to be muted for ${owner(target)}, but it is muted${muteNote(inbox)}`
   )
+}
+
+/**
+ * The part of the manager the preference and pause helpers read: any
+ * `InboxManager` fits, such as the app's `services/main`, as for
+ * `InboxAssertManager`.
+ */
+export type InboxPreferencesAssertManager = Pick<InboxManager, 'preferencesFor' | 'pausedUntil'> & {
+  config: Pick<ResolvedInboxConfig, 'preferences' | 'pause'>
+}
+
+const onOff = (enabled: boolean) => (enabled ? 'on' : 'off')
+
+const PREFERENCES_OFF =
+  'preferences are off (no channel in "preferences.channels" of config/inbox.ts, or no category offers one)'
+
+/**
+ * Fails unless the target's choice for the category on the channel, in
+ * its tenant, is `enabled`: what it saved, else the default (on, or off
+ * for an `optIn` category). A locked category is always on. It reads the
+ * category's own choice: a channel switched off as a whole
+ * (`assertChannelPreferenceSet`) keeps the choices under it. Fails for a
+ * category that is not in the preferences table or a channel it does not
+ * offer, so a typo cannot pass, and while preferences are off.
+ *
+ *   await assertPreferenceSet(assert, inbox, target, 'billing', 'mail', false)
+ */
+export async function assertPreferenceSet(
+  assert: ToastAssert,
+  inbox: InboxPreferencesAssertManager,
+  target: NotifiableRef,
+  category: string,
+  channel: string,
+  enabled: boolean
+): Promise<void> {
+  const expected = `Expected "${category}" on "${channel}" to be ${onOff(enabled)} for ${owner(target)}`
+  if (!inbox.config.preferences) fail(assert, `${expected}, but ${PREFERENCES_OFF}`)
+  const table = await inbox.preferencesFor(target)
+  const entry = table.categories.find((candidate) => candidate.key === category)
+  if (!entry) {
+    const known = table.categories.map((candidate) => candidate.key).join(', ')
+    fail(
+      assert,
+      `${expected}, but the category "${category}" is not in the preferences table (it has: ${known})`
+    )
+  }
+  if (!Object.hasOwn(entry.channels, channel)) {
+    fail(
+      assert,
+      `${expected}, but the category "${category}" does not offer the channel "${channel}" (it offers: ${Object.keys(entry.channels).join(', ')})`
+    )
+  }
+  const actual = entry.channels[channel]
+  if (actual === enabled) return
+  fail(
+    assert,
+    `${expected}, but it is ${onOff(actual)}${entry.locked ? ' (the category is locked)' : ''}`
+  )
+}
+
+/**
+ * Fails unless the switch of the whole channel, in the target's tenant,
+ * is `enabled` (on until the user turns it off). Fails for a channel that
+ * is not configured or has no switch (`globalSwitch: false`), and while
+ * preferences are off.
+ */
+export async function assertChannelPreferenceSet(
+  assert: ToastAssert,
+  inbox: InboxPreferencesAssertManager,
+  target: NotifiableRef,
+  channel: string,
+  enabled: boolean
+): Promise<void> {
+  const expected = `Expected the channel "${channel}" to be ${onOff(enabled)} for ${owner(target)}`
+  if (!inbox.config.preferences) fail(assert, `${expected}, but ${PREFERENCES_OFF}`)
+  const table = await inbox.preferencesFor(target)
+  const entry = table.channels.find((candidate) => candidate.key === channel)
+  if (!entry) {
+    const known = table.channels.map((candidate) => candidate.key).join(', ')
+    fail(
+      assert,
+      `${expected}, but the channel "${channel}" is not in the preferences table (it has: ${known})`
+    )
+  }
+  if (!entry.globalSwitch) {
+    fail(assert, `${expected}, but the channel "${channel}" has no switch (globalSwitch: false)`)
+  }
+  if (entry.enabled === enabled) return
+  fail(assert, `${expected}, but it is ${onOff(entry.enabled)}`)
+}
+
+const PAUSE_OFF = 'pausing is off (no "pause" in config/inbox.ts)'
+
+/**
+ * Fails unless the target (the person: a pause holds in every tenant) is
+ * paused now; with `until`, unless the pause ends at that time, to the
+ * second. Fails while pausing is off, as a stored pause then does nothing.
+ */
+export async function assertPaused(
+  assert: ToastAssert,
+  inbox: InboxPreferencesAssertManager,
+  target: NotifiableRef,
+  until?: Date
+): Promise<void> {
+  const expected = `Expected ${owner(target)} to be paused${until ? ` until ${until.toISOString()}` : ''}`
+  if (!inbox.config.pause) fail(assert, `${expected}, but ${PAUSE_OFF}`)
+  const end = await inbox.pausedUntil(target)
+  if (!end) fail(assert, `${expected}, but it is not paused`)
+  if (!until) return
+  const second = (date: Date) => Math.floor(date.getTime() / 1000)
+  if (second(end) === second(until)) return
+  fail(assert, `${expected}, but it is paused until ${end.toISOString()}`)
+}
+
+/**
+ * Fails if the target is paused now (see `assertPaused`). A pause whose
+ * end has passed is no pause. Fails while pausing is off.
+ */
+export async function assertNotPaused(
+  assert: ToastAssert,
+  inbox: InboxPreferencesAssertManager,
+  target: NotifiableRef
+): Promise<void> {
+  const expected = `Expected ${owner(target)} not to be paused`
+  if (!inbox.config.pause) fail(assert, `${expected}, but ${PAUSE_OFF}`)
+  const end = await inbox.pausedUntil(target)
+  if (!end) return
+  fail(assert, `${expected}, but it is paused until ${end.toISOString()}`)
 }

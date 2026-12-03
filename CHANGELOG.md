@@ -80,6 +80,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
   or write, instead of a raw database error at insert time.
 - **Requirements:** Inertia `^3.11.0`.
+- **Preferences and pause:** optional, but an existing install **must**
+  run the `inbox_preferences` migration before deploying with either on;
+  the type changes are listed under "Changed" in
+  [its section](#preferences-and-pause).
 - **Item lifecycle** (snooze, mute, collapse, `key()` + `once()`,
   throttle, import): the behaviour and type changes are listed under
   "Changed" in [its section](#item-lifecycle-snooze-mute-collapse-key--once-throttle-import),
@@ -152,6 +156,126 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   beside its pages were taken in silence; a page read took its counts in
   silence while an own write was in flight; realtime going live forgot an
   arrival it had put aside; a failed reload lost the arrival.
+
+### Preferences and pause
+
+Both are optional: an app that configures neither reads nothing more, gets
+no new key in the shared prop and in the counts, and renders nothing new.
+See [Preferences](README.md#preferences) and [Pausing](README.md#pausing).
+
+#### Added
+
+- **Preferences config.** The `categories` entries take `description`,
+  `channels` (the preference channels offered, every one by default),
+  `group`, `locked` (always sent, no switch; wins over `optIn`) and
+  `optIn` (off until chosen); a new `preferences: { channels, groups }`
+  block gives the columns (`label`, `via`: the Facteur channels covered,
+  the key by default; `globalSwitch`, default `true`) and the headings.
+  Off (`config.preferences: null`) until a channel is configured and a
+  category offers it. Boot errors for a category `channels` entry or
+  `group` that is not configured, `*` as a key, a key over 100 characters
+  and wrong types. Without a `preferences` block, `description` and
+  `optIn` are ignored and `locked` still lets a category through a mute
+  and a pause.
+- **Preferences on the server.** `inbox.preferencesFor(target,
+translator?)`, `setPreferences(target, update, translator?)` (ignores
+  unknown, locked, unoffered and switchless entries; stores only what
+  differs from the current value), `allows(target, category, channel)` and
+  `channelVerdicts(target, category, trx?)`. Choices are per owner and
+  tenant, in the package's own `inbox_preferences` table (Facteur's
+  `notification_preferences` is not used). `GET /preferences`
+  (`inbox.preferences`) and `POST /preferences` (`inbox.update_preferences`,
+  `PreferencesUpdate`), 404 while off. The shared prop carries
+  `preferences: true` while on. The event `inbox:preferences_changed`
+  (`{ target, categories, channels }`, only what changed, after the
+  commit), typed in `EventsList`.
+- **Preferences on delivery.** Only configured categories are checked: no
+  category, or one outside the config, always sends; so do a locked
+  category and Facteur's `critical`. The inbox channel skips a category
+  switched off for `inbox` (a `once()` key is still used up by a hidden
+  row, read and archived). `withInboxRules()` reads the choices once per
+  send and turns each switched-off channel's `as<Channel>Message()` into
+  one answering `null`, so only that channel is skipped; without the mixin
+  the other channels keep sending. An optional `notificationCategory()` on
+  the class names the category (sync or async; `null` falls back to the
+  message's, then `options.category`). A failed read sends everything and
+  logs. A locked category goes through a mute.
+- **Pause.** `pause: {}` (or `{ presets }`, default `[30, 60, 120,
+'tomorrow']`) in `config/inbox.ts`. `inbox.pause(target, until)`
+  (`E_INBOX_INVALID_PAUSE`, 422, beyond 366 days or not in the future),
+  `resume(target)` and `pausedUntil(target)`; `POST /pause { until }` and
+  `POST /resume` (`inbox.pause`, `inbox.resume`), 404 while off, answering
+  `{ change: { action: 'pause' | 'resume', ids: [] }, counts }` and telling
+  the other tabs. The pause is the person's, in every tenant. While it
+  runs, inbox arrivals and snoozes that wake are stored and counted but
+  arrive quietly, mentions included; locked categories and `critical`
+  arrive with sound. Mail and the other channels still go out. The end
+  travels in `counts.pausedUntil` (while pausing is on); the shared prop
+  carries `pause: { presets }`. Events `inbox:paused` and `inbox:resumed`.
+- **Client.** `useNotifications()` and the inbox store gain
+  `pauseOptions`, `pausedUntil`, `preferences`, `pause(preset | Date |
+string)` and `resume()` (optimistic, through the answer's counts, read
+  again on a timeout); the pause clears itself at its end, judged by an
+  estimate of the server's clock (`inbox.serverNow()`). A preferences
+  store (`client.preferences`): one request per switch at a time, put
+  back with an error toast on failure, read again on a timeout, reset
+  with the user.
+- **React.** `<NotificationPreferences initial labels classes render*>`
+  (renders nothing while preferences are off; `initial` avoids the
+  spinner on the server render) and `usePreferences()`. The header's
+  "More actions" menu offers the pause times, a "Notifications paused
+  until …" line has a Resume button, a live region announces pausing and
+  resuming, and the bell shows paused (`data-inbox-paused`, icon
+  `paused`). `renderHeader` gets `pauseMenu`, `pausedUntil`, `pausedText`,
+  `pause()` and `resume()`. Theme tokens `--color-inbox-switch` and
+  `--color-inbox-switch-checked`.
+- **`./client`:** `pauseEnd`, `pauseChoices`, `pausedLine`, `headerMenu`,
+  `receives`, `isLocked`, `preferencesTable`, `preferencesView`.
+- **Translations:** `inbox_bell_paused`, `inbox_pause`, `inbox_pause_for`,
+  `inbox_pause_tomorrow`, `inbox_paused_until`, `inbox_resume`,
+  `inbox_resumed` and the `inbox_preferences_*` keys (`title`,
+  `category`, `locked`, `global`, `global_description`, `toggle`,
+  `toggle_disabled`, `channel_off`, `empty`, `loading`, `error`,
+  `reload_failed`, `retry`, `save_failed`).
+- **Testing.** `assertPreferenceSet`, `assertChannelPreferenceSet`,
+  `assertPaused` and `assertNotPaused` (they fail on unknown keys and
+  while the feature is off), and `TestChannel`, a Facteur channel that
+  records what it is sent, for tests that send for real (Facteur's
+  `fake()` does not run `shouldSend()`).
+
+#### Changed
+
+- **`defineConfig`** has two overloads (input, or an already resolved
+  config) and marks what it returns; a spread copy of a resolved config
+  loses the mark and, with preferences on, is refused at boot.
+  `categories`, `throttle` and `actions` given as anything but an object
+  are refused.
+- **`withInboxRules()`** may call `notificationCategory()` and build the
+  inbox message in `shouldSend()` when the config has preferences or a
+  locked category. It never answers `false` on preference grounds: with
+  every channel switched off nothing goes out, but `afterSend()` still
+  runs.
+- **`configure`** looks for the create migration in every
+  `migrations.paths` folder of the default connection and publishes the
+  `inbox_preferences` migration next to it when missing.
+- A snoozed item that wakes without a pause clears its row's `quiet` mark.
+- **May break an app's typecheck:** `InboxChange['action']` gains `pause`
+  and `resume`; `InboxSharedState` gains `pauseOptions`, `pausedUntil` and
+  `preferences`; `InboxApi` gains `pause`, `resume` and `serverNow`;
+  `ResolvedInboxConfig` gains `preferences` and `pause`; `InboxCounts`
+  gains the optional `pausedUntil`.
+
+#### Migration steps for an existing install
+
+**The `inbox_preferences` migration is required before you deploy with
+`preferences` or `pause` on.** Run `node ace configure
+adonis-inertia-notifications` again: next to a create migration that
+lacks the table it publishes `<time>_inbox_preferences.ts`, once (or copy
+`stubs/make/migration/inbox_preferences.stub`), then
+`node ace migration:run`. With pausing on and no table every counts read
+fails; with preferences on and no table the preferences routes fail and
+sends go out unfiltered. Apps with their own locale files add the new
+client texts listed above.
 
 ### Item lifecycle: snooze, mute, collapse, key + once, throttle, import
 
