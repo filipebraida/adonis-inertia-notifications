@@ -6,7 +6,7 @@ import type { Database } from '@adonisjs/lucid/database'
 import type { NotifiableRef, ResolvedInboxConfig, ResolvedInboxPush } from '../types.js'
 import type { PushPayload } from '../wire.js'
 import { encrypt } from './encryption.js'
-import { endpointProblem } from './endpoint.js'
+import { endpointProblem, normalizedP256dh } from './endpoint.js'
 import type { PushSource, RecordedPush } from './fake_hook.js'
 import { PushSubscription } from './models/push_subscription.js'
 import { pushTopic } from './payload.js'
@@ -177,7 +177,9 @@ export class PushSender {
         this.#warn(device, null, problem, 'a push was not sent: its endpoint is not allowed')
         return result({ skipped: true, reason: problem })
       }
-      if (device.vapidPublicKey !== push.publicKey) {
+      // The stored key read as the config's is (a device stored before the
+      // config key was resolved holds it as written: padded, standard).
+      if ((normalizedP256dh(device.vapidPublicKey) ?? device.vapidPublicKey) !== push.publicKey) {
         return result({ skipped: true, reason: OTHER_KEY })
       }
       const base = push.url ?? device.origin

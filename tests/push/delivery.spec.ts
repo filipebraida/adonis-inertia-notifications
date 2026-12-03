@@ -151,6 +151,28 @@ test.group('web push | delivery', (group) => {
     }
   })
 
+  // Final re-review nit (I-2 transition): before the key was resolved, a
+  // device whose browser gave no applicationServerKey was stored with the
+  // config key as written (padded, standard alphabet). It still receives.
+  test('a device stored with the VAPID public key as written before the upgrade still receives', async ({
+    assert,
+  }) => {
+    const pair = generateVapidKeys()
+    const standard = (key: string) => Buffer.from(key, 'base64url').toString('base64')
+    const { manager, db, device, pushedTo, logged } = await open({
+      push: { publicKey: standard(pair.publicKey), privateKey: standard(pair.privateKey) },
+    })
+    const phone = await device(me)
+    await db
+      .from('inbox_push_subscriptions')
+      .where('id', phone.id)
+      .update({ vapid_public_key: standard(pair.publicKey) })
+    await manager.store(me, invoice().push())
+    await manager.push.settled()
+    assert.lengthOf(pushedTo(phone), 1)
+    assert.notMatch(JSON.stringify(logged), /another VAPID public key/)
+  })
+
   test('pushes nothing for a message that did not ask, or asked not to', async ({ assert }) => {
     const { manager, device, service } = await open()
     await device(me)
