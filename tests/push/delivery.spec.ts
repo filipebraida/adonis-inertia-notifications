@@ -423,6 +423,55 @@ test.group('web push | delivery', (group) => {
     const refused = await statements(on, () => on.manager.store(me, invoice().push()))
     assert.isFalse(refused.some((sql) => sql.includes('inbox_push_subscriptions')))
   })
+
+  // Fix wave A, B1: Lucid's global transaction (`db.beginGlobalTransaction()`)
+  // is still the connection `db.connection()` gives while the commit's
+  // handlers run; the row's re-check must read on one usable after it.
+  test('a savepoint send under a global transaction pushes once it commits, nothing on a rollback', async ({
+    assert,
+  }) => {
+    const { manager, db, device, service, logged, logText } = await open()
+    await device(me)
+    const errors = () => logged.filter((entry) => entry.level === 'error')
+
+    await db.beginGlobalTransaction()
+    await db.transaction(async (trx) => {
+      await manager.store(me, invoice().push().useTransaction(trx))
+    })
+    await manager.push.settled()
+    assert.lengthOf(service.received, 0)
+    await db.commitGlobalTransaction()
+    await manager.push.settled()
+    assert.lengthOf(service.received, 1)
+    assert.deepEqual(errors(), [], logText())
+
+    await db.beginGlobalTransaction()
+    await db.transaction(async (trx) => {
+      await manager.store(me, invoice('Rolled back').push().useTransaction(trx))
+    })
+    await db.rollbackGlobalTransaction()
+    await manager.push.settled()
+    assert.lengthOf(service.received, 1)
+    assert.deepEqual(errors(), [], logText())
+  })
+
+  test('the re-check under a global transaction that commits still fails closed when it fails', async ({
+    assert,
+  }) => {
+    const { manager, db, device, service, logged } = await open()
+    await device(me)
+    ;(manager as any)[INBOX_TEST_HOOKS]().beforePushRecheck(async () => {
+      throw new Error('database down')
+    })
+    await db.beginGlobalTransaction()
+    await db.transaction(async (trx) => {
+      await manager.store(me, invoice().push().useTransaction(trx))
+    })
+    await db.commitGlobalTransaction()
+    await manager.push.settled()
+    assert.lengthOf(service.received, 0)
+    assert.isTrue(logged.some((entry) => entry.level === 'error'))
+  })
 })
 
 test.group('web push | delivery, fix round 1', (group) => {

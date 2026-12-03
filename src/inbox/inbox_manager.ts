@@ -348,6 +348,11 @@ function isNested(trx: TransactionClientContract): boolean {
  * The outermost transaction of a savepoint, as knex holds it: its
  * `executionPromise` settles once it committed or rolled back.
  */
+/** Whether a query client is a transaction that already ended (committed or rolled back). */
+function finished(client: QueryClientContract): boolean {
+  return client.isTransaction && (client as TransactionClientContract).isCompleted === true
+}
+
 function rootTransaction(trx: TransactionClientContract): { executionPromise: Promise<unknown> } {
   type Knex = { parentTransaction?: Knex; executionPromise: Promise<unknown> }
   let current = trx.knexClient as unknown as Knex
@@ -904,7 +909,7 @@ export class InboxManager {
       const pushVerdict =
         decided !== null && sameOwner(decided.target, target) ? decided.push : undefined
       this.push.dispatch(async () => {
-        const client = this.db.connection()
+        const client = await this.#connectionAfterCommit()
         // Fail closed: the row's check is what tells a rolled-back savepoint.
         if (verify && !(await this.#stillThere(client, target, row))) return
         if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
@@ -913,6 +918,28 @@ export class InboxManager {
     } catch (error) {
       this.#reportPush(error)
     }
+  }
+
+  /**
+   * The connection a push reads on once its transaction ended. A savepoint
+   * send's push runs as soon as knex settles the outermost transaction,
+   * before Lucid's `commit` (or `rollback`) event removes a global
+   * transaction (`db.beginGlobalTransaction()`) from its registry: until
+   * then `db.connection()` still gives that finished transaction, whose
+   * queries all fail ("Transaction query already complete"). Lucid emits
+   * the event in the continuation of the same commit, so it has run by the
+   * next turn of the event loop: the push waits for it, a few turns at
+   * most, then reads on whatever `db.connection()` gives. A finished
+   * transaction still given after that fails the read, which fails closed
+   * (logged, no push).
+   */
+  async #connectionAfterCommit(): Promise<QueryClientContract> {
+    let client = this.db.connection()
+    for (let turn = 0; turn < 3 && finished(client); turn++) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      client = this.db.connection()
+    }
+    return client
   }
 
   /** Whether a savepoint send's row survived its transaction; `false` (logged) when it cannot be told. */

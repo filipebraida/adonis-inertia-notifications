@@ -261,6 +261,23 @@ test.group('testing: fakePush', (group) => {
     const message = await failure((failed) => assertPushed(failed, fake, me, 'In a transaction'))
     assert.notInclude(message, 'global transaction')
   })
+
+  // Fix wave A, B1: a global transaction that commits (a seeder, a script,
+  // a suite that commits on purpose) pushes the savepoint send then.
+  test('a global transaction that commits: the send in a transaction of its own is recorded then', async ({
+    assert,
+  }) => {
+    const { manager, db } = await open()
+    const fake = faked(manager)
+    await createPushSubscription(manager, me)
+    await db.beginGlobalTransaction()
+    await db.transaction(async (trx) => {
+      await manager.store(me, invoice('In a transaction').push().useTransaction(trx))
+    })
+    await assertNotPushed(assert, fake, me, 'In a transaction')
+    await db.commitGlobalTransaction()
+    await assertPushed(assert, fake, me, 'In a transaction')
+  })
 })
 
 test.group('testing: assertPushed, assertNotPushed, assertNothingPushed', (group) => {

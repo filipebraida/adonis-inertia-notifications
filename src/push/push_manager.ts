@@ -550,7 +550,9 @@ export class PushManager {
    * dispatched at once, but one in a transaction of its own (a savepoint of
    * the global one) only when the global transaction commits, which it
    * never does in that test: the testing fake records pushes when they are
-   * dispatched, so it sees the first kind and not the second.
+   * dispatched, so it sees the first kind and not the second. A global
+   * transaction that commits (`db.commitGlobalTransaction()`) pushes the
+   * second kind then.
    */
   async settled(): Promise<void> {
     while (this.#inFlight.size > 0) await Promise.allSettled([...this.#inFlight])

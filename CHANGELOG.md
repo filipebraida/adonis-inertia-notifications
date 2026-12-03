@@ -341,7 +341,9 @@ and [Web push](README.md#web-push).
   are unset turns the sending on with a generated pair; `restore()` waits
   for the pushes in flight. It records at dispatch: under a global test
   transaction, a send made in a transaction of its own is not pushed during
-  the test.
+  the test, and when the global transaction commits
+  (`db.commitGlobalTransaction()`) it is pushed then (its row re-checked on
+  a connection usable after the commit, not on the finished transaction).
 - `assertPushed(assert, fake, target, titleOrPredicate)`,
   `assertNotPushed(…)` and `assertNothingPushed(assert, fake)`: they wait
   for the pushes in flight, and their messages say what was pushed

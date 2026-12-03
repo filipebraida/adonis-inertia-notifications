@@ -53,7 +53,9 @@ const managers = new WeakMap<PushFake, PushTestManager>()
  * A push is recorded when it is dispatched, that is after its send's
  * transaction committed: under a test suite's global transaction, a send
  * made in a transaction of its own is not pushed (nor recorded) until the
- * global transaction commits, which it does not in that test.
+ * global transaction commits, which it does not in that test (rolled back
+ * after it). One that commits (`db.commitGlobalTransaction()`) pushes it
+ * then.
  *
  * With a `push` block whose keys and subject are unset (a test environment
  * without `VAPID_*`), it turns the sending on with a generated key pair and

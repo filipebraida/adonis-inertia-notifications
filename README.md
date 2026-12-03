@@ -5982,6 +5982,8 @@ is dispatched, after its send's transaction committed:
   `assertPushed` fails, saying a global transaction is open. Test those
   sends in a group that empties the tables instead
   (`testUtils.db().truncate()`), where the transaction commits for real.
+  A global transaction that does commit (`db.commitGlobalTransaction()`)
+  pushes them then, once their rows are found committed.
 
 **Facteur's `fake()` never pushes.** `facteur.fake()` records the send
 without running the channels, so the inbox channel never stores the
