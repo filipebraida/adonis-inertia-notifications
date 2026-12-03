@@ -1853,3 +1853,100 @@ test.group('browser alerts | through the push worker (decision 6 of Stage 5)', (
     assert.deepEqual(b.shown, [])
   })
 })
+
+test.group('browser alerts | fix round 1 of Task 6', () => {
+  /** A worker registration whose `showNotification` waits for the test. */
+  function slowRegistration() {
+    const shown: Array<{ tag: string; data: unknown; closed: boolean; close(): void }> = []
+    let release: () => void = () => {}
+    const registration = {
+      shown,
+      release: () => release(),
+      async showNotification(_title: string, options: NotificationOptions = {}) {
+        const entry = {
+          tag: options.tag ?? '',
+          data: options.data,
+          closed: false,
+          close() {
+            entry.closed = true
+          },
+        }
+        shown.push(entry)
+        await new Promise<void>((resolve) => (release = resolve))
+      },
+      async getNotifications(filter: { tag?: string } = {}) {
+        return shown.filter((n) => !n.closed && (filter.tag === undefined || n.tag === filter.tag))
+      },
+    }
+    return registration
+  }
+
+  // M3: a user switch while the registration shows it.
+  test('a notification still being shown when the user switches is closed once it shows', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const registration = slowRegistration()
+    const t = b.tab(
+      { desktopNotifications: true },
+      {
+        env: {
+          registration: async () => registration as never,
+          window: { focus() {}, location: { href: 'https://app.test/dashboard' } },
+        },
+      }
+    )
+    await settle()
+    t.page.hide()
+    await t.arrive('m3')
+    await settle()
+    assert.lengthOf(registration.shown, 1)
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    registration.release()
+    await settle()
+    assert.isTrue(registration.shown[0].closed)
+  })
+
+  test('…and when the notifications went off meanwhile', async ({ assert }) => {
+    const b = browser()
+    const registration = slowRegistration()
+    const t = b.tab(
+      { desktopNotifications: true, sound: true },
+      {
+        env: {
+          registration: async () => registration as never,
+          window: { focus() {}, location: { href: 'https://app.test/dashboard' } },
+        },
+      }
+    )
+    await settle()
+    t.page.hide()
+    await t.arrive('m3b')
+    await settle()
+    t.alerts.configure({ desktopNotifications: false })
+    registration.release()
+    await settle()
+    assert.isTrue(registration.shown[0].closed)
+  })
+
+  // M4: by the item, never by the thread's tag.
+  test('two notifications of one thread: reading the older one leaves the newer one', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('old', { tag: 'g:thread' })
+    await t.arrive('new', { tag: 'g:thread' })
+    await t.api.receive(
+      { event: 'changed', change: { action: 'read', ids: ['old'] }, counts: counts(1, 1, 90) },
+      'realtime'
+    )
+    await settle()
+    // The older one was replaced on screen by the newer one (same tag): closing
+    // it would close the newer one in a browser that keys them by tag.
+    assert.equal(b.shown[0].closeCalls, 0)
+    assert.isFalse(b.shown[1].closed)
+  })
+})

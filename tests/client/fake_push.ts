@@ -85,7 +85,7 @@ export class Shown {
 
 export class FakeRegistration {
   active: { scriptURL: string } | null = null
-  installing = null
+  installing: unknown = null
   waiting = null
   subscription: FakeSubscription | null = null
   shown: Shown[] = []
@@ -163,11 +163,20 @@ export function browser(options: BrowserOptions = {}) {
         throw error
       }
       const registration = registrations.get(opts.scope) ?? new FakeRegistration(opts.scope, log)
+      if (container.stuck) {
+        // A worker that stays `installing` for good (its script hangs).
+        registration.active = null
+        registration.installing = Object.assign(new EventTarget(), { state: 'installing' }) as never
+        registrations.set(opts.scope, registration)
+        return registration
+      }
+      registration.installing = null
       registration.active = { scriptURL: script }
       registrations.set(opts.scope, registration)
       return registration
     },
     registerError: undefined as unknown,
+    stuck: false,
     // Like a browser: the registration with the longest scope the url starts with.
     async getRegistration(url: string) {
       calls.getRegistration++

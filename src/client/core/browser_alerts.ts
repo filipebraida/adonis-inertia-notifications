@@ -426,6 +426,8 @@ export function connectBrowserAlerts(
   // Closed by the alerts (the item was read, the user switched): a click
   // that still comes for one does nothing. Dismissed ones are not stale.
   const stale = new WeakSet<SystemNotification>()
+  // The tag each constructed notification was shown with.
+  const tags = new WeakMap<SystemNotification, string>()
   // Bumped on a user switch and on destroy: a notification shown before
   // opens nothing, even one the browser had already closed (dismissed).
   let generation = 0
@@ -511,6 +513,19 @@ export function connectBrowserAlerts(
     }
   }
 
+  /**
+   * Forgets the notifications this one replaces on screen (same tag): they
+   * are gone, and closing one later (its item read) would close this one in
+   * a browser that keys notifications by tag.
+   */
+  const forgetReplaced = (tag: string): void => {
+    for (const [entry] of shown) {
+      if ((entry.tag ?? tags.get(entry)) !== tag) continue
+      shown.delete(entry)
+      stale.add(entry)
+    }
+  }
+
   /** Shows it through the push worker's registration; its click is the worker's. */
   const showThrough = async (
     registration: AlertsRegistration,
@@ -518,16 +533,15 @@ export function connectBrowserAlerts(
     shownOptions: NotificationOptions
   ): Promise<void> => {
     const tag = shownOptions.tag!
+    const shownIn = generation
     await registration.showNotification(item.title, {
       ...shownOptions,
       data: { id: item.id, navigate: openLink(item) },
     })
-    // The one of the same tag it replaced on screen is no longer there.
-    for (const [entry] of shown) if (entry.tag === tag) shown.delete(entry)
     const entry: SystemNotification = {
       tag,
       addEventListener: () => {},
-      // Only this item's: another item of the thread may show under the tag.
+      // By the item it carries: another item of the thread may show under the tag.
       close: () =>
         void registration
           .getNotifications({ tag })
@@ -539,6 +553,10 @@ export function connectBrowserAlerts(
           })
           .catch(() => {}),
     }
+    // Another user, or the notifications went off, while it was being
+    // shown: the close that ran meanwhile could not see it, so it goes now.
+    if (shownIn !== generation || !desktopNotifications) return entry.close()
+    forgetReplaced(tag)
     shown.set(entry, item.id)
   }
 
@@ -580,6 +598,8 @@ export function connectBrowserAlerts(
       // Android only shows a service worker's notifications.
       return
     }
+    forgetReplaced(shownOptions.tag!)
+    tags.set(notification, shownOptions.tag!)
     shown.set(notification, item.id)
     const shownIn = generation
     // Dismissed by the user, or replaced by the browser: no longer on screen.

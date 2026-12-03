@@ -28,54 +28,106 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())
 })
 
-/** The payload of a push: Declarative Web Push JSON, or text that becomes the body. */
-const parse = (data) => {
-  if (!data) return {}
-  try {
-    const payload = data.json()
-    return payload !== null && typeof payload === 'object'
-      ? payload
-      : { notification: { body: payload === null ? undefined : String(payload) } }
-  } catch {
-    return { notification: { body: data.text() } }
-  }
-}
+/**
+ * The title of a push that cannot be read or shown as sent: the last
+ * resort, so a push never shows nothing.
+ */
+const FALLBACK_TITLE = 'New notification'
 
 const text = (value) => (typeof value === 'string' ? value : undefined)
 
-/** The windows of the app, also those this worker does not control (which is all of them: its scope holds no page). */
-const windows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+const isObject = (value) => value !== null && typeof value === 'object'
+
+/**
+ * The notification of a push (Declarative Web Push JSON), or `null` when it
+ * cannot be read: not JSON, no `notification` object. Its text, if any,
+ * becomes the body of the fallback.
+ */
+const parse = (data) => {
+  if (!data) return { notification: null }
+  try {
+    const payload = data.json()
+    return {
+      notification:
+        isObject(payload) && isObject(payload.notification) ? payload.notification : null,
+    }
+  } catch {
+    try {
+      return { notification: null, body: text(data.text()) }
+    } catch {
+      return { notification: null }
+    }
+  }
+}
+
+/** The windows of the app, also those this worker does not control (which is all of them: its scope holds no page); none when the lookup fails. */
+const windows = () =>
+  self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
+
+/** The notification, or the fallback one when the browser refuses it (an option it rejects). */
+const show = async (title, options) => {
+  try {
+    await self.registration.showNotification(title, options)
+  } catch {
+    await self.registration.showNotification(FALLBACK_TITLE).catch(() => {})
+  }
+}
 
 // Always shows a notification: a browser limits or revokes a subscription
 // whose pushes show nothing (Chrome shows its own "This site has been
-// updated in the background" instead). While the user looks at a window of
-// the app, which shows the toast, it arrives silently. Once it shows, every
+// updated in the background" instead). Each step is guarded so a failing one
+// still ends with something shown. While the user looks at a window of the
+// app, which shows the toast, it arrives silently. Once it shows, every
 // window hears of it, so a page that showed the toast first closes it.
 self.addEventListener('push', (event) => {
-  const notification = parse(event.data).notification ?? {}
-  const tag = text(notification.tag)
-  const id = text(notification.data && notification.data.id)
-
   event.waitUntil(
-    windows().then(async (clients) => {
-      const focused = clients.some((client) => client.focused)
-      await self.registration.showNotification(
-        text(notification.title) ?? self.location.hostname,
-        {
-          body: text(notification.body),
-          icon: text(notification.icon),
-          tag,
-          timestamp: typeof notification.timestamp === 'number' ? notification.timestamp : undefined,
-          lang: text(notification.lang),
-          dir: text(notification.dir),
-          silent: focused || notification.silent === true,
-          data: { navigate: text(notification.navigate), id },
+    (async () => {
+      const { notification, body } = parse(event.data)
+      const clients = await windows()
+      const focused = clients.some((client) => client && client.focused)
+      if (notification === null) {
+        await show(FALLBACK_TITLE, { body, silent: focused })
+        return
+      }
+      const tag = text(notification.tag)
+      // The test push (`inbox:push:test`) carries no item.
+      const id = text(isObject(notification.data) ? notification.data.id : undefined)
+      await show(text(notification.title) ?? FALLBACK_TITLE, {
+        body: text(notification.body),
+        icon: text(notification.icon),
+        tag,
+        timestamp: typeof notification.timestamp === 'number' ? notification.timestamp : undefined,
+        lang: text(notification.lang),
+        dir: text(notification.dir),
+        silent: focused || notification.silent === true,
+        data: { navigate: text(notification.navigate), id },
+      })
+      for (const client of clients) {
+        try {
+          client.postMessage({ type: SHOWN_MESSAGE, tag, id })
+        } catch {
+          // A window that closed meanwhile.
         }
-      )
-      for (const client of clients) client.postMessage({ type: SHOWN_MESSAGE, tag, id })
-    })
+      }
+    })()
   )
 })
+
+/**
+ * The link to open: the notification's when it is of this worker's origin
+ * (the payload is the server's, encrypted to this device, but it is
+ * treated defensively all the same), else the app's root.
+ */
+const linkOf = (value) => {
+  const root = new URL('/', self.location.origin).href
+  if (typeof value !== 'string') return root
+  try {
+    const url = new URL(value, self.location.origin)
+    return url.origin === self.location.origin ? url.href : root
+  } catch {
+    return root
+  }
+}
 
 /** Asks a window to visit the link with Inertia; resolves whether it answered in time. */
 const visitIn = (client, url, id) =>
@@ -97,8 +149,8 @@ const visitIn = (client, url, id) =>
 // without the package) leaves it to a new window.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const data = event.notification.data || {}
-  const url = text(data.navigate) ?? new URL('/', self.location.origin).href
+  const data = isObject(event.notification.data) ? event.notification.data : {}
+  const url = linkOf(data.navigate)
   const id = text(data.id)
 
   event.waitUntil(

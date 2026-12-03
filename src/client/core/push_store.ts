@@ -254,6 +254,8 @@ export interface PushStoreOptions {
   /** A device could not be removed (and came back): the error toast. */
   onFailure?: (error: unknown) => void
   env?: PushEnvironment
+  /** See `PUSH_ACTIVATION_TIMEOUT`; tests pass a shorter one. @internal */
+  activationTimeout?: number
 }
 
 /** Changes after which a push has nothing left to say (as the browser alerts). */
@@ -317,8 +319,16 @@ function subscriptionBody(subscription: PushSubscriptionLike): PushSubscribeRequ
   }
 }
 
-/** Resolves once the registration has an active worker, which subscribing needs. */
-function activated(registration: PushRegistration): Promise<PushRegistration> {
+/**
+ * How long a newly registered worker may take to become active, in ms,
+ * before turning push on fails (with its retry): it waits inside the
+ * cross-tab lock, which a worker stuck in `installing` would otherwise hold
+ * for good.
+ */
+export const PUSH_ACTIVATION_TIMEOUT = 10_000
+
+/** Resolves once the registration has an active worker, which subscribing needs; rejects after `timeout` ms. */
+function activated(registration: PushRegistration, timeout: number): Promise<PushRegistration> {
   const worker = registration.installing ?? registration.waiting
   if (registration.active || !worker) {
     return registration.active
@@ -326,14 +336,32 @@ function activated(registration: PushRegistration): Promise<PushRegistration> {
       : Promise.reject(new Error('The service worker did not install.'))
   }
   return new Promise((resolve, reject) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      worker.removeEventListener('statechange', onStateChange)
+    }
     const onStateChange = (): void => {
       if (!registration.active && worker.state !== 'redundant') return
-      worker.removeEventListener('statechange', onStateChange)
+      done()
       if (registration.active) resolve(registration)
       else reject(new Error('The service worker did not install.'))
     }
+    const timer = setTimeout(() => {
+      done()
+      reject(new Error('The service worker did not activate in time.'))
+    }, timeout)
     worker.addEventListener('statechange', onStateChange)
   })
+}
+
+/**
+ * The `subscribed` of a well-formed answer of the push routes, or
+ * `undefined` for anything else: a body that is not JSON (a login page a
+ * redirect led to, a proxy's page), an empty one (204), a missing or
+ * non-boolean field. Only a boolean decides anything destructive.
+ */
+function subscribedOf(answer: unknown): boolean | undefined {
+  return isRecord(answer) && typeof answer.subscribed === 'boolean' ? answer.subscribed : undefined
 }
 
 /** A request of a user who is no longer the one signed in. */
@@ -465,10 +493,11 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   const install = async (target: InboxPushSettings): Promise<PushRegistration> => {
     const script = scriptOf(target)
     const existing = await registrationOf(target)
-    if (existing?.active?.scriptURL === script) return activated(existing)
+    const timeout = opts.activationTimeout ?? PUSH_ACTIVATION_TIMEOUT
+    if (existing?.active?.scriptURL === script) return activated(existing, timeout)
     const sw = container()
     if (!sw) throw new Error('No service workers.')
-    return activated(await sw.register(script, { scope: scopeOf(target) }))
+    return activated(await sw.register(script, { scope: scopeOf(target) }), timeout)
   }
 
   /** Runs a write of the subscription under the cross-tab lock, held until it settled. */
@@ -508,7 +537,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   const save = async (current: number, subscription: PushSubscriptionLike): Promise<void> => {
     if (current !== generation) throw STALE
     const answer = await http.pushSubscribe(subscriptionBody(subscription))
-    if (answer?.subscribed !== true) throw new Error('The push subscription was not saved.')
+    if (subscribedOf(answer) !== true) throw new Error('The push subscription was not saved.')
   }
 
   const showDevices = (): void => {
@@ -578,21 +607,24 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           emit()
           return
         }
-        let known: boolean
+        let known: boolean | undefined
         try {
-          const answer = await http.pushSubscribe({
-            ...subscriptionBody(subscription),
-            refresh: true,
-          })
-          known = answer?.subscribed === true
+          known = subscribedOf(
+            await http.pushSubscribe({ ...subscriptionBody(subscription), refresh: true })
+          )
         } catch {
-          // Not knowing is not "unknown": the device stays as the prop says.
+          // No answer, or an error status: not knowing is not "unknown".
           return
         }
-        if (current !== generation) return
+        // Only a well-formed answer decides: anything else (a login page a
+        // redirect led to, an empty body) leaves the device as the prop says.
+        if (known === undefined || current !== generation) return
         if (!known) {
           await http.pushRelease(subscription.endpoint).catch(() => {})
           await subscription.unsubscribe().catch(() => {})
+          // What shows on screen came from a subscription that is not this
+          // user's (the previous user of a shared computer): it all goes.
+          await closeAll(target)
           if (current === generation) {
             subscribed = false
             emit()
@@ -667,6 +699,19 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
+  /** Closes every notification of the registration: one without an item (the test push) too. */
+  const closeAll = async (target: InboxPushSettings | null): Promise<void> => {
+    if (target === null || environment !== null) return
+    try {
+      const registration = await registrationOf(target)
+      for (const notification of (await registration?.getNotifications()) ?? []) {
+        notification.close()
+      }
+    } catch {
+      // They stay until the user closes them.
+    }
+  }
+
   /** Closes the push of one item shown under its thread's tag. */
   const closeTag = async (tag: string, id: string): Promise<void> => {
     if (settings === null || environment !== null) return
@@ -715,15 +760,39 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     if (id !== undefined && !known) known = await fetchInboxItem(inbox, id).catch(() => null)
     if (current !== generation) known = null
     if (known) return inbox.open(known)
-    if (opts.bindings && sameOrigin(link)) opts.bindings.visit(link, {})
+    // The `open` route; it answers a visit to another origin with a 409
+    // and `X-Inertia-Location`, which Inertia follows.
+    if (opts.bindings) opts.bindings.visit(link, {})
     else win()?.location?.assign?.(link)
   }
 
   // The worker's messages: a push it showed (closed when its toast is seen)
   // and a click it asks this window to open.
+  /**
+   * Whether a message comes from our worker: its `source` is a service
+   * worker whose script is the page's `worker` url, ignoring the `?v=`
+   * version (an older or newer copy of ours is still ours). The app's own
+   * worker, or a message without a source, is not.
+   */
+  const fromOurWorker = (event: MessageEvent): boolean => {
+    const source = (event as { source?: unknown }).source
+    if (settings === null || !isRecord(source) || typeof source.scriptURL !== 'string') return false
+    try {
+      const strip = (url: string) => {
+        const parsed = new URL(url, href())
+        parsed.search = ''
+        parsed.hash = ''
+        return parsed.href
+      }
+      return strip(source.scriptURL) === strip(scriptOf(settings))
+    } catch {
+      return false
+    }
+  }
+
   const onMessage = (event: MessageEvent): void => {
     const data: unknown = event.data
-    if (!isRecord(data)) return
+    if (!isRecord(data) || !fromOurWorker(event)) return
     if (data.type === PUSH_SHOWN_MESSAGE) {
       const tag = stringOf(data.tag)
       const id = stringOf(data.id)
@@ -731,13 +800,20 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       return
     }
     if (data.type !== PUSH_VISIT_MESSAGE) return
-    const link = typeof data.url === 'string' && isSafeUrl(data.url) ? data.url : undefined
+    // Only a link of this origin: the worker opens its fallback itself
+    // when nobody answers.
+    const link =
+      typeof data.url === 'string' && isSafeUrl(data.url) && sameOrigin(data.url)
+        ? data.url
+        : undefined
     if (link === undefined) return
     event.ports?.[0]?.postMessage(true)
     void openPush(link, stringOf(data.id))
   }
 
   const reset = (): void => {
+    // Another user (or none): the previous one's notifications leave the screen.
+    if (settings !== null) void closeAll(settings)
     generation++
     settings = null
     subscribed = false
@@ -874,8 +950,11 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           const subscription = (await registration?.pushManager.getSubscription()) ?? null
           if (!subscription) return
           if (current !== generation) throw STALE
-          // The server forgets it first: a request that fails leaves the device on.
-          await http.pushUnsubscribe(subscription.endpoint)
+          // The server forgets it first: a request that fails, or any answer
+          // but `{ subscribed: false }`, leaves the device on.
+          if (subscribedOf(await http.pushUnsubscribe(subscription.endpoint)) !== false) {
+            throw new Error('The push subscription was not removed.')
+          }
           await subscription.unsubscribe().catch(() => {})
         })
         if (current !== generation) return

@@ -10,6 +10,7 @@ import {
 } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
+import { absoluteTime } from '../../../src/client/ui/inbox_item.ts'
 import {
   NotificationPreferences,
   NotificationsProvider,
@@ -734,7 +735,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
   async function bootPush(
     b: Browser,
     push: InboxPushSettings | null,
-    opts: { devices?: PushDevice[]; answer?: Answer; locale?: string } = {}
+    opts: { devices?: PushDevice[]; answer?: Answer; locale?: string; timeZone?: string } = {}
   ) {
     setPushEnvironment(b.env)
     const bindings = fakeBindings()
@@ -769,7 +770,11 @@ test.group('NotificationPreferences | push on this device', (group) => {
     const inbox = prop({ preferences: true, ...(push ? { push } : {}) })
     await act(async () => bindings.emitPage({ inbox }))
     const view = render(
-      <NotificationsProvider page={{ url: '/settings', props: { inbox } }} locale={opts.locale}>
+      <NotificationsProvider
+        page={{ url: '/settings', props: { inbox } }}
+        locale={opts.locale}
+        timeZone={opts.timeZone}
+      >
         <NotificationPreferences />
       </NotificationsProvider>
     )
@@ -940,6 +945,26 @@ test.group('NotificationPreferences | push on this device', (group) => {
     const remove = rows[0].querySelector('[data-inbox-push-other-device-remove]')!
     assert.equal(remove.getAttribute('aria-label'), 'Remove Safari on iOS')
     assert.equal(remove.textContent, 'Remove')
+  })
+
+  // Fix round 1, M6: the list only renders in the browser, after mount: its first
+  // render is already the browser's (zone and clock), whatever the provider says.
+  test('the first render of the list: the browser’s zone, not the provider’s', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { $ } = await bootPush(b, settings(true), {
+      devices: [phone],
+      locale: 'en',
+      timeZone: 'Pacific/Kiritimati',
+    })
+    const time = $('[data-inbox-push-other-device="1"] time')!
+    assert.equal(time.getAttribute('title'), absoluteTime(phone.activeAt, 'en'))
+    assert.notEqual(
+      time.getAttribute('title'),
+      absoluteTime(phone.activeAt, 'en', 'Pacific/Kiritimati')
+    )
   })
 
   test('removing a device: it leaves at once, and the focus goes to the next one', async ({

@@ -1,6 +1,5 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
 import {
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -31,7 +30,7 @@ import {
 import * as styles from './classes.js'
 import type { PreferencesClasses } from './classes.js'
 import { resolveClientStores, type ClientStores } from './client.js'
-import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
+import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
 import { usePreferences } from './use_preferences.js'
 import { usePush } from './use_push.js'
@@ -102,7 +101,6 @@ function PushDeviceControl({
   const push = usePush()
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
-  const snapshot = useContext(InboxSnapshotContext)
   const hydrated = useHydrated()
   const view = pushDeviceView(push, labels)
   const titleId = useId()
@@ -134,11 +132,11 @@ function PushDeviceControl({
     setAnnouncement(text)
   }, [hydrated, text])
 
-  // "Active 5 minutes ago": the server's clock (the provider's) and zone
-  // until hydrated, then the store's estimate of the server's clock in the
-  // browser's zone. The list only shows once loaded in the browser.
-  const now = hydrated ? stores.inbox.serverNow() : (snapshot?.now ?? 0)
-  const zone = hydrated ? undefined : snapshot?.timeZone
+  // "Active 5 minutes ago", against the store's estimate of the server's
+  // clock, with its full date in the browser's zone. The list loads after
+  // mount and never renders on the server or while hydrating, so its first
+  // render is already the browser's: nothing to keep from a server render.
+  const now = stores.inbox.serverNow()
   const others = otherPushDevices(push.devices, labels, locale, now)
 
   // A removed device leaves at once: the focus goes to the next one's
@@ -241,11 +239,8 @@ function PushDeviceControl({
                     {device.name}
                   </span>
                   <time
-                    // A new node once hydrated: the title keeps its zone otherwise.
-                    key={hydrated ? 'browser' : 'server'}
                     dateTime={device.activeAt}
-                    title={absoluteTime(device.activeAt, locale, zone)}
-                    suppressHydrationWarning
+                    title={absoluteTime(device.activeAt, locale)}
                     className={cn(styles.preferencesDescriptionClass, classes.description)}
                   >
                     {device.active}

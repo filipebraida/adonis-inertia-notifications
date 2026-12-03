@@ -252,6 +252,45 @@ itself on `node:crypto` and `fetch`, no new dependency.
   `DELETE /push/devices/:id` reads back before deciding whether to forget
   the cookie, read on the write connection, never on a read replica.
 
+### Web push: the browser
+
+Optional: with no `push` in the shared prop nothing is read, registered,
+locked or listened to, and `<NotificationPreferences>` renders as before.
+
+#### Added
+
+- **The service worker** (`{prefix}/push/worker.js`): always shows a push
+  (a generic "New notification" when it cannot read or show one), silently
+  while a window of the app is focused; a click asks a window of the app to
+  open the item's link with Inertia, else opens one after 500 ms. Only
+  links of its own origin are opened (else the app's root).
+- **`client.push`** and **`usePush()`** (`enable`, `disable`,
+  `loadDevices`, `removeDevice`, `deviceState`): `enable()` asks for the
+  permission first, from the click; nothing asks on load.
+- **The check of each page:** the subscription the browser holds is saved
+  again with `refresh: true`. Only an answer `{ subscribed: false }`
+  releases it (`POST /push/release`, then the browser's `unsubscribe()`,
+  and every notification of the worker on screen closes); any other
+  answer, an error or no answer leaves it alone. A device the server knows
+  whose subscription has an older VAPID key gets a new one; nothing else is
+  ever subscribed without a click. Every subscribe, refresh, unsubscribe
+  and release runs under the Web Lock `adonis-inertia-notifications:push`.
+- **The device control and the other devices** below the preferences
+  table (`data-inbox-push-device`, `data-state`, a live region that tells
+  changes only), with `pushDeviceView` and `otherPushDevices` in
+  `./client`, and the `inbox_push_*` texts.
+- **Push needs the in-app channel:** `receives()` and the table's push
+  switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
+  in-app choice.
+- A user switch closes every notification of the push worker on screen.
+
+#### Known limits
+
+- A browser that lost its subscription (site data cleared, the browser
+  dropped it) shows "off" and is not subscribed again by itself; its row
+  stays listed as a device in the user's other browsers until a push to it
+  is refused (404 or 410), or the user removes it.
+
 ### Browser alerts
 
 Optional, all off by default: an app that does not pass `alerts` gets no
@@ -294,7 +333,13 @@ listener, observer, lock or audio, and its title is never touched. See
   retracted, snoozed or completed (here, in another tab or through
   realtime), when its item comes back under a new id, when nothing is
   unread, on a user switch or logout, and when the alerts stop. After a
-  user switch a click on an earlier one opens nothing.
+  user switch, or once the system notifications are turned off, a click on
+  an earlier one opens nothing.
+- Its tag is the item's thread (`pushTagOf`), so the push of the same
+  thread replaces it; it closes by the item it carries, never by the tag
+  alone. While the push worker is active it is shown through its
+  registration (it works on Android, and a click goes the way of a push's);
+  one still being shown when the user switches is closed once it shows.
 - One set of alerts per window: a second copy of the package that turns
   an alert on replaces the first; one with every alert off changes
   nothing.

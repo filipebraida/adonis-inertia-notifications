@@ -11,6 +11,8 @@ import type { PushPayload } from '../../src/wire.ts'
 const source = readFileSync(new URL('../../src/push/worker.js', import.meta.url), 'utf8')
 
 const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
+/** The worker's own last-resort title. */
+const FALLBACK = 'New notification'
 const NAVIGATE = `https://app.acme.test/_notifications/${ID}/open`
 
 const wire: PushPayload = {
@@ -184,11 +186,11 @@ test.group('the push service worker', () => {
     )
     assert.lengthOf(calls, 4)
     assert.isUndefined(calls[0][1].icon)
-    assert.equal(calls[1][0], 'app.acme.test')
+    assert.equal(calls[1][0], FALLBACK)
     assert.equal(calls[1][1].body, 'Your export is ready.')
     assert.isFalse(calls[1][1].silent)
-    assert.equal(calls[2][0], 'app.acme.test')
-    assert.equal(calls[3][0], 'app.acme.test')
+    assert.equal(calls[2][0], FALLBACK)
+    assert.equal(calls[3][0], FALLBACK)
   })
 
   test('a click asks the focused window to visit the link, and opens none', async ({ assert }) => {
@@ -261,5 +263,117 @@ test.group('the push service worker', () => {
     assert.isFalse(handlers.has('pushsubscriptionchange'))
     assert.notMatch(source, /\bfetch\(/)
     assert.notMatch(source, /^\s*(import|export)\b/m)
+  })
+
+  // Fix round 1, M2: one rejected step never ends with nothing shown.
+  const shownTitles = (self: ReturnType<typeof worker>['self']) =>
+    self.registration.showNotification.calls.map(({ args }) => args[0])
+
+  test('malformed JSON, an empty push, a payload without a notification: the fallback title', async ({
+    assert,
+  }) => {
+    const { self, dispatch } = worker()
+    await dispatch('push', { data: pushData('{"notification":') })
+    await dispatch('push', { data: null })
+    await dispatch('push', { data: pushData('{"web_push":8030}') })
+    await dispatch('push', { data: pushData('{"notification":null}') })
+    await dispatch('push', {
+      data: {
+        json: () => {
+          throw new SyntaxError('bad')
+        },
+        text: () => {
+          throw new TypeError('no text either')
+        },
+      },
+    })
+    assert.deepEqual(shownTitles(self), [FALLBACK, FALLBACK, FALLBACK, FALLBACK, FALLBACK])
+  })
+
+  test('clients.matchAll rejecting still shows the push, not silent', async ({ assert }) => {
+    const { self, dispatch } = worker()
+    self.clients.matchAll = Object.assign(
+      async () => {
+        throw new Error('matchAll failed')
+      },
+      { calls: [] }
+    ) as never
+    await dispatch('push', { data: pushData(JSON.stringify(wire)) })
+    const [title, options] = self.registration.showNotification.calls[0].args as [
+      string,
+      NotificationOptions,
+    ]
+    assert.equal(title, 'Invoice INV-7 paid')
+    assert.isFalse(options.silent)
+  })
+
+  test('a showNotification that rejects falls back to the generic notification', async ({
+    assert,
+  }) => {
+    const { self, dispatch } = worker([appWindow(false)])
+    const calls: unknown[][] = []
+    let first = true
+    self.registration.showNotification = Object.assign(
+      async (...args: unknown[]) => {
+        calls.push(args)
+        if (first) {
+          first = false
+          throw new TypeError('Invalid icon')
+        }
+      },
+      { calls: [] }
+    ) as never
+    await dispatch('push', { data: pushData(JSON.stringify(wire)) })
+    assert.lengthOf(calls, 2)
+    assert.equal(calls[1][0], FALLBACK)
+  })
+
+  test('the test push (data absent or {}) shows, and tells the windows without an id', async ({
+    assert,
+  }) => {
+    const window = appWindow(false)
+    const { self, dispatch } = worker([window])
+    const withoutData: Partial<PushPayload['notification']> = { ...wire.notification }
+    delete withoutData.data
+    await dispatch('push', {
+      data: pushData(JSON.stringify({ ...wire, notification: withoutData })),
+    })
+    await dispatch('push', {
+      data: pushData(JSON.stringify({ ...wire, notification: { ...wire.notification, data: {} } })),
+    })
+    const options = self.registration.showNotification.calls.map(
+      ({ args }) => (args as [string, NotificationOptions])[1]
+    )
+    assert.deepEqual(
+      options.map((o) => o.data),
+      [
+        { navigate: NAVIGATE, id: undefined },
+        { navigate: NAVIGATE, id: undefined },
+      ]
+    )
+    assert.deepEqual(window.postMessage.calls[0].args, [
+      { type: PUSH_SHOWN_MESSAGE, tag: wire.notification.tag, id: undefined },
+    ])
+  })
+
+  // Fix round 1, M1: only a link of the worker's own origin is visited or opened.
+  test('a link of another origin opens the site root instead, in a window or a new one', async ({
+    assert,
+  }) => {
+    const focused = appWindow(true)
+    await worker([focused]).dispatch('notificationclick', {
+      notification: { close: () => {}, data: { navigate: 'https://evil.test/phish', id: ID } },
+    })
+    assert.deepEqual(focused.postMessage.calls[0].args[0], {
+      type: PUSH_VISIT_MESSAGE,
+      url: 'https://app.acme.test/',
+      id: ID,
+    })
+
+    const none = worker([])
+    await none.dispatch('notificationclick', {
+      notification: { close: () => {}, data: { navigate: 'javascript:alert(1)' } },
+    })
+    assert.deepEqual(none.self.clients.openWindow.calls[0].args, ['https://app.acme.test/'])
   })
 })
