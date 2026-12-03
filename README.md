@@ -908,9 +908,12 @@ export default class WeeklyDigest extends withInboxRules(Notification<User, { te
   forever.
 - **It fails open.** A read that fails sends on every channel (the inbox
   stores) and is logged through the app's logger. A
-  `notificationCategory()` that throws is logged too: the preferences are
-  not applied to that send (the category for the locked rule falls back to
-  the message's, then the options'), while a mute and `once()` still are.
+  `notificationCategory()` that throws is logged too: the mixin applies no
+  preference to that send, so every other channel goes out, but the inbox
+  channel still applies the recipient's `inbox` choice for the inbox
+  message's own category (`.category()`) when it stores. The category for
+  the locked rule falls back to the message's, then the options'; a mute
+  and `once()` still apply.
 - While preferences are off nothing is read, and `notificationCategory()`
   is only called when the config has a locked category.
 - `inbox.import()` stores past notifications whatever the choices say.
@@ -2663,8 +2666,8 @@ the menu is as before.
 
 - The "More actions" menu exists when "Archive all" **or** the pause is
   offered. It holds a group named "Pause notifications" (`role="group"`)
-  with one item per preset: "For 30 minutes", "For 2 hours", "Until
-  tomorrow", each with its end time. The group stays while paused: a choice
+  with one item per preset (by default "For 30 minutes", "For 1 hour",
+  "For 2 hours" and "Until tomorrow"), each with its end time. The group stays while paused: a choice
   moves the end. A number of minutes counts from the click.
 - While paused, a line "Notifications paused until 3:30 PM" with a
   **Resume** button shows under the panel's title (on the page, above the
@@ -2673,7 +2676,9 @@ the menu is as before.
 - A separate screen-reader-only live region says "Notifications paused
   until …" when a pause starts or its end moves, and "Notifications
   resumed" when it ends (by Resume, at its end, or from another tab), never
-  the state the page arrived with.
+  the state the page arrived with. It keeps its last announcement until
+  the next change, so a screen reader browsing the header can come upon
+  it next to the visible line.
 - The bell is marked paused: the `paused` icon (a struck-through bell),
   `data-inbox-paused` and the name "Notifications, 3 new, paused"
   (`inbox_bell_paused`).
@@ -3538,7 +3543,10 @@ canArchiveAll, archiveAll(), allowedActions, load(scope), pauseMenu,
 pausedUntil, pausedText, pause(choice), resume() }`; in the
   panel, give your heading `id={titleId}`. The pause props: `pauseMenu`
   (`null` while pausing is off, else `{ label, choices }`, each choice with
-  `key`, `preset`, `label`, `until`, `time` and `choose()`), `pausedUntil`
+  `key`, `preset`, `label`, `until`, `time` and `choose()`: an
+  `InboxHeaderPauseChoice`, exported by `./react`, which is the
+  `PauseChoice` that `./client` and `./react` export plus `choose()`;
+  `pause(choice)` takes a `PauseChoice`), `pausedUntil`
   (ISO or `null`), `pausedText` (the line's text, or `null`),
   `pause(choice)` and `resume()` (which moves no focus: place it yourself
   when your row hides its own Resume). The built-in paused line, with its
@@ -4561,14 +4569,19 @@ is not configured or has no switch, and while the feature they check is off
 names what was expected and what was found ("but it is off", "but the
 category "product" does not offer the channel "mail" (it offers: inbox)").
 
-**Facteur's `fake()` does not run `shouldSend()`.** `facteur.fake()`
-records a send before the notification's `shouldSend()` runs, so a send
-recorded there tells nothing of what `withInboxRules()` would have skipped:
-a category switched off, a muted thread, a used `once()` key. Test those
-with a real send. The inbox stores for real (assert on the database or the
-manager), and the other channels go to a `TestChannel` from
-`adonis-inertia-notifications/testing`, which records each message it gets
-and sends nothing. Put it in place of the real channel while testing:
+**Facteur's `fake()` does not run `shouldSend()` for a recipient.**
+`facteur.fake()` records a send to a recipient (`.to(user)`) without
+running the notification's `shouldSend()`; an anonymous send (`.via()`
+without `.to()`) runs `beforeSend()` and `shouldSend()` first. In both
+cases it never runs the channel builders (`asMailMessage()`,
+`asInboxMessage()` and the others), and that is where `withInboxRules()`
+leaves a switched-off channel out. So a send recorded there tells nothing
+of what the mixin would have skipped: a category switched off, a muted
+thread, a used `once()` key. Test those with a real send. The inbox stores
+for real (assert on the database or the manager), and the other channels
+go to a `TestChannel` from `adonis-inertia-notifications/testing`, which
+records each message it gets and sends nothing. Put it in place of the
+real channel while testing:
 
 <!-- mirror: tests/types/readme/test_channel.ts -->
 
@@ -4591,6 +4604,10 @@ const config = defineConfig({
 })
 ```
 
+Importing `./testing` in production is harmless: the entry imports no
+AdonisJS, Japa or React code (a build test keeps it so), and outside tests
+the `TestChannel` is created but never used.
+
 <!-- mirror: tests/types/readme/testing_preferences.ts -->
 
 ```ts
@@ -4601,9 +4618,18 @@ import {
   assertPaused,
   assertPreferenceSet,
 } from 'adonis-inertia-notifications/testing'
+import { sentMail } from '#config/notifications'
 
+// InvoicePaid: a withInboxRules() class of category "billing", with mail in deliverBy and an asMailMessage().
 test('a category switched off by mail sends no mail', async ({ client, assert }) => {
   const target = { type: 'users', id: String(user.id), tenantId: null }
+
+  // A real send, not facteur.fake(): the class's withInboxRules() reads the choice.
+  // On (the default), the mail reaches the test channel: it is in place.
+  sentMail.clear()
+  await facteur.notification(InvoicePaid).params({}).to(user).send()
+  assert.lengthOf(sentMail.sent, 1)
+
   await client
     .post('/_notifications/preferences')
     .json({ preferences: { billing: { mail: false } } })
@@ -4611,7 +4637,7 @@ test('a category switched off by mail sends no mail', async ({ client, assert })
     .loginAs(user)
   await assertPreferenceSet(assert, inbox, target, 'billing', 'mail', false)
 
-  // A real send, not facteur.fake(): the class's withInboxRules() reads the choice.
+  // Off, the same send leaves the mail out.
   sentMail.clear()
   await facteur.notification(InvoicePaid).params({}).to(user).send()
   assert.lengthOf(sentMail.sent, 0)

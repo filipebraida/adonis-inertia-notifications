@@ -9,7 +9,9 @@
       "adonis-inertia-notifications": ["./index.ts"],
       "adonis-inertia-notifications/react": ["./src/client/react/index.ts"],
       "adonis-inertia-notifications/services/main": ["./services/main.ts"],
-      "adonis-inertia-notifications/testing": ["./src/testing/main.ts"]
+      "adonis-inertia-notifications/testing": ["./src/testing/main.ts"],
+      // The testing example imports the test channel from the app's config.
+      "#config/notifications": ["./tests/types/readme/test_channel.ts"]
     }
   },
   "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
