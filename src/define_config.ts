@@ -214,31 +214,17 @@ function throttleProblems(config: ResolvedInboxConfig): string[] {
 }
 
 /**
- * The provider resolves the config of `config/inbox.ts`, which is already
- * resolved, once more: a resolved `preferences` (lists where the input has
- * objects by key) is read back as the input it came from, and `null` as
- * none.
+ * Marks a config `defineConfig` returned. The provider and the model mixin
+ * pass the config of `config/inbox.ts` through `defineConfig` again, and a
+ * resolved config is not valid input (its preferences are lists, its
+ * "off" is `null`), so it is told by this mark, never by its shape.
+ * Non-enumerable, so it is not one of the config's keys; registered, so a
+ * second copy of the package still recognises it.
  */
-function asPreferencesInput(value: unknown): InboxConfig['preferences'] {
-  if (value === null || value === undefined) return undefined
-  if (!isPlainObject(value) || !Array.isArray(value.channels)) {
-    return value as InboxConfig['preferences']
-  }
-  const resolved = value as unknown as ResolvedInboxPreferences
-  return {
-    channels: Object.fromEntries(
-      resolved.channels.map(({ key, label, via, globalSwitch }) => [
-        key,
-        { label, via, globalSwitch },
-      ])
-    ),
-    groups: Object.fromEntries(
-      (resolved.groups ?? []).map(({ key, label, description }) => [
-        key,
-        description === null ? { label } : { label, description },
-      ])
-    ),
-  }
+const RESOLVED = Symbol.for('adonis-inertia-notifications.resolvedConfig')
+
+function isResolved(value: unknown): value is ResolvedInboxConfig {
+  return isPlainObject(value) && (value as Record<symbol, unknown>)[RESOLVED] === true
 }
 
 /**
@@ -254,7 +240,7 @@ function resolvePreferences(config: InboxConfig): {
   problems: string[]
 } {
   const problems: string[] = []
-  const given = asPreferencesInput(config.preferences)
+  const given = config.preferences ?? undefined
   if (given !== undefined && !isPlainObject(given)) {
     return { preferences: null, problems: ['"preferences" must be { channels, groups? }'] }
   }
@@ -379,7 +365,7 @@ function resolvePause(pause: InboxConfig['pause'] | null): {
   pause: ResolvedInboxPause | null
   problems: string[]
 } {
-  // `null` is what a resolved config holds for "off" (see `asPreferencesInput`).
+  // `null` is "off", as a resolved config holds it.
   if (pause === undefined || pause === false || pause === null) {
     return { pause: null, problems: [] }
   }
@@ -414,10 +400,15 @@ function resolvePause(pause: InboxConfig['pause'] | null): {
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
+export function defineConfig(config?: InboxConfig): ResolvedInboxConfig
+export function defineConfig(config: ResolvedInboxConfig): ResolvedInboxConfig
 export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): ResolvedInboxConfig {
-  // A resolved config is resolved again by the provider: it reads as the
-  // input it came from, but for `preferences` and `pause` (see `asPreferencesInput`).
+  if (isResolved(given)) return given
   const config = given as InboxConfig
+  const shapeProblems = (['categories', 'throttle', 'actions'] as const)
+    .filter((key) => config[key] !== undefined && !isPlainObject(config[key]))
+    .map((key) => `"${key}" must be an object by key`)
+  if (shapeProblems.length > 0) throw new E_INBOX_INVALID_CONFIG([shapeProblems.join('; ')])
   const { chips, problems: chipProblems } = categoryChips(config.categoryFilter, {
     ...config.categories,
   })
@@ -468,5 +459,6 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
+  Object.defineProperty(resolved, RESOLVED, { value: true })
   return resolved
 }

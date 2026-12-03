@@ -135,8 +135,9 @@ export default class NotificationsProvider {
   register() {
     this.app.container.singleton('inbox.manager', async () => {
       // The config key is "inbox" because "notifications" belongs to Facteur.
-      // A config that already went through defineConfig is used as is;
-      // anything else (including a missing file) is resolved with defaults.
+      // A config that already went through defineConfig carries its mark and
+      // is returned as is; anything else (including a missing file) is
+      // resolved with defaults.
       const raw = this.app.config.get<InboxConfig | ResolvedInboxConfig>('inbox', {})
       const config = defineConfig(raw as InboxConfig)
       const db = await this.app.container.make('lucid.db')

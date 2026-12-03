@@ -92,6 +92,20 @@ async function bootWith(
   }
 }
 
+test.group('NotificationsProvider | the resolved config', () => {
+  // Fails if the provider resolves the config of `config/inbox.ts` again:
+  // that second pass refused a configured group when no category offers a
+  // channel.
+  test('boots with a grouped category that offers no channel', async ({ assert }) => {
+    await assert.doesNotReject(() =>
+      bootWith('better-sqlite3', {
+        categories: { billing: { label: 'Billing', group: 'work', channels: [] } },
+        preferences: { channels: { inbox: {} }, groups: { work: { label: 'Work' } } },
+      })
+    )
+  })
+})
+
 test.group('NotificationsProvider | tab meta and the database', () => {
   const metaTab: InboxConfig = {
     tabs: [{ key: 'prod', label: 'Prod', meta: { env: 'prod' } }],

@@ -589,6 +589,55 @@ test.group('defineConfig | preferences', () => {
     }
   })
 
+  // Fails if a resolved config is resolved again (the provider hands it
+  // back): a second pass read `preferences: null` as "no block" and refused
+  // a group that is configured.
+  test('a resolved config is returned as is, even when nothing is offered', ({ assert }) => {
+    const config = defineConfig({
+      categories: { billing: { label: 'Billing', group: 'work', channels: [] } },
+      preferences: { channels: { inbox: {} }, groups: { work: { label: 'Work' } } },
+    })
+    assert.isNull(config.preferences)
+    assert.strictEqual(defineConfig(config), config)
+    // The mark is not part of the config's own keys.
+    assert.notInclude(Reflect.ownKeys(config).map(String), 'inbox.resolvedConfig')
+    assert.deepEqual(Object.keys(defineConfig({})), Object.keys(config))
+  })
+
+  // Fails if a config is told resolved by its shape: a list where a record
+  // of channels or groups is expected must be refused, naming the key.
+  test('a list where a record is expected is an invalid config naming the key', ({ assert }) => {
+    const invalid = (given: unknown, key: RegExp) => {
+      try {
+        defineConfig(given as any)
+        assert.fail('should throw')
+      } catch (error) {
+        assert.equal((error as { code: string }).code, 'E_INBOX_INVALID_CONFIG')
+        assert.match((error as Error).message, key)
+      }
+    }
+    const categories = { billing: { label: 'Billing' } }
+    invalid({ categories, preferences: { channels: ['inbox', 'mail'] } }, /"preferences\.channels"/)
+    invalid(
+      { categories, preferences: { channels: ['inbox'], groups: { work: { label: 'Work' } } } },
+      /"preferences\.channels"/
+    )
+    invalid(
+      { categories, preferences: { channels: { inbox: {} }, groups: [{ key: 'work' }] } },
+      /"preferences\.groups"/
+    )
+    invalid({ categories: [{ label: 'Billing' }] }, /"categories"/)
+    invalid({ throttle: [] }, /"throttle"/)
+    invalid({ actions: [] }, /"actions"/)
+    // A copy of a resolved config lost its mark: it is input, and its lists
+    // are refused instead of read back.
+    const resolved = defineConfig({
+      categories,
+      preferences: { channels: { inbox: {} } },
+    })
+    invalid({ ...resolved }, /"preferences\.channels"/)
+  })
+
   test('report the problems with the invalid-config code', ({ assert }) => {
     try {
       defineConfig({ preferences: { channels: { '*': {} } } })

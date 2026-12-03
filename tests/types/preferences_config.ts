@@ -46,4 +46,10 @@ export function rejects() {
   defineConfig({ pause: true })
   // @ts-expect-error a channel's via is a list of channel names
   defineConfig({ preferences: { channels: { mail: { via: 'mail' } } } })
+  // @ts-expect-error a typo in a channel's options (defineConfig takes a union)
+  defineConfig({ preferences: { channels: { mail: { globalSwich: false } } } })
+  // @ts-expect-error a typo in a group's options
+  defineConfig({ preferences: { channels: {}, groups: { you: { label: 'You', descripton: '' } } } })
+  // @ts-expect-error a typo in a category's options
+  defineConfig({ categories: { team: { label: 'Team', optin: true } } })
 }
