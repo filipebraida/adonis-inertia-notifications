@@ -172,6 +172,55 @@ test.group('web push | delivery', (group) => {
     assert.isTrue(logged.some((entry) => entry.level === 'error'))
   })
 
+  // Final review I-1: a queue that is down rejects the promise the hook returns.
+  for (const [shape, hook] of [
+    [
+      'an async hook that rejects',
+      async () => {
+        throw new Error('queue down')
+      },
+    ],
+    [
+      "the README's shape, returning the queue's rejected promise",
+      (_send: unknown, job: unknown) =>
+        ((_name: string, _data: unknown) => Promise.reject(new Error('queue down')))(
+          'inbox-push',
+          job
+        ),
+    ],
+    [
+      'a hook returning a rejecting thenable',
+      () => ({
+        then: (_resolve: unknown, reject: (reason: unknown) => void) =>
+          reject(new Error('queue down')),
+      }),
+    ],
+  ] as const) {
+    test(`${shape} is logged, never unhandled, and the notification is stored`, async ({
+      assert,
+    }) => {
+      const { manager, device, logged } = await open({
+        push: { dispatch: hook as never },
+      })
+      await device(me)
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => unhandled.push(reason)
+      process.on('unhandledRejection', onUnhandled)
+      try {
+        assert.isNotNull(await manager.store(me, invoice().push()))
+        await manager.push.settled()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        assert.deepEqual(unhandled, [])
+        const errors = logged.filter(
+          (entry) => entry.level === 'error' && /"push.dispatch"/.test(String(entry.args[1]))
+        )
+        assert.lengthOf(errors, 1)
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
+    })
+  }
+
   // Review Focus 2: what never pushes.
   test('a quiet arrival pushes nothing: quiet(), a pause, the throttle', async ({ assert }) => {
     const { manager, device, service } = await open({

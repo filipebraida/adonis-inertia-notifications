@@ -271,8 +271,13 @@ export interface InboxPushConfig {
    * a database): store it, and have the worker process call
    * `inbox.push.deliver(job)`, which reads the row again. Use one or the
    * other for each push, never both.
+   *
+   * Return the queue's promise (`(_send, job) => queue.add(name, job)`):
+   * a hook that throws, or whose returned promise rejects, is logged and
+   * that push is not sent. A promise the hook discards itself (`void
+   * queue.add(...)`) is out of reach: its rejection is unhandled.
    */
-  dispatch?: (send: () => Promise<void>, job: PushJob) => void
+  dispatch?: (send: () => Promise<void>, job: PushJob) => void | PromiseLike<unknown>
   /**
    * How many sends the default dispatcher runs at once; each send is one
    * notification to all of a person's devices (up to 20 requests). The
@@ -347,7 +352,7 @@ export interface ResolvedInboxPush {
   hosts: string[]
   preview: 'full' | 'generic'
   /** `null` when the config gives none. */
-  dispatch: ((send: () => Promise<void>, job: PushJob) => void) | null
+  dispatch: ((send: () => Promise<void>, job: PushJob) => void | PromiseLike<unknown>) | null
   /** A positive integer. */
   concurrency: number
   /** `null` when the config gives none (the default rule applies). */

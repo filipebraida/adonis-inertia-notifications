@@ -229,7 +229,10 @@ and [Web push](README.md#web-push).
   row's category is locked, read again, or the job says `critical`) and
   sends as a direct push does; it rejects only what is not such a job. Call
   `send()` or `deliver(job)` for a push, never both (it would push twice);
-  `deliver(job)` is not counted by `settled()`. And
+  `deliver(job)` is not counted by `settled()`. A hook that throws, or
+  returns a promise (or thenable) that rejects, is logged and that push is
+  not sent (return the queue's promise; one the hook discards with `void`
+  is out of reach). And
   `push.concurrency` (default 50): the default dispatcher runs at most that
   many sends at once per process, each one notification to all of a
   person's devices (up to 20 requests); the others wait in memory, in

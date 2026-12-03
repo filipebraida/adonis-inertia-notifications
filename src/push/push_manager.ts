@@ -541,13 +541,24 @@ export class PushManager {
       this.#enqueue(run)
       return
     }
-    try {
-      hook(run, job)
-    } catch (error) {
+    const failed = (error: unknown) =>
       this.logger?.error(
         { err: error },
         'adonis-inertia-notifications: "push.dispatch" threw; the push was not sent'
       )
+    try {
+      const returned: unknown = hook(run, job)
+      // A queue that is down rejects the promise the hook returns: caught
+      // here, or it would be an unhandled rejection that stops the process.
+      if (
+        returned !== null &&
+        (typeof returned === 'object' || typeof returned === 'function') &&
+        typeof (returned as PromiseLike<unknown>).then === 'function'
+      ) {
+        Promise.resolve(returned as PromiseLike<unknown>).catch(failed)
+      }
+    } catch (error) {
+      failed(error)
     }
   }
 

@@ -20,7 +20,7 @@ export default defineConfig({
     publicKey: env.get('VAPID_PUBLIC_KEY'),
     privateKey: env.get('VAPID_PRIVATE_KEY'),
     subject: env.get('VAPID_SUBJECT'),
-    dispatch: (_send, job) => void queue.add('inbox-push', job),
+    dispatch: (_send, job) => queue.add('inbox-push', job),
   },
 })
 

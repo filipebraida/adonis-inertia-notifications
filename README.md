@@ -3125,7 +3125,7 @@ export default defineConfig({
     publicKey: env.get('VAPID_PUBLIC_KEY'),
     privateKey: env.get('VAPID_PRIVATE_KEY'),
     subject: env.get('VAPID_SUBJECT'),
-    dispatch: (_send, job) => void queue.add('inbox-push', job),
+    dispatch: (_send, job) => queue.add('inbox-push', job),
   },
 })
 
@@ -3136,7 +3136,11 @@ import inbox from 'adonis-inertia-notifications/services/main'
 queue.process('inbox-push', (data) => inbox.push.deliver(data as PushJob))
 ```
 
-A dispatch hook that throws is logged and that push is not sent.
+Return the queue's promise, as above: a dispatch hook that throws, or
+whose returned promise rejects (the queue is down), is logged and that
+push is not sent; the notification stays stored. Do not write `void
+queue.add(...)`: a promise the hook discards is out of the package's
+reach, and its rejection is unhandled, which stops a Node process.
 `push.concurrency` does not apply to a dispatch of your own.
 
 ### The service worker
