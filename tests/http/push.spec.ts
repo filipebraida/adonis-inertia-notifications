@@ -462,6 +462,40 @@ test.group('HTTP | push', (group) => {
     ])
   })
 
+  // Final review M-2: the user turns push off on a browser whose push
+  // service renewed its endpoint since the cookie was written.
+  test("POST /push/unsubscribe of the browser's current endpoint also removes the user's device the cookie names", async ({
+    assert,
+  }) => {
+    const { as, push } = await setup()
+    const before = browser()
+    const saved = await as('1').post('/push/subscribe', before)
+    const cookie = deviceCookie(saved)!.header
+    const other = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
+    const renewed = browser()
+    const res = await as('1', cookie).post('/push/unsubscribe', {
+      endpoint: renewed.endpoint,
+      current: true,
+    })
+    assert.deepEqual(res.body, { subscribed: false })
+    assert.isTrue(forgot(res))
+    assert.deepEqual(await idsOf(push, me), [other.id])
+  })
+
+  test("POST /push/unsubscribe never removes another user's device the cookie names", async ({
+    assert,
+  }) => {
+    const { as, push } = await setup()
+    const saved = await as('2').post('/push/subscribe', browser())
+    const res = await as('1', deviceCookie(saved)!.header).post('/push/unsubscribe', {
+      endpoint: browser().endpoint,
+      current: true,
+    })
+    assert.deepEqual(res.body, { subscribed: false })
+    assert.isTrue(forgot(res))
+    assert.isTrue(await push.hasDevices(sophie))
+  })
+
   // Decision 13: the browser holding the endpoint proves it is its own.
   test('POST /push/release removes an endpoint whoever owns it', async ({ assert }) => {
     const { as, push } = await setup()

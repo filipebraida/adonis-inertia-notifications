@@ -319,3 +319,14 @@ export const pushEndpointValidator = vine.compile(
     endpoint: vine.string().minLength(1).maxLength(MAX_ENDPOINT_LENGTH),
   })
 )
+
+/**
+ * `POST /push/unsubscribe`: the endpoint, and `current` when it is the
+ * browser's own subscription (the user turning push off on this device).
+ */
+export const pushUnsubscribeValidator = vine.compile(
+  vine.object({
+    endpoint: vine.string().minLength(1).maxLength(MAX_ENDPOINT_LENGTH),
+    current: vine.boolean({ strict: true }).optional(),
+  })
+)

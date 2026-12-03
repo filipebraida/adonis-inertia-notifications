@@ -850,6 +850,24 @@ export class PushManager {
   }
 
   /**
+   * Removes the target's person's device of this endpoint hash (the device
+   * cookie's), never another owner's; whether there was one.
+   *
+   * @internal
+   */
+  async removeByHash(target: NotifiableRef, hash: string): Promise<boolean> {
+    const valid = asEndpointHash(hash)
+    if (valid === null) return false
+    const deleted = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where(personScope(target))
+      .where('endpoint_hash', valid)
+      .delete()
+    return affected(deleted) > 0
+  }
+
+  /**
    * Removes the subscription of this endpoint, whoever owns it (decision
    * 13 of Stage 5): the browser that holds the endpoint proves it is its
    * own, and a browser whose page does not know it as the signed-in

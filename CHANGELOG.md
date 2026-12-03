@@ -353,7 +353,10 @@ and [Web push](README.md#web-push).
   Once a replacement is saved, the page posts `/push/unsubscribe` for the
   OLD endpoint only (a failure is ignored), so the owner keeps one row;
   `/push/unsubscribe` forgets the device cookie only when it names that
-  endpoint (or none).
+  endpoint (or none). Turning push off on a device posts `current: true`
+  with the browser's endpoint: the user's device the cookie names goes too
+  when it is another one (the endpoint before a renewal by the push
+  service), and the cookie is forgotten; another user's device never.
 
 #### Added: commands
 

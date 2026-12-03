@@ -37,6 +37,7 @@ import {
   pauseValidator,
   preferencesValidator,
   pushEndpointValidator,
+  pushUnsubscribeValidator,
   pushSubscribeValidator,
   seenItemsValidator,
   snoozeValidator,
@@ -334,14 +335,25 @@ export class InboxController {
   /**
    * Removes the user's subscription of the endpoint, and forgets the
    * device cookie unless it names another endpoint (the page removing the
-   * old endpoint of a key replacement keeps the new one's cookie).
+   * old endpoint of a key replacement keeps the new one's cookie). With
+   * `current: true` (the browser's own subscription, the user turning push
+   * off here), the device the cookie names goes too when it is the user's
+   * (the endpoint the browser had before its push service renewed it), and
+   * the cookie is forgotten; another user's device is never touched.
    */
   pushUnsubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
     this.#ensurePush()
-    const { endpoint } = await pushEndpointValidator.validate(ctx.request.all())
+    const { endpoint, current: isCurrent } = await pushUnsubscribeValidator.validate(
+      ctx.request.all()
+    )
     await this.manager.push.unsubscribe(target, endpoint)
     const current = deviceHashOf(ctx)
-    if (current === null || current === endpointHash(endpoint)) forgetDevice(ctx)
+    if (isCurrent === true && current !== null && current !== endpointHash(endpoint)) {
+      await this.manager.push.removeByHash(target, current)
+      forgetDevice(ctx)
+    } else if (current === null || current === endpointHash(endpoint)) {
+      forgetDevice(ctx)
+    }
     return { subscribed: false }
   })
 

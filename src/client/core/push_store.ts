@@ -1097,7 +1097,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           if (current !== generation) throw STALE
           // The server forgets it first: a request that fails, or any answer
           // but `{ subscribed: false }`, leaves the device on.
-          if (subscribedOf(await http.pushUnsubscribe(subscription.endpoint)) !== false) {
+          if (
+            subscribedOf(await http.pushUnsubscribe(subscription.endpoint, { current: true })) !==
+            false
+          ) {
             throw new Error('The push subscription was not removed.')
           }
           await subscription.unsubscribe().catch(() => {})

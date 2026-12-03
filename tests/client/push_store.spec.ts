@@ -373,7 +373,7 @@ test.group('push store | the state of push on this device', () => {
 
     failing = false
     await press(t.store)
-    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint })
+    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint, current: true })
     assert.deepInclude(t.state(), { subscribed: false, reason: null, request: null })
   })
 })
@@ -499,7 +499,9 @@ test.group('push store | turning push on and off', () => {
       'post /push/unsubscribe',
       `browser unsubscribe ${subscription.endpoint}`,
     ])
-    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint })
+    // Final review M-2: the browser's own subscription, so the server also
+    // removes the device its cookie names (an endpoint renewed since).
+    assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint, current: true })
     assert.deepInclude(t.state(), { subscribed: false, busy: false, reason: null })
   })
 
@@ -646,6 +648,8 @@ test.group('push store | the check of each page', () => {
     assert.equal(t.requests[0].data?.applicationServerKey, PREVIOUS_KEY)
     assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(KEY))
     assert.deepEqual(t.requests[1].data, { ...current.toJSON(), applicationServerKey: KEY })
+    // The replaced endpoint only: the cookie names the new device, which stays.
+    assert.deepEqual(t.requests[2].data, { endpoint: previous.endpoint })
     assert.isTrue(t.state().subscribed)
   })
 

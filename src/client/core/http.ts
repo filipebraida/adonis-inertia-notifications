@@ -191,9 +191,21 @@ export class InboxHttp {
     return this.send('post', this.path('push/subscribe'), body)
   }
 
-  /** Forgets the user's own subscription of this endpoint (`POST /push/unsubscribe`). */
-  pushUnsubscribe(endpoint: string): Promise<PushSubscribeResponse> {
-    return this.send('post', this.path('push/unsubscribe'), { endpoint })
+  /**
+   * Forgets the user's own subscription of this endpoint (`POST
+   * /push/unsubscribe`). `current` when it is the browser's own
+   * subscription (turning push off here): the server also removes the
+   * user's device the cookie names, should the endpoint have been renewed.
+   */
+  pushUnsubscribe(
+    endpoint: string,
+    options: { current?: boolean } = {}
+  ): Promise<PushSubscribeResponse> {
+    return this.send(
+      'post',
+      this.path('push/unsubscribe'),
+      options.current === true ? { endpoint, current: true } : { endpoint }
+    )
   }
 
   /** Forgets any subscription of this endpoint, whoever owns it (`POST /push/release`). */
