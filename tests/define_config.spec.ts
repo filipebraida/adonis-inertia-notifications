@@ -418,6 +418,18 @@ test.group('defineConfig | preferences', () => {
     assert.equal(config.categories.team.label, 'Team')
   })
 
+  // Fails if `locked` is dropped without a `preferences` block: the mute
+  // and the pause read it from the categories (decision 9 of Stage 4).
+  test('keeps locked on the categories without preferences', ({ assert }) => {
+    const config = defineConfig({
+      categories: { account: { label: 'Account', locked: true }, billing: { label: 'Billing' } },
+      pause: {},
+    })
+    assert.isNull(config.preferences)
+    assert.isTrue(config.categories.account.locked)
+    assert.isUndefined(config.categories.billing.locked)
+  })
+
   // Fails if a locked category can read as opt-in: it would start off for
   // everyone, and nobody could turn it on.
   test('locked wins over optIn', ({ assert }) => {

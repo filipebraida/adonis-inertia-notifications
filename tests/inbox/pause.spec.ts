@@ -46,7 +46,7 @@ const PAUSE: InboxConfig = {
   pause: {},
 }
 
-type Arrived = { id: string; quiet?: true; counts: InboxCounts }
+type Arrived = { id: string; replaces?: string; quiet?: true; counts: InboxCounts }
 type Changed = { change: InboxChange; counts: InboxCounts; exceptUid?: string }
 
 async function setup(inbox: InboxConfig = PAUSE) {
@@ -61,6 +61,7 @@ async function setup(inbox: InboxConfig = PAUSE) {
     arrived: (_target, payload) => {
       arrived.push({
         id: payload.id,
+        ...(payload.replaces ? { replaces: payload.replaces } : {}),
         ...(payload.quiet ? { quiet: payload.quiet } : {}),
         counts: payload.counts,
       })
@@ -592,5 +593,156 @@ test.group('Pause | arrivals', (group) => {
     // The counts of the announcements read the pause; the sends do not.
     const reads = queries.filter((sql) => sql.includes('inbox_preferences'))
     assert.lengthOf(reads, 2)
+  })
+})
+
+test.group('Pause | fail open in a nested transaction', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the pause read of the counts that announce an arrival, made
+  // inside the caller's nested transaction (a savepoint), aborts the
+  // caller's transaction when it fails (Postgres): its own write and the
+  // notification would roll back.
+  test("a failed pause read in the announcement's counts keeps the caller's transaction", async ({
+    assert,
+  }) => {
+    const { db, manager, logged } = await setup()
+    await manager.pause(me, from(HOUR))
+    const table = InboxPreference.table
+    InboxPreference.table = 'inbox_preferences_missing'
+    try {
+      await db.transaction(async (outer) => {
+        await manager.store(me, comment('Outer').useTransaction(outer))
+        await outer.transaction(async (inner) => {
+          const row = await manager.store(me, comment('Inner').useTransaction(inner))
+          assert.isNotNull(row)
+        })
+        // Still usable after the savepoint was released.
+        const found = await outer.from('inbox_notifications').count('* as n').first()
+        assert.equal(Number(found.n), 2)
+      })
+    } finally {
+      InboxPreference.table = table
+    }
+    const rows = await db.from('inbox_notifications').select('id')
+    assert.lengthOf(rows, 2)
+    assert.isAtLeast(logged.length, 1)
+  })
+})
+
+test.group('Pause | snoozes that wake', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  /** Stores a message and snoozes it until a moment ago: due on the next read. */
+  async function due(
+    manager: Awaited<ReturnType<typeof setup>>['manager'],
+    target: NotifiableRef,
+    message = comment()
+  ) {
+    const row = await manager.store(target, message)
+    await manager.snooze(target, [row!.id], from(-30_000))
+    return row!.id
+  }
+
+  // Fails if a snooze that ends during a pause comes back with toast and
+  // sound, or is not counted, on top and unread like any wake.
+  test('a wake during a pause arrives quietly, counted, on top and unread', async ({ assert }) => {
+    const { manager, arrived, quietRow } = await setup()
+    const old = await due(manager, me)
+    await manager.store(me, comment('Newer'))
+    await manager.mark(me, [old], 'read')
+    await manager.pause(me, from(HOUR))
+    arrived.length = 0
+
+    const counts = await manager.counts(me)
+    assert.lengthOf(arrived, 1)
+    assert.equal(arrived[0].replaces, old)
+    assert.equal(arrived[0].quiet, true)
+    const { rows } = await manager.list(me)
+    assert.equal(rows[0].id, arrived[0].id)
+    assert.isNull(rows[0].readAt)
+    assert.equal(counts.unread, 2)
+    assert.isTrue(await quietRow(arrived[0].id))
+  })
+
+  // Fails if a woken item of a locked category is quieted by the pause.
+  test('a wake of a locked category during a pause arrives with sound', async ({ assert }) => {
+    const { manager, arrived } = await setup()
+    await due(manager, me, InboxMessage.make('New sign-in').type('signin').category('security'))
+    await manager.pause(me, from(HOUR))
+    arrived.length = 0
+    await manager.counts(me)
+    assert.lengthOf(arrived, 1)
+    assert.notProperty(arrived[0], 'quiet')
+  })
+
+  // Fails if a pause whose end has come still quiets a wake.
+  test('a wake after the pause ended arrives with sound', async ({ assert }) => {
+    const { manager, arrived, writeSettings } = await setup()
+    await due(manager, me)
+    await writeSettings(me, { paused_until: from(-1000).toISOString() })
+    arrived.length = 0
+    await manager.wake(me)
+    assert.lengthOf(arrived, 1)
+    assert.notProperty(arrived[0], 'quiet')
+  })
+
+  // Fails if wakeAll() ignores the pause, quiets an owner who is not
+  // paused, or reads the pause once per row instead of once per owner.
+  test("wakeAll() follows each owner's pause, reading it once per owner", async ({ assert }) => {
+    const { db, manager } = await setup()
+    for (const target of [me, me, meInOrg, sophie, sophie]) await due(manager, target)
+    await manager.pause(me, from(HOUR))
+    // No announcements: only the wake's own reads of the pause are left.
+    manager.setBroadcaster(null)
+
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      assert.equal(await manager.wakeAll(), 5)
+    } finally {
+      knex.off('query', listener)
+    }
+    // One per person: me (in both tenants) and sophie.
+    assert.lengthOf(
+      queries.filter((sql) => sql.includes('inbox_preferences')),
+      2
+    )
+    const rows = await db.from('inbox_notifications').select('notifiable_id', 'quiet')
+    assert.lengthOf(rows, 5)
+    for (const row of rows) {
+      assert.equal(Boolean(row.quiet), row.notifiable_id === '1', JSON.stringify(row))
+    }
+  })
+})
+
+test.group('Pause | locked without preferences', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if `locked` needs a `preferences` block: a pause-only app's
+  // locked category goes through a mute and arrives with sound (decision 9).
+  test('a locked category of a pause-only config passes a mute and the pause', async ({
+    assert,
+  }) => {
+    const { manager, arrived, quietRow } = await setup()
+    assert.isNull(manager.config.preferences)
+    assert.isTrue(manager.config.categories.security.locked)
+    await manager.mute(me, 'thread:1')
+    await manager.pause(me, from(HOUR))
+    const row = await manager.store(
+      me,
+      InboxMessage.make('New sign-in').type('signin').category('security').group('thread:1')
+    )
+    assert.isNotNull(row)
+    assert.isFalse(await quietRow(row!.id))
+    assert.notProperty(arrived[0], 'quiet')
   })
 })

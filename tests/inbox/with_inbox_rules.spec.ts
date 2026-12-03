@@ -480,6 +480,28 @@ test.group('withInboxRules', (group) => {
     assert.equal(built, 2)
   })
 
+  // Fails if the locked mark needs a `preferences` block: in a pause-only
+  // app a locked category (from the options or `notificationCategory()`)
+  // still goes through a mute and arrives with sound during a pause.
+  test('without preferences a locked category still marks the message locked', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, db } = await setup({
+      categories: { account: { label: 'Account', locked: true } },
+      pause: {},
+    })
+    await manager.mute(me, 'thread:7')
+    await manager.pause(me, new Date(Date.now() + 3_600_000))
+
+    await facteur.notification(AccountByOptions).params({}).to(user).send()
+    await facteur.notification(AccountByMethod).params({}).to(user).send()
+
+    assert.sameMembers(sent, ['inbox', 'fake', 'inbox', 'fake'])
+    const rows = await db.from('inbox_notifications').select('quiet')
+    assert.lengthOf(rows, 2)
+    for (const row of rows) assert.isFalse(Boolean(row.quiet))
+  })
+
   // Fails if a `notificationCategory()` that throws cancels the mute: the
   // mute and once() verdict stands, only the preferences fail open.
   test('a throwing notificationCategory() does not undo a mute or a once() skip', async ({

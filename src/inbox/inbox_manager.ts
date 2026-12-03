@@ -1568,6 +1568,15 @@ export class InboxManager {
     batch: number,
     repeat: boolean
   ): Promise<number> {
+    // The pause of each person, read once per sweep (not per row), and only
+    // while pausing is on: what a wake during a pause arrives as.
+    const pauses = new Map<string, Promise<boolean>>()
+    const pausedOf = (target: NotifiableRef) => {
+      const key = JSON.stringify([target.type, target.id])
+      let paused = pauses.get(key)
+      if (!paused) pauses.set(key, (paused = this.#pausedForWake(target)))
+      return paused
+    }
     let woken = 0
     for (;;) {
       const rows = await due()
@@ -1577,7 +1586,7 @@ export class InboxManager {
         .limit(batch)
       let moved = 0
       for (const row of rows) {
-        if (await this.#wakeRow(targetOf(row), row)) moved++
+        if (await this.#wakeRow(targetOf(row), row, undefined, pausedOf)) moved++
       }
       woken += moved
       if (!repeat || rows.length < batch || moved === 0) return woken
@@ -1598,15 +1607,24 @@ export class InboxManager {
    * changed: nothing is announced and nothing is logged. So is a wake the
    * database rolled back as a deadlock: the next read brings the row back.
    *
+   * While the owner is paused the row comes back quietly (stored `quiet`,
+   * announced `quiet`), by the rule of a new arrival (decision 9 of Stage
+   * 4), except a row of a locked category. A row does not keep whether its
+   * message was critical, so a woken critical item is quiet too. The pause
+   * is read before the row's transaction, on the manager's connection
+   * (`pausedOf`, once per owner for a sweep).
+   *
    * `pause` is for the package's tests: it runs while the row is held.
    */
   async #wakeRow(
     target: NotifiableRef,
     seen: DueRow,
-    pause?: (trx: TransactionClientContract) => Promise<void>
+    pause?: (trx: TransactionClientContract) => Promise<void>,
+    pausedOf: (target: NotifiableRef) => Promise<boolean> = (t) => this.#pausedForWake(t)
   ): Promise<{ id: string; replaces: string } | null> {
     const until = seen.snoozedUntil?.toMillis()
     if (until === undefined) return null
+    const paused = await pausedOf(target)
     try {
       return await this.db.transaction(async (trx) => {
         const query = whereDue(inboxQuery(target, trx).where('id', seen.id))
@@ -1616,12 +1634,17 @@ export class InboxManager {
         // binding would lose (microseconds on Postgres) cannot tell them apart.
         if (!row || row.snoozedUntil?.toMillis() !== until) return null
         await pause?.(trx)
+        const quiet = paused && !isLockedCategory(this.config.categories, row.category)
         const moved = await this.#bump(trx, row, {
           snoozed_until: null,
           read_at: null,
           seen_at: null,
+          ...(quiet ? { quiet: true } : {}),
         })
-        await this.#announce(target, moved.id, trx, { replaces: moved.replaces })
+        await this.#announce(target, moved.id, trx, {
+          replaces: moved.replaces,
+          ...(quiet ? { quiet: true as const } : {}),
+        })
         return moved
       })
     } catch (error) {
@@ -1641,6 +1664,24 @@ export class InboxManager {
         )
       }
       return null
+    }
+  }
+
+  /**
+   * Whether a wake for `target` comes back quietly: the person is paused
+   * and pausing is on. No query while it is off. A read that fails wakes
+   * with sound and is logged (fail open, as for a new arrival).
+   */
+  async #pausedForWake(target: NotifiableRef): Promise<boolean> {
+    if (!this.config.pause) return false
+    try {
+      return (await this.#readPause(this.db.connection(), target, Date.now())) !== null
+    } catch (error) {
+      this.logger?.error(
+        { err: error, target },
+        'adonis-inertia-notifications: reading the pause failed, waking with sound'
+      )
+      return false
     }
   }
 
@@ -2154,14 +2195,17 @@ export class InboxManager {
    * Pausing again moves the end. When the end changed, `inbox:paused`
    * carries it once the write is committed (awaited; a listener that
    * throws is logged and never fails the pause), and the other tabs of the
-   * owner in `target`'s tenant are told with `changed { action: 'pause' }`
-   * (all but `exceptUid`), whose counts carry `pausedUntil`. Tabs in
-   * another tenant see it on their next read.
+   * owner in `target`'s tenant are told with `changed { action: 'pause' }`,
+   * whose counts carry `pausedUntil`. Tabs in another tenant see it on
+   * their next read.
    *
    * Throws `E_INBOX_INVALID_PAUSE`, saving nothing, for an end that is not
    * a date, not in the future, or more than {@link MAX_PAUSE_DAYS} days
    * ahead. After the reference's `NotificationPreferences::pause`
    * (`src/Concerns/PausesNotifications.php` of inertiaui/notifications).
+   *
+   * @param exceptUid @internal The realtime id of the tab that asked (the
+   *   route's header), left out of the announcement. Not part of the API.
    */
   async pause(target: NotifiableRef, until: Date, exceptUid?: string): Promise<void> {
     const time = until instanceof Date ? until.getTime() : Number.NaN
@@ -2189,6 +2233,8 @@ export class InboxManager {
    * write is committed and the other tabs are told, as for `pause()`. A
    * resume without a running pause (none, or one whose end has come)
    * emits and announces nothing. Saved even while `pause` is off.
+   *
+   * @param exceptUid @internal As for `pause()`. Not part of the API.
    */
   async resume(target: NotifiableRef, exceptUid?: string): Promise<boolean> {
     const now = Date.now()
@@ -3247,8 +3293,11 @@ export class InboxManager {
     // Only while pausing is on: one small query more, on the settings row,
     // after the stamp, so "the newest `at` wins" orders a pause like any
     // change. Without it the field is left out, and nothing is read.
+    // In a caller's transaction (the counts of an arrival in a nested one)
+    // it runs in a savepoint: a read that fails (a missing table) must not
+    // abort the app's transaction on Postgres. Without one, no savepoint.
     if (this.config.pause) {
-      const until = await this.#readPause(client, target, at)
+      const until = await this.#inSavepoint(client, (c) => this.#readPause(c, target, at))
       counts.pausedUntil = until ? until.toISOString() : null
     }
     return { counts, due }

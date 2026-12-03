@@ -76,10 +76,11 @@ async function build(
       unread: counts.tabs?.[tab.key] ?? 0,
     })),
     selectable: manager.config.selectable,
-    // The menu's presets while pausing is on, `null` otherwise. Whether the
-    // user is paused travels in `counts.pausedUntil`, read with the counts
-    // above (after their stamp), so the newest reading wins on the client.
-    pause: manager.config.pause ? { presets: [...manager.config.pause.presets] } : null,
+    // The menu's presets, only while pausing is on, so an app without it
+    // sees no new key. Whether the user is paused travels in
+    // `counts.pausedUntil`, read with the counts above (after their stamp),
+    // so the newest reading wins on the client.
+    ...(manager.config.pause ? { pause: { presets: [...manager.config.pause.presets] } } : {}),
     // Only while on, so an app without preferences sees no new key.
     ...(manager.config.preferences ? { preferences: true } : {}),
   }

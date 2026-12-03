@@ -164,9 +164,9 @@ test.group('shareInbox', (group) => {
   })
 
   // Fails if the presets are missing while pausing is on, if the pause is
-  // not in the counts, or if an app without pausing gets anything but null
-  // (and a query) for it.
-  test('pause: the presets while pausing is on, null otherwise; the end in the counts', async ({
+  // not in the counts, or if an app without pausing gets a new key (its
+  // prop stays as it was before pausing existed).
+  test('pause: the presets while pausing is on, absent otherwise; the end in the counts', async ({
     assert,
   }) => {
     const { manager } = await setup({ pause: { presets: [15, 'tomorrow'] } })
@@ -183,8 +183,7 @@ test.group('shareInbox', (group) => {
     const off = await setup()
     await off.manager.pause(me, until)
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
-    assert.property(value, 'pause')
-    assert.isNull(value.pause)
+    assert.notProperty(value, 'pause')
     assert.notProperty(value.counts, 'pausedUntil')
   })
 

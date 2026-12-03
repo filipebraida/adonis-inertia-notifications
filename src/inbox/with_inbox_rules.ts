@@ -60,12 +60,12 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   `.via({ inbox: {...} })` is not seen: such a send goes out on every
  *   channel, and only the inbox channel applies the rules.
  * - A class with Facteur's `critical` goes through a muted thread, whether
- *   or not its builder calls `.from(this)`; so does, while preferences are
- *   on, a category the config marks `locked`, taken as below (the message
- *   is marked locked even when it carries no category itself). With
- *   preferences off a locked category does not exist for the mixin: it
- *   resolves no category and marks nothing locked (the inbox channel alone
- *   still lets a message whose own category is locked through a mute).
+ *   or not its builder calls `.from(this)`; so does a category the config
+ *   marks `locked`, taken as below (the message is marked locked even when
+ *   it carries no category itself), with or without preferences: a locked
+ *   category also goes through a pause. The category is resolved only
+ *   when the config has preferences or at least one locked category; with
+ *   neither, nothing is resolved and nothing is marked.
  * - Preferences (when the config has them), after the mute and `once()`
  *   checks: one read of the recipient's choices per send, then each
  *   `as<Channel>Message()` of a channel switched off for the category is
@@ -85,8 +85,9 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *     Facteur still runs `afterSend()` (and emits its "sent" event) for
  *     that send in which every channel was skipped.
  *   - The category is the class's `notificationCategory()` (awaited when
- *     async; called only while preferences are on, so never with them off;
- *     one that throws is logged and the preferences are not applied to
+ *     async; called only while the config has preferences or a locked
+ *     category, so never with neither; one that throws is logged and the
+ *     preferences are not applied to
  *     that send, while the mute and `once()` verdict, decided without it,
  *     stands); `null` or `undefined` there means "no opinion", never
  *     "uncategorized", and falls back to the inbox message's category, then
@@ -198,12 +199,14 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
     self.tenantId
   )
   const hasInbox = typeof self.asInboxMessage === 'function'
-  // The class's own say on the category, asked only while preferences are
-  // on (off = zero cost). One that throws fails open for the preferences
-  // alone: the mute and `once()` verdict below never depends on it.
+  // The class's own say on the category, asked only when something depends
+  // on it: preferences, or a locked category (which passes a mute and a
+  // pause). Neither = zero cost. One that throws fails open for the
+  // preferences alone: the mute and `once()` verdict below never depends on it.
+  const resolves = preferences !== null || hasLockedCategory(categories)
   let named: string | null = null
   let categoryFailed = false
-  if (preferences !== null && !critical) {
+  if (resolves && !critical) {
     try {
       named = await namedCategory(self)
     } catch (error) {
@@ -222,8 +225,8 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
     named ??
     message?.getCategory() ??
     (typeof options?.category === 'string' ? options.category : null)
-  // Locked is a preferences notion: with them off the mixin marks nothing.
-  const locked = preferences !== null && isLockedCategory(categories, category)
+  // Locked belongs to the category, with or without preferences.
+  const locked = resolves && isLockedCategory(categories, category)
   // Like critical: the inbox channel gets a message that passes the mute,
   // whether or not the category is on the message itself.
   if (message && locked && typeof message[MARK_LOCKED] === 'function') message[MARK_LOCKED]()
@@ -245,6 +248,11 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
   // (another inbox, channels outside `deliverBy`), so no count of channels
   // is safe. A switched-off channel's builder answers `null` instead.
   return true
+}
+
+/** Whether the config marks any category `locked`. */
+function hasLockedCategory(categories: Record<string, { locked?: boolean }>): boolean {
+  return Object.values(categories).some((category) => category?.locked === true)
 }
 
 /**

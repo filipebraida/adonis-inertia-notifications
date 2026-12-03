@@ -382,9 +382,9 @@ export type InboxSharedProp = {
   selectable: boolean
   /**
    * The pause menu's presets (minutes, or `'tomorrow'`, 8:00 the next day
-   * in the browser's time); `null` while pausing is off. Absent from a
-   * server older than it. Whether the user is paused is in
-   * `counts.pausedUntil`.
+   * in the browser's time), while pausing is on. The key is absent while
+   * pausing is off, and from a server older than it; read `null` the same
+   * way (off). Whether the user is paused is in `counts.pausedUntil`.
    */
   pause?: { presets: Array<number | 'tomorrow'> } | null
   /**
