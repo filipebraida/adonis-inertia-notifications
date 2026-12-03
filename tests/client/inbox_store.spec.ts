@@ -1987,3 +1987,126 @@ test.group('Inbox store | rows back under their old id, by the visible count', (
     assert.equal(d.reads(), 0)
   })
 })
+
+test.group('Inbox store | a first page load: hydrated rows and the shared prop', () => {
+  const three = [ID1, ID2, ID3]
+  const seen = (unread: number, at: number, visible: number): InboxCounts => ({
+    ...counts(unread, unread, at),
+    latest: ID1,
+    visible,
+  })
+
+  /**
+   * A first page load as the browser runs it: the provider renders with the
+   * shared prop, the list hydrates the rows `inbox.page()` read (at revision
+   * `rows`, with 3 visible), then Inertia's page event brings the same prop,
+   * which the server read after the rows (at revision `revision`).
+   */
+  function firstLoad(
+    shared: { revision: string | null; counts: InboxCounts },
+    rows: { revision: string | null; items: InboxItem[] },
+    routes: Record<string, Route | HttpResponseLike> = {}
+  ) {
+    const ctx = setup(routes)
+    const pageProp = prop(shared)
+    ctx.api.hydrate(pageProp, { rendered: true })
+    ctx.api
+      .view()
+      .prime(
+        { items: rows.items, nextCursor: null, revision: rows.revision, latest: ID1, visible: 3 },
+        { hydrating: true }
+      )
+    ctx.api.hydrate(pageProp)
+    const reads = () => ctx.urls().filter((u) => u === `get ${BASE}`).length
+    const shown = () => ctx.state().items
+    return { ...ctx, pageProp, reads, shown }
+  }
+
+  // The ordinary page load: the prop's revision is the rows'. Fails if it, or the
+  // navigations and polls after it, read the list: today none does.
+  test('rows at the prop’s revision: no list request on the load, a navigation or a poll', async ({
+    assert,
+  }) => {
+    const d = firstLoad(
+      { revision: 'r1', counts: seen(3, 1, 3) },
+      { revision: 'r1', items: three.map((id) => item(id)) },
+      {
+        [`get ${BASE}`]: list(
+          three.map((id) => item(id)),
+          seen(3, 6, 3)
+        ),
+        [`get ${BASE}/counts`]: ok({ counts: seen(3, 5, 3) }),
+      }
+    )
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 0)
+    // A plain navigation: another page's server event, same inbox.
+    d.api.hydrate(prop({ revision: 'r1', counts: seen(3, 2, 3) }))
+    await tick()
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 0)
+    assert.deepEqual(
+      d.shown().map((i) => i.id),
+      three
+    )
+  })
+
+  // §13.10: a read made elsewhere between `inbox.page()` and the shared prop moves the
+  // revision, and nothing else would tell the hydrated rows. Fails if they are kept (the
+  // read shows only after the next change), or if they reload more than once.
+  test('rows older than the prop’s revision reload once, and only once', async ({ assert }) => {
+    const readCopy = item(ID2, { readAt: '2026-01-01T00:00:00.000Z' })
+    const d = firstLoad(
+      { revision: 'r2', counts: seen(2, 1, 3) },
+      { revision: 'r1', items: three.map((id) => item(id)) },
+      {
+        [`get ${BASE}`]: list([item(ID1), readCopy, item(ID3)], seen(2, 6, 3)),
+        [`get ${BASE}/counts`]: ok({ counts: seen(2, 7, 3) }),
+      }
+    )
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 1)
+    assert.isNotNull(d.shown().find((i) => i.id === ID2)?.readAt)
+    // Neither a navigation at that revision nor a poll reloads it again.
+    d.api.hydrate(prop({ revision: 'r2', counts: seen(2, 8, 3) }))
+    await tick()
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // §13.4: an archive elsewhere between `inbox.page()` and the shared prop that leaves the
+  // revision level (timestamps of second precision): the rows are kept, so the prop is the
+  // only reading with fewer rows. Fails if it does not lower the list's number: when the
+  // item comes back under its old id, the poll would be level with the rows' read.
+  test('the prop lowers the visible number of hydrated rows at its revision', async ({
+    assert,
+  }) => {
+    const d = firstLoad(
+      { revision: 'r1', counts: seen(2, 1, 2) },
+      { revision: 'r1', items: three.map((id) => item(id)) },
+      {
+        [`get ${BASE}`]: list(
+          three.map((id) => item(id)),
+          seen(3, 6, 3)
+        ),
+        [`get ${BASE}/counts`]: ok({ counts: seen(3, 5, 3) }),
+      }
+    )
+    await tick()
+    assert.equal(d.reads(), 0)
+    // The item comes back under its old id: the poll counts 3 again.
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 1)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+})

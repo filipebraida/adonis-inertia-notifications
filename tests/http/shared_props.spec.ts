@@ -627,6 +627,65 @@ test.group('InboxManager.page', (group) => {
     assert.isTrue(late! > during.latest!)
   })
 
+  // Fails if page() probes for due snoozes and then reads the counts again,
+  // or reads the pause it never sends: one counts read, before the rows,
+  // whether pausing is on or off.
+  test('reads the counts once, before the rows, and never the pause', async ({ assert }) => {
+    const totals: number[] = []
+    for (const pause of [false, true]) {
+      const { db, seed, manager } = await setup(pause ? { pause: { presets: [15] } } : {})
+      await seed(me, 2)
+      if (pause) await manager.pause(me, new Date(Date.now() + 15 * 60_000))
+      const statements: string[] = []
+      const listener = (query: { sql: string }) => statements.push(query.sql)
+      const knex = db.connection().getWriteClient()
+      knex.on('query', listener)
+      try {
+        await manager.page(makeCtx({ auth: withUser() }))
+      } finally {
+        knex.off('query', listener)
+      }
+      const counts = statements.flatMap((sql, i) => (/ as latest\b/i.test(sql) ? [i] : []))
+      assert.deepEqual(counts, [0], `${pause}: ${statements.join('\n')}`)
+      assert.isEmpty(
+        statements.filter((sql) => sql.includes('inbox_preferences')),
+        `${pause}: the pause was read`
+      )
+      totals.push(statements.length)
+    }
+    assert.equal(totals[0], totals[1])
+  })
+
+  // With a snooze that already ended, the page brings it back and reads the
+  // marks after the wake (the woken row is on top) and before the rows.
+  test('a due snooze: woken first, then the marks, then the rows', async ({ assert }) => {
+    const { db, seed, manager } = await setup()
+    const [id] = await seed(me, 2)
+    await db
+      .from('inbox_notifications')
+      .where('id', id)
+      .update({ snoozed_until: sqlDateTime(db.connection(), new Date(Date.now() - 60_000)) })
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    let props
+    try {
+      props = await manager.page(makeCtx({ auth: withUser() }))
+    } finally {
+      knex.off('query', listener)
+    }
+    const counts = await manager.counts(me)
+    assert.equal(props.latest, counts.latest)
+    assert.notEqual(props.latest, id)
+    assert.equal(props.visible, 2)
+    const marks = statements.flatMap((sql, i) => (/ as latest\b/i.test(sql) ? [i] : []))
+    // Read before the wake (it found the due row) and after it, never more.
+    assert.lengthOf(marks, 2)
+    const rows = statements.findIndex((sql, i) => i > marks[1] && /\blimit\b/i.test(sql))
+    assert.isAbove(rows, marks[1])
+  })
+
   test('reads cursor and per_page from the query string', async ({ assert }) => {
     const { seed, manager } = await setup()
     const ids = await seed(me, 4)

@@ -1545,11 +1545,20 @@ export class InboxManager {
    * unread in its own response).
    */
   async counts(target: NotifiableRef, opts: { wake?: boolean } = {}): Promise<InboxCounts> {
+    return this.#read(target, opts.wake !== false, true)
+  }
+
+  /**
+   * `counts()`, with the pause read only when `pause` (and pausing is on):
+   * `page()` sends the marks alone, so it never pays for the pause.
+   */
+  async #read(target: NotifiableRef, wake: boolean, pause: boolean): Promise<InboxCounts> {
     const client = this.db.connection()
-    const { counts, due } = await this.#summary(client, target)
-    if (due === 0 || opts.wake === false) return counts
+    const { counts, due } = await this.#summary(client, target, pause)
+    if (due === 0 || !wake) return counts
     await this.wake(target)
-    return this.#counts(client, target)
+    const after = await this.#summary(client, target, pause)
+    return after.counts
   }
 
   /**
@@ -3061,13 +3070,14 @@ export class InboxManager {
     const tab = opts.tab ?? fromUrl.tab ?? undefined
     const category = opts.category ?? fromUrl.category ?? undefined
     const filter = opts.filter ?? fromUrl.filter
-    // A read entry point with no counts of its own: one indexed probe for
-    // snoozes that ended, so the rows below already have them back on top.
-    await this.wake(target)
-    // The arrival marks before the rows: what arrives between the two reads
-    // is newer than the marks the rows are credited with, so the client
-    // reloads for it instead of missing it (the shared prop is read later).
-    const { latest, visible } = await this.counts(target, { wake: false })
+    // A read entry point: one counts read, which also tells whether any
+    // snooze already ended (then it is woken and the counts read again), so
+    // the rows below already have it back on top. Without the pause, which
+    // the page does not send. The arrival marks come before the rows: what
+    // arrives between the two reads is newer than the marks the rows are
+    // credited with, so the client reloads for it instead of missing it (the
+    // shared prop is read later).
+    const { latest, visible } = await this.#read(target, true, false)
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -3245,10 +3255,12 @@ export class InboxManager {
   /**
    * The counts, and how many snoozes already ended (`due`, which only the
    * manager reads: it drives the wake and never reaches the wire).
+   * `pause: false` leaves the pause out (and unread) even while pausing is on.
    */
   async #summary(
     client: QueryClientContract,
-    target: NotifiableRef
+    target: NotifiableRef,
+    pause = true
   ): Promise<{ counts: InboxCounts; due: number }> {
     // Taken before the queries: the counts then describe the inbox at that
     // moment or later, never earlier, which is what lets the client order
@@ -3333,7 +3345,7 @@ export class InboxManager {
     // In a caller's transaction (the counts of an arrival in a nested one)
     // it runs in a savepoint: a read that fails (a missing table) must not
     // abort the app's transaction on Postgres. Without one, no savepoint.
-    if (this.config.pause) {
+    if (this.config.pause && pause) {
       const until = await this.#inSavepoint(client, (c) => this.#readPause(c, target, at))
       counts.pausedUntil = until ? until.toISOString() : null
     }

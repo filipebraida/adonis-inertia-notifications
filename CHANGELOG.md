@@ -163,6 +163,23 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   beside its pages were taken in silence; a page read took its counts in
   silence while an own write was in flight; realtime going live forgot an
   arrival it had put aside; a failed reload lost the arrival.
+- **`inbox.page()` reads the counts once:** one counts statement, before
+  the rows, which also tells whether a snooze already ended (only then is
+  it woken and the counts read again). It no longer runs a separate probe
+  for due snoozes, and no longer reads the pause, which the page does not
+  send: one or two statements fewer per render of the notifications page.
+- **Rows the first page load hydrated reload once when the inbox moved
+  since they were read:** `inbox.page()` reads its rows before the shared
+  prop, so a read, archive or delete made elsewhere in between moved only
+  the prop's revision, and the rows showed it only after the next change.
+  They now reload once in the background when their page's `revision`
+  differs from the prop's; at the same revision (the ordinary page load)
+  nothing is read. Rows without a revision (made by hand) stay as before.
+- **The shared prop lowers the lists' `visible` number on every server
+  page**, not only when the revision moved: an archive elsewhere that left
+  the revision level (timestamps of second precision) and an unarchive of
+  the same item later no longer leave a hydrated list without the item
+  until the next change.
 
 ### Preferences and pause
 

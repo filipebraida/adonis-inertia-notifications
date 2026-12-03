@@ -2983,7 +2983,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * Rows the app's hydration rendered came with the page load itself, like
    * the prop the store started from: they stay unless that page turns out
    * to be a restored one (a back/forward full load, which Inertia reports
-   * as `history`) or the revision moved.
+   * as `history`) or the revision moved, since the store's or since the
+   * rows' own read (`inbox.page()` reads them before the shared prop, so a
+   * read or archive made elsewhere in between moves only the prop's). Rows
+   * without a revision (made by hand) stay. Once judged they are the
+   * view's own: they reload at most once for it.
    */
   function judge(source: PageSource, revision: string | null, stale: boolean) {
     const old = source === 'history' || source === 'cached'
@@ -2992,7 +2996,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       v.primed = null
       const keep = rows
         ? rows.hydrating
-          ? !old && !stale
+          ? !old && !stale && (rows.revision === undefined || rows.revision === revision)
           : vouched(rows, source, revision)
         : !stale || !vget(v).loaded
       // A revision that moved with no realtime to say what changed: the
@@ -3651,8 +3655,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
       // The prop's marks never stand for rows a page primed (read before
-      // this prop, they carry their own); a lower number still lowers.
-      if (stale) lowerVisible(prop.counts.visible)
+      // this prop, they carry their own); a lower number still lowers, on
+      // every server page (lowering never hides a reload): an archive made
+      // elsewhere after the rows were read may leave the revision level.
+      lowerVisible(prop.counts.visible)
 
       // The revision only says whether the lists are stale; the rest of the
       // prop is always the server's latest word. Equal values keep their
