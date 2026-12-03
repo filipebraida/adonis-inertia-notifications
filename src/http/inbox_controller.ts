@@ -15,8 +15,12 @@ import type {
   MutesResponse,
   NotifiableRef,
   PreferencesResponse,
+  PushDevicesResponse,
+  PushSubscribeResponse,
 } from '../types.js'
 import { TRANSMIT_UID_HEADER } from '../wire.js'
+import { endpointHash } from '../push/push_manager.js'
+import { deviceHashOf, forgetDevice, originOf, rememberDevice } from './push_cookie.js'
 import { safeUrl } from './safe_url.js'
 import {
   type BatchPayload,
@@ -26,6 +30,8 @@ import {
   listValidator,
   pauseValidator,
   preferencesValidator,
+  pushEndpointValidator,
+  pushSubscribeValidator,
   seenItemsValidator,
   snoozeValidator,
   unmuteGroupValidator,
@@ -58,10 +64,13 @@ type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
   #bulkValidator: ReturnType<typeof bulkValidator>
+  #pushSubscribeValidator: ReturnType<typeof pushSubscribeValidator> | null
 
   constructor(protected manager: InboxManager) {
     this.#listValidator = listValidator(manager.config)
     this.#bulkValidator = bulkValidator(manager.config)
+    const push = manager.config.push
+    this.#pushSubscribeValidator = push ? pushSubscribeValidator(push.hosts) : null
   }
 
   /**
@@ -250,6 +259,96 @@ export class InboxController {
     await this.manager.resume(target, this.#exceptUid(ctx))
     return this.#changed(target, { action: 'resume', ids: [] })
   })
+
+  /**
+   * Saves this browser as a device of the user (`PushSubscribeRequest`)
+   * and remembers it in the device cookie. With `refresh: true` (the
+   * page's own re-save) only a device the user still has is saved: one
+   * removed meanwhile answers `subscribed: false` and the cookie is
+   * forgotten, so a page loaded before the removal does not bring it
+   * back. 422 for an endpoint outside `push.hosts` or keys it refuses;
+   * 404 while push is off, before validating.
+   */
+  pushSubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
+    this.#ensurePush()
+    const request = await this.#pushSubscribeValidator!.validate(ctx.request.all())
+    const current = deviceHashOf(ctx)
+    if (request.refresh === true && (await this.manager.push.device(target, current)) === null) {
+      forgetDevice(ctx)
+      return { subscribed: false }
+    }
+    const subscription = await this.manager.push.subscribe(
+      target,
+      { ...request, expirationTime: request.expirationTime ?? null },
+      {
+        origin: originOf(ctx),
+        userAgent: ctx.request.header('user-agent') ?? null,
+        previous: current,
+      }
+    )
+    rememberDevice(ctx, subscription.endpointHash)
+    return { subscribed: true }
+  })
+
+  /** Removes the user's subscription of the endpoint and forgets the device cookie. */
+  pushUnsubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
+    this.#ensurePush()
+    const { endpoint } = await pushEndpointValidator.validate(ctx.request.all())
+    await this.manager.push.unsubscribe(target, endpoint)
+    forgetDevice(ctx)
+    return { subscribed: false }
+  })
+
+  /**
+   * Removes the subscription of the endpoint whoever owns it (decision 13
+   * of Stage 5): the page posts it when the browser holds a subscription
+   * the shared prop does not know as this user's. Nothing but that exact
+   * endpoint's row can go.
+   */
+  pushRelease = this.#handle(async (ctx): Promise<PushSubscribeResponse> => {
+    this.#ensurePush()
+    const { endpoint } = await pushEndpointValidator.validate(ctx.request.all())
+    await this.manager.push.release(endpoint)
+    if (deviceHashOf(ctx) === endpointHash(endpoint)) forgetDevice(ctx)
+    return { subscribed: false }
+  })
+
+  /** The user's devices, this browser marked `current`. */
+  pushDevices = this.#handle(async (ctx, target): Promise<PushDevicesResponse> => {
+    this.#ensurePush()
+    return { devices: await this.manager.push.devices(target, deviceHashOf(ctx)) }
+  })
+
+  /**
+   * Removes one of the user's devices and answers the list as it now is.
+   * A device that is gone, or someone else's, changes nothing. Removing
+   * this browser's own device forgets its cookie.
+   */
+  pushRemoveDevice = this.#handle(async (ctx, target): Promise<PushDevicesResponse> => {
+    this.#ensurePush()
+    await this.manager.push.removeDevice(target, ctx.params.id)
+    const current = deviceHashOf(ctx)
+    const devices = await this.manager.push.devices(target, current)
+    if (current !== null && !devices.some((device) => device.current)) forgetDevice(ctx)
+    return { devices }
+  })
+
+  /**
+   * The service worker: one fixed file, read at boot, with no user needed
+   * (browsers fetch it for updates with nobody signed in) and never cached
+   * without asking. 404 while push is off.
+   */
+  pushWorker = async (ctx: HttpContext) => {
+    const source = this.manager.config.push ? this.manager.push.workerSource() : null
+    if (source === null) return ctx.response.status(404).send({ message: 'Not found' })
+    ctx.response.header('Content-Type', 'text/javascript; charset=utf-8')
+    ctx.response.header('Cache-Control', 'no-cache')
+    return ctx.response.send(source)
+  }
+
+  #ensurePush() {
+    if (!this.manager.config.push) throw new HttpStop(404, 'Not found')
+  }
 
   #ensurePause() {
     if (!this.manager.config.pause) throw new HttpStop(404, 'Not found')

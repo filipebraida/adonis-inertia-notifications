@@ -35,6 +35,15 @@ export function ownerScope(target: NotifiableRef) {
   return scope
 }
 
+/**
+ * A deadlock reported by the database (MySQL `ER_LOCK_DEADLOCK`, Postgres
+ * `40P01`): the transaction that got it was rolled back, and can run again.
+ */
+export function isDeadlock(error: unknown): boolean {
+  const { code, errno } = (error ?? {}) as { code?: unknown; errno?: unknown }
+  return code === 'ER_LOCK_DEADLOCK' || errno === 1213 || code === '40P01'
+}
+
 /** The width of `type`, `category`, `group_key` and `unique_key` in the migration stub. */
 export const MAX_FIELD_LENGTH = 255
 

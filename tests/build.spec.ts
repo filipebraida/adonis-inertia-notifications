@@ -69,6 +69,41 @@ test.group('build output', (group) => {
     return cleanup
   })
 
+  /**
+   * The service worker is plain JavaScript the browser runs as it is: the
+   * bundler never sees it, `copy:templates` copies it next to the built
+   * sources, and the provider (an entry, so it stays at `providers/`)
+   * finds it there. Run here as `pnpm compile` runs it, into this build.
+   */
+  test('the build carries the service worker where the provider reads it', async ({ assert }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    const script: string = pkg.scripts['copy:templates']
+    const args = [...script.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => m[1] ?? m[2])
+    assert.equal(args[0], 'copyfiles')
+    assert.include(args, 'src/push/worker.js')
+    assert.equal(args.at(-1), 'build')
+    const copyfiles = createRequire(import.meta.url).resolve('copyfiles/copyfiles')
+    await promisify(execFile)(process.execPath, [copyfiles, ...args.slice(1, -1), OUT_DIR], {
+      cwd: fileURLToPath(BASE_URL),
+    })
+    const built = await import(
+      pathToFileURL(join(OUT_DIR, 'providers/notifications_provider.js')).href
+    )
+    assert.equal(built.PUSH_WORKER_FILE, join(OUT_DIR, 'src', 'push', 'worker.js'))
+    assert.equal(
+      await readFile(built.PUSH_WORKER_FILE, 'utf8'),
+      await readFile(new URL('src/push/worker.js', BASE_URL), 'utf8')
+    )
+    // Plain JavaScript, no imports: the browser loads it as a classic worker.
+    const source = await readFile(built.PUSH_WORKER_FILE, 'utf8')
+    assert.notMatch(source, /^\s*(import|export)\b/m)
+    // The stubs are still copied by the same script.
+    assert.include(
+      await readdir(join(OUT_DIR, 'stubs', 'make', 'migration')),
+      'inbox_push_subscriptions.stub'
+    )
+  })
+
   test('stubsRoot points at build/stubs', async ({ assert }) => {
     const built = await import(pathToFileURL(join(OUT_DIR, 'index.js')).href)
     assert.equal(built.stubsRoot, join(OUT_DIR, 'stubs'))

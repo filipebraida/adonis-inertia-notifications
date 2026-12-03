@@ -32,6 +32,8 @@ test.group('defineConfig', () => {
       throttleStore: null,
       preferences: null,
       pause: null,
+      pushTable: 'inbox_push_subscriptions',
+      push: null,
     })
   })
 
@@ -757,5 +759,161 @@ test.group('defineConfig | pause', () => {
     assert.throws(() => defineConfig({ pause: { presets: [] } }), /pause/)
     assert.throws(() => defineConfig({ pause: { presets: 30 as any } }), /pause/)
     assert.throws(() => defineConfig({ pause: true as any }), /pause/)
+  })
+})
+
+/** A config's push block with placeholder keys: defineConfig checks their shape at boot, not here. */
+const PUSH = { publicKey: 'public', privateKey: 'private', subject: 'mailto:ops@acme.test' }
+
+test.group('defineConfig | push', () => {
+  // Fails if push turns on without being asked for: off is `null`, as pause.
+  test('is off without the block', ({ assert }) => {
+    assert.isNull(defineConfig({}).push)
+    assert.equal(defineConfig({}).pushTable, 'inbox_push_subscriptions')
+    assert.equal(defineConfig({ pushTable: 'devices' }).pushTable, 'devices')
+  })
+
+  test('fills in the defaults', ({ assert }) => {
+    const push = defineConfig({ push: PUSH }).push!
+    assert.deepInclude(push, {
+      publicKey: 'public',
+      subject: 'mailto:ops@acme.test',
+      ttl: 86400,
+      urgency: 'normal',
+      icon: null,
+      url: null,
+      hosts: [
+        'fcm.googleapis.com',
+        '*.push.services.mozilla.com',
+        '*.push.apple.com',
+        '*.notify.windows.com',
+      ],
+      preview: 'full',
+      dispatch: null,
+    })
+    assert.equal(push.privateKey, 'private')
+  })
+
+  // Fails if the private key shows when the config is printed or serialized.
+  test('keeps the private key out of a printed or serialized config', ({ assert }) => {
+    const config = defineConfig({ push: { ...PUSH, privateKey: 'very-secret-scalar' } })
+    assert.notInclude(JSON.stringify(config), 'very-secret-scalar')
+    assert.notInclude(Object.keys(config.push!), 'privateKey')
+    assert.equal(config.push!.privateKey, 'very-secret-scalar')
+  })
+
+  test('keeps what is given', ({ assert }) => {
+    const dispatch = (send: () => Promise<void>) => void send()
+    const push = defineConfig({
+      push: {
+        ...PUSH,
+        subject: 'https://acme.test/contact',
+        ttl: 60,
+        urgency: 'high',
+        icon: '/icon.png',
+        url: 'https://app.acme.test',
+        hosts: ['push.acme.test', '*.Push.Example.org'],
+        preview: 'generic',
+        dispatch,
+      },
+    }).push!
+    assert.deepInclude(push, {
+      subject: 'https://acme.test/contact',
+      ttl: 60,
+      urgency: 'high',
+      icon: '/icon.png',
+      url: 'https://app.acme.test',
+      hosts: ['push.acme.test', '*.push.example.org'],
+      preview: 'generic',
+    })
+    assert.strictEqual(push.dispatch, dispatch)
+  })
+
+  // Fails if a subject push services refuse gets past boot.
+  test('rejects a subject that is not a mailto: or https: URL', ({ assert }) => {
+    for (const subject of [undefined, '', 'ops@acme.test', 'http://acme.test', 'mailto:', 42]) {
+      assert.throws(
+        () => defineConfig({ push: { ...PUSH, subject: subject as any } }),
+        /E_INBOX_INVALID_CONFIG|push\.subject/,
+        String(subject)
+      )
+      try {
+        defineConfig({ push: { ...PUSH, subject: subject as any } })
+      } catch (error: any) {
+        assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+        assert.include(error.message, '"push.subject"')
+      }
+    }
+  })
+
+  // Fails if a host the server would never match, or a pattern that matches
+  // too much, is accepted: the server calls only the hosts of this list.
+  test('rejects a malformed host, naming it', ({ assert }) => {
+    for (const host of [
+      '',
+      'https://fcm.googleapis.com',
+      'fcm.googleapis.com/path',
+      'fcm.googleapis.com:443',
+      '*',
+      '*.com',
+      'push.*.com',
+      'user@fcm.googleapis.com',
+      'fcm googleapis.com',
+      42,
+    ]) {
+      try {
+        defineConfig({ push: { ...PUSH, hosts: [host as any] } })
+        assert.fail(`accepted ${String(host)}`)
+      } catch (error: any) {
+        assert.equal(error.code, 'E_INBOX_INVALID_CONFIG', String(host))
+        assert.include(error.message, '"push.hosts"', String(host))
+      }
+    }
+    assert.throws(() => defineConfig({ push: { ...PUSH, hosts: [] } }), /push\.hosts/)
+    assert.throws(() => defineConfig({ push: { ...PUSH, hosts: 'x' as any } }), /push\.hosts/)
+  })
+
+  test('rejects options of the wrong type', ({ assert }) => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ ttl: 0 }, 'push.ttl'],
+      [{ ttl: 1.5 }, 'push.ttl'],
+      [{ urgency: 'urgent' }, 'push.urgency'],
+      [{ preview: 'none' }, 'push.preview'],
+      [{ url: 'acme.test' }, 'push.url'],
+      [{ url: 'ftp://acme.test' }, 'push.url'],
+      [{ icon: 42 }, 'push.icon'],
+      [{ dispatch: 'later' }, 'push.dispatch'],
+    ]
+    for (const [option, name] of cases) {
+      assert.throws(
+        () => defineConfig({ push: { ...PUSH, ...option } as any }),
+        new RegExp(name.replace('.', '\\.')),
+        JSON.stringify(option)
+      )
+    }
+    assert.throws(() => defineConfig({ push: true as any }), /"push"/)
+  })
+
+  // Fails if `push` in a channel's via is accepted while nothing could send it.
+  test('accepts "push" in a channel\'s via only while push is configured', ({ assert }) => {
+    const preferences = {
+      channels: { inbox: { label: 'In the app' }, push: { label: 'Push', via: ['push'] } },
+    }
+    const categories = { billing: { label: 'Billing' } }
+    assert.throws(
+      () => defineConfig({ categories, preferences }),
+      /channel "push" covers "push", which needs the "push" config/
+    )
+    const on = defineConfig({ categories, preferences, push: PUSH })
+    assert.deepEqual(
+      on.preferences!.channels.map((channel) => channel.via),
+      [['inbox'], ['push']]
+    )
+  })
+
+  test('a resolved config goes through again unchanged', ({ assert }) => {
+    const resolved = defineConfig({ push: PUSH })
+    assert.strictEqual(defineConfig(resolved), resolved)
+    assert.isNull(defineConfig(defineConfig({})).push)
   })
 })

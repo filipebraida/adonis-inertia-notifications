@@ -3,6 +3,7 @@ import { test } from '@japa/runner'
 import { defineConfig } from '../../src/define_config.js'
 import { InboxManager } from '../../src/inbox/inbox_manager.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import { generateVapidKeys } from '../../src/push/keys.js'
 import type { InboxConfig, InboxPreferencesChanged, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -720,5 +721,60 @@ test.group('Preferences | off', (group) => {
     assert.deepEqual(queries, [])
     assert.deepEqual(await rows(), [])
     assert.deepEqual(events, [])
+  })
+})
+
+/** The app declares the push column itself (decision 14 of Stage 5). */
+const WITH_PUSH: InboxConfig = {
+  ...PREFERENCES,
+  preferences: {
+    channels: {
+      inbox: { label: 'In the app', via: ['inbox', 'database'] },
+      mail: { label: 'Email' },
+      push: { label: 'Push', via: ['push'] },
+    },
+  },
+  push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test' },
+}
+
+test.group('Preferences | the push column', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the client cannot tell the push column apart.
+  test('the listing marks the column that covers push', async ({ assert }) => {
+    const { manager } = await setup(WITH_PUSH)
+    const { channels } = await manager.preferencesFor(me)
+    assert.deepEqual(
+      channels.map((channel) => [channel.key, channel.inbox, channel.push]),
+      [
+        ['inbox', true, false],
+        ['mail', false, false],
+        ['push', false, true],
+      ]
+    )
+    // Without one, no column says push.
+    const off = await setup()
+    const plain = await off.manager.preferencesFor(me)
+    assert.isFalse(plain.channels.some((channel) => channel.push))
+  })
+
+  test('allows answers for "push" as for a Facteur channel', async ({ assert }) => {
+    const { manager } = await setup(WITH_PUSH)
+    assert.isTrue(await manager.allows(me, 'billing', 'push'))
+    await manager.setPreferences(me, { preferences: { billing: { push: false } } })
+    assert.isFalse(await manager.allows(me, 'billing', 'push'))
+    assert.isTrue(await manager.allows(me, 'billing', 'inbox'))
+    // A locked category is always sent; an opt-in one waits for the owner.
+    assert.isTrue(await manager.allows(me, 'security', 'push'))
+    assert.isFalse(await manager.allows(me, 'product', 'push'))
+    // The column's own switch turns every category off at once.
+    await manager.setPreferences(me, { preferences: { billing: { push: true } } })
+    await manager.setPreferences(me, { channels: { push: false } })
+    assert.isFalse(await manager.allows(me, 'billing', 'push'))
+    // A category that does not offer the column is not its to refuse.
+    assert.isTrue(await manager.allows(me, 'comments', 'push'))
+    assert.isTrue(await manager.allows(sophie, 'billing', 'push'))
   })
 })

@@ -13,6 +13,9 @@ export type {
   InboxImportRow,
 } from './src/inbox/inbox_manager.js'
 export { shareInbox } from './src/http/shared_props.js'
+export { PushManager, PUSH_DEVICE_COOKIE, MAX_PUSH_DEVICES } from './src/push/push_manager.js'
+export type { PushSubscribeContext } from './src/push/push_manager.js'
+export { PushSubscription } from './src/push/models/push_subscription.js'
 export { withInbox } from './src/inbox/mixins/with_inbox.js'
 export { inboxChannel, InboxChannel } from './src/inbox/inbox_channel.js'
 export { withInboxRules } from './src/inbox/with_inbox_rules.js'
@@ -32,6 +35,9 @@ export type {
   InboxPreferenceGroupConfig,
   InboxPauseConfig,
   InboxPausePreset,
+  InboxPushConfig,
+  InboxPushUrgency,
+  ResolvedInboxPush,
   ResolvedInboxConfig,
   ResolvedInboxPreferences,
   ResolvedPreferenceChannel,

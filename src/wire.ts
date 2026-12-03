@@ -392,6 +392,99 @@ export type InboxSharedProp = {
    * some category offers a channel). Absent from a server older than it.
    */
   preferences?: boolean
+  /**
+   * Web push, while it is configured; absent otherwise (and from a server
+   * older than it).
+   */
+  push?: InboxPushSettings
+}
+
+/** The `push` key of the shared prop, while web push is on. */
+export type InboxPushSettings = {
+  /** The VAPID public key the browser subscribes with, URL-safe base64. */
+  publicKey: string
+  /**
+   * The path of the service worker, with `?v=<hash of the file>`: a new
+   * file has a new url, which the browser installs. Its scope is the
+   * folder it is in (`{prefix}/push/`).
+   */
+  worker: string
+  /**
+   * Whether this browser's device cookie points at a device of the user.
+   * `false` while the browser holds a subscription means the server does
+   * not know it as this user's: the page releases it (`POST /push/release`).
+   */
+  subscribed: boolean
+}
+
+/**
+ * `POST /push/subscribe`: what `PushSubscription.toJSON()` gives, plus
+ * `refresh`. A page's own re-save sends `refresh: true`, which only saves
+ * a device the user still has: it answers `subscribed: false` for one
+ * removed meanwhile (from another device), and the page unsubscribes.
+ * The endpoint must be an `https` URL of a push service in `push.hosts`
+ * (at most 2048 characters, no user name); `p256dh` a P-256 point and
+ * `auth` 16 bytes, both URL-safe base64. 422 otherwise.
+ */
+export type PushSubscribeRequest = {
+  endpoint: string
+  /** Milliseconds since the epoch, or `null`. */
+  expirationTime: number | null
+  keys: { p256dh: string; auth: string }
+  refresh?: boolean
+}
+
+/**
+ * `POST /push/subscribe`, `POST /push/unsubscribe` and `POST /push/release`:
+ * whether this browser is now a device of the user.
+ */
+export type PushSubscribeResponse = { subscribed: boolean }
+
+/**
+ * `POST /push/unsubscribe` (the user's own subscription of this endpoint)
+ * and `POST /push/release` (any subscription of this endpoint, whoever
+ * owns it: the browser that holds the endpoint proves it is its own).
+ */
+export type PushEndpointRequest = { endpoint: string }
+
+/** One device of the user, as `GET /push/devices` lists it. */
+export type PushDevice = {
+  id: string
+  /** Read from the user agent it subscribed with: `Chrome`, `Firefox`, ...; `null` when unknown. */
+  browser: string | null
+  /** `macOS`, `Windows`, `Android`, `iOS`, ...; `null` when unknown. */
+  platform: string | null
+  /** When the device last saved its subscription (each page it opens with push on), ISO 8601. */
+  activeAt: string
+  /** Whether it is this browser. */
+  current: boolean
+}
+
+/**
+ * `GET /push/devices` and `DELETE /push/devices/:id`: the user's devices,
+ * the most recently active first. Removing one that is gone, or someone
+ * else's, changes nothing and answers the list all the same.
+ */
+export type PushDevicesResponse = { devices: PushDevice[] }
+
+/** What the service worker receives in a push (Declarative Web Push). */
+export type PushPayload = {
+  web_push: 8030
+  notification: {
+    title: string
+    body?: string
+    /** The absolute url that opens the item (`{prefix}/{id}/open`). */
+    navigate: string
+    tag: string
+    icon?: string
+    silent: false
+    lang?: string
+    dir: 'auto'
+    /** Milliseconds since the epoch. */
+    timestamp: number
+    data: { id: string }
+  }
+  mutable: true
 }
 
 /**

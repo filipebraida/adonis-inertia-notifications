@@ -112,3 +112,16 @@ export const E_INBOX_INVALID_PAUSE = createError<[string]>(
   'E_INBOX_INVALID_PAUSE',
   422
 )
+
+/**
+ * A push subscription `inbox.push.subscribe()` refuses, before anything is
+ * written: an endpoint that is not an `https` URL of a push service in
+ * `push.hosts` (or is longer than 2048 characters, or names a user), keys
+ * that are not a P-256 point and a 16-byte secret, or an expiration time
+ * out of range. The `POST /push/subscribe` route answers 422 first.
+ */
+export const E_INBOX_INVALID_PUSH_SUBSCRIPTION = createError<[string]>(
+  'Invalid push subscription: %s',
+  'E_INBOX_INVALID_PUSH_SUBSCRIPTION',
+  422
+)

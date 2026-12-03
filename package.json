@@ -67,7 +67,7 @@
     "precompile": "npm run lint",
     "compile": "tsdown && tsc -p tsconfig.build.json --emitDeclarationOnly --declaration",
     "postcompile": "npm run copy:templates",
-    "copy:templates": "copyfiles \"stubs/**/*.stub\" build",
+    "copy:templates": "copyfiles \"stubs/**/*.stub\" \"src/push/worker.js\" build",
     "build": "npm run compile",
     "release": "release-it",
     "version": "npm run build",

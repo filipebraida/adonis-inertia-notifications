@@ -5,6 +5,7 @@ import type {
   InboxPausePreset,
   ResolvedInboxConfig,
   ResolvedInboxPause,
+  ResolvedInboxPush,
   ResolvedInboxPreferences,
   ResolvedPreferenceCategory,
 } from './types.js'
@@ -43,6 +44,26 @@ export const ANY = '*'
 /** A pause lasts at most 366 days, like a snooze: in minutes. */
 const MAX_PAUSE_MINUTES = 366 * 24 * 60
 const DEFAULT_PAUSE_PRESETS: InboxPausePreset[] = [30, 60, 120, 'tomorrow']
+
+/** The name `via` gives web push (decision 14 of Stage 5): not a Facteur channel. */
+export const PUSH_CHANNEL = 'push'
+
+/** The push services of Chrome, Firefox, Safari and Edge. */
+const DEFAULT_PUSH_HOSTS = [
+  'fcm.googleapis.com',
+  '*.push.services.mozilla.com',
+  '*.push.apple.com',
+  '*.notify.windows.com',
+]
+
+const PUSH_URGENCIES = ['very-low', 'low', 'normal', 'high'] as const
+
+/**
+ * An entry of `push.hosts`: a host of letters, digits, dashes and dots
+ * (no scheme, port, path or user), or `*.` and a domain of at least two
+ * labels, which stands for any subdomain of it.
+ */
+const PUSH_HOST = /^(?:\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?:\.[a-z0-9-]+)*)$/
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -417,6 +438,91 @@ function resolvePause(pause: InboxConfig['pause'] | null): {
 }
 
 /**
+ * The push block with its defaults, and what is wrong with it. Only the
+ * shape is checked here; whether the keys are one P-256 pair is checked by
+ * the provider at boot (decision 18), and no message ever quotes a key.
+ */
+function resolvePush(push: InboxConfig['push'] | null): {
+  push: ResolvedInboxPush | null
+  problems: string[]
+} {
+  // `null` is "off", as a resolved config holds it.
+  if (push === undefined || push === null) return { push: null, problems: [] }
+  if (!isPlainObject(push)) {
+    return { push: null, problems: ['"push" must be { publicKey, privateKey, subject, ... }'] }
+  }
+  const problems: string[] = []
+  for (const key of ['publicKey', 'privateKey'] as const) {
+    if (typeof push[key] !== 'string' || push[key] === '') {
+      problems.push(`"push.${key}" must be set (generate a pair with "node ace inbox:push:vapid")`)
+    }
+  }
+  const subject = push.subject as unknown
+  const subjectOk =
+    typeof subject === 'string' &&
+    ((subject.startsWith('mailto:') && subject.length > 'mailto:'.length) ||
+      (subject.startsWith('https://') && URL.canParse(subject)))
+  if (!subjectOk) {
+    problems.push('"push.subject" must be a mailto: address or an https:// URL')
+  }
+  const ttl = push.ttl ?? 86400
+  if (!Number.isInteger(ttl) || ttl <= 0) problems.push('"push.ttl" must be a positive integer')
+  const urgency = push.urgency ?? 'normal'
+  if (!PUSH_URGENCIES.includes(urgency)) {
+    problems.push(`"push.urgency" must be one of ${PUSH_URGENCIES.join(', ')}`)
+  }
+  const preview = push.preview ?? 'full'
+  if (preview !== 'full' && preview !== 'generic') {
+    problems.push("\"push.preview\" must be 'full' or 'generic'")
+  }
+  const icon = push.icon ?? null
+  if (icon !== null && (typeof icon !== 'string' || icon === '')) {
+    problems.push('"push.icon" must be a URL or a path')
+  }
+  const url = push.url ?? null
+  if (url !== null && !(typeof url === 'string' && /^https?:\/\//.test(url) && URL.canParse(url))) {
+    problems.push('"push.url" must be an absolute http(s) URL')
+  }
+  const dispatch = push.dispatch ?? null
+  if (dispatch !== null && typeof dispatch !== 'function') {
+    problems.push('"push.dispatch" must be a function')
+  }
+  const given = push.hosts ?? DEFAULT_PUSH_HOSTS
+  const hosts: string[] = []
+  if (!Array.isArray(given) || given.length === 0) {
+    problems.push('"push.hosts" must list at least one host')
+  } else {
+    for (const host of given as unknown[]) {
+      const lower = typeof host === 'string' ? host.toLowerCase() : ''
+      if (!PUSH_HOST.test(lower)) {
+        problems.push(
+          `"push.hosts" entry ${JSON.stringify(host) ?? String(host)} must be a host such as "fcm.googleapis.com" or "*.push.apple.com"`
+        )
+        continue
+      }
+      if (!hosts.includes(lower)) hosts.push(lower)
+    }
+  }
+  const resolved = {
+    publicKey: String(push.publicKey ?? ''),
+    subject: String(subject ?? ''),
+    ttl,
+    urgency,
+    icon,
+    url,
+    hosts,
+    preview,
+    dispatch,
+  } as ResolvedInboxPush
+  // Not enumerable: a config that is logged or serialized leaves it out.
+  Object.defineProperty(resolved, 'privateKey', {
+    value: String(push.privateKey ?? ''),
+    enumerable: false,
+  })
+  return { push: resolved, problems }
+}
+
+/**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
@@ -434,6 +540,18 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   })
   const { preferences, problems: preferenceProblems } = resolvePreferences(config)
   const { pause, problems: pauseProblems } = resolvePause(config.pause)
+  const { push, problems: pushProblems } = resolvePush(config.push)
+  // `push` in a column's `via` names web push, which only exists while configured.
+  // Read from the given channels: a table no category offers is still checked.
+  const givenChannels = isPlainObject(config.preferences?.channels)
+    ? Object.entries(config.preferences.channels)
+    : []
+  const pushViaProblems = givenChannels
+    .filter(
+      ([, channel]) =>
+        push === null && isStringList(channel?.via) && channel.via.includes(PUSH_CHANNEL)
+    )
+    .map(([key]) => `channel "${key}" covers "${PUSH_CHANNEL}", which needs the "push" config`)
   const resolved: ResolvedInboxConfig = {
     table: config.table ?? 'inbox_notifications',
     notifiableType: config.notifiableType ?? 'users',
@@ -463,6 +581,8 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     throttleStore: config.throttleStore ?? null,
     preferences,
     pause,
+    pushTable: config.pushTable ?? 'inbox_push_subscriptions',
+    push,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -477,6 +597,8 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     ...throttleProblems(resolved),
     ...preferenceProblems,
     ...pauseProblems,
+    ...pushProblems,
+    ...pushViaProblems,
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 

@@ -3,7 +3,7 @@
 // verdict of a category on a channel (`src/Concerns/ChecksPreferences.php`),
 // the listing (`src/Concerns/ListsPreferences.php`) and what a save keeps and
 // changes (`src/Concerns/UpdatesPreferences.php`).
-import { ANY } from '../define_config.js'
+import { ANY, PUSH_CHANNEL } from '../define_config.js'
 import { translate, type Translator } from '../i18n.js'
 import type {
   InboxPreferencesChanged,
@@ -143,8 +143,8 @@ export function preferencesResponse(
       enabled: stored.channelEnabled(channel),
       digest: false,
       inbox: channel.via.includes(INBOX_CHANNEL),
-      // No web push channel before Stage 5.
-      push: false,
+      // `push` in `via` is web push (decision 14 of Stage 5), only accepted while configured.
+      push: channel.via.includes(PUSH_CHANNEL),
     })),
     // Only groups that have categories, in the order of the config.
     groups: preferences.groups

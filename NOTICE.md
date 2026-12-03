@@ -78,6 +78,13 @@ copyright (c) Protone Media B.V.:
   `createBrowserAlerts`, `electTab`, `requestNotificationPermission`), the
   badge text shared with the bell (`src/client/ui/badge_text.ts`, its
   `badgeText`), and the `inbox_title_count` text;
+- the server side of web push subscriptions (`src/push`): storing a
+  subscription by the hash of its endpoint and moving it to whoever
+  subscribes with it, the most devices kept, the device list with the
+  browser and platform read from the user agent, the device cookie and the
+  `refresh` rule (the reference's `Push.php`, `PushController.php` and
+  `Models/PushSubscription.php`), the endpoint and key checks (its
+  `SubscribePushRequest.php`, `Push::allowsEndpoint` and `KeyPair.php`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

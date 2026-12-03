@@ -45,6 +45,7 @@ import type {
 import type { InboxMessage } from './inbox_message.js'
 import {
   checkFieldLengths,
+  isDeadlock,
   isFieldTooLong,
   type InboxQuery,
   inboxQuery,
@@ -88,6 +89,7 @@ import {
   verdict,
 } from './preferences.js'
 import { serializeItem } from './serializer.js'
+import { PushManager } from '../push/push_manager.js'
 import type { InboxThrottle } from './throttle.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
@@ -423,15 +425,6 @@ const COLLAPSE_ATTEMPTS = 5
 const COLLAPSE_ATTEMPTS_MAX = 100
 
 /**
- * A deadlock reported by the database (MySQL `ER_LOCK_DEADLOCK`, Postgres
- * `40P01`): the transaction that got it was rolled back, and can run again.
- */
-function isDeadlock(error: unknown): boolean {
-  const { code, errno } = (error ?? {}) as { code?: unknown; errno?: unknown }
-  return code === 'ER_LOCK_DEADLOCK' || errno === 1213 || code === '40P01'
-}
-
-/**
  * An actor key as a collapsed row keeps it: 16 hex characters of its
  * SHA-1, so `actorKeys` stays small whatever the app's keys look like.
  */
@@ -520,12 +513,20 @@ export class InboxManager {
   /** Test hook: runs in a `*All` batch's transaction each time `#lockByKey` locked a row. */
   #afterLock: ((id: string) => Promise<void>) | null = null
 
+  /**
+   * Web push: the devices of each person (subscribe, list, remove). Its
+   * methods that only read or remove work whether or not push is on.
+   */
+  readonly push: PushManager
+
   constructor(
     readonly config: ResolvedInboxConfig,
     protected db: Database,
     protected emitter: EmitterService,
     protected logger?: Logger
-  ) {}
+  ) {
+    this.push = new PushManager(config, db, logger)
+  }
 
   /**
    * The transport is optional and plugged in from outside, so storing works

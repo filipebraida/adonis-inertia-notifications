@@ -42,7 +42,8 @@ const useMysql = process.env.DB === 'mysql'
 
 /**
  * The suite's migrations: the create migration as the first release
- * published it, then the lifecycle alter one and the preferences one, so
+ * published it, then the lifecycle alter one, the preferences one and the
+ * push subscriptions one, so
  * every test runs on the schema an upgraded app has.
  * `tests/inbox/schema.spec.ts` proves it is the schema a new app gets from
  * the current create stub.
@@ -160,8 +161,8 @@ export async function setupApp(
     // memory gives for free.
     await db.rawQuery(
       usePg
-        ? 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, adonis_schema, adonis_schema_versions CASCADE'
-        : 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, adonis_schema, adonis_schema_versions'
+        ? 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, adonis_schema, adonis_schema_versions CASCADE'
+        : 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, adonis_schema, adonis_schema_versions'
     )
   }
   const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'primary' })

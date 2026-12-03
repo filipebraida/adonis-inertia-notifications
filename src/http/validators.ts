@@ -2,6 +2,13 @@ import vine from '@vinejs/vine'
 
 import { INBOX_FILTERS, MAX_CATEGORY } from '../inbox_scope.js'
 import { isFieldTooLong, MAX_FIELD_LENGTH } from '../inbox/inbox_query.js'
+import {
+  endpointProblem,
+  MAX_ENDPOINT_LENGTH,
+  MAX_EXPIRATION_TIME,
+  normalizedAuth,
+  normalizedP256dh,
+} from '../push/endpoint.js'
 import type { ResolvedInboxConfig } from '../types.js'
 
 /** Mute is not here: it acts on a group, not on the selected ids. */
@@ -243,5 +250,71 @@ export const preferencesValidator = vine.compile(
   vine.object({
     preferences: vine.record(vine.record(choice())).optional().requiredIfMissing('channels'),
     channels: vine.record(choice()).optional().requiredIfMissing('preferences'),
+  })
+)
+
+/** URL-safe base64 of a P-256 point, stored without whitespace or padding. */
+const p256dhKey = vine.createRule((value, _options, field) => {
+  if (typeof value !== 'string') return
+  const normalized = normalizedP256dh(value)
+  if (normalized === null) {
+    field.report(
+      'The {{ field }} key must be a P-256 public key of 65 bytes, as URL-safe base64',
+      'p256dh',
+      field
+    )
+    return
+  }
+  field.mutate(normalized, field)
+})
+
+/** URL-safe base64 of 16 bytes, stored without whitespace or padding. */
+const authSecret = vine.createRule((value, _options, field) => {
+  if (typeof value !== 'string') return
+  const normalized = normalizedAuth(value)
+  if (normalized === null) {
+    field.report('The {{ field }} secret must be 16 bytes, as URL-safe base64', 'auth', field)
+    return
+  }
+  field.mutate(normalized, field)
+})
+
+/** An `https` URL of a push service in `push.hosts` (see `endpointProblem`). */
+const pushEndpoint = vine.createRule((value, options: { hosts: string[] }, field) => {
+  if (typeof value !== 'string') return
+  const problem = endpointProblem(value, options.hosts)
+  if (problem !== null) field.report(`The {{ field }} is refused: ${problem}`, 'endpoint', field)
+})
+
+/**
+ * `POST /push/subscribe`: `PushSubscription.toJSON()` and `refresh`. Built
+ * per manager, since the endpoint must be on the config's `push.hosts`.
+ */
+export function pushSubscribeValidator(hosts: string[]) {
+  return vine.compile(
+    vine.object({
+      endpoint: vine.string().maxLength(MAX_ENDPOINT_LENGTH).use(pushEndpoint({ hosts })),
+      expirationTime: vine
+        .number({ strict: true })
+        .withoutDecimals()
+        .range([0, MAX_EXPIRATION_TIME])
+        .nullable()
+        .optional(),
+      keys: vine.object({
+        p256dh: vine.string().use(p256dhKey()),
+        auth: vine.string().use(authSecret()),
+      }),
+      refresh: vine.boolean({ strict: true }).optional(),
+    })
+  )
+}
+
+/**
+ * `POST /push/unsubscribe` and `POST /push/release`: one endpoint, as the
+ * browser holds it. Only its exact hash is ever looked up.
+ */
+export const pushEndpointValidator = vine.compile(
+  vine.object({
+    endpoint: vine.string().minLength(1).maxLength(MAX_ENDPOINT_LENGTH),
   })
 )

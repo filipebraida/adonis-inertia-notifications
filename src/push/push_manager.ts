@@ -1,0 +1,365 @@
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.: storing a
+// subscription by its endpoint hash, the most a person keeps, the device list
+// and the device cookie (`src/Push.php`, `src/Http/Controllers/PushController.php`).
+import { createHash } from 'node:crypto'
+import type { Logger } from '@adonisjs/core/logger'
+import type { Database } from '@adonisjs/lucid/database'
+import type { QueryClientContract } from '@adonisjs/lucid/types/database'
+import { v7 } from 'uuid'
+
+import {
+  E_INBOX_INVALID_CONFIG,
+  E_INBOX_INVALID_PUSH_SUBSCRIPTION,
+  E_INBOX_OWNER_TOO_LONG,
+} from '../errors.js'
+import { isDeadlock, MAX_OWNER_LENGTH, sqlDateTime } from '../inbox/inbox_query.js'
+import type {
+  InboxPushSettings,
+  NotifiableRef,
+  PushDevice,
+  PushSubscribeRequest,
+  ResolvedInboxConfig,
+} from '../types.js'
+import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } from './endpoint.js'
+import { PushSubscription } from './models/push_subscription.js'
+
+/**
+ * The device cookie: signed, `httpOnly`, `sameSite: lax`, one year. It
+ * holds the endpoint hash of this browser's subscription, which tells
+ * "this browser" apart (`subscribed` in the shared prop, `current` in the
+ * device list).
+ */
+export const PUSH_DEVICE_COOKIE = 'inbox_push_device'
+
+/** The most devices a person keeps: a new one removes the least recently active. */
+export const MAX_PUSH_DEVICES = 20
+
+/** The longest user agent stored. */
+const MAX_USER_AGENT = 1000
+
+/** The width of the `origin` column. */
+const MAX_ORIGIN = 255
+
+/** How many times an upsert MySQL rolled back as a deadlock runs again. */
+const UPSERT_ATTEMPTS = 5
+
+/** An endpoint hash as the cookie and the table hold it. */
+const HASH = /^[0-9a-f]{64}$/
+
+/** The SHA-256 of an endpoint, in hex: the table's unique key. */
+export function endpointHash(endpoint: string): string {
+  return createHash('sha256').update(endpoint).digest('hex')
+}
+
+/** A cookie value that can be an endpoint hash, or `null`. */
+export function asEndpointHash(value: unknown): string | null {
+  return typeof value === 'string' && HASH.test(value) ? value : null
+}
+
+/** What `subscribe` needs besides the browser's subscription. */
+export type PushSubscribeContext = {
+  /** The origin the browser subscribed from (`https://app.acme.com`), at most 255 characters. */
+  origin: string
+  /** The browser's user agent, for the device list; cut to 1000 characters. */
+  userAgent: string | null
+  /**
+   * The endpoint hash this browser had before (its device cookie): a
+   * subscription of the same owner under it is removed when the browser
+   * comes with another endpoint.
+   */
+  previous?: string | null
+}
+
+/**
+ * `inbox.push`: the browsers each person turned web push on in. A device
+ * is the person's, not the tenant's (decision 10 of Stage 5): every read
+ * and write is scoped by owner type and id, never by tenant, and never
+ * reaches another person's devices, except `release`, which needs the
+ * endpoint itself.
+ */
+export class PushManager {
+  #worker: { source: string; version: string } | null = null
+  #workerUrl: (() => string) | null = null
+
+  constructor(
+    readonly config: ResolvedInboxConfig,
+    protected db: Database,
+    protected logger?: Logger
+  ) {}
+
+  /** Whether push is configured. */
+  get enabled(): boolean {
+    return this.config.push !== null
+  }
+
+  /**
+   * Stores the browser's subscription for the target's person and answers
+   * it. One row per endpoint (by its hash): an endpoint another person had
+   * moves to this one (a browser has one endpoint), and one this person
+   * had is renewed and becomes the most recently active. The subscription
+   * the browser had before under another endpoint (`previous`) is removed
+   * when it is this person's, and so are the least recently active devices
+   * past {@link MAX_PUSH_DEVICES}.
+   *
+   * Throws `E_INBOX_INVALID_PUSH_SUBSCRIPTION` before writing anything for
+   * an endpoint outside `push.hosts` (or not `https`, too long, with a user
+   * name), keys that are not a P-256 point and a 16-byte secret, or an
+   * expiration time out of range; `E_INBOX_INVALID_CONFIG` while push is off.
+   */
+  async subscribe(
+    target: NotifiableRef,
+    request: PushSubscribeRequest,
+    context: PushSubscribeContext
+  ): Promise<PushSubscription> {
+    const push = this.config.push
+    if (!push) {
+      throw new E_INBOX_INVALID_CONFIG([
+        '"push" is not configured: inbox.push.subscribe() needs it',
+      ])
+    }
+    const endpoint = request?.endpoint
+    const problem = endpointProblem(endpoint, push.hosts)
+    if (problem !== null) throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([problem])
+    const p256dh = normalizedP256dh(request.keys?.p256dh)
+    if (p256dh === null) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION(['keys.p256dh must be a P-256 public key'])
+    }
+    const auth = normalizedAuth(request.keys?.auth)
+    if (auth === null) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION(['keys.auth must be a secret of 16 bytes'])
+    }
+    const expirationTime = request.expirationTime ?? null
+    if (!isExpirationTime(expirationTime)) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([
+        'expirationTime must be null or whole milliseconds up to the year 9999',
+      ])
+    }
+    const origin = context.origin
+    if (typeof origin !== 'string' || origin === '' || origin.length > MAX_ORIGIN) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([
+        `the origin must be at most ${MAX_ORIGIN} characters`,
+      ])
+    }
+
+    const owner = personScope(target)
+    const hash = endpointHash(endpoint)
+    const client = this.db.connection()
+    await this.#upsert(client, {
+      ...owner,
+      endpoint,
+      endpoint_hash: hash,
+      p256dh,
+      auth,
+      origin,
+      user_agent:
+        typeof context.userAgent === 'string' && context.userAgent !== ''
+          ? context.userAgent.slice(0, MAX_USER_AGENT)
+          : null,
+      expires_at: expirationTime === null ? null : sqlDateTime(client, new Date(expirationTime)),
+      vapid_public_key: push.publicKey,
+    })
+
+    const previous = asEndpointHash(context.previous)
+    if (previous !== null && previous !== hash) {
+      await client
+        .from(this.config.pushTable)
+        .where(owner)
+        .where('endpoint_hash', previous)
+        .delete()
+    }
+    const subscription = await PushSubscription.query({ client })
+      .where('endpoint_hash', hash)
+      .firstOrFail()
+    await this.#keepNewest(client, owner, subscription.id)
+    return subscription
+  }
+
+  /**
+   * Inserts the row, or takes over the one of its endpoint hash (whoever
+   * owned it) with every field but the id and `created_at`. MySQL may roll
+   * the statement back as a deadlock (its insert takes gap locks on the
+   * unique index): it runs again, up to {@link UPSERT_ATTEMPTS} times.
+   */
+  async #upsert(client: QueryClientContract, fields: Record<string, unknown>) {
+    const merged = [...Object.keys(fields), 'updated_at']
+    for (let attempt = 0; ; attempt++) {
+      const now = sqlDateTime(client, new Date())
+      try {
+        await client
+          .knexQuery()
+          .table(this.config.pushTable)
+          .insert({ id: v7(), ...fields, created_at: now, updated_at: now })
+          .onConflict(['endpoint_hash'])
+          .merge(merged)
+        return
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= UPSERT_ATTEMPTS - 1) throw error
+      }
+    }
+  }
+
+  /**
+   * Removes the person's least recently active devices past the most kept,
+   * never `kept`. Only rows read here are removed, so a device another
+   * request adds meanwhile is never one of them.
+   */
+  async #keepNewest(client: QueryClientContract, owner: PersonScope, kept: string) {
+    const others = await client
+      .from(this.config.pushTable)
+      .where(owner)
+      .whereNot('id', kept)
+      .orderBy('updated_at', 'desc')
+      .orderBy('id', 'desc')
+      .select('id')
+    const excess = others.slice(MAX_PUSH_DEVICES - 1).map((row: { id: string }) => row.id)
+    if (excess.length === 0) return
+    await client.from(this.config.pushTable).where(owner).whereIn('id', excess).delete()
+  }
+
+  /** Removes the person's subscription of this endpoint; whether there was one. */
+  async unsubscribe(target: NotifiableRef, endpoint: string): Promise<boolean> {
+    if (typeof endpoint !== 'string') return false
+    const deleted = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where(personScope(target))
+      .where('endpoint_hash', endpointHash(endpoint))
+      .delete()
+    return affected(deleted) > 0
+  }
+
+  /**
+   * Removes the subscription of this endpoint, whoever owns it (decision
+   * 13 of Stage 5): the browser that holds the endpoint proves it is its
+   * own, and a browser whose page does not know it as the signed-in
+   * user's must stop receiving its owner's pushes. Only the row of that
+   * exact endpoint hash; whether there was one.
+   */
+  async release(endpoint: string): Promise<boolean> {
+    if (typeof endpoint !== 'string' || endpoint === '') return false
+    const deleted = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where('endpoint_hash', endpointHash(endpoint))
+      .delete()
+    return affected(deleted) > 0
+  }
+
+  /**
+   * The person's devices, the most recently active first, `current` on
+   * the one whose endpoint hash is `currentHash` (this browser's cookie).
+   */
+  async devices(target: NotifiableRef, currentHash?: string | null): Promise<PushDevice[]> {
+    const current = asEndpointHash(currentHash)
+    const rows = await PushSubscription.query()
+      .where(personScope(target))
+      .orderBy('updated_at', 'desc')
+      .orderBy('id', 'desc')
+    return rows.map((row) => ({
+      id: row.id,
+      browser: row.browser(),
+      platform: row.platform(),
+      activeAt: row.updatedAt.toJSDate().toISOString(),
+      current: current !== null && row.endpointHash === current,
+    }))
+  }
+
+  /** Removes one of the person's devices by id; `false` for one gone or someone else's. */
+  async removeDevice(target: NotifiableRef, id: string): Promise<boolean> {
+    if (typeof id !== 'string' || id === '') return false
+    const deleted = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where(personScope(target))
+      .where('id', id)
+      .delete()
+    return affected(deleted) > 0
+  }
+
+  /** Whether the person has any device. */
+  async hasDevices(target: NotifiableRef): Promise<boolean> {
+    const row = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where(personScope(target))
+      .select('id')
+      .first()
+    return Boolean(row)
+  }
+
+  /** The person's device of this endpoint hash (a device cookie), or `null`. */
+  async device(
+    target: NotifiableRef,
+    hash: string | null | undefined
+  ): Promise<PushSubscription | null> {
+    const valid = asEndpointHash(hash)
+    if (valid === null) return null
+    return PushSubscription.query().where(personScope(target)).where('endpoint_hash', valid).first()
+  }
+
+  /**
+   * The `push` key of the shared prop: the public key, the worker's url
+   * with its version, and whether `currentHash` (this browser's cookie)
+   * is a device of the person. No query without a cookie.
+   *
+   * @internal
+   */
+  async settings(target: NotifiableRef, currentHash: string | null): Promise<InboxPushSettings> {
+    const push = this.config.push!
+    const subscribed =
+      asEndpointHash(currentHash) !== null && (await this.device(target, currentHash)) !== null
+    return {
+      publicKey: push.publicKey,
+      worker: `${this.#workerUrl?.() ?? `${this.config.routePrefix}/push/worker.js`}?v=${this.#worker?.version ?? ''}`,
+      subscribed,
+    }
+  }
+
+  /**
+   * The service worker's source, read once at boot by the provider: the
+   * worker route serves exactly it, and its version (a hash of it) goes
+   * in the url the shared prop gives.
+   *
+   * @internal
+   */
+  useWorker(source: string | null): void {
+    this.#worker =
+      source === null
+        ? null
+        : { source, version: createHash('sha256').update(source).digest('hex').slice(0, 16) }
+  }
+
+  /** @internal The worker's source, or `null` before the provider read it. */
+  workerSource(): string | null {
+    return this.#worker?.source ?? null
+  }
+
+  /**
+   * Where the worker route was registered (set by `router.notifications()`,
+   * which knows the real path).
+   *
+   * @internal
+   */
+  useWorkerUrl(resolver: (() => string) | null): void {
+    this.#workerUrl = resolver
+  }
+}
+
+type PersonScope = { notifiable_type: string; notifiable_id: string }
+
+/** The owner columns of a device: the person, in no tenant (decision 10 of Stage 5). */
+function personScope(target: NotifiableRef): PersonScope {
+  const scope = { notifiable_type: target.type, notifiable_id: target.id }
+  for (const [field, value] of Object.entries(scope)) {
+    if (value.length > MAX_OWNER_LENGTH) {
+      throw new E_INBOX_OWNER_TOO_LONG([field, value.length, MAX_OWNER_LENGTH])
+    }
+  }
+  return scope
+}
+
+/** The rows a delete removed: drivers answer a number, or an array holding it. */
+function affected(result: unknown): number {
+  const value = Array.isArray(result) ? result[0] : result
+  return typeof value === 'number' ? value : Number(value ?? 0)
+}

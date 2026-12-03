@@ -6,6 +6,7 @@ import { defineConfig as defineHttpConfig } from '@adonisjs/core/http'
 import { defineConfig as defineLucidConfig } from '@adonisjs/lucid'
 
 import NotificationsProvider from '../providers/notifications_provider.ts'
+import { generateVapidKeys } from '../src/push/keys.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import type { InboxConfig } from '../src/types.ts'
@@ -178,6 +179,70 @@ test.group('NotificationsProvider | preference channels and Facteur', () => {
       undefined
     )
     assert.isEmpty(unseen.filter((w) => w.includes('adonis-inertia-notifications')))
+  })
+})
+
+test.group('NotificationsProvider | web push', () => {
+  const subject = 'mailto:ops@acme.test'
+
+  // Decision 14 of Stage 5: `push` in a column's via is web push, not a Facteur channel.
+  test('a column covering "push" warns nothing while push is configured', async ({ assert }) => {
+    const warnings = await warningsAtBoot(
+      {
+        categories: { billing: { label: 'Billing' } },
+        preferences: { channels: { inbox: {}, push: { via: ['push'] } } },
+        push: { ...generateVapidKeys(), subject },
+      },
+      { channels: { inbox: {} } }
+    )
+    assert.isEmpty(warnings.filter((w) => w.includes('adonis-inertia-notifications')))
+  })
+
+  // Decision 18 of Stage 5: keys that are not one pair stop the boot, with
+  // the fix, and no message quotes a key.
+  test('VAPID keys that are not one P-256 pair stop the boot, saying how to fix them', async ({
+    assert,
+  }) => {
+    const keys = generateVapidKeys()
+    const other = generateVapidKeys()
+    const cases: Array<[Record<string, string>, RegExp]> = [
+      [{ ...keys, privateKey: other.privateKey }, /not one P-256 pair/],
+      [{ ...keys, privateKey: 'not-a-key' }, /VAPID_PRIVATE_KEY/],
+      [{ ...keys, publicKey: keys.publicKey.slice(0, 30) }, /VAPID_PUBLIC_KEY/],
+      [{ ...keys, privateKey: Buffer.alloc(32, 0).toString('base64url') }, /VAPID_PRIVATE_KEY/],
+    ]
+    for (const [pair, expected] of cases) {
+      const error = await bootWith('better-sqlite3', { push: { ...pair, subject } as any }).then(
+        () => null,
+        (failure: any) => failure
+      )
+      assert.isNotNull(error, String(expected))
+      assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+      assert.match(error.message, expected)
+      assert.include(error.message, 'node ace inbox:push:vapid')
+      for (const secret of [keys.privateKey, other.privateKey, keys.publicKey]) {
+        assert.notInclude(error.message, secret)
+      }
+    }
+    await assert.doesNotReject(() => bootWith('better-sqlite3', { push: { ...keys, subject } }))
+  })
+
+  // Off = zero cost: no key check, no file read.
+  test('without push nothing about it is read at boot', async ({ assert }) => {
+    for (const [inbox, worker] of [
+      [{}, false],
+      [{ push: { ...generateVapidKeys(), subject } }, true],
+    ] as const) {
+      const { app } = await setupApp({ inbox })
+      try {
+        const manager = await app.container.make('inbox.manager')
+        const source = manager.push.workerSource()
+        if (worker) assert.include(source!, "addEventListener('install'")
+        else assert.isNull(source)
+      } finally {
+        await teardownApp(app)
+      }
+    }
   })
 })
 

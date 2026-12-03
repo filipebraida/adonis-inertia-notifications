@@ -24,7 +24,7 @@ export interface InboxRoutesOptions {
  * option and on any group the app wrapped the routes in, so it asks the
  * router instead of trusting `routePrefix` from the config.
  */
-const routers = new WeakMap<InboxManager, { router: Router; index: Route }>()
+const routers = new WeakMap<InboxManager, { router: Router; index: Route; worker: Route }>()
 const urls = new WeakMap<InboxManager, string>()
 
 /**
@@ -82,6 +82,14 @@ export function registerInboxRoutes(
     router.post('/preferences', controller.updatePreferences).as('update_preferences')
     router.post('/pause', controller.pause).as('pause')
     router.post('/resume', controller.resume).as('resume')
+    router.post('/push/subscribe', controller.pushSubscribe).as('push.subscribe')
+    router.post('/push/unsubscribe', controller.pushUnsubscribe).as('push.unsubscribe')
+    router.post('/push/release', controller.pushRelease).as('push.release')
+    router.get('/push/devices', controller.pushDevices).as('push.devices')
+    router
+      .delete('/push/devices/:id', controller.pushRemoveDevice)
+      .where('id', uuid)
+      .as('push.remove_device')
 
     router.get('/:id', controller.show).where('id', uuid).as('show')
     router.get('/:id/open', controller.open).where('id', uuid).as('open')
@@ -95,8 +103,30 @@ export function registerInboxRoutes(
     router.post('/:id/unmute', controller.unmute).where('id', uuid).as('unmute')
   })
 
-  routers.set(manager, { router, index })
-  group.prefix(opts.prefix ?? manager.config.routePrefix).as(opts.as ?? 'inbox')
+  const prefix = opts.prefix ?? manager.config.routePrefix
+  const name = opts.as ?? 'inbox'
+  // Outside the group, so none of its middleware runs: browsers fetch the
+  // worker for updates with nobody signed in (decision 11 of Stage 5). One
+  // fixed path, no parameter: it serves exactly one file.
+  const worker = router
+    .get(`${prefix.replace(/\/+$/, '')}/push/worker.js`, controller.pushWorker)
+    .as(`${name}.push.worker`)
+
+  routers.set(manager, { router, index, worker })
+  manager.push.useWorkerUrl(() => pushWorkerUrl(manager))
+  group.prefix(prefix).as(name)
   if (opts.middleware?.length) group.use(opts.middleware)
   return group
+}
+
+/**
+ * The path of the worker route, as registered (with any prefix of a group
+ * the app wrapped the routes in): the configured one until the router is
+ * committed.
+ */
+export function pushWorkerUrl(manager: InboxManager): string {
+  const registered = routers.get(manager)
+  const fallback = `${manager.config.routePrefix.replace(/\/+$/, '')}/push/worker.js`
+  if (!registered || !registered.router.commited) return fallback
+  return registered.worker.toJSON().pattern
 }

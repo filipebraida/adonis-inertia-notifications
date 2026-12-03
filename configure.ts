@@ -93,6 +93,32 @@ async function publishPreferences(
   })
 }
 
+/**
+ * Same for the push subscriptions table: an app whose create migration
+ * predates web push gets the migration that creates it, once.
+ */
+async function publishPush(
+  command: Configure,
+  codemods: Codemods,
+  folder: string,
+  create: string,
+  published: string[]
+) {
+  const action = `create ${folder}/*_inbox_push_subscriptions.ts`
+  if (published.some((file) => file.endsWith('_inbox_push_subscriptions.ts'))) {
+    command.logger.action(action).skipped('already exists')
+    return
+  }
+  if (names(create, 'inbox_push_subscriptions')) {
+    command.logger.action(action).skipped('the create migration already has it')
+    return
+  }
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_push_subscriptions.stub', {
+    folder,
+    time: Date.now(),
+  })
+}
+
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
@@ -120,6 +146,7 @@ export async function configure(command: Configure) {
     ).catch(() => '')
     await publishLifecycle(command, codemods, create.folder, contents, published)
     await publishPreferences(command, codemods, create.folder, contents, published)
+    await publishPush(command, codemods, create.folder, contents, published)
   } else {
     await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
       folder: folders[0],

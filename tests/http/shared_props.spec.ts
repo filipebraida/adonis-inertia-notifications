@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { HttpContextFactory, RequestFactory } from '@adonisjs/core/factories/http'
@@ -10,6 +11,8 @@ import { shareInbox } from '../../src/http/shared_props.js'
 import { SCOPE_CASES } from '../fixtures/scope_cases.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import { generateVapidKeys } from '../../src/push/keys.js'
+import { endpointHash, PUSH_DEVICE_COOKIE } from '../../src/push/push_manager.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import type { InboxSharedProp } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -1047,5 +1050,125 @@ test.group('InboxManager.page', (group) => {
       assert.equal(error.status, 401)
       assert.equal(error.code, 'E_INBOX_UNAUTHENTICATED')
     }
+  })
+})
+
+test.group('shareInbox | push', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const WORKER = readFileSync(new URL('../../src/push/worker.js', import.meta.url), 'utf8')
+  const keys = generateVapidKeys()
+  const PUSH: InboxConfig = { push: { ...keys, subject: 'mailto:ops@acme.test' } }
+  const meta = { origin: 'https://app.acme.test', userAgent: null }
+  const subscription = () => ({
+    endpoint: `https://fcm.googleapis.com/fcm/send/${Math.random().toString(36).slice(2)}`,
+    expirationTime: null,
+    keys: {
+      p256dh: generateVapidKeys().publicKey,
+      auth: Buffer.alloc(16, 7).toString('base64url'),
+    },
+  })
+
+  /** A context whose signed device cookie holds `hash`, as `request.cookie()` reads it. */
+  function withDevice(ctx: HttpContext, hash: string | null) {
+    const read = ctx.request.cookie.bind(ctx.request)
+    ctx.request.cookie = ((name: string, fallback?: string) =>
+      name === PUSH_DEVICE_COOKIE ? (hash ?? fallback) : read(name, fallback)) as any
+    return ctx
+  }
+
+  /** The statements `fn` runs on the default connection. */
+  async function statementsOf(db: any, fn: () => Promise<unknown>) {
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return statements
+  }
+
+  // Off = zero cost: the prop of an app without push is the one it had
+  // before (no key, not even null), and costs no statement more.
+  test('has no push key, and no statement more, while push is off', async ({ assert }) => {
+    const { db } = await setup()
+    const ctx = withDevice(makeCtx({ auth: withUser() }), 'a'.repeat(64))
+    let value: any
+    const statements = await statementsOf(db, async () => {
+      value = await resolve(shareInbox(ctx).inbox)
+    })
+    assert.notProperty(value, 'push')
+    assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
+  })
+
+  test('shares the public key, the versioned worker and whether this browser is subscribed', async ({
+    assert,
+  }) => {
+    const { db } = await setup(PUSH)
+    const version = createHash('sha256').update(WORKER).digest('hex').slice(0, 16)
+    let value: any
+    // No cookie: no statement for push.
+    const statements = await statementsOf(db, async () => {
+      value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    })
+    assert.deepEqual(value.push, {
+      publicKey: keys.publicKey,
+      worker: `/_notifications/push/worker.js?v=${version}`,
+      subscribed: false,
+    })
+    assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
+  })
+
+  test('subscribed: the cookie points at a device of this user, with one statement', async ({
+    assert,
+  }) => {
+    const { db, manager } = await setup(PUSH)
+    const mine = subscription()
+    const hers = subscription()
+    await manager.push.subscribe(me, mine, meta)
+    await manager.push.subscribe({ ...me, id: '2' }, hers, meta)
+
+    const ctx = withDevice(makeCtx({ auth: withUser() }), endpointHash(mine.endpoint))
+    let value: any
+    const statements = await statementsOf(db, async () => {
+      value = await resolve(shareInbox(ctx).inbox)
+    })
+    assert.isTrue(value.push.subscribed)
+    assert.lengthOf(statements, SHARED_STATEMENTS + 1, statements.join('\n'))
+
+    // Another user's device, or a cookie that is no hash: not this user's.
+    for (const cookie of [endpointHash(hers.endpoint), 'not-a-hash']) {
+      const other = await resolve(
+        shareInbox(withDevice(makeCtx({ auth: withUser() }), cookie)).inbox
+      )
+      assert.isFalse(other.push.subscribed, cookie)
+    }
+  })
+
+  // Fails open: a push table that is not there yet must not take the inbox prop down.
+  test('a failing device lookup reads as not subscribed', async ({ assert }) => {
+    const { manager } = await setup(PUSH)
+    manager.push.device = (async () => {
+      throw new Error('no such table')
+    }) as any
+    const ctx = withDevice(makeCtx({ auth: withUser() }), 'b'.repeat(64))
+    const value = await resolve(shareInbox(ctx).inbox)
+    assert.isNotNull(value)
+    assert.isFalse(value.push.subscribed)
+    assert.equal(value.push.publicKey, keys.publicKey)
+  })
+
+  test('the worker url follows the prefix the routes were registered with', async ({ assert }) => {
+    const { app } = await setup(PUSH)
+    const router = await app.container.make('router')
+    router.group(() => router.notifications({ prefix: '/inbox' })).prefix('/app')
+    router.commit()
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.match(value.push.worker, /^\/app\/inbox\/push\/worker\.js\?v=[0-9a-f]{16}$/)
   })
 })

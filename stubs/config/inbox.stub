@@ -101,4 +101,23 @@ export default defineConfig({
   // Let users pause notifications for a while: new items arrive quietly.
   // The presets are minutes, or 'tomorrow' (8:00 the next day). Off by default.
   // pause: { presets: [30, 60, 120, 'tomorrow'] },
+
+  // Web push: a notification on the user's devices with the app closed.
+  // Generate the keys with "node ace inbox:push:vapid" and keep them in the
+  // environment (import env from '#start/env'). The subject is a mailto: or
+  // https: URL where a push service can reach you (not localhost). Off by
+  // default. A preferences column for it is declared like the others:
+  // push: { label: 'Push', via: ['push'] }.
+  // push: {
+  //   publicKey: env.get('VAPID_PUBLIC_KEY'),
+  //   privateKey: env.get('VAPID_PRIVATE_KEY'),
+  //   subject: env.get('VAPID_SUBJECT'),
+  //   // ttl: 86400, urgency: 'normal', icon: null, url: null, preview: 'full',
+  //   // hosts: ['fcm.googleapis.com', '*.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com'],
+  // },
+
+  // Table of the push subscriptions (each person's devices). The published
+  // migrations hardcode 'inbox_push_subscriptions': if you change it here,
+  // rename it there too.
+  // pushTable: 'inbox_push_subscriptions',
 })

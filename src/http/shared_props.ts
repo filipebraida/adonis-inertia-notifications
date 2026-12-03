@@ -7,6 +7,7 @@ import { whereActive } from '../inbox/inbox_query.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import { activeManager, resolvedInboxUrl } from '../registry.js'
 import { translate, translatorOf, type Translator } from '../i18n.js'
+import { deviceHashOf } from './push_cookie.js'
 
 export type { InboxSharedProp }
 
@@ -33,7 +34,8 @@ export function allowedActions(config: ResolvedInboxConfig): string[] {
 async function build(
   manager: InboxManager,
   target: NotifiableRef,
-  translator: Translator
+  translator: Translator,
+  ctx: HttpContext
 ): Promise<InboxSharedProp> {
   // One after another, never Promise.all: inside a transaction (an app's
   // test suite, for one) every query shares one client, and pg warns about,
@@ -46,6 +48,9 @@ async function build(
     .orderBy('id', 'desc')
     .limit(LATEST)
   const revision = await manager.revision(target)
+  // Only while push is on, so an app without it sees no new key; one
+  // statement, and only when this browser has a device cookie.
+  const push = manager.config.push ? { push: await pushSettings(manager, target, ctx) } : {}
   return {
     // Set by the routes registration, which knows the real url.
     url: resolvedInboxUrl(),
@@ -83,6 +88,25 @@ async function build(
     ...(manager.config.pause ? { pause: { presets: [...manager.config.pause.presets] } } : {}),
     // Only while on, so an app without preferences sees no new key.
     ...(manager.config.preferences ? { preferences: true } : {}),
+    ...push,
+  }
+}
+
+/**
+ * The `push` key. Fails open: a device lookup that fails (a table not
+ * migrated yet) is logged and reads as "not subscribed", rather than take
+ * the whole inbox prop down.
+ */
+async function pushSettings(manager: InboxManager, target: NotifiableRef, ctx: HttpContext) {
+  const hash = deviceHashOf(ctx)
+  try {
+    return await manager.push.settings(target, hash)
+  } catch (error) {
+    ;(ctx as Partial<HttpContext>).logger?.error(
+      { err: error },
+      'adonis-inertia-notifications: failed to read the push device of this browser'
+    )
+    return manager.push.settings(target, null)
   }
 }
 
@@ -118,7 +142,7 @@ export function shareInbox<Key extends string = 'inbox'>(
     if (!user && !manager.hasNotifiableResolver()) return null
     try {
       const target = await manager.targetFor(ctx)
-      return target ? await build(manager, target, translatorOf(ctx)) : null
+      return target ? await build(manager, target, translatorOf(ctx), ctx) : null
     } catch (error) {
       // A shared prop is on every page: a failing query must not take the
       // whole app down with it, so it degrades to "no inbox".

@@ -39,7 +39,10 @@ export interface InboxCategoryConfig {
 export interface InboxPreferenceChannelConfig {
   /** A translation key or a literal; defaults to the channel's key. */
   label?: string
-  /** The Facteur channels this switch covers; defaults to `[key]`. */
+  /**
+   * The Facteur channels this switch covers; defaults to `[key]`. While
+   * `push` is configured, `'push'` names web push here too.
+   */
   via?: string[]
   /** Whether the user can turn the whole channel off at once. Defaults to true. */
   globalSwitch?: boolean
@@ -197,6 +200,77 @@ export interface InboxConfig {
    * Off by default; `{}` turns it on with the default presets.
    */
   pause?: false | InboxPauseConfig
+  /**
+   * Web push: a notification on the user's devices with the app closed.
+   * Off (no table read, routes answering 404, no `push` in the shared
+   * prop) until configured.
+   */
+  push?: InboxPushConfig
+  /**
+   * The table of the push subscriptions (a person's devices). Defaults to
+   * `inbox_push_subscriptions`. The published migrations create that name:
+   * for another one, edit them before running them.
+   */
+  pushTable?: string
+}
+
+/** How urgently a push service should deliver a push (RFC 8030 `Urgency`). */
+export type InboxPushUrgency = 'very-low' | 'low' | 'normal' | 'high'
+
+export interface InboxPushConfig {
+  /** The VAPID public key: a P-256 point of 65 bytes, as URL-safe base64. */
+  publicKey: string
+  /** The VAPID private key: a P-256 scalar of 32 bytes, as URL-safe base64. */
+  privateKey: string
+  /**
+   * Where a push service may reach the app's owner: a `mailto:` address or
+   * an `https:` URL (Apple refuses `localhost` and example domains).
+   */
+  subject: string
+  /** How long a push service keeps an undelivered push, in seconds. Defaults to 86400. */
+  ttl?: number
+  /** Defaults to `'normal'`. */
+  urgency?: InboxPushUrgency
+  /** The icon of a push whose actor has no absolute avatar; an absolute URL or a path. */
+  icon?: string | null
+  /**
+   * The absolute base of the links a push opens (`https://app.acme.com`).
+   * Defaults to the origin the browser subscribed from.
+   */
+  url?: string | null
+  /**
+   * The push services the server may call, by host: an exact host, or
+   * `*.` followed by a domain for any subdomain of it. Defaults to the
+   * services of Chrome, Firefox, Safari and Edge.
+   */
+  hosts?: string[]
+  /**
+   * `'generic'` leaves the title and the body out of the push, so a lock
+   * screen shows nothing of the notification. Defaults to `'full'`.
+   */
+  preview?: 'full' | 'generic'
+  /**
+   * Runs the sending of a push once the inbox row is committed. Defaults to
+   * running it right away, not awaited.
+   */
+  dispatch?: (send: () => Promise<void>) => void
+}
+
+/** The push config with its defaults filled in. */
+export interface ResolvedInboxPush {
+  publicKey: string
+  /** Not enumerable: kept out of a printed or serialized config. */
+  privateKey: string
+  subject: string
+  ttl: number
+  urgency: InboxPushUrgency
+  icon: string | null
+  url: string | null
+  /** Lowercase. */
+  hosts: string[]
+  preview: 'full' | 'generic'
+  /** `null` when the config gives none. */
+  dispatch: ((send: () => Promise<void>) => void) | null
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */
@@ -245,7 +319,7 @@ export interface ResolvedInboxPause {
 }
 
 export type ResolvedInboxConfig = Required<
-  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause'>
+  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause' | 'push'>
 > & {
   actions: Required<NonNullable<InboxConfig['actions']>>
   /** The chips, in order, each with its label; empty when there are none. */
@@ -254,6 +328,8 @@ export type ResolvedInboxConfig = Required<
   preferences: ResolvedInboxPreferences | null
   /** `null` while pausing is off. */
   pause: ResolvedInboxPause | null
+  /** `null` while push is off. */
+  push: ResolvedInboxPush | null
 }
 
 export interface NotifiableRef {

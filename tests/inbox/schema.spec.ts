@@ -10,7 +10,12 @@ import { BASE_URL, DIALECT, scratchDir, setupApp, teardownApp } from '../helpers
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
 
-const TABLES = ['inbox_notifications', 'inbox_mutes', 'inbox_preferences']
+const TABLES = [
+  'inbox_notifications',
+  'inbox_mutes',
+  'inbox_preferences',
+  'inbox_push_subscriptions',
+]
 
 /** The body of a migration stub as `make` publishes it, without its export header. */
 async function renderStub(name: string): Promise<string> {
@@ -174,6 +179,15 @@ test.group('lifecycle migration', (group) => {
     assert.equal(suite, await renderStub('inbox_preferences'))
   })
 
+  // Same, for the migration that brings the push subscriptions table.
+  test('the suite runs the published push subscriptions stub', async ({ assert }) => {
+    const suite = await readFile(
+      new URL('tests/migrations/4_inbox_push_subscriptions.ts', BASE_URL),
+      'utf8'
+    )
+    assert.equal(suite, await renderStub('inbox_push_subscriptions'))
+  })
+
   // Fails if the alter stub and the create stub disagree on any column,
   // default or index: an upgraded app would run on another schema than a
   // new one.
@@ -229,6 +243,29 @@ test.group('lifecycle migration', (group) => {
       upgraded.inbox_preferences.indexes.map((i) => i.name),
       'inbox_preferences_unique'
     )
+    // A person's devices: no tenant column (decision 10 of Stage 5).
+    assert.sameMembers(
+      upgraded.inbox_push_subscriptions.columns.map((c) => c.name),
+      [
+        'id',
+        'notifiable_type',
+        'notifiable_id',
+        'endpoint',
+        'endpoint_hash',
+        'p256dh',
+        'auth',
+        'origin',
+        'user_agent',
+        'expires_at',
+        'vapid_public_key',
+        'created_at',
+        'updated_at',
+      ]
+    )
+    assert.includeMembers(
+      upgraded.inbox_push_subscriptions.indexes.map((i) => i.name),
+      ['inbox_push_subscriptions_endpoint_hash', 'inbox_push_subscriptions_owner']
+    )
   })
 
   // Fails if the alter migrations' down() leave anything behind (or fail),
@@ -248,7 +285,7 @@ test.group('lifecycle migration', (group) => {
       const { MigrationRunner } = await import('@adonisjs/lucid/migration')
       const down = new MigrationRunner(db, app, {
         direction: 'down',
-        step: 2,
+        step: 3,
         connectionName: 'primary',
       })
       await down.run()
@@ -257,6 +294,7 @@ test.group('lifecycle migration', (group) => {
       assert.deepEqual(rolledBack.inbox_notifications, legacy.inbox_notifications)
       assert.isFalse(await db.connection().schema.hasTable('inbox_mutes'))
       assert.isFalse(await db.connection().schema.hasTable('inbox_preferences'))
+      assert.isFalse(await db.connection().schema.hasTable('inbox_push_subscriptions'))
     } finally {
       await teardownApp(app)
     }
@@ -289,6 +327,68 @@ test.group('preferences table', (group) => {
       const bytes = parts.reduce((sum, p) => sum + Number(p.bytes), 0)
       assert.isAtMost(bytes, 3072)
       assert.equal(bytes, 5 * 100 * 4)
+    } finally {
+      await teardownApp(app)
+    }
+  }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
+})
+
+test.group('push subscriptions table', (group) => {
+  group.each.timeout(30_000)
+
+  const row = (hash: string, id: string) => ({
+    id,
+    notifiable_type: 'users',
+    notifiable_id: '1',
+    endpoint: `https://fcm.googleapis.com/fcm/send/${hash}`,
+    endpoint_hash: hash,
+    p256dh: 'p',
+    auth: 'a',
+    origin: 'https://app.test',
+    user_agent: null,
+    expires_at: null,
+    vapid_public_key: 'k',
+    created_at: new Date(),
+    updated_at: new Date(),
+  })
+
+  // Fails if two rows can hold one endpoint: a browser has one, and an
+  // upsert by its hash is what moves it from one person to another.
+  test('holds one row per endpoint hash', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const hash = 'a'.repeat(64)
+      await db
+        .table('inbox_push_subscriptions')
+        .insert(row(hash, '0190a000-0000-7000-8000-000000000001'))
+      await assert.rejects(() =>
+        db
+          .table('inbox_push_subscriptions')
+          .insert(row(hash, '0190a000-0000-7000-8000-000000000002'))
+      )
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Fails if an index of the table grows past what MySQL can index (3072
+  // bytes): the endpoint itself (up to 2048 characters) is never indexed,
+  // its SHA-256 is.
+  test('its indexes fit in a MySQL index', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const result = await db.rawQuery(
+        `select s.index_name as name, sum(c.character_octet_length) as bytes
+           from information_schema.statistics s
+           join information_schema.columns c
+             on c.table_schema = s.table_schema and c.table_name = s.table_name
+            and c.column_name = s.column_name
+          where s.table_schema = database() and s.table_name = 'inbox_push_subscriptions'
+          group by s.index_name`
+      )
+      for (const index of rowsOf(result)) {
+        assert.isAtMost(Number(index.bytes), 3072, index.name)
+      }
     } finally {
       await teardownApp(app)
     }

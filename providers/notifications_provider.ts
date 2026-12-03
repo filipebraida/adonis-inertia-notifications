@@ -1,11 +1,16 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+
 import { HttpContext, Router } from '@adonisjs/core/http'
 import type { ApplicationService } from '@adonisjs/core/types'
 
-import { defineConfig } from '../src/define_config.js'
+import { defineConfig, PUSH_CHANNEL } from '../src/define_config.js'
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
+import { PushSubscription } from '../src/push/models/push_subscription.js'
+import { vapidKeyProblem } from '../src/push/keys.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { createThrottle, type LimiterManagerLike } from '../src/inbox/throttle.js'
@@ -16,6 +21,13 @@ import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
 import type { TransmitLike } from '../src/realtime/transmit_broadcaster.js'
 
 const managers = new WeakMap<Router, InboxManager>()
+
+/**
+ * The service worker's file. Read from this entry, which stays at
+ * `providers/` in the build as in the sources, so the path is right in
+ * both: `copy:templates` puts the file at `build/src/push/worker.js`.
+ */
+export const PUSH_WORKER_FILE = fileURLToPath(new URL('../src/push/worker.js', import.meta.url))
 
 export default class NotificationsProvider {
   constructor(protected app: ApplicationService) {}
@@ -29,9 +41,11 @@ export default class NotificationsProvider {
     InboxNotification.table = manager.config.table
     InboxMute.table = manager.config.mutesTable
     InboxPreference.table = manager.config.preferencesTable
+    PushSubscription.table = manager.config.pushTable
     await this.#checkTabMeta(manager)
     await this.#warnUnknownChannels(manager)
     await this.#wireThrottle(manager)
+    await this.#wirePush(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its
     // routes; until this one does, the url falls back to the config.
@@ -86,7 +100,8 @@ export default class NotificationsProvider {
    * skip a send. One warning per column, never a failure: Facteur's config
    * is another file, and an app may build it another way. Nothing is
    * checked when that config cannot be read. `inbox` is always known (the
-   * inbox applies its own column).
+   * inbox applies its own column), and so is `push` while web push is
+   * configured.
    */
   async #warnUnknownChannels(manager: InboxManager) {
     const preferences = manager.config.preferences
@@ -97,7 +112,12 @@ export default class NotificationsProvider {
         ? (facteur as { channels?: unknown }).channels
         : undefined
     if (typeof channels !== 'object' || channels === null) return
-    const known = new Set([...Object.keys(channels), 'inbox'])
+    // `push` names web push (decision 14 of Stage 5), known while configured.
+    const known = new Set([
+      ...Object.keys(channels),
+      'inbox',
+      ...(manager.config.push ? [PUSH_CHANNEL] : []),
+    ])
     let logger: { warn(message: string): void } | null = null
     for (const channel of preferences.channels) {
       const unknown = channel.via.filter((name) => !known.has(name))
@@ -136,6 +156,20 @@ export default class NotificationsProvider {
       ])
     }
     manager.setThrottle(createThrottle(limiter, { throttle, throttleStore }))
+  }
+
+  /**
+   * Web push, only when configured (nothing is read otherwise): VAPID keys
+   * that are not one P-256 pair stop the boot with the fix (decision 18
+   * of Stage 5), rather than fail every push; the message never quotes a
+   * key. The worker file is read once, for its route and its version.
+   */
+  async #wirePush(manager: InboxManager) {
+    const push = manager.config.push
+    if (!push) return
+    const problem = vapidKeyProblem(push.publicKey, push.privateKey)
+    if (problem !== null) throw new E_INBOX_INVALID_CONFIG([problem])
+    manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))
   }
 
   /**
