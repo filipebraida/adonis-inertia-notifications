@@ -25,8 +25,6 @@ export default defineConfig({
     publicKey: env.get('VAPID_PUBLIC_KEY'),
     privateKey: env.get('VAPID_PRIVATE_KEY'),
     subject: env.get('VAPID_SUBJECT'),
-    // The base of the links a push opens: set it in production.
-    url: env.get('APP_URL'),
   },
 })
 // #endregion
