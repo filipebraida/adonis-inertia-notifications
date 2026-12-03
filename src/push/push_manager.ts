@@ -255,7 +255,11 @@ export class PushManager {
 
     const owner = personScope(target)
     const hash = endpointHash(endpoint)
-    const client = this.db.connection()
+    // On the write connection, reads too: the read-backs below decide what
+    // the page is told right after the write (a `null` releases the
+    // device), and a read replica that has not applied it yet would
+    // answer "not yours". A global transaction is still given first.
+    const client = this.db.connection(undefined, { mode: 'write' })
     const write = context.refresh === true ? this.#saveOwn.bind(this) : this.#upsert.bind(this)
     const saved = await write(client, owner, {
       ...owner,

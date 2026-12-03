@@ -7,7 +7,7 @@ import { MAX_PUSH_DEVICES, endpointHash } from '../../src/push/push_manager.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef, PushSubscribeRequest } from '../../src/types.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The subscriptions of `inbox.push`, after the reference's
@@ -304,6 +304,37 @@ test.group('inbox.push | subscriptions', (group) => {
     })
     assert.isNotNull(renewed)
     assert.sameMembers(await idsOf(push, me), [previous.id, renewed!.id])
+  })
+
+  // Final re-review N-2: what a subscribe answers is read back right after
+  // its write, and the page acts on a `null` (`subscribed: false` releases
+  // the device), so the read-back runs on the write connection: a read
+  // replica that has not applied the write would answer "not yours".
+  test('a subscribe reads its own write back on the write connection, never a lagging replica', async ({
+    assert,
+  }) => {
+    const { db, push, meta, store } = await setup()
+    const mine = await store(me)
+    const replica = replicaBehind(db, ['inbox_push_subscriptions'])
+    try {
+      // A refresh of a renewed endpoint (the insert path) and of the same one.
+      const renewed = await push.subscribe(me, browser(), {
+        ...meta,
+        previous: mine.hash,
+        refresh: true,
+      })
+      assert.isNotNull(renewed)
+      const resaved = await push.subscribe(me, browser({ endpoint: renewed!.endpoint }), {
+        ...meta,
+        refresh: true,
+      })
+      assert.equal(resaved?.id, renewed!.id)
+      // A first subscribe.
+      assert.isNotNull(await push.subscribe(me, browser(), meta))
+    } finally {
+      replica.restore()
+    }
+    assert.deepEqual(replica.hidden, [])
   })
 
   test("removes the previous subscription of this browser, only when it is the owner's", async ({
