@@ -613,7 +613,7 @@ export class PushManager {
     const failed = (error: unknown) =>
       this.logger?.error(
         { err: error },
-        'adonis-inertia-notifications: "push.dispatch" threw; the push was not sent'
+        'adonis-inertia-notifications: "push.dispatch" threw or rejected; the push may not have been sent (the notification was stored)'
       )
     try {
       const returned: unknown = hook(run, job)

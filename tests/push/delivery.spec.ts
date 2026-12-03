@@ -263,6 +263,32 @@ test.group('web push | delivery', (group) => {
     })
   }
 
+  // Final re-review nit (I-1): a hook may have run the send before it
+  // rejects, so the log line does not claim the push was not sent.
+  test('a hook that sends, then rejects, is logged without claiming the push was not sent', async ({
+    assert,
+  }) => {
+    const { manager, device, service, logged } = await open({
+      push: {
+        dispatch: (async (send: () => Promise<void>) => {
+          await send()
+          throw new Error('ack failed')
+        }) as never,
+      },
+    })
+    await device(me)
+    await manager.store(me, invoice().push())
+    await manager.push.settled()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.lengthOf(service.received, 1)
+    const errors = logged.filter(
+      (entry) => entry.level === 'error' && /"push.dispatch"/.test(String(entry.args[1]))
+    )
+    assert.lengthOf(errors, 1)
+    assert.notMatch(String(errors[0].args[1]), /not sent/)
+    assert.match(String(errors[0].args[1]), /may not have been sent/)
+  })
+
   // Review Focus 2: what never pushes.
   test('a quiet arrival pushes nothing: quiet(), a pause, the throttle', async ({ assert }) => {
     const { manager, device, service } = await open({
