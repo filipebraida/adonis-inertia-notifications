@@ -1,0 +1,184 @@
+import { test } from '@japa/runner'
+
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { MARK_CRITICAL } from '../../src/inbox/internal.js'
+import type { InboxConfig, NotifiableRef, PushJob } from '../../src/types.js'
+import { pushApp, type PushApp } from './push_app.js'
+
+/**
+ * Fix wave A, B2: `push.dispatch(send, job)` hands the app a serializable
+ * job besides the in-process `send`, and `inbox.push.deliver(job)` sends
+ * it from another process (a queue worker): the row is read again, and
+ * what must still hold is checked again, as the reference's queued job
+ * does (`REF/src/Jobs/SendPushNotification.php`).
+ */
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+const CATEGORIES: InboxConfig['categories'] = { billing: { label: 'Billing' } }
+const WITH_PUSH_COLUMN: InboxConfig = {
+  categories: CATEGORIES,
+  preferences: {
+    channels: { inbox: { label: 'In the app' }, push: { label: 'Push', via: ['push'] } },
+  },
+}
+
+const opened: PushApp[] = []
+
+/** An app whose `push.dispatch` keeps each job, as a persistent queue stores it (JSON). */
+async function queued(inbox: InboxConfig = {}) {
+  const jobs: string[] = []
+  const sends: Array<() => Promise<void>> = []
+  const made = await pushApp({
+    inbox,
+    push: {
+      dispatch: (send, job) => {
+        sends.push(send)
+        jobs.push(JSON.stringify(job))
+      },
+    },
+  })
+  opened.push(made)
+  return { ...made, jobs, sends, job: (index = 0) => JSON.parse(jobs[index]) as PushJob }
+}
+
+function invoice(title = 'Invoice {number} paid') {
+  return InboxMessage.make(title, { number: 'INV-7' })
+    .type('invoice.paid')
+    .body('Paid by card.')
+    .category('billing')
+}
+
+test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
+  group.each.teardown(async () => {
+    for (const made of opened.splice(0)) await made.close()
+  })
+
+  test('the job is plain JSON naming the owner, the tenant and the row; delivered, it pushes', async ({
+    assert,
+  }) => {
+    const { manager, device, service, pushedTo, jobs, job, logText } = await queued()
+    const phone = await device(me)
+    const row = await manager.store(me, invoice().push())
+    await manager.push.settled()
+    assert.lengthOf(service.received, 0)
+    assert.lengthOf(jobs, 1)
+    assert.deepEqual(job(), {
+      kind: 'adonis-inertia-notifications:push',
+      owner: { type: 'users', id: '1' },
+      tenantId: null,
+      id: row!.id,
+      exempt: false,
+    })
+    // Nothing secret, no text of the notification.
+    assert.notInclude(jobs[0], 'INV-7')
+    assert.notInclude(jobs[0], phone.endpoint)
+
+    await manager.push.deliver(job())
+    const [payload] = pushedTo(phone)
+    assert.equal(payload.notification.title, 'Invoice INV-7 paid')
+    assert.equal(payload.notification.data.id, row!.id)
+    assert.notInclude(logText(), phone.endpoint)
+  })
+
+  test('the in-process send is still handed over, and settled() waits for it once run', async ({
+    assert,
+  }) => {
+    const { manager, device, service, sends } = await queued()
+    await device(me)
+    await manager.store(me, invoice().push())
+    assert.lengthOf(sends, 1)
+    const running = sends[0]()
+    await manager.push.settled()
+    await running
+    assert.lengthOf(service.received, 1)
+  })
+
+  test('a row read, archived or deleted before the job runs pushes nothing', async ({ assert }) => {
+    const { manager, device, service, job } = await queued()
+    await device(me)
+    const read = await manager.store(me, invoice('Read').push())
+    const archived = await manager.store(me, invoice('Archived').push())
+    const deleted = await manager.store(me, invoice('Deleted').push())
+    await manager.mark(me, [read!.id], 'read')
+    await manager.mark(me, [archived!.id], 'archive')
+    await manager.mark(me, [deleted!.id], 'delete')
+    for (const index of [0, 1, 2]) await manager.push.deliver(job(index))
+    assert.lengthOf(service.received, 0)
+  })
+
+  test('a quiet row pushes nothing, nor one of another owner or tenant', async ({ assert }) => {
+    const { manager, device, service, job } = await queued()
+    await device(me)
+    const pushed = await manager.store(me, invoice().push())
+    const quiet = await manager.store(me, invoice('Quiet').quiet())
+    await manager.push.deliver({ ...job(), id: quiet!.id })
+    await manager.push.deliver({ ...job(), owner: { type: 'users', id: '2' } })
+    await manager.push.deliver({ ...job(), tenantId: 'org-1' })
+    assert.lengthOf(service.received, 0)
+    await manager.push.deliver({ ...job(), id: pushed!.id })
+    assert.lengthOf(service.received, 1)
+  })
+
+  test("the owner's push preference is read again when the job runs", async ({ assert }) => {
+    const { manager, device, service, job } = await queued(WITH_PUSH_COLUMN)
+    await device(me)
+    await manager.store(me, invoice().push())
+    await manager.setPreferences(me, { preferences: { billing: { push: false } } })
+    await manager.push.deliver(job())
+    assert.lengthOf(service.received, 0)
+
+    await manager.setPreferences(me, { preferences: { billing: { push: true } } })
+    await manager.push.deliver(job())
+    assert.lengthOf(service.received, 1)
+  })
+
+  test('a critical send is exempt from the preference, in the job too', async ({ assert }) => {
+    const { manager, device, service, job } = await queued(WITH_PUSH_COLUMN)
+    await device(me)
+    await manager.setPreferences(me, { preferences: { billing: { push: false } } })
+    await manager.store(me, invoice().push()[MARK_CRITICAL]())
+    assert.isTrue(job().exempt)
+    await manager.push.deliver(job())
+    assert.lengthOf(service.received, 1)
+  })
+
+  test('the job of a tenant finds its row in that tenant', async ({ assert }) => {
+    const { manager, device, service, job } = await queued()
+    await device(me)
+    const tenant: NotifiableRef = { ...me, tenantId: 'org-1' }
+    const row = await manager.store(tenant, invoice().push())
+    assert.deepInclude(job(), { tenantId: 'org-1', id: row!.id })
+    await manager.push.deliver(job())
+    assert.lengthOf(service.received, 1)
+  })
+
+  test('an unknown job is refused with a clear error, and nothing is read', async ({ assert }) => {
+    const { manager, device, service } = await queued()
+    await device(me)
+    const row = await manager.store(me, invoice().push())
+    const good = {
+      kind: 'adonis-inertia-notifications:push',
+      owner: { type: 'users', id: '1' },
+      tenantId: null,
+      id: row!.id,
+      exempt: false,
+    }
+    for (const bad of [
+      null,
+      'a job',
+      {},
+      { ...good, kind: 'another-package:push' },
+      { ...good, owner: { type: 'users', id: 1 } },
+      { ...good, owner: null },
+      { ...good, tenantId: 7 },
+      { ...good, id: '' },
+      { ...good, exempt: 'no' },
+    ]) {
+      await assert.rejects(
+        () => manager.push.deliver(bad as never),
+        /inbox\.push\.deliver\(\) takes the job push\.dispatch was given/
+      )
+    }
+    assert.lengthOf(service.received, 0)
+  })
+})

@@ -124,7 +124,9 @@ export default defineConfig({
   //   // hosts: ['fcm.googleapis.com', '*.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com'],
   //   // At most this many sends run at once, each one notification to all
   //   // of a person's devices (up to 20 requests); the rest wait in memory.
-  //   // For large sends, hand them to your queue with dispatch: (send) => ...
+  //   // For large sends, hand them to your queue: dispatch: (send, job) =>
+  //   // stores job (plain JSON) in a persistent queue, whose worker calls
+  //   // inbox.push.deliver(job); or call send() later in this process.
   //   // concurrency: 50,
   // },
 

@@ -39,6 +39,7 @@ import type {
   NotifiableRef,
   PreferencesResponse,
   PreferencesUpdate,
+  PushJob,
   ResolvedInboxConfig,
   ResolvedPreferenceChannel,
 } from '../types.js'
@@ -556,6 +557,7 @@ export class InboxManager {
   ) {
     this.push = new PushManager(config, db, logger)
     this.push.usePersonKey((target) => this.personKeyOf(target))
+    this.push.useJobRunner((job) => this.#deliverJob(job))
   }
 
   /**
@@ -908,13 +910,21 @@ export class InboxManager {
         typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
       const pushVerdict =
         decided !== null && sameOwner(decided.target, target) ? decided.push : undefined
+      // The same push as plain JSON, for a queue that stores its jobs.
+      const job: PushJob = {
+        kind: 'adonis-inertia-notifications:push',
+        owner: { type: target.type, id: target.id },
+        tenantId: target.tenantId ?? null,
+        id: row.id,
+        exempt,
+      }
       this.push.dispatch(async () => {
         const client = await this.#connectionAfterCommit()
         // Fail closed: the row's check is what tells a rolled-back savepoint.
         if (verify && !(await this.#stillThere(client, target, row))) return
         if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
-        await this.push.deliver(target, row)
-      })
+        await this.push.deliverRow(target, row)
+      }, job)
     } catch (error) {
       this.#reportPush(error)
     }
@@ -940,6 +950,28 @@ export class InboxManager {
       client = this.db.connection()
     }
     return client
+  }
+
+  /**
+   * `inbox.push.deliver(job)`, after the reference's queued job
+   * (`src/Jobs/SendPushNotification.php` of inertiaui/notifications): the
+   * row is read again by its owner, tenant and id. One that is gone, read
+   * or archived pushes nothing, nor one that arrived quietly (`quiet`, a
+   * pause, over the throttle: the flags it was stored with), nor one whose
+   * owner's push preference is off now (unless the job is `exempt`).
+   */
+  async #deliverJob(job: PushJob): Promise<void> {
+    const target: NotifiableRef = { type: job.owner.type, id: job.owner.id, tenantId: job.tenantId }
+    const client = await this.#connectionAfterCommit()
+    const row = await InboxNotification.query({ client })
+      .where(ownerScope(target))
+      .where('id', job.id)
+      .first()
+    if (!row || row.readAt !== null || row.archivedAt !== null || row.quiet || row.throttled) {
+      return
+    }
+    if (!job.exempt && !(await this.#pushAllowed(client, target, row, undefined))) return
+    await this.push.deliverRow(target, row)
   }
 
   /** Whether a savepoint send's row survived its transaction; `false` (logged) when it cannot be told. */

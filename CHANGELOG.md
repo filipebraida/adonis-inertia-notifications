@@ -209,7 +209,13 @@ and [Web push](README.md#web-push).
   again with the current key; `inbox.push.subscribe()` refuses it with
   `E_INBOX_INVALID_PUSH_SUBSCRIPTION`, and `inbox.push.keyChanged(key)`
   tells it.
-- `push.dispatch(send)` to run the sending yourself, and
+- `push.dispatch(send, job)` to run the sending yourself: `send` in this
+  process, or `job` (`PushJob`, plain JSON: the owner, the row's tenant and
+  id, `exempt`; nothing secret) stored by a persistent queue whose worker
+  calls `inbox.push.deliver(job)`, which reads the row again (gone, read,
+  archived or quiet: nothing; the owner's push preference again unless
+  `exempt`) and sends as a direct push does; it rejects only what is not
+  such a job. And
   `push.concurrency` (default 50): the default dispatcher runs at most that
   many sends at once per process, each one notification to all of a
   person's devices (up to 20 requests); the others wait in memory, in

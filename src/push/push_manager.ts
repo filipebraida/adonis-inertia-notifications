@@ -19,6 +19,7 @@ import type {
   InboxPushSettings,
   NotifiableRef,
   PushDevice,
+  PushJob,
   PushOwner,
   PushSubscribeRequest,
   ResolvedInboxConfig,
@@ -148,6 +149,8 @@ export class PushManager {
   #now: () => number = Date.now
   #translator: (() => Promise<PushTranslation>) | null = null
   #personKey: ((target: NotifiableRef) => string) | null = null
+  /** The inbox's side of `deliver(job)`: reads the row again and pushes it if it still may. */
+  #jobRunner: ((job: PushJob) => Promise<void>) | null = null
   /** The sends started and not yet settled (`settled()`). */
   #inFlight = new Set<Promise<void>>()
   /** Whether `fakePush()` is installed: pushes are recorded, run at once. */
@@ -405,12 +408,49 @@ export class PushManager {
   }
 
   /**
+   * Sends the push a `PushJob` describes: what a queue worker calls with the
+   * job `push.dispatch` was given (stored as JSON, in another process). The
+   * row is read again, by its owner, tenant and id; a row that is gone,
+   * read, archived, or arrived quietly (quiet, a pause, over the throttle)
+   * pushes nothing, nor does one whose owner's push preference is now off
+   * (unless the send was critical or of a locked category), or while push
+   * is off; the devices are read then. Sent like a direct push: the dead
+   * subscriptions are removed, and every failure is logged, never thrown.
+   *
+   * Rejects (a `TypeError`) only for something that is not such a job.
+   *
+   *   // in the queue's worker
+   *   await inbox.push.deliver(job)
+   */
+  async deliver(job: PushJob): Promise<void> {
+    const valid = pushJobOf(job)
+    if (!this.enabled || this.#jobRunner === null) return
+    try {
+      await this.#jobRunner(valid)
+    } catch (error) {
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: a push failed; the notification was stored'
+      )
+    }
+  }
+
+  /**
+   * The inbox's side of `deliver(job)`.
+   *
+   * @internal
+   */
+  useJobRunner(runner: ((job: PushJob) => Promise<void>) | null): void {
+    this.#jobRunner = runner
+  }
+
+  /**
    * Pushes a stored inbox row to its owner's devices: its payload built
    * per device (`buildPayload`), in the app's default locale.
    *
    * @internal The inbox calls it once the row is committed.
    */
-  async deliver(target: NotifiableRef, row: InboxNotification): Promise<void> {
+  async deliverRow(target: NotifiableRef, row: InboxNotification): Promise<void> {
     const { translator, lang } = await this.#translation()
     const openPath = this.#openPathOf(row.id)
     await this.#sender.send(target, (base) =>
@@ -447,7 +487,8 @@ export class PushManager {
   /**
    * Runs a push's sending after the commit, not awaited by the send
    * (decision 9 of Stage 5): through `push.dispatch` when the app gave
-   * one, else by the default dispatcher, which runs at most
+   * one (with `job`, the same push as plain JSON), else by the default
+   * dispatcher, which runs at most
    * `push.concurrency` sends at once (in this manager: one per app
    * process) and keeps the others waiting in memory, in order. Whatever
    * fails is logged, never thrown: the inbox write is already done.
@@ -455,7 +496,7 @@ export class PushManager {
    *
    * @internal
    */
-  dispatch(send: () => Promise<void>): void {
+  dispatch(send: () => Promise<void>, job: PushJob): void {
     const run = (): Promise<void> => {
       const running = (async () => {
         try {
@@ -476,7 +517,7 @@ export class PushManager {
       return
     }
     try {
-      hook(run)
+      hook(run, job)
     } catch (error) {
       this.logger?.error(
         { err: error },
@@ -844,6 +885,41 @@ export class PushManager {
 }
 
 type PersonScope = { notifiable_type: string; notifiable_id: string }
+
+const PUSH_JOB_KIND = 'adonis-inertia-notifications:push'
+
+/**
+ * The job as `deliver()` takes it, rebuilt from its fields alone; throws a
+ * `TypeError` that says what it expects for anything else.
+ */
+function pushJobOf(value: unknown): PushJob {
+  const record = (input: unknown): Record<string, unknown> | null =>
+    typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : null
+  const job = record(value)
+  const owner = record(job?.owner)
+  const nonEmpty = (input: unknown): input is string => typeof input === 'string' && input !== ''
+  if (
+    job === null ||
+    job.kind !== PUSH_JOB_KIND ||
+    owner === null ||
+    !nonEmpty(owner.type) ||
+    !nonEmpty(owner.id) ||
+    !(job.tenantId === null || nonEmpty(job.tenantId)) ||
+    !nonEmpty(job.id) ||
+    typeof job.exempt !== 'boolean'
+  ) {
+    throw new TypeError(
+      `adonis-inertia-notifications: inbox.push.deliver() takes the job push.dispatch was given ({ kind: '${PUSH_JOB_KIND}', owner: { type, id }, tenantId, id, exempt }), as JSON.parse(JSON.stringify(job)) gives it back`
+    )
+  }
+  return {
+    kind: PUSH_JOB_KIND,
+    owner: { type: owner.type, id: owner.id },
+    tenantId: job.tenantId as string | null,
+    id: job.id,
+    exempt: job.exempt,
+  }
+}
 
 /** The translator of a push's texts and its language (BCP 47). */
 export type PushTranslation = { translator: Translator; lang: string | null }

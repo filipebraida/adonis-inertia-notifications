@@ -262,9 +262,17 @@ export interface InboxPushConfig {
   preview?: 'full' | 'generic'
   /**
    * Runs the sending of a push once the inbox row is committed. Defaults to
-   * running it right away, not awaited.
+   * running it right away, not awaited, at most `concurrency` at once.
+   *
+   * `send` sends it in this process (it never rejects, and `settled()`
+   * counts it once it starts): call it later to pace the sends. `job` is
+   * the same push as plain JSON (`PushJob`: the owner, the row's tenant and
+   * id, nothing secret, no text), for a queue that stores its jobs (Redis,
+   * a database): store it, and have the worker process call
+   * `inbox.push.deliver(job)`, which reads the row again. Use one or the
+   * other for each push, never both.
    */
-  dispatch?: (send: () => Promise<void>) => void
+  dispatch?: (send: () => Promise<void>, job: PushJob) => void
   /**
    * How many sends the default dispatcher runs at once; each send is one
    * notification to all of a person's devices (up to 20 requests). The
@@ -325,13 +333,35 @@ export interface ResolvedInboxPush {
   hosts: string[]
   preview: 'full' | 'generic'
   /** `null` when the config gives none. */
-  dispatch: ((send: () => Promise<void>) => void) | null
+  dispatch: ((send: () => Promise<void>, job: PushJob) => void) | null
   /** A positive integer. */
   concurrency: number
   /** `null` when the config gives none (the default rule applies). */
   ownerOf:
     | ((user: unknown, context: PushOwnerContext) => PushOwner | null | Promise<PushOwner | null>)
     | null
+}
+
+/**
+ * One push of a stored notification, as `push.dispatch` gets it besides
+ * `send`: plain JSON (it survives `JSON.stringify` and `JSON.parse`), with
+ * nothing secret and no text of the notification. A queue that stores its
+ * jobs keeps it, and its worker calls `inbox.push.deliver(job)`.
+ */
+export type PushJob = {
+  /** What it is, so `inbox.push.deliver()` refuses anything else. */
+  kind: 'adonis-inertia-notifications:push'
+  /** The person the row belongs to: its notifiable type and id. */
+  owner: { type: string; id: string }
+  /** The row's tenant, `null` without one. */
+  tenantId: string | null
+  /** The row's id. */
+  id: string
+  /**
+   * The send was critical or of a locked category: the owner's push
+   * preference does not apply to it, as for a direct send.
+   */
+  exempt: boolean
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */

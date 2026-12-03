@@ -46,6 +46,7 @@ export type {
   InboxPausePreset,
   InboxPushConfig,
   InboxPushUrgency,
+  PushJob,
   PushOwner,
   PushOwnerContext,
   ResolvedInboxPush,

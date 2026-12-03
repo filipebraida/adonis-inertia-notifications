@@ -1344,6 +1344,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `push.forgetDevice(ctx)`                                                                                                         | What a sign-out does to this browser's device: clears the cookie on this response, removes the device, never rejects. See [Shared computers](#shared-computers).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `push.send(target, payload)` / `push.sendTest(target)`                                                                           | Send a payload (or the test push) to every device of the target's person now, and answer what happened to each (`PushResult[]`: `subscription`, `status`, `delivered`, `removed`, `skipped`, `reason`). Inbox notifications push on their own (`.push()`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `push.settled()`                                                                                                                 | Settles once every push dispatched so far is done. See [Sending in scripts and transactions](#sending-in-scripts-and-transactions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `push.deliver(job)`                                                                                                              | Sends the push a `PushJob` describes (what `push.dispatch` got): reads the row again and pushes it only if it still may (not gone, read, archived or quiet; the owner's push preference, unless `exempt`; the devices). For a queue's worker in another process. See [Large sends](#large-sends).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `push.enabled`                                                                                                                   | Whether push is configured.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `prune(days?)`                                                                                                                   | Delete items read or archived more than `days` ago (default `pruneAfterDays`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
@@ -2602,7 +2603,7 @@ the shared prop has no `push` key and no service worker is registered.
 | `urgency`     | `'normal'`                    | `'very-low'`, `'low'`, `'normal'` or `'high'` (the `Urgency` header).                                                                                                                                                                                                                   |
 | `hosts`       | the four below                | The push services the server may call: an exact host, or `*.` and a domain for its subdomains. The default lists Chrome's, Firefox's, Safari's and Edge's: `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`.                             |
 | `concurrency` | `50`                          | How many sends the default dispatcher runs at once in this process. A send is one notification to all of one person's devices (up to 20 requests). See [Large sends](#large-sends).                                                                                                     |
-| `dispatch`    | `null`                        | `(send) => void`: runs each push's sending yourself, instead of the default dispatcher. See [Large sends](#large-sends).                                                                                                                                                                |
+| `dispatch`    | `null`                        | `(send, job) => void`: runs each push's sending yourself (`send`), or hands its `job` (plain JSON) to a queue whose worker calls `inbox.push.deliver(job)`, instead of the default dispatcher. See [Large sends](#large-sends).                                                         |
 | `ownerOf`     | `null`                        | `(user, { guardName }) => { type, id } \| null`: who a user signing in is, as the inbox names its owner. Set it when you use `inbox.resolveNotifiableUsing()`. See [Apps with their own guard or resolver](#apps-with-their-own-guard-or-resolver).                                     |
 
 `pushTable` (default `inbox_push_subscriptions`) names the table, outside
@@ -3007,14 +3008,53 @@ queued.
 
 For large sends, send the notifications from your queue's jobs (a job
 per batch of recipients) and await `inbox.push.settled()` at the end of
-each job, so a job ends only once its pushes are out. `push.dispatch`
-replaces the default dispatcher: it gets each push's sending as a
-function, `send`, which never rejects (it logs its own failures) and is
-counted by `settled()` once it starts. Run it when you want (pace it,
-hand it to a worker pool in the process); being a function, it cannot be
-stored by a queue that persists its jobs. A dispatch hook that throws is
-logged and that push is not sent. `push.concurrency` does not apply to a
-dispatch of your own.
+each job, so a job ends only once its pushes are out. Or hand each push
+to your queue: `push.dispatch(send, job)` replaces the default
+dispatcher, and gets each push twice over, use one or the other:
+
+- `send`, its sending in this process, a function that never rejects (it
+  logs its own failures) and is counted by `settled()` once it starts.
+  Run it when you want (pace it, hand it to a worker pool in the
+  process). Being a function, it cannot be stored by a queue that
+  persists its jobs.
+- `job`, the same push as plain JSON (`PushJob`:
+  `{ kind: 'adonis-inertia-notifications:push', owner: { type, id }, tenantId, id, exempt }`,
+  the row's owner, tenant and id, and whether the send was critical or of
+  a locked category; nothing secret, no text). Store it in a queue that
+  persists its jobs (Redis, a database), and have its worker, in any
+  process, call `await inbox.push.deliver(job)`. That reads the row again:
+  one that is gone, read or archived by then pushes nothing, nor one that
+  arrived quietly, nor one whose owner turned the push off meanwhile
+  (unless `exempt`); the devices are read then, and the dead ones are
+  removed as in a direct send. It never rejects for a failed send (logged),
+  only for something that is not such a job (a `TypeError`). `settled()`
+  does not wait for a job: the queue does.
+
+<!-- mirror: tests/types/readme/push_queue.ts -->
+
+```ts
+// config/inbox.ts: hand each push to the queue as a job (plain JSON).
+import env from '#start/env'
+import { defineConfig } from 'adonis-inertia-notifications'
+
+export default defineConfig({
+  push: {
+    publicKey: env.get('VAPID_PUBLIC_KEY'),
+    privateKey: env.get('VAPID_PRIVATE_KEY'),
+    subject: env.get('VAPID_SUBJECT'),
+    dispatch: (_send, job) => void queue.add('inbox-push', job),
+  },
+})
+
+// The queue's worker, in another process: the row is read again there.
+import type { PushJob } from 'adonis-inertia-notifications'
+import inbox from 'adonis-inertia-notifications/services/main'
+
+queue.process('inbox-push', (data) => inbox.push.deliver(data as PushJob))
+```
+
+A dispatch hook that throws is logged and that push is not sent.
+`push.concurrency` does not apply to a dispatch of your own.
 
 ### The service worker
 
