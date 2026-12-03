@@ -2,8 +2,8 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import { checkFieldLengths } from './inbox_query.js'
-import { MARK_CRITICAL } from './internal.js'
-import type { InboxData, ToastType } from '../types.js'
+import { INBOX_ALLOWED_FOR, MARK_CRITICAL, MARK_INBOX_ALLOWED } from './internal.js'
+import type { InboxData, NotifiableRef, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
 /**
@@ -35,6 +35,7 @@ export class InboxMessage {
   #quiet = false
   #mention = false
   #critical = false
+  #inboxAllowedFor: NotifiableRef | null = null
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
   #trx: TransactionClientContract | null = null
@@ -271,6 +272,20 @@ export class InboxMessage {
   [MARK_CRITICAL](): this {
     this.#critical = true
     return this
+  }
+
+  /**
+   * @internal `withInboxRules()` read the owner's preferences and found the
+   * `inbox` channel on for this send.
+   */
+  [MARK_INBOX_ALLOWED](target: NotifiableRef): this {
+    this.#inboxAllowedFor = { ...target }
+    return this
+  }
+
+  /** @internal The owner {@link MARK_INBOX_ALLOWED} recorded, or `null`. */
+  [INBOX_ALLOWED_FOR](): NotifiableRef | null {
+    return this.#inboxAllowedFor
   }
 
   getTransaction(): TransactionClientContract | null {

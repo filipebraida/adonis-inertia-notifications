@@ -97,6 +97,24 @@ class Breach extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** A locked category (in the app's config), in thread 7. */
+class AccountNotice extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'AccountNotice',
+    category: 'account',
+    deliverBy: { inbox: true, fake: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    built++
+    return InboxMessage.make('Account').from(this).group('thread:7')
+  }
+
+  asFakeMessage() {
+    return { text: 'account' }
+  }
+}
+
 /** A critical class whose builder returns something that is not an InboxMessage. */
 class NotAMessage extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -348,6 +366,21 @@ test.group('withInboxRules', (group) => {
     await manager.mute(me, 'thread:7')
 
     await facteur.notification(Breach).params({}).to(user).send()
+
+    assert.sameMembers(sent, ['inbox', 'fake'])
+    assert.lengthOf(await rows(), 1)
+    assert.equal(built, 1)
+  })
+
+  // Fails if a locked category stops at a muted thread on the other
+  // channels (decision 6 of Stage 4: it goes through, like a critical send).
+  test('a locked category goes through a muted thread on every channel', async ({ assert }) => {
+    const { facteur, manager, sent, rows } = await setup({
+      categories: { account: { label: 'Account', locked: true } },
+    })
+    await manager.mute(me, 'thread:7')
+
+    await facteur.notification(AccountNotice).params({}).to(user).send()
 
     assert.sameMembers(sent, ['inbox', 'fake'])
     assert.lengthOf(await rows(), 1)

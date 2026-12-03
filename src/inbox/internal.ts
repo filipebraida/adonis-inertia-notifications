@@ -16,6 +16,21 @@ export const INBOX_TEST_HOOKS: unique symbol = Symbol('adonis-inertia-notificati
 export const MARK_CRITICAL: unique symbol = Symbol.for('adonis-inertia-notifications.markCritical')
 
 /**
+ * `withInboxRules()` read the preferences for a send and found the `inbox`
+ * channel on: it marks the message with the owner it read them for, so
+ * `store()` does not read them again for that owner. Registered symbols,
+ * like {@link MARK_CRITICAL}, so a message of another copy of the package
+ * carries the same marks. Not part of the message's API.
+ */
+export const MARK_INBOX_ALLOWED: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.markInboxAllowed'
+)
+/** Reads the owner {@link MARK_INBOX_ALLOWED} recorded, or `null`. */
+export const INBOX_ALLOWED_FOR: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.inboxAllowedFor'
+)
+
+/**
  * A row the manager was about to change is no longer there (deleted, or
  * moved by someone else, between reading it and writing it). Internal: the
  * callers treat it as "gone" and skip the row; it never reaches an app.

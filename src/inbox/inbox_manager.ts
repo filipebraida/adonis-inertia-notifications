@@ -53,7 +53,7 @@ import {
   whereSnoozed,
   wholeSeconds,
 } from './inbox_query.js'
-import { INBOX_TEST_HOOKS, InboxRowGoneError } from './internal.js'
+import { INBOX_ALLOWED_FOR, INBOX_TEST_HOOKS, InboxRowGoneError } from './internal.js'
 import {
   type CollapsedState,
   InboxNotification,
@@ -65,6 +65,7 @@ import { InboxPreference } from './models/inbox_preference.js'
 import {
   changesOf,
   coveredChannels,
+  INBOX_CHANNEL,
   preferenceCategory,
   preferencesResponse,
   StoredPreferences,
@@ -327,6 +328,11 @@ function ownerOf(row: Pick<InboxNotification, 'notifiableType' | 'notifiableId' 
   } satisfies NotifiableRef
 }
 
+/** Whether two targets name the same owner in the same tenant (no tenant = ''). */
+function sameOwner(a: NotifiableRef, b: NotifiableRef): boolean {
+  return a.type === b.type && a.id === b.id && (a.tenantId ?? '') === (b.tenantId ?? '')
+}
+
 /** How many rows an UPDATE or DELETE reports, whatever shape the driver gives. */
 function affectedRows(result: unknown): number {
   return Number(Array.isArray(result) ? result[0] : result)
@@ -560,9 +566,10 @@ export class InboxManager {
 
   /**
    * Persists a message for the target and announces it. Returns `null` when
-   * nothing was stored: a group the target muted, a `once()` key already
-   * sent, or a `key()` held by a row stored with `once()` alone (see
-   * `wouldStore`).
+   * nothing was stored: a group the target muted, a category the target
+   * switched off for the `inbox` channel (see `allows`; never a critical
+   * message), a `once()` key already sent, or a `key()` held by a row
+   * stored with `once()` alone (see `wouldStore`).
    *
    * - No key: a new row.
    * - `once()` alone: a new row, unless any row of the target has that key.
@@ -606,6 +613,8 @@ export class InboxManager {
     // A muted thread takes nothing new, whatever path the send would take
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
+    // Neither does a category the owner switched off for the inbox.
+    if (await this.#skipsAsSwitchedOff(trx ?? this.db.connection(), target, message)) return null
 
     const minutes = message.getCollapseMinutes()
     if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, trx)
@@ -1608,8 +1617,9 @@ export class InboxManager {
   /**
    * The reference's `threadIsMuted` (`src/Listeners/ApplyDeliveryRules.php`
    * of inertiaui/notifications): a message is skipped when it has a group,
-   * muting is on, it is neither a mention nor critical, and the target
-   * muted the group in this tenant. Only the last needs a query.
+   * muting is on, it is neither a mention, critical nor of a locked
+   * category, and the target muted the group in this tenant. Only the last
+   * needs a query.
    */
   async #skipsAsMuted(
     client: QueryClientContract,
@@ -1619,7 +1629,43 @@ export class InboxManager {
     const group = message.getGroup()
     if (group === null || !this.config.actions.mute) return false
     if (message.isMention() || message.isCritical()) return false
+    if (this.#isLocked(message.getCategory())) return false
     return this.#isMuted(client, target, group)
+  }
+
+  /** Whether the config marks the category `locked` (always sent, never a choice). */
+  #isLocked(category: string | null): boolean {
+    if (category === null || !Object.hasOwn(this.config.categories, category)) return false
+    return this.config.categories[category]?.locked === true
+  }
+
+  /**
+   * Whether `store()` skips the message because the target switched its
+   * category off for the `inbox` channel (`allows`). Never a critical
+   * message; no query while preferences are off, or when
+   * `withInboxRules()` already read them for this target (its mark on the
+   * message). A read that fails stores anyway and is logged (the stage's
+   * "fail open": a preference must not cost a notification to an outage).
+   */
+  async #skipsAsSwitchedOff(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    message: InboxMessage
+  ): Promise<boolean> {
+    if (!this.config.preferences || message.isCritical()) return false
+    // A message of an older copy of the package has no mark.
+    const allowedFor =
+      typeof message[INBOX_ALLOWED_FOR] === 'function' ? message[INBOX_ALLOWED_FOR]() : null
+    if (allowedFor !== null && sameOwner(allowedFor, target)) return false
+    try {
+      return !(await this.#allowsOn(client, target, message.getCategory(), INBOX_CHANNEL))
+    } catch (error) {
+      this.logger?.error(
+        { err: error, target },
+        'adonis-inertia-notifications: reading preferences failed, storing anyway'
+      )
+      return false
+    }
   }
 
   /**
@@ -1815,22 +1861,34 @@ export class InboxManager {
    * (`src/Concerns/ChecksPreferences.php` of inertiaui/notifications).
    */
   async allows(target: NotifiableRef, category: string | null, channel: string): Promise<boolean> {
+    return this.#allowsOn(this.db.connection(), target, category, channel)
+  }
+
+  async #allowsOn(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    category: string | null,
+    channel: string
+  ): Promise<boolean> {
     const { preferences } = this.config
     if (!preferences) return true
     const entry = preferenceCategory(preferences, category)
     const decides = undecided(preferences, entry, channel)
     if (decides === true) return true
-    const stored = await this.#storedPreferences(this.db.connection(), target)
+    const stored = await this.#storedPreferences(client, target)
     return verdict(stored, entry!, decides)
   }
 
   /**
    * `allows` for every Facteur channel the preferences cover, by channel
-   * name, with at most one query. Empty while preferences are off.
+   * name, with at most one query. Empty while preferences are off. Reads
+   * in `trx` when given (a send's transaction: on SQLite's one-connection
+   * pool a read outside it would wait forever).
    */
   async channelVerdicts(
     target: NotifiableRef,
-    category: string | null
+    category: string | null,
+    trx: TransactionClientContract | null = null
   ): Promise<Record<string, boolean>> {
     const { preferences } = this.config
     if (!preferences) return {}
@@ -1843,7 +1901,7 @@ export class InboxManager {
       else pending.push([channel, decides])
     }
     if (pending.length === 0) return verdicts
-    const stored = await this.#storedPreferences(this.db.connection(), target)
+    const stored = await this.#storedPreferences(trx ?? this.db.connection(), target)
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
     return verdicts
   }

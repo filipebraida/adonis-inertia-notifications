@@ -136,6 +136,21 @@ test.group('InboxManager | mute', (group) => {
     assert.isTrue(await manager.isMuted(me, 'thread:7'))
   })
 
+  // Fails if a locked category stops at a mute (decision 6 of Stage 4: it
+  // always reaches the user, like a mention or a critical send).
+  test('a locked category reaches a muted thread', async ({ assert }) => {
+    const { manager, groups } = await setup({
+      categories: { account: { label: 'Account', locked: true }, billing: { label: 'Billing' } },
+    })
+    await manager.mute(me, 'thread:7')
+
+    assert.isNotNull(await manager.store(me, reply().category('account')))
+    assert.isNull(await manager.store(me, reply().category('billing')))
+    assert.isTrue(await manager.wouldStore(me, reply().category('account')))
+    assert.isFalse(await manager.wouldStore(me, reply().category('billing')))
+    assert.deepEqual(await groups(me), ['thread:7'])
+  })
+
   // Fails if mutes are not scoped by owner and tenant (decision 4: per tenant).
   test("a mute is the owner's, in its tenant only", async ({ assert }) => {
     const { manager, groups } = await setup()

@@ -15,7 +15,7 @@ import type {
 } from '../types.js'
 
 /** The name of the package's inbox channel in Facteur (`InboxChannel.name`). */
-const INBOX_CHANNEL = 'inbox'
+export const INBOX_CHANNEL = 'inbox'
 
 /** One stored row, as read: `enabled` is `null` on a settings row or a row without a value. */
 export type PreferenceRow = { category: string; channel: string; enabled: unknown }
