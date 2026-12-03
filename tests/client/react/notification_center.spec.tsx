@@ -1829,7 +1829,8 @@ test.group('NotificationCenter | pause', (group) => {
     await boot({ shared: { counts: pausedCounts(until), pause: { presets: [30] } } })
     const m = mount()
     await openPanel(m)
-    assert.isNotNull(m.panel().querySelector('[aria-live="polite"] [data-inbox-paused-until]'))
+    assert.isNotNull(m.panel().querySelector('[data-inbox-paused-until]'))
+    assert.isNotNull(m.panel().querySelector('[aria-live="polite"][data-inbox-pause-announcer]'))
     const menuButton = m.panel().querySelector<HTMLElement>('[data-inbox-menu-button]')!
     await act(async () => fireEvent.click(menuButton))
     assert.isNotNull(m.panel().querySelector('[data-inbox-pause-option="30"]'))

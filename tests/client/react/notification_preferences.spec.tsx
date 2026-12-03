@@ -365,8 +365,8 @@ test.group('NotificationPreferences', (group) => {
     assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
 
     await act(async () => void client.preferences.load())
-    // A reload keeps the table, marked busy.
-    assert.equal($('[data-inbox-preferences]')!.getAttribute('aria-busy'), 'true')
+    // A reload nobody asked for (another mount, the app's own) stays invisible.
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
     await answer(1, failed)
     assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
 
@@ -379,8 +379,9 @@ test.group('NotificationPreferences', (group) => {
     const retry = () => $<HTMLButtonElement>('[data-inbox-preferences-retry]')!
     await act(async () => fireEvent.click(retry()))
     assert.lengthOf(calls, 3)
-    // Running: the table stays, the retry says so and ignores more clicks.
+    // Running: the table stays, marked busy; the retry says so and ignores more clicks.
     assert.isNotNull($('table'))
+    assert.equal($('[data-inbox-preferences]')!.getAttribute('aria-busy'), 'true')
     assert.equal(retry().getAttribute('aria-busy'), 'true')
     assert.equal(retry().getAttribute('aria-disabled'), 'true')
     await act(async () => fireEvent.click(retry()))
@@ -388,6 +389,52 @@ test.group('NotificationPreferences', (group) => {
 
     await answer(2, ok(table()))
     assert.isNull($('[data-inbox-preferences-reload-error]'))
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
+  })
+
+  test('the load on mount over a table already shown is invisible: no busy table, no spinner', async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const { $ } = mount({ initial: table() })
+    assert.lengthOf(calls, 1)
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
+    assert.isNull($('[role="status"]'))
+    await answer(0, ok(table()))
+    assert.isNull($('[data-inbox-preferences]')!.getAttribute('aria-busy'))
+  })
+
+  test("after a user switch the previous user's initial is not shown again: loading, then the new table", async ({
+    assert,
+  }) => {
+    const { bindings, calls, answer } = await boot({ preferences: true, identity: 'user-1' })
+    const first = table({ inbox: true, mail: false })
+    const { $, view, switchOf } = mount({ initial: first })
+    await answer(0, ok(first))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+
+    // Another user, same page prop object still passed.
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ preferences: true, identity: 'user-2' }) })
+      await tick()
+    })
+    assert.isNull($('table'))
+    assert.isNotNull($('[role="status"]'))
+    const reload = calls.length - 1
+    assert.deepInclude(calls[reload].req, { method: 'get', url: `${BASE}/preferences` })
+    await answer(reload, ok(table()))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'true')
+
+    // A new page prop (a new object) for a store without a table shows at once.
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ preferences: true, identity: 'user-3' }) })
+      await tick()
+    })
+    assert.isNotNull($('[role="status"]'))
+    view.rerender(<NotificationPreferences initial={table({ inbox: false, mail: false })} />)
+    await act(async () => await tick())
+    assert.isNull($('[role="status"]'))
+    assert.equal(switchOf('billing.inbox').getAttribute('aria-checked'), 'false')
   })
 
   test('renders nothing and loads nothing while the app has no preferences', async ({ assert }) => {

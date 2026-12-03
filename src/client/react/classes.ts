@@ -222,7 +222,8 @@ export type InboxHeaderClasses = Partial<
   Record<'header' | 'tab' | 'category' | 'menu' | 'control' | 'selection', string>
 >
 
-export const headerClass = 'flex shrink-0 flex-col'
+/** It takes focus when Resume leaves with nothing else to go to, without a ring. */
+export const headerClass = 'flex shrink-0 flex-col outline-hidden'
 
 export const panelHeaderClass = 'flex items-center justify-between gap-3 px-4 pt-3 pb-1'
 

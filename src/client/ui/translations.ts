@@ -105,12 +105,14 @@ export const DEFAULT_TRANSLATIONS = {
   // of times, a time in minutes (`{duration}`, such as "30 minutes" or
   // "1 hour"; a function value also receives `minutes`), the time that ends
   // tomorrow morning, the line shown while paused (`{time}`, as the snooze
-  // times show it), and its button.
+  // times show it), and its button; what a live region says when a pause
+  // ends while the page is open.
   inbox_pause: 'Pause notifications',
   inbox_pause_for: 'For {duration}',
   inbox_pause_tomorrow: 'Until tomorrow',
   inbox_paused_until: 'Notifications paused until {time}',
   inbox_resume: 'Resume',
+  inbox_resumed: 'Notifications resumed',
 
   // The selection bar (`{count}`: the selected items; a function value can
   // pick a plural).

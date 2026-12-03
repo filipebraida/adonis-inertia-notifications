@@ -166,7 +166,13 @@ test.group('Server render and hydration | pause and preferences', (group) => {
     const { errors, container, unmount } = await serverThenHydrate(tree)
     assert.deepEqual(errors, [])
     assert.isTrue(container.querySelector('[data-inbox-bell]')!.hasAttribute('data-inbox-paused'))
-    assert.isNotNull(container.querySelector('[aria-live="polite"] [data-inbox-paused-until]'))
+    assert.isNotNull(container.querySelector('[data-inbox-paused-until]'))
+    // The line the page arrived with is not announced: the hydration swaps
+    // its text node, so it sits outside the live region, which stays empty.
+    await act(async () => await tick())
+    const live = container.querySelector<HTMLElement>('[aria-live="polite"]')!
+    assert.equal(live.textContent, '')
+    assert.isNull(live.querySelector('[data-inbox-paused-until]'))
     await unmount()
   })
 

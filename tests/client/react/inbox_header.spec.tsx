@@ -12,6 +12,7 @@ import {
   inboxTabId,
   snoozeTime,
   type InboxHeaderProps,
+  type InboxHeaderRenderProps,
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -821,15 +822,13 @@ test.group('InboxHeader | pause', (group) => {
     assert.equal(snoozeTime(until, Date.now(), undefined), shown)
   })
 
-  test('while paused: the line in a polite live region, and Resume, which focuses the menu button', async ({
-    assert,
-  }) => {
+  test('while paused: the line, and Resume, which focuses the menu button', async ({ assert }) => {
     const until = new Date(Date.now() + 2 * HOUR).toISOString()
     const { bindings, posts } = await pauseOn(until)
     const { root, menuButton } = mount()
 
     const live = root.querySelector<HTMLElement>('[aria-live="polite"]')!
-    const line = live.querySelector<HTMLElement>('[data-inbox-paused-until]')!
+    const line = root.querySelector<HTMLElement>('[data-inbox-paused-until]')!
     assert.equal(
       line.textContent,
       `Notifications paused until ${snoozeTime(until, Date.now(), undefined)}Resume`
@@ -906,5 +905,184 @@ test.group('InboxHeader | pause', (group) => {
     await act(async () => fireEvent.click(menuButton()!))
     assert.isNull(menu()!.querySelector('[role="group"]'))
     assert.lengthOf(menu()!.querySelectorAll('[role="menuitem"]'), 1)
+  })
+})
+
+test.group('InboxHeader | pause, fix round 1', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const HOUR = 60 * 60 * 1000
+  const pausedCounts = (pausedUntil: string | null = null): InboxCounts => ({
+    ...fullCounts(5),
+    at: Date.now(),
+    pausedUntil,
+  })
+  const pauseOn = (pausedUntil: string | null = null, over: Partial<InboxSharedProp> = {}) =>
+    boot({ counts: pausedCounts(pausedUntil), pause: { presets: [30, 'tomorrow'] }, ...over })
+  const answerWith = (bindings: ReturnType<typeof fakeBindings>, pausedUntil: string | null) =>
+    bindings.respond((req) =>
+      req.method === 'get'
+        ? ok({ items: [item(ID1)], nextCursor: null, counts: pausedCounts(pausedUntil) })
+        : ok({
+            change: { action: req.url.endsWith('/resume') ? 'resume' : 'pause', ids: [] },
+            counts: pausedCounts(pausedUntil),
+          })
+    )
+  const live = (root: HTMLElement) => root.querySelector<HTMLElement>('[aria-live="polite"]')!
+
+  test('the live region announces a change made while the page is open, never the state it arrived with', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const { bindings } = await pauseOn(until)
+    const { root, menuButton, menu } = mount()
+    await settle()
+    // Arrived paused: the line shows, the live region says nothing.
+    assert.isNotNull(root.querySelector('[data-inbox-paused-until]'))
+    assert.equal(live(root).textContent, '')
+    // The line itself is not in the live region.
+    assert.isNull(live(root).querySelector('[data-inbox-paused-until]'))
+
+    // Resuming is a change: announced.
+    answerWith(bindings, null)
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-inbox-resume]')!)
+      await tick()
+    })
+    assert.equal(live(root).textContent, 'Notifications resumed')
+
+    // Pausing is a change: announced with its end.
+    const later = new Date(Date.now() + 30 * 60 * 1000)
+    answerWith(bindings, later.toISOString())
+    await act(async () => fireEvent.click(menuButton()!))
+    await act(async () => {
+      fireEvent.click(menu()!.querySelector('[data-inbox-pause-option="30"]')!)
+      await tick()
+    })
+    assert.equal(
+      live(root).textContent,
+      `Notifications paused until ${snoozeTime(later, Date.now(), undefined)}`
+    )
+  })
+
+  test('a header mounted while not paused announces nothing until something changes', async ({
+    assert,
+  }) => {
+    await pauseOn(null)
+    const { root } = mount()
+    await settle()
+    assert.equal(live(root).textContent, '')
+  })
+
+  test('renderHeader receives the pause: the choices as the menu computes them, the line, pause and resume', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const { bindings, posts } = await pauseOn(until)
+    let seen: InboxHeaderRenderProps | null = null
+    const { root } = mount({
+      renderHeader: (props) => {
+        seen = props
+        return (
+          <div>
+            <h2 id={props.titleId}>{props.title}</h2>
+            {props.pausedText && <p data-own-line="">{props.pausedText}</p>}
+            {props.pausedUntil !== null && (
+              <button type="button" data-own-resume="" onClick={props.resume}>
+                resume
+              </button>
+            )}
+            {props.pauseMenu?.choices.map((choice) => (
+              <button
+                key={choice.key}
+                type="button"
+                data-own-pause={choice.key}
+                onClick={choice.choose}
+              >
+                {`${choice.label} ${choice.time}`}
+              </button>
+            ))}
+          </div>
+        )
+      },
+    })
+    const props = seen!
+    assert.equal(props.pausedUntil, until)
+    assert.equal(
+      root.querySelector('[data-own-line]')!.textContent,
+      `Notifications paused until ${snoozeTime(until, Date.now(), undefined)}`
+    )
+    assert.equal(props.pauseMenu!.label, 'Pause notifications')
+    assert.deepEqual(
+      props.pauseMenu!.choices.map((choice) => [choice.key, choice.label]),
+      [
+        ['30', 'For 30 minutes'],
+        ['tomorrow', 'Until tomorrow'],
+      ]
+    )
+
+    answerWith(bindings, null)
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-own-resume]')!)
+      await tick()
+    })
+    assert.equal(posts().at(-1)!.url, `${BASE}/resume`)
+    assert.isNull(seen!.pausedUntil)
+    assert.isNull(seen!.pausedText)
+
+    // "Until tomorrow" sends the end its choice shows, as the built-in menu.
+    const tomorrow = seen!.pauseMenu!.choices[1]
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-own-pause="tomorrow"]')!)
+      await tick()
+    })
+    assert.equal((posts().at(-1)!.data as { until: string }).until, tomorrow.until.toISOString())
+    // `pause(choice)` does the same as `choose()`.
+    await act(async () => {
+      seen!.pause(seen!.pauseMenu!.choices[0])
+      await tick()
+    })
+    assert.closeTo(
+      Date.parse((posts().at(-1)!.data as { until: string }).until) - Date.now(),
+      30 * 60 * 1000,
+      5000
+    )
+  })
+
+  test('without pausing, renderHeader gets no pause menu and no line', async ({ assert }) => {
+    await boot()
+    let seen: InboxHeaderRenderProps | null = null
+    mount({
+      renderHeader: (props) => {
+        seen = props
+        return <h2 id={props.titleId}>{props.title}</h2>
+      },
+    })
+    assert.isNull(seen!.pauseMenu)
+    assert.isNull(seen!.pausedUntil)
+    assert.isNull(seen!.pausedText)
+  })
+
+  test('Resume in a standalone header without a menu button focuses the header itself', async ({
+    assert,
+  }) => {
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const { bindings } = await pauseOn(until)
+    const { root } = mount({
+      renderHeader: ({ titleId }) => <h2 id={titleId}>Mine</h2>,
+    })
+    answerWith(bindings, null)
+    const resume = root.querySelector<HTMLButtonElement>('[data-inbox-resume]')!
+    resume.focus()
+    await act(async () => {
+      fireEvent.click(resume)
+      await tick()
+    })
+    const header = root.querySelector<HTMLElement>('[data-inbox-header]')!
+    assert.strictEqual(document.activeElement, header)
+    assert.equal(header.getAttribute('tabindex'), '-1')
   })
 })

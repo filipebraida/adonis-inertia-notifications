@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { PreferencesResponse } from '../../wire.js'
 import { cn } from '../ui/cn.js'
@@ -64,12 +64,26 @@ export function NotificationPreferences({
   const preferences = usePreferences({ initial })
   // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, PREFERENCES_LABEL_KEYS)
+  // Only a reload the user asked for (the retry) shows progress: the load
+  // that runs on every mount over a table already shown stays invisible.
+  const [retrying, setRetrying] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const view = preferencesView(preferences.enabled, preferences, labels)
   if (view === null) return null
 
-  const { reloading } = preferences
+  const reloading = retrying && preferences.reloading
   const reload = () => {
-    if (!reloading) void preferences.reload()
+    if (retrying) return
+    setRetrying(true)
+    void preferences.reload().finally(() => {
+      if (mounted.current) setRetrying(false)
+    })
   }
   const retryButton = (text: string) => (
     <button

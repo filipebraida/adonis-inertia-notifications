@@ -142,6 +142,32 @@ export interface InboxHeaderRenderProps {
   allowedActions: readonly string[]
   /** Loads another scope in the view, as the tabs and chips do. */
   load(scope: Partial<InboxScope>): void
+  /**
+   * The pause times as the built-in menu shows them (its group's name, and
+   * each time's label and end), `null` while the app offers no pausing.
+   * Each choice's `choose()` pauses with it, as the built-in item does.
+   */
+  pauseMenu: null | { label: string; choices: InboxHeaderPauseChoice[] }
+  /** When the pause ends (ISO), `null` when not paused (or pausing is off). */
+  pausedUntil: string | null
+  /**
+   * The paused line's text, such as "Notifications paused until 3:30 PM",
+   * `null` when not paused. The built-in line (with its Resume button)
+   * still shows below a custom row.
+   */
+  pausedText: string | null
+  /**
+   * Pauses with one of `pauseMenu`'s choices: a number of minutes counts
+   * from the call, "Until tomorrow" ends at the time the choice shows.
+   */
+  pause(choice: PauseChoice): void
+  /** Ends the pause; ignored when not paused. Moves no focus. */
+  resume(): void
+}
+
+/** A pause time of `InboxHeaderRenderProps.pauseMenu`, with the function that chooses it. */
+export interface InboxHeaderPauseChoice extends PauseChoice {
+  choose(): void
 }
 
 /**
@@ -304,12 +330,51 @@ export function InboxHeader({
   const pause = (choice: PauseChoice) =>
     void state.pause(choice.preset === 'tomorrow' ? choice.until : choice.preset)
   // The line leaves with its Resume button, so focus moves to the menu
-  // button, or else to the panel or the page around the header.
+  // button, or else to the panel or the page around the header, or else to
+  // the header itself, which always exists.
+  const headerElement = useRef<HTMLDivElement>(null)
   const resume = (event: MouseEvent<HTMLButtonElement>) => {
     const around = event.currentTarget.closest<HTMLElement>('[data-inbox-panel], [data-inbox-page]')
     void state.resume()
-    ;(menuButton.current ?? around)?.focus()
+    ;(menuButton.current ?? around ?? headerElement.current)?.focus()
   }
+
+  // The paused line's time: the server's (the counts' stamp) on the server
+  // and while hydrating, then the store's estimate of the server's clock,
+  // in the browser's time zone.
+  const lineNow = hydrated
+    ? stores.inbox.serverNow()
+    : (snapshot?.now ?? (state.counts.at > 0 ? state.counts.at : 0))
+  const pausedText =
+    state.pausedUntil === null ? null : pausedLine(state.pausedUntil, lineNow, labels, locale)
+  const pauseMenu = menuItems?.pause
+    ? {
+        label: menuItems.pause.label,
+        choices: menuItems.pause.choices.map((choice) => ({
+          ...choice,
+          choose: () => pause(choice),
+        })),
+      }
+    : null
+
+  // The live region tells a change made while the page is open (a pause
+  // starting, its end moving, a resume), never the state the page arrived
+  // with: the first state seen after hydration is only remembered.
+  const resumedText = t('resumed')
+  const pausing = state.pauseOptions !== null
+  const [announcement, setAnnouncement] = useState('')
+  const lastState = useRef<string | null>(null)
+  useEffect(() => {
+    if (!hydrated || !pausing) return
+    const said = pausedText ?? resumedText
+    if (lastState.current === null) {
+      lastState.current = said
+      return
+    }
+    if (lastState.current === said) return
+    lastState.current = said
+    setAnnouncement(said)
+  }, [hydrated, pausing, pausedText, resumedText])
 
   const rowProps: InboxHeaderRenderProps = {
     titleId: title,
@@ -325,6 +390,11 @@ export function InboxHeader({
     archiveAll,
     allowedActions: state.allowedActions,
     load: (next) => void state.load(next),
+    pauseMenu,
+    pausedUntil: state.pausedUntil,
+    pausedText,
+    pause,
+    resume: () => void state.resume(),
   }
 
   // A custom row that drops the title id leaves the panel and the tab list
@@ -501,17 +571,16 @@ export function InboxHeader({
     </div>
   )
 
-  // While the app offers pausing: a polite live region, so the line is
-  // announced when a pause starts or ends. "Paused" on the first render is
-  // the server's (its snapshot judges the pause by the counts' stamp), so a
-  // pause that ended before hydration leaves only after it. The time is the
-  // browser's (its zone, the store's clock) once hydrated.
-  const lineNow = hydrated
-    ? stores.inbox.serverNow()
-    : (snapshot?.now ?? (state.counts.at > 0 ? state.counts.at : 0))
-  const pausedRow = state.pauseOptions !== null && (
-    <div aria-live="polite">
-      {state.pausedUntil !== null && (
+  // While the app offers pausing: the live region (see `announcement`),
+  // then the line. "Paused" on the first render is the server's (its
+  // snapshot judges the pause by the counts' stamp), so a pause that ended
+  // before hydration leaves only after it.
+  const pausedRow = pausing && (
+    <>
+      <div aria-live="polite" data-inbox-pause-announcer="" className="sr-only">
+        {announcement}
+      </div>
+      {pausedText !== null && (
         <p data-inbox-paused-until="" className={styles.pausedClass}>
           <Icon
             name="paused"
@@ -526,7 +595,7 @@ export function InboxHeader({
             suppressHydrationWarning
             className="min-w-0 flex-1"
           >
-            {pausedLine(state.pausedUntil, lineNow, labels, locale)}
+            {pausedText}
           </span>
           <button
             type="button"
@@ -538,11 +607,17 @@ export function InboxHeader({
           </button>
         </p>
       )}
-    </div>
+    </>
   )
 
   return (
-    <div data-inbox-header="" className={cn(styles.headerClass, classes.header)}>
+    <div
+      ref={headerElement}
+      data-inbox-header=""
+      // Takes focus when Resume leaves with nothing else to go to.
+      tabIndex={-1}
+      className={cn(styles.headerClass, classes.header)}
+    >
       {!panel && pausedRow}
       {panel ? (
         <>

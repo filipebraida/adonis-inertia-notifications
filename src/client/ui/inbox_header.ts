@@ -74,6 +74,8 @@ export interface InboxHeaderLabels {
   pausedUntil?: TranslationValue
   /** The button of the paused line. */
   resume?: TranslationValue
+  /** Announced when a pause ends while the page is open. */
+  resumed?: TranslationValue
 }
 
 /** Texts of the selection bar, in place of the `inbox_*` translations. */
@@ -110,6 +112,7 @@ export const HEADER_LABEL_KEYS = {
   pauseTomorrow: 'inbox_pause_tomorrow',
   pausedUntil: 'inbox_paused_until',
   resume: 'inbox_resume',
+  resumed: 'inbox_resumed',
   selection: 'inbox_selection',
   selectAll: 'inbox_select_all',
   selected: 'inbox_selected',

@@ -130,7 +130,12 @@ export { Tooltip } from './tooltip.js'
 export type { TooltipProps } from './tooltip.js'
 export type { InboxClasses, ToastClasses } from './classes.js'
 export { InboxHeader } from './inbox_header.js'
-export type { InboxHeaderProps, InboxHeaderRenderProps } from './inbox_header.js'
+export type {
+  InboxHeaderPauseChoice,
+  InboxHeaderProps,
+  InboxHeaderRenderProps,
+} from './inbox_header.js'
+export type { PauseChoice } from '../core/index.js'
 export { SelectionBar } from './selection_bar.js'
 export type { SelectionBarProps } from './selection_bar.js'
 export { useSelection } from './use_selection.js'

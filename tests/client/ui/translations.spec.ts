@@ -100,6 +100,7 @@ test.group('translations', (group) => {
       inbox_pause_tomorrow: 'Until tomorrow',
       inbox_paused_until: 'Notifications paused until {time}',
       inbox_resume: 'Resume',
+      inbox_resumed: 'Notifications resumed',
       inbox_preferences_title: 'Notification preferences',
       inbox_preferences_category: 'Category',
       inbox_preferences_locked: 'Always on',

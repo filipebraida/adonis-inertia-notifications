@@ -56,24 +56,32 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
   const { preferences: enabled } = useSharedState(stores)
   const state = useSyncExternalStore(store.subscribe, store.getState, serverState)
 
-  const initial = useMemo(
-    () => (opts.initial ? readPreferences(opts.initial) : null),
-    [opts.initial]
-  )
-  // The page's table read once: the store's own table wins as soon as it has one.
-  const firstTable = useRef(initial)
+  const given = opts.initial ?? null
+  const initial = useMemo(() => (given ? readPreferences(given) : null), [given])
+  // The page prop each was last hydrated from: a given object is shown and
+  // hydrated once. After the store reset for another user, the same object
+  // (the previous user's table) is not shown again; a new one is.
+  const hydrated = useRef<PreferencesResponse | null>(null)
   useEffect(() => {
-    if (!enabled) return
-    if (firstTable.current) store.hydrate(firstTable.current)
-    void store.load()
+    if (!enabled || given === null || hydrated.current === given) return
+    hydrated.current = given
+    if (initial) store.hydrate(initial)
+  }, [enabled, store, given, initial])
+  // After the hydration above (declared first, so it runs first on mount).
+  useEffect(() => {
+    if (enabled) void store.load()
   }, [enabled, store])
 
   const shown = useMemo<PreferencesState>(
     () =>
-      state.data === null && initial !== null && state.status !== 'error'
+      state.data === null &&
+      initial !== null &&
+      hydrated.current !== given &&
+      state.status !== 'error'
         ? { status: 'ready', data: initial, reloading: false }
         : state,
-    [state, initial]
+    // `hydrated` is a ref, written by the effect: `state` changes with it.
+    [state, initial, given]
   )
 
   return {
