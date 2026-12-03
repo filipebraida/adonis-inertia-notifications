@@ -210,7 +210,7 @@ test.group('preferences table', (group) => {
       checked: false,
       disabled: true,
       reason: 'needsInbox',
-      ariaLabel: 'Comments: Push, Push needs In-app on',
+      ariaLabel: 'Comments: Push, Turn on In-app to use Push',
     })
     // The in-app switch itself stays free.
     assert.deepInclude(rows[0].cells[0], { disabled: false, reason: null })

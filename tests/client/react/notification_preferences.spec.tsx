@@ -1045,7 +1045,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
     const push = $('[data-inbox-preference="billing.push"]')!
     assert.equal(push.getAttribute('aria-disabled'), 'true')
     assert.equal(push.getAttribute('aria-checked'), 'false')
-    assert.equal(push.getAttribute('aria-label'), 'Billing: Push, Push needs In the app on')
+    assert.equal(push.getAttribute('aria-label'), 'Billing: Push, Turn on In the app to use Push')
   })
 
   test('usePush: the state, the control’s state and the actions of the same store', async ({

@@ -327,6 +327,8 @@ and [Web push](README.md#web-push).
 - **Push needs the in-app channel:** `receives()` and the table's push
   switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
   in-app choice.
+  The disabled switch is named "Turn on {inbox} to use {channel}"
+  ("Turn on In the app to use Push").
 - Another person or a sign-out closes every notification of the push
   worker on screen; a tenant switch of the same person changes nothing for
   push (the shared prop's `push.owner`, an opaque key of the person, tells

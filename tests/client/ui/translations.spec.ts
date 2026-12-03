@@ -179,7 +179,7 @@ test.group('translations', (group) => {
       // Not in the reference: under a minute ("Active just now", not "Active Just now").
       inbox_push_device_active_now: 'Active just now',
       // Not in the reference: why a push switch is disabled (decision 15).
-      inbox_preferences_needs_inbox: '{channel} needs {inbox} on',
+      inbox_preferences_needs_inbox: 'Turn on {inbox} to use {channel}',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)

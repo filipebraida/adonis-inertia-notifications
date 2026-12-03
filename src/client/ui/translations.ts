@@ -167,7 +167,7 @@ export const DEFAULT_TRANSLATIONS = {
   // Why a push switch is disabled while the category is off in the app
   // (push only sends what the inbox stores): `{channel}` and `{inbox}` are
   // the labels of the push and in-app channels.
-  inbox_preferences_needs_inbox: '{channel} needs {inbox} on',
+  inbox_preferences_needs_inbox: 'Turn on {inbox} to use {channel}',
   inbox_preferences_empty: 'There are no notification preferences you can change.',
   inbox_preferences_loading: 'Loading preferences…',
   inbox_preferences_error: 'The preferences could not be loaded.',
