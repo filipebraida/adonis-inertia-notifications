@@ -304,6 +304,7 @@ export function pushSubscribeValidator(hosts: string[]) {
         p256dh: vine.string().use(p256dhKey()),
         auth: vine.string().use(authSecret()),
       }),
+      applicationServerKey: vine.string().use(p256dhKey()).optional(),
       refresh: vine.boolean({ strict: true }).optional(),
     })
   )

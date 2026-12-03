@@ -23,6 +23,7 @@
 //   or listened to.
 import { pushTagOf } from '../../push/tag.js'
 import { isSafeUrl } from '../../url_rule.js'
+import { PUSH_KEY_CHANGED } from '../../wire.js'
 import type {
   InboxItem,
   InboxPushSettings,
@@ -30,7 +31,7 @@ import type {
   PushSubscribeRequest,
   RealtimeMessage,
 } from '../../wire.js'
-import type { InboxHttp } from './http.js'
+import { InboxHttpError, type InboxHttp } from './http.js'
 import { fetchInboxItem, listedItem, onInboxReset, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
 
@@ -313,13 +314,44 @@ function madeWith(subscription: PushSubscriptionLike, key: Uint8Array): boolean 
   return bytes.length === key.length && bytes.every((byte, index) => byte === key[index])
 }
 
-/** What `POST /push/subscribe` takes, from the browser's subscription. */
+/** URL-safe base64 of bytes, without padding. */
+function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '')
+}
+
+/**
+ * What `POST /push/subscribe` takes, from the browser's subscription: with
+ * the key it was made with when the browser tells it, so the server stores
+ * that key (and answers a key it no longer signs with by a 409).
+ */
 function subscriptionBody(subscription: PushSubscriptionLike): PushSubscribeRequest {
   const json = subscription.toJSON()
+  const used = subscription.options?.applicationServerKey
   return {
     endpoint: json.endpoint ?? subscription.endpoint,
     expirationTime: json.expirationTime ?? null,
     keys: { p256dh: json.keys?.p256dh ?? '', auth: json.keys?.auth ?? '' },
+    ...(used ? { applicationServerKey: base64Url(new Uint8Array(used)) } : {}),
+  }
+}
+
+/**
+ * The server's current key when it refused a subscription made with an
+ * older one (409 `vapid-key-changed`), else `undefined`: any other error,
+ * a 409 of a proxy, a body without a usable key.
+ */
+function changedKeyOf(error: unknown): string | undefined {
+  if (!(error instanceof InboxHttpError) || error.status !== 409) return undefined
+  const body = error.body
+  if (!isRecord(body) || body.reason !== PUSH_KEY_CHANGED) return undefined
+  const key = stringOf(body.publicKey)
+  try {
+    return key !== undefined && base64UrlBytes(key).length === 65 ? key : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -613,13 +645,22 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           return
         }
         let known: boolean | undefined
+        // The key to subscribe with again: the page's, or the server's when
+        // it refused a key it no longer signs with (a page rendered before
+        // the keys changed has the old one in its prop).
+        let replaceWith = key
         try {
           known = subscribedOf(
             await http.pushSubscribe({ ...subscriptionBody(subscription), refresh: true })
           )
-        } catch {
+        } catch (error) {
           // No answer, or an error status: not knowing is not "unknown".
-          return
+          const changed = changedKeyOf(error)
+          if (changed === undefined) return
+          // A device the server knows (it releases one it does not first),
+          // made with a key from before the rotation.
+          known = true
+          replaceWith = base64UrlBytes(changed)
         }
         // Only a well-formed answer decides: anything else (a login page a
         // redirect led to, an empty body) leaves the device as the prop says.
@@ -637,24 +678,25 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           }
           return
         }
-        if (madeWith(subscription, key)) {
+        if (replaceWith === key && madeWith(subscription, key)) {
           subscribed = true
           emit()
           return
         }
         // The app rotated its keys: this device, which the server knows,
-        // gets a subscription of the new key without asking. Its old
-        // endpoint goes, so it is not listed as another device.
-        let made: PushSubscriptionLike | undefined
+        // gets a subscription of the new key without asking. The server's
+        // device and the cookie stay until the new one is saved (which
+        // replaces the old row through the cookie), so a save that fails
+        // turns nothing off: it shows failed, and its retry saves the
+        // subscription the browser now holds, without asking again. The
+        // old subscription cannot be restored once replaced: a browser
+        // holds one subscription per worker, and a new key needs a new one.
         try {
-          await http.pushUnsubscribe(subscription.endpoint).catch(() => {})
           await subscription.unsubscribe()
-          made = await subscribeBrowser(registration, key)
-          await save(current, made)
+          await save(current, await subscribeBrowser(registration, replaceWith))
           if (current !== generation) return
           subscribed = true
         } catch (error) {
-          await made?.unsubscribe().catch(() => {})
           if (current !== generation) return
           subscribed = false
           // Unless a click is running: its request tells what happened.

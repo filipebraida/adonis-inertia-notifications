@@ -447,7 +447,33 @@ export type PushSubscribeRequest = {
   /** Milliseconds since the epoch, or `null`. */
   expirationTime: number | null
   keys: { p256dh: string; auth: string }
+  /**
+   * The VAPID public key the subscription was made with
+   * (`subscription.options.applicationServerKey`), URL-safe base64; a P-256
+   * point, 422 otherwise. The device is stored with it. One that is not the
+   * server's current key answers 409 {@link PushKeyChangedResponse} and
+   * stores nothing. Left out (an older client, a browser that does not tell
+   * it), the current key is stored.
+   */
+  applicationServerKey?: string
   refresh?: boolean
+}
+
+/** The `reason` of {@link PushKeyChangedResponse}. */
+export const PUSH_KEY_CHANGED = 'vapid-key-changed'
+
+/**
+ * `POST /push/subscribe`, 409: the subscription was made with another
+ * VAPID public key than the server's current one (the app rotated its
+ * keys). Nothing was stored, and the device the cookie names is kept: the
+ * page replaces the subscription with `publicKey` and saves it again. Not
+ * a `{ subscribed: false }`, which would release the device.
+ */
+export type PushKeyChangedResponse = {
+  message: string
+  reason: typeof PUSH_KEY_CHANGED
+  /** The server's current VAPID public key, URL-safe base64. */
+  publicKey: string
 }
 
 /**

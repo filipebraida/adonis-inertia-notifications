@@ -178,10 +178,15 @@ export class PushManager {
    * when it is this person's, and so are the least recently active devices
    * past {@link MAX_PUSH_DEVICES}.
    *
+   * The device is stored with the key the browser subscribed with
+   * (`request.applicationServerKey`), else the current one.
+   *
    * Throws `E_INBOX_INVALID_PUSH_SUBSCRIPTION` before writing anything for
    * an endpoint outside `push.hosts` (or not `https`, too long, with a user
-   * name), keys that are not a P-256 point and a 16-byte secret, or an
-   * expiration time out of range; `E_INBOX_INVALID_CONFIG` while push is off.
+   * name), keys that are not a P-256 point and a 16-byte secret, an
+   * expiration time out of range, or an `applicationServerKey` that is not
+   * the current VAPID public key (a device that could never receive a push
+   * until it subscribes again); `E_INBOX_INVALID_CONFIG` while push is off.
    */
   async subscribe(
     target: NotifiableRef,
@@ -211,6 +216,23 @@ export class PushManager {
         'expirationTime must be null or whole milliseconds up to the year 9999',
       ])
     }
+    // The key the browser subscribed with: a push service refuses a push
+    // signed with another, so a device of an older key is never stored
+    // (the page replaces its subscription; see `keyChanged`).
+    const applicationServerKey =
+      request.applicationServerKey === undefined
+        ? push.publicKey
+        : normalizedP256dh(request.applicationServerKey)
+    if (applicationServerKey === null) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([
+        'applicationServerKey must be a P-256 public key',
+      ])
+    }
+    if (this.keyChanged(applicationServerKey)) {
+      throw new E_INBOX_INVALID_PUSH_SUBSCRIPTION([
+        'applicationServerKey is not the current VAPID public key: the browser must subscribe again with it',
+      ])
+    }
     const origin = storedOrigin(context.origin)
 
     const owner = personScope(target)
@@ -228,7 +250,7 @@ export class PushManager {
           ? context.userAgent.slice(0, MAX_USER_AGENT)
           : null,
       expires_at: expirationTime === null ? null : sqlDateTime(client, new Date(expirationTime)),
-      vapid_public_key: push.publicKey,
+      vapid_public_key: applicationServerKey,
     })
 
     const previous = asEndpointHash(context.previous)
@@ -249,6 +271,18 @@ export class PushManager {
     if (!subscription) return null
     await this.#keepNewest(client, owner, subscription.id)
     return subscription
+  }
+
+  /**
+   * Whether a subscription made with this VAPID public key (URL-safe
+   * base64, as `applicationServerKey` gives it) is of another key than the
+   * current one: the app rotated its keys since. `false` while push is off.
+   */
+  keyChanged(applicationServerKey: string): boolean {
+    const push = this.config.push
+    if (!push) return false
+    const given = normalizedP256dh(applicationServerKey)
+    return given === null || given !== (normalizedP256dh(push.publicKey) ?? push.publicKey)
   }
 
   /**

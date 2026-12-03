@@ -200,6 +200,15 @@ and [Web push](README.md#web-push).
   inbox or for the push column, a muted thread, a repeated `once()`, a
   rolled-back send (savepoints included) or a wake; a locked category or a
   critical notification pushes during a pause.
+- `POST /push/subscribe` takes `applicationServerKey`, the key the
+  subscription was made with (a P-256 point, 422 otherwise), and stores
+  the device with it (the current key when it is left out). One that is
+  not the current key answers 409 `PushKeyChangedResponse`
+  (`{ message, reason: 'vapid-key-changed', publicKey }`, the wire
+  constant `PUSH_KEY_CHANGED`) and stores nothing, so the page subscribes
+  again with the current key; `inbox.push.subscribe()` refuses it with
+  `E_INBOX_INVALID_PUSH_SUBSCRIPTION`, and `inbox.push.keyChanged(key)`
+  tells it.
 - `push.dispatch(send)` to run the sending yourself, and
   `push.concurrency` (default 50): the default dispatcher runs at most that
   many sends at once per process, each one notification to all of a
@@ -276,8 +285,10 @@ and [Web push](README.md#web-push).
   releases it (`POST /push/release`, then the browser's `unsubscribe()`,
   and every notification of the worker on screen closes); any other
   answer, an error or no answer leaves it alone. A device the server knows
-  whose subscription has an older VAPID key gets a new one; nothing else is
-  ever subscribed without a click. Every subscribe, refresh, unsubscribe
+  whose subscription has an older VAPID key gets a new one (the server's
+  device and cookie stay until it is saved; a save that fails shows
+  "failed" with a retry that saves what the browser holds, never off);
+  nothing else is ever subscribed without a click. Every subscribe, refresh, unsubscribe
   and release runs under the Web Lock `adonis-inertia-notifications:push`.
 - **The device control and the other devices** below the preferences
   table (`data-inbox-push-device`, `data-state`, a live region that tells

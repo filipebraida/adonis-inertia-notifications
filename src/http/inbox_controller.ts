@@ -24,7 +24,7 @@ import type {
   PushDevicesResponse,
   PushSubscribeResponse,
 } from '../types.js'
-import { TRANSMIT_UID_HEADER } from '../wire.js'
+import { PUSH_KEY_CHANGED, TRANSMIT_UID_HEADER, type PushKeyChangedResponse } from '../wire.js'
 import { endpointHash } from '../push/push_manager.js'
 import { deviceHashOf, forgetDevice, originOf, rememberDevice } from './push_cookie.js'
 import { safeUrl } from './safe_url.js'
@@ -272,16 +272,33 @@ export class InboxController {
    * page's own re-save) only a device the user still has is saved: one
    * removed meanwhile answers `subscribed: false` and the cookie is
    * forgotten, so a page loaded before the removal does not bring it
-   * back. 422 for an endpoint outside `push.hosts` or keys it refuses;
-   * 404 while push is off, before validating.
+   * back. 409 (`PushKeyChangedResponse`) for a subscription made with
+   * another VAPID key than the current one, after the refresh rule (a
+   * device the user no longer has is released first). 422 for an endpoint
+   * outside `push.hosts` or keys it refuses; 404 while push is off, before
+   * validating.
    */
-  pushSubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
+  pushSubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse | void> => {
     this.#ensurePush()
     const request = await this.#pushSubscribeValidator!.validate(ctx.request.all())
     const current = deviceHashOf(ctx)
     if (request.refresh === true && (await this.manager.push.device(target, current)) === null) {
       forgetDevice(ctx)
       return { subscribed: false }
+    }
+    // Made with a key from before the app rotated them: nothing is stored
+    // and the device (and its cookie) stay, so the page replaces the
+    // subscription and saves it again; a `{ subscribed: false }` would
+    // release the device instead.
+    const key = request.applicationServerKey
+    if (key !== undefined && this.manager.push.keyChanged(key)) {
+      const body: PushKeyChangedResponse = {
+        message:
+          'This push subscription was made with another VAPID public key: subscribe again with the current one',
+        reason: PUSH_KEY_CHANGED,
+        publicKey: this.manager.config.push!.publicKey,
+      }
+      return ctx.response.status(409).send(body)
     }
     const subscription = await this.manager.push.subscribe(
       target,

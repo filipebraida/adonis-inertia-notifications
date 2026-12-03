@@ -496,3 +496,36 @@ test.group('inbox.push | subscriptions', (group) => {
     )
   })
 })
+
+test.group('inbox.push | the key a device subscribed with (fix wave A, B3)', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('stores the key given, which must be the current one; none stores the current key', async ({
+    assert,
+  }) => {
+    const { push, keys, meta, rows } = await setup()
+    await push.subscribe(me, browser({ applicationServerKey: keys.publicKey }), meta)
+    await push.subscribe(me, browser(), meta)
+    const stored = await rows()
+    assert.deepEqual(
+      stored.map((row: { vapid_public_key: string }) => row.vapid_public_key),
+      [keys.publicKey, keys.publicKey]
+    )
+    await refuses(
+      assert,
+      () =>
+        push.subscribe(me, browser({ applicationServerKey: generateVapidKeys().publicKey }), meta),
+      /applicationServerKey is not the current VAPID public key/,
+      'another key'
+    )
+    await refuses(
+      assert,
+      () => push.subscribe(me, browser({ applicationServerKey: 'nope' }), meta),
+      /applicationServerKey must be a P-256 public key/,
+      'not a key'
+    )
+    assert.lengthOf(await rows(), 2)
+  })
+})

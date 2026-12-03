@@ -32,6 +32,7 @@ import {
   IPAD,
   IPHONE,
   KEY,
+  encode,
   PREVIOUS_KEY,
   SCOPE,
   SCRIPT,
@@ -376,6 +377,7 @@ test.group('push store | turning push on and off', () => {
             endpoint: registration.subscription!.endpoint,
             expirationTime: null,
             keys: { p256dh: 'BPublicKeyOfTheBrowser', auth: 'AuthSecret' },
+            applicationServerKey: KEY,
           },
         ],
       ]
@@ -505,7 +507,12 @@ test.group('push store | the check of each page', () => {
     await settle()
     assert.deepEqual(
       t.requests.map((r) => [r.url, r.data]),
-      [[`${BASE}/push/subscribe`, { ...subscription.toJSON(), refresh: true }]]
+      [
+        [
+          `${BASE}/push/subscribe`,
+          { ...subscription.toJSON(), applicationServerKey: KEY, refresh: true },
+        ],
+      ]
     )
     assert.equal(b.Notification.requests, 0)
     assert.lengthOf(b.registration()!.subscribeCalls, 0)
@@ -600,17 +607,19 @@ test.group('push store | the check of each page', () => {
     const t = tab(b, settings(true))
     await settle()
     const current = b.registration()!.subscription!
+    // Fix wave A, A6: no `/push/unsubscribe` first. The server keeps the
+    // old device (and the cookie) until the new subscription is saved,
+    // which replaces it through the cookie.
     assert.deepEqual(b.log, [
       'post /push/subscribe',
-      'post /push/unsubscribe',
       `browser unsubscribe ${previous.endpoint}`,
       'browser subscribe',
       'post /push/subscribe',
     ])
     assert.equal(t.requests[0].data?.refresh, true)
-    assert.deepEqual(t.requests[1].data, { endpoint: previous.endpoint })
+    assert.equal(t.requests[0].data?.applicationServerKey, PREVIOUS_KEY)
     assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(KEY))
-    assert.deepEqual(t.requests[2].data, current.toJSON())
+    assert.deepEqual(t.requests[1].data, { ...current.toJSON(), applicationServerKey: KEY })
     assert.isTrue(t.state().subscribed)
   })
 
@@ -1231,7 +1240,7 @@ test.group('push store | initNotifications', (group) => {
     assert.deepInclude(client.push.getSnapshot(), { available: true, subscribed: true })
     assert.deepEqual(
       pushRequests.map((r) => r.data),
-      [{ ...subscription.toJSON(), refresh: true }]
+      [{ ...subscription.toJSON(), applicationServerKey: KEY, refresh: true }]
     )
   })
 
@@ -1856,4 +1865,116 @@ test.group('push store | fix wave A, the client', (group) => {
       [false, false]
     )
   })
+})
+
+test.group('push store | fix wave A, key rotation', () => {
+  const NEW_KEY = encode(Array.from({ length: 65 }, (_, index) => (index * 13 + 4) % 256))
+  const keyChanged = (publicKey = NEW_KEY): HttpResponseLike => ({
+    status: 409,
+    headers: { 'content-type': 'application/json' },
+    data: { message: 'another key', reason: 'vapid-key-changed', publicKey },
+  })
+
+  // B3: the server stores the key the browser subscribed with.
+  test('a subscribe carries the key its subscription was made with', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const held = b.installed().subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    assert.deepEqual(t.requests[0].data, {
+      ...held.toJSON(),
+      applicationServerKey: KEY,
+      refresh: true,
+    })
+
+    // A browser that does not tell its key: nothing is sent for it.
+    const quiet = browser({ permission: 'granted' })
+    const unknown = quiet.installed().subscribed()
+    ;(unknown as { options?: unknown }).options = undefined
+    const other = tab(quiet, settings(true))
+    await settle()
+    assert.deepEqual(other.requests[0].data, { ...unknown.toJSON(), refresh: true })
+
+    // Turned on with a click: the key it subscribed with.
+    const fresh = browser()
+    const clicked = tab(fresh, settings())
+    await clicked.store.enable()
+    assert.equal(clicked.requests.at(-1)?.data?.applicationServerKey, KEY)
+  })
+
+  // B3 + A6: the server's 409 replaces the subscription with ITS key.
+  test('a refresh answered "vapid-key-changed" replaces the subscription with the server’s key', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    // The page was rendered before the keys changed: its prop has the old one.
+    const previous = b.installed().subscribed()
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/push/subscribe') && req.data?.refresh ? keyChanged() : subscribed(true)
+    )
+    await settle()
+    const current = b.registration()!.subscription!
+    assert.deepEqual(b.log, [
+      'post /push/subscribe',
+      `browser unsubscribe ${previous.endpoint}`,
+      'browser subscribe',
+      'post /push/subscribe',
+    ])
+    assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(NEW_KEY))
+    assert.equal(t.requests[1].data?.applicationServerKey, NEW_KEY)
+    assert.isTrue(t.state().subscribed)
+    assert.isNull(t.state().request)
+  })
+
+  test('a 409 without the reason (a proxy’s) changes nothing', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const held = b.installed().subscribed()
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/push/subscribe')
+        ? { status: 409, headers: {}, data: '<html>conflict</html>' }
+        : subscribed(false)
+    )
+    await settle()
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+    assert.equal(held.unsubscribed, 0)
+    assert.lengthOf(b.registration()!.subscribeCalls, 0)
+    assert.isTrue(t.state().subscribed)
+  })
+
+  // A6: a failed save during a rotation never turns push off by itself.
+  for (const [name, answer] of [
+    ['fails', failed],
+    ['answers ambiguously', { status: 200, headers: {}, data: '<html>login</html>' }],
+  ] as Array<[string, HttpResponseLike]>) {
+    test(`a rotation whose save ${name}: failed with a retry that re-saves what the browser holds`, async ({
+      assert,
+    }) => {
+      const b = browser({ permission: 'granted' })
+      b.installed().subscribed(PREVIOUS_KEY)
+      let saving: HttpResponseLike = answer
+      const t = tab(b, settings(true), (req) =>
+        req.url.endsWith('/push/subscribe') && !req.data?.refresh ? saving : subscribed(true)
+      )
+      await settle()
+      const made = b.registration()!.subscription!
+      assert.isNotNull(made)
+      // The server keeps the old device and its cookie: nothing was removed.
+      assert.notInclude(t.urls(), 'post /push/unsubscribe')
+      assert.equal(made.unsubscribed, 0)
+      assert.deepInclude(t.state(), {
+        subscribed: false,
+        reason: 'failed',
+        request: { action: 'subscribe', status: 'failed' },
+      })
+      assert.equal(pushDeviceView(t.state())?.button?.label, 'Try again')
+
+      saving = subscribed(true)
+      await press(t.store)
+      assert.equal(b.Notification.requests, 0)
+      assert.lengthOf(b.registration()!.subscribeCalls, 1)
+      assert.deepEqual(t.requests.at(-1)?.data, { ...made.toJSON(), applicationServerKey: KEY })
+      assert.isTrue(t.state().subscribed)
+      assert.isNull(t.state().request)
+    })
+  }
 })

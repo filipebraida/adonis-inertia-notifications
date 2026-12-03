@@ -489,4 +489,87 @@ test.group('HTTP | push', (group) => {
       'inbox.push.worker',
     ])
   })
+
+  // Fix wave A, B3: a device is stored with the key the browser subscribed
+  // with, and a subscription of another key is refused with a 409 the page
+  // reads as "replace this subscription" (never `{ subscribed: false }`,
+  // which would release the device).
+  test('POST /push/subscribe stores the key the browser subscribed with, or the current one', async ({
+    assert,
+  }) => {
+    const { as, rows, manager } = await setup()
+    const current = manager.config.push!.publicKey
+    const sent = browser({ applicationServerKey: current })
+    const res = await as('1').post('/push/subscribe', sent)
+    assert.deepEqual(res.body, { subscribed: true })
+    // An older client sends none: the current key, as before.
+    await as('1').post('/push/subscribe', browser())
+    const stored = await rows()
+    assert.lengthOf(stored, 2)
+    assert.deepEqual(
+      stored.map((row: { vapid_public_key: string }) => row.vapid_public_key),
+      [current, current]
+    )
+  })
+
+  test('a subscription of another VAPID key: 409 with the current key, nothing written, the cookie kept', async ({
+    assert,
+  }) => {
+    const { as, rows, manager } = await setup()
+    const current = manager.config.push!.publicKey
+    const old = generateVapidKeys().publicKey
+    const body = browser()
+    const first = await as('1').post('/push/subscribe', body)
+    const cookie = deviceCookie(first)!.header
+    const [before] = await rows()
+
+    for (const refresh of [true, false]) {
+      const res = await as('1', cookie).post('/push/subscribe', {
+        ...browser({ applicationServerKey: old }),
+        ...(refresh ? { refresh } : {}),
+      })
+      assert.equal(res.status, 409, `refresh: ${refresh}`)
+      assert.deepEqual(res.body, {
+        message:
+          'This push subscription was made with another VAPID public key: subscribe again with the current one',
+        reason: 'vapid-key-changed',
+        publicKey: current,
+      })
+      assert.notProperty(res.body, 'subscribed')
+      assert.isNull(deviceCookie(res), `refresh: ${refresh}`)
+      const after = await rows()
+      assert.lengthOf(after, 1)
+      assert.equal(after[0].id, before.id)
+      assert.equal(after[0].updated_at?.toString(), before.updated_at?.toString())
+    }
+
+    // A refresh of a browser the server does not know: released first, as before.
+    const stranger = await as('1').post('/push/subscribe', {
+      ...browser({ applicationServerKey: old }),
+      refresh: true,
+    })
+    assert.deepEqual(stranger.body, { subscribed: false })
+  })
+
+  test('POST /push/subscribe answers 422 for an applicationServerKey that is no P-256 point', async ({
+    assert,
+  }) => {
+    const { as, rows } = await setup()
+    for (const key of [
+      Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url'),
+      'not a key',
+      42,
+    ]) {
+      const res = await as('1').post('/push/subscribe', {
+        ...browser(),
+        applicationServerKey: key,
+      })
+      assert.equal(res.status, 422, String(key))
+      assert.include(
+        res.body.errors.map((error: { field: string }) => error.field),
+        'applicationServerKey'
+      )
+    }
+    assert.lengthOf(await rows(), 0)
+  })
 })
