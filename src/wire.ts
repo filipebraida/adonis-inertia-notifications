@@ -431,6 +431,15 @@ export type InboxPushSettings = {
    * A page of a server from before this key goes by `identity` instead.
    */
   owner: string
+  /**
+   * `push.preview` of the config. Under `'generic'` the page's own system
+   * notification (the `desktopNotifications` alert of a hidden tab) shows
+   * `genericTitle` alone, as a push does: no body, no avatar. A page of a
+   * server from before this key shows the item's text.
+   */
+  preview?: 'full' | 'generic'
+  /** The title of a generic push ("New notification"), in the page's language; under `'generic'` only. */
+  genericTitle?: string
 }
 
 /**

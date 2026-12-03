@@ -32,7 +32,7 @@ import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } f
 import { PUSH_FAKE, type RecordedPush } from './fake_hook.js'
 import { generateVapidKeys } from './keys.js'
 import { PushSubscription } from './models/push_subscription.js'
-import { buildPayload, buildTestPayload, pushSourceOf } from './payload.js'
+import { buildPayload, buildTestPayload, genericPushTitle, pushSourceOf } from './payload.js'
 import { PushSender, type PushPayloadSource, type PushResult } from './sender.js'
 
 /**
@@ -1008,12 +1008,17 @@ export class PushManager {
   /**
    * The `push` key of the shared prop: the public key, the worker's url
    * with its version, whether `currentHash` (this browser's cookie) is a
-   * device of the person, and the person's opaque key. No query without a
-   * cookie.
+   * device of the person, the person's opaque key, and `preview` (with the
+   * generic title in the translator's language under `'generic'`). No
+   * query without a cookie.
    *
    * @internal
    */
-  async settings(target: NotifiableRef, currentHash: string | null): Promise<InboxPushSettings> {
+  async settings(
+    target: NotifiableRef,
+    currentHash: string | null,
+    translator: Translator = null
+  ): Promise<InboxPushSettings> {
     const push = this.config.push!
     const subscribed =
       asEndpointHash(currentHash) !== null && (await this.device(target, currentHash)) !== null
@@ -1022,6 +1027,9 @@ export class PushManager {
       worker: `${this.#workerUrl?.() ?? `${this.config.routePrefix}/push/worker.js`}?v=${this.#worker?.version ?? ''}`,
       subscribed,
       owner: this.#personKey?.(target) ?? '',
+      ...(push.preview === 'generic'
+        ? { preview: 'generic' as const, genericTitle: genericPushTitle(translator) }
+        : { preview: 'full' as const }),
     }
   }
 

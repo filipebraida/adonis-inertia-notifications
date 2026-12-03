@@ -1826,8 +1826,9 @@ off), `InboxChange` actions `pause` and `resume` (with `ids: []`), and
 `InboxSharedProp.pause` (`{ presets }`) and `InboxSharedProp.preferences`
 (`true`), both absent while off. An older server leaves them out; the
 client reads that as off. Web push shows as `InboxSharedProp.push`
-(`InboxPushSettings`: `{ publicKey, worker, subscribed, owner }`, absent
-while off), `InboxItem.tag` (the item's tag on a device, see
+(`InboxPushSettings`: `{ publicKey, worker, subscribed, owner, preview,
+genericTitle? }`, absent while off; `genericTitle`, the translated
+`inbox.push_generic_title`, only under `preview: 'generic'`), `InboxItem.tag` (the item's tag on a device, see
 [The tag](#the-tag-what-replaces-what-on-a-device)), the route shapes
 `PushSubscribeRequest`, `PushSubscribeResponse` (`{ subscribed }`),
 `PushEndpointRequest` (`{ endpoint }`), `PushDevice`
@@ -2266,13 +2267,13 @@ initNotifications({
 })
 ```
 
-| Option                 | Default | What the user gets                                                                                                                                          |
-| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `titleCount`           | `false` | The unread count in front of the tab's title, "(3) Dashboard", "(99+) Dashboard" above 99; the plain title at 0. Text: `inbox_title_count`.                 |
-| `appBadge`             | `false` | The unread count on the app's icon (`navigator.setAppBadge`), cleared at 0 and on logout. Only for an installed app (a PWA); elsewhere nothing happens.     |
-| `desktopNotifications` | `false` | A system notification for each arrival while no tab of the app is visible, once the user allowed them (`requestNotificationPermission()`, below).           |
-| `sound`                | `false` | A sound for each arrival, also while the tab is visible: `true` is a built-in two-note chime (no file to ship), a string is the URL of your own audio file. |
-| `soundInterval`        | `2000`  | At most one sound per this many ms: a burst of arrivals plays once (the toasts and the count still show each). `0` plays every one.                         |
+| Option                 | Default | What the user gets                                                                                                                                                                                                                  |
+| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `titleCount`           | `false` | The unread count in front of the tab's title, "(3) Dashboard", "(99+) Dashboard" above 99; the plain title at 0. Text: `inbox_title_count`.                                                                                         |
+| `appBadge`             | `false` | The unread count on the app's icon (`navigator.setAppBadge`), cleared at 0 and on logout. Only for an installed app (a PWA); elsewhere nothing happens.                                                                             |
+| `desktopNotifications` | `false` | A system notification for each arrival while no tab of the app is visible, once the user allowed them (`requestNotificationPermission()`, below). Under `push.preview: 'generic'` it shows the generic title alone, as a push does. |
+| `sound`                | `false` | A sound for each arrival, also while the tab is visible: `true` is a built-in two-note chime (no file to ship), a string is the URL of your own audio file.                                                                         |
+| `soundInterval`        | `2000`  | At most one sound per this many ms: a burst of arrivals plays once (the toasts and the count still show each). `0` plays every one.                                                                                                 |
 
 Change any of them while the page runs with
 `getNotificationsClient()?.configure({ alerts: { ... } })`; an option you
@@ -2957,7 +2958,9 @@ other devices, "Remove"). Another user's sign-in there removes it (with the
 device cookie) or its next page releases it. What to do:
 
 - set `push.preview: 'generic'`, so a lock screen and the notification
-  centre show "New notification" and nothing of its content;
+  centre show "New notification" and nothing of its content (the page's
+  own system notification, `alerts.desktopNotifications` of a hidden tab,
+  follows it too: the shared prop carries `push.preview` and the title);
 - tell users of shared computers to sign out, or to turn push off for
   that device before they leave;
 - a user can remove a device they no longer use from the list of other

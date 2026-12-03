@@ -12,6 +12,7 @@ import {
   ALERTS_HIDDEN_MESSAGE,
   ALERTS_LOCK,
   connectBrowserAlerts,
+  genericTitleOf,
   electTab,
   requestNotificationPermission,
   type AlertsDocument,
@@ -749,6 +750,42 @@ test.group('browser alerts | system notifications', () => {
     assert.deepEqual(
       b.shown.map(({ title, options }) => [title, options]),
       [['Invoice 42 paid', { body: 'Paid by Ana', icon: '/avatars/sophie.png', tag: 'n4' }]]
+    )
+  })
+
+  test("the generic title comes from the shared prop's push settings, only under 'generic'", ({
+    assert,
+  }) => {
+    const base = { publicKey: 'k', worker: '/w.js', subscribed: true, owner: 'o' }
+    assert.isNull(genericTitleOf(undefined))
+    assert.isNull(genericTitleOf(base))
+    assert.isNull(genericTitleOf({ ...base, preview: 'full' }))
+    assert.equal(
+      genericTitleOf({ ...base, preview: 'generic', genericTitle: 'Nova notificação' }),
+      'Nova notificação'
+    )
+    assert.equal(genericTitleOf({ ...base, preview: 'generic' }), 'New notification')
+  })
+
+  // Final review M-3: `push.preview: 'generic'` covers the page's own notification too.
+  test('under a generic push preview it shows the generic title alone, no body, no avatar', async ({
+    assert,
+  }) => {
+    const b = browser()
+    let generic: string | null = 'New notification'
+    const t = b.tab({ desktopNotifications: true }, { env: { genericTitle: () => generic } })
+    await settle()
+    t.page.hide()
+    await t.arrive('g1', { actor: { name: 'Sophie', avatar: '/avatars/sophie.png' } })
+    // Read at each arrival: a page whose prop changed follows it.
+    generic = null
+    await t.arrive('g2')
+    assert.deepEqual(
+      b.shown.map(({ title, options }) => [title, options]),
+      [
+        ['New notification', { tag: 'g1' }],
+        ['Invoice 42 paid', { body: 'Paid by Ana', icon: undefined, tag: 'g2' }],
+      ]
     )
   })
 

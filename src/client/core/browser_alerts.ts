@@ -21,7 +21,7 @@
 //   (decision 6 of Stage 5): it works on Android, and its click goes the
 //   way of a push's (the worker asks a window to open the item's link).
 import { pushTagOf } from '../../push/tag.js'
-import type { InboxItem, RealtimeMessage } from '../../wire.js'
+import type { InboxItem, InboxPushSettings, RealtimeMessage } from '../../wire.js'
 import { badgeText } from '../ui/badge_text.js'
 import { trans } from '../ui/translations.js'
 import { CROSS_TAB_CHANNEL } from './cross_tab.js'
@@ -50,6 +50,19 @@ export interface AlertsOptions {
   sound?: boolean | string
   /** At most one sound per this many ms: a burst plays once. Default 2000; 0 plays each. */
   soundInterval?: number
+}
+
+/**
+ * The title a system notification shows instead of the item's under the
+ * server's `push.preview: 'generic'` (the shared prop's `push`), or `null`.
+ * A server from before `preview` gives `null`; one that says `'generic'`
+ * without a title gets the English one.
+ */
+export function genericTitleOf(push: InboxPushSettings | null | undefined): string | null {
+  if (push?.preview !== 'generic') return null
+  return typeof push.genericTitle === 'string' && push.genericTitle !== ''
+    ? push.genericTitle
+    : 'New notification'
 }
 
 /** The Web Lock the tabs of a browser hold in turn: its holder alerts the user. */
@@ -160,6 +173,13 @@ export interface AlertsEnvironment {
    * resolves `undefined`, they are `new Notification(...)`.
    */
   registration?: () => Promise<AlertsRegistration | undefined>
+  /**
+   * The generic title of a push while the server's `push.preview` is
+   * `'generic'` (the shared prop's `push.genericTitle`), else `null`: a
+   * system notification then shows it alone, as the push does, so a locked
+   * screen shows nothing of the item. Read at each arrival.
+   */
+  genericTitle?: () => string | null
 }
 
 export interface AlertsWindow {
@@ -530,11 +550,12 @@ export function connectBrowserAlerts(
   const showThrough = async (
     registration: AlertsRegistration,
     item: InboxItem,
+    title: string,
     shownOptions: NotificationOptions
   ): Promise<void> => {
     const tag = shownOptions.tag!
     const shownIn = generation
-    await registration.showNotification(item.title, {
+    await registration.showNotification(title, {
       ...shownOptions,
       data: { id: item.id, navigate: openLink(item) },
     })
@@ -565,15 +586,22 @@ export function connectBrowserAlerts(
     if (typeof Ctor !== 'function' || Ctor.permission !== 'granted') return
     // The tag is the item's thread: a browser that replaces by tag shows
     // one per thread, and the push of the same thread replaces it.
-    const shownOptions: NotificationOptions = {
-      body: item.body ?? undefined,
-      icon: item.actor?.avatar ?? undefined,
-      tag: pushTagOf(item),
-    }
-    if (!env.registration) return showConstructed(Ctor, item, shownOptions)
+    const generic = env.genericTitle?.() ?? null
+    const shownOptions: NotificationOptions =
+      generic === null
+        ? {
+            body: item.body ?? undefined,
+            icon: item.actor?.avatar ?? undefined,
+            tag: pushTagOf(item),
+          }
+        : { tag: pushTagOf(item) }
+    const title = generic ?? item.title
+    if (!env.registration) return showConstructed(Ctor, item, title, shownOptions)
     const shownIn = generation
     const fallback = () => {
-      if (shownIn === generation && desktopNotifications) showConstructed(Ctor, item, shownOptions)
+      if (shownIn === generation && desktopNotifications) {
+        showConstructed(Ctor, item, title, shownOptions)
+      }
     }
     void env
       .registration()
@@ -581,7 +609,7 @@ export function connectBrowserAlerts(
         // Another user, or the notifications went off, while it was looked up.
         if (shownIn !== generation || !desktopNotifications) return
         if (!registration) return fallback()
-        return showThrough(registration, item, shownOptions).catch(fallback)
+        return showThrough(registration, item, title, shownOptions).catch(fallback)
       })
       .catch(fallback)
   }
@@ -589,11 +617,12 @@ export function connectBrowserAlerts(
   const showConstructed = (
     Ctor: NotificationConstructor,
     item: InboxItem,
+    title: string,
     shownOptions: NotificationOptions
   ): void => {
     let notification: SystemNotification
     try {
-      notification = new Ctor(item.title, shownOptions)
+      notification = new Ctor(title, shownOptions)
     } catch {
       // Android only shows a service worker's notifications.
       return

@@ -105,13 +105,13 @@ async function build(
 async function pushSettings(manager: InboxManager, target: NotifiableRef, ctx: HttpContext) {
   const hash = deviceHashOf(ctx)
   try {
-    return await manager.push.settings(target, hash)
+    return await manager.push.settings(target, hash, translatorOf(ctx))
   } catch (error) {
     ;(ctx as Partial<HttpContext>).logger?.error(
       { err: error },
       'adonis-inertia-notifications: failed to read the push device of this browser'
     )
-    return manager.push.settings(target, null)
+    return manager.push.settings(target, null, translatorOf(ctx))
   }
 }
 

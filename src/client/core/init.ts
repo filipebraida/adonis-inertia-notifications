@@ -8,6 +8,7 @@ import {
 import {
   checkAlertsOptions,
   connectBrowserAlerts,
+  genericTitleOf,
   type AlertsOptions,
   type BrowserAlerts,
 } from './browser_alerts.js'
@@ -272,7 +273,11 @@ export function initNotifications(
     if (alerts) return alerts.configure(changes)
     // Shown through the push worker's registration when it is active
     // (decision 6 of Stage 5), so its click goes the way of a push.
-    alerts = connectBrowserAlerts(inbox, changes, { registration: push.registration })
+    alerts = connectBrowserAlerts(inbox, changes, {
+      registration: push.registration,
+      // `push.preview: 'generic'` covers the page's own notification too.
+      genericTitle: () => genericTitleOf(lastProp?.push),
+    })
   }
   // A setup step that throws (an invalid poll interval, a broken adapter)
   // must not leave the earlier listeners attached to Inertia.

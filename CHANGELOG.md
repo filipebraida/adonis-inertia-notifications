@@ -289,7 +289,9 @@ and [Web push](README.md#web-push).
   `vapidHeader`, `pushTopic`, `pushTagOf`, `PushResult` (with `skipped`),
   `PushSubscription`, `PUSH_DEVICE_COOKIE`, `MAX_PUSH_DEVICES`,
   `LOGIN_SUCCEEDED_EVENT`, `LOGGED_OUT_EVENT`.
-- Wire: `InboxSharedProp.push` (`InboxPushSettings`), `InboxItem.tag`
+- Wire: `InboxSharedProp.push` (`InboxPushSettings`: with `preview`, and
+  `genericTitle` under `'generic'`, so the page's own system notification
+  of a hidden tab shows the generic title alone too), `InboxItem.tag`
   (optional: `k:` for a keyed item, `g:` for a collapsing one, else its
   id), `PushSubscribeRequest`, `PushSubscribeResponse`,
   `PushEndpointRequest`, `PushDevice`, `PushDevicesResponse`,

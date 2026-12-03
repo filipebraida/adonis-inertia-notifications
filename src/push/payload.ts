@@ -18,6 +18,13 @@ import { pushTagOf } from './tag.js'
  */
 export const PUSH_GENERIC_TITLE = { key: 'inbox.push_generic_title', fallback: 'New notification' }
 
+/** The title of a push under `preview: 'generic'`, in the translator's language. */
+export function genericPushTitle(translator: Translator): string {
+  const title = translate(PUSH_GENERIC_TITLE.key, {}, translator)
+  // A translator without the key formats the key itself as a message.
+  return title === PUSH_GENERIC_TITLE.key ? PUSH_GENERIC_TITLE.fallback : title
+}
+
 /** The magic number of Declarative Web Push: the browser may show the push itself. */
 const DECLARATIVE_WEB_PUSH = 8030
 
@@ -69,9 +76,7 @@ export function buildPayload(
   let body: string | null
   let avatar: string | null = null
   if (generic) {
-    title = translate(PUSH_GENERIC_TITLE.key, {}, translator)
-    // A translator without the key formats the key itself as a message.
-    if (title === PUSH_GENERIC_TITLE.key) title = PUSH_GENERIC_TITLE.fallback
+    title = genericPushTitle(translator)
     body = null
   } else {
     const item = serializeItem(row, translator)

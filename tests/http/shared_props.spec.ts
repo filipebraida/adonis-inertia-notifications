@@ -1131,8 +1131,30 @@ test.group('shareInbox | push', (group) => {
       worker: `/_notifications/push/worker.js?v=${version}`,
       subscribed: false,
       owner: manager.personKeyOf(me),
+      preview: 'full',
     })
     assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
+  })
+
+  // Final review M-3: the page's own system notification follows `preview`.
+  test("push.preview 'generic' is shared with its title, in the request's language", async ({
+    assert,
+  }) => {
+    await setup({ push: { ...PUSH.push!, preview: 'generic' } })
+    const plain = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.equal(plain.push.preview, 'generic')
+    assert.equal(plain.push.genericTitle, 'New notification')
+    const ctx = makeCtx({ auth: withUser() })
+    Object.defineProperty(ctx, 'i18n', {
+      configurable: true,
+      value: {
+        hasMessage: (key: string) => key === 'inbox.push_generic_title',
+        formatMessage: () => 'Nova notificação',
+        formatRawMessage: (text: string) => text,
+      },
+    })
+    const translated = await resolve(shareInbox(ctx).inbox)
+    assert.equal(translated.push.genericTitle, 'Nova notificação')
   })
 
   // Fix wave A, A1: the person's key, so a tenant switch of the same person
