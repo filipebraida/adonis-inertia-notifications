@@ -33,7 +33,12 @@ const isLabel = (value: unknown) => typeof value === 'string' && value.trim() !=
  * "every channel".
  */
 const MAX_PREFERENCE_KEY = 100
-const ANY = '*'
+/**
+ * The key `*` stands for every category (a channel's switch) or every
+ * channel; `('*','*')` is the owner's settings row. The one definition:
+ * the config refuses it as a key and the preferences store it.
+ */
+export const ANY = '*'
 
 /** A pause lasts at most 366 days, like a snooze: in minutes. */
 const MAX_PAUSE_MINUTES = 366 * 24 * 60

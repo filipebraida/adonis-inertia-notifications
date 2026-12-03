@@ -257,6 +257,11 @@ export interface NotifiableRef {
  * `inbox:preferences_changed`: what a save changed, and only that, by
  * category then channel and by channel switch (either may be empty, never
  * both). Emitted on the app's emitter once the save is committed.
+ *
+ * Listeners must be idempotent: two identical saves at the same moment can
+ * both emit it (the final state is the same). They run inside the request
+ * that saved, awaited; one that throws is logged and the save still
+ * succeeds, so queue heavy work rather than doing it in the listener.
  */
 export interface InboxPreferencesChanged {
   target: NotifiableRef

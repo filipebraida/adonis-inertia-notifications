@@ -59,10 +59,10 @@ import {
   InboxNotification,
   type StoredActor,
 } from './models/inbox_notification.js'
+import { ANY } from '../define_config.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import { InboxPreference } from './models/inbox_preference.js'
 import {
-  ANY,
   changesOf,
   coveredChannels,
   preferenceCategory,
@@ -1752,8 +1752,12 @@ export class InboxManager {
    * what differs from the effective value (stored, else the default) is
    * written, upserted on the unique key, so concurrent saves of one cell
    * keep one row (the last write wins). When something changed,
-   * `inbox:preferences_changed` carries just that, once it is saved. While
-   * preferences are off: empty lists, without a query.
+   * `inbox:preferences_changed` carries just that, once it is saved. Two
+   * identical saves at the same moment can both see the change and both
+   * emit it, so listeners must be idempotent. The event is awaited (its
+   * listeners run before the answer), but one that throws is logged
+   * through the app's logger and never fails the save. While preferences
+   * are off: empty lists, without a query.
    *
    * After the reference's `NotificationPreferences::update`
    * (`src/Concerns/UpdatesPreferences.php` of inertiaui/notifications).

@@ -3,6 +3,7 @@
 // verdict of a category on a channel (`src/Concerns/ChecksPreferences.php`),
 // the listing (`src/Concerns/ListsPreferences.php`) and what a save keeps and
 // changes (`src/Concerns/UpdatesPreferences.php`).
+import { ANY } from '../define_config.js'
 import { translate, type Translator } from '../i18n.js'
 import type {
   InboxPreferencesChanged,
@@ -12,12 +13,6 @@ import type {
   ResolvedPreferenceCategory,
   ResolvedPreferenceChannel,
 } from '../types.js'
-
-/**
- * The key `*` stands for every category (a channel's switch) or every
- * channel; `('*','*')` is the owner's settings row.
- */
-export const ANY = '*'
 
 /** The name of the package's inbox channel in Facteur (`InboxChannel.name`). */
 const INBOX_CHANNEL = 'inbox'

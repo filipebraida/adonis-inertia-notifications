@@ -124,6 +124,30 @@ test.group('HTTP | preferences', (group) => {
     assert.isTrue(await manager.allows({ ...me, id: '2' }, 'billing', 'mail'))
   })
 
+  // Fails if a listener that throws turns a committed save into a 500: the
+  // client would then undo a switch that was in fact saved.
+  test('POST /preferences answers 200 with the saved state when a listener throws', async ({
+    assert,
+  }) => {
+    const { app, api, manager } = await setup()
+    const logger = await app.container.make('logger')
+    let logged = 0
+    logger.error = (() => {
+      logged++
+    }) as typeof logger.error
+    const emitter = await app.container.make('emitter')
+    emitter.on('inbox:preferences_changed', () => {
+      throw new Error('listener failed')
+    })
+
+    const res = await api.post('/preferences').send({ preferences: { billing: { mail: false } } })
+
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.categories[0].channels, { inbox: true, mail: false })
+    assert.isFalse(await manager.allows(me, 'billing', 'mail'))
+    assert.equal(logged, 1)
+  })
+
   // Fails if locked, unknown or unoffered entries are refused instead of ignored.
   test('POST /preferences ignores what it cannot change', async ({ assert }) => {
     const { api, count } = await setup()

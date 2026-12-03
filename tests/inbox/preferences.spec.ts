@@ -520,6 +520,27 @@ test.group('Preferences | the event', (group) => {
     assert.deepEqual(choices(response).billing, { inbox: true, mail: false })
     assert.deepEqual(await rows(), ['billing/mail=false'])
   })
+
+  // Fails if a listener's error is swallowed silently (or logged somewhere
+  // the app does not see) instead of through the app's logger.
+  test("a failing listener is logged through the app's logger", async ({ assert }) => {
+    const { app, manager, emitter } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    const failure = new Error('listener failed')
+    emitter.on('inbox:preferences_changed', async () => {
+      throw failure
+    })
+
+    await manager.setPreferences(me, { preferences: { billing: { mail: false } } })
+
+    assert.lengthOf(logged, 1)
+    assert.strictEqual((logged[0][0] as { err?: unknown }).err, failure)
+    assert.match(String(logged[0][1]), /inbox:preferences_changed/)
+  })
 })
 
 test.group('Preferences | verdicts', (group) => {
