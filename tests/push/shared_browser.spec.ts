@@ -397,6 +397,47 @@ test.group('Push | shared browser', (group) => {
     assert.notInclude(logText(), 'fcm.googleapis.com')
   })
 
+  // Final review M-8: the cookie is gone at once, so the delete is the only
+  // link left between the browser and its row: it is tried again.
+  test('a sign-out retries a failing delete, three attempts at most, then logs it once', async ({
+    assert,
+  }) => {
+    const { as, subscribe, manager, owners, logged } = await setup()
+    const real = (manager.push as any).db
+    let calls = 0
+    let failures = 0
+    ;(manager.push as any).db = {
+      connection: (...args: unknown[]) => {
+        calls++
+        if (failures-- > 0) throw new Error('database blip')
+        return real.connection(...args)
+      },
+    }
+    const here = await subscribe('1')
+    await subscribe('2')
+    calls = 0
+    failures = 2
+    const res = await as('1', here.cookie).post('/custom-logout')
+    assert.isTrue(forgot(res))
+    assert.equal(calls, 3)
+    assert.deepEqual(await owners(), ['users:2'])
+    assert.lengthOf(
+      logged.filter((entry) => entry.level === 'error'),
+      0
+    )
+
+    const there = await subscribe('1')
+    calls = 0
+    failures = 10
+    await as('1', there.cookie).post('/custom-logout')
+    assert.equal(calls, 3)
+    assert.lengthOf(
+      logged.filter((entry) => entry.level === 'error'),
+      1
+    )
+    ;(manager.push as any).db = real
+  })
+
   test('a listener whose synchronous part throws is caught too', async ({ assert }) => {
     const { as, subscribe, manager, logged } = await setup()
     const here = await subscribe('1')

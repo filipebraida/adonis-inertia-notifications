@@ -287,7 +287,8 @@ and [Web push](README.md#web-push).
 - `inbox.push` (`PushManager`): `subscribe`, `unsubscribe`, `release`,
   `devices`, `removeDevice`, `hasDevices`, `device`, `forgetDevice(ctx)`
   (a sign-out for an app's own flows: clears the cookie on that response,
-  resolves once the device is removed, never rejects), `forgetOwner(target)`
+  resolves once the device is removed, tries a failing delete three times
+  before it logs it, never rejects), `forgetOwner(target)`
   (every device of a person, for an account deleted), `send`,
   `sendTest`, `settled`, `enabled`. `settled()` also waits for the
   listeners' deletions. From the root: `buildPayload`, `encrypt`,

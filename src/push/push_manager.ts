@@ -107,6 +107,11 @@ export function clearDeviceCookie(ctx: HttpContext): void {
   ctx.response.clearCookie(PUSH_DEVICE_COOKIE, { httpOnly: true, sameSite: 'lax' })
 }
 
+/** How many times a sign-out tries to delete the browser's device before it logs the failure. */
+const FORGET_ATTEMPTS = 3
+/** The wait before the next attempt, times the attempts made: 25 ms, then 50 ms. */
+const FORGET_RETRY_MS = 25
+
 /** What `subscribe` needs besides the browser's subscription. */
 export type PushSubscribeContext = {
   /**
@@ -755,8 +760,8 @@ export class PushManager {
    * The cookie is forgotten at once, on this response, before anything is
    * awaited. The promise resolves once the row is removed, so a flow that
    * awaits it before answering is done with it. It never rejects: a
-   * failure is logged (with neither the endpoint nor a key) and the flow
-   * goes on. Nothing happens without a cookie, or while push is off.
+   * failing delete is tried {@link FORGET_ATTEMPTS} times, then logged
+   * (with neither the endpoint nor a key), and the flow goes on. Nothing happens without a cookie, or while push is off.
    */
   forgetDevice(ctx: HttpContext): Promise<void> {
     if (!this.enabled) return Promise.resolve()
@@ -768,7 +773,21 @@ export class PushManager {
       this.#logForget(error)
     }
     return this.#track(async () => {
-      await this.db.connection().from(this.config.pushTable).where('endpoint_hash', hash).delete()
+      // The cookie is already gone, so nothing would link this browser to
+      // its row again: a failing delete is tried again before it is logged.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.db
+            .connection()
+            .from(this.config.pushTable)
+            .where('endpoint_hash', hash)
+            .delete()
+          return
+        } catch (error) {
+          if (attempt >= FORGET_ATTEMPTS) throw error
+          await new Promise((resolve) => setTimeout(resolve, FORGET_RETRY_MS * attempt))
+        }
+      }
     })
   }
 
