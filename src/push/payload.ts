@@ -26,8 +26,11 @@ export type PayloadOptions = {
   translator?: Translator
   /** The language of the texts, as a BCP 47 tag. */
   lang?: string | null
-  /** The path of the inbox routes as registered; the config's `routePrefix` by default. */
-  inboxPath?: string
+  /**
+   * The path of a row's `open` route, as the router builds it (its name,
+   * any group prefix or parameter); `{routePrefix}/{id}/open` without it.
+   */
+  openPath?: (id: string) => string
 }
 
 /**
@@ -37,15 +40,19 @@ export type PayloadOptions = {
  * - `title` and `body` as the list shows them (translated, the actors of a
  *   collapsed row named), or under `push.preview: 'generic'` a generic
  *   title (`inbox.push_generic_title`, "New notification") and no body;
- * - `navigate`: the absolute url of the row's `open` route on `base`
- *   (`push.url`, else the origin the device subscribed from);
+ * - `navigate`: the absolute url of the row's `open` route: the origin of
+ *   `base` (`push.url`, else the origin the device subscribed from; only
+ *   its origin counts) and the route's path (`openPath`);
  * - `tag`: `pushTagOf(row)` (decision 12);
- * - `icon`: the actor's avatar when it is an absolute http(s) url (not
- *   under `'generic'`), else `push.icon` (a path is made absolute on `base`).
+ * - `icon`: the actor's avatar when it is an absolute `https` url without a
+ *   user name (not under `'generic'`), else `push.icon` (a path is made
+ *   absolute on the origin), when that is `https` too.
  *
  * Its JSON is at most {@link MAX_PAYLOAD_LENGTH} bytes: the body is
  * shortened first, then the title, at a character boundary, each ending
- * with "…"; then the icon is dropped. Throws when even that does not fit.
+ * with "…"; the icon is dropped instead whenever a cut would leave no body
+ * (or no title), so an oversized avatar url never costs the text. Throws
+ * when even that does not fit.
  */
 export function buildPayload(
   row: InboxNotification,
@@ -68,18 +75,20 @@ export function buildPayload(
     const item = serializeItem(row, translator)
     title = item.title
     body = item.body === '' ? null : item.body
-    avatar = absoluteHttp(item.actor?.avatar ?? null)
+    avatar = secureUrl(item.actor?.avatar ?? null)
   }
-  const root = base.replace(/\/+$/, '')
-  const path = (options.inboxPath ?? config.routePrefix).replace(/\/+$/, '')
-  let icon = avatar ?? iconOf(push.icon, root)
+  const origin = new URL(base).origin
+  const path = options.openPath
+    ? options.openPath(row.id)
+    : `${config.routePrefix.replace(/\/+$/, '')}/${row.id}/open`
+  let icon = avatar ?? iconOf(push.icon, origin)
 
   const encode = () => ({
     web_push: DECLARATIVE_WEB_PUSH as typeof DECLARATIVE_WEB_PUSH,
     notification: {
       title,
       ...(body === null ? {} : { body }),
-      navigate: `${root}${path}/${row.id}/open`,
+      navigate: `${origin}${path}`,
       tag: pushTagOf(row),
       ...(icon === null ? {} : { icon }),
       silent: false as const,
@@ -95,9 +104,16 @@ export function buildPayload(
   for (;;) {
     const overflow = Buffer.byteLength(JSON.stringify(payload)) - MAX_PAYLOAD_LENGTH
     if (overflow <= 0) return payload
-    if (body !== null) body = shorten(body, overflow)
-    else if (title !== '') title = shorten(title, overflow) ?? ''
-    else if (icon !== null) icon = null
+    if (body !== null) {
+      const cut = shorten(body, overflow)
+      // The icon goes before the body would.
+      if (cut === null && icon !== null) icon = null
+      else body = cut
+    } else if (title !== '') {
+      const cut = shorten(title, overflow) ?? ''
+      if (cut === '' && icon !== null) icon = null
+      else title = cut
+    } else if (icon !== null) icon = null
     else throw new RangeError(`The push of notification ${row.id} does not fit without its title`)
     payload = encode()
   }
@@ -148,14 +164,16 @@ function shorten(text: string, bytes: number): string | null {
   return kept === '' ? null : `${kept}…`
 }
 
-function absoluteHttp(url: string | null): string | null {
-  return url !== null && /^https?:\/\//i.test(url) && URL.canParse(url) ? url : null
+/** An absolute `https` url without a user name or password, else `null`. */
+function secureUrl(url: string | null): string | null {
+  if (url === null || !/^https:\/\//i.test(url) || !URL.canParse(url)) return null
+  const parsed = new URL(url)
+  return parsed.username === '' && parsed.password === '' ? url : null
 }
 
 /** `push.icon` as an absolute url: a path is resolved on the base. */
 function iconOf(icon: string | null, base: string): string | null {
   if (icon === null) return null
-  const absolute = absoluteHttp(icon)
-  if (absolute !== null) return absolute
-  return URL.canParse(icon, `${base}/`) ? absoluteHttp(new URL(icon, `${base}/`).href) : null
+  if (/^[a-z][a-z0-9+.-]*:/i.test(icon)) return secureUrl(icon)
+  return URL.canParse(icon, `${base}/`) ? secureUrl(new URL(icon, `${base}/`).href) : null
 }

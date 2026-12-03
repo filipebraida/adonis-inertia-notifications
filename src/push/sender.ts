@@ -20,6 +20,18 @@ const GONE = new Set([404, 410])
 /** The longest reason kept from a push service's answer. */
 const MAX_REASON = 200
 
+/**
+ * The most bytes read of a refused push's answer body, for its reason: the
+ * rest is cancelled, however long (or endless) the body is.
+ */
+export const MAX_REASON_BYTES = 4096
+
+/** The reason of a device skipped for another VAPID public key. */
+const OTHER_KEY = 'the browser subscribed with another VAPID public key'
+
+/** A part of an endpoint this long is taken for a token and kept out of the logs. */
+const TOKEN_LENGTH = 16
+
 /** What happened to the push of one device. */
 export type PushResult = {
   /** The device's id. */
@@ -86,7 +98,16 @@ export class PushSender {
     const devices = await PushSubscription.query()
       .where('notifiable_type', target.type)
       .where('notifiable_id', target.id)
-    return Promise.all(devices.map((device) => this.#sendTo(push, device, payload)))
+    const results = await Promise.all(devices.map((device) => this.#sendTo(push, device, payload)))
+    // A key rotation must not stop the pushes silently: one line per send.
+    const rotated = results.filter((one) => one.reason === OTHER_KEY)
+    if (rotated.length > 0) {
+      this.logger?.warn(
+        { subscriptions: rotated.map((one) => one.subscription) },
+        `adonis-inertia-notifications: ${rotated.length} push device(s) skipped: subscribed with another VAPID public key, each must subscribe again`
+      )
+    }
+    return results
   }
 
   async #sendTo(
@@ -113,7 +134,7 @@ export class PushSender {
         return result({ reason: problem })
       }
       if (device.vapidPublicKey !== push.publicKey) {
-        return result({ reason: 'the browser subscribed with another VAPID public key' })
+        return result({ reason: OTHER_KEY })
       }
       const base = push.url ?? device.origin
       if (base === null) {
@@ -181,13 +202,14 @@ export class PushSender {
 /**
  * The reason a push service gave: Apple's JSON `reason`, Mozilla's
  * `message`, Google's `error.message`, else the text itself (cut to
- * {@link MAX_REASON} characters), never with the endpoint in it.
+ * {@link MAX_REASON} characters), never with the endpoint in it. At most
+ * {@link MAX_REASON_BYTES} of the body are read; the rest is cancelled.
  */
 async function reasonOf(response: Response, endpoint: string): Promise<string | null> {
   let text = ''
   try {
-    const raw = await response.text()
-    text = raw.trim()
+    const read = await readCapped(response, MAX_REASON_BYTES)
+    text = read.trim()
   } catch {
     return response.statusText || null
   }
@@ -196,11 +218,32 @@ async function reasonOf(response: Response, endpoint: string): Promise<string | 
     const json = JSON.parse(text)
     reason = json?.reason ?? json?.message ?? json?.error?.message ?? null
   } catch {
-    // Not JSON: the text itself.
+    // Not JSON (or cut): the text itself.
   }
   const said = typeof reason === 'string' && reason !== '' ? reason : text
   const cleaned = redact(said.replace(/\s+/g, ' '), endpoint).slice(0, MAX_REASON)
   return cleaned === '' ? response.statusText || null : cleaned
+}
+
+/** The first `cap` bytes of a body as text (a character cut at the end is dropped); the rest is cancelled. */
+async function readCapped(response: Response, cap: number): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (size < cap) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      size += value.byteLength
+    }
+  } finally {
+    // A body still flowing (or endless) is not read any further.
+    await reader.cancel().catch(() => {})
+  }
+  const bytes = Buffer.concat(chunks).subarray(0, cap)
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/\uFFFD$/, '')
 }
 
 /** Why a request failed: a timeout, or the error and its cause (never the endpoint). */
@@ -215,10 +258,33 @@ function failureOf(error: unknown, timeout: number): string {
   return 'the push could not be sent'
 }
 
-/** The text without the endpoint, or its path, in it. */
-function redact(text: string, endpoint: string): string {
-  const path = URL.canParse(endpoint) ? new URL(endpoint).pathname : ''
-  let out = text.split(endpoint).join('[endpoint]')
-  if (path.length > 1) out = out.split(path).join('[endpoint]')
+/**
+ * The text without the endpoint in it: the whole URL, its path, and each
+ * part of it long enough to be a token (a path segment or a query value of
+ * {@link TOKEN_LENGTH} characters or more, as written and decoded), each
+ * replaced by `[endpoint]`.
+ */
+export function redact(text: string, endpoint: string): string {
+  const secrets = new Set<string>([endpoint])
+  if (URL.canParse(endpoint)) {
+    const url = new URL(endpoint)
+    if (url.pathname.length > 1) secrets.add(url.pathname)
+    const parts = [...url.pathname.split('/'), ...[...url.searchParams.values()]]
+    for (const part of url.search.slice(1).split('&')) parts.push(part.split('=')[1] ?? '')
+    for (const part of parts) {
+      if (part.length < TOKEN_LENGTH) continue
+      secrets.add(part)
+      try {
+        secrets.add(decodeURIComponent(part))
+      } catch {
+        // Not percent-encoded as such: the part as written is enough.
+      }
+    }
+  }
+  let out = text
+  // The longest first, so a token inside the path is not left half-replaced.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    out = out.split(secret).join('[endpoint]')
+  }
   return out
 }

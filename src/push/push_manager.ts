@@ -125,7 +125,11 @@ export class PushManager {
   #workerUrl: (() => string) | null = null
   /** Test hook: runs after `subscribe` wrote its row, before it reads it back. */
   #afterUpsert: (() => Promise<void>) | null = null
-  #inboxUrl: (() => string) | null = null
+  #openPath: ((id: string) => string) | null = null
+  /** Sends of the default dispatcher waiting for a free slot, in order. */
+  #queue: Array<() => void> = []
+  /** How many sends of the default dispatcher are running. */
+  #running = 0
   #translator: (() => Promise<PushTranslation>) | null = null
   /** The sends started and not yet settled (`settled()`). */
   #inFlight = new Set<Promise<void>>()
@@ -299,21 +303,42 @@ export class PushManager {
    */
   async deliver(target: NotifiableRef, row: InboxNotification): Promise<void> {
     const { translator, lang } = await this.#translation()
-    const inboxPath = this.#inboxUrl?.()
+    const openPath = this.#openPathOf(row.id)
     await this.#sender.send(target, (base) =>
       buildPayload(row, this.config, base, {
         translator,
         lang,
-        ...(inboxPath === undefined ? {} : { inboxPath }),
+        ...(openPath === null ? {} : { openPath: () => openPath }),
       })
     )
   }
 
   /**
+   * The path of a row's `open` route, built by the router for the package's
+   * route (as `toRoute()` builds a url); `null` without registered routes,
+   * or when the router cannot build it (the configured prefix is then used).
+   */
+  #openPathOf(id: string): string | null {
+    if (this.#openPath === null) return null
+    try {
+      return this.#openPath(id)
+    } catch (error) {
+      this.logger?.warn(
+        { err: error },
+        'adonis-inertia-notifications: the router could not build the open route of a push; using "routePrefix"'
+      )
+      return null
+    }
+  }
+
+  /**
    * Runs a push's sending after the commit, not awaited by the send
    * (decision 9 of Stage 5): through `push.dispatch` when the app gave
-   * one, else right away. Whatever fails is logged, never thrown: the inbox
-   * write is already done. `settled()` waits for it.
+   * one, else by the default dispatcher, which runs at most
+   * `push.concurrency` sends at once (in this manager: one per app
+   * process) and keeps the others waiting in memory, in order. Whatever
+   * fails is logged, never thrown: the inbox write is already done.
+   * `settled()` waits for it, queued or running.
    *
    * @internal
    */
@@ -329,13 +354,12 @@ export class PushManager {
           )
         }
       })()
-      this.#inFlight.add(running)
-      void running.finally(() => this.#inFlight.delete(running))
+      this.track(running)
       return running
     }
     const hook = this.config.push?.dispatch ?? null
     if (hook === null) {
-      void run()
+      this.#enqueue(run)
       return
     }
     try {
@@ -348,22 +372,53 @@ export class PushManager {
     }
   }
 
+  /** The default dispatcher: runs `run` when a slot is free, else after the ones queued before it. */
+  #enqueue(run: () => Promise<void>): void {
+    const limit = this.config.push?.concurrency ?? 50
+    let release!: () => void
+    // Counted by `settled()` while it waits, too.
+    this.track(new Promise<void>((resolve) => (release = resolve)))
+    const start = () => {
+      this.#running++
+      void run().finally(() => {
+        this.#running--
+        release()
+        this.#queue.shift()?.()
+      })
+    }
+    if (this.#running < limit) start()
+    else this.#queue.push(start)
+  }
+
   /**
-   * Settles once every push started so far (and any it waits for) is done:
-   * for a script that exits right after sending, and for tests. Never rejects.
+   * Counts a promise in `settled()` until it settles (a push waiting for its
+   * transaction, a queued send). It must never reject.
+   *
+   * @internal
+   */
+  track(promise: Promise<void>): void {
+    this.#inFlight.add(promise)
+    void promise.finally(() => this.#inFlight.delete(promise))
+  }
+
+  /**
+   * Settles once every push started so far (and any it waits for: a queued
+   * send, a send waiting for its transaction to end) is done: for a script
+   * that exits right after sending, and for tests. Never rejects. A
+   * transaction that never ends keeps it pending.
    */
   async settled(): Promise<void> {
     while (this.#inFlight.size > 0) await Promise.allSettled([...this.#inFlight])
   }
 
   /**
-   * Where the inbox routes were registered (set by `router.notifications()`):
-   * the base of a push's `open` link.
+   * Builds the path of a row's `open` route (set by `router.notifications()`
+   * with the router's url builder): the path of a push's link.
    *
    * @internal
    */
-  useInboxUrl(resolver: (() => string) | null): void {
-    this.#inboxUrl = resolver
+  useOpenPath(resolver: ((id: string) => string) | null): void {
+    this.#openPath = resolver
   }
 
   /**

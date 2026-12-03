@@ -121,6 +121,9 @@ export default defineConfig({
   //   subject: env.get('VAPID_SUBJECT'),
   //   // ttl: 86400, urgency: 'normal', icon: null, url: null, preview: 'full',
   //   // hosts: ['fcm.googleapis.com', '*.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com'],
+  //   // At most this many pushes are sent at once (the rest wait in memory);
+  //   // for large sends, hand them to your queue with dispatch: (send) => ...
+  //   // concurrency: 50,
   // },
 
   // Table of the push subscriptions (each person's devices). The published

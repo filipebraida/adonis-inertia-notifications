@@ -117,6 +117,51 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
+### Web push: sending
+
+Optional, off until `push` is configured (Stage 5). Sent by the package
+itself on `node:crypto` and `fetch`, no new dependency.
+
+#### Added
+
+- `InboxMessage.push()`: once the row is committed, a push to each of the
+  recipient's devices (Declarative Web Push, RFC 8291 `aes128gcm`, VAPID
+  RFC 8292), not awaited by the send. Never for a quiet arrival (`quiet()`,
+  a pause, over the throttle), a category switched off for the inbox or for
+  the push column, a rolled-back send (savepoints included) or a wake; a
+  locked category or a critical notification pushes during a pause.
+- `push.dispatch(send)` to run the sending yourself (a queue), and
+  `push.concurrency` (default 50): the default dispatcher sends at most
+  that many pushes at once per process; the others wait in memory, in
+  order. `inbox.push.settled()` waits for every push queued, running or
+  waiting for its transaction.
+- `inbox.push.send(target, payload)` and `PushResult`, `buildPayload`,
+  `encrypt`, `vapidHeader`, `pushTopic`, `pushTagOf` (also from `./client`).
+- `push.preview: 'generic'` (the `inbox.push_generic_title` text, no body,
+  no avatar). The link is the package's `open` route as the router builds
+  it, on the origin of `push.url`, else of the page the device subscribed
+  from.
+- Devices a push service answers 404 or 410 for, and expired ones, are
+  removed; one made with another VAPID public key is skipped and logged
+  once per send ("must subscribe again"); one whose host left
+  `push.hosts` is skipped and kept. Redirects are never followed; at most
+  4 KB of a refusal's body is read.
+- Failure log lines (`warn`) carry `{ subscription, status, reason }`: the
+  device id, the push service's status (or `null`) and its reason (its JSON
+  `reason`/`message`/`error.message` or its text, at most 200 characters),
+  with the endpoint, its path and any part of it of 16 characters or more
+  replaced by `[endpoint]`; never a key, the auth secret or the VAPID token.
+- `InboxItem.tag` (wire, optional): the item's tag on a device (`k:` for a
+  keyed item, `g:` for a collapsing one, else its id).
+
+#### Changed
+
+- A preference that cannot be read for the push is logged and the push is
+  sent, as for every channel.
+- The push subscriptions' `origin` column is nullable; endpoints with a
+  port or a fragment are refused; `push` with none of its keys and subject
+  is off (one boot warning), with only some of them a boot error.
+
 ### Browser alerts
 
 Optional, all off by default: an app that does not pass `alerts` gets no

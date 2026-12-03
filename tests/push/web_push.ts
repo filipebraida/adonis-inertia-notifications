@@ -10,7 +10,7 @@ import {
   hkdfSync,
   type ECDH,
 } from 'node:crypto'
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 /** A browser's push keys: its P-256 pair and its 16-byte auth secret. */
@@ -108,14 +108,33 @@ export type Received = {
  * status (and body) per request path, possibly later; it may also hang,
  * for a timeout.
  */
-type Answer = { status: number; body?: string; headers?: Record<string, string> } | 'hang'
+type Answer =
+  | {
+      status: number
+      body?: string
+      headers?: Record<string, string>
+      /** Writes the body itself (a huge one, one that never ends). */
+      stream?: (res: ServerResponse) => void
+    }
+  | 'hang'
 
 export async function fakePushService(
   answer: (path: string) => Answer | Promise<Answer> = () => ({ status: 201 })
-): Promise<{ url: string; received: Received[]; close(): Promise<void>; server: Server }> {
+): Promise<{
+  url: string
+  received: Received[]
+  peak: { now: number; max: number }
+  close(): Promise<void>
+  server: Server
+}> {
   const received: Received[] = []
+  /** How many requests were open at once, at most. */
+  const peak = { now: 0, max: 0 }
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
+    peak.now++
+    peak.max = Math.max(peak.max, peak.now)
+    res.on('close', () => peak.now--)
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
       received.push({
@@ -127,7 +146,8 @@ export async function fakePushService(
       void Promise.resolve(answer(req.url ?? '')).then((reply) => {
         if (reply === 'hang') return
         res.writeHead(reply.status, { 'content-type': 'text/plain', ...reply.headers })
-        res.end(reply.body ?? '')
+        if (reply.stream) reply.stream(res)
+        else res.end(reply.body ?? '')
       })
     })
   })
@@ -136,6 +156,7 @@ export async function fakePushService(
   return {
     url: `http://127.0.0.1:${port}`,
     received,
+    peak,
     server,
     close: () =>
       new Promise<void>((resolve) => {

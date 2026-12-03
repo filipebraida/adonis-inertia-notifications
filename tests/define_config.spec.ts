@@ -790,6 +790,7 @@ test.group('defineConfig | push', () => {
       ],
       preview: 'full',
       dispatch: null,
+      concurrency: 50,
     })
     assert.equal(push.privateKey, 'private')
   })
@@ -815,6 +816,7 @@ test.group('defineConfig | push', () => {
         hosts: ['push.acme.test', '*.Push.Example.org'],
         preview: 'generic',
         dispatch,
+        concurrency: 5,
       },
     }).push!
     assert.deepInclude(push, {
@@ -825,6 +827,7 @@ test.group('defineConfig | push', () => {
       url: 'https://app.acme.test',
       hosts: ['push.acme.test', '*.push.example.org'],
       preview: 'generic',
+      concurrency: 5,
     })
     assert.strictEqual(push.dispatch, dispatch)
   })
@@ -883,6 +886,9 @@ test.group('defineConfig | push', () => {
       [{ url: 'ftp://acme.test' }, 'push.url'],
       [{ icon: 42 }, 'push.icon'],
       [{ dispatch: 'later' }, 'push.dispatch'],
+      [{ concurrency: 0 }, 'push.concurrency'],
+      [{ concurrency: 2.5 }, 'push.concurrency'],
+      [{ concurrency: '10' }, 'push.concurrency'],
     ]
     for (const [option, name] of cases) {
       assert.throws(

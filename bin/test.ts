@@ -1,3 +1,5 @@
+// First: keeps Node's own fetch before happy-dom replaces the global.
+import '../tests/node_fetch.js'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { assert } from '@japa/assert'
 import { configure, processCLIArgs, run } from '@japa/runner'

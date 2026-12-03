@@ -534,6 +534,8 @@ export class InboxManager {
   #afterLookup: ((ids: string[]) => Promise<void>) | null = null
   /** Test hook: runs in a `*All` batch's transaction each time `#lockByKey` locked a row. */
   #afterLock: ((id: string) => Promise<void>) | null = null
+  /** Test hook: runs before a savepoint send's push checks its row is still there. */
+  #beforePushRecheck: (() => Promise<void>) | null = null
 
   /**
    * Web push: the devices of each person (subscribe, list, remove). Its
@@ -776,19 +778,33 @@ export class InboxManager {
   ): Promise<InboxNotification> {
     const opts: AnnounceOptions = {}
     if (replaces !== undefined) opts.replaces = replaces
+    // Only a send that may push is counted by `settled()` while it waits.
+    const mayPush = this.#mayPush(message)
     if (trx && !isNested(trx)) {
+      // `settled()` waits for the commit and the push it starts; a rollback
+      // (or a commit that fails) releases it.
+      let release: (() => void) | null = null
+      if (mayPush) {
+        this.push.track(new Promise<void>((resolve) => (release = resolve)))
+        trx.after('rollback', async () => release?.())
+        rootTransaction(trx).executionPromise.catch(() => release?.())
+      }
       trx.after('commit', async () => {
-        let throttled = false
         try {
-          throttled = await this.#countAndFlag(this.db.connection(), target, message, row)
-        } catch (error) {
-          // The send committed: a failed flag write must not cost its arrival.
-          throttled = true
-          this.#report(error)
+          let throttled = false
+          try {
+            throttled = await this.#countAndFlag(this.db.connection(), target, message, row)
+          } catch (error) {
+            // The send committed: a failed flag write must not cost its arrival.
+            throttled = true
+            this.#report(error)
+          }
+          if (throttled || quiet) opts.quiet = true
+          await this.#announce(target, row.id, null, opts)
+          this.#pushAfter(target, message, row, opts.quiet === true, false)
+        } finally {
+          release?.()
         }
-        if (throttled || quiet) opts.quiet = true
-        await this.#announce(target, row.id, null, opts)
-        this.#pushAfter(target, message, row, opts.quiet === true, false)
       })
       return row
     }
@@ -797,16 +813,34 @@ export class InboxManager {
     await this.#announce(target, row.id, trx, opts)
     if (!trx) {
       this.#pushAfter(target, message, row, opts.quiet === true, false)
-    } else if (this.config.push !== null) {
+    } else if (mayPush) {
       // A savepoint: its release is no commit. The push waits for the
-      // outermost transaction to end, then sends only if the row is there.
-      const root = rootTransaction(trx)
-      void root.executionPromise.then(
-        () => this.#pushAfter(target, message, row, opts.quiet === true, true),
-        () => {}
-      )
+      // outermost transaction to end, then sends only if the row is there;
+      // `settled()` waits with it.
+      const waiting = rootTransaction(trx)
+        .executionPromise.then(
+          () => this.#pushAfter(target, message, row, opts.quiet === true, true),
+          () => {}
+        )
+        .catch((error) => this.#reportPush(error))
+      this.push.track(waiting)
     }
     return row
+  }
+
+  /** Whether a delivery of this message may push: push is on and it asked. No query. */
+  #mayPush(message: InboxMessage): boolean {
+    // A message of an older copy of the package cannot ask.
+    return (
+      this.config.push !== null && typeof message.wantsPush === 'function' && message.wantsPush()
+    )
+  }
+
+  #reportPush(error: unknown) {
+    this.logger?.error(
+      { err: error },
+      'adonis-inertia-notifications: a push failed before it was sent; the notification was stored'
+    )
   }
 
   /**
@@ -839,34 +873,69 @@ export class InboxManager {
     quiet: boolean,
     verify: boolean
   ): void {
-    if (quiet || this.config.push === null) return
-    // A message of an older copy of the package cannot ask.
-    if (typeof message.wantsPush !== 'function' || !message.wantsPush()) return
-    const exempt = message.isCritical() || this.#isLocked(message)
-    const decided: InboxVerdict | null =
-      typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
-    const pushVerdict =
-      decided !== null && sameOwner(decided.target, target) ? decided.push : undefined
-    this.push.dispatch(async () => {
-      const client = this.db.connection()
-      if (verify) {
-        const there = await client
-          .from(this.config.table)
-          .where('id', row.id)
-          .where(ownerScope(target))
-          .select('id')
-          .first()
-        if (!there) return
-      }
-      if (!exempt) {
-        // The category the row was stored with (a `notificationCategory()`
-        // that threw leaves no verdict: the push then follows the inbox).
-        const allowed =
-          pushVerdict ?? (await this.#allowsOn(client, target, row.category, PUSH_CHANNEL))
-        if (!allowed) return
-      }
-      await this.push.deliver(target, row)
-    })
+    if (quiet || !this.#mayPush(message)) return
+    // Nothing of the push may fail the send, nor go unhandled.
+    try {
+      const exempt = message.isCritical() || this.#isLocked(message)
+      const decided: InboxVerdict | null =
+        typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
+      const pushVerdict =
+        decided !== null && sameOwner(decided.target, target) ? decided.push : undefined
+      this.push.dispatch(async () => {
+        const client = this.db.connection()
+        // Fail closed: the row's check is what tells a rolled-back savepoint.
+        if (verify && !(await this.#stillThere(client, target, row))) return
+        if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
+        await this.push.deliver(target, row)
+      })
+    } catch (error) {
+      this.#reportPush(error)
+    }
+  }
+
+  /** Whether a savepoint send's row survived its transaction; `false` (logged) when it cannot be told. */
+  async #stillThere(client: QueryClientContract, target: NotifiableRef, row: InboxNotification) {
+    try {
+      await this.#beforePushRecheck?.()
+      const there = await client
+        .from(this.config.table)
+        .where('id', row.id)
+        .where(ownerScope(target))
+        .select('id')
+        .first()
+      return Boolean(there)
+    } catch (error) {
+      this.logger?.error(
+        { err: error, target },
+        'adonis-inertia-notifications: checking that the row of a push was committed failed; not pushing'
+      )
+      return false
+    }
+  }
+
+  /**
+   * Whether the owner's preferences allow the push: the mixin's verdict for
+   * this owner, else the `push` column for the category the row was stored
+   * with (a `notificationCategory()` that threw leaves no verdict: the push
+   * then follows the inbox). Fail open, as every channel: a read that
+   * fails is logged and the push is sent.
+   */
+  async #pushAllowed(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    row: InboxNotification,
+    marked: boolean | undefined
+  ): Promise<boolean> {
+    if (marked !== undefined) return marked
+    try {
+      return await this.#allowsOn(client, target, row.category, PUSH_CHANNEL)
+    } catch (error) {
+      this.logger?.error(
+        { err: error, target },
+        'adonis-inertia-notifications: reading the push preference failed, pushing anyway'
+      )
+      return true
+    }
   }
 
   /**
@@ -1013,6 +1082,9 @@ export class InboxManager {
       ) => this.#wakeRow(target, row, pause),
       setThrottleTimeout: (ms: number) => {
         this.#throttleTimeout = ms
+      },
+      beforePushRecheck: (hook: (() => Promise<void>) | null) => {
+        this.#beforePushRecheck = hook
       },
       setClock: (now: () => number) => {
         this.#now = now

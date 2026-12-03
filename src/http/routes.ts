@@ -61,8 +61,6 @@ export function registerInboxRoutes(
   // The shared prop reads the url through the registry, so the code that
   // only needs the config (the toast middleware) never imports this module.
   setInboxUrlResolver(() => inboxUrl(manager))
-  // The base of a push's `open` link, as registered.
-  manager.push.useInboxUrl(() => inboxUrl(manager))
   const controller = new InboxController(manager)
   // An id that is not a UUID never matches, so it falls through to 404
   // without touching the database.
@@ -117,6 +115,15 @@ export function registerInboxRoutes(
   routers.set(manager, { router, index, worker })
   manager.push.useWorkerUrl(() => pushWorkerUrl(manager))
   group.prefix(prefix).as(name)
+  // The path of a push's link: the router builds the `open` route's url by
+  // name, as `toRoute()` does, so any group prefix (or domain) the app
+  // wraps the routes in is followed, in commands and workers too. Only
+  // the routes' own router can: committed on first use, as Ace does.
+  manager.push.useOpenPath((id) => {
+    if (!router.commited) router.commit()
+    const urlFor = router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string
+    return urlFor(`${name}.open`, { id })
+  })
   if (opts.middleware?.length) group.use(opts.middleware)
   return group
 }

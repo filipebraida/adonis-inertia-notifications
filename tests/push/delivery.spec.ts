@@ -4,9 +4,10 @@ import { Notification } from '@facteurjs/core/types'
 
 import { inboxChannel } from '../../src/inbox/inbox_channel.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
-import { MARK_INBOX_VERDICT } from '../../src/inbox/internal.js'
+import { INBOX_TEST_HOOKS, MARK_INBOX_VERDICT } from '../../src/inbox/internal.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import { pushTagOf } from '../../src/push/tag.js'
+import { serializeItem } from '../../src/inbox/serializer.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 import { ORIGIN, pushApp, type PushApp } from './push_app.js'
@@ -39,6 +40,16 @@ async function open(options: Parameters<typeof pushApp>[0] = {}) {
   const made = await pushApp(options)
   opened.push(made)
   return made
+}
+
+/** Whether `promise` is still pending after `ms`. */
+async function pendingAfter(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  const late = Symbol('late')
+  const first = await Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(late), ms)),
+  ])
+  return first === late
 }
 
 function invoice(title = 'Invoice {number} paid') {
@@ -280,7 +291,8 @@ test.group('web push | delivery', (group) => {
 
     await db.transaction(async (trx) => {
       await manager.store(me, invoice().push().useTransaction(trx))
-      await manager.push.settled()
+      // settled() waits for the commit (fix round m1): not awaited in here.
+      await new Promise((resolve) => setTimeout(resolve, 50))
       assert.lengthOf(service.received, 0)
     })
     await manager.push.settled()
@@ -403,6 +415,232 @@ test.group('web push | delivery', (group) => {
     await on.manager.setPreferences(me, { preferences: { billing: { push: false } } })
     const refused = await statements(on, () => on.manager.store(me, invoice().push()))
     assert.isFalse(refused.some((sql) => sql.includes('inbox_push_subscriptions')))
+  })
+})
+
+test.group('web push | delivery, fix round 1', (group) => {
+  group.each.teardown(async () => {
+    for (const made of opened.splice(0)) await made.close()
+  })
+
+  // Fail open, one rule for every channel: a preference that cannot be read
+  // does not cost the push.
+  test('a failing read of the push preference is logged, and the push is sent', async ({
+    assert,
+  }) => {
+    const { manager, db, device, service, logged } = await open({ inbox: WITH_PUSH_COLUMN })
+    await device(me)
+    await db.connection().schema.renameTable('inbox_preferences', 'preferences_away')
+    try {
+      assert.isNotNull(await manager.store(me, invoice().push()))
+      await manager.push.settled()
+    } finally {
+      await db.connection().schema.renameTable('preferences_away', 'inbox_preferences')
+    }
+    assert.lengthOf(service.received, 1)
+    assert.isTrue(
+      logged.some(
+        (entry) => entry.level === 'error' && /push preference/.test(String(entry.args[1]))
+      )
+    )
+  })
+
+  // The check that the row survived the outer transaction stays closed: a
+  // failure there must not push a send that may have been rolled back.
+  test("a failing check of a savepoint send's row is logged, and nothing is pushed", async ({
+    assert,
+  }) => {
+    const { manager, db, device, service, logged } = await open()
+    await device(me)
+    ;(manager as any)[INBOX_TEST_HOOKS]().beforePushRecheck(async () => {
+      throw new Error('database down')
+    })
+    await db.transaction(async (outer) => {
+      await outer.transaction(async (inner) => {
+        await manager.store(me, invoice().push().useTransaction(inner))
+      })
+    })
+    await manager.push.settled()
+    assert.lengthOf(service.received, 0)
+    assert.isTrue(logged.some((entry) => entry.level === 'error'))
+  })
+
+  // Review m1: settled() covers a push still waiting for its transaction.
+  for (const nested of [false, true]) {
+    const where = nested ? 'a savepoint' : 'a transaction'
+    test(`settled() waits for ${where} to commit, then for its push`, async ({ assert }) => {
+      const { manager, db, device, service } = await open()
+      await device(me)
+      const outer = await db.transaction()
+      const trx = nested ? await outer.transaction() : outer
+      await manager.store(me, invoice().push().useTransaction(trx))
+      if (nested) await trx.commit()
+      const waiting = manager.push.settled()
+      try {
+        assert.isTrue(await pendingAfter(waiting, 100))
+      } finally {
+        await outer.commit()
+      }
+      await waiting
+      assert.lengthOf(service.received, 1)
+    })
+
+    test(`settled() is released by ${where} rolled back`, async ({ assert }) => {
+      const { manager, db, device, service } = await open()
+      await device(me)
+      const outer = await db.transaction()
+      const trx = nested ? await outer.transaction() : outer
+      await manager.store(me, invoice().push().useTransaction(trx))
+      if (nested) await trx.commit()
+      const waiting = manager.push.settled()
+      await outer.rollback()
+      assert.isFalse(await pendingAfter(waiting, 2_000))
+      assert.lengthOf(service.received, 0)
+    })
+
+    test(`settled() stays pending while ${where} never ends`, async ({ assert }) => {
+      const { manager, db, device, service } = await open()
+      await device(me)
+      const outer = await db.transaction()
+      const trx = nested ? await outer.transaction() : outer
+      await manager.store(me, invoice().push().useTransaction(trx))
+      if (nested) await trx.commit()
+      try {
+        assert.isTrue(await pendingAfter(manager.push.settled(), 300))
+        assert.lengthOf(service.received, 0)
+      } finally {
+        await outer.rollback()
+      }
+    })
+  }
+
+  // Review m2: nothing of the push may fail the send or go unhandled.
+  test('a push that throws before its dispatch is logged, never thrown nor unhandled', async ({
+    assert,
+  }) => {
+    const { manager, db, device, logged } = await open()
+    await device(me)
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    const odd = () => {
+      const message = invoice().push()
+      message.isCritical = () => {
+        throw new Error('odd message')
+      }
+      return message
+    }
+    try {
+      assert.isNotNull(await manager.store(me, odd()))
+      await db.transaction(async (outer) => {
+        await outer.transaction(async (inner) => {
+          await manager.store(me, odd().useTransaction(inner))
+        })
+      })
+      await manager.push.settled()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.deepEqual(unhandled, [])
+      assert.lengthOf(
+        logged.filter((entry) => entry.level === 'error'),
+        2
+      )
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  // Review m6, decision 12: a new arrival of a thread pushes again, with the thread's tag.
+  test('a key() replacement and a collapse push each arrival under one stable tag', async ({
+    assert,
+  }) => {
+    const { manager, device, pushedTo } = await open()
+    const phone = await device(me)
+    const first = await manager.store(me, invoice().key('invoice:7').push())
+    const second = await manager.store(me, invoice().key('invoice:7').push())
+    await manager.push.settled()
+    let pushed = pushedTo(phone)
+    assert.lengthOf(pushed, 2)
+    assert.notEqual(first!.id, second!.id)
+    assert.match(pushed[0].notification.tag, /^k:/)
+    assert.equal(pushed[0].notification.tag, pushed[1].notification.tag)
+    assert.equal(pushed[1].notification.data.id, second!.id)
+    // The item read back from the database carries the same tag (the wire's).
+    const stored = await manager.find(me, second!.id)
+    assert.equal(serializeItem(stored!, null).tag, pushed[1].notification.tag)
+
+    const comment = () => invoice('{actors} commented').group('issue-42').collapse(60).push()
+    await manager.store(me, comment().actor({ name: 'Sophie' }))
+    const joined = await manager.store(me, comment().actor({ name: 'Maria' }))
+    await manager.push.settled()
+    pushed = pushedTo(phone).slice(2)
+    assert.lengthOf(pushed, 2)
+    assert.match(pushed[0].notification.tag, /^g:/)
+    assert.equal(pushed[0].notification.tag, pushed[1].notification.tag)
+    assert.equal(pushed[1].notification.data.id, joined!.id)
+    assert.equal(pushed[1].notification.title, 'Maria and Sophie commented')
+  })
+
+  // Review m7: the default dispatcher keeps at most `push.concurrency`
+  // sends running; the rest wait in order, and settled() waits for them.
+  test('the default dispatcher caps the sends running at once', async ({ assert }) => {
+    const { manager, device, service } = await open({
+      push: { concurrency: 7 },
+      answer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return { status: 201 }
+      },
+    })
+    const people = Array.from({ length: 120 }, (_, index) => ({
+      type: 'users',
+      id: String(index + 1),
+      tenantId: null,
+    }))
+    for (const person of people) await device(person)
+    for (const person of people) await manager.store(person, invoice().push())
+    await manager.push.settled()
+    assert.lengthOf(service.received, 120)
+    assert.isAtMost(service.peak.max, 7)
+    assert.isAbove(service.peak.max, 1)
+  })
+
+  test('a custom push.dispatch is not capped', async ({ assert }) => {
+    const { manager, device, service } = await open({
+      push: { concurrency: 2, dispatch: (send) => void send() },
+      answer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return { status: 201 }
+      },
+    })
+    const people = Array.from({ length: 6 }, (_, index) => ({
+      type: 'users',
+      id: String(index + 1),
+      tenantId: null,
+    }))
+    for (const person of people) await device(person)
+    for (const person of people) await manager.store(person, invoice().push())
+    await manager.push.settled()
+    assert.lengthOf(service.received, 6)
+    assert.isAbove(service.peak.max, 2)
+  })
+
+  // Review m8: the link is built by the router for the package's `open`
+  // route, under whatever prefix the app gave it; the base gives the origin.
+  test("links through the router to the open route, under the app's prefixes", async ({
+    assert,
+  }) => {
+    const { app, manager, device, pushedTo } = await open({
+      inbox: { routePrefix: '/alerts' },
+      push: { url: 'https://app.acme.test/ignored/path' },
+    })
+    const router = await app.container.make('router')
+    router.group(() => router.notifications()).prefix('/admin')
+    const phone = await device(me)
+    const row = await manager.store(me, invoice().push())
+    await manager.push.settled()
+    assert.equal(
+      pushedTo(phone)[0].notification.navigate,
+      `https://app.acme.test/admin/alerts/${row!.id}/open`
+    )
   })
 })
 

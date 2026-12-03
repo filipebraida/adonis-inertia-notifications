@@ -501,6 +501,10 @@ function resolvePush(push: InboxConfig['push'] | null): {
   if (dispatch !== null && typeof dispatch !== 'function') {
     problems.push('"push.dispatch" must be a function')
   }
+  const concurrency = push.concurrency ?? 50
+  if (!Number.isInteger(concurrency) || concurrency <= 0) {
+    problems.push('"push.concurrency" must be a positive integer')
+  }
   const given = push.hosts ?? DEFAULT_PUSH_HOSTS
   const hosts: string[] = []
   if (!Array.isArray(given) || given.length === 0) {
@@ -527,6 +531,7 @@ function resolvePush(push: InboxConfig['push'] | null): {
     hosts,
     preview,
     dispatch,
+    concurrency,
   } as ResolvedInboxPush
   // Not enumerable: a config that is logged or serialized leaves it out.
   Object.defineProperty(resolved, 'privateKey', {

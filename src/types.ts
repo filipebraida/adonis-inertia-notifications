@@ -260,6 +260,12 @@ export interface InboxPushConfig {
    * running it right away, not awaited.
    */
   dispatch?: (send: () => Promise<void>) => void
+  /**
+   * How many pushes the default dispatcher sends at once (each to all of a
+   * person's devices); the others wait in memory, in order. Defaults to 50.
+   * Not applied to a `dispatch` of the app's own.
+   */
+  concurrency?: number
 }
 
 /** The push config with its defaults filled in. */
@@ -277,6 +283,8 @@ export interface ResolvedInboxPush {
   preview: 'full' | 'generic'
   /** `null` when the config gives none. */
   dispatch: ((send: () => Promise<void>) => void) | null
+  /** A positive integer. */
+  concurrency: number
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */

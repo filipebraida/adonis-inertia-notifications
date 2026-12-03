@@ -25,17 +25,20 @@ export type PushTagRow = {
  * Pure: the server and the browser share it.
  */
 export function pushTagOf(source: PushTagRow | Pick<InboxItem, 'id' | 'tag'>): string {
-  if ('tag' in source && typeof source.tag === 'string' && source.tag !== '') return source.tag
-  if (!('uniqueKey' in source)) return source.id
-  const tenant = source.tenantId ?? ''
-  const state = source.collapsed ?? null
+  // Read as fields, never with `in`: a model read from the database keeps
+  // its columns behind accessors that `in` does not see.
+  const fields = source as Partial<PushTagRow> & { tag?: unknown }
+  if (typeof fields.tag === 'string' && fields.tag !== '') return fields.tag
+  if (fields.uniqueKey === undefined && fields.collapsed === undefined) return source.id
+  const tenant = fields.tenantId ?? ''
+  const state = fields.collapsed ?? null
   // A keyed row stored before the state existed has none, and is keyed; a
   // row of `once()` alone has a state that is not keyed.
-  if (typeof source.uniqueKey === 'string' && (state === null || state.keyed === true)) {
-    return `k:${hash(`${tenant}\0${source.uniqueKey}`)}`
+  if (typeof fields.uniqueKey === 'string' && (state === null || state.keyed === true)) {
+    return `k:${hash(`${tenant}\0${fields.uniqueKey}`)}`
   }
-  if (typeof source.groupKey === 'string' && typeof state?.total === 'number') {
-    return `g:${hash(`${tenant}\0${source.groupKey}`)}`
+  if (typeof fields.groupKey === 'string' && typeof state?.total === 'number') {
+    return `g:${hash(`${tenant}\0${fields.groupKey}`)}`
   }
   return source.id
 }

@@ -115,19 +115,19 @@ test.group('web push | payload', () => {
 
   // Decision 13: the link is absolute, on the base given (push.url, else the
   // origin the device subscribed from), joined with the inbox's open route.
-  test('links to the open route on the base it is given', ({ assert }) => {
-    const cases: Array<[string, string | undefined, string]> = [
+  // Decision 13, and review m8: the base gives the origin only; the path is
+  // the open route's, as the router builds it (`openPath`), else the
+  // configured prefix.
+  test('links to the open route on the origin of the base it is given', ({ assert }) => {
+    const byRouter = (id: string) => `/t/acme/alerts/${id}/open`
+    const cases: Array<[string, ((id: string) => string) | undefined, string]> = [
       ['https://app.acme.test', undefined, `https://app.acme.test/_notifications/${ID}/open`],
       ['https://app.acme.test/', undefined, `https://app.acme.test/_notifications/${ID}/open`],
-      ['https://acme.test/app', '/inbox', `https://acme.test/app/inbox/${ID}/open`],
-      [
-        'http://localhost:3333',
-        '/admin/_notifications/',
-        `http://localhost:3333/admin/_notifications/${ID}/open`,
-      ],
+      ['https://acme.test/app', byRouter, `https://acme.test/t/acme/alerts/${ID}/open`],
+      ['http://localhost:3333/x/', byRouter, `http://localhost:3333/t/acme/alerts/${ID}/open`],
     ]
-    for (const [base, inboxPath, expected] of cases) {
-      const payload = buildPayload(row(), config(), base, inboxPath ? { inboxPath } : {})
+    for (const [base, openPath, expected] of cases) {
+      const payload = buildPayload(row(), config(), base, openPath ? { openPath } : {})
       assert.equal(payload.notification.navigate, expected, base)
     }
   })
@@ -144,6 +144,46 @@ test.group('web push | payload', () => {
     assert.equal(icon(avatar(null), { icon: '/icon-192.png' }), `${ORIGIN}/icon-192.png`)
     assert.equal(icon(avatar('javascript:alert(1)')), undefined)
     assert.equal(icon({}), undefined)
+    // Review m5: https only, and no user name or password.
+    assert.equal(icon(avatar('http://cdn.acme.test/s.png')), undefined)
+    assert.equal(icon(avatar('https://user:pw@cdn.acme.test/s.png')), undefined)
+    assert.equal(icon(avatar(null), { icon: 'http://cdn.acme.test/icon.png' }), undefined)
+    const plain = (pushIcon: string) =>
+      buildPayload(row(avatar(null)), config({ icon: pushIcon }), 'http://localhost:3333')
+        .notification.icon
+    assert.equal(plain('/icon-192.png'), undefined)
+  })
+
+  // Review m5: an oversized avatar url never costs the body.
+  test('drops an icon before the text has to give way to it', ({ assert }) => {
+    const long = `https://cdn.acme.test/${'a'.repeat(3_900)}.png`
+    const payload = buildPayload(row({ actor: { name: 'Sophie', avatar: long } }), config(), ORIGIN)
+    assert.equal(payload.notification.body, 'Paid by card.')
+    assert.notProperty(payload.notification, 'icon')
+    assert.isAtMost(bytes(payload), MAX_PAYLOAD_LENGTH)
+    // An icon that fits beside a shortened body stays, and the body is never emptied for it.
+    const mid = `https://cdn.acme.test/${'a'.repeat(1_500)}.png`
+    const both = buildPayload(
+      row({ actor: { name: 'Sophie', avatar: mid }, body: 'Paid by card. '.repeat(300) }),
+      config(),
+      ORIGIN
+    )
+    assert.equal(both.notification.icon, mid)
+    assert.isAbove(both.notification.body!.length, 1_000)
+    assert.isAtMost(bytes(both), MAX_PAYLOAD_LENGTH)
+    const crowded = buildPayload(
+      row({
+        title: 'T'.repeat(3_000),
+        titleValues: {},
+        actor: { name: 'Sophie', avatar: mid },
+        body: 'Paid by card.',
+      }),
+      config(),
+      ORIGIN
+    )
+    assert.isAtMost(bytes(crowded), MAX_PAYLOAD_LENGTH)
+    assert.notProperty(crowded.notification, 'icon')
+    assert.equal(crowded.notification.body, 'Paid by card.')
   })
 
   test('translates the title and the body, as the list would', ({ assert }) => {

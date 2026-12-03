@@ -2,10 +2,16 @@
 // sender's and the delivery's tests. Every request the sender makes goes
 // through the test seam (`useFetch`, reached only through the package's
 // internal test hooks): it checks the host is one of the test's own
-// (`*.push.invalid`, which never resolves) and forwards the very request
-// (headers, body, redirect mode, signal) to the fake service on 127.0.0.1.
-import { request as httpRequest } from 'node:http'
+// (`*.push.invalid`, which never resolves), rewrites only the URL to the
+// fake service on 127.0.0.1, and calls Node's own `fetch` (undici, kept
+// before happy-dom replaced the global) with the sender's init unchanged:
+// its redirect mode, headers, body and deadline are what runs. The one
+// adaptation: happy-dom also replaced the global `AbortSignal`, which
+// undici refuses, so the sender's signal is mirrored onto a Node one
+// (aborted when it aborts, with its reason).
 import { v7 } from 'uuid'
+
+import { nodeFetch, NodeAbortController } from '../node_fetch.js'
 
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -129,41 +135,15 @@ export async function pushApp(
 
 export type PushApp = Awaited<ReturnType<typeof pushApp>>
 
-/**
- * The request `fetch` would make, over Node's own HTTP client (the suite's
- * DOM environment replaces the global `fetch` with one that applies CORS),
- * answered as the sender reads a `Response`. Node's client never follows a
- * redirect, as the sender asks (`redirect: 'manual'`); the deadline's
- * signal aborts it.
- */
+/** The sender's request, to `url`, through Node's own `fetch` with the sender's init. */
 function forward(url: string, init: RequestInit): Promise<Response> {
-  return new Promise((resolve, reject) => {
-    const signal = init.signal ?? null
-    const headers = Object.fromEntries(Object.entries(init.headers as Record<string, string>))
-    const body = Buffer.from(init.body as Uint8Array)
-    const req = httpRequest(
-      url,
-      { method: init.method, headers: { ...headers, 'Content-Length': String(body.length) } },
-      (res) => {
-        const chunks: Buffer[] = []
-        res.on('data', (chunk: Buffer) => chunks.push(chunk))
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8')
-          resolve({
-            status: res.statusCode ?? 0,
-            statusText: res.statusMessage ?? '',
-            text: async () => text,
-            body: null,
-          } as unknown as Response)
-        })
-      }
-    )
-    req.on('error', reject)
-    signal?.addEventListener('abort', () => {
-      const error = new Error('aborted')
-      error.name = 'TimeoutError'
-      req.destroy(error)
-    })
-    req.end(body)
-  })
+  const signal = init.signal ?? null
+  let mirrored: AbortSignal | undefined
+  if (signal !== null) {
+    const controller = new NodeAbortController()
+    if (signal.aborted) controller.abort(signal.reason)
+    else signal.addEventListener('abort', () => controller.abort(signal.reason))
+    mirrored = controller.signal
+  }
+  return nodeFetch(url, { ...init, signal: mirrored })
 }

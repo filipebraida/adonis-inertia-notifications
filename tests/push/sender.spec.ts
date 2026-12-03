@@ -254,6 +254,64 @@ test.group('web push | sender', (group) => {
     assert.deepEqual(await rowsOf(slow.db), [tablet.id])
   })
 
+  // Review I1: a refusal's body is read up to a small cap, then cancelled:
+  // a huge or never-ending body costs nothing beyond it.
+  test('reads at most a few kilobytes of a refusal, however long the body', async ({ assert }) => {
+    const chunk = 'x'.repeat(64 * 1024)
+    const bodies: Record<string, (res: import('node:http').ServerResponse) => void> = {
+      huge: (res) => {
+        // 64 MB, written as fast as the socket takes it.
+        let left = 1024
+        const write = () => {
+          while (left > 0) {
+            left--
+            if (!res.write(chunk)) return void res.once('drain', write)
+          }
+          res.end()
+        }
+        res.on('error', () => {})
+        write()
+      },
+      endless: (res) => {
+        const timer = setInterval(() => res.write(chunk), 5)
+        res.on('close', () => clearInterval(timer))
+        res.on('error', () => {})
+      },
+    }
+    for (const [name, stream] of Object.entries(bodies)) {
+      const { manager, device } = await open({ answer: () => ({ status: 500, stream }) })
+      await device(me)
+      const started = Date.now()
+      const [result] = await manager.push.send(me, PAYLOAD)
+      assert.isBelow(Date.now() - started, 3_000, name)
+      assert.deepInclude(result, { status: 500, delivered: false, removed: false }, name)
+      assert.match(result.reason!, /^x{200}$/, name)
+    }
+    // No body at all is a reason of its own.
+    const empty = await open({ answer: () => ({ status: 502 }) })
+    await empty.device(me)
+    const [none] = await empty.manager.push.send(me, PAYLOAD)
+    assert.equal(none.status, 502)
+  })
+
+  // Review m4: a push service quoting the token alone, not the whole URL.
+  test('keeps the token of an endpoint out of the logs, even quoted on its own', async ({
+    assert,
+  }) => {
+    const token = 'dXJ1OkFQQTkxYkhfMTIzNDU2Nzg5MGFiY2RlZg'
+    const { manager, device, logText } = await open({
+      answer: () => ({ status: 400, body: `{"reason":"invalid registration ${token} rejected"}` }),
+    })
+    await device(me, { endpoint: `https://fcm.push.invalid/fcm/send/${token}` })
+    await device(me, { endpoint: `https://wns.push.invalid/w/?token=${token}` })
+    const results = await manager.push.send(me, PAYLOAD)
+    for (const result of results) {
+      assert.notInclude(result.reason!, token)
+      assert.include(result.reason!, 'invalid registration')
+    }
+    assert.notInclude(logText(), token)
+  })
+
   test('removes an expired subscription without sending to it', async ({ assert }) => {
     const { manager, db, device, service } = await open()
     const old = await device(me, { expiresAt: new Date(Date.now() - 60_000) })
@@ -279,6 +337,27 @@ test.group('web push | sender', (group) => {
     assert.deepInclude(result, { delivered: false, removed: false })
     assert.match(result.reason!, /another VAPID public key/)
     assert.deepEqual(await rowsOf(db), [rotated.id])
+  })
+
+  // Review m3: a key rotation must not stop pushes silently. One line per
+  // send, naming the devices; no key in it.
+  test('logs the devices made with another VAPID key once per send, with no key', async ({
+    assert,
+  }) => {
+    const { manager, device, logged, logText, keys } = await open()
+    const other = generateVapidKeys()
+    const first = await device(me, { vapidPublicKey: other.publicKey })
+    const second = await device(me, { vapidPublicKey: other.publicKey })
+    await device(me)
+    await manager.push.send(me, PAYLOAD)
+    const lines = logged.filter((entry) => JSON.stringify(entry.args).includes('VAPID'))
+    assert.lengthOf(lines, 1)
+    assert.equal(lines[0].level, 'warn')
+    assert.sameMembers((lines[0].args[0] as any).subscriptions, [first.id, second.id])
+    assert.match(String(lines[0].args[1]), /subscribe again/)
+    for (const secret of [other.publicKey, keys.publicKey, keys.privateKey]) {
+      assert.notInclude(logText(), secret)
+    }
   })
 
   // The stored endpoint is checked again with the subscribe route's own
