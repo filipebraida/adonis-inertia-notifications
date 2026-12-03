@@ -595,6 +595,15 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     if (subscribedOf(answer) !== true) throw new Error('The push subscription was not saved.')
   }
 
+  /**
+   * Removes the server's row of an endpoint a key replacement left behind,
+   * once the new subscription is saved; a failure is ignored.
+   */
+  const removeReplaced = async (endpoint: string | null): Promise<void> => {
+    if (endpoint === null) return
+    await http.pushUnsubscribe(endpoint).catch(() => {})
+  }
+
   const showDevices = (): void => {
     shownDevices = devices?.filter(({ id }) => !removing.has(id)) ?? null
     emit()
@@ -715,6 +724,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           await subscription.unsubscribe()
           await save(current, await subscribeBrowser(registration, replaceWith))
           if (current !== generation) return
+          // The old endpoint's row goes once the new one is saved (without
+          // a device cookie nothing else replaces it); a failure is left to
+          // the sender, which skips it as "another VAPID key".
+          await removeReplaced(subscription.endpoint)
           subscribed = true
         } catch (error) {
           if (current !== generation) return
@@ -1012,11 +1025,14 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           if (current !== generation) throw STALE
           const registration = await install(target)
           let subscription = await registration.pushManager.getSubscription()
+          // The endpoint of a subscription of this user replaced by this click.
+          let replaced: string | null = null
           if (subscription && !madeWith(subscription, key)) {
             // A subscription of an older key is replaced in the browser
             // only: the server's device goes when the new one is saved
             // (through the device cookie), never on a retry's guess.
             if (current !== generation) throw STALE
+            replaced = subscription.endpoint
             await subscription.unsubscribe()
             subscription = null
           }
@@ -1034,6 +1050,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
               if (changed === undefined) throw error
               if (current !== generation) throw STALE
               learnKey(target, changed)
+              if (subscription !== made) replaced = subscription.endpoint
               await subscription.unsubscribe()
               subscription = made = await subscribeBrowser(registration, base64UrlBytes(changed))
               await save(current, subscription)
@@ -1042,6 +1059,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
             // The browser and the server agree: what this click made goes.
             await made?.unsubscribe().catch(() => {})
             throw error
+          }
+          // Saved: the replaced subscription's row goes (see `check`).
+          if (current === generation && replaced !== subscription.endpoint) {
+            await removeReplaced(replaced)
           }
         })
         if (current !== generation) return

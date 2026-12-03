@@ -148,17 +148,38 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
   test('a job claiming an exemption the row does not have pushes nothing past the preference', async ({
     assert,
   }) => {
-    const { manager, device, service, job } = await queued({
+    const { manager, device, service, job, db } = await queued({
       ...WITH_PUSH_COLUMN,
       categories: { ...CATEGORIES, security: { label: 'Security', locked: true } },
     })
     await device(me)
     await manager.store(me, invoice().push())
     await manager.setPreferences(me, { preferences: { billing: { push: false } } })
-    await manager.push.deliver({ ...job(), exempt: true, critical: false } as PushJob)
+    // The job carries nothing about "locked": fields it does not define
+    // (an older job's `exempt`, a forged `locked`) are ignored.
+    await manager.push.deliver({
+      ...job(),
+      exempt: true,
+      locked: true,
+      category: 'security',
+      critical: false,
+    } as PushJob)
     assert.lengthOf(service.received, 0)
 
-    // A locked category is exempt from what the row and the config say.
+    // A locked category is exempt from what the row and the config say,
+    // even over a stored "off" (written before the category was locked):
+    // the preference read itself never denies a locked category.
+    const now = new Date()
+    await db.table('inbox_preferences').insert({
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      tenant_id: '',
+      category: 'security',
+      channel: 'push',
+      enabled: false,
+      created_at: now,
+      updated_at: now,
+    })
     await manager.store(me, invoice('Sign-in from a new device').category('security').push())
     assert.isFalse(job(1).critical)
     await manager.push.deliver(job(1))

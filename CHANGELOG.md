@@ -327,8 +327,11 @@ and [Web push](README.md#web-push).
 - After a 409 `vapid-key-changed`, the page uses the key the server told it
   instead of its prop's; "Turn on" handles that answer as the check of each
   page does (one replacement, then `failed`), and a retry saves the
-  subscription the browser holds without removing the server's device:
-  only `disable()` posts `/push/unsubscribe`.
+  subscription the browser holds without removing the server's device.
+  Once a replacement is saved, the page posts `/push/unsubscribe` for the
+  OLD endpoint only (a failure is ignored), so the owner keeps one row;
+  `/push/unsubscribe` forgets the device cookie only when it names that
+  endpoint (or none).
 
 #### Added: commands
 

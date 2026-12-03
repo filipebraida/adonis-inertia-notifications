@@ -442,6 +442,26 @@ test.group('HTTP | push', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
+  // Task 7 fix round 2: the page removes the old endpoint of a key
+  // replacement once the new one is saved: the cookie, which names the new
+  // one, stays.
+  test('POST /push/unsubscribe of another endpoint than the cookie names keeps the cookie', async ({
+    assert,
+  }) => {
+    const { as, push } = await setup()
+    const old = (await push.subscribe(me, browser(), { origin: ORIGIN, userAgent: null }))!
+    const body = browser()
+    const saved = await as('1').post('/push/subscribe', body)
+    const res = await as('1', deviceCookie(saved)!.header).post('/push/unsubscribe', {
+      endpoint: old.endpoint,
+    })
+    assert.deepEqual(res.body, { subscribed: false })
+    assert.isNull(deviceCookie(res))
+    assert.deepEqual(await idsOf(push, me), [
+      (await push.device(me, endpointHash(body.endpoint)))!.id,
+    ])
+  })
+
   // Decision 13: the browser holding the endpoint proves it is its own.
   test('POST /push/release removes an endpoint whoever owns it', async ({ assert }) => {
     const { as, push } = await setup()

@@ -615,6 +615,8 @@ test.group('push store | the check of each page', () => {
       `browser unsubscribe ${previous.endpoint}`,
       'browser subscribe',
       'post /push/subscribe',
+      // Saved: the old endpoint's row goes (round 2 of Task 7's fixes).
+      'post /push/unsubscribe',
     ])
     assert.equal(t.requests[0].data?.refresh, true)
     assert.equal(t.requests[0].data?.applicationServerKey, PREVIOUS_KEY)
@@ -1919,6 +1921,8 @@ test.group('push store | fix wave A, key rotation', () => {
       `browser unsubscribe ${previous.endpoint}`,
       'browser subscribe',
       'post /push/subscribe',
+      // Saved: the old endpoint's row goes (round 2 of Task 7's fixes).
+      'post /push/unsubscribe',
     ])
     assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(NEW_KEY))
     assert.equal(t.requests[1].data?.applicationServerKey, NEW_KEY)
@@ -2182,4 +2186,82 @@ test.group('push store | the person across pages without push', () => {
       assert.isTrue(t.state().available)
     })
   }
+})
+
+// Task 7 fix round 2: after a `vapid-key-changed` replacement, the old
+// endpoint's row goes once the new subscription is saved (without a device
+// cookie nothing else replaces it): never before, never the new one, and a
+// failure of that cleanup changes nothing.
+test.group('push store | the old endpoint after a key replacement', () => {
+  const NEW_KEY = encode(Array.from({ length: 65 }, (_, index) => (index * 3 + 17) % 256))
+  const keyChanged = (): HttpResponseLike => ({
+    status: 409,
+    headers: { 'content-type': 'application/json' },
+    data: { message: 'another key', reason: 'vapid-key-changed', publicKey: NEW_KEY },
+  })
+
+  /** A server without the device cookie: one row per endpoint, nothing replaced by `previous`. */
+  const server =
+    (rows: Set<string>, cleanup: HttpResponseLike | null = null) =>
+    (req: any) => {
+      if (req.url.endsWith('/push/unsubscribe')) {
+        if (cleanup) return cleanup
+        rows.delete(req.data?.endpoint as string)
+        return subscribed(false)
+      }
+      if (!req.url.endsWith('/push/subscribe')) return subscribed(true)
+      if (req.data?.applicationServerKey !== NEW_KEY) return keyChanged()
+      rows.add(req.data.endpoint as string)
+      return subscribed(true)
+    }
+
+  test('the check: the owner keeps exactly one row, the new one', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const old = b.installed().subscribed()
+    const rows = new Set<string>([old.endpoint])
+    const t = tab(b, settings(true), server(rows))
+    await settle()
+    const held = b.registration()!.subscription!
+    assert.notEqual(held.endpoint, old.endpoint)
+    assert.deepEqual([...rows], [held.endpoint])
+    assert.deepEqual(t.urls(), [
+      'post /push/subscribe',
+      'post /push/subscribe',
+      'post /push/unsubscribe',
+    ])
+    assert.deepEqual(t.requests[2].data, { endpoint: old.endpoint })
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('turning on after a rotation: one row, the new one', async ({ assert }) => {
+    // The browser holds the old key's subscription the server knows; the
+    // page has not checked it (notifications not allowed yet).
+    const b = browser({ permission: 'default', prompt: 'granted' })
+    const old = b.installed().subscribed()
+    const rows = new Set<string>([old.endpoint])
+    const t = tab(b, settings(true), server(rows))
+    await settle()
+    assert.deepEqual(t.urls(), [])
+    await t.store.enable()
+    const held = b.registration()!.subscription!
+    assert.deepEqual([...rows], [held.endpoint])
+    assert.deepEqual(t.urls(), [
+      'post /push/subscribe',
+      'post /push/subscribe',
+      'post /push/unsubscribe',
+    ])
+    assert.deepEqual(t.requests[2].data, { endpoint: old.endpoint })
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('a cleanup that fails is ignored: push is on', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const old = b.installed().subscribed()
+    const rows = new Set<string>([old.endpoint])
+    const t = tab(b, settings(true), server(rows, failed))
+    await settle()
+    assert.include(t.urls(), 'post /push/unsubscribe')
+    assert.isTrue(t.state().subscribed)
+    assert.isNull(t.state().request)
+  })
 })

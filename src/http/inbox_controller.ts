@@ -330,12 +330,17 @@ export class InboxController {
     return { subscribed: true }
   })
 
-  /** Removes the user's subscription of the endpoint and forgets the device cookie. */
+  /**
+   * Removes the user's subscription of the endpoint, and forgets the
+   * device cookie unless it names another endpoint (the page removing the
+   * old endpoint of a key replacement keeps the new one's cookie).
+   */
   pushUnsubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
     this.#ensurePush()
     const { endpoint } = await pushEndpointValidator.validate(ctx.request.all())
     await this.manager.push.unsubscribe(target, endpoint)
-    forgetDevice(ctx)
+    const current = deviceHashOf(ctx)
+    if (current === null || current === endpointHash(endpoint)) forgetDevice(ctx)
     return { subscribed: false }
   })
 
