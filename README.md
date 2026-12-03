@@ -2483,7 +2483,10 @@ the shared prop has no `push` key and no service worker is registered.
 
    The private key is a secret: keep it out of version control and logs.
    Use the same pair on every server and in every environment that sends
-   to the same devices (see [Keys](#keys-rotation-and-environments)).
+   to the same devices (see [Keys](#keys-rotation-and-environments)). Add
+   the three names, without values, to your `.env.example`
+   (`VAPID_PUBLIC_KEY=`, `VAPID_PRIVATE_KEY=`, `VAPID_SUBJECT=`), so the
+   next machine and the deploy know they exist.
 
 2. **Declare them** as optional, so a machine without them boots (push is
    then off there):
@@ -2597,6 +2600,11 @@ the shared prop has no `push` key and no service worker is registered.
    the links) and says how to fix what fails. Then turn push on in a
    browser, close every tab of the app, and run
    `node ace inbox:push:test <user id>`: the test push should show.
+
+   Run `node ace inbox:push:check` in your production deploy too. With
+   the three variables all unset the app boots with push silently off,
+   and says so in one boot log line only; the check exits with 1 then,
+   so a deploy that forgot them fails instead.
 
 `node ace inbox:push:check` passes and nothing shows? See
 [Troubleshooting](#troubleshooting-web-push).
