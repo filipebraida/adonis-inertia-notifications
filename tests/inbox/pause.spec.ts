@@ -4,7 +4,6 @@ import { errors } from '../../index.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { MARK_CRITICAL } from '../../src/inbox/internal.js'
-import { InboxPreference } from '../../src/inbox/models/inbox_preference.js'
 import type {
   InboxBroadcaster,
   InboxConfig,
@@ -536,8 +535,8 @@ test.group('Pause | arrivals', (group) => {
   }) => {
     const { db, manager, logged, quietRow } = await setup()
     await manager.pause(me, from(HOUR))
-    const table = InboxPreference.table
-    InboxPreference.table = 'inbox_preferences_missing'
+    const table = manager.config.preferencesTable
+    manager.config.preferencesTable = 'inbox_preferences_missing'
     const ids: string[] = []
     try {
       ids.push((await manager.store(me, comment('Outside')))!.id)
@@ -549,7 +548,7 @@ test.group('Pause | arrivals', (group) => {
         assert.equal(Number(found.n), 2)
       })
     } finally {
-      InboxPreference.table = table
+      manager.config.preferencesTable = table
     }
     // Stored with sound. (Their announcements read the counts, which read
     // the pause from the same missing table: that read fails as any counts
@@ -610,8 +609,8 @@ test.group('Pause | fail open in a nested transaction', (group) => {
   }) => {
     const { db, manager, logged } = await setup()
     await manager.pause(me, from(HOUR))
-    const table = InboxPreference.table
-    InboxPreference.table = 'inbox_preferences_missing'
+    const table = manager.config.preferencesTable
+    manager.config.preferencesTable = 'inbox_preferences_missing'
     try {
       await db.transaction(async (outer) => {
         await manager.store(me, comment('Outer').useTransaction(outer))
@@ -624,7 +623,7 @@ test.group('Pause | fail open in a nested transaction', (group) => {
         assert.equal(Number(found.n), 2)
       })
     } finally {
-      InboxPreference.table = table
+      manager.config.preferencesTable = table
     }
     const rows = await db.from('inbox_notifications').select('id')
     assert.lengthOf(rows, 2)

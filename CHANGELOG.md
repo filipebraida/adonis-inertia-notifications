@@ -172,6 +172,9 @@ See [Preferences](README.md#preferences) and [Pausing](README.md#pausing).
 
 #### Added
 
+- **`preferencesTable`** (default `inbox_preferences`): the table of the
+  preferences and the pause is configurable, as `table` and `mutesTable`
+  are (the published migrations create the default name).
 - **Preferences config.** The `categories` entries take `description`,
   `channels` (the preference channels offered, every one by default),
   `group`, `locked` (always sent, no switch; wins over `optIn`) and

@@ -70,6 +70,10 @@ export default defineConfig({
   // 'inbox_mutes': if you change it here, rename it in the migration too.
   // mutesTable: 'inbox_mutes',
 
+  // Table of the preferences and the pause. The published migrations
+  // hardcode 'inbox_preferences': if you change it here, rename it there too.
+  // preferencesTable: 'inbox_preferences',
+
   // At most limit notifications of a category reach a recipient every
   // seconds; the rest are stored and arrive quietly. Needs @adonisjs/limiter
   // (node ace add @adonisjs/limiter). Off by default.

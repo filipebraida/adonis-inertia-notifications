@@ -73,7 +73,6 @@ import {
 } from './models/inbox_notification.js'
 import { ANY } from '../define_config.js'
 import { translatorOf, type Translator } from '../i18n.js'
-import { InboxPreference } from './models/inbox_preference.js'
 import {
   activePause,
   changesOf,
@@ -2168,7 +2167,7 @@ export class InboxManager {
   /** The target's preference rows in its tenant: the one query of every read. */
   async #storedPreferences(client: QueryClientContract, target: NotifiableRef) {
     const rows = await client
-      .from(InboxPreference.table)
+      .from(this.config.preferencesTable)
       .where(ownerScope(target))
       .select('category', 'channel', 'enabled')
     return new StoredPreferences(rows)
@@ -2194,7 +2193,7 @@ export class InboxManager {
       try {
         await client
           .knexQuery()
-          .table(InboxPreference.table)
+          .table(this.config.preferencesTable)
           .insert(
             sorted.map(([category, channel, enabled]) => ({
               ...owner,
@@ -2294,7 +2293,7 @@ export class InboxManager {
   /** The end of the owner's pause running at `now`, or `null`: one small query. */
   async #readPause(client: QueryClientContract, target: NotifiableRef, now: number) {
     const row = await client
-      .from(InboxPreference.table)
+      .from(this.config.preferencesTable)
       .where({ ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY })
       .select('settings')
       .first()
@@ -2321,7 +2320,7 @@ export class InboxManager {
     change: (settings: Record<string, unknown>) => Record<string, unknown> | null
   ): Promise<Record<string, unknown> | null> {
     const where = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
-    const table = InboxPreference.table
+    const table = this.config.preferencesTable
     const rewrite = async (trx: TransactionClientContract) => {
       const seen = await trx.from(table).where(where).select('id').first()
       if (!seen) {

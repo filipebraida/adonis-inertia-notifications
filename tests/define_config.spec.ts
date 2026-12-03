@@ -27,6 +27,7 @@ test.group('defineConfig', () => {
       tabs: [],
       selectable: true,
       mutesTable: 'inbox_mutes',
+      preferencesTable: 'inbox_preferences',
       throttle: {},
       throttleStore: null,
       preferences: null,
@@ -64,6 +65,16 @@ test.group('defineConfig', () => {
   test('the mutes table defaults to inbox_mutes', ({ assert }) => {
     assert.equal(defineConfig().mutesTable, 'inbox_mutes')
     assert.equal(defineConfig({ mutesTable: 'app_mutes' }).mutesTable, 'app_mutes')
+  })
+
+  // Final review M8: fails if the preferences table name stops defaulting or ignores the
+  // config, as the inbox and mutes tables are configurable.
+  test('the preferences table defaults to inbox_preferences', ({ assert }) => {
+    assert.equal(defineConfig().preferencesTable, 'inbox_preferences')
+    assert.equal(
+      defineConfig({ preferencesTable: 'app_preferences' }).preferencesTable,
+      'app_preferences'
+    )
   })
 
   // Fails if a valid throttle or its store stop reaching the resolved config.

@@ -127,8 +127,8 @@ the table and migrate again; the
 [CHANGELOG](CHANGELOG.md) has the steps.
 
 The migrations create the default table names (`inbox_notifications`,
-`inbox_mutes`) and `inbox_preferences`, whose name is fixed. With another
-`table` or `mutesTable` in `config/inbox.ts`, edit the published
+`inbox_mutes`, `inbox_preferences`). With another `table`, `mutesTable`
+or `preferencesTable` in `config/inbox.ts`, edit the published
 migrations before running them.
 
 ### Upgrading an existing install (`inbox_lifecycle`)
@@ -201,7 +201,8 @@ connection in `config/database.ts`, or `database/migrations`), only when
 the create migration does not create the table and no
 `*_inbox_preferences.ts` is there yet. Or copy
 `stubs/make/migration/inbox_preferences.stub` of the package by hand. It
-creates `inbox_preferences`, whose name is fixed:
+creates `inbox_preferences` (for another `preferencesTable`, edit it
+before running it):
 
 - `id`; `notifiable_type`, `notifiable_id` and `tenant_id` (100
   characters, the tenant `''` when there is none); `category` and
@@ -1838,6 +1839,8 @@ export default defineConfig({
   selectable: true,
   // the table of muted threads (see "Muting threads")
   mutesTable: 'inbox_mutes',
+  // the table of the preferences and the pause (see "Preferences")
+  preferencesTable: 'inbox_preferences',
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,

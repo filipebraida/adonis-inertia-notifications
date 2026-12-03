@@ -5,6 +5,7 @@ import { defineConfig } from '../src/define_config.js'
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
+import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { createThrottle, type LimiterManagerLike } from '../src/inbox/throttle.js'
@@ -27,6 +28,7 @@ export default class NotificationsProvider {
     const manager = await this.app.container.make('inbox.manager')
     InboxNotification.table = manager.config.table
     InboxMute.table = manager.config.mutesTable
+    InboxPreference.table = manager.config.preferencesTable
     await this.#checkTabMeta(manager)
     await this.#warnUnknownChannels(manager)
     await this.#wireThrottle(manager)

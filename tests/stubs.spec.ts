@@ -130,6 +130,7 @@ test.group('stubs', () => {
     // the throttle must be there to uncomment.
     assert.include(output, 'snooze: true, mute: true')
     assert.include(output, "// mutesTable: 'inbox_mutes'")
+    assert.include(output, "// preferencesTable: 'inbox_preferences'")
     assert.include(output, '// throttle: {')
     assert.include(output, "// throttleStore: 'redis'")
     assert.include(output, 'All, Unread, Snoozed and Archived')

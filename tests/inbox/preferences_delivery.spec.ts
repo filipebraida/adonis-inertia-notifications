@@ -6,7 +6,6 @@ import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { inboxChannel } from '../../src/inbox/inbox_channel.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
-import { InboxPreference } from '../../src/inbox/models/inbox_preference.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
@@ -691,12 +690,12 @@ test.group('Preferences | delivery', (group) => {
   test("the inbox channel's own read that fails stores and logs", async ({ assert }) => {
     const { facteur, manager, sent, rows, logged } = await setup()
     await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
-    const table = InboxPreference.table
-    InboxPreference.table = 'inbox_preferences_missing'
+    const table = manager.config.preferencesTable
+    manager.config.preferencesTable = 'inbox_preferences_missing'
     try {
       await facteur.notification(InvoicePaidWithoutRules).params({}).to(member).send()
     } finally {
-      InboxPreference.table = table
+      manager.config.preferencesTable = table
     }
 
     assert.sameMembers(sent, ['inbox', 'fake'])
@@ -1072,8 +1071,8 @@ test.group('Preferences | fail open in a transaction', (group) => {
   test("a failed read leaves the caller's transaction usable and stores", async ({ assert }) => {
     const { db, facteur, manager, logged } = await setup()
     await manager.setPreferences(me, { preferences: { billing: { inbox: false } } })
-    const table = InboxPreference.table
-    InboxPreference.table = 'inbox_preferences_missing'
+    const table = manager.config.preferencesTable
+    manager.config.preferencesTable = 'inbox_preferences_missing'
     try {
       await db.transaction(async (trx) => {
         const row = await manager.store(
@@ -1091,7 +1090,7 @@ test.group('Preferences | fail open in a transaction', (group) => {
         assert.equal(Number(found.n), 2)
       })
     } finally {
-      InboxPreference.table = table
+      manager.config.preferencesTable = table
     }
 
     const rows = await db.from('inbox_notifications').select('type')

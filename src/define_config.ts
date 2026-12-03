@@ -458,6 +458,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     tabs: [...(config.tabs ?? [])],
     selectable: config.selectable ?? true,
     mutesTable: config.mutesTable ?? 'inbox_mutes',
+    preferencesTable: config.preferencesTable ?? 'inbox_preferences',
     throttle: { ...config.throttle },
     throttleStore: config.throttleStore ?? null,
     preferences,

@@ -26,6 +26,8 @@ export default defineConfig({
   selectable: true,
   // the table of muted threads (see "Muting threads")
   mutesTable: 'inbox_mutes',
+  // the table of the preferences and the pause (see "Preferences")
+  preferencesTable: 'inbox_preferences',
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,

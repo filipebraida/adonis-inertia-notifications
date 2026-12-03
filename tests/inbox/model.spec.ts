@@ -130,6 +130,41 @@ test.group('InboxNotification', () => {
     await teardownApp(again)
   })
 
+  // Fails if the provider stops pointing the preference model at `preferencesTable`.
+  test('the provider applies the configured preferences table', async ({ assert }) => {
+    const { app } = await setupApp({ inbox: { preferencesTable: 'other_preferences' } })
+    assert.equal(InboxPreference.table, 'other_preferences')
+    await teardownApp(app)
+    const { app: again } = await setupApp()
+    assert.equal(InboxPreference.table, 'inbox_preferences')
+    await teardownApp(again)
+  })
+
+  // Fails if the manager writes the preferences to the default table whatever the config.
+  test('the manager writes the preferences to the configured table', async ({ assert }) => {
+    const inbox = {
+      categories: { billing: { label: 'Billing' } },
+      preferences: { channels: { inbox: {} } },
+    }
+    const target = { type: 'users', id: '1', tenantId: null }
+    const update = { preferences: { billing: { inbox: false } } }
+    const { app } = await setupApp({ inbox: { ...inbox, preferencesTable: 'absent' } })
+    try {
+      const manager = await app.container.make('inbox.manager')
+      await assert.rejects(() => manager.setPreferences(target, update))
+    } finally {
+      await teardownApp(app)
+    }
+    const { app: again } = await setupApp({ inbox })
+    try {
+      const other = await again.container.make('inbox.manager')
+      await other.setPreferences(target, update)
+      assert.isFalse(await other.allows(target, 'billing', 'inbox'))
+    } finally {
+      await teardownApp(again)
+    }
+  })
+
   test('the provider applies the configured table name', async ({ assert }) => {
     const { app } = await setupApp({ inbox: { table: 'inbox_notifications' } })
     assert.equal(InboxNotification.table, 'inbox_notifications')

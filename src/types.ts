@@ -169,6 +169,12 @@ export interface InboxConfig {
    */
   mutesTable?: string
   /**
+   * The table of the preferences and the pause. Defaults to
+   * `inbox_preferences`. The published migrations create that name: for
+   * another one, edit them before running them.
+   */
+  preferencesTable?: string
+  /**
    * At most `limit` notifications of a category reach a notifiable every
    * `seconds`; the rest are stored as throttled and arrive quietly (counted
    * and listed, no toast). Keys are category keys (configured ones, once
