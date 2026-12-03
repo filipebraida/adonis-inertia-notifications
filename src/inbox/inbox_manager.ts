@@ -952,12 +952,18 @@ export class InboxManager {
    * most, then reads on whatever `db.connection()` gives. A finished
    * transaction still given after that fails the read, which fails closed
    * (logged, no push).
+   *
+   * On the write connection: the row was committed a moment ago, and a
+   * read replica that has not applied it yet would answer "no such row",
+   * which drops the push without a word. A global transaction is still
+   * given first (Lucid checks it before the mode).
    */
   async #connectionAfterCommit(): Promise<QueryClientContract> {
-    let client = this.db.connection()
+    const primary = () => this.db.connection(undefined, { mode: 'write' })
+    let client = primary()
     for (let turn = 0; turn < 3 && finished(client); turn++) {
       await new Promise<void>((resolve) => setImmediate(resolve))
-      client = this.db.connection()
+      client = primary()
     }
     return client
   }

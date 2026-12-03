@@ -3,6 +3,7 @@ import { test } from '@japa/runner'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { MARK_CRITICAL } from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef, PushJob } from '../../src/types.js'
+import { replicaBehind } from '../helpers.js'
 import { pushApp, type PushApp } from './push_app.js'
 
 /**
@@ -123,6 +124,27 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     for (const send of sends) await send()
     assert.lengthOf(service.received, 1)
     assert.isDefined(kept)
+  })
+
+  // Final re-review N-1: the re-read right after the commit runs on the
+  // write connection. A read replica that has not applied the insert yet
+  // would answer "no such row" and drop the push without a word.
+  test('the in-process send and deliver(job) read the row on the write connection, never a lagging replica', async ({
+    assert,
+  }) => {
+    const { manager, db, device, service, sends, job } = await queued(WITH_PUSH_COLUMN)
+    await device(me)
+    await manager.store(me, invoice().push())
+    const replica = replicaBehind(db, [manager.config.table, 'inbox_preferences'])
+    try {
+      await sends[0]()
+      assert.lengthOf(service.received, 1)
+      await manager.push.deliver(job())
+      assert.lengthOf(service.received, 2)
+    } finally {
+      replica.restore()
+    }
+    assert.deepEqual(replica.hidden, [])
   })
 
   test('a quiet row pushes nothing, nor one of another owner or tenant', async ({ assert }) => {

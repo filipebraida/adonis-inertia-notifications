@@ -252,3 +252,44 @@ export async function blockedOrSettled(db: Database, pending: Promise<unknown>):
   done = true
   await blocked.catch(() => {})
 }
+
+const WRITE_METHODS = new Set(['insert', 'update', 'del', 'delete', 'truncate'])
+
+/**
+ * A read replica that has not caught up, on any database: from now on,
+ * every client `db.connection()` hands out in `dual` (or `read`) mode
+ * answers a read of one of `tables` with no rows, as a replica that has
+ * not applied the last commit does. A write-mode client
+ * (`db.connection(name, { mode: 'write' })`) and a transaction read the
+ * real rows. Writes are never touched. `hidden` lists each read the
+ * replica answered; `restore()` puts `db.connection` back.
+ */
+export function replicaBehind(db: Database, tables: string[]) {
+  const original = db.connection
+  const hidden: string[] = []
+  ;(db as any).connection = function (name?: string, options?: { mode?: 'read' | 'write' }) {
+    const client = original.call(db, name, options)
+    if (client.isTransaction || options?.mode === 'write') return client
+    const knexQuery = client.knexQuery.bind(client)
+    ;(client as any).knexQuery = () => {
+      const builder: any = knexQuery()
+      const then = builder.then
+      builder.then = function (this: any, resolve: any, reject: any) {
+        const table = this._single?.table
+        if (!WRITE_METHODS.has(this._method) && tables.includes(table)) {
+          hidden.push(table)
+          return Promise.resolve([]).then(resolve, reject)
+        }
+        return then.call(this, resolve, reject)
+      }
+      return builder
+    }
+    return client
+  }
+  return {
+    hidden,
+    restore: () => {
+      delete (db as any).connection
+    },
+  }
+}
