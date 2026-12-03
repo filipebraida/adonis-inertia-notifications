@@ -208,6 +208,8 @@ test.group('public exports', () => {
       'pausedLine',
       'preferencesTable',
       'preferencesView',
+      // The tag of an item on a device, shared with the server (Stage 5, decision 12).
+      'pushTagOf',
       'receives',
       'requestNotificationPermission',
       'resolveIcon',

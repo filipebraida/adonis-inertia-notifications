@@ -35,9 +35,19 @@ export const INBOX_VERDICT: unique symbol = Symbol.for('adonis-inertia-notificat
  * The inbox verdict `withInboxRules()` recorded for one owner. `holdsOnce`:
  * the class has a channel builder other than `asInboxMessage`, so another
  * channel depends on a `once()` key and `store()` keeps it in a hidden row
- * when the inbox is switched off.
+ * when the inbox is switched off. `push`: see below.
  */
-export type InboxVerdict = { target: NotifiableRef; allowed: boolean; holdsOnce?: boolean }
+export type InboxVerdict = {
+  target: NotifiableRef
+  allowed: boolean
+  holdsOnce?: boolean
+  /**
+   * The owner's verdict for web push (the column covering `push`), read in
+   * the same query, so the push after the commit reads nothing again.
+   * Absent when no column covers it, or from an older copy of the package.
+   */
+  push?: boolean
+}
 
 /**
  * `withInboxRules()` resolved a category the config marks `locked` (from

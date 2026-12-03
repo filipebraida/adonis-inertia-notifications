@@ -61,6 +61,8 @@ export function registerInboxRoutes(
   // The shared prop reads the url through the registry, so the code that
   // only needs the config (the toast middleware) never imports this module.
   setInboxUrlResolver(() => inboxUrl(manager))
+  // The base of a push's `open` link, as registered.
+  manager.push.useInboxUrl(() => inboxUrl(manager))
   const controller = new InboxController(manager)
   // An id that is not a UUID never matches, so it falls through to 404
   // without touching the database.

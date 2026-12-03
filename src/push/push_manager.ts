@@ -21,8 +21,12 @@ import type {
   PushSubscribeRequest,
   ResolvedInboxConfig,
 } from '../types.js'
+import type { Translator } from '../i18n.js'
+import type { InboxNotification } from '../inbox/models/inbox_notification.js'
 import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } from './endpoint.js'
 import { PushSubscription } from './models/push_subscription.js'
+import { buildPayload } from './payload.js'
+import { PushSender, type PushPayloadSource, type PushResult } from './sender.js'
 
 /**
  * The device cookie: signed, `httpOnly`, `sameSite: lax`, one year. It
@@ -101,12 +105,19 @@ export class PushManager {
   #workerUrl: (() => string) | null = null
   /** Test hook: runs after `subscribe` wrote its row, before it reads it back. */
   #afterUpsert: (() => Promise<void>) | null = null
+  #inboxUrl: (() => string) | null = null
+  #translator: (() => Promise<PushTranslation>) | null = null
+  /** The sends started and not yet settled (`settled()`). */
+  #inFlight = new Set<Promise<void>>()
+  readonly #sender: PushSender
 
   constructor(
     readonly config: ResolvedInboxConfig,
     protected db: Database,
     protected logger?: Logger
-  ) {}
+  ) {
+    this.#sender = new PushSender(config, db, logger)
+  }
 
   /** Whether push is configured. */
   get enabled(): boolean {
@@ -243,6 +254,120 @@ export class PushManager {
       afterUpsert: (hook: (() => Promise<void>) | null) => {
         this.#afterUpsert = hook
       },
+      /** Sends through this instead of the global `fetch` (a local fake push service). */
+      useFetch: (fetcher: Parameters<PushSender['useFetch']>[0]) => this.#sender.useFetch(fetcher),
+      useTimeout: (ms: number) => this.#sender.useTimeout(ms),
+    }
+  }
+
+  /**
+   * Sends a push to every device of the target's person now, and answers
+   * what happened to each (see `PushSender`): `payload` is one for every
+   * device, or made per base url (`push.url`, else the origin the device
+   * subscribed from). No result while push is off or without a device.
+   * Inbox notifications are pushed by the inbox itself (`InboxMessage.push()`).
+   */
+  send(target: NotifiableRef, payload: PushPayloadSource): Promise<PushResult[]> {
+    return this.#sender.send(target, payload)
+  }
+
+  /**
+   * Pushes a stored inbox row to its owner's devices: its payload built
+   * per device (`buildPayload`), in the app's default locale.
+   *
+   * @internal The inbox calls it once the row is committed.
+   */
+  async deliver(target: NotifiableRef, row: InboxNotification): Promise<void> {
+    const { translator, lang } = await this.#translation()
+    const inboxPath = this.#inboxUrl?.()
+    await this.#sender.send(target, (base) =>
+      buildPayload(row, this.config, base, {
+        translator,
+        lang,
+        ...(inboxPath === undefined ? {} : { inboxPath }),
+      })
+    )
+  }
+
+  /**
+   * Runs a push's sending after the commit, not awaited by the send
+   * (decision 9 of Stage 5): through `push.dispatch` when the app gave
+   * one, else right away. Whatever fails is logged, never thrown: the inbox
+   * write is already done. `settled()` waits for it.
+   *
+   * @internal
+   */
+  dispatch(send: () => Promise<void>): void {
+    const run = (): Promise<void> => {
+      const running = (async () => {
+        try {
+          await send()
+        } catch (error) {
+          this.logger?.error(
+            { err: error },
+            'adonis-inertia-notifications: a push failed; the notification was stored'
+          )
+        }
+      })()
+      this.#inFlight.add(running)
+      void running.finally(() => this.#inFlight.delete(running))
+      return running
+    }
+    const hook = this.config.push?.dispatch ?? null
+    if (hook === null) {
+      void run()
+      return
+    }
+    try {
+      hook(run)
+    } catch (error) {
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: "push.dispatch" threw; the push was not sent'
+      )
+    }
+  }
+
+  /**
+   * Settles once every push started so far (and any it waits for) is done:
+   * for a script that exits right after sending, and for tests. Never rejects.
+   */
+  async settled(): Promise<void> {
+    while (this.#inFlight.size > 0) await Promise.allSettled([...this.#inFlight])
+  }
+
+  /**
+   * Where the inbox routes were registered (set by `router.notifications()`):
+   * the base of a push's `open` link.
+   *
+   * @internal
+   */
+  useInboxUrl(resolver: (() => string) | null): void {
+    this.#inboxUrl = resolver
+  }
+
+  /**
+   * How a push's texts are translated: the app's default locale, set by the
+   * provider when the app has `@adonisjs/i18n`.
+   *
+   * @internal
+   */
+  useTranslator(resolver: (() => Promise<PushTranslation>) | null): void {
+    this.#translator = resolver
+  }
+
+  async #translation(): Promise<PushTranslation> {
+    if (this.#translator === null || this.config.translate === false) {
+      return { translator: null, lang: null }
+    }
+    try {
+      return await this.#translator()
+    } catch (error) {
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: the push translator failed; sending untranslated'
+      )
+      return { translator: null, lang: null }
     }
   }
 
@@ -376,6 +501,9 @@ export class PushManager {
 }
 
 type PersonScope = { notifiable_type: string; notifiable_id: string }
+
+/** The translator of a push's texts and its language (BCP 47). */
+export type PushTranslation = { translator: Translator; lang: string | null }
 
 /** The owner columns of a device: the person, in no tenant (decision 10 of Stage 5). */
 function personScope(target: NotifiableRef): PersonScope {

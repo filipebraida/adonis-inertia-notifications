@@ -14,6 +14,7 @@ import type {
 } from '../types.js'
 import type { InboxNotification } from './models/inbox_notification.js'
 import { matchingTabs } from './tab_match.js'
+import { pushTagOf } from '../push/tag.js'
 
 export type { InboxCounts, InboxItem }
 
@@ -127,6 +128,7 @@ export function serializeItem(
     actors,
     actorCount,
     total,
+    tag: pushTagOf(row),
   }
 }
 

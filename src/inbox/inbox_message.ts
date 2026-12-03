@@ -42,6 +42,7 @@ export class InboxMessage {
   #quiet = false
   #mention = false
   #critical = false
+  #push = false
   #inboxVerdict: InboxVerdict | null = null
   #locked = false
   #actorKey: string | null = null
@@ -216,6 +217,19 @@ export class InboxMessage {
   }
 
   /**
+   * Also pushes the notification to the recipient's devices (web push),
+   * once it is stored and committed: not when it arrives quietly (`quiet()`,
+   * a pause, over its category's throttle), nor when the recipient switched
+   * the category off for the push column of the preferences, nor while
+   * `push` is not configured. A critical message or a locked category pushes
+   * during a pause. `push(false)` takes it back.
+   */
+  push(on: boolean = true): this {
+    this.#push = on
+    return this
+  }
+
+  /**
    * Derives type and category from the Facteur notification class. Whatever
    * `.type()` or `.category()` already set is not overwritten, so the
    * explicit call always wins, in any order. Facteur's `critical` (which
@@ -270,6 +284,11 @@ export class InboxMessage {
     return this.#quiet
   }
 
+  /** Whether `push()` asked for a web push. */
+  wantsPush(): boolean {
+    return this.#push
+  }
+
   isMention(): boolean {
     return this.#mention
   }
@@ -287,11 +306,22 @@ export class InboxMessage {
 
   /**
    * @internal `withInboxRules()` read the owner's preferences for this send:
-   * whether the `inbox` channel is on for that owner, and whether another
-   * channel of the class depends on a `once()` key (`holdsOnce`).
+   * whether the `inbox` channel is on for that owner, whether another
+   * channel of the class depends on a `once()` key (`holdsOnce`), and the
+   * verdict of the `push` column when a column covers it.
    */
-  [MARK_INBOX_VERDICT](target: NotifiableRef, allowed: boolean, holdsOnce = false): this {
-    this.#inboxVerdict = { target: { ...target }, allowed, holdsOnce }
+  [MARK_INBOX_VERDICT](
+    target: NotifiableRef,
+    allowed: boolean,
+    holdsOnce = false,
+    push?: boolean
+  ): this {
+    this.#inboxVerdict = {
+      target: { ...target },
+      allowed,
+      holdsOnce,
+      ...(push === undefined ? {} : { push }),
+    }
     return this
   }
 

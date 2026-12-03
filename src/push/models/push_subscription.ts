@@ -28,8 +28,11 @@ export class PushSubscription extends BaseModel {
   @column()
   declare endpointHash: string
 
-  /** The browser's P-256 public key, URL-safe base64. */
-  @column()
+  /**
+   * The browser's P-256 public key, URL-safe base64. Named explicitly: the
+   * snake case of `p256dh` would be `p_256_dh`.
+   */
+  @column({ columnName: 'p256dh' })
   declare p256dh: string
 
   /** The browser's 16-byte secret, URL-safe base64. */

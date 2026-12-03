@@ -72,7 +72,7 @@ import {
   InboxNotification,
   type StoredActor,
 } from './models/inbox_notification.js'
-import { ANY } from '../define_config.js'
+import { ANY, PUSH_CHANNEL } from '../define_config.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import {
   activePause,
@@ -342,6 +342,17 @@ const MOVED: unique symbol = Symbol('moved')
  */
 function isNested(trx: TransactionClientContract): boolean {
   return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
+}
+
+/**
+ * The outermost transaction of a savepoint, as knex holds it: its
+ * `executionPromise` settles once it committed or rolled back.
+ */
+function rootTransaction(trx: TransactionClientContract): { executionPromise: Promise<unknown> } {
+  type Knex = { parentTransaction?: Knex; executionPromise: Promise<unknown> }
+  let current = trx.knexClient as unknown as Knex
+  while (current.parentTransaction) current = current.parentTransaction
+  return current
 }
 
 /** The owner of a row, as a target (no tenant is stored as ''). */
@@ -766,13 +777,85 @@ export class InboxManager {
         }
         if (throttled || quiet) opts.quiet = true
         await this.#announce(target, row.id, null, opts)
+        this.#pushAfter(target, message, row, opts.quiet === true, false)
       })
       return row
     }
     const throttled = await this.#countAndFlag(trx ?? this.db.connection(), target, message, row)
     if (throttled || quiet) opts.quiet = true
     await this.#announce(target, row.id, trx, opts)
+    if (!trx) {
+      this.#pushAfter(target, message, row, opts.quiet === true, false)
+    } else if (this.config.push !== null) {
+      // A savepoint: its release is no commit. The push waits for the
+      // outermost transaction to end, then sends only if the row is there.
+      const root = rootTransaction(trx)
+      void root.executionPromise.then(
+        () => this.#pushAfter(target, message, row, opts.quiet === true, true),
+        () => {}
+      )
+    }
     return row
+  }
+
+  /**
+   * After the reference's `Push::dispatchFor` and `Push::shouldPush`
+   * (`src/Push.php` of inertiaui/notifications).
+   *
+   * Pushes a delivery to its owner's devices (decision 8 of Stage 5), once
+   * committed and not awaited (`push.dispatch`, decision 9). Only when
+   * every one holds, the cheap ones first, so a send that does not push
+   * reads nothing:
+   *
+   * - push is configured, the message asked (`push()`) and the arrival is
+   *   not quiet (`quiet()`, a pause, over the throttle: decided by now);
+   * - the owner's preferences allow the `push` column for the row's
+   *   category: the verdict `withInboxRules()` read for this same owner
+   *   (one query for every channel), else one read here; never for a
+   *   critical message or a locked category;
+   * - after a savepoint (`verify`), the row is still there (the outer
+   *   transaction committed);
+   * - the owner has a device (read last, by `inbox.push`).
+   *
+   * Never for a skipped send (muted, switched off, a repeated `once()`,
+   * the hidden row that holds a `once()` key) nor for a wake: only `store()`
+   * delivers. Whatever fails is logged; the row stays stored.
+   */
+  #pushAfter(
+    target: NotifiableRef,
+    message: InboxMessage,
+    row: InboxNotification,
+    quiet: boolean,
+    verify: boolean
+  ): void {
+    if (quiet || this.config.push === null) return
+    // A message of an older copy of the package cannot ask.
+    if (typeof message.wantsPush !== 'function' || !message.wantsPush()) return
+    const exempt = message.isCritical() || this.#isLocked(message)
+    const decided: InboxVerdict | null =
+      typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
+    const pushVerdict =
+      decided !== null && sameOwner(decided.target, target) ? decided.push : undefined
+    this.push.dispatch(async () => {
+      const client = this.db.connection()
+      if (verify) {
+        const there = await client
+          .from(this.config.table)
+          .where('id', row.id)
+          .where(ownerScope(target))
+          .select('id')
+          .first()
+        if (!there) return
+      }
+      if (!exempt) {
+        // The category the row was stored with (a `notificationCategory()`
+        // that threw leaves no verdict: the push then follows the inbox).
+        const allowed =
+          pushVerdict ?? (await this.#allowsOn(client, target, row.category, PUSH_CHANNEL))
+        if (!allowed) return
+      }
+      await this.push.deliver(target, row)
+    })
   }
 
   /**

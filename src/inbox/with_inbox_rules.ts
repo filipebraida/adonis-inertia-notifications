@@ -6,6 +6,7 @@ import type { InboxTargets } from './inbox_channel.js'
 import { inboxTargetOf } from './inbox_channel.js'
 import { MARK_CRITICAL, MARK_INBOX_VERDICT, MARK_LOCKED } from './internal.js'
 import { isLockedCategory } from './preferences.js'
+import { PUSH_CHANNEL } from '../define_config.js'
 import type { NotifiableRef } from '../types.js'
 import { InboxMessage } from './inbox_message.js'
 
@@ -348,7 +349,10 @@ function switchOff(
     message[MARK_INBOX_VERDICT](
       owner,
       on.get('asInboxMessage') !== false,
-      hasOtherBuilder(notification)
+      hasOtherBuilder(notification),
+      // Web push is no Facteur channel: its column's verdict travels on the
+      // message, for the push the inbox sends once the row is committed.
+      verdicts[PUSH_CHANNEL]
     )
   }
 }

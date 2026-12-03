@@ -18,6 +18,7 @@ import { registerInboxRoutes, type InboxRoutesOptions } from '../src/http/routes
 import { setActiveManager, setInboxUrlResolver, setRouteUrlBuilder } from '../src/registry.js'
 import { ToastQueue } from '../src/toast/toast_queue.js'
 import type { InboxConfig, ResolvedInboxConfig } from '../src/types.js'
+import type { Translator } from '../src/i18n.js'
 import type { TransmitLike } from '../src/realtime/transmit_broadcaster.js'
 
 const managers = new WeakMap<Router, InboxManager>()
@@ -180,6 +181,18 @@ export default class NotificationsProvider {
     const problem = vapidKeyProblem(push.publicKey, push.privateKey)
     if (problem !== null) throw new E_INBOX_INVALID_CONFIG([problem])
     manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))
+    // A push is translated in the app's default locale (a stored row
+    // carries none), when the app has @adonisjs/i18n; resolved on the
+    // first push, not at boot.
+    if (this.app.container.hasBinding('i18n')) {
+      manager.push.useTranslator(async () => {
+        const i18n = (await this.app.container.make('i18n' as any)) as {
+          locale(locale?: string): Translator & { locale: string }
+        }
+        const translator = i18n.locale()
+        return { translator, lang: translator.locale }
+      })
+    }
   }
 
   /**

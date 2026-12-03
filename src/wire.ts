@@ -171,6 +171,13 @@ export type InboxItem = {
   actorCount: number
   /** How many notifications the item stands for: 1, or more once collapsed. */
   total: number
+  /**
+   * The item's tag on a device (decision 12 of Stage 5): the same for a
+   * keyed item (`k:…`) or a collapsing one (`g:…`) whatever its id, else the
+   * id. A push and a system notification with one tag replace each other.
+   * Read it with `pushTagOf(item)`; absent from a server older than it.
+   */
+  tag?: string
 }
 
 /**

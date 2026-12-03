@@ -32,6 +32,8 @@ export { InboxAbortedError, InboxHttpError, InboxTimeoutError } from './http.js'
 // action's toast stays away while it is on screen.
 export { claimActionErrors } from './action_error_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
+// The tag of an item on a device (decision 12 of Stage 5), shared with the server.
+export { pushTagOf } from '../../push/tag.js'
 export { isLocked, receives } from './preferences_store.js'
 export type { PreferencesState, PreferencesStore } from './preferences_store.js'
 export type {

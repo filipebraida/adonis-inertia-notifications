@@ -85,6 +85,16 @@ copyright (c) Protone Media B.V.:
   `refresh` rule (the reference's `Push.php`, `PushController.php` and
   `Models/PushSubscription.php`), the endpoint and key checks (its
   `SubscribePushRequest.php`, `Push::allowsEndpoint` and `KeyPair.php`);
+- the sending of web push (`src/push`): the `aes128gcm` payload encryption
+  of RFC 8291 (`src/push/encryption.ts`, the reference's
+  `WebPush/PayloadEncrypter.php`), the VAPID header of RFC 8292
+  (`src/push/vapid.ts`, its `WebPush/Vapid.php`), the Declarative Web Push
+  payload shortened to fit one record, and its icon (`src/push/payload.ts`,
+  its `WebPush/PushPayload.php`, `Push::payloadOf` and `Push::iconOf`), the
+  sender that removes the subscriptions a push service no longer knows and
+  skips the ones of another host or VAPID key (`src/push/sender.ts`, its
+  `WebPush/PushSender.php`), and when a stored notification is pushed (its
+  `Push::shouldPush`, in `InboxManager`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is
