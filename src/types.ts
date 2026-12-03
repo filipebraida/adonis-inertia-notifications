@@ -286,10 +286,12 @@ export interface InboxPushConfig {
    * none), so an app with, say, an `admin` guard and a `web` guard tells
    * admin 1 from user 1.
    *
-   * The `type` must equal the stored notifiable type exactly (the same
-   * case): it is not guessed. The `id` is compared as a string
-   * (`String(id)`, as the inbox stores it), so a number or a bigint names
-   * the same owner as its digits.
+   * The `type` must be the stored notifiable type, written the same way:
+   * it is not guessed. Some databases compare it without regard to case
+   * (MySQL's default collation, which also ignores trailing spaces), so
+   * two notifiable types must never differ by case alone. The `id` is
+   * compared as a string (`String(id)`, as the inbox stores it), so a
+   * number or a bigint names the same owner as its digits.
    */
   ownerOf?: (
     user: unknown,

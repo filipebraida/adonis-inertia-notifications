@@ -1,6 +1,6 @@
 // Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 // (`src/WebPush/PushPayload.php` and `Push::payloadOf`, `Push::iconOf` in `src/Push.php`).
-import { createHmac, hkdfSync, randomUUID } from 'node:crypto'
+import { createHmac, hkdfSync } from 'node:crypto'
 
 import { translate, type Translator } from '../i18n.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
@@ -168,7 +168,8 @@ export function buildTestPayload(
       ...(options.lang ? { lang: options.lang } : {}),
       dir: 'auto',
       timestamp: Date.now(),
-      data: { id: randomUUID() },
+      // No item backs it: no id the page could take for an item's.
+      data: {},
     },
     mutable: true,
   }

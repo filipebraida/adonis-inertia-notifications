@@ -56,7 +56,14 @@ test.group('web push | sender', (group) => {
     const results = await manager.push.send(me, PAYLOAD)
 
     assert.deepEqual(results, [
-      { subscription: phone.id, status: 201, delivered: true, removed: false, reason: null },
+      {
+        subscription: phone.id,
+        status: 201,
+        delivered: true,
+        removed: false,
+        skipped: false,
+        reason: null,
+      },
     ])
     const [request] = receivedBy(phone)
     assert.equal(request.method, 'POST')
@@ -150,6 +157,7 @@ test.group('web push | sender', (group) => {
     assert.lengthOf(without.receivedBy(orphan), 0)
     assert.isFalse(results[0].delivered)
     assert.isFalse(results[0].removed)
+    assert.isTrue(results[0].skipped)
     assert.match(results[0].reason!, /push\.url/)
     assert.deepEqual(await rowsOf(without.db), [orphan.id])
   })
@@ -240,7 +248,7 @@ test.group('web push | sender', (group) => {
       throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') })
     })
     const [refused] = await down.manager.push.send(me, PAYLOAD)
-    assert.deepInclude(refused, { status: null, delivered: false, removed: false })
+    assert.deepInclude(refused, { status: null, delivered: false, removed: false, skipped: false })
     assert.match(refused.reason!, /fetch failed/)
     assert.deepEqual(await rowsOf(down.db), [phone.id])
     assert.isTrue(down.logged.some((entry) => entry.level === 'warn'))
@@ -249,7 +257,7 @@ test.group('web push | sender', (group) => {
     const tablet = await slow.device(me)
     slow.hooks.useTimeout(200)
     const [late] = await slow.manager.push.send(me, PAYLOAD)
-    assert.deepInclude(late, { status: null, delivered: false, removed: false })
+    assert.deepInclude(late, { status: null, delivered: false, removed: false, skipped: false })
     assert.match(late.reason!, /200 ms/)
     assert.deepEqual(await rowsOf(slow.db), [tablet.id])
   })
@@ -334,7 +342,7 @@ test.group('web push | sender', (group) => {
     const rotated = await device(me, { vapidPublicKey: generateVapidKeys().publicKey })
     const [result] = await manager.push.send(me, PAYLOAD)
     assert.lengthOf(service.received, 0)
-    assert.deepInclude(result, { delivered: false, removed: false })
+    assert.deepInclude(result, { delivered: false, removed: false, skipped: true })
     assert.match(result.reason!, /another VAPID public key/)
     assert.deepEqual(await rowsOf(db), [rotated.id])
   })
@@ -381,7 +389,7 @@ test.group('web push | sender', (group) => {
     )
     for (const skipped of [unlisted, ported, fragment]) {
       const result = results.find((one) => one.subscription === skipped.id)!
-      assert.deepInclude(result, { delivered: false, removed: false, status: null })
+      assert.deepInclude(result, { delivered: false, removed: false, skipped: true, status: null })
       assert.isString(result.reason)
     }
     assert.sameMembers(await rowsOf(db), [listed.id, unlisted.id, ported.id, fragment.id])

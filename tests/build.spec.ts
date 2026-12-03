@@ -20,12 +20,15 @@ let CLIENT_DIR: string
  * Every built file reachable from `entry` through relative imports, with
  * its source, plus the bare specifiers (packages) they import.
  */
-async function reachable(entry: string) {
+async function reachable(entry: string, { dynamic = true }: { dynamic?: boolean } = {}) {
   const files = new Map<string, string>()
   const packages = new Set<string>()
   const pending = [entry]
-  const specifiers =
-    /(?:import|export)\s*(?:[^'"]*?\sfrom\s*)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
+  // Without the dynamic ones: only statements, at the start of a line (a
+  // string that reads "import x from 'y'" is no import).
+  const specifiers = dynamic
+    ? /(?:import|export)\s*(?:[^'"]*?\sfrom\s*)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
+    : /^(?:import|export)\s*(?:[^'"]*?\sfrom\s*)?["']([^"']+)["']/gm
   while (pending.length > 0) {
     const file = pending.pop()!
     if (files.has(file)) continue
@@ -129,6 +132,28 @@ test.group('build output', (group) => {
     for (const item of meta) assert.isNotNull(await index.getCommand(item), item.commandName)
     const check = await readFile(join(OUT_DIR, 'commands/push_check.js'), 'utf8')
     assert.include(check, '"../providers/notifications_provider.js"')
+  })
+
+  /**
+   * `node ace` imports every command module of the package to list it
+   * (`getMetaData()`), on every invocation, even `node ace list`. So what
+   * a command module loads with itself must stay light: the inbox, the
+   * push layer, the models, vine and Lucid are imported inside `run()`.
+   */
+  test('the command modules load nothing but @adonisjs/core and node itself', async ({
+    assert,
+  }) => {
+    const dir = join(OUT_DIR, 'commands')
+    const listed = await readdir(dir)
+    const files = listed.filter((name) => name.endsWith('.js'))
+    assert.includeMembers(files, ['push_check.js', 'push_test.js', 'push_vapid.js'])
+    for (const name of files) {
+      const { packages } = await reachable(join(dir, name), { dynamic: false })
+      const heavy = [...packages].filter(
+        (spec) => !spec.startsWith('node:') && !spec.startsWith('@adonisjs/core')
+      )
+      assert.deepEqual(heavy, [], name)
+    }
   })
 
   test('stubsRoot points at build/stubs', async ({ assert }) => {

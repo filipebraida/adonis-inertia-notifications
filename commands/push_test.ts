@@ -2,8 +2,8 @@
 import { args, BaseCommand } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 
-import { pushWithoutKeys } from '../src/define_config.js'
-import { PushSubscription } from '../src/push/models/push_subscription.js'
+import type { PushSubscription } from '../src/push/models/push_subscription.js'
+import type { PushResult } from '../src/push/sender.js'
 import type { NotifiableRef } from '../src/types.js'
 
 /**
@@ -13,7 +13,8 @@ import type { NotifiableRef } from '../src/types.js'
  * Nothing is stored in the inbox: the push carries a test title and body
  * (translatable: `inbox.push_test_title`, `inbox.push_test_body`) and
  * opens the app's root. Each line names the browser, the push service's
- * host (never the endpoint, which is a secret capability), the status and
+ * host (never the endpoint, which is a secret capability), the status,
+ * what became of it (accepted, refused, removed, skipped or failed) and
  * the reason. Fails when push is off, the owner has no device, or no
  * device accepted the push.
  */
@@ -27,6 +28,10 @@ export default class PushTest extends BaseCommand {
   declare id: string
 
   async run() {
+    // Imported here, not with the module: `node ace` imports every command
+    // module to list it, and these load the models and Lucid.
+    const { pushWithoutKeys } = await import('../src/define_config.js')
+    const { PushSubscription } = await import('../src/push/models/push_subscription.js')
     const manager = await this.app.container.make('inbox.manager')
     const config = manager.config
     if (!config.push) {
@@ -68,9 +73,8 @@ export default class PushTest extends BaseCommand {
         this.logger.success(`${name} · ${host} · ${status} · accepted`)
         continue
       }
-      const what = result.removed ? 'removed' : 'refused'
       const reason = result.reason === null ? '' : `: ${result.reason}`
-      this.logger.error(`${name} · ${host} · ${status} · ${what}${reason}`)
+      this.logger.error(`${name} · ${host} · ${status} · ${outcomeOf(result)}${reason}`)
     }
 
     if (delivered === 0) {
@@ -98,4 +102,17 @@ function hostOf(endpoint: string): string {
   } catch {
     return 'unknown host'
   }
+}
+
+/**
+ * What became of a push that was not accepted: `removed` (expired, or
+ * 404/410: the push service no longer knows it), `skipped` (the sender
+ * kept it and sent nothing: another VAPID key, a host off `push.hosts`, no
+ * base for the link), `refused` (the push service answered with a
+ * status), or `failed` (no answer: a network error, a timeout).
+ */
+function outcomeOf(result: PushResult): string {
+  if (result.removed) return 'removed'
+  if (result.skipped) return 'skipped'
+  return result.status === null ? 'failed' : 'refused'
 }

@@ -1,16 +1,38 @@
 // Adapted from inertiaui/notifications (src/Console/CheckPushCommand.php), MIT, © Protone Media B.V.
-import { readFile } from 'node:fs/promises'
-
 import { BaseCommand } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import type { Database } from '@adonisjs/lucid/database'
 
-import { PUSH_CHANNEL, pushWithoutKeys } from '../src/define_config.js'
-import { registeredWorkerRoute } from '../src/http/routes.js'
 import type { InboxManager } from '../src/inbox/inbox_manager.js'
-import { vapidKeyProblem } from '../src/push/keys.js'
-import { redacted } from '../src/push/push_manager.js'
-import { OWNER_OF_WARNING } from '../src/push/session_listeners.js'
+
+/**
+ * What the checks use of the package, imported when the command runs:
+ * `node ace` imports every command module to list it, so the module
+ * itself loads nothing but Ace (the push layer, the models, vine and
+ * Lucid would load with every Ace command of the app).
+ */
+async function load() {
+  const [config, routes, keys, manager, listeners, provider, fs] = await Promise.all([
+    import('../src/define_config.js'),
+    import('../src/http/routes.js'),
+    import('../src/push/keys.js'),
+    import('../src/push/push_manager.js'),
+    import('../src/push/session_listeners.js'),
+    import('../providers/notifications_provider.js'),
+    import('node:fs/promises'),
+  ])
+  return {
+    PUSH_CHANNEL: config.PUSH_CHANNEL,
+    pushWithoutKeys: config.pushWithoutKeys,
+    registeredWorkerRoute: routes.registeredWorkerRoute,
+    vapidKeyProblem: keys.vapidKeyProblem,
+    redacted: manager.redacted,
+    OWNER_OF_WARNING: listeners.OWNER_OF_WARNING,
+    PUSH_WORKER_FILE: provider.PUSH_WORKER_FILE,
+    readFile: fs.readFile,
+  }
+}
+type Lib = Awaited<ReturnType<typeof load>>
 
 /**
  * The domains of a subject Apple's push service refuses (403
@@ -30,9 +52,10 @@ const MIGRATE =
  * often goes wrong later) does not fail. Prints no key material but the
  * public key, shortened.
  *
- * The app boots inside the command (not before it), so keys that stop
- * the boot (not one P-256 pair, decision 18 of Stage 5, or only some of
- * them set) are reported as a failed check with their fix.
+ * The app boots inside the command (not before it), so a boot that fails
+ * is reported as a failed check with its own message: keys that are not
+ * one P-256 pair (decision 18 of Stage 5) or only some of them set, with
+ * the VAPID fix, or any other reason, said as it is.
  */
 export default class PushCheck extends BaseCommand {
   static commandName = 'inbox:push:check'
@@ -41,9 +64,11 @@ export default class PushCheck extends BaseCommand {
 
   #failures = 0
   #db: Database | null = null
+  #lib!: Lib
 
   async run() {
     this.#failures = 0
+    this.#lib = await load()
     const manager = await this.#bootedManager()
     if (manager !== null && this.#checkConfigured(manager)) await this.#checkParts(manager)
 
@@ -57,18 +82,23 @@ export default class PushCheck extends BaseCommand {
     this.logger.success('Web push is ready. Send a test push with "node ace inbox:push:test <id>"')
   }
 
-  /** The manager of the booted app, or `null` (a failed check) when the config stops the boot. */
+  /** The manager of the booted app, or `null` (a failed check) when the app cannot boot. */
   async #bootedManager(): Promise<InboxManager | null> {
     try {
       if (!this.app.isBooted) await this.app.boot()
       if (!this.app.isReady) await this.app.start(() => {})
     } catch (error) {
-      if ((error as { code?: unknown })?.code !== 'E_INBOX_INVALID_CONFIG') throw error
-      // The message names the key and its fix, never a key's value.
+      // Said as it is: keys that are not one pair, or only some of them set,
+      // but also any other reason. A message of the package names the key
+      // and its fix, never a key's value; any url in it is redacted.
+      const message = this.#lib.redacted(error)
+      const keys = /VAPID|"push\./.test(message)
       this.#fail(
-        'Inbox config',
-        redacted(error).replace(/^Invalid inbox config: /, ''),
-        'fix config/inbox.ts or the VAPID_* variables as said above, then run this check again'
+        'App boot',
+        `the app could not boot: ${message}`,
+        keys
+          ? 'fix the VAPID_* variables or the "push" block of config/inbox.ts as said above, then run this check again'
+          : 'fix the error above, then run this check again'
       )
       return null
     }
@@ -82,7 +112,7 @@ export default class PushCheck extends BaseCommand {
       this.#pass('Push configured')
       return true
     }
-    if (pushWithoutKeys(manager.config)) {
+    if (this.#lib.pushWithoutKeys(manager.config)) {
       this.#fail(
         'Push configured',
         'push is off because no key is set',
@@ -100,7 +130,7 @@ export default class PushCheck extends BaseCommand {
 
   async #checkParts(manager: InboxManager) {
     const push = manager.config.push!
-    const problem = vapidKeyProblem(push.publicKey, push.privateKey)
+    const problem = this.#lib.vapidKeyProblem(push.publicKey, push.privateKey)
     if (problem === null) {
       this.#pass(
         'VAPID keys',
@@ -150,7 +180,7 @@ export default class PushCheck extends BaseCommand {
     } catch (error) {
       this.#fail(
         'Subscriptions table',
-        `the database could not be reached: ${redacted(error)}`,
+        `the database could not be reached: ${this.#lib.redacted(error)}`,
         'check the database connection of config/database.ts'
       )
       return false
@@ -164,12 +194,13 @@ export default class PushCheck extends BaseCommand {
   }
 
   /**
-   * The worker route is registered, its url resolves to it through the
-   * router (no request is made), and it serves the worker file of the
-   * installed package.
+   * The worker route is registered and serves the worker file of the
+   * installed package (no request is made). Its path is read from the
+   * route itself, with any prefix of a group the app wrapped it in.
    */
   async #checkWorker(manager: InboxManager) {
     const label = 'Service worker route'
+    const { registeredWorkerRoute, readFile, PUSH_WORKER_FILE } = this.#lib
     const registered = registeredWorkerRoute(manager)
     if (registered === null) {
       this.#fail(
@@ -182,21 +213,6 @@ export default class PushCheck extends BaseCommand {
     const { router, route } = registered
     if (!router.commited) router.commit()
     const json = route.toJSON()
-    const hostname = json.domain === 'root' ? undefined : json.domain
-    const matched = router.match(json.pattern, 'GET', false, hostname)
-    if (
-      matched === null ||
-      matched.route.pattern !== json.pattern ||
-      matched.route.name !== json.name
-    ) {
-      this.#fail(
-        label,
-        `${json.pattern} is answered by another route${matched?.route.name ? ` (${matched.route.name})` : ''}`,
-        'register router.notifications() before the route that takes its url in start/routes.ts'
-      )
-      return
-    }
-    const { PUSH_WORKER_FILE } = await import('../providers/notifications_provider.js')
     let file: string | null = null
     try {
       file = await readFile(PUSH_WORKER_FILE, 'utf8')
@@ -222,7 +238,9 @@ export default class PushCheck extends BaseCommand {
       this.#pass(label, 'no preferences configured: every push() is sent')
       return
     }
-    const column = preferences.channels.find((channel) => channel.via.includes(PUSH_CHANNEL))
+    const column = preferences.channels.find((channel) =>
+      channel.via.includes(this.#lib.PUSH_CHANNEL)
+    )
     if (column) {
       this.#pass(label, column.key)
       return
@@ -271,7 +289,7 @@ export default class PushCheck extends BaseCommand {
     if (manager.config.push!.ownerOf === null && manager.hasNotifiableResolver()) {
       this.#warn(
         'Owner at sign-in',
-        OWNER_OF_WARNING.replace(/^adonis-inertia-notifications: /, ''),
+        this.#lib.OWNER_OF_WARNING.replace(/^adonis-inertia-notifications: /, ''),
         'set push.ownerOf in config/inbox.ts'
       )
     }

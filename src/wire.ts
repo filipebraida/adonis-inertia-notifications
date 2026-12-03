@@ -480,7 +480,11 @@ export type PushPayload = {
   notification: {
     title: string
     body?: string
-    /** The absolute url that opens the item (`{prefix}/{id}/open`). */
+    /**
+     * The absolute url the push opens: the item's `open` route
+     * (`{prefix}/{id}/open`), or the app's root for the test push
+     * (`node ace inbox:push:test`), which no item backs.
+     */
     navigate: string
     tag: string
     icon?: string
@@ -489,7 +493,11 @@ export type PushPayload = {
     dir: 'auto'
     /** Milliseconds since the epoch. */
     timestamp: number
-    data: { id: string }
+    /**
+     * `id`: the inbox item the push is of. Absent from the test push (tag
+     * `inbox-push-test`), which is no item: the page then visits `navigate`.
+     */
+    data: { id?: string }
   }
   mutable: true
 }

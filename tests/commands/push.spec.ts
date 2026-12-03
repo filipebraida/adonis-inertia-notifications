@@ -244,6 +244,36 @@ test.group('commands | inbox:push:check', (group) => {
     await app.terminate().catch(() => {})
   })
 
+  // Fix round 1, M-4: a boot that fails for another reason is said as it is.
+  test('reports a boot failure unrelated to push as what it is', async ({ assert }) => {
+    // A throttle without @adonisjs/limiter stops the boot.
+    const throttled = await initApp({
+      inbox: { throttle: { comments: { limit: 3, seconds: 60 } } },
+    })
+    const first = await run(throttled, PushCheck)
+    assert.equal(first.exitCode, 1)
+    assert.include(first.output, 'the app could not boot')
+    assert.include(first.output, '"throttle" needs @adonisjs/limiter')
+    assert.notInclude(first.output, 'VAPID')
+    await throttled.terminate().catch(() => {})
+
+    // Any other error of the boot, too.
+    const broken = class {
+      async boot() {
+        throw new Error('the cache provider is broken')
+      }
+    }
+    const other = await initApp({
+      providers: [() => Promise.resolve({ default: broken as any })],
+    })
+    const second = await run(other, PushCheck)
+    assert.equal(second.exitCode, 1)
+    assert.include(second.output, 'the app could not boot')
+    assert.include(second.output, 'the cache provider is broken')
+    assert.notInclude(second.output, 'VAPID')
+    await other.terminate().catch(() => {})
+  })
+
   for (const subject of [
     'mailto:ops@localhost',
     'https://example.com',
@@ -374,6 +404,8 @@ test.group('commands | inbox:push:test', (group) => {
       assert.equal(payload.notification.body, PUSH_TEST_TEXTS.body.fallback)
       // The app's root on the device's origin (no push.url here).
       assert.equal(payload.notification.navigate, `${ORIGIN}/`)
+      // No inbox item behind it: nothing the page could take for an item id.
+      assert.deepEqual(payload.notification.data, {})
     }
     assert.lengthOf(receivedBy(hers), 0)
     // One line per device: browser and platform, the host, the status.
@@ -396,12 +428,15 @@ test.group('commands | inbox:push:test', (group) => {
   test('reports a removed device and a refusal with its reason; fails when every send failed', async ({
     assert,
   }) => {
-    const { app, device, db } = await open({
+    const { app, device, db, hooks } = await open({
       answer: (path) =>
         path.includes('gone')
           ? { status: 410, body: 'push subscription has unsubscribed or expired' }
-          : { status: 400, body: JSON.stringify({ reason: 'BadJwtToken' }) },
+          : path.includes('slow')
+            ? 'hang'
+            : { status: 400, body: JSON.stringify({ reason: 'BadJwtToken' }) },
     })
+    hooks.useTimeout(200)
     const gone = await device(me, {
       endpoint: 'https://fcm.push.invalid/send/gone-0001',
       userAgent: CHROME_MAC,
@@ -410,11 +445,25 @@ test.group('commands | inbox:push:test', (group) => {
       endpoint: 'https://fcm.push.invalid/send/bad-0001',
       userAgent: FIREFOX_LINUX,
     })
+    // Made with a key the app no longer has: the sender skips it, no request.
+    await device(me, {
+      endpoint: 'https://fcm.push.invalid/send/old-0001',
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0.0.0',
+      vapidPublicKey: generateVapidKeys().publicKey,
+    })
+    // A push service that never answers: the request fails, nothing refused it.
+    await device(me, {
+      endpoint: 'https://fcm.push.invalid/send/slow-0001',
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile',
+    })
 
     const { exitCode, output } = await run(app, PushTest, ['1'])
     assert.equal(exitCode, 1)
-    assert.match(output, /Chrome on macOS.*410.*removed/)
-    assert.match(output, /Firefox on Linux.*400.*BadJwtToken/)
+    assert.match(output, /Chrome on macOS.*410.*removed: push subscription/)
+    assert.match(output, /Firefox on Linux.*400.*refused: BadJwtToken/)
+    assert.match(output, /Edge on Windows.*skipped: .*another VAPID public key/)
+    assert.match(output, /Chrome on Android.*failed: .*200 ms/)
+    assert.notMatch(output, /skipped.*(410|400)|refused.*(another VAPID|200 ms)/)
     const left: Array<{ id: string }> = await db.from('inbox_push_subscriptions').select('id')
     assert.notInclude(
       left.map((row) => row.id),
@@ -457,6 +506,7 @@ test.group('commands | the test push', () => {
     assert.equal(english.notification.body, PUSH_TEST_TEXTS.body.fallback)
     assert.equal(english.notification.navigate, 'https://app.acme.test/')
     assert.equal(english.web_push, 8030)
+    assert.deepEqual(english.notification.data, {})
 
     const messages: Record<string, string> = {
       [PUSH_TEST_TEXTS.title.key]: 'Push de teste',

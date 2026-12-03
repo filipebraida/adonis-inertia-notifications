@@ -38,7 +38,7 @@ export type SessionListenersOptions = {
   notifiableType: string
   /**
    * Whether the app named its owners another way
-   * (`inbox.resolveNotifiableUsing(...)`). Asked when the app is ready
+   * (`inbox.resolveNotifiableUsing(...)`). Asked when the web app is ready
    * (`checkResolver()`) and again at each sign-in: an app may set its
    * resolver later still (in a module imported lazily, say).
    */
@@ -63,10 +63,10 @@ export type SessionListenersOptions = {
  *   `String(id)`). A user that cannot be named that way (a hook that
  *   throws or answers nothing usable, a type or id longer than the owner
  *   columns) counts as someone else: the device goes. An app with its own
- *   notifiable resolver and no `push.ownerOf` is warned once: when the app
- *   is ready (the provider calls `checkResolver()`, after the preloads),
- *   or, for a resolver set later than that, at the first sign-in with a
- *   device cookie. An admin who impersonates a user on that browser
+ *   notifiable resolver and no `push.ownerOf` is warned once: when the
+ *   web process is ready (the provider calls `checkResolver()`, after the
+ *   preloads), or, for a resolver set later than that, at the first
+ *   sign-in with a device cookie. An admin who impersonates a user on that browser
  *   signs in as someone else: the admin's device there is removed, on
  *   purpose.
  *
@@ -133,7 +133,7 @@ export type SessionListeners = {
   /**
    * Warns once (shared with the sign-in's own check) when the app set
    * `resolveNotifiableUsing(...)` and no `push.ownerOf`: called by the
-   * provider when the app is ready, after its preloads.
+   * provider when the web app is ready, after its preloads.
    */
   checkResolver(): void
 }

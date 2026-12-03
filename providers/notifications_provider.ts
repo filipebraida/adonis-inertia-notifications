@@ -245,9 +245,13 @@ export default class NotificationsProvider {
    * that names its owners with `resolveNotifiableUsing(...)` has done it
    * by now, so a missing `push.ownerOf` is warned about at boot, not at
    * the first sign-in that carries a device cookie. A resolver set later
-   * still (in a module imported lazily) is caught at that sign-in.
+   * still (in a module imported lazily) is caught at that sign-in. Only in
+   * the `web` environment, where sign-ins happen.
    */
   async ready() {
+    // Sign-ins happen in the web process only: a command, a worker or a
+    // test suite booting the app is not told (`inbox:push:check` says it).
+    if (this.app.getEnvironment() !== 'web') return
     this.#sessionListeners?.checkResolver()
   }
 

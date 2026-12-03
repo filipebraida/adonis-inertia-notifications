@@ -42,6 +42,12 @@ export type PushResult = {
   delivered: boolean
   /** Whether the device was removed (expired, or gone at its push service). */
   removed: boolean
+  /**
+   * Whether the sender kept the device and sent it nothing, by its own
+   * rule: its endpoint's host is no longer on `push.hosts`, it subscribed
+   * with another VAPID key, or it has no base for the link.
+   */
+  skipped: boolean
   /** Why it was not delivered, as the push service or the sender says it; `null` when delivered. */
   reason: string | null
 }
@@ -120,6 +126,7 @@ export class PushSender {
       status: null,
       delivered: false,
       removed: false,
+      skipped: false,
       reason: null,
       ...fields,
     })
@@ -131,16 +138,16 @@ export class PushSender {
       const problem = endpointProblem(device.endpoint, push.hosts)
       if (problem !== null) {
         this.#warn(device, null, problem, 'a push was not sent: its endpoint is not allowed')
-        return result({ reason: problem })
+        return result({ skipped: true, reason: problem })
       }
       if (device.vapidPublicKey !== push.publicKey) {
-        return result({ reason: OTHER_KEY })
+        return result({ skipped: true, reason: OTHER_KEY })
       }
       const base = push.url ?? device.origin
       if (base === null) {
         const reason = 'the device has no origin to link to: set "push.url"'
         this.#warn(device, null, reason, 'a push was not sent')
-        return result({ reason })
+        return result({ skipped: true, reason })
       }
       const payload = typeof source === 'function' ? source(base) : source
       const body = encrypt(Buffer.from(JSON.stringify(payload)), {

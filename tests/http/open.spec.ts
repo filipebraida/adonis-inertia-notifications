@@ -24,11 +24,11 @@ async function fakeAuth(ctx: HttpContext, next: NextFn) {
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 const servers: HttpServer[] = []
 
-async function setup(opts: { tenants?: boolean } = {}) {
+async function setup(opts: { tenants?: boolean; middleware?: unknown[] } = {}) {
   const { app, db } = await setupApp()
   apps.push(app)
   const router = await app.container.make('router')
-  router.notifications({ middleware: [fakeAuth] })
+  router.notifications({ middleware: [fakeAuth, ...((opts.middleware ?? []) as any[])] })
   const server = await app.container.make('server')
   await server.boot()
   const httpServer = createServer(server.handle.bind(server))
@@ -56,7 +56,7 @@ async function setup(opts: { tenants?: boolean } = {}) {
     const req = request.get(PREFIX + url).set('x-user-id', user)
     return tenant ? req.set('x-tenant', tenant) : req
   }
-  return { manager, bump, get, changed }
+  return { manager, bump, get, changed, request }
 }
 
 test.group('GET /:id/open with an id the row no longer has', (group) => {
@@ -257,4 +257,90 @@ test.group('GET /:id/open across tenants', (group) => {
     assert.equal(res.headers.location, '/inv/1')
     assert.isNotNull((await manager.find(inAcme, moved.id))!.readAt)
   }).timeout(60_000)
+})
+
+/**
+ * A click on a push for an item the page does not have loaded makes the
+ * page visit the `open` route with Inertia (an XHR with `X-Inertia`). An
+ * XHR cannot follow a redirect to another origin, so that one answers with
+ * Inertia's external location (409 + `X-Inertia-Location`), which makes
+ * the client navigate the whole window. Everything else is redirected as
+ * before: a same-origin link, and any request that is not Inertia's (a
+ * link in an e-mail, the service worker's `openWindow`).
+ */
+test.group('GET /:id/open from an Inertia visit', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  async function stored(manager: any, url: string) {
+    const row = await manager.store(me, InboxMessage.make('Invoice').type('test').url(url))
+    return row!.id as string
+  }
+
+  test('a link to another origin answers 409 with X-Inertia-Location', async ({ assert }) => {
+    const { manager, get } = await setup()
+    const id = await stored(manager, 'https://docs.example.org/invoices/7')
+    const res = await get('1', `/${id}/open`).set('x-inertia', 'true')
+    assert.equal(res.status, 409)
+    assert.equal(res.headers['x-inertia-location'], 'https://docs.example.org/invoices/7')
+    assert.isUndefined(res.headers.location)
+    // Opened all the same.
+    assert.isNotNull((await manager.find(me, id))!.readAt)
+  })
+
+  test("uses ctx.inertia.location() when the app's Inertia middleware ran", async ({ assert }) => {
+    const calls: string[] = []
+    const inertia = async (ctx: HttpContext, next: NextFn) => {
+      ;(ctx as any).inertia = {
+        location(url: string) {
+          calls.push(url)
+          ctx.response.header('X-Inertia-Location', url)
+          ctx.response.status(409)
+        },
+      }
+      return next()
+    }
+    const { manager, get } = await setup({ middleware: [inertia] })
+    const id = await stored(manager, 'https://docs.example.org/invoices/7')
+    const res = await get('1', `/${id}/open`).set('x-inertia', 'true')
+    assert.equal(res.status, 409)
+    assert.deepEqual(calls, ['https://docs.example.org/invoices/7'])
+  })
+
+  test('a same-origin link and a plain request are redirected as before', async ({ assert }) => {
+    const { manager, get } = await setup()
+    const path = await stored(manager, '/inv/1')
+    const inertia = await get('1', `/${path}/open`).set('x-inertia', 'true')
+    assert.equal(inertia.status, 302)
+    assert.equal(inertia.headers.location, '/inv/1')
+
+    // An absolute url on the request's own origin is the same origin.
+    const own = await stored(manager, 'http://app.acme.test/inv/2')
+    const same = await get('1', `/${own}/open`)
+      .set('host', 'app.acme.test')
+      .set('x-inertia', 'true')
+    assert.equal(same.status, 302)
+    assert.equal(same.headers.location, 'http://app.acme.test/inv/2')
+
+    const external = await stored(manager, 'https://docs.example.org/invoices/7')
+    const plain = await get('1', `/${external}/open`)
+    assert.equal(plain.status, 302)
+    assert.equal(plain.headers.location, 'https://docs.example.org/invoices/7')
+    assert.isUndefined(plain.headers['x-inertia-location'])
+  })
+
+  test('an unsafe url goes to the safe fallback, Inertia or not', async ({ assert }) => {
+    const { manager, get } = await setup()
+    const id = await stored(manager, 'javascript:alert(1)')
+    for (const res of [
+      await get('1', `/${id}/open`).set('x-inertia', 'true'),
+      await get('1', `/${id}/open`),
+    ]) {
+      assert.equal(res.status, 302)
+      assert.equal(res.headers.location, '/')
+      assert.isUndefined(res.headers['x-inertia-location'])
+    }
+  })
 })

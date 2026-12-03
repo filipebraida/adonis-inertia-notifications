@@ -97,6 +97,8 @@ type AppOptions = {
   sessionStore?: 'cookie' | 'memory'
   /** Migration directories, relative to the package root; `tests/migrations` by default. */
   migrations?: string[]
+  /** The app's environment; `test` by default. */
+  environment?: 'web' | 'console' | 'test'
 }
 
 /**
@@ -156,7 +158,7 @@ export async function initApp(opts: AppOptions = {}) {
     })
     .create(BASE_URL)
 
-  const app = ignitor.createApp('test')
+  const app = ignitor.createApp(opts.environment ?? 'test')
   await app.init()
   return app
 }

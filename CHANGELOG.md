@@ -191,6 +191,24 @@ itself on `node:crypto` and `fetch`, no new dependency.
   the endpoint), the status and the reason. Exits with 1 when the owner has
   no device or no device accepted it. `inbox.push.sendTest(target)` is the
   same send from code.
+- Each line of `inbox:push:test` says what became of the push: accepted,
+  refused (the push service's status), removed (404/410, expired), skipped
+  (another VAPID key, a host off `push.hosts`, no base for the link) or
+  failed (no answer). `PushResult` gains `skipped`.
+- The test push carries no item id (`data` is `{}`): `PushPayload`'s
+  `data.id` is optional, and `navigate` is the app's root for it.
+
+#### Changed
+
+- `GET /:id/open` answers an Inertia visit (`X-Inertia`) to a url on
+  another origin with Inertia's external location (409 with
+  `X-Inertia-Location`, through `ctx.inertia.location()` when present), so
+  the client navigates the whole window; a same-origin url and a request
+  that is not Inertia's are redirected as before.
+- The command modules import the package's server code only when they run,
+  so listing commands (every `node ace …`) loads nothing but Ace.
+- The warning for `resolveNotifiableUsing()` without `push.ownerOf` is
+  logged at boot only in the `web` environment.
 
 ### Web push: shared browsers and the `open` route
 

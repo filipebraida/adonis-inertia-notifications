@@ -495,6 +495,12 @@ export class InboxController {
    * redirect carries no counts. An item of the current tenant is found
    * first, at exactly the cost it had before; the owner's other tenants
    * are searched only for an id the current one does not know.
+   *
+   * The answer is a redirect to the item's url (`/` when it is unsafe),
+   * except for an Inertia visit to another origin, which an XHR cannot
+   * follow: that one gets Inertia's external location (409 with
+   * `X-Inertia-Location`, through `ctx.inertia.location()` when the app's
+   * Inertia middleware ran), so the client navigates the whole window.
    */
   open = this.#handle(async (ctx, target) => {
     await this.manager.wake(target)
@@ -514,7 +520,21 @@ export class InboxController {
       if (!row) throw new HttpStop(404, 'Not found')
     }
     await this.manager.mark(owner, [row.id], 'read', this.#exceptUid(ctx))
-    ctx.response.redirect().toPath(safeUrl(row.data.url))
+    const url = safeUrl(row.data.url)
+    // An Inertia visit (the page opening a push's item it has not loaded)
+    // is an XHR, which cannot follow a redirect to another origin: Inertia's
+    // external location makes the client navigate the whole window.
+    if (ctx.request.header('X-Inertia') && !sameOrigin(ctx, url)) {
+      const inertia = (ctx as { inertia?: { location?: (url: string) => void } }).inertia
+      if (typeof inertia?.location === 'function') {
+        inertia.location(url)
+      } else {
+        ctx.response.header('X-Inertia-Location', url)
+        ctx.response.status(409)
+      }
+      return
+    }
+    ctx.response.redirect().toPath(url)
   })
 
   /**
@@ -606,5 +626,18 @@ export class InboxController {
    */
   async #changed(target: NotifiableRef, change: InboxChange): Promise<ChangeResponse> {
     return { change, counts: await this.manager.counts(target, { wake: false }) }
+  }
+}
+
+/**
+ * Whether a redirect target stays on the request's origin: a path does;
+ * an absolute url does when its origin is the request's own.
+ */
+function sameOrigin(ctx: HttpContext, url: string): boolean {
+  if (url.startsWith('/')) return true
+  try {
+    return new URL(url).origin === new URL(ctx.request.completeUrl()).origin
+  } catch {
+    return false
   }
 }

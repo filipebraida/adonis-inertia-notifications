@@ -57,9 +57,13 @@ const PUSH = (): InboxConfig => ({
 
 async function setup(
   inbox: InboxConfig = PUSH(),
-  opts: { providers?: ProviderNode['file'][] } = {}
+  opts: { providers?: ProviderNode['file'][]; environment?: 'web' | 'console' | 'test' } = {}
 ) {
-  const { app, db } = await setupApp({ inbox, providers: opts.providers })
+  const { app, db } = await setupApp({
+    inbox,
+    providers: opts.providers,
+    environment: opts.environment,
+  })
   apps.push(app)
   const router = await app.container.make('router')
   const emitter = await app.container.make('emitter')
@@ -596,10 +600,9 @@ test.group('Push | shared browser', (group) => {
         }
       }
     const about = (lines: string[]) => lines.filter((line) => line.includes('push.ownerOf'))
+    const named = { providers: [() => Promise.resolve({ default: preload(true) as any })] }
 
-    const { subscribe, signIn, logged } = await setup(PUSH(), {
-      providers: [() => Promise.resolve({ default: preload(true) as any })],
-    })
+    const { subscribe, signIn, logged } = await setup(PUSH(), { ...named, environment: 'web' })
     assert.lengthOf(about(early), 1, 'warned at boot, before any sign-in')
     const here = await subscribe('1')
     await signIn({ id: 1 }, here.cookie)
@@ -610,10 +613,41 @@ test.group('Push | shared browser', (group) => {
     early.length = 0
     await setup(
       { push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test', ownerOf: () => null } },
-      { providers: [() => Promise.resolve({ default: preload(true) as any })] }
+      { ...named, environment: 'web' }
     )
-    await setup(PUSH(), { providers: [() => Promise.resolve({ default: preload(false) as any })] })
+    await setup(PUSH(), {
+      providers: [() => Promise.resolve({ default: preload(false) as any })],
+      environment: 'web',
+    })
     assert.lengthOf(about(early), 0)
+  })
+
+  // Fix round 1 of Task 5, M-1: sign-ins happen in the web process only;
+  // a command or a test suite booting the app is not told at boot (the
+  // check command says it in its own output).
+  test('the boot warning is for the web process only', async ({ assert }) => {
+    const early: string[] = []
+    const preload = class {
+      constructor(protected app: any) {}
+      async start() {
+        const logger = await this.app.container.make('logger')
+        logger.warn = ((...args: unknown[]) => {
+          early.push(JSON.stringify(args))
+        }) as any
+        const manager = await this.app.container.make('inbox.manager')
+        manager.resolveNotifiableUsing(() => null)
+      }
+    }
+    for (const environment of ['console', 'test'] as const) {
+      await setup(PUSH(), {
+        providers: [() => Promise.resolve({ default: preload as any })],
+        environment,
+      })
+    }
+    assert.deepEqual(
+      early.filter((line) => line.includes('push.ownerOf')),
+      []
+    )
   })
 
   // Re-review N-2: every session guard emits the sign-in; the hook is told
