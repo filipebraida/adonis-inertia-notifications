@@ -14,7 +14,7 @@
 
 **Referência (somente leitura), `REF/`:** a mesma das etapas anteriores (caminho no cabeçalho do levantamento).
 
-## Decisões de desenho (as marcadas com ⚠ divergem da referência ou do mapa de lacunas e esperam a confirmação do autor antes da execução)
+## Decisões de desenho (as marcadas com ⚠ divergem da referência ou do mapa de lacunas; o autor confirmou as onze em 2026-12-03)
 
 1. **Alertas num módulo sem framework,** ligado por `initNotifications({ alerts: { titleCount, appBadge, desktopNotifications, sound } })`, tudo desligado por padrão e reconfigurável por `configure()`. O Vue herda na Etapa 8.
 2. **Eleição entre abas por Web Lock** (`steal` quando a aba fica visível), como a referência; sem Web Locks (origem insegura), alerta a aba visível.
