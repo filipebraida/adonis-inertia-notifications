@@ -68,6 +68,21 @@ export interface NotificationPreferencesProps {
 
 const NO_CLASSES: PreferencesClasses = {}
 
+export interface PushDevicesProps {
+  /** Texts, in place of the `inbox_push_*` translations. */
+  labels?: PushLabels
+  /**
+   * Class names added to its parts: `push` on the section, `label` and
+   * `description` on its texts.
+   */
+  classes?: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
+  /**
+   * The locale of when each of the user's other devices was last active.
+   * The provider's when left out.
+   */
+  locale?: string
+}
+
 /** The translation keys of every text the component shows. */
 const LABEL_KEYS = { ...PREFERENCES_LABEL_KEYS, ...PUSH_LABEL_KEYS }
 
@@ -94,8 +109,8 @@ function PushDeviceControl({
   classes,
   locale,
 }: {
-  labels: (PreferencesLabels & PushLabels) | undefined
-  classes: PreferencesClasses
+  labels: (PreferencesLabels & PushLabels) | PushLabels | undefined
+  classes: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
   locale: string | undefined
 }) {
   const push = usePush()
@@ -268,9 +283,26 @@ function PushDeviceControl({
 }
 
 /**
+ * Web push on this device, on its own: what it is, the button that turns it
+ * on or off, and the user's other devices with a button that removes each.
+ * What `<NotificationPreferences>` shows below its table, for an app that
+ * wants it elsewhere. Renders nothing while the app sends no pushes (no
+ * `push` in the shared prop) or the browser has no web push, and nothing
+ * on the server or while hydrating (the browser's state is the browser's).
+ */
+export function PushDevices({ labels: labelsProp, classes, locale }: PushDevicesProps) {
+  const labels = useLabels(labelsProp, PUSH_LABEL_KEYS)
+  return (
+    <PushDeviceControl labels={labels} classes={classes ?? NO_CLASSES} locale={useLocale(locale)} />
+  )
+}
+
+/**
  * A table of the notification categories, with a switch per channel, each
  * saved as the user changes it (and put back, with an error toast, when it
- * cannot be). Renders nothing while the app has no preferences configured.
+ * cannot be), and the device section of web push below it. With web push
+ * on and preferences off, the device section alone; with both off,
+ * nothing.
  */
 export function NotificationPreferences({
   initial,
@@ -296,8 +328,19 @@ export function NotificationPreferences({
       mounted.current = false
     }
   }, [])
+  // Whether the device section shows: read here too, so the component
+  // renders nothing at all when neither it nor the table does.
+  const pushView = pushDeviceView(usePush(), labels)
   const view = preferencesView(preferences.enabled, preferences, labels)
-  if (view === null) return null
+  if (view === null) {
+    // Preferences off: the device section alone, while push is on.
+    if (pushView === null) return null
+    return (
+      <div data-inbox-preferences="" className={cn(styles.preferencesClass, classes.preferences)}>
+        <PushDeviceControl labels={labels} classes={classes} locale={locale} />
+      </div>
+    )
+  }
 
   const reloading = retrying && preferences.reloading
   const reload = () => {

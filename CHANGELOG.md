@@ -290,6 +290,11 @@ and [Web push](README.md#web-push).
   "failed" with a retry that saves what the browser holds, never off);
   nothing else is ever subscribed without a click. Every subscribe, refresh, unsubscribe
   and release runs under the Web Lock `adonis-inertia-notifications:push`.
+- **`<PushDevices>`** (`./react`, with `PushDevicesProps`: `labels`,
+  `classes`, `locale`): the device control and the other devices on their
+  own. `<NotificationPreferences>` renders it alone while preferences are
+  off and push is on (after hydration; nothing on the server), and nothing
+  while both are off.
 - **The device control and the other devices** below the preferences
   table (`data-inbox-push-device`, `data-state`, a live region that tells
   changes only), with `pushDeviceView` and `otherPushDevices` in

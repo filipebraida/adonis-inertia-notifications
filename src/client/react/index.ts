@@ -180,8 +180,8 @@ export type {
   NotificationListProps,
 } from './notification_list.js'
 export type { NotificationListClasses } from './classes.js'
-export { NotificationPreferences } from './notification_preferences.js'
-export type { NotificationPreferencesProps } from './notification_preferences.js'
+export { NotificationPreferences, PushDevices } from './notification_preferences.js'
+export type { NotificationPreferencesProps, PushDevicesProps } from './notification_preferences.js'
 export { usePreferences } from './use_preferences.js'
 export { usePush } from './use_push.js'
 export type { UsePush } from './use_push.js'

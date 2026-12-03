@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import {
@@ -14,6 +15,7 @@ import { absoluteTime } from '../../../src/client/ui/inbox_item.ts'
 import {
   NotificationPreferences,
   NotificationsProvider,
+  PushDevices,
   usePreferences,
   usePush,
   type NotificationPreferencesProps,
@@ -735,7 +737,16 @@ test.group('NotificationPreferences | push on this device', (group) => {
   async function bootPush(
     b: Browser,
     push: InboxPushSettings | null,
-    opts: { devices?: PushDevice[]; answer?: Answer; locale?: string; timeZone?: string } = {}
+    opts: {
+      devices?: PushDevice[]
+      answer?: Answer
+      locale?: string
+      timeZone?: string
+      /** The shared prop's `preferences` (on by default). */
+      preferences?: boolean
+      /** What renders under the provider; `<NotificationPreferences />` by default. */
+      element?: ReactNode
+    } = {}
   ) {
     setPushEnvironment(b.env)
     const bindings = fakeBindings()
@@ -767,7 +778,10 @@ test.group('NotificationPreferences | push on this device', (group) => {
       return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
     })
     const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
-    const inbox = prop({ preferences: true, ...(push ? { push } : {}) })
+    const inbox = prop({
+      ...(opts.preferences === false ? {} : { preferences: true }),
+      ...(push ? { push } : {}),
+    })
     await act(async () => bindings.emitPage({ inbox }))
     const view = render(
       <NotificationsProvider
@@ -775,7 +789,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
         locale={opts.locale}
         timeZone={opts.timeZone}
       >
-        <NotificationPreferences />
+        {opts.element ?? <NotificationPreferences />}
       </NotificationsProvider>
     )
     await act(async () => await settle())
@@ -1054,5 +1068,85 @@ test.group('NotificationPreferences | push on this device', (group) => {
     assert.isFunction(seen!.disable)
     assert.isFunction(seen!.loadDevices)
     assert.isFunction(seen!.removeDevice)
+  })
+
+  // Fix wave A, B4: the four combinations of push and preferences.
+  test('push on, preferences off: the device section alone, with the other devices, no table', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { root, $, control, bindings } = await bootPush(b, settings(true), {
+      preferences: false,
+      devices: [laptop, phone],
+    })
+    assert.equal(control()?.getAttribute('data-state'), 'on')
+    assert.equal($('[data-inbox-push-other-device-name]')?.textContent, 'Safari on iOS')
+    assert.isNull($('table'))
+    assert.isNull($('[data-inbox-preferences-loading]'))
+    assert.isNull($('[data-inbox-preferences-error]'))
+    assert.notInclude(
+      bindings.requests.map((r) => r.url),
+      `${BASE}/preferences`
+    )
+    // The section is the only thing inside the component's root.
+    const top = root.firstElementChild!
+    assert.isTrue(top.hasAttribute('data-inbox-preferences'))
+    assert.deepEqual(
+      [...top.children].map((child) => child.hasAttribute('data-inbox-push-device')),
+      [true]
+    )
+  })
+
+  test('push off, preferences off: nothing at all, as before', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { root, bindings } = await bootPush(b, null, { preferences: false })
+    assert.equal(root.innerHTML, '')
+    assert.deepEqual(bindings.requests, [])
+    assert.equal(b.calls.getRegistration, 0)
+  })
+
+  test('push turned off on a later page, preferences off: the section leaves', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const { root, control, bindings } = await bootPush(b, settings(), { preferences: false })
+    assert.isNotNull(control())
+    await act(async () => {
+      bindings.emitPage({ inbox: prop({ counts: { unread: 0, unseen: 0, at: 9 } }) })
+      await settle()
+    })
+    assert.equal(root.innerHTML, '')
+  })
+
+  test('<PushDevices>: the device section anywhere, with its own labels and classes', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const { root, $, control } = await bootPush(b, settings(true), {
+      devices: [laptop, phone],
+      element: (
+        <PushDevices
+          labels={{ pushDevice: 'This browser', pushDevices: 'Elsewhere' }}
+          classes={{ push: 'my-push' }}
+        />
+      ),
+    })
+    assert.equal(control()?.getAttribute('data-state'), 'on')
+    assert.include(control()!.className, 'my-push')
+    assert.equal($('[data-inbox-push-device-title]')?.textContent, 'This browser')
+    assert.equal($('[data-inbox-push-other-devices] h3')?.textContent, 'Elsewhere')
+    assert.isNull($('table'))
+    assert.isNull($('[data-inbox-preferences]'))
+    assert.isTrue(root.firstElementChild!.hasAttribute('data-inbox-push-device'))
+  })
+
+  test('<PushDevices> renders nothing while the app sends no pushes', async ({ assert }) => {
+    const b = browser()
+    const { root } = await bootPush(b, null, { element: <PushDevices /> })
+    assert.equal(root.innerHTML, '')
+    assert.equal(b.calls.getRegistration, 0)
   })
 })

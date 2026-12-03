@@ -258,6 +258,7 @@ test.group('public exports', () => {
       'NotificationList',
       'NotificationPreferences',
       'NotificationsProvider',
+      'PushDevices',
       'SelectionBar',
       'Toaster',
       'Tooltip',

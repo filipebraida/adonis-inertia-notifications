@@ -474,4 +474,45 @@ test.group('Server render and hydration | push on this device', (group) => {
     assert.equal(container.querySelector('[data-inbox-push-device-announcement]')!.textContent, '')
     await unmount()
   })
+
+  // Fix wave A, B4: with preferences off the section renders alone, after hydration.
+  for (const [name, push] of [
+    ['push on, preferences off: nothing on the server, then the section alone', true],
+    ['push off, preferences off: nothing on the server nor after', false],
+  ] as const) {
+    test(name, async ({ assert }) => {
+      const b = browser({ permission: 'granted' })
+      b.installed().subscribed()
+      setPushEnvironment(b.env)
+      const inbox = prop(push ? { push: settings(true) } : {})
+      const bindings = fakeBindings()
+      bindings.respond((req) => {
+        if (req.url === `${BASE}/push/devices`) return ok({ devices: [] })
+        if (req.url.startsWith(`${BASE}/push/`)) return ok({ subscribed: true })
+        return ok({ items: [], nextCursor: null, counts: inbox.counts })
+      })
+      initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+      await act(async () => bindings.emitPage({ inbox }))
+      await act(async () => await tick(20))
+      const tree = (
+        <NotificationsProvider page={{ url: '/settings', props: { inbox } }} locale="en">
+          <NotificationPreferences />
+        </NotificationsProvider>
+      )
+      const { html, errors, container, unmount } = await serverThenHydrate(tree)
+      assert.equal(html, '')
+      assert.deepEqual(errors, [])
+      await act(async () => await tick(20))
+      if (push) {
+        assert.equal(
+          container.querySelector('[data-inbox-push-device]')?.getAttribute('data-state'),
+          'on'
+        )
+        assert.isNull(container.querySelector('table'))
+      } else {
+        assert.equal(container.innerHTML, '')
+      }
+      await unmount()
+    })
+  }
 })

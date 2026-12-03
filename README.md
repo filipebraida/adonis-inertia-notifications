@@ -797,7 +797,8 @@ account and security notices) or **opt-in** (off until the user turns it
 on), and a channel can have a switch of its own that turns it off for
 every category at once. It is optional: an app that configures no
 preferences reads nothing more on a send, gets no new key in the shared
-prop, and `<NotificationPreferences>` renders nothing.
+prop, and `<NotificationPreferences>` renders nothing (only the web push
+device section, when [web push](#web-push) is on).
 
 **Turning it on**
 
@@ -2079,7 +2080,7 @@ the preferences: `pauseEnd`, `pauseChoices`, `pausedLine`, `headerMenu`,
 and for [web push](#web-push) `pushDeviceView`, `otherPushDevices`,
 `pushTagOf` and the types of `usePush()`'s state.
 `InboxHttpError` and `requestNotificationPermission` are exported from
-`./react` too, and so is `usePush`.)
+`./react` too, and so are `usePush` and `<PushDevices>`.)
 Bindings of your own (an `InertiaBindings` other than
 `createInertiaBindings()`'s) get `request(method, url, data, headers, { signal })`
 with `'get'`, `'post'` and `'delete'`; `unmuteGroup()` sends `'delete'` with
@@ -2573,9 +2574,10 @@ the shared prop has no `push` key and no service worker is registered.
    below the table: "Push notifications on this device", with a "Turn on
    for this device" button and the user's other devices. Nothing else is
    needed on the client: `initNotifications()` reads the `push` key of the
-   shared prop. The component renders nothing while preferences are off;
-   without preferences, build the control with
-   [`usePush()`](#usepush).
+   shared prop. While preferences are off the component shows the device
+   section alone (the control and the other devices, no table). To put it
+   elsewhere, render `<PushDevices />` (same props as the section: `labels`,
+   `classes`, `locale`), or build your own with [`usePush()`](#usepush).
 
 7. **Check it.** `node ace inbox:push:check` checks each part (the keys,
    the subject, the table, the worker route, the push column, the base of
@@ -3132,7 +3134,7 @@ What was verified, and how:
 | The app does not boot: "Web push needs VAPID_PUBLIC_KEY …" or "… is not a valid P-256 private key".                                          | A key was cut or changed when copied.                                                                                                                                | Copy both keys again from the same pair.                                                                                                                     |
 | The app does not boot: `channel "push" covers "push", which needs the "push" config`.                                                        | A preference column covers `push` and `config/inbox.ts` has no `push` block.                                                                                         | Add the `push` block (its values may be empty), or rename the column.                                                                                        |
 | No push column in the preferences table.                                                                                                     | The app did not declare one.                                                                                                                                         | Add `push: { label: 'Push', via: ['push'] }` to `preferences.channels`, and `'push'` to the `channels` of the categories that list theirs.                   |
-| No device control.                                                                                                                           | Push is off (no `push` in the shared prop), preferences are off (`<NotificationPreferences>` renders nothing), or the browser has no web push.                       | Run `node ace inbox:push:check`; without preferences, build the control with `usePush()`.                                                                    |
+| No device control.                                                                                                                           | Push is off (no `push` in the shared prop), the component is not on the page, or the browser has no web push.                                                        | Run `node ace inbox:push:check`; render `<NotificationPreferences>` or `<PushDevices>`, or build the control with `usePush()`.                               |
 | The control says push needs a secure connection.                                                                                             | The page is on plain `http://`, not `localhost`.                                                                                                                     | Serve it over HTTPS.                                                                                                                                         |
 | An iPhone says push only works from the Home Screen.                                                                                         | Safari on iOS offers push only to a site on the Home Screen.                                                                                                         | Add a web app manifest (`"display": "standalone"`); the user adds the site to the Home Screen and opens it from there.                                       |
 | Turning push on fails in Brave.                                                                                                              | Brave turns off Google's push service.                                                                                                                               | Turn on "Use Google services for push messaging" in Brave's privacy settings, then try again.                                                                |
@@ -3164,14 +3166,14 @@ Everything ready-made lives in `adonis-inertia-notifications/react`, styled
 with Tailwind and adapted from
 [inertiaui/notifications](https://github.com/inertiaui/notifications):
 
-| Component                                                                      | What it is                                                                                                                        |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr)             | Wraps the app in both entries, so the server renders the inbox as the page's props describe it.                                   |
-| [`<Toaster>`](#toaster)                                                        | The toasts: one, next to `<App>`.                                                                                                 |
-| [`<NotificationCenter>`](#notificationcenter)                                  | The bell and its panel, in your layout's header.                                                                                  |
-| [`<NotificationList>`](#notificationlist-the-list-page)                        | Every notification, on a page of its own.                                                                                         |
-| [`<NotificationPreferences>`](#notificationpreferences-the-preferences-screen) | The user's preferences table, on a settings page (renders nothing while preferences are off), with the web push control below it. |
-| [Building blocks](#building-blocks)                                            | `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection`, for a layout of your own.                 |
+| Component                                                                      | What it is                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`<NotificationsProvider>`](#the-app-entries-provider-toaster-ssr)             | Wraps the app in both entries, so the server renders the inbox as the page's props describe it.                                                                                                                     |
+| [`<Toaster>`](#toaster)                                                        | The toasts: one, next to `<App>`.                                                                                                                                                                                   |
+| [`<NotificationCenter>`](#notificationcenter)                                  | The bell and its panel, in your layout's header.                                                                                                                                                                    |
+| [`<NotificationList>`](#notificationlist-the-list-page)                        | Every notification, on a page of its own.                                                                                                                                                                           |
+| [`<NotificationPreferences>`](#notificationpreferences-the-preferences-screen) | The user's preferences table, on a settings page, with the web push control below it (the control alone while preferences are off; nothing while both are off). `<PushDevices>` is the web push control on its own. |
+| [Building blocks](#building-blocks)                                            | `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection`, for a layout of your own.                                                                                                   |
 
 They read the client's stores, so a read in the panel shows on the page, in
 another tab and on another device at once. For markup entirely of your own,
@@ -3977,9 +3979,10 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
 ```
 
 - It renders **nothing** while the app has no preferences configured (the
-  shared prop has no `preferences: true`), and loads nothing: wrap your
-  heading in the same check (`usePreferences().enabled`) if it should go
-  too. With every category locked it shows "There are no notification
+  shared prop has no `preferences: true`) and sends no pushes, and loads
+  nothing: wrap your heading in the same check (`usePreferences().enabled`)
+  if it should go too. With web push on and preferences off it renders the
+  device section alone, after hydration (no table, nothing on the server). With every category locked it shows "There are no notification
   preferences you can change." (`renderEmpty` replaces it).
 - Each switch is saved on its own, at once on screen. Two quick clicks on
   one switch end on the last one; a switch that cannot be saved goes back
@@ -5280,8 +5283,9 @@ name and why it is disabled) and `preferencesView(enabled, state, labels?)`
 ### `usePush()`
 
 Web push on this device, for a control of your own (the device control of
-`<NotificationPreferences>` is built on it). Every component shares one
-store, `getNotificationsClient().push` outside React.
+`<NotificationPreferences>`, also exported alone as `<PushDevices>`, is
+built on it). Every component shares one store,
+`getNotificationsClient().push` outside React.
 
 <!-- mirror: tests/types/readme/use_push.tsx -->
 
@@ -6025,7 +6029,8 @@ Where this package behaves differently from the reference, on purpose:
 - **The end of the pause travels in the counts** (`counts.pausedUntil`),
   ordered by their `at` like everything else in them.
 - **`<NotificationPreferences>` renders nothing** while the app has no
-  preferences configured (the reference says there are none).
+  preferences configured and sends no pushes (the reference says there
+  are none); with push on, the device section alone.
 - **One sound per burst.** The browser alerts play at most one sound per
   `soundInterval` (2 s by default); the reference plays one per arrival.
   The alerts are options of their own (`alerts`), not of `inbox`.
