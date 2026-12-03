@@ -3084,7 +3084,9 @@ waiting in memory, in order. A queue past 10 × `push.concurrency` (500 by
 default) is logged as a warning, again at most once a minute while it
 stays that long. A notification to a thousand users therefore waits in
 memory for its turn, and a process that exits loses what is still
-queued.
+queued. Each send reads its row again right before it goes out: one read,
+archived or deleted while it waited (the user read it in an open tab)
+pushes nothing.
 
 For large sends, send the notifications from your queue's jobs (a job
 per batch of recipients) and await `inbox.push.settled()` at the end of
@@ -3095,7 +3097,9 @@ dispatcher, and gets each push in two forms. For each push, call **either**
 never both: both push it twice.
 
 - `send`, its sending in this process, a function that never rejects (it
-  logs its own failures) and is counted by `settled()` once it starts.
+  logs its own failures) and is counted by `settled()` once it starts. It
+  reads the row again first, as `deliver(job)` does for read, archived
+  and deleted rows.
   Run it when you want (pace it, hand it to a worker pool in the
   process). Being a function, it cannot be stored by a queue that
   persists its jobs.

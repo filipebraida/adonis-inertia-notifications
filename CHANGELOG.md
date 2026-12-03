@@ -242,7 +242,8 @@ and [Web push](README.md#web-push).
   `push.concurrency` (default 50): the default dispatcher runs at most that
   many sends at once per process, each one notification to all of a
   person's devices (up to 20 requests); the others wait in memory, in
-  order, and a queue past 10 × `push.concurrency` is logged (again at most
+  order (each send reads its row again right before it goes out, so one
+  read, archived or deleted while it waited pushes nothing), and a queue past 10 × `push.concurrency` is logged (again at most
   once a minute). `inbox.push.settled()` waits for every push dispatched,
   queued or running; a push of a send in a transaction is dispatched when
   the transaction commits, so call it after the transaction (inside, it

@@ -927,8 +927,11 @@ export class InboxManager {
       }
       this.push.dispatch(async () => {
         const client = await this.#connectionAfterCommit()
-        // Fail closed: the row's check is what tells a rolled-back savepoint.
-        if (verify && !(await this.#stillThere(client, target, row))) return
+        // Read again right before sending, as `deliver(job)` does: a push
+        // that waited in the dispatcher's queue skips a row read, archived
+        // or deleted meanwhile. Fail closed for a savepoint send, whose
+        // check is what tells a rolled-back one; open otherwise.
+        if (!(await this.#stillUnread(client, target, row, verify))) return
         if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
         await this.push.deliverRow(target, row)
       }, job)
@@ -983,23 +986,37 @@ export class InboxManager {
     await this.push.deliverRow(target, row)
   }
 
-  /** Whether a savepoint send's row survived its transaction; `false` (logged) when it cannot be told. */
-  async #stillThere(client: QueryClientContract, target: NotifiableRef, row: InboxNotification) {
+  /**
+   * Whether the row of a push is still there, unread and not archived,
+   * right before its sending. A read that fails is logged and answers
+   * `!failClosed`: a savepoint send's row may have been rolled back, so it
+   * is not pushed; any other row was committed, so it is.
+   */
+  async #stillUnread(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    row: InboxNotification,
+    failClosed: boolean
+  ) {
     try {
       await this.#beforePushRecheck?.()
       const there = await client
         .from(this.config.table)
         .where('id', row.id)
         .where(ownerScope(target))
+        .whereNull('read_at')
+        .whereNull('archived_at')
         .select('id')
         .first()
       return Boolean(there)
     } catch (error) {
       this.logger?.error(
         { err: error, target },
-        'adonis-inertia-notifications: checking that the row of a push was committed failed; not pushing'
+        failClosed
+          ? 'adonis-inertia-notifications: checking that the row of a push was committed failed; not pushing'
+          : 'adonis-inertia-notifications: reading the row of a push again failed; pushing it'
       )
-      return false
+      return !failClosed
     }
   }
 

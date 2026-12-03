@@ -106,6 +106,25 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     assert.lengthOf(service.received, 0)
   })
 
+  // Final review M-4: the in-process send re-reads the row as deliver(job) does,
+  // so a push waiting in the default dispatcher's queue skips a row read meanwhile.
+  test('a row read, archived or deleted before the in-process send runs pushes nothing', async ({
+    assert,
+  }) => {
+    const { manager, device, service, sends } = await queued()
+    await device(me)
+    const read = await manager.store(me, invoice('Read').push())
+    const archived = await manager.store(me, invoice('Archived').push())
+    const deleted = await manager.store(me, invoice('Deleted').push())
+    const kept = await manager.store(me, invoice('Kept').push())
+    await manager.mark(me, [read!.id], 'read')
+    await manager.mark(me, [archived!.id], 'archive')
+    await manager.mark(me, [deleted!.id], 'delete')
+    for (const send of sends) await send()
+    assert.lengthOf(service.received, 1)
+    assert.isDefined(kept)
+  })
+
   test('a quiet row pushes nothing, nor one of another owner or tenant', async ({ assert }) => {
     const { manager, device, service, job } = await queued()
     await device(me)
