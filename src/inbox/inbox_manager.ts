@@ -1418,7 +1418,8 @@ export class InboxManager {
 
   /**
    * Unread and unseen totals for a notifiable, plus the unread items of each
-   * configured category and tab, and `wakeAt`, when the next snooze ends.
+   * configured category and tab, `latest`, the newest id on top of the
+   * inbox, and `wakeAt`, when the next snooze ends.
    * Archived and snoozed items never count, since they are out of the
    * user's way.
    *
@@ -2616,6 +2617,11 @@ export class InboxManager {
       .select(
         activeWhere('read_at IS NULL', [], 'unread'),
         activeWhere('seen_at IS NULL', [], 'unseen'),
+        // The newest id the list shows (ids sort by time): what tells a
+        // client without realtime that something new is on top.
+        client.raw(`MAX(CASE WHEN ${active.sql} THEN id ELSE NULL END) AS latest`, [
+          ...active.bindings,
+        ] as any[]),
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
         client.raw('MIN(snoozed_until) AS wake_at'),
         ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
@@ -2627,7 +2633,12 @@ export class InboxManager {
 
     // SUM is null without rows, and Postgres returns it as a string.
     const num = (value: unknown) => Number(value ?? 0)
-    const counts: InboxCounts = { unread: num(row?.unread), unseen: num(row?.unseen), at }
+    const counts: InboxCounts = {
+      unread: num(row?.unread),
+      unseen: num(row?.unseen),
+      at,
+      latest: typeof row?.latest === 'string' ? row.latest : null,
+    }
     // Only when a snooze is running: the client sets one timer for it and
     // refreshes, which brings the item back (the wake runs on that read).
     // It is the earliest snooze, due or not: while snoozes that already

@@ -809,6 +809,80 @@ test.group('Inbox store | snooze wake timer, backoff and recovery', () => {
   })
 })
 
+test.group('Inbox store | snooze and the latest mark, without realtime', () => {
+  // The counts with their `latest` mark: the newest id on top of the inbox,
+  // which leaves running snoozes out (as the lists do).
+  const mark = (unread: number, at: number, latest: string): InboxCounts => ({
+    ...counts(unread, unread, at),
+    latest,
+  })
+  const firstPageReads = (urls: string[]) => urls.filter((u) => u === `get ${BASE}`).length
+
+  // Fails if an own snooze of the top row (the mark goes down) reloads, or if the wake,
+  // whose counts are read beside its page reads, reloads the lists a second time.
+  test('an own snooze of the top reloads nothing; its wake reloads once', async ({ assert }) => {
+    const d = await loaded(
+      {
+        [`post ${BASE}/${A}/snooze`]: answer('snooze', [A], {
+          ...mark(1, 1, B),
+          wakeAt: later().toISOString(),
+        }),
+        [`get ${BASE}/counts`]: ok({ counts: mark(1, 2, B) }),
+      },
+      mark(2, 0, A)
+    )
+    await d.api.snooze(A, later())
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d.urls()), 0)
+    // The snooze ends: the read brings A back on top under a new id.
+    d.table[`get ${BASE}`] = list([item(NEW), item(B)], mark(2, 5, NEW))
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(2, 6, NEW) })
+    d.clock.advance(2 * HOUR)
+    await tick()
+    await tick()
+    await tick()
+    assert.deepEqual(idsOf(d.state().items), [NEW, B])
+    assert.equal(firstPageReads(d.urls()), 1)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d.urls()), 1)
+  })
+
+  // Fails if a snooze that ended elsewhere (back on top under a new id) is told by
+  // unread rising: here another item was read meanwhile, so unread stays level.
+  test('a snooze that ended elsewhere: the poll reloads, unread level or not', async ({
+    assert,
+  }) => {
+    const d = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: mark(2, 5, NEW) }) },
+      mark(2, 0, A)
+    )
+    d.table[`get ${BASE}`] = list([item(NEW), item(A), item(B, { readAt: 'r' })], mark(2, 6, NEW))
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.deepEqual(idsOf(d.state().items), [NEW, A, B])
+    assert.equal(firstPageReads(d.urls()), 1)
+  })
+
+  // Fails if a mark that went down (the top snoozed elsewhere, out of the list) reloads,
+  // or if it hides what arrives after it: a new id is newer than any id the lists had.
+  test('a snooze of the top elsewhere reloads nothing; an arrival after it does', async ({
+    assert,
+  }) => {
+    const d = await loaded({ [`get ${BASE}/counts`]: ok({ counts: mark(1, 5, B) }) }, mark(2, 0, A))
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d.urls()), 0)
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(2, 6, NEW) })
+    d.table[`get ${BASE}`] = list([item(NEW), item(B)], mark(2, 7, NEW))
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(firstPageReads(d.urls()), 1)
+    assert.deepEqual(idsOf(d.state().items), [NEW, B])
+  })
+})
+
 test.group('Inbox store | snooze, more cases', () => {
   // Fails if a snooze until a time gone by is applied (or sent): the server refuses it.
   test('a snooze until a time gone by is refused before any change', async ({ assert }) => {
@@ -949,12 +1023,16 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   const P2 = [id(6), id(5), id(4)]
   const TOP = id(12)
   const rows = (ids: string[]) => ids.map((i) => item(i, { readAt: 'r', seenAt: 'r' }))
+  // The counts with their `latest` mark, which tells the move: `id(9)` on top
+  // before, `TOP` after.
+  const before = (c: InboxCounts): InboxCounts => ({ ...c, latest: id(9) })
+  const after = (at: number): InboxCounts => ({ ...counts(1, 1, at), latest: TOP })
 
   /**
    * Two pages loaded, no realtime: `id(5)` (page 2) moves to the top as `TOP`
    * on the server, and the next first page says so (`TOP` on top, a cursor).
    */
-  async function deep(c: InboxCounts = counts(0, 0)) {
+  async function deep(c: InboxCounts = before(counts(0, 0))) {
     const clock = manualClock()
     const ctx = inboxWith(
       {
@@ -968,12 +1046,12 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const off = view.store.subscribe(() => {})
     await view.load()
     await view.loadMore()
-    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
-    ctx.table[`get ${BASE}/counts`] = ok({ counts: counts(1, 1, 5) })
+    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], after(5), id(8))
+    ctx.table[`get ${BASE}/counts`] = ok({ counts: after(5) })
     // The rows below the fresh first page, read again: 5 is gone (it is `TOP` now).
     ctx.table[`get ${BASE}?cursor=${id(8)}&per_page=4`] = list(
       rows([id(7), id(6), id(4)]),
-      counts(1, 1, 6),
+      after(6),
       id(4)
     )
     ctx.bindings.requests.length = 0
@@ -998,7 +1076,10 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   // Fails if the wake's reload without realtime leaves the rows below its first page
   // unmarked (`refresh()` instead of a reload that marks the tail).
   test('a wake: the tail is to verify, and the check drops the old id', async ({ assert }) => {
-    const d = await deep({ ...counts(0, 0), wakeAt: new Date(Date.now() + HOUR).toISOString() })
+    const d = await deep({
+      ...before(counts(0, 0)),
+      wakeAt: new Date(Date.now() + HOUR).toISOString(),
+    })
     d.clock.advance(2 * HOUR)
     await tick()
     await tick()
@@ -1018,7 +1099,7 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const d = await deep()
     d.table[`post ${BASE}/seen/items`] = ok({
       change: { action: 'seen', ids: [] },
-      counts: counts(1, 1, 5),
+      counts: after(5),
     })
     await d.api.batch('seen', [id(9)])
     await tick()
@@ -1058,11 +1139,11 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     await tick()
     assert.equal(firstPageReads(d), 0, 'the other write is still in flight')
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await tick()
     await tick()
@@ -1082,16 +1163,16 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await tick()
     await tick()
     assert.equal(firstPageReads(d), 1)
     const c = d.api.batch('seen', [id(7)])
     await tick()
-    answers[2].resolve(seenAnswer(counts(1, 1, 6)))
+    answers[2].resolve(seenAnswer(after(6)))
     await c
     await d.api.refresh({ list: false })
     await tick()
@@ -1107,7 +1188,7 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     void d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     await tick()
     assert.equal(firstPageReads(d), 0)
@@ -1131,12 +1212,12 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     await d.api.refresh()
     await tick()
     assert.equal(firstPageReads(d), 1)
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await tick()
     await tick()
@@ -1152,7 +1233,7 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     void d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     await tick()
     // Another user: the store starts over (the pending write is aborted).
@@ -1176,13 +1257,13 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
-    d.api.hydrate(prop({ counts: counts(1, 1, 5), revision: 'moved' }))
+    d.api.hydrate(prop({ counts: after(5), revision: 'moved' }))
     await tick()
     await tick()
     assert.equal(firstPageReads(d), 1)
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await tick()
     await tick()
@@ -1198,10 +1279,10 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     setInboxRealtime(d.api, true)
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await d.api.refresh({ list: false })
     await tick()
@@ -1220,13 +1301,13 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const a = d.api.batch('seen', [id(9)])
     const b = d.api.batch('seen', [id(8)])
     await tick()
-    answers[0].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[0].resolve(seenAnswer(after(5)))
     await a
     d.table[`post ${BASE}/${id(7)}/unread`] = failed
     await d.api.unread(id(7))
     assert.isNotNull(d.snap().items.find((i) => i.id === id(7))!.readAt, 'rolled back')
     assert.equal(firstPageReads(d), 0)
-    answers[1].resolve(seenAnswer(counts(1, 1, 5)))
+    answers[1].resolve(seenAnswer(after(5)))
     await b
     await tick()
     await tick()
@@ -1242,17 +1323,17 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
     const clock = manualClock()
     const ctx = inboxWith(
       {
-        [`get ${BASE}`]: list(rows(P1), counts(0, 0), id(7)),
+        [`get ${BASE}`]: list(rows(P1), before(counts(0, 0)), id(7)),
         // `id(5)` moved to the top meanwhile: page 2 lacks it, its counts show the rise.
-        [`get ${BASE}?cursor=${id(7)}`]: list(rows([id(6), id(4)]), counts(1, 1, 5), id(4)),
+        [`get ${BASE}?cursor=${id(7)}`]: list(rows([id(6), id(4)]), after(5), id(4)),
       },
       { clock }
     )
-    ctx.api.hydrate(prop({ counts: counts(0, 0) }))
+    ctx.api.hydrate(prop({ counts: before(counts(0, 0)) }))
     const view = ctx.api.view()
     const off = view.store.subscribe(() => {})
     await view.load()
-    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
+    ctx.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], after(5), id(8))
     ctx.bindings.requests.length = 0
     await view.loadMore()
     await tick()
@@ -1275,18 +1356,14 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   }) => {
     const d = await deep()
     // A reconnect with nothing new: the first page again, the tail to verify.
-    d.table[`get ${BASE}`] = list(rows(P1), counts(0, 0, 1), id(7))
-    d.table[`get ${BASE}/counts`] = ok({ counts: counts(0, 0, 1) })
+    d.table[`get ${BASE}`] = list(rows(P1), before(counts(0, 0, 1)), id(7))
+    d.table[`get ${BASE}/counts`] = ok({ counts: before(counts(0, 0, 1)) })
     await refreshAfterLoss(d.api)
     await tick()
     assert.equal(d.snap().verifyFrom, id(7))
     // Then `id(5)` moves to the top: the check is first to see it.
-    d.table[`get ${BASE}?cursor=${id(7)}&per_page=3`] = list(
-      rows([id(6), id(4)]),
-      counts(1, 1, 5),
-      id(4)
-    )
-    d.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], counts(1, 1, 5), id(8))
+    d.table[`get ${BASE}?cursor=${id(7)}&per_page=3`] = list(rows([id(6), id(4)]), after(5), id(4))
+    d.table[`get ${BASE}`] = list([item(TOP), ...rows([id(9), id(8)])], after(5), id(8))
     d.bindings.requests.length = 0
     await d.view.verify()
     await tick()
@@ -1305,7 +1382,10 @@ test.group('Inbox store | a row re-keyed deep in a list, without realtime', () =
   // Fails if a poll or a wake marks the tail while realtime is live (the messages keep
   // the rows below right; marking would cost a request for nothing).
   test('with realtime live, neither marks the tail', async ({ assert }) => {
-    const d = await deep({ ...counts(0, 0), wakeAt: new Date(Date.now() + HOUR).toISOString() })
+    const d = await deep({
+      ...before(counts(0, 0)),
+      wakeAt: new Date(Date.now() + HOUR).toISOString(),
+    })
     setInboxRealtime(d.api, true)
     await d.api.refresh({ list: false })
     d.clock.advance(2 * HOUR)

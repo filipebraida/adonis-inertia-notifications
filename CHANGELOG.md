@@ -27,6 +27,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   chips: `{ key, label, unread }[]`), `tabs` (`{ key, label, unread }[]`)
   and `selectable`. `InboxCounts` carries `at`, and `categories` and `tabs`
   (unread by key) when configured.
+- **Wire (`InboxCounts`) and arrivals without realtime:** the counts carry
+  `latest`, the newest id on top of the inbox (`null` when empty). Without
+  realtime the client tells an arrival by that mark, no longer by unread
+  rising: a client facing a server that leaves `latest` out reloads no list
+  on its own (the counts still move). See
+  [Arrival without realtime](#arrival-without-realtime-the-latest-mark).
 - **Server delivery:** toasts queued for a programmatic non-Inertia request
   (fetch, `useHttp`: any body, not only JSON) ride the
   `X-Notifications-Toasts` header; a navigation to a non-Inertia answer
@@ -106,6 +112,30 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (a mounted `<NotificationList>`, an open `<NotificationCenter>`, or a
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
+
+### Arrival without realtime: the `latest` mark
+
+- **`InboxCounts.latest`**: the largest id that is not archived and not
+  snoozed past now, read in the same statement as the other counts (no
+  query of its own), for the owner in the tenant. Ids sort by time, and a
+  snooze that ended or a keyed send that replaced a row gives it a new id,
+  so the mark moves up exactly when something new shows on top of the
+  list; a running snooze is left out, as the list leaves it out.
+- **Client store, without realtime:** each list keeps the mark it was read
+  with (rows a page primed go by the page prop's). Any answer carrying
+  counts (a poll, `refresh()`, a write, `mutes()`, a next page, a tail
+  check, another list's page) with a newer mark reloads the lists read with
+  an older one, once, with their tail to verify. It waits for the page reads
+  in flight and for the own writes in flight, but no longer than the next
+  poll. An own action that brings no new item never reloads; a reload whose
+  page carries the same mark starts no other; a reload that fails is tried
+  again on the next answer. Arrivals heard before the realtime channel first
+  goes live reload the lists then; with realtime live nothing of this runs.
+  This replaces the unread arithmetic, which left four narrow windows: the
+  counts `refresh()` (and the reload after a large timed-out action) reads
+  beside its pages were taken in silence; a page read took its counts in
+  silence while an own write was in flight; realtime going live forgot an
+  arrival it had put aside; a failed reload lost the arrival.
 
 ### Item lifecycle: snooze, mute, collapse, key + once, throttle, import
 
@@ -231,12 +261,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   its group, for a muted-threads screen. A timed-out mute or unmute reads
   the item (or the muted threads) again before it rolls back. Without
   realtime, a poll or a snooze wake marks the rows below the reloaded first
-  page to verify, and so does the answer of a write, of `mutes()`, of a
-  next page or of a tail check that first shows more unread items than the
-  store knew of: otherwise the poll after it found nothing rising. A rise
-  seen while another own write is in flight waits for the next answer with
-  none in flight (or the next poll) and reloads once if the counts are
-  still above what the own changes explain. In a held view, a row that moved to the top keeps its old
+  page to verify, and so does any reload for an arrival (see
+  [Arrival without realtime](#arrival-without-realtime-the-latest-mark)).
+  In a held view, a row that moved to the top keeps its old
   row (inert) until `showPending()`. A fetch by an old id that answers the
   new one moves the row; a plain item fetch that answers 404 drops it.
   Items from a server before this release get neutral values for the new

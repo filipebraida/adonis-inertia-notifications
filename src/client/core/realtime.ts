@@ -1,6 +1,11 @@
 import type { RealtimeMessage } from '../../wire.js'
 import { isAppliedAction } from './inbox_reducers.js'
-import { refreshAfterLoss, setInboxRealtime, type InboxApi } from './inbox_store.js'
+import {
+  catchUpBeforeLive,
+  refreshAfterLoss,
+  setInboxRealtime,
+  type InboxApi,
+} from './inbox_store.js'
 
 /**
  * What the inbox needs from a realtime transport. Transmit is the one the
@@ -463,6 +468,7 @@ export function connectRealtime(
         },
         () => {
           if (!live) return
+          catchUpBeforeLive(inbox)
           setInboxRealtime(inbox, true)
           opts.onLive?.()
         }

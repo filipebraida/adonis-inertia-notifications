@@ -392,10 +392,10 @@ export interface InboxApi {
   /**
    * Catches up after messages may have been missed (reconnect, polling):
    * fetches the counts and, unless `list` is false, reloads every loaded
-   * view in the background. With `list: false` (a poll), counts that show
-   * more unread items than the store knows reload the loaded views too: an
-   * arrival (or a snooze that came back) nothing announced, or one an
-   * earlier answer could not tell from an own write in flight. Does nothing
+   * view in the background. Without realtime, counts whose `latest` mark
+   * is newer than a loaded view's reload that view too (once its page
+   * reads landed): an arrival (or a snooze that came back) nothing
+   * announced, or one an earlier answer put aside. Does nothing
    * before the shared prop is seen. A failure says nothing (no `error`, no
    * `actionError`): the next poll, reconnect or wake tries again.
    */
@@ -637,6 +637,7 @@ function sameCounts(a: InboxCounts, b: InboxCounts) {
     a.unread === b.unread &&
     a.unseen === b.unseen &&
     a.at === b.at &&
+    a.latest === b.latest &&
     a.wakeAt === b.wakeAt &&
     sameMap(a.categories, b.categories) &&
     sameMap(a.tabs, b.tabs)
@@ -653,6 +654,21 @@ function latest(current: InboxCounts, next: InboxCounts): InboxCounts {
   // Counts without a stamp (a hand-written payload) are taken as they come.
   if (typeof next.at === 'number' && next.at < current.at) return current
   return sameCounts(current, next) ? current : next
+}
+
+/**
+ * Whether `latest` mark `a` is newer than `b` (see `InboxCounts.latest`):
+ * any id is newer than no item (`null`); nothing is newer than a mark
+ * that is not known (`undefined`, a server from before it).
+ */
+function newerMark(a: string | null | undefined, b: string | null | undefined): a is string {
+  return typeof a === 'string' && (b === null || (typeof b === 'string' && a > b))
+}
+
+/** The newer of two marks; a known one over an unknown one. */
+function higherMark(a: string | null | undefined, b: string | null | undefined) {
+  if (a === undefined) return b
+  return newerMark(b, a) ? b : a
 }
 
 function sameList(a: string[], b: string[]) {
@@ -890,6 +906,10 @@ interface ViewCtl {
   // (`InboxViewState.filter`): with snoozing off, a `snoozed` list fetches
   // `all` (see `fetchPage`), and goes back to `snoozed` once it is on.
   requested: InboxFilter | null
+  // The newest `latest` mark this list was read with (its first pages), or
+  // raised to an id it was given since (see `listsLatest`). `undefined`
+  // until one comes.
+  latest: string | null | undefined
   // Old ids of rows that moved to the top while this view held arrivals:
   // the row stays where the reader sees it (dead: its id is retired, so an
   // action on it does nothing) until `showPending()` swaps it for the new
@@ -962,19 +982,27 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let epoch = 0
 
   /**
-   * A rise in unread items an answer brought while another own write was
-   * in flight (`takeAnswerCounts` cannot tell an arrival from that write's
-   * change, which the optimistic counts hold and the answer may not): the
-   * unread count expected without an arrival, the optimistic one then,
-   * moved by every own change made since (and back, when one fails: see
-   * `backOut`). The next answer with no own write in flight, or the next
-   * poll, settles it: above it, something did arrive and the lists reload,
-   * once. A reload of every loaded list (`refresh()`, a reconnect, a wake
-   * without realtime, a page that moved the revision, the reload after a
-   * large timed-out action), realtime going live or a reset forgets it.
-   * `null` when no rise is owed.
+   * Arrivals without realtime, told by the `latest` mark of the counts
+   * (the newest id on top of the inbox: ids sort by time, and a row that
+   * comes back on top gets a new id). Each list knows the mark it was read
+   * with (`listsLatest`); an answer whose mark is newer than a list's means
+   * something arrived that the list lacks. It is put aside here (the
+   * largest heard) until no page read and no own write is in flight, then
+   * the lists behind it reload once, with the tail marked
+   * (`settleArrivals`). A write may hang until it times out: a poll stops
+   * waiting for writes for what was heard before it, so an arrival waits
+   * one poll at most. A reload whose page carries the mark raises its list
+   * to it, so the same mark never reloads again; one that fails leaves the
+   * list behind, and the next answer tries again. `undefined`: nothing
+   * heard.
    */
-  let owedUnread: number | null = null
+  let heardLatest: string | undefined
+  // The mark of the last page prop whose revision vouched for the lists:
+  // it stands for rows a page primed, which had no read of their own.
+  let propLatest: string | null | undefined
+  // First page reads in flight (`fetchPage`): their marks may settle what
+  // was heard, so nothing reloads before they land.
+  let firstPagesInFlight = 0
 
   // Bumped by every page fetch of any view and by a reset: counts read
   // before one of them are not the latest word.
@@ -1453,6 +1481,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         : given
     const mine = ++v.seq
     pageSeq++
+    firstPagesInFlight++
     // Whatever rows a page primed, this load replaces them.
     v.primed = null
     const owner = openBuffer(v, true)
@@ -1559,6 +1588,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ...scope,
         })
         setCounts(res.counts)
+        // This list now shows what its mark stands for; the lists read
+        // before it may not (another view, a list read alone).
+        v.latest = higherMark(v.latest, res.counts.latest)
+        hear(res.counts.latest)
         armWake()
         if (!merging) {
           if (res.nextCursor !== null && res.items.length > 0) v.pageSize = res.items.length
@@ -1581,6 +1614,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         )
       }
     }
+    firstPagesInFlight--
+    settleArrivals()
     await closeBuffer(v, owner)
   }
 
@@ -1596,6 +1631,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /** Forgets a view's list and fetch bookkeeping (on release). */
   function unload(v: ViewCtl) {
     v.seq++
+    v.latest = undefined
     v.superseded.clear()
     v.primed = null
     v.pages = 0
@@ -1700,7 +1736,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           loading: false,
         })
         v.pages++
-        // A rise first seen here (no realtime): the first page is read
+        // An arrival first seen here (no realtime): the first page is read
         // again, merged above the pages loaded, which stay.
         takeAnswerCounts(res.counts)
         armWake()
@@ -1802,7 +1838,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           // The list ends here: nothing below to load.
           ...(end === null ? { nextCursor: null } : {}),
         })
-        // A rise first seen here (no realtime), as for a next page.
+        // An arrival first seen here (no realtime), as for a next page.
         takeAnswerCounts(res.counts)
         armWake()
       }
@@ -1885,6 +1921,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   function placeItem(v: ViewCtl, item: InboxItem, drop?: string) {
     const current = vget(v)
+    // Known to this list from now on (an arrival, a row that moved to the
+    // top): no arrival to catch up when a mark names it.
+    if (current.loaded) v.latest = higherMark(listsLatest(v), item.id)
     // `drop`: a row that leaves in the same change (the old id of a row
     // that moved to the top), so no state shows the notification twice or
     // not at all.
@@ -2171,8 +2210,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       counts: opts.counts ?? adjustCounts(beforeCounts, originals, action, now, detail),
       actionError: silent ? get().actionError : null,
     })
-    // An owed rise expects this change too.
-    if (owedUnread !== null) owedUnread += get().counts.unread - beforeCounts.unread
     // Out of the inbox at once: its arrival toast goes too.
     if (action === 'snooze') notifySnoozed([...(opts.ids ?? ids)])
     armWake()
@@ -2183,6 +2220,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const res = await ownWrite(call)
       close(false)
       if (epoch !== startEpoch) return true
+      // Back in the inbox by this very write: no arrival, whatever its id.
+      if ((action === 'unarchive' || action === 'unsnooze') && res.change.ids.length > 0) {
+        const top = res.change.ids.reduce((a, b) => (b > a ? b : a))
+        for (const v of views.values()) v.latest = higherMark(listsLatest(v), top)
+      }
       if (action === 'delete') {
         for (const v of views.values()) {
           for (const id of ids) v.tombstones.add(id)
@@ -2263,13 +2305,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
         close(true)
         if (epoch !== startEpoch) return false
-        // Before the check: counts that came meanwhile may lack its change.
-        const base = backOut(appliedCounts, beforeCounts)
         // No newer counts came since the guess: the server's word replaces it.
         if (get().counts === appliedCounts) {
           try {
             const fresh = await http.counts()
-            if (epoch === startEpoch) takeAnswerCounts(fresh.counts, base())
+            if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
           } catch {
             // Counts stay as they are until the next server answer.
           }
@@ -2319,7 +2359,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           vpatch(v, { items: b.items, pending: b.pending })
         }
         patch({ counts: beforeCounts, ...reported })
-        if (owedUnread !== null) owedUnread -= appliedCounts.unread - beforeCounts.unread
         armWake()
         if (unknown) return settleUnknown(truth, again, startEpoch)
         await again()
@@ -2350,12 +2389,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       if (!silent) patch(reported)
       armWake()
-      const base = backOut(appliedCounts, beforeCounts)
-      if (unknown) return settleUnknown(truth, again, startEpoch, base)
+      if (unknown) return settleUnknown(truth, again, startEpoch)
       const refetched = again()
       try {
         const fresh = await http.counts()
-        if (epoch === startEpoch) takeAnswerCounts(fresh.counts, base())
+        if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -2421,13 +2459,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * Puts the server's copies a re-read brought into every list (through
    * the shared item fetch, which still holds them, so a step taken since
    * is replayed on top), takes out the items the server no longer has,
-   * and takes the counts read with them: the first answer that may show
-   * an arrival (`takeAnswerCounts`), judged against `base` (by default the
-   * counts at that moment).
+   * and takes the counts read with them: an answer that may show an
+   * arrival (`takeAnswerCounts`).
    */
-  async function settleTruth(truth: Truth, startEpoch: number, base?: () => InboxCounts) {
+  async function settleTruth(truth: Truth, startEpoch: number) {
     const counting = truth.counts.then((counts) => {
-      if (counts !== null && epoch === startEpoch) takeAnswerCounts(counts, base?.())
+      if (counts !== null && epoch === startEpoch) takeAnswerCounts(counts)
     })
     await Promise.all(
       [...truth.copies].map(async ([id, copy]) => {
@@ -2451,25 +2488,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * page (`truth` is null): the loaded lists reload in the background
    * instead, and the items a copy placed with the failed step on top (or a
    * later change) are fetched again (`again`), since a reload of the first
-   * page does not reach a row below it. That reload is of every loaded
-   * list, so it settles an owed rise, and without realtime it marks the
-   * tail to verify, like any reload that may follow an arrival. `base`:
-   * what the counts read are judged against (see `backOut`). `actionError`
-   * stays.
+   * page does not reach a row below it. Without realtime that reload
+   * marks the tail to verify, like any reload that may follow an arrival,
+   * and the counts read beside it are an answer like any other: an
+   * arrival between the two reads reloads once more when the pages land.
+   * `actionError` stays.
    */
   async function settleUnknown(
     truth: Truth | null,
     again: () => Promise<unknown>,
-    startEpoch: number,
-    base?: () => InboxCounts
+    startEpoch: number
   ): Promise<boolean> {
     if (truth !== null) {
-      await Promise.all([settleTruth(truth, startEpoch, base), again()])
+      await Promise.all([settleTruth(truth, startEpoch), again()])
       return false
     }
     const counting = http.counts().then(
       (res) => {
-        if (epoch === startEpoch) setCounts(res.counts)
+        if (epoch === startEpoch) takeAnswerCounts(res.counts)
       },
       () => {}
     )
@@ -2605,7 +2641,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function reset() {
     epoch++
     pageSeq++
-    owedUnread = null
+    heardLatest = undefined
+    propLatest = undefined
     // The previous inbox's requests (or a destroyed store's) are not wanted:
     // aborted, so none runs on (or keeps its timer) for up to the timeout.
     // Their answers would be ignored anyway (`epoch`, each view's `seq`).
@@ -2757,95 +2794,73 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // rows below the first page may have missed it too.
       if (!keep) void reloadInBackground(v, stale && !realtimeLive)
     }
-    // Every loaded list reloaded, or holds rows this very page vouches for:
-    // whatever rise was owed shows in them.
-    if (stale) owedUnread = null
   }
 
   const refresh = (opts: { list?: boolean } = {}) => refreshLists(opts, false)
 
   /**
-   * After counts `next` were taken over `before`: when they show more
-   * unread items than this store knew of (something arrived that no
-   * message announced), or more than an owed rise expected (`owedUnread`),
-   * the loaded lists
-   * catch up the way a reconnect does. Without realtime the rows below a
-   * merged first page may have missed it too (a row of page 2 that moved
-   * to the top under a new id would stay listed under its old one), so
-   * they are to verify.
-   */
-  function catchUp(before: InboxCounts, next: InboxCounts, markTail: boolean) {
-    if (!rose(before, next) && !owedArrived()) {
-      // Nothing arrived after all: the rise was an own write's.
-      if (writesInFlight === 0) owedUnread = null
-      return []
-    }
-    return reloadLoaded(markTail || !realtimeLive)
-  }
-
-  /** Whether the counts show more unread items than an owed rise expected. */
-  const owedArrived = () => owedUnread !== null && get().counts.unread > owedUnread
-
-  /** Whether counts `next`, just taken over `before`, show more unread items. */
-  const rose = (before: InboxCounts, next: InboxCounts) =>
-    get().counts === next && next.unread > before.unread
-
-  /**
-   * Reloads every loaded list in the background: whatever rise was owed is
-   * settled by it.
+   * Reloads every loaded list in the background (`markTail`: the rows
+   * below a merged first page are to verify).
    */
   function reloadLoaded(markTail: boolean) {
-    owedUnread = null
     return [...views.values()]
       .filter((v) => vget(v).loaded)
       .map((v) => reloadInBackground(v, markTail))
   }
 
   /**
-   * The counts of an answer that reloads no first page: a write, the muted
-   * threads, a next page (`loadMore`), a tail check. Without realtime,
-   * whichever answer brings a rise first must act on it (`catchUp`): taken
-   * in silence, a later poll would find nothing rising, and the lists would
-   * never learn of the arrival. With realtime its own message does that.
-   * The reload this starts takes its counts plainly, so it never starts
-   * another. `base`: what a rise is judged against, when not the counts
-   * at hand (an own write that failed, see `backOut`).
+   * The mark list `v` was read with (see `heardLatest`): its own reads',
+   * or for rows a page primed, the page prop's. `undefined`: not known.
    */
-  function takeAnswerCounts(next: InboxCounts, base?: InboxCounts) {
-    const before = base ?? get().counts
-    setCounts(next)
-    if (realtimeLive) return
-    // With another own write in flight, the optimistic counts hold its
-    // change and this answer may not: a rise that may be no arrival. It is
-    // owed until an answer with no write in flight (or a poll) settles it.
-    if (writesInFlight > 0) {
-      if (rose(before, next) && owedUnread === null) owedUnread = before.unread
-      return
-    }
-    void Promise.all(catchUp(before, next, true))
+  const listsLatest = (v: ViewCtl) => (v.latest === undefined ? propLatest : v.latest)
+
+  /** Puts aside a mark newer than any heard so far (never with realtime live). */
+  function hear(mark: string | null | undefined) {
+    if (!realtimeLive && newerMark(mark, heardLatest ?? null)) heardLatest = mark
   }
 
   /**
-   * An own write failed with its optimistic counts left in place: its
-   * change is taken out of an owed rise, and the counts a fresh reading
-   * is to be judged against are given. While the counts are still the
-   * optimistic ones (`applied`), those are the counts from before it
-   * (`before`), exactly. Once other counts came, whether they hold its
-   * change is not known: a lowering one is left in. A raising write
-   * (unread, unsnooze) is taken out of the counts at hand as an owed
-   * expectation either way: while they are untouched that is `before`,
-   * and an answer landing before the fresh counts, level with the
-   * failed +1, is judged against it too. Either way a mistake costs one
-   * more reload, never a missed arrival.
+   * Reloads, once, the live loaded lists read with a mark older than the
+   * one heard: something arrived that they lack. Not while a page read
+   * (whose mark may settle it) or, unless `overWrites`, an own write is in
+   * flight; `force` (realtime about to go live, after which nothing would)
+   * waits for neither. Without realtime the rows below a merged first
+   * page may have missed it too (a row of page 2 that moved to the top
+   * under a new id would stay listed under its old one), so they are to
+   * verify.
    */
-  function backOut(applied: InboxCounts, before: InboxCounts): () => InboxCounts {
-    const delta = applied.unread - before.unread
-    if (owedUnread !== null) owedUnread -= delta
-    else if (delta > 0) owedUnread = get().counts.unread - delta
-    return () => (get().counts === applied ? before : get().counts)
+  function settleArrivals(opts: { overWrites?: boolean; force?: boolean } = {}): Promise<void>[] {
+    if (heardLatest === undefined) return []
+    if (!opts.force && (firstPagesInFlight > 0 || (writesInFlight > 0 && !opts.overWrites))) {
+      return []
+    }
+    const mark = heardLatest
+    heardLatest = undefined
+    return liveViews()
+      .filter((v) => vget(v).loaded && newerMark(mark, listsLatest(v)))
+      .map((v) => reloadInBackground(v, true))
   }
 
-  /** Own writes waiting for their answer (`takeAnswerCounts`). */
+  /**
+   * The counts of an answer that reloads no first page: a write, the muted
+   * threads, a next page (`loadMore`), a tail check, a poll (`poll`).
+   * Without realtime, a `latest` mark newer than a list's says something
+   * arrived that the list lacks (see `heardLatest`); with realtime its own
+   * message does that. Returns the reloads it started.
+   */
+  function takeAnswerCounts(next: InboxCounts, poll = false) {
+    setCounts(next)
+    const heardBefore = heardLatest !== undefined
+    hear(next.latest)
+    return settleArrivals({ overWrites: poll && heardBefore })
+  }
+
+  /**
+   * Own writes waiting for their answer: a mark heard meanwhile waits for
+   * them. Each answer settles it (`takeAnswerCounts`); a write that fails
+   * reads the counts again or reloads the lists, and one that does neither
+   * leaves it to the next answer or poll.
+   */
   let writesInFlight = 0
   async function ownWrite<T>(call: () => Promise<T>): Promise<T> {
     writesInFlight++
@@ -2864,7 +2879,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function refreshLists(opts: { list?: boolean }, markTail: boolean) {
     if (destroyed || !get().ready) return
     const loadedViews = () => [...views.values()].filter((v) => vget(v).loaded)
-    if (opts.list !== false) owedUnread = null
     const reloads =
       opts.list === false ? [] : loadedViews().map((v) => reloadInBackground(v, markTail))
     // Taken after the reloads start, so only a later load or a logout
@@ -2873,15 +2887,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     try {
       const res = await http.counts()
       // A logout or a newer load since then already decided the counts.
-      if (mine === pageSeq) {
-        const before = get().counts
-        setCounts(res.counts)
-        // A poll (no list asked for) that finds more unread items than this
-        // store knows of: something arrived that no message announced (no
-        // realtime, or one lost), such as a snooze the read brought back. A
-        // rise an earlier answer left owed is settled here too.
-        if (opts.list === false) reloads.push(...catchUp(before, res.counts, markTail))
-      }
+      // A newer mark than the lists' is an arrival no message announced
+      // (no realtime), such as a snooze the read brought back; read beside
+      // the reloads above, it waits for them to land.
+      if (mine === pageSeq) reloads.push(...takeAnswerCounts(res.counts, true))
     } catch {
       // The next poll, reconnect or server answer tries again.
     }
@@ -3089,6 +3098,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       verifying: null,
       requested: null,
       superseded: new Set(),
+      latest: undefined,
     }
     // Counts who renders the view (see `reloadInBackground`).
     const store: ExternalStore<InboxViewState> = {
@@ -3240,6 +3250,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const switched = s.ready && !same
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
+      // The page's mark stands for rows it primed, which had no read of
+      // their own; not when the revision moved: the lists reload then, and
+      // their reads bring their own.
+      if (!stale) propLatest = higherMark(propLatest, prop.counts.latest)
 
       // The revision only says whether the lists are stale; the rest of the
       // prop is always the server's latest word. Equal values keep their
@@ -3591,9 +3605,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
     setRealtime(live) {
       realtimeLive = live
-      // The messages say what arrives from now on (and the reconnect reloads).
-      if (live) owedUnread = null
+      // The messages say what arrives from now on (and the reconnect
+      // reloads): what was heard before is caught up first
+      // (`catchUpBeforeLive`).
+      if (live) heardLatest = undefined
     },
+    catchUp: () => settleArrivals({ force: true }),
     refreshAfterLoss: () => refreshLists({}, true),
   })
   // Every new reading of the counts (a page, a message, an answer, a
@@ -3676,6 +3693,7 @@ interface Internals {
   onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
   onSnooze(listener: (ids: string[]) => void): () => void
   setRealtime(live: boolean): void
+  catchUp(): Promise<void>[]
   refreshAfterLoss(): Promise<void>
 }
 const internals = new WeakMap<InboxApi, Internals>()
@@ -3716,6 +3734,17 @@ export function onInboxReplace(
  */
 export function setInboxRealtime(api: InboxApi, live: boolean): void {
   internals.get(api)?.setRealtime(live)
+}
+
+/**
+ * Realtime is about to go live for the first time on this channel: an
+ * arrival heard before (see `InboxCounts.latest`) is in no message to come,
+ * so the lists behind it reload now. A reconnect needs none of this: it
+ * reloads every list (`refreshAfterLoss`). Internal: not exported from the
+ * entries.
+ */
+export function catchUpBeforeLive(api: InboxApi): void {
+  internals.get(api)?.catchUp()
 }
 
 /**

@@ -50,6 +50,8 @@ async function loaded(routes: Parameters<typeof inboxWith>[0] = {}) {
 }
 
 const idsOf = (items: InboxItem[]) => items.map((i) => i.id)
+// The counts with their `latest` mark: what tells an arrival (the newest id on top).
+const mark = (c: InboxCounts, latest: string): InboxCounts => ({ ...c, latest })
 
 test.group('Inbox store | an arrival that replaces an id', () => {
   // Fails if the old id is not dropped (two rows for one notification) or the counts are adjusted on top of the message's.
@@ -269,15 +271,16 @@ test.group('Inbox store | an arrival that replaces an id', () => {
   }) => {
     const answer = deferred<HttpResponseLike>()
     const { api, state, table, urls } = await loaded({
+      [`get ${BASE}`]: list([item(ID1), item(ID2)], mark(counts(2, 2), ID1)),
       [`post ${BASE}/${ID2}/read`]: () => answer.promise,
       // The server follows the old id to the row's new one.
       [`get ${BASE}/${ID2}`]: one(NEW),
       // ID1 and NEW unread, plus NEWER, which arrived meanwhile.
-      [`get ${BASE}/counts`]: ok({ counts: counts(3, 3, 20) }),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(3, 3, 20), NEWER) }),
     })
     const reading = api.read(ID2)
     await fetchInboxItem(api, ID2)
-    table[`get ${BASE}`] = list([item(NEWER), item(NEW), item(ID1)], counts(3, 3, 30))
+    table[`get ${BASE}`] = list([item(NEWER), item(NEW), item(ID1)], mark(counts(3, 3, 30), NEWER))
     answer.resolve({ status: 404, headers: {}, data: {} })
     await reading
     await tick()
@@ -295,9 +298,11 @@ test.group('Inbox store | an arrival that replaces an id', () => {
   test('a failed action on a moved id, nothing arrived: no reload', async ({ assert }) => {
     const answer = deferred<HttpResponseLike>()
     const { api, urls } = await loaded({
+      [`get ${BASE}`]: list([item(ID1), item(ID2)], mark(counts(2, 2), ID1)),
       [`post ${BASE}/${ID2}/read`]: () => answer.promise,
       [`get ${BASE}/${ID2}`]: one(NEW),
-      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 20) }),
+      // NEW on top: the row that moved, which the item fetch already placed.
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(2, 2, 20), NEW) }),
     })
     const reading = api.read(ID2)
     await fetchInboxItem(api, ID2)
@@ -317,7 +322,7 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     const fresh = deferred<HttpResponseLike>()
     let reads = 0
     const ctx = await loaded({
-      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], counts(0, 0)),
+      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], mark(counts(0, 0), ID1)),
       [`post ${BASE}/${ID1}/unread`]: () => answer.promise,
       [`get ${BASE}/${ID2}`]: one(NEW, readOne()),
       // The first counts read is the fresh one after the failure (held); a poll's comes next.
@@ -334,14 +339,16 @@ test.group('Inbox store | an arrival that replaces an id', () => {
   test('a failed unread, an answer level with its +1 before the fresh counts: the lists reload once', async ({
     assert,
   }) => {
-    const { api, state, table, urls, answer, fresh } = await failedUnread([counts(1, 1, 20)])
+    const { api, state, table, urls, answer, fresh } = await failedUnread([
+      mark(counts(1, 1, 20), NEWER),
+    ])
     const writing = api.unread(ID1)
     assert.equal(state().counts.unread, 1)
     await fetchInboxItem(api, ID2)
     assert.deepEqual(idsOf(state().items), [NEW, ID1])
     table[`get ${BASE}`] = list(
       [item(NEWER), item(NEW, readOne()), item(ID1, readOne())],
-      counts(1, 1, 30)
+      mark(counts(1, 1, 30), NEWER)
     )
     answer.resolve({ status: 500, headers: {}, data: {} })
     await tick()
@@ -350,7 +357,7 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     // A poll lands while the fresh counts are out.
     await api.refresh({ list: false })
     await tick()
-    fresh.resolve(ok({ counts: counts(1, 1, 40) }))
+    fresh.resolve(ok({ counts: mark(counts(1, 1, 40), NEWER) }))
     await writing
     await tick()
     await tick()
@@ -364,12 +371,12 @@ test.group('Inbox store | an arrival that replaces an id', () => {
   // Fails if the rise owed for that failed unread is not settled by fresh counts that show
   // nothing arrived (judged against the counts before it): a later poll would reload.
   test('a failed unread, nothing arrived: no reload', async ({ assert }) => {
-    const { api, urls, answer, fresh } = await failedUnread([counts(0, 0, 30)])
+    const { api, urls, answer, fresh } = await failedUnread([mark(counts(0, 0, 30), NEW)])
     const writing = api.unread(ID1)
     await fetchInboxItem(api, ID2)
     answer.resolve({ status: 500, headers: {}, data: {} })
     await tick()
-    fresh.resolve(ok({ counts: counts(0, 0, 20) }))
+    fresh.resolve(ok({ counts: mark(counts(0, 0, 20), NEW) }))
     await writing
     await tick()
     await api.refresh({ list: false })
@@ -390,11 +397,11 @@ test.group('Inbox store | an arrival that replaces an id', () => {
   }) => {
     const answer = deferred<HttpResponseLike>()
     const { api, state, table, urls } = await loaded({
-      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], counts(0, 0)),
+      [`get ${BASE}`]: list([item(ID1, readOne()), item(ID2, readOne())], mark(counts(0, 0), ID1)),
       [`post ${BASE}/${ID2}/unread`]: () => answer.promise,
       [`get ${BASE}/${ID2}`]: one(NEW, readOne()),
       // NEWER arrived; the unread was not applied: 1, level with the optimistic counts.
-      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 20) }),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(1, 1, 20), NEWER) }),
     })
     const writing = api.unread(ID2)
     assert.equal(state().counts.unread, 1)
@@ -407,7 +414,7 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     await tick()
     table[`get ${BASE}`] = list(
       [item(NEWER), item(NEW, readOne()), item(ID1, readOne())],
-      counts(1, 1, 30)
+      mark(counts(1, 1, 30), NEWER)
     )
     await api.refresh({ list: false })
     await tick()

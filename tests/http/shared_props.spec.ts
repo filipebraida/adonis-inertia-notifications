@@ -117,7 +117,7 @@ test.group('shareInbox', (group) => {
     assert.deepEqual(value, {
       ...expected,
       identity: value.identity,
-      counts: { ...expected.counts, at: value.counts.at },
+      counts: { ...expected.counts, at: value.counts.at, latest: value.latestIds[0] },
       latestIds: [...ids].reverse().slice(0, 5),
       revision: value.revision,
     })
@@ -132,7 +132,7 @@ test.group('shareInbox', (group) => {
     assert.isFalse(value.categoryFilter)
     assert.deepEqual(value.filterCategories, [])
     assert.isTrue(value.selectable)
-    assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at'])
+    assert.sameMembers(Object.keys(value.counts), ['unread', 'unseen', 'at', 'latest'])
   })
 
   test('category and tab labels go through the translation rule', async ({ assert }) => {

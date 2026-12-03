@@ -16,6 +16,8 @@ import type {
   ListResponse,
   RealtimeMessage,
 } from '../../src/wire.ts'
+import { connectRealtime } from '../../src/client/core/realtime.ts'
+import { fakeAdapter } from './fake_adapter.ts'
 import { fakeBindings, type RecordedRequest } from './helpers.ts'
 
 const load = (name: string) => JSON.parse(readFileSync(`tests/fixtures/${name}`, 'utf8'))
@@ -86,7 +88,9 @@ function setup(routes: Record<string, Route | HttpResponseLike> = {}) {
 const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
   ...propFixture,
   // The fixture stamps its counts with a placeholder; tests order them by hand.
-  counts: { ...propFixture.counts, at: 0 },
+  // Without `latest` (a server from before it), as the tests written before
+  // it expect; a test that needs the mark gives it.
+  counts: { ...propFixture.counts, at: 0, latest: undefined },
   url: BASE,
   ...over,
 })
@@ -426,7 +430,11 @@ test.group('Inbox store | optimistic actions', () => {
     const first = deferred<HttpResponseLike>()
     const second = deferred<HttpResponseLike>()
     const third = deferred<HttpResponseLike>()
+    // The counts with their `latest` mark, which tells the arrival: NEW on top.
+    const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+    const mark = (c: InboxCounts, latest: string): InboxCounts => ({ ...c, latest })
     const { api, state, urls } = await loaded({
+      [`get ${BASE}`]: list([item(ID1), item(ID2), item(ID3)], mark(counts(3, 3), ID1)),
       [`post ${BASE}/${ID1}/read`]: () => first.promise,
       [`post ${BASE}/${ID2}/read`]: () => second.promise,
       [`post ${BASE}/${ID3}/read`]: () => third.promise,
@@ -436,13 +444,13 @@ test.group('Inbox store | optimistic actions', () => {
     // 1 unread left, by the optimistic counts.
     assert.equal(state().counts.unread, 1)
     // The server applied the first read only: put aside, as the second one's change.
-    first.resolve(change('read', [ID1], counts(2, 2, 1)))
+    first.resolve(change('read', [ID1], mark(counts(2, 2, 1), ID1)))
     await a
     const c = api.read(ID3)
-    second.resolve(change('read', [ID2], counts(1, 1, 2)))
+    second.resolve(change('read', [ID2], mark(counts(1, 1, 2), ID1)))
     await b
     // The three reads leave 0 unread; 1 means something arrived meanwhile.
-    third.resolve(change('read', [ID3], counts(1, 1, 3)))
+    third.resolve(change('read', [ID3], mark(counts(1, 1, 3), NEW)))
     await c
     await tick()
     assert.deepEqual(urls(), [
@@ -1315,5 +1323,269 @@ test.group('Inbox store | items from a server before stage 3', () => {
     primed.prime({ items: [primedItem], nextCursor: null })
     assert.strictEqual(primed.store.getSnapshot().items[0], primedItem)
     assert.strictEqual(serverViewState({ items: [full] }).items[0], full)
+  })
+})
+
+test.group('Inbox store | arrival without realtime, by the latest mark', () => {
+  const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+  const mark = (unread: number, at: number, latest: string | null): InboxCounts => ({
+    ...counts(unread, unread, at),
+    latest,
+  })
+  const three = [ID1, ID2, ID3]
+  const withNew = (c: InboxCounts) =>
+    list(
+      [NEW, ...three].map((id) => item(id)),
+      c
+    )
+
+  /** `ID1`, `ID2`, `ID3` loaded in the default view, read with `ID1` as the mark. */
+  async function marked(
+    routes: Record<string, Route | HttpResponseLike> = {},
+    over: Partial<InboxSharedProp> = {}
+  ) {
+    const c = mark(3, 0, ID1)
+    const ctx = setup({
+      [`get ${BASE}`]: list(
+        three.map((id) => item(id)),
+        c
+      ),
+      ...routes,
+    })
+    ctx.api.hydrate(prop({ counts: c, ...over }))
+    await ctx.api.view().load()
+    ctx.bindings.requests.length = 0
+    const reads = () => ctx.urls().filter((u) => u === `get ${BASE}`).length
+    const ids = () => ctx.state().items.map((i) => i.id)
+    return { ...ctx, reads, ids }
+  }
+
+  // Fails if an arrival is still told by unread rising: here another item was read
+  // elsewhere meanwhile, so unread stays level while NEW is on top.
+  test('a poll with a newer mark reloads the lists once, unread level or not', async ({
+    assert,
+  }) => {
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(3, 5, NEW) }) })
+    d.table[`get ${BASE}`] = withNew(mark(3, 6, NEW))
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.deepEqual(d.ids(), [NEW, ...three])
+    assert.equal(d.reads(), 1)
+    // The same mark again: nothing more to catch up.
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // Fails if the reload a newer mark starts takes the mark of its own page as a reason
+  // to reload again (here the new top went away before the page was read).
+  test('a reload whose page has an older mark than the one heard does not reload again', async ({
+    assert,
+  }) => {
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }) })
+    d.table[`get ${BASE}`] = list(
+      three.map((id) => item(id)),
+      mark(3, 6, ID1)
+    )
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 1)
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(3, 7, ID1) })
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+  })
+
+  // Fails if an own write's answer (its mark level with or below the lists') reloads.
+  test('an own action that creates no item never reloads', async ({ assert }) => {
+    const d = await marked({
+      [`post ${BASE}/${ID1}/read`]: change('read', [ID1], mark(2, 1, ID1)),
+      [`post ${BASE}/${ID1}/unread`]: change('unread', [ID1], mark(3, 2, ID1)),
+      [`post ${BASE}/${ID1}/archive`]: change('archive', [ID1], mark(2, 3, ID2)),
+      [`post ${BASE}/${ID1}/unarchive`]: change('unarchive', [ID1], mark(3, 4, ID1)),
+      [`post ${BASE}/${ID1}/snooze`]: change('snooze', [ID1], mark(2, 5, ID2)),
+      [`post ${BASE}/${ID1}/unsnooze`]: change('unsnooze', [ID1], mark(3, 6, ID1)),
+      [`post ${BASE}/${ID3}/delete`]: change('delete', [ID3], mark(2, 7, ID1)),
+      [`get ${BASE}/counts`]: ok({ counts: mark(2, 8, ID1) }),
+    })
+    await d.api.read(ID1)
+    await d.api.unread(ID1)
+    await d.api.archive(ID1)
+    await d.api.unarchive(ID1)
+    await d.api.snooze(ID1, new Date(Date.now() + 3_600_000))
+    await d.api.unsnooze(ID1)
+    await d.api.remove(ID3)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
+  })
+
+  // Fails if an item an own unarchive brings back counts as an arrival when it is newer
+  // than what the lists were read with (it was archived before they were read).
+  test('unarchiving an item newer than the lists mark reloads nothing', async ({ assert }) => {
+    const d = await marked({
+      [`get ${BASE}?filter=archived`]: list(
+        [item(NEW, { archivedAt: '2026-01-01T00:00:00.000Z' })],
+        mark(3, 1, ID1)
+      ),
+      [`post ${BASE}/${NEW}/unarchive`]: change('unarchive', [NEW], mark(4, 2, NEW)),
+      [`get ${BASE}/counts`]: ok({ counts: mark(4, 3, NEW) }),
+    })
+    await d.api.view('archived').load({ filter: 'archived' })
+    await d.api.unarchive(NEW)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
+  })
+
+  // Window (a): fails if the counts `refresh()` reads beside its page reads are taken in
+  // silence: an arrival between the two reads would be counted and never listed.
+  test('refresh(): an arrival between its page read and its counts read reloads once more', async ({
+    assert,
+  }) => {
+    const page = deferred<HttpResponseLike>()
+    let calls = 0
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }) })
+    d.table[`get ${BASE}`] = () => (calls++ === 0 ? page.promise : withNew(mark(4, 6, NEW)))
+    const refreshing = d.api.refresh()
+    await tick()
+    // The page was read before NEW arrived; the counts, after.
+    page.resolve(
+      list(
+        three.map((id) => item(id)),
+        mark(3, 4, ID1)
+      )
+    )
+    await refreshing
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [NEW, ...three])
+    assert.equal(d.reads(), 2)
+  })
+
+  // Window (b): fails if a list read on its own (another view, an own write in flight)
+  // takes an arrival its page shows in silence: the lists loaded before it never learn.
+  test('a list read alone that shows an arrival reloads the lists read before it', async ({
+    assert,
+  }) => {
+    const write = deferred<HttpResponseLike>()
+    const d = await marked({
+      [`post ${BASE}/${ID2}/read`]: () => write.promise,
+      [`get ${BASE}?filter=unread`]: withNew(mark(4, 5, NEW)),
+    })
+    d.table[`get ${BASE}`] = withNew(mark(4, 6, NEW))
+    const reading = d.api.read(ID2)
+    await d.api.view('unread').load({ filter: 'unread' })
+    write.resolve(change('read', [ID2], mark(3, 7, NEW)))
+    await reading
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [NEW, ...three])
+    assert.equal(d.reads(), 1)
+  })
+
+  // Window (c): fails if realtime's first subscription forgets an arrival heard before
+  // it (put aside while an own write was in flight): no message will bring it.
+  test('realtime going live catches up an arrival heard before it, once', async ({ assert }) => {
+    const first = deferred<HttpResponseLike>()
+    const second = deferred<HttpResponseLike>()
+    const d = await marked(
+      {
+        [`post ${BASE}/${ID1}/read`]: () => first.promise,
+        [`post ${BASE}/${ID2}/read`]: () => second.promise,
+      },
+      { channel: 'inbox/1' }
+    )
+    d.table[`get ${BASE}`] = withNew(mark(2, 6, NEW))
+    const a = d.api.read(ID1)
+    const b = d.api.read(ID2)
+    first.resolve(change('read', [ID1], mark(2, 5, NEW)))
+    await a
+    await tick()
+    assert.equal(d.reads(), 0, 'the other write is still in flight')
+
+    const adapter = fakeAdapter({ manualReady: true })
+    const off = connectRealtime(d.api, adapter)
+    adapter.ready('inbox/1')
+    await tick()
+    await tick()
+    assert.equal(d.reads(), 1)
+    assert.equal(d.ids()[0], NEW)
+    second.resolve(change('read', [ID2], mark(1, 7, NEW)))
+    await b
+    await tick()
+    assert.equal(d.reads(), 1)
+    off()
+  })
+
+  // Window (d): fails if the reload an arrival starts uses the arrival up before it lands:
+  // a reload that fails would leave it counted and never listed.
+  test('a reload for an arrival that fails: the next poll reloads again', async ({ assert }) => {
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }) })
+    d.table[`get ${BASE}`] = fail()
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 1)
+    assert.deepEqual(d.ids(), three)
+    d.table[`get ${BASE}`] = withNew(mark(4, 6, NEW))
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(4, 7, NEW) })
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 2)
+    assert.deepEqual(d.ids(), [NEW, ...three])
+  })
+
+  // Fails if anything reloads on the mark while realtime is live: the messages do that.
+  test('with realtime live, a newer mark reloads nothing', async ({ assert }) => {
+    const d = await marked({ [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }) })
+    setInboxRealtime(d.api, true)
+    await d.api.refresh({ list: false })
+    await tick()
+    assert.equal(d.reads(), 0)
+  })
+
+  // The decision for a server without the mark: no arrival is guessed from the counts
+  // (that guess is what the mark replaced). Fails if unread rising still reloads.
+  test('a server without the mark: an unread rise reloads nothing', async ({ assert }) => {
+    const ctx = setup({
+      [`get ${BASE}`]: list(
+        three.map((id) => item(id)),
+        counts(3, 3)
+      ),
+      [`get ${BASE}/counts`]: ok({ counts: counts(4, 4, 5) }),
+    })
+    ctx.api.hydrate(prop({ counts: counts(3, 3) }))
+    await ctx.api.view().load()
+    ctx.bindings.requests.length = 0
+    await ctx.api.refresh({ list: false })
+    await tick()
+    assert.notInclude(ctx.urls(), `get ${BASE}`)
+    assert.equal(ctx.state().counts.unread, 4)
+  })
+
+  // Fails if rows a page primed (no read of their own) have no mark to compare with:
+  // the page prop's stands for them.
+  test('rows a page primed go by the mark of the page prop', async ({ assert }) => {
+    const ctx = setup({
+      [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }),
+      [`get ${BASE}`]: withNew(mark(4, 6, NEW)),
+    })
+    const view = ctx.api.view()
+    view.prime(
+      { items: three.map((id) => item(id)), nextCursor: null, revision: 'r1' },
+      {
+        hydrating: true,
+      }
+    )
+    ctx.api.hydrate(prop({ counts: mark(3, 0, ID1), revision: 'r1' }), { rendered: true })
+    await tick()
+    ctx.bindings.requests.length = 0
+    await ctx.api.refresh({ list: false })
+    await tick()
+    assert.deepEqual(
+      ctx.state().items.map((i) => i.id),
+      [NEW, ...three]
+    )
   })
 })

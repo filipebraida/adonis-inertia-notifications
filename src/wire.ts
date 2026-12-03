@@ -188,6 +188,17 @@ export type InboxCounts = {
    */
   at: number
   /**
+   * The newest id on top of the inbox (not archived, not snoozed past
+   * now), `null` when there is none; read in the same statement as
+   * `unread`. Ids sort by time, and an item that comes back on top (a
+   * snooze that ended, a keyed send that replaced it) gets a new id, so the
+   * mark moves exactly when something new shows on top of the list.
+   * Without realtime, the client compares it with the mark its lists were
+   * read with to tell that something arrived. Absent from a server older
+   * than it: such a client then reloads no list on its own.
+   */
+  latest?: string | null
+  /**
    * Unread, not archived items of each configured category, by key, in the
    * config's order. Only present when the app configured `categories`; read
    * in the same statement as `unread`, so it shares their `at`.

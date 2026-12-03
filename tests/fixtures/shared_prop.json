@@ -19,6 +19,7 @@
     "unread": 5,
     "unseen": 5,
     "at": "{timestamp}",
+    "latest": "{uuid}",
     "categories": { "billing": 1, "security": 1 },
     "tabs": { "urgent": 1 }
   },

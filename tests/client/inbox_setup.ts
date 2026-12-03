@@ -33,7 +33,9 @@ export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
 export const prop = (over: Partial<InboxSharedProp> = {}): InboxSharedProp => ({
   ...propFixture,
   // The fixture stamps its counts with a placeholder; tests order them by hand.
-  counts: { ...propFixture.counts, at: 0 },
+  // Without `latest` (a server from before it), as the tests written
+  // before it expect; a test that needs the mark gives it.
+  counts: { ...propFixture.counts, at: 0, latest: undefined },
   url: BASE,
   ...over,
 })

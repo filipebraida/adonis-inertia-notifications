@@ -7,6 +7,7 @@ import {
   startPolling,
   transmitAdapter,
 } from '../../src/client/core/realtime.ts'
+import type { InboxCounts } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 
@@ -962,14 +963,16 @@ test.group('startPolling', (group) => {
   // nothing else would bring them.
   test('a poll that finds unread rising reloads the loaded lists', async ({ assert }) => {
     const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+    // The mark (`latest`) is what tells the arrival: the newest id on top.
+    const marked = (c: InboxCounts, latest: string) => ({ ...c, latest })
     const { api, state, table } = inboxWith({
-      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 10) }),
-      [`get ${BASE}`]: listOf([ID1, ID2], counts(2, 2)),
+      [`get ${BASE}/counts`]: ok({ counts: marked(counts(2, 2, 10), ID1) }),
+      [`get ${BASE}`]: listOf([ID1, ID2], marked(counts(2, 2), ID1)),
     })
-    api.hydrate(prop({ counts: counts(2, 2) }))
+    api.hydrate(prop({ counts: marked(counts(2, 2), ID1) }))
     await api.view().load()
-    table[`get ${BASE}`] = listOf([NEW, ID1, ID2], counts(3, 3, 20))
-    table[`get ${BASE}/counts`] = ok({ counts: counts(3, 3, 20) })
+    table[`get ${BASE}`] = listOf([NEW, ID1, ID2], marked(counts(3, 3, 20), NEW))
+    table[`get ${BASE}/counts`] = ok({ counts: marked(counts(3, 3, 20), NEW) })
 
     await api.refresh({ list: false })
 

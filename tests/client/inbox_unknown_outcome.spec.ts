@@ -423,6 +423,10 @@ test.group('Inbox store | an arrival around an own write that failed, without re
   const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
   const read = (id: string) => item(id, { readAt: 'r', seenAt: 'r' })
   const firstPageReads = (urls: string[]) => urls.filter((u) => u === `get ${BASE}`).length
+  // The counts with their `latest` mark: what tells an arrival (NEW on top).
+  const mark = (c: InboxCounts, latest: string): InboxCounts => ({ ...c, latest })
+  // ID1 and ID2 listed (unread), read with ID1 as the mark.
+  const listed = { [`get ${BASE}`]: list([item(ID1), item(ID2)], mark(counts(2, 2), ID1)) }
   function deferred<T>() {
     let resolve!: (v: T) => void
     const promise = new Promise<T>((r) => (resolve = r))
@@ -437,11 +441,12 @@ test.group('Inbox store | an arrival around an own write that failed, without re
     assert,
   }) => {
     const { api, ids, timeOut, urls, table } = await setup({
+      ...listed,
       [`post ${BASE}/${ID1}/read`]: hang,
       [`get ${BASE}/${ID1}`]: one(read(ID1)),
-      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(2, 2, 50), NEW) }),
     })
-    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], counts(2, 2, 60))
+    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], mark(counts(2, 2, 60), NEW))
     await timeOut(() => api.read(ID1))
     await tick()
     await tick()
@@ -460,14 +465,14 @@ test.group('Inbox store | an arrival around an own write that failed, without re
   }) => {
     const unread = deferred<HttpResponseLike>()
     const { api, ids, urls, table, state } = await setup({
-      [`get ${BASE}`]: list([read(ID1), read(ID2)], counts(0, 0, 1)),
+      [`get ${BASE}`]: list([read(ID1), read(ID2)], mark(counts(0, 0, 1), ID1)),
       [`post ${BASE}/${ID1}/unread`]: () => unread.promise,
       // NEW arrived; the unread was not applied: 1, level with the optimistic counts.
       [`post ${BASE}/${ID2}/archive`]: ok({
         change: { action: 'archive', ids: [ID2] },
-        counts: counts(1, 1, 10),
+        counts: mark(counts(1, 1, 10), NEW),
       }),
-      [`get ${BASE}/counts`]: ok({ counts: counts(1, 1, 20) }),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(1, 1, 20), NEW) }),
     })
     await api.view().load()
     const writing = api.unread(ID1)
@@ -475,7 +480,7 @@ test.group('Inbox store | an arrival around an own write that failed, without re
     await api.archive(ID2)
     await tick()
     const before = firstPageReads(urls())
-    table[`get ${BASE}`] = list([item(NEW), read(ID1)], counts(1, 1, 30))
+    table[`get ${BASE}`] = list([item(NEW), read(ID1)], mark(counts(1, 1, 30), NEW))
     unread.resolve(failed)
     await writing
     await tick()
@@ -505,23 +510,26 @@ test.group('Inbox store | an arrival around an own write that failed, without re
   test('a large timed-out batch: its reload settles an owed rise', async ({ assert }) => {
     const first = deferred<HttpResponseLike>()
     const { api, urls, clock, table } = await setup({
+      ...listed,
       [`post ${BASE}/${ID1}/read`]: () => first.promise,
       [`post ${BASE}/batch`]: hang,
-      [`get ${BASE}/counts`]: ok({ counts: counts(2, 2, 50) }),
+      [`get ${BASE}/counts`]: ok({ counts: mark(counts(2, 2, 50), NEW) }),
       [`post ${BASE}/${ID2}/read`]: ok({
         change: { action: 'read', ids: [ID2] },
-        counts: counts(1, 1, 70),
+        counts: mark(counts(1, 1, 70), NEW),
       }),
     })
     const a = api.read(ID1)
     const big = api.batch('read', many)
     await tick()
     // The read applied, and NEW arrived: a rise, owed while the batch is out.
-    first.resolve(ok({ change: { action: 'read', ids: [ID1] }, counts: counts(2, 2, 10) }))
+    first.resolve(
+      ok({ change: { action: 'read', ids: [ID1] }, counts: mark(counts(2, 2, 10), NEW) })
+    )
     await a
     await tick()
     assert.equal(firstPageReads(urls()), 0)
-    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], counts(2, 2, 60))
+    table[`get ${BASE}`] = list([item(NEW), read(ID1), item(ID2)], mark(counts(2, 2, 60), NEW))
     clock.advance(1000)
     await big
     await tick()
