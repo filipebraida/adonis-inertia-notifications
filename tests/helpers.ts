@@ -90,20 +90,31 @@ const server = usePg
 /** The database the suite runs on: `sqlite`, `pg` or `mysql`. */
 export const DIALECT: 'sqlite' | 'pg' | 'mysql' = usePg ? 'pg' : useMysql ? 'mysql' : 'sqlite'
 
+type AppOptions = {
+  inbox?: InboxConfig
+  providers?: ProviderNode['file'][]
+  /** `memory` stores sessions where a test can read them, as the Japa session plugin does. */
+  sessionStore?: 'cookie' | 'memory'
+  /** Migration directories, relative to the package root; `tests/migrations` by default. */
+  migrations?: string[]
+}
+
 /**
  * Boots a real app with SQLite in memory, session, i18n and inertia, then
  * runs every migration found in tests/migrations.
  */
-export async function setupApp(
-  opts: {
-    inbox?: InboxConfig
-    providers?: ProviderNode['file'][]
-    /** `memory` stores sessions where a test can read them, as the Japa session plugin does. */
-    sessionStore?: 'cookie' | 'memory'
-    /** Migration directories, relative to the package root; `tests/migrations` by default. */
-    migrations?: string[]
-  } = {}
-) {
+export async function setupApp(opts: AppOptions = {}) {
+  const app = await initApp(opts)
+  await app.boot()
+  await app.start(() => {})
+  return migrated(app)
+}
+
+/**
+ * The app `setupApp` boots, only initiated: for code that boots it itself
+ * (a command whose boot may fail, say).
+ */
+export async function initApp(opts: AppOptions = {}) {
   const base = server ?? sqlite
   const connections = {
     primary: { ...base, migrations: { paths: opts.migrations ?? MIGRATIONS } },
@@ -147,9 +158,11 @@ export async function setupApp(
 
   const app = ignitor.createApp('test')
   await app.init()
-  await app.boot()
-  await app.start(() => {})
+  return app
+}
 
+/** Runs every migration on a booted app's database, emptied first on a server. */
+async function migrated(app: Awaited<ReturnType<typeof initApp>>) {
   const db = await app.container.make('lucid.db')
   const { MigrationRunner } = await import('@adonisjs/lucid/migration')
   if (server) {

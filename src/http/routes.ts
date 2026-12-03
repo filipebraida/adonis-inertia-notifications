@@ -139,3 +139,16 @@ export function pushWorkerUrl(manager: InboxManager): string {
   if (!registered || !registered.router.commited) return fallback
   return registered.worker.toJSON().pattern
 }
+
+/**
+ * The worker route `router.notifications()` registered for this manager,
+ * with its router; `null` when the routes were not registered.
+ *
+ * @internal `node ace inbox:push:check`.
+ */
+export function registeredWorkerRoute(
+  manager: InboxManager
+): { router: Router; route: Route } | null {
+  const registered = routers.get(manager)
+  return registered ? { router: registered.router, route: registered.worker } : null
+}

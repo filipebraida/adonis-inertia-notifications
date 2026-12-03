@@ -11,6 +11,9 @@ const commands: Array<{
 }> = [
   { commandName: 'inbox:prune', importer: () => import('./inbox_prune.js') },
   { commandName: 'inbox:unsnooze', importer: () => import('./inbox_unsnooze.js') },
+  { commandName: 'inbox:push:vapid', importer: () => import('./push_vapid.js') },
+  { commandName: 'inbox:push:check', importer: () => import('./push_check.js') },
+  { commandName: 'inbox:push:test', importer: () => import('./push_test.js') },
   {
     commandName: 'make:inbox-notification',
     importer: () => import('./make_inbox_notification.js'),

@@ -1755,11 +1755,14 @@ prop's `channel` carries that channel name (otherwise `null`).
 
 ### Commands
 
-| Command                                   | Description                                                                                                                        |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                      |
-| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept).                                                                 |
-| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)). |
+| Command                                   | Description                                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                       |
+| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept).                                                                  |
+| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)).  |
+| `node ace inbox:push:vapid`               | Generate a VAPID key pair and print the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file. |
+| `node ace inbox:push:check`               | Check each part of the web push setup and say how to fix each failure; exits with 1 when one fails (warnings do not).               |
+| `node ace inbox:push:test <id>`           | Send a test push to every device of that user (no inbox row) and print each push service's answer (host, status, reason).           |
 
 ### Errors
 

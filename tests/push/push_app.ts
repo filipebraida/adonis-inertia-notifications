@@ -74,6 +74,7 @@ export async function pushApp(
       vapidPublicKey?: string
       expiresAt?: Date | null
       p256dh?: string
+      userAgent?: string | null
     } = {}
   ): Promise<Device> {
     const browser = newBrowser()
@@ -90,7 +91,7 @@ export async function pushApp(
       p256dh: options.p256dh ?? browser.p256dh,
       auth: browser.authText,
       origin: options.origin === undefined ? ORIGIN : options.origin,
-      user_agent: null,
+      user_agent: options.userAgent ?? null,
       expires_at: options.expiresAt ? sqlDateTime(client, options.expiresAt) : null,
       vapid_public_key: options.vapidPublicKey ?? keys.publicKey,
       created_at: now,

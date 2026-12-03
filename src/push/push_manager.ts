@@ -27,7 +27,7 @@ import type { Translator } from '../i18n.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
 import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } from './endpoint.js'
 import { PushSubscription } from './models/push_subscription.js'
-import { buildPayload } from './payload.js'
+import { buildPayload, buildTestPayload } from './payload.js'
 import { PushSender, type PushPayloadSource, type PushResult } from './sender.js'
 
 /**
@@ -308,6 +308,18 @@ export class PushManager {
    */
   send(target: NotifiableRef, payload: PushPayloadSource): Promise<PushResult[]> {
     return this.#sender.send(target, payload)
+  }
+
+  /**
+   * Sends the test push (`buildTestPayload`) to every device of the
+   * target's person now, in the app's default locale, and answers what
+   * happened to each device, as `send` does. No inbox row is stored. What
+   * `node ace inbox:push:test` sends.
+   */
+  async sendTest(target: NotifiableRef): Promise<PushResult[]> {
+    const { translator, lang } = await this.#translation()
+    const icon = this.config.push?.icon ?? null
+    return this.#sender.send(target, (base) => buildTestPayload(base, { translator, lang, icon }))
   }
 
   /**

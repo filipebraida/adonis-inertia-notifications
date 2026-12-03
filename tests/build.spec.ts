@@ -104,6 +104,33 @@ test.group('build output', (group) => {
     )
   })
 
+  /**
+   * `node ace list` loads the package's commands through the built index
+   * (`./commands`). The check command finds the worker file through the
+   * provider's entry, whose `import.meta.url` is right only from its own
+   * file: inlined into the command's chunk it would point elsewhere.
+   */
+  test('the built commands index loads every command, the push ones included', async ({
+    assert,
+  }) => {
+    const index = await import(pathToFileURL(join(OUT_DIR, 'commands/main.js')).href)
+    const meta: Array<{ commandName: string }> = await index.getMetaData()
+    assert.sameMembers(
+      meta.map((item) => item.commandName),
+      [
+        'inbox:prune',
+        'inbox:unsnooze',
+        'inbox:push:vapid',
+        'inbox:push:check',
+        'inbox:push:test',
+        'make:inbox-notification',
+      ]
+    )
+    for (const item of meta) assert.isNotNull(await index.getCommand(item), item.commandName)
+    const check = await readFile(join(OUT_DIR, 'commands/push_check.js'), 'utf8')
+    assert.include(check, '"../providers/notifications_provider.js"')
+  })
+
   test('stubsRoot points at build/stubs', async ({ assert }) => {
     const built = await import(pathToFileURL(join(OUT_DIR, 'index.js')).href)
     assert.equal(built.stubsRoot, join(OUT_DIR, 'stubs'))

@@ -169,6 +169,29 @@ itself on `node:crypto` and `fetch`, no new dependency.
   port or a fragment are refused; `push` with none of its keys and subject
   is off (one boot warning), with only some of them a boot error.
 
+### Web push: commands
+
+#### Added
+
+- `node ace inbox:push:vapid`: generates one VAPID key pair and prints the
+  three `VAPID_*` lines, their `start/env.ts` declarations and the `push`
+  block of `config/inbox.ts`. It writes no file (the reference writes
+  `.env`), so it has no `--force`.
+- `node ace inbox:push:check`: checks that push is on (says plainly when it
+  is off because no key is set), the keys, the subject (a warning for
+  `localhost` or `example.com`, which Apple refuses), the table, the worker
+  route and its file, the push preference column (a warning), the base of
+  the links (a warning) and `push.ownerOf` (the boot's warning). Says the
+  fix of each failure, and exits with 1 when one fails. It boots the app
+  itself, so keys that stop the boot are reported as a failed check.
+- `node ace inbox:push:test <id>`: sends a test push (no inbox row,
+  translatable `inbox.push_test_title` and `inbox.push_test_body`, opening
+  the app's root) to every device of that owner, waits for it, and prints
+  one line per device: browser and platform, the push service's host (never
+  the endpoint), the status and the reason. Exits with 1 when the owner has
+  no device or no device accepted it. `inbox.push.sendTest(target)` is the
+  same send from code.
+
 ### Web push: shared browsers and the `open` route
 
 #### Added

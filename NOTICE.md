@@ -98,6 +98,10 @@ copyright (c) Protone Media B.V.:
 - forgetting the device of a shared browser when its user signs out or
   another user signs in (`src/push/session_listeners.ts`, the reference's
   `Listeners/ForgetPushDevice.php`);
+- the push commands (`commands/push_vapid.ts`, `push_check.ts` and
+  `push_test.ts`: the reference's `Console/VapidCommand.php`,
+  `CheckPushCommand.php` and `TestPushCommand.php`), and the subject
+  domains Apple refuses (its `WebPush/Vapid.php`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

@@ -16,7 +16,14 @@ test.group('commands | index', () => {
     const meta = await getMetaData()
     assert.sameMembers(
       meta.map((item) => item.commandName),
-      ['inbox:prune', 'inbox:unsnooze', 'make:inbox-notification']
+      [
+        'inbox:prune',
+        'inbox:unsnooze',
+        'inbox:push:vapid',
+        'inbox:push:check',
+        'inbox:push:test',
+        'make:inbox-notification',
+      ]
     )
     const prune = meta.find((item) => item.commandName === 'inbox:prune')!
     assert.strictEqual(await getCommand(prune), InboxPrune)

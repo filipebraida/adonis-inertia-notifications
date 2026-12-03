@@ -1,6 +1,6 @@
 // Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 // (`src/WebPush/PushPayload.php` and `Push::payloadOf`, `Push::iconOf` in `src/Push.php`).
-import { createHmac, hkdfSync } from 'node:crypto'
+import { createHmac, hkdfSync, randomUUID } from 'node:crypto'
 
 import { translate, type Translator } from '../i18n.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
@@ -120,6 +120,57 @@ export function buildPayload(
     } else if (icon !== null) icon = null
     else throw new RangeError(`The push of notification ${row.id} does not fit without its title`)
     payload = encode()
+  }
+}
+
+/**
+ * The texts of the test push (`node ace inbox:push:test`): the
+ * translation keys the app may define, and the English used without them.
+ */
+export const PUSH_TEST_TEXTS = {
+  title: { key: 'inbox.push_test_title', fallback: 'Test push' },
+  body: {
+    key: 'inbox.push_test_body',
+    fallback: 'Pushes reach this device. Open it to go to the app.',
+  },
+}
+
+/** The tag of the test push: a new test replaces the previous one on the device. */
+export const PUSH_TEST_TAG = 'inbox-push-test'
+
+/**
+ * The test push of `node ace inbox:push:test`, which no inbox row backs:
+ * its title and body translated when the app defines
+ * {@link PUSH_TEST_TEXTS} (in English otherwise), linking to the app's
+ * root on `base` (`push.url`, its path kept, else the device's origin),
+ * with `push.icon` when given.
+ */
+export function buildTestPayload(
+  base: string,
+  options: { translator?: Translator; lang?: string | null; icon?: string | null } = {}
+): PushPayload {
+  const text = ({ key, fallback }: { key: string; fallback: string }) => {
+    const translated = translate(key, {}, options.translator ?? null)
+    // A translator without the key formats the key itself as a message.
+    return translated === key ? fallback : translated
+  }
+  const root = new URL(base)
+  const icon = secureUrl(options.icon ?? null)
+  return {
+    web_push: DECLARATIVE_WEB_PUSH,
+    notification: {
+      title: text(PUSH_TEST_TEXTS.title),
+      body: text(PUSH_TEST_TEXTS.body),
+      navigate: `${root.origin}${root.pathname.replace(/\/+$/, '')}/`,
+      tag: PUSH_TEST_TAG,
+      ...(icon === null ? {} : { icon }),
+      silent: false,
+      ...(options.lang ? { lang: options.lang } : {}),
+      dir: 'auto',
+      timestamp: Date.now(),
+      data: { id: randomUUID() },
+    },
+    mutable: true,
   }
 }
 
