@@ -28,6 +28,7 @@ export {
   fakePush,
   type PushFake,
   type PushMatcher,
+  type PushSource,
   type PushTestDevice,
   type PushTestDeviceOptions,
   type PushTestManager,

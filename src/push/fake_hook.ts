@@ -10,6 +10,24 @@ import type { PushPayload } from '../wire.js'
  */
 export const PUSH_FAKE: unique symbol = Symbol.for('adonis-inertia-notifications.pushFake')
 
+/**
+ * What an inbox push was built from: its row, and the title as the message
+ * gave it (a translation key or a literal, with its values), before the
+ * translation and `push.preview` made the title sent.
+ */
+export type PushSource = {
+  /** The row's id (`notification.data.id`). */
+  id: string
+  type: string
+  category: string | null
+  /** The title as the message gave it: a translation key, or a literal. */
+  title: string
+  /** Its values, as the message gave them. */
+  titleValues: Record<string, unknown>
+  /** The title formatted with its values (and actors), not translated. */
+  untranslatedTitle: string
+}
+
 /** One push the fake recorded: what the sender would have sent to one device. */
 export type RecordedPush = {
   /** The device's owner (a person: devices are in no tenant). */
@@ -18,6 +36,11 @@ export type RecordedPush = {
   subscription: string
   /** The payload as the sender built it for this device, before encryption. */
   payload: PushPayload
+  /**
+   * What the push was built from, for a push of an inbox row; `null` for a
+   * payload sent as is (`inbox.push.send()`, the test push).
+   */
+  source: PushSource | null
 }
 
 /**

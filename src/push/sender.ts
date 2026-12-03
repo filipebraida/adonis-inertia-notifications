@@ -7,7 +7,7 @@ import type { NotifiableRef, ResolvedInboxConfig, ResolvedInboxPush } from '../t
 import type { PushPayload } from '../wire.js'
 import { encrypt } from './encryption.js'
 import { endpointProblem } from './endpoint.js'
-import type { RecordedPush } from './fake_hook.js'
+import type { PushSource, RecordedPush } from './fake_hook.js'
 import { PushSubscription } from './models/push_subscription.js'
 import { pushTopic } from './payload.js'
 import { vapidHeader } from './vapid.js'
@@ -110,14 +110,22 @@ export class PushSender {
   /**
    * Sends `payload` to every device of the target's person (read now, by
    * owner type and id, in no tenant). No result without push or a device.
+   * `source` (what the payload was built from) is only handed to the
+   * recorder of `fakePush()`.
    */
-  async send(target: NotifiableRef, payload: PushPayloadSource): Promise<PushResult[]> {
+  async send(
+    target: NotifiableRef,
+    payload: PushPayloadSource,
+    source: PushSource | null = null
+  ): Promise<PushResult[]> {
     const push = this.config.push
     if (!push) return []
     const devices = await PushSubscription.query()
       .where('notifiable_type', target.type)
       .where('notifiable_id', target.id)
-    const results = await Promise.all(devices.map((device) => this.#sendTo(push, device, payload)))
+    const results = await Promise.all(
+      devices.map((device) => this.#sendTo(push, device, payload, source))
+    )
     // A key rotation must not stop the pushes silently: one line per send.
     const rotated = results.filter((one) => one.reason === OTHER_KEY)
     if (rotated.length > 0) {
@@ -132,7 +140,8 @@ export class PushSender {
   async #sendTo(
     push: ResolvedInboxPush,
     device: PushSubscription,
-    source: PushPayloadSource
+    source: PushPayloadSource,
+    builtFrom: PushSource | null
   ): Promise<PushResult> {
     const result = (fields: Partial<PushResult>): PushResult => ({
       subscription: device.id,
@@ -173,6 +182,7 @@ export class PushSender {
           owner: { type: device.notifiableType, id: device.notifiableId },
           subscription: device.id,
           payload: JSON.parse(json),
+          source: builtFrom === null ? null : structuredClone(builtFrom),
         })
         return result({ status: 201, delivered: true })
       }

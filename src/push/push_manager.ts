@@ -32,7 +32,7 @@ import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } f
 import { PUSH_FAKE, type RecordedPush } from './fake_hook.js'
 import { generateVapidKeys } from './keys.js'
 import { PushSubscription } from './models/push_subscription.js'
-import { buildPayload, buildTestPayload } from './payload.js'
+import { buildPayload, buildTestPayload, pushSourceOf } from './payload.js'
 import { PushSender, type PushPayloadSource, type PushResult } from './sender.js'
 
 /**
@@ -124,6 +124,9 @@ export type PushSubscribeContext = {
    */
   previous?: string | null
 }
+
+/** The VAPID pair `fakePush()` turns a keyless block on with: one per process. */
+let fakeVapidKeys: { publicKey: string; privateKey: string } | null = null
 
 /**
  * `inbox.push`: the browsers each person turned web push on in. A device
@@ -351,9 +354,12 @@ export class PushManager {
    * and runs at once, not through `push.dispatch` (a queue would run it
    * after the test). A `push` block whose keys and subject are unset (a
    * test environment without them) is turned on with a generated pair and
-   * its other options, for the sending only (the routes, the shared prop
-   * and the sign-in listeners were set up at boot, with push off). `null`
-   * removes the recorder and turns such a block off again.
+   * its other options (the same generated pair for every fake of the
+   * process). The routes answer and the shared prop has its `push` key
+   * then, but the subscribe route's validator and the sign-in and sign-out
+   * listeners were set up at boot, with push off. `null` removes the
+   * recorder and turns such a block off again. Throws while a fake is
+   * already installed.
    *
    * @internal
    */
@@ -367,9 +373,17 @@ export class PushManager {
       }
       return
     }
+    if (this.#faked) {
+      throw new Error(
+        'fakePush(): a fake is already installed on this inbox; await its restore() before installing another'
+      )
+    }
     if (this.config.push === null) {
+      // One pair for every fake of the process: a device stored under an
+      // earlier fake is not skipped as "another VAPID public key".
+      fakeVapidKeys ??= generateVapidKeys()
       const push = pushWithKeys(this.config, {
-        ...generateVapidKeys(),
+        ...fakeVapidKeys,
         subject: 'mailto:push-tests@example.com',
       })
       if (push === null) {
@@ -453,12 +467,16 @@ export class PushManager {
   async deliverRow(target: NotifiableRef, row: InboxNotification): Promise<void> {
     const { translator, lang } = await this.#translation()
     const openPath = this.#openPathOf(row.id)
-    await this.#sender.send(target, (base) =>
-      buildPayload(row, this.config, base, {
-        translator,
-        lang,
-        ...(openPath === null ? {} : { openPath: () => openPath }),
-      })
+    await this.#sender.send(
+      target,
+      (base) =>
+        buildPayload(row, this.config, base, {
+          translator,
+          lang,
+          ...(openPath === null ? {} : { openPath: () => openPath }),
+        }),
+      // What the push was built from: only `fakePush()` records it.
+      this.#faked ? pushSourceOf(row) : null
     )
   }
 

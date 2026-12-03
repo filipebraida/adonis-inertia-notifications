@@ -11,6 +11,7 @@ import {
   fakePush,
   type PushFake,
 } from '../../src/testing/main.js'
+import type { Translator } from '../../src/i18n.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 import { pushApp, type PushApp } from '../push/push_app.js'
@@ -304,7 +305,7 @@ test.group('testing: assertPushed, assertNotPushed, assertNothingPushed', (group
     )
     assert.equal(
       message,
-      'Expected a push "Invoice INV-7 paid" to users:2, but nothing was pushed to users:2. Pushed: "Invoice INV-7 paid" to users:1'
+      'Expected a push "Invoice INV-7 paid" to users:2, but nothing was pushed to users:2. Pushed: "Invoice {number} paid" sent as "Invoice INV-7 paid" to users:1'
     )
   })
 
@@ -317,11 +318,11 @@ test.group('testing: assertPushed, assertNotPushed, assertNothingPushed', (group
 
     assert.equal(
       await failure((failed) => assertPushed(failed, fake, me, 'Invoice paid')),
-      'Expected a push "Invoice paid" to users:1, but it was not pushed. Pushed to users:1: "Invoice INV-7 paid", "Deploy finished"'
+      'Expected a push "Invoice paid" to users:1, but it was not pushed. Pushed to users:1: "Invoice {number} paid" sent as "Invoice INV-7 paid", "Deploy finished"'
     )
     assert.equal(
       await failure((failed) => assertPushed(failed, fake, me, (n) => n.tag === 'nope')),
-      'Expected a push matching the predicate to users:1, but it was not pushed. Pushed to users:1: "Invoice INV-7 paid", "Deploy finished"'
+      'Expected a push matching the predicate to users:1, but it was not pushed. Pushed to users:1: "Invoice {number} paid" sent as "Invoice INV-7 paid", "Deploy finished"'
     )
   })
 
@@ -345,13 +346,13 @@ test.group('testing: assertPushed, assertNotPushed, assertNothingPushed', (group
     await assertNotPushed(assert, fake, sophie, 'Invoice INV-7 paid')
     assert.equal(
       await failure((failed) => assertNotPushed(failed, fake, me, 'Invoice INV-7 paid')),
-      'Expected no push "Invoice INV-7 paid" to users:1, but it was pushed: "Invoice INV-7 paid" to 1 device'
+      'Expected no push "Invoice INV-7 paid" to users:1, but it was pushed: "Invoice {number} paid" sent as "Invoice INV-7 paid" to 1 device'
     )
     assert.equal(
       await failure((failed) =>
         assertNotPushed(failed, fake, me, (notification) => notification.body === 'Paid by card.')
       ),
-      'Expected no push matching the predicate to users:1, but it was pushed: "Invoice INV-7 paid" to 1 device'
+      'Expected no push matching the predicate to users:1, but it was pushed: "Invoice {number} paid" sent as "Invoice INV-7 paid" to 1 device'
     )
   })
 
@@ -367,7 +368,7 @@ test.group('testing: assertPushed, assertNotPushed, assertNothingPushed', (group
     // Not awaited: the helper waits for the pushes itself, or it would pass.
     assert.equal(
       await failure((failed) => assertNothingPushed(failed, fake)),
-      'Expected nothing to be pushed, but 2 pushes were: "Invoice INV-7 paid" to users:1, "Deploy finished" to users:2'
+      'Expected nothing to be pushed, but 2 pushes were: "Invoice {number} paid" sent as "Invoice INV-7 paid" to users:1, "Deploy finished" to users:2'
     )
   })
 })
@@ -429,6 +430,155 @@ test.group('testing: createPushSubscription', (group) => {
   test('throws while push is not configured', async ({ assert }) => {
     const { manager } = await plainApp({})
     await assert.rejects(() => createPushSubscription(manager, me), /"push" is not configured/)
+  })
+})
+
+/** A translator of a few keys, in the app's default locale, as `@adonisjs/i18n` gives one. */
+function translatorOf(messages: Record<string, string>): NonNullable<Translator> {
+  const format = (message: string, values: object = {}) =>
+    message.replace(/\{(\w+)\}/g, (_, name) =>
+      String((values as Record<string, unknown>)[name] ?? '')
+    )
+  return {
+    hasMessage: (key) => key in messages,
+    formatMessage: (key, values) => format(messages[key] ?? key, values),
+    formatRawMessage: (message, values) => format(message, values),
+  }
+}
+
+// Review of Task 7, I-1: a string is matched against what the push was
+// built FROM (the message's title as it gave it, and that title with its
+// values, untranslated) as well as the title sent, so a negative assertion
+// cannot pass for a push sent under a generic or translated title.
+test.group('testing: what a push was built from', (group) => {
+  group.each.teardown(teardown)
+
+  test('records the row, its type, category and untranslated title next to the payload', async ({
+    assert,
+  }) => {
+    const { manager } = await open()
+    const fake = faked(manager)
+    await createPushSubscription(manager, me)
+    const row = await manager.store(me, invoice().push())
+    await manager.push.settled()
+    const [push] = fake.recorded()
+    assert.deepEqual(push.source, {
+      id: row!.id,
+      type: 'invoice.paid',
+      category: 'billing',
+      title: 'Invoice {number} paid',
+      titleValues: { number: 'INV-7' },
+      untranslatedTitle: 'Invoice INV-7 paid',
+    })
+    // A push the inbox did not build (inbox.push.send) has none.
+    await manager.push.send(me, push.payload)
+    await manager.push.settled()
+    assert.isNull(fake.recorded()[1].source)
+    // A predicate receives the whole record.
+    await assertPushed(assert, fake, me, (_, record) => record.source?.type === 'invoice.paid')
+  })
+
+  test("preview 'generic': assertNotPushed by the message's title fails, naming both titles", async ({
+    assert,
+  }) => {
+    const { manager } = await open({ push: { preview: 'generic' } })
+    const fake = faked(manager)
+    await createPushSubscription(manager, me)
+    await manager.store(me, invoice().push())
+
+    for (const title of ['Invoice {number} paid', 'Invoice INV-7 paid', 'New notification']) {
+      assert.equal(
+        await failure((failed) => assertNotPushed(failed, fake, me, title)),
+        `Expected no push "${title}" to users:1, but it was pushed: "Invoice {number} paid" sent as "New notification" to 1 device`
+      )
+      await assertPushed(assert, fake, me, title)
+    }
+    assert.equal(
+      await failure((failed) => assertPushed(failed, fake, me, 'Deploy finished')),
+      'Expected a push "Deploy finished" to users:1, but it was not pushed. Pushed to users:1: "Invoice {number} paid" sent as "New notification"'
+    )
+  })
+
+  test('a translated title: assertNotPushed by the key fails, naming both titles', async ({
+    assert,
+  }) => {
+    const { manager } = await open()
+    manager.push.useTranslator(async () => ({
+      translator: translatorOf({ 'invoices.paid': 'Fatura {number} paga' }),
+      lang: 'pt',
+    }))
+    const fake = faked(manager)
+    await createPushSubscription(manager, me)
+    await manager.store(
+      me,
+      InboxMessage.make('invoices.paid', { number: 'INV-7' }).type('invoice.paid').push()
+    )
+
+    assert.equal(
+      await failure((failed) => assertNotPushed(failed, fake, me, 'invoices.paid')),
+      'Expected no push "invoices.paid" to users:1, but it was pushed: "invoices.paid" sent as "Fatura INV-7 paga" to 1 device'
+    )
+    assert.equal(
+      await failure((failed) => assertNotPushed(failed, fake, me, 'Fatura INV-7 paga')),
+      'Expected no push "Fatura INV-7 paga" to users:1, but it was pushed: "invoices.paid" sent as "Fatura INV-7 paga" to 1 device'
+    )
+    await assertPushed(assert, fake, me, 'invoices.paid')
+    assert.equal(
+      await failure((failed) => assertNothingPushed(failed, fake)),
+      'Expected nothing to be pushed, but 1 push was: "invoices.paid" sent as "Fatura INV-7 paga" to users:1'
+    )
+  })
+})
+
+// Review of Task 7, m-4: one generated pair per process, one fake at a time.
+test.group('testing: fakePush without keys, and one fake at a time', (group) => {
+  group.each.teardown(teardown)
+
+  const keyless = { publicKey: undefined, privateKey: undefined, subject: undefined }
+
+  test('every keyless fake of the process runs with the same generated pair', async ({
+    assert,
+  }) => {
+    const { manager } = await plainApp({ push: keyless })
+    const first = fakePush(manager)
+    const key = manager.config.push!.publicKey
+    // A device stored under an earlier fake (a group's setup, an earlier test).
+    await createPushSubscription(manager, me)
+    await first.restore()
+    assert.isNull(manager.config.push)
+
+    const second = faked(manager)
+    assert.equal(manager.config.push!.publicKey, key)
+    await manager.store(me, invoice().push())
+    await assertPushed(assert, second, me, 'Invoice INV-7 paid')
+
+    // Another app of the same process: the same pair too.
+    const other = await plainApp({ push: keyless })
+    faked(other.manager)
+    assert.equal(other.manager.config.push!.publicKey, key)
+  })
+
+  test('a second fake while one is installed throws; restore() makes the next one valid', async ({
+    assert,
+  }) => {
+    const { manager } = await open()
+    const first = fakePush(manager)
+    assert.throws(
+      () => fakePush(manager),
+      'fakePush(): a fake is already installed on this inbox; await its restore() before installing another'
+    )
+    // The first is still the one installed, and records.
+    await createPushSubscription(manager, me)
+    await manager.store(me, invoice().push())
+    await assertPushed(assert, first, me, 'Invoice INV-7 paid')
+
+    await first.restore()
+    const second = faked(manager)
+    // A restore() called again (a teardown after the test's own) leaves the new fake alone.
+    await first.restore()
+    await manager.store(me, invoice('Deploy finished').push())
+    await assertPushed(assert, second, me, 'Deploy finished')
+    assert.lengthOf(first.recorded(), 1)
   })
 })
 

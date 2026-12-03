@@ -5,13 +5,18 @@
 // `src/Testing/InteractsWithNotificationCenter.php`).
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 
-import { PUSH_FAKE, type PushFakeHook, type RecordedPush } from '../push/fake_hook.js'
+import {
+  PUSH_FAKE,
+  type PushFakeHook,
+  type PushSource,
+  type RecordedPush,
+} from '../push/fake_hook.js'
 import type { PushManager } from '../push/push_manager.js'
 import type { NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import type { PushPayload } from '../wire.js'
 import type { ToastAssert } from './toasts.js'
 
-export type { RecordedPush }
+export type { PushSource, RecordedPush }
 
 /**
  * The part of the manager the push helpers use: any `InboxManager` fits,
@@ -34,6 +39,8 @@ export interface PushFake {
   /**
    * Waits for the pushes in flight, then sends for real again (and turns
    * push off again when the fake turned it on). What was recorded stays.
+   * Another `fakePush()` is valid once it resolved; calling it again does
+   * nothing.
    */
   restore(): Promise<void>
 }
@@ -57,9 +64,16 @@ const managers = new WeakMap<PushFake, PushTestManager>()
  * after it). One that commits (`db.commitGlobalTransaction()`) pushes it
  * then.
  *
+ * Each record also says what the push was built from (`source`: the row's
+ * id, type and category, and the title as the message gave it, with its
+ * values), so a test can match the message's title whatever
+ * `push.preview` or the translation made of the title sent.
+ *
  * With a `push` block whose keys and subject are unset (a test environment
- * without `VAPID_*`), it turns the sending on with a generated key pair and
- * the block's other options. Throws while the config has no `push` block.
+ * without `VAPID_*`), it turns the sending on with a key pair generated
+ * once per process and the block's other options. Throws while the config
+ * has no `push` block, and while another fake is installed on the same
+ * inbox (await its `restore()` first).
  *
  *   const fake = fakePush(inbox)
  *   // ... send, then
@@ -70,11 +84,13 @@ export function fakePush(inbox: PushTestManager): PushFake {
   const pushes: RecordedPush[] = []
   const hook = hookOf(inbox)
   hook((push) => pushes.push(push))
+  let restored: Promise<void> | null = null
   const fake: PushFake = {
     recorded: () => pushes.map((push) => structuredClone(push)),
-    async restore() {
-      await inbox.push.settled()
-      hook(null)
+    restore() {
+      // Once: a later call must not remove a fake installed since.
+      restored ??= inbox.push.settled().then(() => hook(null))
+      return restored
     },
   }
   managers.set(fake, inbox)
@@ -173,7 +189,12 @@ function defaultEndpoint(hosts: string[]): string {
   return `https://${host.startsWith('*.') ? `web.${host.slice(2)}` : host}${path}`
 }
 
-/** A title, or a test of the push's notification (and the whole record). */
+/**
+ * A title, or a test of the push's notification (and the whole record,
+ * with `source`). A title matches the title sent, the message's title as
+ * it gave it (a translation key or a literal) or that title formatted with
+ * its values, untranslated.
+ */
 export type PushMatcher =
   string | ((notification: PushPayload['notification'], push: RecordedPush) => boolean)
 
@@ -206,22 +227,31 @@ const describe = (matcher: PushMatcher) =>
 
 const matches = (matcher: PushMatcher) => (push: RecordedPush) =>
   typeof matcher === 'string'
-    ? push.payload.notification.title === matcher
+    ? push.payload.notification.title === matcher ||
+      push.source?.title === matcher ||
+      push.source?.untranslatedTitle === matcher
     : matcher(push.payload.notification, push) === true
+
+/**
+ * A push's title in a message: the title sent, after the message's title
+ * when they differ (`"invoices.paid" sent as "Fatura INV-7 paga"`).
+ */
+function titleOf(push: RecordedPush): string {
+  const sent = JSON.stringify(push.payload.notification.title)
+  const given = push.source?.title
+  return given === undefined || given === push.payload.notification.title
+    ? sent
+    : `${JSON.stringify(given)} sent as ${sent}`
+}
 
 /** `"A", "B"`: the titles, each once, in the order first pushed. */
 function titles(pushes: RecordedPush[]): string {
-  const seen = [...new Set(pushes.map((push) => push.payload.notification.title))]
-  return seen.map((title) => JSON.stringify(title)).join(', ')
+  return [...new Set(pushes.map(titleOf))].join(', ')
 }
 
 /** `"A" to users:1, "B" to users:2`: each title and owner, once. */
 function titlesAndOwners(pushes: RecordedPush[]): string {
-  const seen = new Set(
-    pushes.map(
-      (push) => `${JSON.stringify(push.payload.notification.title)} to ${ownerText(push.owner)}`
-    )
-  )
+  const seen = new Set(pushes.map((push) => `${titleOf(push)} to ${ownerText(push.owner)}`))
   return [...seen].join(', ')
 }
 
@@ -240,10 +270,12 @@ function inGlobalTransaction(inbox: PushTestManager): boolean {
 }
 
 /**
- * Fails unless a push to the target's person matches: its title, or the
- * predicate given the payload's `notification` (`title`, `body`,
- * `navigate`, `tag`, `data`...) and the whole record. Waits for the pushes
- * in flight first. The message says what was pushed instead.
+ * Fails unless a push to the target's person matches: a title (the title
+ * sent, the message's title as it gave it, or that title formatted with
+ * its values, untranslated), or the predicate given the payload's
+ * `notification` (`title`, `body`, `navigate`, `tag`, `data`...) and the
+ * whole record (with `source`). Waits for the pushes in flight first. The
+ * message says what was pushed instead.
  *
  *   await assertPushed(assert, fake, target, 'Invoice paid')
  */

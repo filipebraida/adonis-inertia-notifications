@@ -7,6 +7,7 @@ import type { InboxNotification } from '../inbox/models/inbox_notification.js'
 import { serializeItem } from '../inbox/serializer.js'
 import type { ResolvedInboxConfig, ResolvedInboxPush } from '../types.js'
 import type { PushPayload } from '../wire.js'
+import type { PushSource } from './fake_hook.js'
 import { MAX_PAYLOAD_LENGTH } from './encryption.js'
 import { decodeBase64Url } from './keys.js'
 import { pushTagOf } from './tag.js'
@@ -120,6 +121,22 @@ export function buildPayload(
     } else if (icon !== null) icon = null
     else throw new RangeError(`The push of notification ${row.id} does not fit without its title`)
     payload = encode()
+  }
+}
+
+/**
+ * What a row's push is built from, as `fakePush()` records it: the row's
+ * id, type and category, and its title as the message gave it, with its
+ * values and formatted with them untranslated.
+ */
+export function pushSourceOf(row: InboxNotification): PushSource {
+  return {
+    id: row.id,
+    type: row.type,
+    category: row.category,
+    title: row.data.title,
+    titleValues: { ...(row.data.titleValues ?? {}) },
+    untranslatedTitle: serializeItem(row, null).title,
   }
 }
 
