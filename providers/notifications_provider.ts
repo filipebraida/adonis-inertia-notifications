@@ -28,6 +28,7 @@ export default class NotificationsProvider {
     InboxNotification.table = manager.config.table
     InboxMute.table = manager.config.mutesTable
     await this.#checkTabMeta(manager)
+    await this.#warnUnknownChannels(manager)
     await this.#wireThrottle(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its
@@ -75,6 +76,39 @@ export default class NotificationsProvider {
     if (!manager.config.tabs.some((tab) => Object.keys(tab.meta ?? {}).length > 0)) return
     const client = manager.connectionClient()
     if (client) assertTabMetaSupported(client, manager.config.tabs)
+  }
+
+  /**
+   * A preference channel whose `via` names a channel Facteur's config
+   * (`config/notifications.ts`) does not have: its switches save and never
+   * skip a send. One warning per column, never a failure: Facteur's config
+   * is another file, and an app may build it another way. Nothing is
+   * checked when that config cannot be read. `inbox` is always known (the
+   * inbox applies its own column).
+   */
+  async #warnUnknownChannels(manager: InboxManager) {
+    const preferences = manager.config.preferences
+    if (!preferences) return
+    const facteur = this.app.config.get<unknown>('notifications', null)
+    const channels =
+      typeof facteur === 'object' && facteur !== null
+        ? (facteur as { channels?: unknown }).channels
+        : undefined
+    if (typeof channels !== 'object' || channels === null) return
+    const known = new Set([...Object.keys(channels), 'inbox'])
+    let logger: { warn(message: string): void } | null = null
+    for (const channel of preferences.channels) {
+      const unknown = channel.via.filter((name) => !known.has(name))
+      if (unknown.length === 0) continue
+      logger ??= await this.app.container.make('logger')
+      logger.warn(
+        `adonis-inertia-notifications: the preference channel "${channel.key}" covers ${unknown
+          .map((name) => `"${name}"`)
+          .join(
+            ', '
+          )}, which config/notifications.ts does not configure: its switches never skip a send (set its "via" to the Facteur channel names)`
+      )
+    }
   }
 
   /**

@@ -599,6 +599,34 @@ test.group('defineConfig | preferences', () => {
     assert.throws(() => defineConfig({ categories, preferences: 'yes' as any }), /preferences/)
   })
 
+  // Final review M2: fails if two preference channels covering one Facteur channel boot:
+  // only the first would ever decide, and the user's choice in the other does nothing.
+  test('two preference channels covering one Facteur channel fail at boot, naming both', ({
+    assert,
+  }) => {
+    const categories = { billing: { label: 'B' } }
+    assert.throws(
+      () =>
+        defineConfig({
+          categories,
+          preferences: { channels: { email: { via: ['mail'] }, mail: {} } },
+        }),
+      /"email" and "mail".*"mail"/
+    )
+    assert.throws(
+      () =>
+        defineConfig({
+          categories,
+          preferences: { channels: { inbox: {}, mail: { via: ['mail', 'ses'] }, ses: {} } },
+        }),
+      /"mail" and "ses"/
+    )
+    // One channel naming a Facteur channel twice is not a clash.
+    assert.doesNotThrow(() =>
+      defineConfig({ categories, preferences: { channels: { mail: { via: ['mail', 'mail'] } } } })
+    )
+  })
+
   // Fails if the provider's second pass (it resolves the resolved config
   // again) changes or refuses preferences and pause.
   test('a resolved config goes through again unchanged', ({ assert }) => {

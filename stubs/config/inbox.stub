@@ -84,6 +84,8 @@ export default defineConfig({
   // is a column of switches: via lists the Facteur channels it covers (its
   // key by default) and globalSwitch lets the user turn it all off (true by
   // default). Off until a channel is configured and a category offers it.
+  // A Facteur channel is covered by one column only (a second one fails at
+  // boot); a via naming no channel of config/notifications.ts logs a warning.
   // preferences: {
   //   channels: {
   //     inbox: { label: 'In the app' },

@@ -180,8 +180,10 @@ See [Preferences](README.md#preferences) and [Pausing](README.md#pausing).
   the key by default; `globalSwitch`, default `true`) and the headings.
   Off (`config.preferences: null`) until a channel is configured and a
   category offers it. Boot errors for a category `channels` entry or
-  `group` that is not configured, `*` as a key, a key over 100 characters
-  and wrong types. Without a `preferences` block, `description` and
+  `group` that is not configured, `*` as a key, a key over 100 characters,
+  two preference channels covering one Facteur channel, and wrong types;
+  a boot warning for a `via` naming a channel `config/notifications.ts`
+  does not configure. Without a `preferences` block, `description` and
   `optIn` are ignored and `locked` still lets a category through a mute
   and a pause.
 - **Preferences on the server.** `inbox.preferencesFor(target,

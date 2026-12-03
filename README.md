@@ -793,7 +793,11 @@ export default defineConfig({
   the Facteur channels it covers (`via`, its own key by default, so
   `inbox` covers the inbox channel and `mail` Facteur's `mail`) and
   `globalSwitch` (default `true`): a switch in an "All notifications" row
-  that turns the channel off for every category.
+  that turns the channel off for every category. A Facteur channel is
+  covered by one preference channel only: two covering the same one fail
+  at boot. A `via` naming a channel that `config/notifications.ts` does
+  not configure (`inbox` aside) logs one warning at boot naming the
+  preference channel: its switches would save and never skip a send.
 - On a category: `description` (shown under its label), `channels` (the
   preference channels it offers, every one by default; `[]` leaves it out
   of the table), `group` (a key of `preferences.groups`, a heading of the
@@ -1929,6 +1933,8 @@ configured; their fields are described in [Preferences](#preferences) and
   a key over 100 characters;
 - a channel, group or field of the wrong type (`locked`, `optIn` and
   `globalSwitch` are booleans, `via` a non-empty list of channel names);
+- two preference channels covering the same Facteur channel (the error
+  names both keys);
 - a pause preset that is not whole minutes from 1 to 366 days or
   `'tomorrow'`, an empty `presets` list, and `pause: true`.
 

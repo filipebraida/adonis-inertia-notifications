@@ -283,6 +283,21 @@ function resolvePreferences(config: InboxConfig): {
     })
   }
 
+  // A Facteur channel takes its choice from one column only: a second one
+  // covering it would show switches that never decide anything.
+  const coveredBy = new Map<string, string>()
+  for (const channel of channels) {
+    for (const name of new Set(channel.via)) {
+      const first = coveredBy.get(name)
+      if (first === undefined) coveredBy.set(name, channel.key)
+      else {
+        problems.push(
+          `channels "${first}" and "${channel.key}" both cover the Facteur channel "${name}": give it to one of them`
+        )
+      }
+    }
+  }
+
   const groups: ResolvedInboxPreferences['groups'] = []
   for (const [key, group] of groupEntries) {
     const keyProblem = preferenceKeyProblem('group', key)

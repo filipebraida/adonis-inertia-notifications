@@ -106,6 +106,81 @@ test.group('NotificationsProvider | the resolved config', () => {
   })
 })
 
+/**
+ * Boots an app with the given inbox config and Facteur's (`notifications`),
+ * and returns the warnings the logger received.
+ */
+async function warningsAtBoot(inbox: InboxConfig, notifications?: unknown): Promise<string[]> {
+  const ignitor = new IgnitorFactory()
+    .withCoreConfig()
+    .withCoreProviders()
+    .merge({
+      rcFileContents: {
+        providers: [
+          () => import('@adonisjs/lucid/database_provider'),
+          () => Promise.resolve({ default: NotificationsProvider }),
+        ],
+      },
+      config: {
+        database: defineLucidConfig({
+          connection: 'primary',
+          connections: { primary: { client: 'better-sqlite3', connection: {} } as any },
+        }),
+        inbox: defineConfig(inbox),
+        ...(notifications === undefined ? {} : { notifications }),
+      },
+    })
+    .create(BASE_URL)
+  const app = ignitor.createApp('test')
+  await app.init()
+  const warnings: string[] = []
+  app.container.resolving('logger', (logger: any) => {
+    const warn = logger.warn.bind(logger)
+    logger.warn = (...args: unknown[]) => {
+      warnings.push(args.map((arg) => (typeof arg === 'string' ? arg : '')).join(' '))
+      return warn(...args)
+    }
+  })
+  try {
+    await app.boot()
+    return warnings
+  } finally {
+    await app.terminate().catch(() => {})
+  }
+}
+
+test.group('NotificationsProvider | preference channels and Facteur', () => {
+  const categories = { billing: { label: 'Billing' } }
+  const facteur = { channels: { inbox: {}, mail: {} } }
+
+  // Final review M2: fails if a column whose `via` names no Facteur channel boots
+  // silently: its switches save and never skip a send.
+  test('a preference channel naming an unknown Facteur channel logs one warning naming it', async ({
+    assert,
+  }) => {
+    const warnings = await warningsAtBoot(
+      { categories, preferences: { channels: { inbox: {}, email: {}, sms: { via: ['texts'] } } } },
+      facteur
+    )
+    const ours = warnings.filter((w) => w.includes('adonis-inertia-notifications'))
+    assert.lengthOf(ours, 2)
+    assert.match(ours[0], /"email".*"email"/)
+    assert.match(ours[1], /"sms".*"texts"/)
+  })
+
+  // Fails if known channels warn, or if the check runs without Facteur's config.
+  test('known channels, and an app without Facteur config, warn nothing', async ({ assert }) => {
+    const config = { categories, preferences: { channels: { inbox: {}, mail: {} } } }
+    const known = await warningsAtBoot(config, facteur)
+    assert.isEmpty(known.filter((w) => w.includes('adonis-inertia-notifications')))
+    const unseen = await warningsAtBoot(
+      { categories, preferences: { channels: { email: {} } } },
+      undefined
+    )
+    assert.isEmpty(unseen.filter((w) => w.includes('adonis-inertia-notifications')))
+  })
+})
+
 test.group('NotificationsProvider | tab meta and the database', () => {
   const metaTab: InboxConfig = {
     tabs: [{ key: 'prod', label: 'Prod', meta: { env: 'prod' } }],
