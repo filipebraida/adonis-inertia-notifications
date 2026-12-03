@@ -270,6 +270,11 @@ string)` and `resume()` (optimistic, through the answer's counts, read
   all" chosen by keyboard, one Escape closes the panel (it took two: the
   first only dismissed the tooltip). Keyboard focus the user moves to a
   control still shows its tooltip.
+- **A timed-out mute, unmute or `unmuteGroup()`** that the re-read shows
+  saved is relayed to the other tabs (a `changed` message with the
+  group), as a pause or resume already was; they kept showing the thread
+  as it was. The counts `GET /mutes` reads for a timed-out
+  `unmuteGroup()` are taken like any answer's.
 - A snoozed item that wakes clears its row's `throttled` flag, as a
   `key()` replacement and a collapse do: the flag is the one of the row's
   latest delivery, and a wake is not counted against the throttle.

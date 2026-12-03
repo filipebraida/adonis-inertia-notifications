@@ -672,7 +672,9 @@ user's other tabs. `GET /mutes` lists the user's mutes in the tenant
 (`{ mutes, counts }`, `MutesResponse`), and `DELETE /mutes` with a body
 `{ group }` ends one without an item of the group (idempotent; 422 for a
 missing, empty or over-255-character group), answered and announced like
-`POST /:id/unmute`.
+`POST /:id/unmute`. In the browser, a mute, unmute or `unmuteGroup()`
+whose request timed out but that the re-read shows saved is relayed to
+the other tabs (`BroadcastChannel`) as its answer would have been.
 
 A muted-threads screen in the browser reads the same list with
 `mutes()` from `useNotifications()` (or `client.inbox.mutes()`), which

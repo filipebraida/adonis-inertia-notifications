@@ -2758,7 +2758,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // tab gets no echo of its own change. It is read again, and the error
       // stays only if it was not applied.
       if (error instanceof InboxTimeoutError && (await applied(startEpoch))) {
-        if (epoch === startEpoch) settle()
+        if (epoch !== startEpoch || destroyed) return
+        settle()
+        // Saved after all: the other tabs hear of it as they would have
+        // from the answer, with the newest counts this tab holds (a mute
+        // moves no count; `groupUnmuted` took the ones it read).
+        const action = muted ? 'mute' : 'unmute'
+        emit({ event: 'changed', change: { action, ids: [], group }, counts: get().counts })
         return
       }
       if (epoch !== startEpoch || destroyed) return
@@ -2772,11 +2778,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
   }
 
-  /** Whether a timed-out `unmuteGroup` was applied: the group is off the server's list. */
+  /**
+   * Whether a timed-out `unmuteGroup` was applied: the group is off the
+   * server's list. The counts read with it are an answer like any other.
+   */
   async function groupUnmuted(group: string, startEpoch: number): Promise<boolean> {
     try {
       const res = await http.mutes()
-      return epoch === startEpoch && !res.mutes.some((m) => m.group === group)
+      if (epoch !== startEpoch || destroyed) return false
+      takeAnswerCounts(res.counts)
+      return !res.mutes.some((m) => m.group === group)
     } catch {
       return false
     }

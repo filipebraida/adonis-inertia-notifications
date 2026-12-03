@@ -1,9 +1,11 @@
 import { test } from '@japa/runner'
 
+import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { createInboxApi, inboxStats } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem } from '../../src/wire.ts'
+import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
 import { fakeBindings, fakeClock, type RecordedRequest } from './helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -370,6 +372,59 @@ test.group('Inbox store | a mute that timed out', () => {
     assert.deepEqual(state().pendingChanges, {})
   })
 
+  // Fails if a timed-out mute the server applied is not relayed to the other tabs as its
+  // answer would have been (`changed { mute, group }` with the counts), or one it did not
+  // apply is relayed at all.
+  test('applied on the server: relayed to the other tabs; not applied: not relayed', async ({
+    assert,
+  }) => {
+    const group = item(ID1).group!
+    for (const applied of [true, false]) {
+      const { api, state, timeOut } = await setup({
+        [`post ${BASE}/${ID1}/mute`]: hang,
+        [`get ${BASE}/${ID1}`]: one(item(ID1, { muted: applied })),
+      })
+      const relayed: unknown[] = []
+      api.onChange((msg) => relayed.push(msg))
+      await timeOut(() => api.mute(state().items[0]))
+      assert.deepEqual(
+        relayed,
+        applied
+          ? [
+              {
+                event: 'changed',
+                change: { action: 'mute', ids: [], group },
+                counts: state().counts,
+              },
+            ]
+          : [],
+        `applied ${applied}`
+      )
+    }
+  })
+
+  // Fails if the other tab still shows the thread unmuted after a timed-out mute that
+  // the server applied (no answer, and this tab gets no echo of its own change).
+  test('applied on the server: the other tab shows the thread muted', async ({ assert }) => {
+    FakeBroadcastChannel.reset()
+    const left = await setup({
+      [`post ${BASE}/${ID1}/mute`]: hang,
+      [`get ${BASE}/${ID1}`]: one(item(ID1, { muted: true })),
+    })
+    const right = await setup({})
+    const off = [
+      connectCrossTab(left.api, { BroadcastChannel: FakeBroadcastChannel as any }),
+      connectCrossTab(right.api, { BroadcastChannel: FakeBroadcastChannel as any }),
+    ]
+    await left.timeOut(() => left.api.mute(left.state().items[0]))
+    await tick()
+    assert.deepEqual(
+      right.state().items.map((i) => i.muted),
+      [true, true]
+    )
+    off.forEach((dispose) => dispose())
+  })
+
   // Fails if a timed-out mute the server did not apply stays on screen, or says nothing.
   test('not applied: the thread goes back, with the error', async ({ assert }) => {
     const { api, state, timeOut } = await setup({
@@ -413,6 +468,45 @@ test.group('Inbox store | an unmuteGroup that timed out', () => {
       )
       if (applied) assert.isNull(state().actionError)
       else assert.instanceOf(state().actionError, InboxTimeoutError)
+    }
+  })
+
+  // Fails if a timed-out unmuteGroup() the server applied is not relayed to the other
+  // tabs (`changed { unmute, group }`, with the counts GET /mutes read), or one it did not
+  // apply is.
+  test('applied on the server: relayed to the other tabs; not applied: not relayed', async ({
+    assert,
+  }) => {
+    const group = item(ID1).group!
+    for (const applied of [true, false]) {
+      const { api, timeOut } = await setup({
+        [`get ${BASE}`]: list(
+          [item(ID1, { muted: true }), item(ID2, { muted: true })],
+          counts(2, 2)
+        ),
+        [`delete ${BASE}/mutes`]: hang,
+        [`get ${BASE}/mutes`]: ok({
+          mutes: applied ? [] : [{ group, mutedAt: ARCHIVED }],
+          counts: counts(2, 2, 60),
+        }),
+      })
+      await api.view().load()
+      const relayed: unknown[] = []
+      api.onChange((msg) => relayed.push(msg))
+      await timeOut(() => api.unmuteGroup(group))
+      assert.deepEqual(
+        relayed,
+        applied
+          ? [
+              {
+                event: 'changed',
+                change: { action: 'unmute', ids: [], group },
+                counts: counts(2, 2, 60),
+              },
+            ]
+          : [],
+        `applied ${applied}`
+      )
     }
   })
 })
