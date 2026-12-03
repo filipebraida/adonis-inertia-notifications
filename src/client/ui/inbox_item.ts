@@ -451,37 +451,42 @@ export function snoozeOptions(labels: InboxItemLabels | undefined, now: Date): S
  * When a snooze ends, for "Snoozed until …": the time alone when it is
  * today, else the weekday and the time, such as "Tue 9:00 AM"; a week or
  * more ahead, the day and month too ("Tue, Nov 24, 9:00 AM"), and the year
- * when it is not this one. In the locale (the browser's when undefined) and
- * the browser's zone. An unreadable time is `''`.
+ * when it is not this one. In the locale (the browser's when undefined)
+ * and in `timeZone` when given (one `Intl` does not know falls back to the
+ * zone in effect), else in the zone in effect: the browser's, or the
+ * server's while rendering there. An unreadable time is `''`.
  */
 export function snoozeTime(
   until: string | Date,
   now: number | Date,
-  locale: string | undefined
+  locale: string | undefined,
+  timeZone?: string
 ): string {
   const date = new Date(until)
   if (Number.isNaN(date.getTime())) return ''
   const from = new Date(now)
-  const today = from.toDateString() === date.toDateString()
+  const zone = timeZone === undefined ? undefined : knownZone(timeZone)
+  const [day, today] = [calendarDay(date, zone), calendarDay(from, zone)]
+  const sameDay = day.time === today.time
   // A weekday alone reads as this week's: wrong from six calendar days
   // ahead, and on a later day with today's weekday ("Mon 9:00 AM" on a
-  // Monday reads as today). Local calendar days, not hours (rounded: a
-  // day across a DST change is 23 or 25 hours).
-  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const days = Math.round((midnight(date) - midnight(from)) / 86_400_000)
-  const far = days >= 6 || (days > 0 && date.getDay() === from.getDay())
-  const options: Intl.DateTimeFormatOptions = today
+  // Monday reads as today). Calendar days, not hours (rounded: a day
+  // across a DST change is 23 or 25 hours).
+  const days = Math.round((day.time - today.time) / 86_400_000)
+  const far = days >= 6 || (days > 0 && day.weekday === today.weekday)
+  const options: Intl.DateTimeFormatOptions = sameDay
     ? { hour: 'numeric', minute: '2-digit' }
     : far
       ? {
           weekday: 'short',
           day: 'numeric',
           month: 'short',
-          ...(date.getFullYear() === from.getFullYear() ? {} : { year: 'numeric' }),
+          ...(day.year === today.year ? {} : { year: 'numeric' }),
           hour: 'numeric',
           minute: '2-digit',
         }
       : { weekday: 'short', hour: 'numeric', minute: '2-digit' }
+  if (zone !== undefined) options.timeZone = zone
   // Not cached: a formatter keeps the zone it was made in, while "today"
   // above follows the zone in effect now (the OS zone may change while the
   // page is open). Only snoozed rows call this, once a minute.
@@ -492,6 +497,44 @@ export function snoozeTime(
     format = new Intl.DateTimeFormat(undefined, options)
   }
   return format.format(date)
+}
+
+/** `timeZone` when `Intl` knows it, else `undefined` (the zone in effect). */
+function knownZone(timeZone: string): string | undefined {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return timeZone
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The calendar day of `date` in `zone` (the zone in effect when
+ * `undefined`): its year, its weekday (0 is Sunday) and its midnight as a
+ * UTC time, which counts days apart whatever the zone's offsets.
+ */
+function calendarDay(
+  date: Date,
+  zone: string | undefined
+): { year: number; weekday: number; time: number } {
+  let year = date.getFullYear()
+  let month = date.getMonth()
+  let dayOfMonth = date.getDate()
+  if (zone !== undefined) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(date)
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+    year = part('year')
+    month = part('month') - 1
+    dayOfMonth = part('day')
+  }
+  const time = Date.UTC(year, month, dayOfMonth)
+  return { year, weekday: new Date(time).getUTCDay(), time }
 }
 
 // ---- actors ---------------------------------------------------------------

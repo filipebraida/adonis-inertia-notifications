@@ -2251,7 +2251,7 @@ createInertiaApp({
 | `page`        | Inertia's page object: its inbox prop and its `url` are what the server renders from.                                                                    |
 | `sharedProp`  | The name of the inbox prop, when it is not `inbox`.                                                                                                      |
 | `now`         | The clock of the server render and the hydration. Defaults to the counts' `at`.                                                                          |
-| `timeZone`    | The time zone of every list's day headings (a list's own wins).                                                                                          |
+| `timeZone`    | The time zone of every list's day headings (a list's own wins), and of the paused line's hour until hydration.                                           |
 | `labels`      | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](#translations-and-icons). |
 | `locale`      | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins).                                                  |
 
@@ -2291,6 +2291,12 @@ function timeZoneOf(ctx: HttpContext): string | null {
   timeZone={(props.initialPage.props.tz as string | null) ?? undefined}
 >
 ```
+
+The paused line ("Notifications paused until 3:30 PM") takes the same
+`timeZone` on the server and while hydrating, so its hour does not jump
+once the page hydrates (with a zone that is the browser's); then, like the
+pause and snooze menus, it shows the browser's zone. Without `timeZone`
+the server renders the line in its own zone.
 
 **SSR rules.** The client modules never touch `window`, `document` or
 `BroadcastChannel` at import time. Call `initNotifications()` only in the
@@ -3347,7 +3353,7 @@ itemControls(item, allowedActions, { filter?, now }): {
 runItemControl(inbox, control, idOrItem, until?): Promise<void> // 'delete' runs remove(); snooze needs until, mute the item
 runItemAction(inbox, item, index, bindings, event?): Promise<void>
 snoozeOptions(labels, now): SnoozeOption[] // { key, label, until }: later today (if now + 3 h is still today), tomorrow at 9:00, next Monday at 9:00 (not when Monday is tomorrow)
-snoozeTime(until, now, locale): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, "Mon, Nov 23, 9:00 AM" on a later day with today's weekday or 6+ calendar days ahead (and the year when not this one), in the browser's zone
+snoozeTime(until, now, locale, timeZone?): string // "9:00 AM" today, "Tue 9:00 AM" otherwise, "Mon, Nov 23, 9:00 AM" on a later day with today's weekday or 6+ calendar days ahead (and the year when not this one), in `timeZone` (its calendar days too) or else the browser's zone
 stackedActors(item): InboxActor[] // the 3 newest actors, for stacked avatars
 actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined for fewer than 2 actors
 ```
@@ -4044,8 +4050,8 @@ function PauseControl() {
 - `./client` exports what the built-in header uses, for a menu of your
   own: `pauseChoices(presets, now, labels?, locale?)` (per preset its
   `label`, such as "For 30 minutes", its end `until` and that end's
-  `time`, such as "3:30 PM"), `pausedLine(until, now, labels?, locale?)`
-  ("Notifications paused until 3:30 PM"),
+  `time`, such as "3:30 PM"), `pausedLine(until, now, labels?, locale?, timeZone?)`
+  ("Notifications paused until 3:30 PM", in `timeZone` when given),
   `headerMenu(state, view, now, labels?, locale?)` (what the "More
   actions" menu holds, `null` for no menu) and `pauseEnd(preset, now?)`.
   Give them the store's clock as `now`:

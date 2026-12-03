@@ -333,16 +333,18 @@ function pauseForLabel(
 /**
  * The line shown while paused, such as "Notifications paused until 10:30
  * AM": the end as `snoozeTime` shows it from `now` (the time alone today,
- * the weekday within the week, the date beyond), in the browser's time
- * zone. Give it the store's clock (`inbox.serverNow()`).
+ * the weekday within the week, the date beyond), in `timeZone` when given,
+ * else in the browser's time zone. Give it the store's clock
+ * (`inbox.serverNow()`).
  */
 export function pausedLine(
   until: string | Date,
   now: number | Date,
   labels?: InboxHeaderLabels,
-  locale?: string
+  locale?: string,
+  timeZone?: string
 ): string {
-  return headerLabel(labels, 'pausedUntil', { time: snoozeTime(until, now, locale) })
+  return headerLabel(labels, 'pausedUntil', { time: snoozeTime(until, now, locale, timeZone) })
 }
 
 /** What the header's "More actions" menu holds. */

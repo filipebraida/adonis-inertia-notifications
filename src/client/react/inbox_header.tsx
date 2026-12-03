@@ -341,12 +341,18 @@ export function InboxHeader({
 
   // The paused line's time: the server's (the counts' stamp) on the server
   // and while hydrating, then the store's estimate of the server's clock,
-  // in the browser's time zone.
+  // in the browser's time zone. Until hydrated, in the provider's
+  // `timeZone` when it names one (the user's, known to the server): the
+  // server's own zone would show another hour until hydration. The menus
+  // open only once hydrated, in the browser's zone, as the line then.
   const lineNow = hydrated
     ? stores.inbox.serverNow()
     : (snapshot?.now ?? (state.counts.at > 0 ? state.counts.at : 0))
+  const lineZone = hydrated ? undefined : snapshot?.timeZone
   const pausedText =
-    state.pausedUntil === null ? null : pausedLine(state.pausedUntil, lineNow, labels, locale)
+    state.pausedUntil === null
+      ? null
+      : pausedLine(state.pausedUntil, lineNow, labels, locale, lineZone)
   const pauseMenu = menuItems?.pause
     ? {
         label: menuItems.pause.label,

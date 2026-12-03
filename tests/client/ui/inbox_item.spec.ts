@@ -483,6 +483,26 @@ test.group('snooze times, in the local time of the browser', (group) => {
     // Tuesday 03:00 in Tokyo, while "now" is Tuesday 00:00 there: today.
     assert.equal(text(), '3:00 AM')
   })
+
+  // Fails if a given time zone is ignored, for the time or for the calendar
+  // day ("today", the weekday, days ahead): a server render in UTC that names
+  // the user's zone must show what the user's browser will.
+  test('a snooze time in a given time zone, whatever the zone in effect', ({ assert }) => {
+    // Monday 16 Nov 2026, 10:00 in New York (the zone in effect), 12:00 in São Paulo.
+    const now = Date.parse('2026-11-16T15:00:00Z')
+    const text = (until: string, timeZone?: string) =>
+      snoozeTime(until, now, 'en', timeZone).replace(/\s/g, ' ')
+    assert.equal(text('2026-11-16T18:00:00Z', 'America/Sao_Paulo'), '3:00 PM')
+    // 23:30 Monday in New York, but 01:30 Tuesday in São Paulo.
+    assert.equal(text('2026-11-17T04:30:00Z'), '11:30 PM')
+    assert.equal(text('2026-11-17T04:30:00Z', 'America/Sao_Paulo'), 'Tue 1:30 AM')
+    // Next Monday in São Paulo: the date, by the zone's calendar.
+    assert.equal(text('2026-11-23T12:00:00Z', 'America/Sao_Paulo'), 'Mon, Nov 23, 9:00 AM')
+    // Already Tuesday in Tokyo: a time on Tuesday there is today.
+    assert.equal(text('2026-11-17T01:00:00Z', 'Asia/Tokyo'), '10:00 AM')
+    // An unknown zone falls back to the zone in effect.
+    assert.equal(text('2026-11-16T18:00:00Z', 'Not/AZone'), '1:00 PM')
+  })
 })
 
 test.group('inbox item helpers | an item from a server before stage 3', () => {

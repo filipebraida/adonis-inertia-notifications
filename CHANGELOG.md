@@ -259,6 +259,11 @@ string)` and `resume()` (optimistic, through the answer's counts, read
   `migrations.paths` folder of the default connection and publishes the
   `inbox_preferences` migration next to it when missing.
 - A snoozed item that wakes without a pause clears its row's `quiet` mark.
+- **The paused line** ("Notifications paused until …") is rendered on the
+  server and while hydrating in the provider's `timeZone` when it names
+  one, so its hour no longer jumps to the browser's zone at hydration;
+  without `timeZone`, as before. `snoozeTime()` and `pausedLine()` take an
+  optional `timeZone` (its calendar days, too).
 - A snoozed item that wakes clears its row's `throttled` flag, as a
   `key()` replacement and a collapse do: the flag is the one of the row's
   latest delivery, and a wake is not counted against the throttle.

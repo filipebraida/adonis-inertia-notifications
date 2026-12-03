@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { act, cleanup } from '@testing-library/react'
+import { act, cleanup, fireEvent } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
@@ -79,9 +79,13 @@ async function boot(inbox: InboxSharedProp) {
   return { bindings, client }
 }
 
-/** Renders `tree` on the "server", then hydrates that markup; the errors React reported. */
-async function serverThenHydrate(tree: ReactNode) {
+/**
+ * Renders `tree` on the "server", then hydrates that markup; the errors
+ * React reported. `beforeHydrate` runs in between (the browser's zone).
+ */
+async function serverThenHydrate(tree: ReactNode, beforeHydrate?: () => void) {
   const html = withoutWindow(() => renderToString(tree))
+  beforeHydrate?.()
   const container = document.createElement('div')
   document.body.append(container)
   container.innerHTML = html
@@ -174,6 +178,102 @@ test.group('Server render and hydration | pause and preferences', (group) => {
     assert.equal(live.textContent, '')
     assert.isNull(live.querySelector('[data-inbox-paused-until]'))
     await unmount()
+  })
+
+  /** The time alone, as the paused line shows a pause ending today, in `zone`. */
+  const hourIn = (until: string, zone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: zone,
+    }).format(new Date(until))
+  /** The paused line's text in some markup. */
+  const lineOf = (root: ParentNode) =>
+    root.querySelector('[data-inbox-paused-until]')?.textContent ?? null
+  const markup = (html: string) => {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    return div
+  }
+
+  /**
+   * A server in UTC, a browser in São Paulo (UTC-3, no DST). The pause
+   * ends in an hour, at noon São Paulo time: the same day in both zones.
+   */
+  async function pausedInSaoPaulo(timeZone: string | undefined) {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    const until = new Date(Date.now() + 60 * 60 * 1000)
+    const at = Date.now()
+    const inbox = prop({
+      counts: { unread: 0, unseen: 0, at, pausedUntil: until.toISOString() },
+      pause: { presets: [30] },
+    })
+    await boot(inbox)
+    const tree = (
+      <NotificationsProvider page={{ url: '/notifications', props: { inbox } }} timeZone={timeZone}>
+        <InboxHeader variant="page" view="page" />
+      </NotificationsProvider>
+    )
+    try {
+      const run = await serverThenHydrate(tree, () => (process.env.TZ = 'America/Sao_Paulo'))
+      return { ...run, until: until.toISOString() }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  }
+
+  // Fails if the server render formats the paused line in the server's
+  // zone although the provider names the user's: the hour jumps at
+  // hydration (3 hours for São Paulo).
+  test("with the provider's timeZone the paused line keeps its hour through hydration", async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    try {
+      const { html, container, errors, until, unmount } =
+        await pausedInSaoPaulo('America/Sao_Paulo')
+      const served = lineOf(markup(html))!
+      assert.include(served, hourIn(until, 'America/Sao_Paulo'))
+      assert.notInclude(served, hourIn(until, 'UTC'))
+      assert.deepEqual(errors, [])
+      process.env.TZ = 'America/Sao_Paulo'
+      // Hydrated, in the browser's zone: the same text, nothing jumped.
+      assert.equal(lineOf(container), served)
+
+      // The pause menu, once open, counts in the same zone as the line.
+      await act(async () =>
+        fireEvent.click(container.querySelector<HTMLButtonElement>('[data-inbox-menu-button]')!)
+      )
+      const shown = container.querySelector('[data-inbox-pause-time]')!.textContent
+      const ends = [0, 60_000].map((late) =>
+        hourIn(new Date(Date.now() - late + 30 * 60 * 1000).toISOString(), 'America/Sao_Paulo')
+      )
+      assert.include(ends, shown)
+      await unmount()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
+  // Fails if a provider without timeZone changes what the server renders:
+  // the server's zone, as before, then the browser's once hydrated.
+  test('without timeZone the paused line is rendered in the server zone, as before', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    try {
+      const { html, container, errors, until, unmount } = await pausedInSaoPaulo(undefined)
+      assert.include(lineOf(markup(html))!, hourIn(until, 'UTC'))
+      assert.deepEqual(errors, [])
+      assert.include(lineOf(container)!, hourIn(until, 'America/Sao_Paulo'))
+      await unmount()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   test('the preferences table from initial: no spinner on the server, no warning, then loads', async ({
