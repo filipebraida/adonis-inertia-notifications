@@ -14,7 +14,7 @@
 
 **Referência (somente leitura), `REF/`:** a mesma das etapas anteriores.
 
-## Decisões de desenho (as marcadas com ⚠ divergem da referência e esperam a confirmação do autor antes da execução)
+## Decisões de desenho (as marcadas com ⚠ divergem da referência; o autor confirmou as seis em 2026-12-03; a decisão 18, e-mail do convite no kit, ainda espera resposta antes da Task 10)
 
 1. **Tabela nossa, não a do Facteur.** `inbox_preferences` guarda as escolhas. A tabela `notification_preferences` do Facteur não expressa categoria, opt-in nem tipo de dono, e a chave única dela não segura linhas com `NULL` (levantamento §3). Não escrevemos nela. Custo: classe de notificação sem o mixin continua mandando e-mail de categoria desligada (o inbox respeita sempre).
 2. ⚠ **Preferências valem por dono e tenant; a pausa vale para a pessoa.** Na referência as duas valem para o usuário inteiro. Aqui toda leitura já é por tenant (mesma regra do silenciar, Etapa 3). A pausa fica na linha com `tenant_id = ''` e é lida em todo tenant. Custo: usuário em dois tenants escolhe duas vezes; mudar o escopo depois é migração de dados.
