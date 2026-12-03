@@ -61,8 +61,14 @@ const pauseProp = (counts: InboxCounts, over: Partial<InboxSharedProp> = {}) =>
  * An inbox with pausing on (unless the prop says otherwise), its default
  * list loaded, over a manual clock that also runs the requests' 1 s timeout.
  */
-async function setup(routes: Record<string, Route> = {}, first: InboxSharedProp = pauseProp(c(1))) {
+async function setup(
+  routes: Record<string, Route> = {},
+  first: InboxSharedProp = pauseProp(c(1)),
+  opts: { start?: number } = {}
+) {
   const clock = fakeClock()
+  // The browser's clock, ahead of the server's stamps by `start`.
+  if (opts.start) clock.advance(opts.start)
   const bindings = fakeBindings()
   const table: Record<string, Route> = {
     [`get ${BASE}`]: list([item(ID1), item(ID2)], first.counts),
@@ -96,15 +102,15 @@ test.group('Inbox store | pause, from the shared prop and the counts', () => {
   // Fails if the presets or the pause are not read from the prop, or a pause that ended shows.
   test('reads the presets from the prop and the pause from its counts', async ({ assert }) => {
     const { api, state } = await setup({}, prop({ counts: c(1) }))
-    assert.isNull(state().pause)
+    assert.isNull(state().pauseOptions)
     assert.isNull(state().pausedUntil)
 
     api.hydrate(pauseProp(c(2, at(30))))
-    assert.deepEqual(state().pause, { presets: PRESETS })
+    assert.deepEqual(state().pauseOptions, { presets: PRESETS })
     assert.equal(state().pausedUntil, at(30))
 
     api.hydrate(pauseProp(c(3, null)))
-    assert.deepEqual(state().pause, { presets: PRESETS })
+    assert.deepEqual(state().pauseOptions, { presets: PRESETS })
     assert.isNull(state().pausedUntil)
 
     // A pause that has passed shows as none.
@@ -113,7 +119,7 @@ test.group('Inbox store | pause, from the shared prop and the counts', () => {
 
     // Pausing turned off: no key in the prop, none in the counts.
     api.hydrate(prop({ counts: { ...c(5), pausedUntil: undefined } }))
-    assert.isNull(state().pause)
+    assert.isNull(state().pauseOptions)
     assert.isNull(state().pausedUntil)
   })
 
@@ -122,11 +128,11 @@ test.group('Inbox store | pause, from the shared prop and the counts', () => {
   test('a prop with pause null, or without it, is pausing off', async ({ assert }) => {
     const { api, state } = await setup()
     api.hydrate(prop({ counts: c(2, at(30)), pause: null }))
-    assert.isNull(state().pause)
+    assert.isNull(state().pauseOptions)
     assert.isNull(state().pausedUntil)
 
     api.hydrate(prop({ counts: c(3, at(30)) }))
-    assert.isNull(state().pause)
+    assert.isNull(state().pauseOptions)
     assert.isNull(state().pausedUntil)
   })
 
@@ -161,14 +167,14 @@ test.group('Inbox store | pause, from the shared prop and the counts', () => {
     const p = pauseProp(c(1, at(30)), { preferences: true })
     const snapshot = serverSharedState(p)
     assert.equal(snapshot.pausedUntil, at(30))
-    assert.deepEqual(snapshot.pause, { presets: PRESETS })
+    assert.deepEqual(snapshot.pauseOptions, { presets: PRESETS })
     assert.isTrue(snapshot.preferences)
 
     const off = serverSharedState(prop({ counts: c(1) }))
     assert.isNull(off.pausedUntil)
-    assert.isNull(off.pause)
+    assert.isNull(off.pauseOptions)
     assert.isFalse(off.preferences)
-    assert.isNull(serverSharedState(null).pause)
+    assert.isNull(serverSharedState(null).pauseOptions)
     assert.isFalse(serverSharedState(null).preferences)
   })
 })
@@ -493,7 +499,8 @@ test.group('Inbox store | the end of a pause', () => {
     let calls = 0
     const off = api.store.subscribe(() => calls++)
 
-    clock.advance(30 * MINUTE - 1)
+    // The server stamped its counts at 1 ms: its clock is 1 ms ahead.
+    clock.advance(30 * MINUTE - 2)
     assert.equal(state().pausedUntil, at(30))
     assert.equal(calls, 0)
 
@@ -540,7 +547,7 @@ test.group('Inbox store | the end of a pause', () => {
     assert.equal(clock.pending(), 1)
 
     api.hydrate(null)
-    assert.isNull(state().pause)
+    assert.isNull(state().pauseOptions)
     assert.isNull(state().pausedUntil)
     assert.equal(clock.pending(), 0)
   })
@@ -632,5 +639,281 @@ test.group('pauseEnd', (group) => {
     const end = pauseEnd(30).getTime()
     assert.isAtLeast(end, before + 30 * MINUTE)
     assert.isAtMost(end, Date.now() + 30 * MINUTE)
+  })
+})
+
+test.group('Inbox store | fix round 1: replaced operations, relay after a timeout', (group) => {
+  group.each.setup(() => FakeBroadcastChannel.reset())
+
+  /** The first pause hangs (until its timeout), the second answers. */
+  const firstHangs = (second: InboxCounts) => {
+    let calls = 0
+    return () => (++calls === 1 ? hang() : answer('pause', second))
+  }
+
+  // Fails if a pause that a newer one replaced re-reads the counts or raises a toast
+  // when it times out.
+  test('a replaced pause that times out neither re-reads nor reports', async ({ assert }) => {
+    const ctx = await setup({ [`post ${BASE}/pause`]: firstHangs(c(5, at(60))) })
+    const first = ctx.api.pause(at(30))
+    await ctx.api.pause(at(60))
+    assert.equal(ctx.state().pausedUntil, at(60))
+
+    ctx.clock.advance(1000)
+    await tick()
+    ctx.clock.advance(10_000)
+    await tick()
+    await first
+
+    assert.equal(ctx.state().pausedUntil, at(60))
+    assert.isNull(ctx.state().actionError)
+    assert.notInclude(ctx.urls(), `get ${BASE}/counts`)
+  })
+
+  // Fails if a pause that a newer one replaced raises a toast when it fails.
+  test('a replaced pause that fails says nothing', async ({ assert }) => {
+    const gate = deferred<HttpResponseLike>()
+    let calls = 0
+    const ctx = await setup({
+      [`post ${BASE}/pause`]: () => (++calls === 1 ? gate.promise : answer('pause', c(5, at(60)))),
+    })
+    const first = ctx.api.pause(at(30))
+    await ctx.api.pause(at(60))
+    gate.resolve({ status: 500, headers: {}, data: {} })
+    await first
+
+    assert.equal(ctx.state().pausedUntil, at(60))
+    assert.isNull(ctx.state().actionError)
+  })
+
+  // Fails if the newest operation stops reporting its own failure.
+  test('the newest operation still reports its failure', async ({ assert }) => {
+    let calls = 0
+    const ctx = await setup({
+      [`post ${BASE}/pause`]: () =>
+        ++calls === 1 ? answer('pause', c(5, at(30))) : { status: 500, headers: {}, data: {} },
+    })
+    await ctx.api.pause(at(30))
+    await ctx.api.pause(at(60))
+    assert.equal(ctx.state().pausedUntil, at(30))
+    assert.isNotNull(ctx.state().actionError)
+  })
+
+  // Fails if the other tabs miss a pause whose request timed out but was saved.
+  test('a timed-out pause the re-read shows saved is relayed to the other tabs', async ({
+    assert,
+  }) => {
+    const left = await setup({
+      [`post ${BASE}/pause`]: hang,
+      [`get ${BASE}/counts`]: ok({ counts: c(50, at(30)) }),
+    })
+    const right = await setup()
+    const off = [
+      connectCrossTab(left.api, { BroadcastChannel: FakeBroadcastChannel as any }),
+      connectCrossTab(right.api, { BroadcastChannel: FakeBroadcastChannel as any }),
+    ]
+    const pausing = left.api.pause(at(30))
+    await tick()
+    left.clock.advance(1000)
+    await tick()
+    await tick()
+    await pausing
+    await tick()
+
+    assert.equal(left.state().pausedUntil, at(30))
+    assert.equal(right.state().pausedUntil, at(30))
+    assert.equal(right.state().counts.at, 50)
+    off.forEach((dispose) => dispose())
+  })
+})
+
+test.group('Inbox store | fix round 1: the server clock', () => {
+  const HOUR = 60 * MINUTE
+
+  // Fails if a browser clock behind the server makes a preset a past instant for the
+  // server, or hides the pause it just set.
+  test('a browser clock 2 h behind: the preset ends in the server future, and shows', async ({
+    assert,
+  }) => {
+    // The server's stamp is 2 h after the browser's now (0).
+    const { api, bindings, state } = await setup(
+      { [`post ${BASE}/pause`]: () => answer('pause', c(2 * HOUR + 1, at(150))) },
+      pauseProp(c(2 * HOUR))
+    )
+    const pausing = api.pause(30)
+    assert.deepEqual(bindings.requests[0].data, { until: at(150) })
+    assert.equal(state().pausedUntil, at(150))
+    await pausing
+    assert.equal(state().pausedUntil, at(150))
+  })
+
+  // Fails if a browser clock ahead of the server hides a running pause, or keeps
+  // `resume()` from sending.
+  test('a browser clock 2 h ahead: a running pause shows, and resume() sends', async ({
+    assert,
+  }) => {
+    // The browser is at 2 h; the server read its counts at 0 with a pause to 1 h.
+    const { api, state, urls } = await setup(
+      { [`post ${BASE}/resume`]: () => answer('resume', c(2, null)) },
+      pauseProp(c(1, at(60))),
+      { start: 2 * HOUR }
+    )
+    assert.equal(state().pausedUntil, at(60))
+    await api.resume()
+    assert.deepEqual(urls(), [`post ${BASE}/resume`])
+    assert.isNull(state().pausedUntil)
+  })
+
+  // Fails if the end still follows the browser's clock past the server's.
+  test('the timer clears the pause at the end by the server clock', async ({ assert }) => {
+    const { clock, state } = await setup({}, pauseProp(c(1, at(60))), { start: 2 * HOUR })
+    clock.advance(60 * MINUTE - 2)
+    assert.equal(state().pausedUntil, at(60))
+    clock.advance(1)
+    assert.isNull(state().pausedUntil)
+  })
+
+  // Fails if a store without a server stamp does not fall back to the browser clock.
+  test('without counts stamped yet, the browser clock', async ({ assert }) => {
+    const { api, bindings } = await setup(
+      { [`post ${BASE}/pause`]: () => answer('pause', c(0, null)) },
+      pauseProp({ ...c(0), at: 0 }),
+      { start: 2 * HOUR }
+    )
+    void api.pause(30)
+    assert.deepEqual(bindings.requests[0].data, { until: at(150) })
+  })
+
+  // Fails if "tomorrow" is not 08:00 of the next local day by the browser.
+  test('tomorrow is local wall-clock, and bad presets are refused', async ({ assert }) => {
+    const { api, bindings, clock, urls } = await setup(
+      { [`post ${BASE}/pause`]: () => answer('pause', c(5, null)) },
+      pauseProp(c(2 * HOUR))
+    )
+    void api.pause('tomorrow')
+    assert.deepEqual(bindings.requests[0].data, {
+      until: pauseEnd('tomorrow', new Date(clock.now())).toISOString(),
+    })
+    await assert.rejects(() => api.pause(0), TypeError)
+    await assert.rejects(() => api.pause(-5), TypeError)
+    await assert.rejects(() => api.pause(Number.NaN), TypeError)
+    assert.lengthOf(urls(), 1)
+  })
+})
+
+test.group('Inbox store | fix round 1: a sleep through part of a pause', () => {
+  /**
+   * A browser whose timers (and monotonic clock) stop while the laptop
+   * sleeps (`sleep`), while the wall clock goes on.
+   */
+  function sleepyClock() {
+    let wall = 0
+    let mono = 0
+    let next = 1
+    const timers = new Map<number, { at: number; fn: () => void }>()
+    return {
+      now: () => wall,
+      monotonic: () => mono,
+      setTimer(fn: () => void, ms: number) {
+        const id = next++
+        timers.set(id, { at: mono + ms, fn })
+        return id
+      },
+      clearTimer: (h: unknown) => void timers.delete(h as number),
+      sleep(ms: number) {
+        wall += ms
+      },
+      advance(ms: number) {
+        const target = mono + ms
+        for (;;) {
+          const due = [...timers.entries()]
+            .filter(([, t]) => t.at <= target)
+            .sort((a, b) => a[1].at - b[1].at)[0]
+          if (!due) break
+          timers.delete(due[0])
+          wall += due[1].at - mono
+          mono = due[1].at
+          due[1].fn()
+        }
+        wall += target - mono
+        mono = target
+      },
+      pending: () => timers.size,
+    }
+  }
+
+  function sleepy(routes: Record<string, Route> = {}) {
+    const clock = sleepyClock()
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      const route = routes[`${req.method} ${req.url}`]
+      if (!route) return missing
+      return typeof route === 'function' ? route(req) : route
+    })
+    const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
+    const api = createInboxApi(http, { bindings, clock })
+    api.hydrate(pauseProp(c(1, at(60))))
+    return { api, clock, state: () => api.store.getSnapshot() }
+  }
+  const wakeUp = () => document.dispatchEvent(new Event('visibilitychange'))
+
+  // Fails if waking before the end keeps the old timer, which fires late by the sleep.
+  test('waking before the end re-arms for the time left', ({ assert }) => {
+    const { api, clock, state } = sleepy()
+    clock.advance(10 * MINUTE)
+    clock.sleep(40 * MINUTE)
+    wakeUp()
+    assert.equal(state().pausedUntil, at(60))
+    clock.advance(10 * MINUTE)
+    assert.isNull(state().pausedUntil)
+    api.destroy()
+  })
+
+  // Fails if waking after the end leaves the pause on screen.
+  test('waking after the end clears it at once', ({ assert }) => {
+    const { api, clock, state } = sleepy()
+    clock.sleep(70 * MINUTE)
+    wakeUp()
+    assert.isNull(state().pausedUntil)
+    assert.equal(clock.pending(), 0)
+    api.destroy()
+  })
+
+  // Fails if a counts answer after a sleep does not re-arm the timer.
+  test('a counts answer re-arms the timer', async ({ assert }) => {
+    const { api, clock, state } = sleepy({ [`get ${BASE}/counts`]: ok({ counts: c(2, at(60)) }) })
+    clock.advance(10 * MINUTE)
+    clock.sleep(40 * MINUTE)
+    await api.refresh({ list: false })
+    clock.advance(10 * MINUTE)
+    assert.isNull(state().pausedUntil)
+    api.destroy()
+  })
+
+  // Fails if the visibility listener outlives the store.
+  test('destroy removes the visibility listener', ({ assert }) => {
+    const { api, clock } = sleepy()
+    api.destroy()
+    clock.sleep(10 * MINUTE)
+    wakeUp()
+    assert.equal(clock.pending(), 0)
+  })
+
+  // Fails if the store needs a document (a server render).
+  test('works without a document', async ({ assert }) => {
+    const g = globalThis as Record<string, unknown>
+    const saved = { document: g.document, window: g.window }
+    delete g.document
+    delete g.window
+    try {
+      assert.isUndefined(g.document)
+      const { api, clock, state } = sleepy()
+      clock.advance(60 * MINUTE)
+      assert.isNull(state().pausedUntil)
+      api.destroy()
+    } finally {
+      g.document = saved.document
+      g.window = saved.window
+    }
   })
 })
