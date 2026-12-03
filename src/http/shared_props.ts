@@ -76,6 +76,8 @@ async function build(
       unread: counts.tabs?.[tab.key] ?? 0,
     })),
     selectable: manager.config.selectable,
+    // Only while on, so an app without preferences sees no new key.
+    ...(manager.config.preferences ? { preferences: true } : {}),
   }
 }
 

@@ -13,6 +13,7 @@ import type {
   ListResponse,
   MutesResponse,
   NotifiableRef,
+  PreferencesResponse,
 } from '../types.js'
 import { TRANSMIT_UID_HEADER } from '../wire.js'
 import { safeUrl } from './safe_url.js'
@@ -22,6 +23,7 @@ import {
   bulkValidator,
   completeValidator,
   listValidator,
+  preferencesValidator,
   seenItemsValidator,
   snoozeValidator,
   unmuteGroupValidator,
@@ -190,6 +192,30 @@ export class InboxController {
     await this.manager.unmute(target, group, this.#exceptUid(ctx))
     return this.#changed(target, { action: 'unmute', ids: [], group })
   })
+
+  /**
+   * The user's preferences table in the tenant, labels in the request's
+   * locale. 404 while preferences are off, like a disabled action.
+   */
+  preferences = this.#handle(async (ctx, target): Promise<PreferencesResponse> => {
+    this.#ensurePreferences()
+    return this.manager.preferencesFor(target, translatorOf(ctx))
+  })
+
+  /**
+   * Saves choices (`{ preferences?, channels? }`, at least one) and answers
+   * the table as it now is, so the client shows what was saved, not what it
+   * sent. What cannot change (locked, unknown, unoffered) is ignored.
+   */
+  updatePreferences = this.#handle(async (ctx, target): Promise<PreferencesResponse> => {
+    this.#ensurePreferences()
+    const update = await preferencesValidator.validate(ctx.request.all())
+    return this.manager.setPreferences(target, update, translatorOf(ctx))
+  })
+
+  #ensurePreferences() {
+    if (!this.manager.config.preferences) throw new HttpStop(404, 'Not found')
+  }
 
   async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
     const stored = wholeSeconds(until)

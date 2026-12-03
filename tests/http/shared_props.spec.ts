@@ -143,6 +143,26 @@ test.group('shareInbox', (group) => {
     assert.equal(value.categories[0].label, 'inbox.categories.billing')
   })
 
+  // Fails if the client cannot tell that preferences are on, or an app
+  // without them sees a new key.
+  test('preferences: true while preferences are on, absent otherwise', async ({ assert }) => {
+    await setup({
+      categories: { billing: { label: 'Billing' } },
+      preferences: { channels: { inbox: {} } },
+    })
+    const on = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.isTrue(on.preferences)
+    for (const app of apps.splice(0)) await teardownApp(app)
+
+    // A channel with no category offering it: still off.
+    await setup({
+      categories: { billing: { label: 'Billing', channels: [] } },
+      preferences: { channels: { inbox: {} } },
+    })
+    const off = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.notProperty(off, 'preferences')
+  })
+
   test('selectable follows the config', async ({ assert }) => {
     await setup({ selectable: false })
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)

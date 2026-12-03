@@ -28,9 +28,13 @@ import type {
   InboxData,
   InboxItem,
   InboxMuteEntry,
+  InboxPreferencesChanged,
   InboxResult,
   NotifiableRef,
+  PreferencesResponse,
+  PreferencesUpdate,
   ResolvedInboxConfig,
+  ResolvedPreferenceChannel,
 } from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
 import {
@@ -55,7 +59,18 @@ import {
   InboxNotification,
   type StoredActor,
 } from './models/inbox_notification.js'
-import { translatorOf } from '../i18n.js'
+import { translatorOf, type Translator } from '../i18n.js'
+import { InboxPreference } from './models/inbox_preference.js'
+import {
+  ANY,
+  changesOf,
+  coveredChannels,
+  preferenceCategory,
+  preferencesResponse,
+  StoredPreferences,
+  undecided,
+  verdict,
+} from './preferences.js'
 import { serializeItem } from './serializer.js'
 import type { InboxThrottle } from './throttle.js'
 
@@ -1711,6 +1726,170 @@ export class InboxManager {
   /** The target's mutes, scoped like every inbox read (owner, tenant, column widths). */
   #mutes(client: QueryClientContract, target: NotifiableRef) {
     return client.from(this.config.mutesTable).where(ownerScope(target))
+  }
+
+  /**
+   * The preferences table of the target in its tenant: every channel and
+   * category of the config with the target's choices, labels and
+   * descriptions translated by `translator` (as written without one). Empty
+   * lists while preferences are off, without a query.
+   */
+  async preferencesFor(
+    target: NotifiableRef,
+    translator: Translator = null
+  ): Promise<PreferencesResponse> {
+    const { preferences } = this.config
+    if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
+    const stored = await this.#storedPreferences(this.db.connection(), target)
+    return preferencesResponse(preferences, stored, translator)
+  }
+
+  /**
+   * Saves the target's choices in its tenant and answers the table as it
+   * then is. Locked or unknown categories, channels a category does not
+   * offer and channels without a switch are ignored, not refused. Only
+   * what differs from the effective value (stored, else the default) is
+   * written, upserted on the unique key, so concurrent saves of one cell
+   * keep one row (the last write wins). When something changed,
+   * `inbox:preferences_changed` carries just that, once it is saved. While
+   * preferences are off: empty lists, without a query.
+   *
+   * After the reference's `NotificationPreferences::update`
+   * (`src/Concerns/UpdatesPreferences.php` of inertiaui/notifications).
+   */
+  async setPreferences(
+    target: NotifiableRef,
+    update: PreferencesUpdate,
+    translator: Translator = null
+  ): Promise<PreferencesResponse> {
+    const { preferences } = this.config
+    if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
+    const client = this.db.connection()
+    const stored = await this.#storedPreferences(client, target)
+    const changes = changesOf(preferences, stored, update)
+    const cells: Array<[string, string, boolean]> = [
+      ...Object.entries(changes.channels).map(([channel, enabled]): [string, string, boolean] => [
+        ANY,
+        channel,
+        enabled,
+      ]),
+      ...Object.entries(changes.categories).flatMap(([category, byChannel]) =>
+        Object.entries(byChannel).map(([channel, enabled]): [string, string, boolean] => [
+          category,
+          channel,
+          enabled,
+        ])
+      ),
+    ]
+    if (cells.length === 0) return preferencesResponse(preferences, stored, translator)
+
+    await this.#upsertPreferences(client, target, cells)
+    const event: InboxPreferencesChanged = { target, ...changes }
+    try {
+      await this.emitter.emit('inbox:preferences_changed', event)
+    } catch (error) {
+      // The choices are saved: a listener that fails must not report them as not.
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: an inbox:preferences_changed listener failed'
+      )
+    }
+    // Read again: a save running alongside may have changed other cells.
+    return this.preferencesFor(target, translator)
+  }
+
+  /**
+   * Whether the target receives `category` through the Facteur channel
+   * `channel` (mapped to its preference channel by `via`), in its tenant.
+   * `true` without a query when preferences are off, the category is null,
+   * not in the table or locked, no preference channel covers the channel,
+   * or the category does not offer it. Otherwise off when the channel's
+   * switch is off, else the choice (stored, else on, off for opt-in).
+   *
+   * After the reference's `enabled` and `allows`
+   * (`src/Concerns/ChecksPreferences.php` of inertiaui/notifications).
+   */
+  async allows(target: NotifiableRef, category: string | null, channel: string): Promise<boolean> {
+    const { preferences } = this.config
+    if (!preferences) return true
+    const entry = preferenceCategory(preferences, category)
+    const decides = undecided(preferences, entry, channel)
+    if (decides === true) return true
+    const stored = await this.#storedPreferences(this.db.connection(), target)
+    return verdict(stored, entry!, decides)
+  }
+
+  /**
+   * `allows` for every Facteur channel the preferences cover, by channel
+   * name, with at most one query. Empty while preferences are off.
+   */
+  async channelVerdicts(
+    target: NotifiableRef,
+    category: string | null
+  ): Promise<Record<string, boolean>> {
+    const { preferences } = this.config
+    if (!preferences) return {}
+    const entry = preferenceCategory(preferences, category)
+    const verdicts: Record<string, boolean> = {}
+    const pending: Array<[string, ResolvedPreferenceChannel]> = []
+    for (const channel of coveredChannels(preferences)) {
+      const decides = undecided(preferences, entry, channel)
+      if (decides === true) verdicts[channel] = true
+      else pending.push([channel, decides])
+    }
+    if (pending.length === 0) return verdicts
+    const stored = await this.#storedPreferences(this.db.connection(), target)
+    for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
+    return verdicts
+  }
+
+  /** The target's preference rows in its tenant: the one query of every read. */
+  async #storedPreferences(client: QueryClientContract, target: NotifiableRef) {
+    const rows = await client
+      .from(InboxPreference.table)
+      .where(ownerScope(target))
+      .select('category', 'channel', 'enabled')
+    return new StoredPreferences(rows)
+  }
+
+  /**
+   * Writes the cells in one upsert on the unique key, in a fixed order so
+   * two saves never take their row locks crosswise. MySQL may still roll
+   * one back as a deadlock (its insert takes gap locks on the unique
+   * index): the statement runs again, up to {@link RELOOKUP_ATTEMPTS} times.
+   */
+  async #upsertPreferences(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    cells: Array<[string, string, boolean]>
+  ) {
+    const owner = ownerScope(target)
+    const sorted = [...cells].sort(([a, b], [c, d]) =>
+      a === c ? (b < d ? -1 : b > d ? 1 : 0) : a < c ? -1 : 1
+    )
+    for (let attempt = 0; ; attempt++) {
+      const now = sqlDateTime(client, new Date())
+      try {
+        await client
+          .knexQuery()
+          .table(InboxPreference.table)
+          .insert(
+            sorted.map(([category, channel, enabled]) => ({
+              ...owner,
+              category,
+              channel,
+              enabled,
+              created_at: now,
+              updated_at: now,
+            }))
+          )
+          .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
+          .merge(['enabled', 'updated_at'])
+        return
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= RELOOKUP_ATTEMPTS - 1) throw error
+      }
+    }
   }
 
   /**

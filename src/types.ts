@@ -253,9 +253,24 @@ export interface NotifiableRef {
   tenantId: string | null
 }
 
+/**
+ * `inbox:preferences_changed`: what a save changed, and only that, by
+ * category then channel and by channel switch (either may be empty, never
+ * both). Emitted on the app's emitter once the save is committed.
+ */
+export interface InboxPreferencesChanged {
+  target: NotifiableRef
+  categories: Record<string, Record<string, boolean>>
+  channels: Record<string, boolean>
+}
+
 declare module '@adonisjs/core/types' {
   export interface ContainerBindings {
     'inbox.manager': InboxManager
+  }
+
+  export interface EventsList {
+    'inbox:preferences_changed': InboxPreferencesChanged
   }
 }
 

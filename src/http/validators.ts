@@ -188,3 +188,18 @@ export const batchValidator = vine.compile(
       ])
     )
 )
+
+/** A choice or a channel's switch: `true` or `false`, never a string or a number. */
+const choice = () => vine.boolean({ strict: true })
+
+/**
+ * `POST /preferences`: the choices by category then channel, the channels'
+ * own switches, or both. Keys the config does not know are kept here and
+ * ignored by the manager, as in the reference.
+ */
+export const preferencesValidator = vine.compile(
+  vine.object({
+    preferences: vine.record(vine.record(choice())).optional().requiredIfMissing('channels'),
+    channels: vine.record(choice()).optional().requiredIfMissing('preferences'),
+  })
+)
