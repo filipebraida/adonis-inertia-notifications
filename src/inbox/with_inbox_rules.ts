@@ -22,13 +22,8 @@ interface SendContext {
   notificationCategory?: () => unknown
 }
 
-/** One entry of Facteur's `deliverBy`: a flag, or a synchronous condition. */
-type DeliverBy = boolean | { if?: (ctx: { to: unknown; params: unknown }) => unknown }
-
 /** Facteur's static options the mixin reads. */
-type NotificationOptions = {
-  options?: { critical?: unknown; category?: unknown; deliverBy?: Record<string, DeliverBy> }
-}
+type NotificationOptions = { options?: { critical?: unknown; category?: unknown } }
 
 /**
  * Makes a Facteur notification follow the inbox's rules on every channel:
@@ -79,16 +74,13 @@ type NotificationOptions = {
  *     another owner. The recipient's verdict travels on the message, and
  *     the inbox channel reuses it only for that same owner (type, id and
  *     tenant); for any other it reads that owner's own choice.
- *   - So a class with an inbox builder never answers `false` on preference
- *     grounds. A class without one answers `false` when every channel this
- *     send uses is off: the channels of its `deliverBy` that are on and
- *     that the notifiable has a target for (helper `as*Message` methods
- *     and builders of channels the send does not use are not counted). In
- *     every other case Facteur may run the send with every channel skipped,
- *     and then still runs `afterSend()` (and emits its "sent" event) for a
- *     send of nothing: with `.via()` (which the mixin cannot see), with
- *     Facteur's own stored preferences turning channels off, or when the
- *     inbox channel keeps nothing.
+ *   - `shouldSend()` never answers `false` on preference grounds (only the
+ *     mute and `once()` rules do): the mixin cannot see `.via()`, which may
+ *     name another inbox or channels outside `deliverBy`, so no count of
+ *     the send's channels is safe. When every channel of a send is
+ *     switched off, each builder answers `null` and nothing goes out, but
+ *     Facteur still runs `afterSend()` (and emits its "sent" event) for
+ *     that send in which every channel was skipped.
  *   - The category is the class's `notificationCategory()` (awaited when
  *     async); `null` or `undefined` there means "no opinion", never
  *     "uncategorized", and falls back to the inbox message's category, then
@@ -230,13 +222,11 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
   if (!owner) return true
   seen.target = owner
   const verdicts = await manager.channelVerdicts(owner, category, message?.getTransaction() ?? null)
-  const builders = switchOff(notification, verdicts, message, owner)
-  // With an inbox builder the inbox channel decides for its real target
-  // (maybe a `.via()` inbox of someone else), so the send goes on.
-  if (hasInbox) return true
-  const used = channelsOfSend(self, options?.deliverBy)
-  if (used.length === 0) return true
-  return used.some((channel) => builders.get(builderOf(channel)) !== false)
+  switchOff(notification, verdicts, message, owner)
+  // Never `false` on preference grounds: the mixin cannot see `.via()`
+  // (another inbox, channels outside `deliverBy`), so no count of channels
+  // is safe. A switched-off channel's builder answers `null` instead.
+  return true
 }
 
 /**
@@ -247,31 +237,6 @@ async function namedCategory(self: SendContext): Promise<string | null> {
   if (typeof self.notificationCategory !== 'function') return null
   const category = await self.notificationCategory()
   return typeof category === 'string' ? category : null
-}
-
-/**
- * The channels Facteur will call for this send when it has no `.via()`:
- * those of `deliverBy` that are on (a condition is asked as Facteur asks
- * it) and that the notifiable has a target for. Facteur's own stored
- * preferences may still turn one off; the mixin does not read them.
- */
-function channelsOfSend(self: SendContext, deliverBy: Record<string, DeliverBy> | undefined) {
-  const targets = (self.notifiable?.notificationTargets?.() ?? {}) as Record<string, unknown>
-  const used: string[] = []
-  for (const [channel, by] of Object.entries(deliverBy ?? {})) {
-    let on: unknown = by
-    if (typeof by === 'object' && by !== null && typeof by.if === 'function' && self.notifiable) {
-      try {
-        on = by.if({ to: self.notifiable, params: self.params })
-      } catch {
-        // Facteur will throw on it itself; counted as used.
-        on = true
-      }
-    }
-    if (!on || !targets[channel]) continue
-    used.push(channel)
-  }
-  return used
 }
 
 /** The notifiable's `id`, or `null` (an anonymous send, or no id). */
@@ -335,7 +300,7 @@ function switchOff(
   verdicts: Record<string, boolean>,
   message: InboxMessage | null,
   owner: NotifiableRef
-): Map<string, boolean> {
+): void {
   // Two channels may build through one method (`sms`, `Sms`): it is off
   // only when every channel of it is.
   const on = new Map<string, boolean>()
@@ -353,7 +318,6 @@ function switchOff(
   if (message && typeof message[MARK_INBOX_VERDICT] === 'function') {
     message[MARK_INBOX_VERDICT](owner, on.get('asInboxMessage') !== false)
   }
-  return on
 }
 
 async function report(notification: object, target: NotifiableRef | null, error: unknown) {

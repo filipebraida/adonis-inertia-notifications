@@ -265,7 +265,7 @@ class MailOnly extends withInboxRules(Notification<any, DeliveryParams>) {
   }
 }
 
-/** Mail only, with a helper builder and the builder of a channel the send does not use. */
+/** Mail only, with a helper builder and builders of channels outside its usual send. */
 class MailWithHelpers extends withInboxRules(Notification<any, DeliveryParams>) {
   static options = {
     name: 'MailWithHelpers',
@@ -283,6 +283,11 @@ class MailWithHelpers extends withInboxRules(Notification<any, DeliveryParams>) 
 
   asSmsMessage() {
     return { text: 'sms' }
+  }
+
+  /** Only through `.via()`: no preference channel covers it. */
+  asExtraMessage() {
+    return { text: 'extra' }
   }
 
   /** `push` is in deliverBy, but the notifiable has no push target. */
@@ -370,6 +375,12 @@ async function setup(inbox: InboxConfig = PREFERENCES) {
         name: 'fake',
         send: async () => {
           sent.push('fake')
+        },
+      },
+      extra: {
+        name: 'extra',
+        send: async () => {
+          sent.push('extra')
         },
       },
     } as any,
@@ -484,20 +495,40 @@ test.group('Preferences | delivery', (group) => {
     assert.deepEqual(await rows(), [])
   })
 
-  // Fails if every channel this send uses being off does not answer false
-  // (Facteur would then still run afterSend() for a send of nothing).
-  test('without an inbox builder, every channel of the send off answers false', async ({
+  // Fails if shouldSend() answers false on preference grounds: the mixin
+  // cannot see `.via()`, so a channel outside `deliverBy` would be lost.
+  test('a .via() channel outside deliverBy is sent with every deliverBy channel off', async ({
     assert,
   }) => {
-    const { manager } = await setup()
+    const { facteur, manager, sent } = await setup()
     await manager.setPreferences(me, { preferences: { billing: { fake: false } } })
-    const make = (Class: new (ctx: any) => { shouldSend(): unknown }) =>
-      new Class({ to: member, params: {}, tenantId: undefined } as any)
 
-    assert.isFalse(await make(MailOnly).shouldSend())
-    // A helper `as*Message` and the builder of a channel the send does not
-    // use (deliverBy false, or no target) are not channels of this send.
-    assert.isFalse(await make(MailWithHelpers).shouldSend())
+    await facteur
+      .notification(MailWithHelpers)
+      .params({})
+      .to(member)
+      .via({ extra: { to: 'x' } } as any)
+      .send()
+
+    assert.deepEqual(sent, ['extra'])
+  })
+
+  // Fails if a send with every channel off calls a channel: each switched-off
+  // builder answers null, so nothing goes out (shouldSend() still answers
+  // true, and Facteur still runs afterSend()).
+  test('every channel off and no .via(): no channel is called, nothing stored', async ({
+    assert,
+  }) => {
+    const { facteur, manager, sent, rows } = await setup()
+    await manager.setPreferences(me, { preferences: { billing: { fake: false } } })
+    const notification = new MailOnly({ to: member, params: {}, tenantId: undefined } as any)
+
+    assert.isTrue(await notification.shouldSend())
+    await facteur.notification(MailOnly).params({}).to(member).send()
+    await facteur.notification(MailWithHelpers).params({}).to(member).send()
+
+    assert.deepEqual(sent, [])
+    assert.deepEqual(await rows(), [])
   })
 
   // Fails if an async `notificationCategory()` is ignored instead of awaited.
