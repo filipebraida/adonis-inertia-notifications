@@ -597,6 +597,36 @@ test.group('InboxManager.page', (group) => {
     })
   })
 
+  // Final review M1: fails if the page carries no arrival marks, or reads them after its
+  // rows. An arrival between the two reads must be newer than the rows' mark, so a
+  // client without realtime reloads for it instead of crediting the rows with it.
+  test('carries the arrival marks, read before the rows', async ({ assert }) => {
+    const { seed, manager } = await setup()
+    const ids = await seed(me, 2)
+    const ctx = makeCtx({ auth: withUser() })
+
+    const props = await manager.page(ctx)
+    const counts = await manager.counts(me)
+    assert.equal(props.latest, counts.latest)
+    assert.equal(props.visible, 2)
+    assert.equal(props.latest, ids[1])
+
+    // An arrival lands while the rows are read: the marks predate it.
+    const list = manager.list.bind(manager)
+    let late: string | null = null
+    manager.list = (async (...args: Parameters<typeof list>) => {
+      const added = await seed(me, 1)
+      late = added[0]
+      return list(...args)
+    }) as typeof manager.list
+    const during = await manager.page(ctx)
+    const page: any = await (ctx as any).inertia.render('n', during)
+    assert.equal(page.props.notifications.data[0].id, late)
+    assert.equal(during.latest, ids[1])
+    assert.equal(during.visible, 2)
+    assert.isTrue(late! > during.latest!)
+  })
+
   test('reads cursor and per_page from the query string', async ({ assert }) => {
     const { seed, manager } = await setup()
     const ids = await seed(me, 4)

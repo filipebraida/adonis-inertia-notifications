@@ -80,6 +80,9 @@ export interface NotificationListInitial {
    * (reloaded once in the background).
    */
   revision?: string | null
+  /** `inbox.page()`'s arrival marks, read before the rows (see `InboxViewInitial`). */
+  latest?: string | null
+  visible?: number
 }
 
 export interface NotificationListProps extends InboxListRenderProps {
@@ -318,6 +321,8 @@ export function NotificationList({
       start.items = givenItems
       start.nextCursor = given?.nextCursor ?? null
       start.revision = given?.revision
+      if (given?.latest !== undefined) start.latest = given.latest
+      if (given?.visible !== undefined) start.visible = given.visible
     }
     return start
     // The scope by value, the page by identity: an inline `initial` object
@@ -331,6 +336,8 @@ export function NotificationList({
     givenItems,
     given?.nextCursor,
     given?.revision,
+    given?.latest,
+    given?.visible,
   ])
   const scoped = useMemo(() => (initial ? { view: viewName, initial } : null), [viewName, initial])
 

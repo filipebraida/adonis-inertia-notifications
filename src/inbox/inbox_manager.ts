@@ -127,6 +127,14 @@ export type InboxPageProps = {
    * a newer one (a page restored from the history, say).
    */
   revision: string | null
+  /**
+   * The inbox's `latest` mark and `visible` count (see `InboxCounts`), read
+   * before the rows: an arrival during the request is then later than the
+   * rows' mark, so the client reloads them for it (at worst once for
+   * nothing), never credits them with it.
+   */
+  latest: string | null
+  visible: number
 }
 
 export type TenantResolver = (
@@ -3057,6 +3065,10 @@ export class InboxManager {
     // A read entry point with no counts of its own: one indexed probe for
     // snoozes that ended, so the rows below already have them back on top.
     await this.wake(target)
+    // The arrival marks before the rows: what arrives between the two reads
+    // is newer than the marks the rows are credited with, so the client
+    // reloads for it instead of missing it (the shared prop is read later).
+    const { latest, visible } = await this.counts(target, { wake: false })
     const { rows, nextCursor } = await this.list(target, {
       filter,
       tab,
@@ -3094,6 +3106,8 @@ export class InboxManager {
       notifications,
       nextCursor,
       revision,
+      latest: latest ?? null,
+      visible: visible ?? 0,
     }
   }
 

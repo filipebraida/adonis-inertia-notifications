@@ -420,6 +420,13 @@ export type NotificationListPageProps = {
   nextCursor: string | null
   /** The inbox's revision when the page was read (see `InboxSharedProp.revision`). */
   revision: string | null
+  /**
+   * The inbox's `latest` mark and `visible` count (see `InboxCounts`), read
+   * before the rows: the client compares later counts with these to tell
+   * an arrival the rows lack. Left out by a server from before them.
+   */
+  latest?: string | null
+  visible?: number
 }
 
 /**

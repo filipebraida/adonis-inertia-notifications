@@ -262,6 +262,14 @@ export interface InboxViewInitial {
    * (`undefined`) they are reloaded once (see `InboxView.prime`).
    */
   revision?: string | null
+  /**
+   * The inbox's `latest` mark and `visible` count (see `InboxCounts`) read
+   * before `items` (`inbox.page()`'s): what the rows are compared with to
+   * tell an arrival they lack. Without them (a server from before them) the
+   * rows have no mark, and the first counts that carry one reload them once.
+   */
+  latest?: string | null
+  visible?: number
 }
 
 /** What `batch()` does. `'delete'` is `remove()` in bulk; `'snooze'` needs `until`. */
@@ -1170,10 +1178,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // old id (unarchived, unsnoozed by hand, elsewhere) leaves the mark
   // level and raises this number. The largest heard above a list's.
   let heardVisible: number | undefined
-  // The mark of the last page prop whose revision vouched for the lists:
-  // it stands for rows a page primed, which had no read of their own.
-  let propLatest: string | null | undefined
-  let propVisible: number | undefined
   // One entry per first page read in flight: the lowest `visible` any
   // reading carried since it started (see `lowerVisible`).
   const readsLow = new Set<{ low: number }>()
@@ -2836,8 +2840,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     pageSeq++
     heardLatest = undefined
     heardVisible = undefined
-    propLatest = undefined
-    propVisible = undefined
     // The previous inbox's requests (or a destroyed store's) are not wanted:
     // aborted, so none runs on (or keeps its timer) for up to the timeout.
     // Their answers would be ignored anyway (`epoch`, each view's `seq`).
@@ -3010,12 +3012,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   /**
    * The mark list `v` was read with (see `heardLatest`): its own reads',
-   * or for rows a page primed, the page prop's. `undefined`: not known.
+   * or for rows a page primed, the marks that page read before them
+   * (`InboxViewInitial.latest`; `null`, behind any, when it carried none).
+   * Never the shared prop's: it is read after the page's rows, so an
+   * arrival between the two would be credited to rows that lack it.
+   * `undefined`: not known.
    */
-  const listsLatest = (v: ViewCtl) => (v.latest === undefined ? propLatest : v.latest)
+  const listsLatest = (v: ViewCtl) => v.latest
 
-  /** How many rows list `v` was read with: its own reads', or the page prop's. */
-  const listsVisible = (v: ViewCtl) => (v.visible === undefined ? propVisible : v.visible)
+  /** How many rows list `v` was read with: its own reads', or its page's. */
+  const listsVisible = (v: ViewCtl) => v.visible
 
   /** Whether list `v` may lack what mark `mark` and number `visible` stand for. */
   const behind = (v: ViewCtl, mark: string | undefined, visible: number | undefined) => {
@@ -3037,7 +3043,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function lowerVisible(visible: number | undefined) {
     if (typeof visible !== 'number') return
     for (const read of readsLow) read.low = Math.min(read.low, visible)
-    if (propVisible !== undefined && visible < propVisible) propVisible = visible
     for (const v of views.values()) {
       if (v.visible !== undefined && visible < v.visible) v.visible = visible
     }
@@ -3549,6 +3554,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         vpatch(v, primed(initial))
         if (initial.items === undefined) return
         v.pages = 1
+        // The rows' marks are the ones their page read before them; without
+        // them (an older server) none: the first counts with a mark reload
+        // the rows once, and their read brings marks of its own.
+        v.latest = initial.latest === undefined ? null : initial.latest
+        v.visible = typeof initial.visible === 'number' ? initial.visible : undefined
         // A hydration after the first page event is a mount like any other.
         const rows = { revision: initial.revision, hydrating: opts.hydrating === true && !pageSeen }
         v.primed = rows
@@ -3637,13 +3647,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const switched = s.ready && !same
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
-      // The page's mark stands for rows it primed, which had no read of
-      // their own; not when the revision moved: the lists reload then, and
-      // their reads bring their own.
-      if (!stale) {
-        propLatest = higherMark(propLatest, prop.counts.latest)
-        if (typeof prop.counts.visible === 'number') propVisible = prop.counts.visible
-      } else lowerVisible(prop.counts.visible)
+      // The prop's marks never stand for rows a page primed (read before
+      // this prop, they carry their own); a lower number still lowers.
+      if (stale) lowerVisible(prop.counts.visible)
 
       // The revision only says whether the lists are stale; the rest of the
       // prop is always the server's latest word. Equal values keep their

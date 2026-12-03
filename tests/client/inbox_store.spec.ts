@@ -1592,9 +1592,72 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     assert.equal(ctx.state().counts.unread, 4)
   })
 
-  // Fails if rows a page primed (no read of their own) have no mark to compare with:
-  // the page prop's stands for them.
-  test('rows a page primed go by the mark of the page prop', async ({ assert }) => {
+  // Final review M1: the shared prop is read after `inbox.page()`, so an arrival between
+  // the two is in the prop's mark and not in the rows. Fails if the hydrated rows are
+  // credited with the prop's mark: the list would never reload for that arrival.
+  test('hydrated rows go by the mark their page was read with, not the later prop', async ({
+    assert,
+  }) => {
+    const ctx = setup({
+      [`get ${BASE}/counts`]: ok({ counts: { ...mark(4, 5, NEW), visible: 4 } }),
+      [`get ${BASE}`]: withNew({ ...mark(4, 6, NEW), visible: 4 }),
+    })
+    ctx.api.view().prime(
+      {
+        items: three.map((id) => item(id)),
+        nextCursor: null,
+        revision: 'r1',
+        latest: ID1,
+        visible: 3,
+      },
+      { hydrating: true }
+    )
+    // The prop, read later in the same request, already counts NEW.
+    ctx.api.hydrate(prop({ counts: { ...mark(4, 0, NEW), visible: 4 }, revision: 'r1' }), {
+      rendered: true,
+    })
+    await tick()
+    ctx.bindings.requests.length = 0
+    await ctx.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(
+      ctx.state().items.map((i) => i.id),
+      [NEW, ...three]
+    )
+  })
+
+  // Fails if hydrated rows read with the current mark reload anyway.
+  test('hydrated rows read with the current mark reload nothing', async ({ assert }) => {
+    const ctx = setup({
+      [`get ${BASE}/counts`]: ok({ counts: { ...mark(3, 5, ID1), visible: 3 } }),
+      [`get ${BASE}`]: withNew(mark(4, 6, NEW)),
+    })
+    ctx.api.view().prime(
+      {
+        items: three.map((id) => item(id)),
+        nextCursor: null,
+        revision: 'r1',
+        latest: ID1,
+        visible: 3,
+      },
+      { hydrating: true }
+    )
+    ctx.api.hydrate(prop({ counts: { ...mark(3, 0, ID1), visible: 3 }, revision: 'r1' }), {
+      rendered: true,
+    })
+    await tick()
+    ctx.bindings.requests.length = 0
+    await ctx.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.notInclude(ctx.urls(), `get ${BASE}`)
+  })
+
+  // Fails if rows a page from an older server primed (no mark of their own) are
+  // credited with the page prop's: they start with no mark, so the first answer
+  // reloads them once, and only once.
+  test('rows a page without marks primed reload once on the first answer', async ({ assert }) => {
     const ctx = setup({
       [`get ${BASE}/counts`]: ok({ counts: mark(4, 5, NEW) }),
       [`get ${BASE}`]: withNew(mark(4, 6, NEW)),
@@ -1606,15 +1669,23 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
         hydrating: true,
       }
     )
-    ctx.api.hydrate(prop({ counts: mark(3, 0, ID1), revision: 'r1' }), { rendered: true })
+    // Even a prop at the same mark as the answer: the rows have no mark of their own.
+    ctx.api.hydrate(prop({ counts: mark(4, 0, NEW), revision: 'r1' }), { rendered: true })
     await tick()
     ctx.bindings.requests.length = 0
     await ctx.api.refresh({ list: false })
+    await tick()
     await tick()
     assert.deepEqual(
       ctx.state().items.map((i) => i.id),
       [NEW, ...three]
     )
+    const reads = () => ctx.urls().filter((u) => u === `get ${BASE}`).length
+    assert.equal(reads(), 1)
+    await ctx.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(reads(), 1)
   })
 })
 

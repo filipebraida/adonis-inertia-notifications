@@ -128,8 +128,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **`InboxCounts.visible`**: how many rows the inbox list holds (the same
   rows as `latest`), in the same statement. An item unarchived or
   unsnoozed by hand keeps its id, so it moves this and not `latest`.
+- **`inbox.page()` carries `latest` and `visible`** (and so do
+  `NotificationListPageProps`, `NotificationListInitial` and
+  `InboxViewInitial`, optional there), read before the rows: rows a page
+  primed go by these, never by the shared prop's, which is read after the
+  rows (an arrival in between would be credited to rows that lack it). Rows
+  from a server that sends none start with no mark and reload once on the
+  first counts that carry one.
 - **Client store, without realtime:** each list keeps the mark it was read
-  with (rows a page primed go by the page prop's). Any answer carrying
+  with (rows a page primed go by their page's marks). Any answer carrying
   counts (a poll, `refresh()`, a write, `mutes()`, a next page, a tail
   check, another list's page) with a newer mark reloads the lists read with
   an older one, once, with their tail to verify. It waits for the page reads
