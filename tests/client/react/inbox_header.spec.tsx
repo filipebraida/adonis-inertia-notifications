@@ -122,6 +122,14 @@ test.group('InboxHeader', (group) => {
     assert.equal(chip('security').textContent, 'Security')
   })
 
+  // Final review M4: fails if the header root takes a tabindex while pausing is off: its
+  // markup must be what it was before the pause existed.
+  test('without pausing the header root has no tabindex', async ({ assert }) => {
+    await boot()
+    const { root } = mount()
+    assert.isNull(root.querySelector('[data-inbox-header]')!.getAttribute('tabindex'))
+  })
+
   test('a click on a tab loads its list in the view, keeping the category', async ({ assert }) => {
     const { gets } = await boot()
     const { tab, chip } = mount()
@@ -820,6 +828,26 @@ test.group('InboxHeader | pause', (group) => {
     const until = new Date((posts().at(-1)!.data as { until: string }).until)
     assert.equal(until.getHours(), 8)
     assert.equal(snoozeTime(until, Date.now(), undefined), shown)
+  })
+
+  // Final review M9: fails if a menu left open across the end "Until tomorrow" showed
+  // (8:00) sends that past instant, which the server refuses: counted again from now.
+  test('"Until tomorrow" left open past its end sends the next one', async ({ assert }) => {
+    const { posts } = await pauseOn()
+    const { menuButton, menu } = mount()
+    await act(async () => fireEvent.click(menuButton()!))
+    const tomorrow = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="tomorrow"]')!
+    // The store's clock moves a day on while the menu stays as rendered.
+    const inbox = getNotificationsClient()!.inbox
+    const later = inbox.serverNow() + 24 * HOUR + 60_000
+    inbox.serverNow = () => later
+    await act(async () => {
+      fireEvent.click(tomorrow)
+      await tick()
+    })
+    const until = Date.parse((posts().at(-1)!.data as { until: string }).until)
+    assert.isAbove(until, later)
+    assert.equal(new Date(until).getHours(), 8)
   })
 
   test('while paused: the line, and Resume, which focuses the menu button', async ({ assert }) => {

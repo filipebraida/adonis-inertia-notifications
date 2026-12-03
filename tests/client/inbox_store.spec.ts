@@ -1689,6 +1689,20 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
   })
 })
 
+test.group('Inbox store | counts of the same instant', () => {
+  // Final review M7: fails if counts that differ only in `visible` are taken as the
+  // same (`sameCounts`) and the newer reading of the same instant is dropped.
+  test('a reading of the same stamp that differs only in visible is taken', async ({ assert }) => {
+    const ctx = setup({
+      [`get ${BASE}/counts`]: ok({ counts: { ...counts(3, 3, 5), latest: ID1, visible: 4 } }),
+    })
+    ctx.api.hydrate(prop({ counts: { ...counts(3, 3, 5), latest: ID1, visible: 3 } }))
+    await ctx.api.refresh({ list: false })
+    await tick()
+    assert.equal(ctx.state().counts.visible, 4)
+  })
+})
+
 test.group('Inbox store | rows back under their old id, by the visible count', () => {
   // OLD sorts below ID3: unarchived (or unsnoozed by hand) it keeps its id, so the
   // `latest` mark (ID1) does not move; `visible` does.

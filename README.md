@@ -2687,11 +2687,14 @@ the menu is as before.
   offered. It holds a group named "Pause notifications" (`role="group"`)
   with one item per preset (by default "For 30 minutes", "For 1 hour",
   "For 2 hours" and "Until tomorrow"), each with its end time. The group stays while paused: a choice
-  moves the end. A number of minutes counts from the click.
+  moves the end. A number of minutes counts from the click; "Until
+  tomorrow" sends the end it showed, or, if the menu stayed open past it,
+  the next 8:00 from the store's clock.
 - While paused, a line "Notifications paused until 3:30 PM" with a
   **Resume** button shows under the panel's title (on the page, above the
   toolbar). Resume moves the focus to the menu button, or to the panel or
-  the page when there is no menu, or to the header itself.
+  the page when there is no menu, or to the header itself (which takes
+  `tabindex="-1"` only while pausing is offered).
 - A separate screen-reader-only live region says "Notifications paused
   until …" when a pause starts or its end moves, and "Notifications
   resumed" when it ends (by Resume, at its end, or from another tab), never
@@ -2947,7 +2950,8 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
   background reload shows nothing. A table that cannot be loaded shows
   "The preferences could not be loaded." with **Try again**; a reload that
   fails over a table on screen keeps the table, with "The latest
-  preferences could not be loaded." and **Try again** above it.
+  preferences could not be loaded." and **Try again** above it. Both
+  messages are `role="alert"`, so a screen reader says them.
 - Without `initial` the first render is a loading state (`role="status"`).
   Pass the page prop itself, the object Inertia gives the page, not a copy
   made on each render: a given object is shown and hydrated once, so after

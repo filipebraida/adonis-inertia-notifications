@@ -233,8 +233,11 @@ string)` and `resume()` (optimistic, through the answer's counts, read
   with the user.
 - **React.** `<NotificationPreferences initial labels classes render*>`
   (renders nothing while preferences are off; `initial` avoids the
-  spinner on the server render) and `usePreferences()`. The header's
-  "More actions" menu offers the pause times, a "Notifications paused
+  spinner on the server render) and `usePreferences()`; its load errors
+  are `role="alert"`. The header's
+  "More actions" menu offers the pause times ("Until tomorrow" left open
+  past its end sends the next one), the header root takes `tabindex="-1"`
+  only while pausing is on, a "Notifications paused
   until …" line has a Resume button, a live region announces pausing and
   resuming, and the bell shows paused (`data-inbox-paused`, icon
   `paused`). `renderHeader` gets `pauseMenu`, `pausedUntil`, `pausedText`,

@@ -125,7 +125,7 @@ export function NotificationPreferences({
   if (view.kind === 'error') {
     return root(
       <div data-inbox-preferences-error="" className={cn(styles.stateClass, classes.error)}>
-        <p>{view.text}</p>
+        <p role="alert">{view.text}</p>
         {retryButton(view.retry)}
       </div>
     )
@@ -137,7 +137,7 @@ export function NotificationPreferences({
       data-inbox-preferences-reload-error=""
       className={cn(styles.preferencesErrorClass, classes.error)}
     >
-      <p>{view.error.text}</p>
+      <p role="alert">{view.error.text}</p>
       {retryButton(view.error.retry)}
     </div>
   )

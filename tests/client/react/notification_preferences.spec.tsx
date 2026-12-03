@@ -344,6 +344,11 @@ test.group('NotificationPreferences', (group) => {
 
     const error = $('[data-inbox-preferences-error]')!
     assert.include(error.textContent, 'The preferences could not be loaded.')
+    // Said to a screen reader too (final review M5).
+    assert.equal(
+      error.querySelector('[role="alert"]')?.textContent,
+      'The preferences could not be loaded.'
+    )
     assert.isNull($('table'))
     const retry = $<HTMLButtonElement>('[data-inbox-preferences-retry]')!
     assert.equal(retry.textContent, 'Try again')
@@ -372,6 +377,10 @@ test.group('NotificationPreferences', (group) => {
 
     const inline = $('[data-inbox-preferences-reload-error]')!
     assert.include(inline.textContent, 'The latest preferences could not be loaded.')
+    assert.equal(
+      inline.querySelector('[role="alert"]')?.textContent,
+      'The latest preferences could not be loaded.'
+    )
     assert.isNotNull($('table'))
     // The switches still save.
     assert.isNull(switchOf('billing.mail').getAttribute('aria-disabled'))

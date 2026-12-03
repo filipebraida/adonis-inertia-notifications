@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from 'react'
 
-import type { InboxFilter } from '../core/inbox_reducers.js'
+import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import {
@@ -332,9 +332,16 @@ export function InboxHeader({
     if (archivable && state.items.length > 0) void state.archiveAll()
   }
   // A number of minutes counts from the click; "Until tomorrow" sends the
-  // end its item showed, so the time shown is the time sent.
-  const pause = (choice: PauseChoice) =>
-    void state.pause(choice.preset === 'tomorrow' ? choice.until : choice.preset)
+  // end its item showed, so the time shown is the time sent, unless the menu
+  // stayed open past that end (8:00): then the next one, from the store's
+  // clock, which the server would otherwise refuse as past.
+  const pause = (choice: PauseChoice) => {
+    if (choice.preset !== 'tomorrow') return void state.pause(choice.preset)
+    const now = stores.inbox.serverNow()
+    void state.pause(
+      choice.until.getTime() > now ? choice.until : pauseEnd('tomorrow', new Date(now))
+    )
+  }
   // The line leaves with its Resume button, so focus moves to the menu
   // button, or else to the panel or the page around the header, or else to
   // the header itself, which always exists.
@@ -626,8 +633,9 @@ export function InboxHeader({
     <div
       ref={headerElement}
       data-inbox-header=""
-      // Takes focus when Resume leaves with nothing else to go to.
-      tabIndex={-1}
+      // Takes focus when Resume leaves with nothing else to go to; only while
+      // pausing is offered, so a header without it keeps its markup.
+      tabIndex={pausing ? -1 : undefined}
       className={cn(styles.headerClass, classes.header)}
     >
       {!panel && pausedRow}

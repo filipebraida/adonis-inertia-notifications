@@ -273,9 +273,10 @@ export interface PauseChoice {
  * that are not a positive number of minutes are left out, and so is a
  * repeated one. Each shows its end counted from `now`: give it the store's
  * clock (`inbox.serverNow()`), the one `inbox.pause(preset)` counts from,
- * so the time shown is the time sent. The click still passes the `preset`,
- * not `until`, so a menu left open counts from the click. In the browser's
- * time zone, as `snoozeTime`.
+ * so the time shown is the time sent. A click on a number of minutes
+ * passes the `preset`, so a menu left open counts from the click; one on
+ * `'tomorrow'` passes `until`, the end it showed (recomputed when the menu
+ * stayed open past it). In the browser's time zone, as `snoozeTime`.
  */
 export function pauseChoices(
   presets: readonly PausePreset[],

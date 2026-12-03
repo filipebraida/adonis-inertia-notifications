@@ -755,6 +755,7 @@ function sameCounts(a: InboxCounts, b: InboxCounts) {
     a.unseen === b.unseen &&
     a.at === b.at &&
     a.latest === b.latest &&
+    a.visible === b.visible &&
     a.wakeAt === b.wakeAt &&
     a.pausedUntil === b.pausedUntil &&
     sameMap(a.categories, b.categories) &&
@@ -1119,6 +1120,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const at = counts.at
     if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return
     if (serverAnchor !== null && at <= serverNow()) return
+    // Anchored on arrival, not when the server read the counts: the estimate starts
+    // behind by the page's load time until newer counts come (known, not fixed).
     serverAnchor = { at, mono: monotonic(), wall: clock.now() }
   }
 
