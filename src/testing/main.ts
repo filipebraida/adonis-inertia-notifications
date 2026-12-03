@@ -20,4 +20,17 @@ export {
   type InboxPreferencesAssertManager,
 } from './inbox.js'
 export { TestChannel, type TestChannelSend } from './channel.js'
-export type { ActionData, ToastData } from '../wire.js'
+export {
+  assertNothingPushed,
+  assertNotPushed,
+  assertPushed,
+  createPushSubscription,
+  fakePush,
+  type PushFake,
+  type PushMatcher,
+  type PushTestDevice,
+  type PushTestDeviceOptions,
+  type PushTestManager,
+  type RecordedPush,
+} from './push.js'
+export type { ActionData, PushPayload, ToastData } from '../wire.js'

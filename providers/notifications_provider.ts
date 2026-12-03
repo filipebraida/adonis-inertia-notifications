@@ -179,6 +179,9 @@ export default class NotificationsProvider {
         logger.warn(
           'adonis-inertia-notifications: web push is off: "push" in config/inbox.ts has no keys and no subject (set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to turn it on)'
         )
+        // Never used while push is off; `fakePush()` of ./testing turns the
+        // sending on in such a test process, and its pushes are translated.
+        this.#wireTranslator(manager)
       }
       return
     }
@@ -196,18 +199,23 @@ export default class NotificationsProvider {
       hasNotifiableResolver: () => manager.hasNotifiableResolver(),
       logger: await this.app.container.make('logger'),
     })
-    // A push is translated in the app's default locale (a stored row
-    // carries none), when the app has @adonisjs/i18n; resolved on the
-    // first push, not at boot.
-    if (this.app.container.hasBinding('i18n')) {
-      manager.push.useTranslator(async () => {
-        const i18n = (await this.app.container.make('i18n' as any)) as {
-          locale(locale?: string): Translator & { locale: string }
-        }
-        const translator = i18n.locale()
-        return { translator, lang: translator.locale }
-      })
-    }
+    this.#wireTranslator(manager)
+  }
+
+  /**
+   * A push is translated in the app's default locale (a stored row
+   * carries none), when the app has @adonisjs/i18n; resolved on the
+   * first push, not at boot.
+   */
+  #wireTranslator(manager: InboxManager) {
+    if (!this.app.container.hasBinding('i18n')) return
+    manager.push.useTranslator(async () => {
+      const i18n = (await this.app.container.make('i18n' as any)) as {
+        locale(locale?: string): Translator & { locale: string }
+      }
+      const translator = i18n.locale()
+      return { translator, lang: translator.locale }
+    })
   }
 
   /**

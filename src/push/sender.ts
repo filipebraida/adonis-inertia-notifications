@@ -7,6 +7,7 @@ import type { NotifiableRef, ResolvedInboxConfig, ResolvedInboxPush } from '../t
 import type { PushPayload } from '../wire.js'
 import { encrypt } from './encryption.js'
 import { endpointProblem } from './endpoint.js'
+import type { RecordedPush } from './fake_hook.js'
 import { PushSubscription } from './models/push_subscription.js'
 import { pushTopic } from './payload.js'
 import { vapidHeader } from './vapid.js'
@@ -77,6 +78,7 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>
 export class PushSender {
   #fetch: Fetch = (url, init) => fetch(url, init)
   #timeout = PUSH_TIMEOUT_MS
+  #record: ((push: RecordedPush) => void) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -92,6 +94,17 @@ export class PushSender {
   /** @internal The package's tests shorten the deadline. */
   useTimeout(ms: number): void {
     this.#timeout = ms
+  }
+
+  /**
+   * `fakePush()` of `./testing`: each push that would be sent to a device
+   * (every check passed and its body encrypted) is handed to `record` and
+   * counts as accepted (201), instead of the request. `null` sends again.
+   *
+   * @internal
+   */
+  useRecorder(record: ((push: RecordedPush) => void) | null): void {
+    this.#record = record
   }
 
   /**
@@ -150,10 +163,19 @@ export class PushSender {
         return result({ skipped: true, reason })
       }
       const payload = typeof source === 'function' ? source(base) : source
-      const body = encrypt(Buffer.from(JSON.stringify(payload)), {
+      const json = JSON.stringify(payload)
+      const body = encrypt(Buffer.from(json), {
         p256dh: device.p256dh,
         auth: device.auth,
       })
+      if (this.#record !== null) {
+        this.#record({
+          owner: { type: device.notifiableType, id: device.notifiableId },
+          subscription: device.id,
+          payload: JSON.parse(json),
+        })
+        return result({ status: 201, delivered: true })
+      }
       const response = await this.#fetch(device.endpoint, {
         method: 'POST',
         headers: {

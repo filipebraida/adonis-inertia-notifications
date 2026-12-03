@@ -219,15 +219,28 @@ test.group('build output', (group) => {
       'assertPaused',
       'assertNotPaused',
       'TestChannel',
+      'fakePush',
+      'createPushSubscription',
+      'assertPushed',
+      'assertNotPushed',
+      'assertNothingPushed',
     ]) {
       assert.isFunction(built[name], name)
     }
+    // Nothing else: a new helper is added to this list on purpose.
+    assert.equal(Object.keys(built).length, 17, Object.keys(built).join(', '))
     // The types are re-exported (declarations come from the sources).
     const main = await readFile(new URL('src/testing/main.ts', BASE_URL), 'utf8')
     assert.match(main, /export type \{[^}]*\bToastData\b[^}]*\}\s*from/)
     assert.match(main, /export type \{[^}]*\bActionData\b[^}]*\}\s*from/)
     const { files, packages } = await reachable(entry)
     for (const [file] of files) assert.notMatch(file, /src\/(client|inbox|http)\//, file)
+    // The push helpers reach the manager through what the app passes in:
+    // the sender, the model and Lucid stay out of the entry.
+    for (const [file, source] of files) {
+      assert.notMatch(file, /push_manager|sender|push_subscription/, file)
+      assert.notMatch(source, /\bPushSender\b/, file)
+    }
     assert.deepEqual(
       [...packages].filter((name) => /^@japa\/|^react|^@adonisjs\//.test(name)),
       []

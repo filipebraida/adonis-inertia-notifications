@@ -11,7 +11,9 @@
       "adonis-inertia-notifications/services/main": ["./services/main.ts"],
       "adonis-inertia-notifications/testing": ["./src/testing/main.ts"],
       // The testing example imports the test channel from the app's config.
-      "#config/notifications": ["./tests/types/readme/test_channel.ts"]
+      "#config/notifications": ["./tests/types/readme/test_channel.ts"],
+      // The push examples read the app's environment.
+      "#start/env": ["./tests/types/start_env.ts"]
     }
   },
   "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],

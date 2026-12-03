@@ -84,6 +84,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   run the `inbox_preferences` migration before deploying with either on;
   the type changes are listed under "Changed" in
   [its section](#preferences-and-pause).
+- **Browser alerts and web push:** optional, but an existing install
+  **must** run the `inbox_push_subscriptions` migration before deploying
+  with `push` configured; `GET /:id/open` now finds an item in any tenant
+  of its owner. See [its section](#browser-alerts-and-web-push).
 - **Item lifecycle** (snooze, mute, collapse, `key()` + `once()`,
   throttle, import): the behaviour and type changes are listed under
   "Changed" in [its section](#item-lifecycle-snooze-mute-collapse-key--once-throttle-import),
@@ -117,187 +121,17 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
-### Web push: sending
+### Browser alerts and web push
 
-Optional, off until `push` is configured (Stage 5). Sent by the package
-itself on `node:crypto` and `fetch`, no new dependency.
+Both are optional and off by default: an app that passes no `alerts` gets
+no listener, observer, lock or audio, and its title is never touched; an
+app without a `push` block reads nothing more on a send, its push routes
+answer 404, its shared prop has no `push` key, and no service worker is
+registered. Web push is sent by the package itself, on `node:crypto` and
+`fetch`: no new dependency. See [Browser alerts](README.md#browser-alerts)
+and [Web push](README.md#web-push).
 
-#### Added
-
-- `InboxMessage.push()`: once the row is committed, a push to each of the
-  recipient's devices (Declarative Web Push, RFC 8291 `aes128gcm`, VAPID
-  RFC 8292), not awaited by the send. Never for a quiet arrival (`quiet()`,
-  a pause, over the throttle), a category switched off for the inbox or for
-  the push column, a rolled-back send (savepoints included) or a wake; a
-  locked category or a critical notification pushes during a pause.
-- `push.dispatch(send)` to run the sending yourself (a queue), and
-  `push.concurrency` (default 50): the default dispatcher runs at most that
-  many sends at once per process, each one notification to all of a
-  person's devices (up to 20 requests); the others wait in memory, in
-  order, and a queue past 10 × `push.concurrency` is logged (again at most
-  once a minute). `inbox.push.settled()` waits for every push dispatched,
-  queued or running; a push of a send in a transaction is dispatched when
-  the transaction commits, so call it after the transaction (inside, it
-  resolves without those pushes; it never waits for a transaction).
-- `inbox.push.send(target, payload)` and `PushResult`, `buildPayload`,
-  `encrypt`, `vapidHeader`, `pushTopic`, `pushTagOf` (also from `./client`).
-- `push.preview: 'generic'` (the `inbox.push_generic_title` text, no body,
-  no avatar). The link is the package's `open` route as the router builds
-  it, after `push.url` (its path kept, for an app under a sub-path), else
-  after the origin of the page the device subscribed from; a link the
-  router cannot build falls back to `routePrefix`, logged once.
-- `push.icon` must be an absolute `https://` URL without a user name (a boot
-  error otherwise); an actor's avatar that is not one is left out.
-- Devices a push service answers 404 or 410 for, and expired ones, are
-  removed; one made with another VAPID public key is skipped and logged
-  once per send ("must subscribe again"); one whose host left
-  `push.hosts` is skipped and kept. Redirects are never followed; at most
-  4 KB of a refusal's body is read.
-- Failure log lines (`warn`) carry `{ subscription, status, reason }`: the
-  device id, the push service's status (or `null`) and its reason (its JSON
-  `reason`/`message`/`error.message` or its text, at most 200 characters),
-  with the endpoint, its path and any part of it of 16 characters or more
-  replaced by `[endpoint]`; never a key, the auth secret or the VAPID token.
-- `InboxItem.tag` (wire, optional): the item's tag on a device (`k:` for a
-  keyed item, `g:` for a collapsing one, else its id).
-
-#### Changed
-
-- A preference that cannot be read for the push is logged and the push is
-  sent, as for every channel.
-- The push subscriptions' `origin` column is nullable; endpoints with a
-  port or a fragment are refused; `push` with none of its keys and subject
-  is off (one boot warning), with only some of them a boot error.
-
-### Web push: commands
-
-#### Added
-
-- `node ace inbox:push:vapid`: generates one VAPID key pair and prints the
-  three `VAPID_*` lines, their `start/env.ts` declarations and the `push`
-  block of `config/inbox.ts`. It writes no file (the reference writes
-  `.env`), so it has no `--force`.
-- `node ace inbox:push:check`: checks that push is on (says plainly when it
-  is off because no key is set), the keys, the subject (a warning for
-  `localhost` or `example.com`, which Apple refuses), the table, the worker
-  route and its file, the push preference column (a warning), the base of
-  the links (a warning) and `push.ownerOf` (the boot's warning). Says the
-  fix of each failure, and exits with 1 when one fails. It boots the app
-  itself, so keys that stop the boot are reported as a failed check.
-- `node ace inbox:push:test <id>`: sends a test push (no inbox row,
-  translatable `inbox.push_test_title` and `inbox.push_test_body`, opening
-  the app's root) to every device of that owner, waits for it, and prints
-  one line per device: browser and platform, the push service's host (never
-  the endpoint), the status and the reason. Exits with 1 when the owner has
-  no device or no device accepted it. `inbox.push.sendTest(target)` is the
-  same send from code.
-- Each line of `inbox:push:test` says what became of the push: accepted,
-  refused (the push service's status), removed (404/410, expired), skipped
-  (another VAPID key, a host off `push.hosts`, no base for the link) or
-  failed (no answer). `PushResult` gains `skipped`.
-- The test push carries no item id (`data` is `{}`): `PushPayload`'s
-  `data.id` is optional, and `navigate` is the app's root for it.
-
-#### Changed
-
-- `GET /:id/open` answers an Inertia visit (`X-Inertia`) to a url on
-  another origin with Inertia's external location (409 with
-  `X-Inertia-Location`, through `ctx.inertia.location()` when present), so
-  the client navigates the whole window; a same-origin url and a request
-  that is not Inertia's are redirected as before.
-- The command modules import the package's server code only when they run,
-  so listing commands (every `node ace …`) loads nothing but Ace.
-- The warning for `resolveNotifiableUsing()` without `push.ownerOf` is
-  logged at boot only in the `web` environment.
-
-### Web push: shared browsers and the `open` route
-
-#### Added
-
-- With `push` configured, the package listens to the session guard's
-  `session_auth:logged_out` and `session_auth:login_succeeded` (by name: no
-  `@adonisjs/auth` import). On a sign-out, the device this browser's cookie
-  points to is removed, whoever owns it, and the cookie is cleared on the
-  sign-out response. On another user's sign-in that device is removed at
-  once. The same user signing in again keeps it, and a remember-me sign-in
-  on a later request changes nothing. An admin who impersonates a user
-  loses their own device on that browser.
-- After another user's sign-in, the browser keeps a stale device cookie: it
-  names a device that is gone, which every route reads as "no device". It
-  is cleared or replaced only by the routes that own it: subscribe,
-  unsubscribe, release (when it holds that endpoint's hash), removing this
-  browser's device, and a sign-out. The shared prop only reads it, never
-  writes it.
-- `push.ownerOf(user, { guardName })`: who a signing-in user is, as
-  `{ type, id }` (or `null`), told which session guard signed them in.
-  Defaults to the user's `inboxTarget()`, else `notifiableType` and its
-  `id`. The `type` must equal the stored notifiable type exactly; the `id`
-  is compared as `String(id)` (a number or a bigint names the same owner).
-  An app that set `resolveNotifiableUsing()` without it is warned once,
-  when the app is ready (or at the first sign-in, for a resolver set
-  later). A user that cannot be named counts as someone else: the device
-  goes, and the log says so.
-- `inbox.push.forgetDevice(ctx)` does the same as a sign-out, for an app's
-  own flows (token guards, custom sign-out). It clears the cookie on that
-  response, resolves once the device is removed, and never rejects.
-  `inbox.push.settled()` also waits for the listeners' deletions.
-
-#### Changed
-
-- `GET {prefix}/:id/open` finds the item in any tenant of its owner (still
-  filtered by the owner's type and id): a push or an e-mail link of one
-  tenant works while another is current. The current tenant is searched
-  first, as before; the read is announced to the item's own tenant.
-- The device lookup behind the shared prop's `push.subscribed`, and the list
-  `DELETE /push/devices/:id` reads back before deciding whether to forget
-  the cookie, read on the write connection, never on a read replica.
-
-### Web push: the browser
-
-Optional: with no `push` in the shared prop nothing is read, registered,
-locked or listened to, and `<NotificationPreferences>` renders as before.
-
-#### Added
-
-- **The service worker** (`{prefix}/push/worker.js`): always shows a push
-  (a generic "New notification" when it cannot read or show one), silently
-  while a window of the app is focused; a click asks a window of the app to
-  open the item's link with Inertia, else opens one after 500 ms. Only
-  links of its own origin are opened (else the app's root).
-- **`client.push`** and **`usePush()`** (`enable`, `disable`,
-  `loadDevices`, `removeDevice`, `deviceState`): `enable()` asks for the
-  permission first, from the click; nothing asks on load.
-- **The check of each page:** the subscription the browser holds is saved
-  again with `refresh: true`. Only an answer `{ subscribed: false }`
-  releases it (`POST /push/release`, then the browser's `unsubscribe()`,
-  and every notification of the worker on screen closes); any other
-  answer, an error or no answer leaves it alone. A device the server knows
-  whose subscription has an older VAPID key gets a new one; nothing else is
-  ever subscribed without a click. Every subscribe, refresh, unsubscribe
-  and release runs under the Web Lock `adonis-inertia-notifications:push`.
-- **The device control and the other devices** below the preferences
-  table (`data-inbox-push-device`, `data-state`, a live region that tells
-  changes only), with `pushDeviceView` and `otherPushDevices` in
-  `./client`, and the `inbox_push_*` texts.
-- **Push needs the in-app channel:** `receives()` and the table's push
-  switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
-  in-app choice.
-- A user switch closes every notification of the push worker on screen.
-
-#### Known limits
-
-- A browser that lost its subscription (site data cleared, the browser
-  dropped it) shows "off" and is not subscribed again by itself; its row
-  stays listed as a device in the user's other browsers until a push to it
-  is refused (404 or 410), or the user removes it.
-
-### Browser alerts
-
-Optional, all off by default: an app that does not pass `alerts` gets no
-listener, observer, lock or audio, and its title is never touched. See
-[Browser alerts](README.md#browser-alerts).
-
-#### Added
+#### Added: browser alerts
 
 - **`initNotifications({ alerts })`** with `titleCount` (the unread count
   in the tab's title, re-applied after Inertia replaces the `<title>`),
@@ -314,8 +148,200 @@ listener, observer, lock or audio, and its title is never touched. See
 - **`requestNotificationPermission()`**, from `./client` and `./react`
   (with the `AlertsOptions` type): asks from a click, resolves `'denied'`
   without the Notification API.
+- A system notification closes when its item is read, archived, deleted,
+  retracted, snoozed or completed (here, in another tab or through
+  realtime), when its item comes back under a new id, when nothing is
+  unread, on a user switch or logout, when `desktopNotifications` turns
+  off, and when the alerts stop. After a user switch, or once the system
+  notifications are turned off, a click on an earlier one opens nothing.
+- Its tag is the item's thread (`pushTagOf`), so the push of the same
+  thread replaces it; it closes by the item it carries, never by the tag
+  alone. While the push worker is active it is shown through its
+  registration (a click goes the way of a push's); one still being shown
+  when the user switches is closed once it shows.
+- One set of alerts per window: a second copy of the package that turns
+  an alert on replaces the first; one with every alert off changes
+  nothing.
 - **Translation `inbox_title_count`**: `'({count}) {title}'`, with
   `{count}` capped at "99+", `{number}` and `{title}`.
+
+#### Added: web push on the server
+
+- **Config `push`** (`publicKey`, `privateKey`, `subject`, `url`, `icon`,
+  `preview`, `ttl`, `urgency`, `hosts`, `concurrency`, `dispatch`,
+  `ownerOf`) and `pushTable` (default `inbox_push_subscriptions`). The
+  resolved `privateKey` is not enumerable, so a printed config never shows
+  it. A block whose `publicKey`, `privateKey` and `subject` are all unset
+  or empty is off, with one boot warning; with only some of them set, the
+  boot fails naming what is missing; keys that are not one P-256 pair stop
+  the boot with the fix (`node ace inbox:push:vapid`), never quoting a
+  key. `push.icon` must be an absolute `https://` URL without a user name.
+- **The table `inbox_push_subscriptions`** (no tenant column: a device is
+  the person's, in every tenant), in the create migration, and published
+  by `configure` for an app that has an older one.
+- **Routes** in the group: `POST /push/subscribe` (`refresh: true` saves
+  only a device the cookie names as the user's), `POST /push/unsubscribe`,
+  `POST /push/release` (removes the device of that exact endpoint, whoever
+  owns it), `GET /push/devices`, `DELETE /push/devices/:id`; and outside
+  it, public, `GET {prefix}/push/worker.js`. The device cookie
+  `inbox_push_device` (signed, `httpOnly`, `sameSite: lax`, one year).
+  Endpoints must be `https`, on `push.hosts`, at most 2048 characters, with
+  no user name, port or fragment (`E_INBOX_INVALID_PUSH_SUBSCRIPTION`,
+  422). A person keeps their 20 most recently active devices.
+- **The shared prop's `push`** (`{ publicKey, worker, subscribed }`), only
+  while push is on; `subscribed` is read on the write connection.
+- **A push column in the preferences**, declared by the app
+  (`push: { label: 'Push', via: ['push'] }`); a column covering `push`
+  without the `push` block is a boot error.
+- **`InboxMessage.push()`**: once the row is committed, a push to each of
+  the recipient's devices (Declarative Web Push, RFC 8291 `aes128gcm`,
+  VAPID RFC 8292), not awaited by the send. Never for a quiet arrival
+  (`quiet()`, a pause, over the throttle), a category switched off for the
+  inbox or for the push column, a muted thread, a repeated `once()`, a
+  rolled-back send (savepoints included) or a wake; a locked category or a
+  critical notification pushes during a pause.
+- `push.dispatch(send)` to run the sending yourself, and
+  `push.concurrency` (default 50): the default dispatcher runs at most that
+  many sends at once per process, each one notification to all of a
+  person's devices (up to 20 requests); the others wait in memory, in
+  order, and a queue past 10 × `push.concurrency` is logged (again at most
+  once a minute). `inbox.push.settled()` waits for every push dispatched,
+  queued or running; a push of a send in a transaction is dispatched when
+  the transaction commits, so call it after the transaction (inside, it
+  resolves without those pushes; it never waits for a transaction).
+- `push.preview: 'generic'` (the `inbox.push_generic_title` text, no body,
+  no avatar). The link is the package's `open` route as the router builds
+  it, after `push.url` (its path kept, for an app under a sub-path), else
+  after the origin of the page the device subscribed from; a link the
+  router cannot build falls back to `routePrefix`, logged once.
+- Devices a push service answers 404 or 410 for, and expired ones, are
+  removed; one made with another VAPID public key is skipped and logged
+  once per send ("must subscribe again"); one whose host left
+  `push.hosts`, or with no base for its link, is skipped and kept.
+  Redirects are never followed; at most 4 KB of a refusal's body is read.
+- Failure log lines (`warn`) carry `{ subscription, status, reason }`: the
+  device id, the push service's status (or `null`) and its reason (its JSON
+  `reason`/`message`/`error.message` or its text, at most 200 characters),
+  with the endpoint, its path and any part of it of 16 characters or more
+  replaced by `[endpoint]`; never a key, the auth secret or the VAPID token.
+- **Shared browsers:** with push on, the package listens to the session
+  guard's `session_auth:logged_out` and `session_auth:login_succeeded` (by
+  name: no `@adonisjs/auth` import). On a sign-out, the device this
+  browser's cookie points to is removed, whoever owns it, and the cookie is
+  cleared on the sign-out response. On another user's sign-in that device
+  is removed at once; the browser keeps a stale cookie, which every route
+  reads as "no device", until a route that owns it runs. The same user
+  signing in again keeps it, and a remember-me sign-in on a later request
+  changes nothing. An admin who impersonates a user loses their own device
+  on that browser.
+- `push.ownerOf(user, { guardName })`: who a signing-in user is, as
+  `{ type, id }` (or `null`). Defaults to the user's `inboxTarget()`, else
+  `notifiableType` and its `id`. The `type` must equal the stored
+  notifiable type exactly; the `id` is compared as `String(id)`. An app
+  that set `resolveNotifiableUsing()` without it is warned once, when the
+  app is ready in the `web` process (or at the first sign-in, for a
+  resolver set later). A user that cannot be named counts as someone else.
+- `inbox.push` (`PushManager`): `subscribe`, `unsubscribe`, `release`,
+  `devices`, `removeDevice`, `hasDevices`, `device`, `forgetDevice(ctx)`
+  (a sign-out for an app's own flows: clears the cookie on that response,
+  resolves once the device is removed, never rejects), `send`,
+  `sendTest`, `settled`, `enabled`. `settled()` also waits for the
+  listeners' deletions. From the root: `buildPayload`, `encrypt`,
+  `vapidHeader`, `pushTopic`, `pushTagOf`, `PushResult` (with `skipped`),
+  `PushSubscription`, `PUSH_DEVICE_COOKIE`, `MAX_PUSH_DEVICES`,
+  `LOGIN_SUCCEEDED_EVENT`, `LOGGED_OUT_EVENT`.
+- Wire: `InboxSharedProp.push` (`InboxPushSettings`), `InboxItem.tag`
+  (optional: `k:` for a keyed item, `g:` for a collapsing one, else its
+  id), `PushSubscribeRequest`, `PushSubscribeResponse`,
+  `PushEndpointRequest`, `PushDevice`, `PushDevicesResponse`,
+  `PushPayload` (its `data.id` is absent from the test push).
+
+#### Added: web push in the browser
+
+- **The service worker** (`{prefix}/push/worker.js`, scope
+  `{prefix}/push/`): always shows a push (a generic "New notification"
+  when it cannot read or show one), silently while a window of the app is
+  focused; a click asks a window of the app to open the item's link with
+  Inertia, else opens one after 500 ms. Only links of its own origin are
+  opened (else the app's root).
+- **`client.push`** and **`usePush()`** (`enable`, `disable`,
+  `loadDevices`, `removeDevice`, `deviceState`): `enable()` asks for the
+  permission first, from the click; nothing asks on load.
+- **The check of each page:** the subscription the browser holds is saved
+  again with `refresh: true`. Only an answer `{ subscribed: false }`
+  releases it (`POST /push/release`, then the browser's `unsubscribe()`,
+  and every notification of the worker on screen closes); any other
+  answer, an error or no answer leaves it alone. A device the server knows
+  whose subscription has an older VAPID key gets a new one; nothing else is
+  ever subscribed without a click. Every subscribe, refresh, unsubscribe
+  and release runs under the Web Lock `adonis-inertia-notifications:push`.
+- **The device control and the other devices** below the preferences
+  table (`data-inbox-push-device`, `data-state`, a live region that tells
+  changes only), with `pushDeviceView` and `otherPushDevices` in
+  `./client`, the `inbox_push_*` texts, `PushLabels` in `labels` and the
+  `push` key of `classes`.
+- **Push needs the in-app channel:** `receives()` and the table's push
+  switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
+  in-app choice.
+- A user switch closes every notification of the push worker on screen.
+
+#### Added: commands
+
+- `node ace inbox:push:vapid`: generates one VAPID key pair and prints the
+  three `VAPID_*` lines, their `start/env.ts` declarations and the `push`
+  block of `config/inbox.ts`. It writes no file (the reference writes
+  `.env`), so it has no `--force`.
+- `node ace inbox:push:check`: checks that push is on (says plainly when it
+  is off because no key is set), the keys, the subject (a warning for
+  `localhost` or `example.com`, which Apple refuses), the table, the worker
+  route and its file, the push preference column (a warning), the base of
+  the links (a warning) and `push.ownerOf` (the boot's warning). Says the
+  fix of each failure, and exits with 1 when one fails. It boots the app
+  itself, so keys that stop the boot are reported as a failed check.
+- `node ace inbox:push:test <id>`: sends a test push (no inbox row,
+  translatable `inbox.push_test_title` and `inbox.push_test_body`, opening
+  the app's root, no item id) to every device of that owner, waits for it,
+  and prints one line per device: browser and platform, the push service's
+  host (never the endpoint), the status and what became of it: accepted,
+  refused, removed, skipped or failed. Exits with 1 when the owner has no
+  device or no device accepted it. `inbox.push.sendTest(target)` is the
+  same send from code.
+
+#### Added: testing
+
+- `fakePush(inbox)` in `./testing`: records each push instead of sending
+  it (`recorded()`: owner, device id and the payload as it would be sent,
+  after the real sender's rules for each device), runs pushes at once
+  rather than through `push.dispatch`, and with a `push` block whose keys
+  are unset turns the sending on with a generated pair; `restore()` waits
+  for the pushes in flight. It records at dispatch: under a global test
+  transaction, a send made in a transaction of its own is not pushed during
+  the test.
+- `assertPushed(assert, fake, target, titleOrPredicate)`,
+  `assertNotPushed(…)` and `assertNothingPushed(assert, fake)`: they wait
+  for the pushes in flight, and their messages say what was pushed
+  instead.
+- `createPushSubscription(inbox, target, overrides?)`: stores a device
+  with a generated key pair and returns its private key and auth secret,
+  to decrypt a real send.
+
+#### Changed
+
+- `GET {prefix}/:id/open` finds the item in any tenant of its owner (still
+  filtered by the owner's type and id): a push or an e-mail link of one
+  tenant works while another is current. The current tenant is searched
+  first, as before; the read is announced to the item's own tenant.
+- `GET /:id/open` answers an Inertia visit (`X-Inertia`) to a url on
+  another origin with Inertia's external location (409 with
+  `X-Inertia-Location`, through `ctx.inertia.location()` when present), so
+  the client navigates the whole window; a same-origin url and a request
+  that is not Inertia's are redirected as before.
+- A preference that cannot be read for the push is logged and the push is
+  sent, as for every channel.
+- `<NotificationPreferences locale>` is used: the language of the device
+  list's times.
+- The command modules import the package's server code only when they run,
+  so listing commands (every `node ace …`) loads nothing but Ace.
 
 #### Differs from inertiaui/notifications
 
@@ -328,21 +354,43 @@ listener, observer, lock or audio, and its title is never touched. See
 - The sound window is measured on the tab's monotonic clock and shared by
   the tabs of the device through `localStorage` (per tab when storage is
   blocked); a sound the browser refused does not use it up; a user switch
-  starts it over.
-- A system notification closes when its item is read, archived, deleted,
-  retracted, snoozed or completed (here, in another tab or through
-  realtime), when its item comes back under a new id, when nothing is
-  unread, on a user switch or logout, and when the alerts stop. After a
-  user switch, or once the system notifications are turned off, a click on
-  an earlier one opens nothing.
-- Its tag is the item's thread (`pushTagOf`), so the push of the same
-  thread replaces it; it closes by the item it carries, never by the tag
-  alone. While the push worker is active it is shown through its
-  registration (it works on Android, and a click goes the way of a push's);
-  one still being shown when the user switches is closed once it shows.
-- One set of alerts per window: a second copy of the package that turns
-  an alert on replaces the first; one with every alert off changes
-  nothing.
+  starts it over. The reference plays one sound per arrival.
+- The push rides the inbox channel (`InboxMessage.push()`), sent after the
+  commit by the package itself, not by a queued job; devices are the
+  person's in every tenant; the tag is the thread's, not the id; the push
+  column is declared by the app; the page releases a subscription the
+  server does not know as the user's, and never subscribes a browser by
+  itself; `inbox:push:vapid` prints the keys instead of writing `.env`;
+  invalid keys stop the boot instead of failing each page.
+
+#### Known limits
+
+- A session that expires without a sign-out keeps receiving its user's
+  pushes in that browser until someone signs in or out there:
+  `push.preview: 'generic'` hides their content.
+- A browser that lost its subscription (site data cleared, the browser
+  dropped it) shows "off" and is not subscribed again by itself; its row
+  stays listed as a device in the user's other browsers until a push to it
+  is refused (404 or 410), or the user removes it.
+- A visible window the user never clicked in can take the alerts'
+  election and stays silent until clicked (browsers' autoplay rule).
+- Nothing of this stage has run in a real browser or against a real push
+  service yet (see
+  [Browser support and what was verified](README.md#browser-support-and-what-was-verified)).
+
+#### Migration steps for an existing install
+
+**The `inbox_push_subscriptions` migration is required before you deploy
+with `push` configured.** Run `node ace configure
+adonis-inertia-notifications` again: next to a create migration that lacks
+the table it publishes `<time>_inbox_push_subscriptions.ts`, once (or copy
+`stubs/make/migration/inbox_push_subscriptions.stub`), then
+`node ace migration:run`. Without it the push routes answer 500 and every
+push fails (logged; the notifications are still stored). Apps with their
+own locale files add the new client texts (`inbox_title_count`,
+`inbox_preferences_needs_inbox`, `inbox_push_*`) and, with i18n, the server
+texts `inbox.push_generic_title`, `inbox.push_test_title` and
+`inbox.push_test_body`.
 
 ### Arrival without realtime: the `latest` mark
 

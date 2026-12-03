@@ -80,11 +80,14 @@ copyright (c) Protone Media B.V.:
   `badgeText`), and the `inbox_title_count` text;
 - the server side of web push subscriptions (`src/push`): storing a
   subscription by the hash of its endpoint and moving it to whoever
-  subscribes with it, the most devices kept, the device list with the
-  browser and platform read from the user agent, the device cookie and the
-  `refresh` rule (the reference's `Push.php`, `PushController.php` and
-  `Models/PushSubscription.php`), the endpoint and key checks (its
-  `SubscribePushRequest.php`, `Push::allowsEndpoint` and `KeyPair.php`);
+  subscribes with it, the most devices kept, the device list and the
+  device cookie and the `refresh` rule (`src/push/push_manager.ts`, the
+  reference's `Push.php` and `PushController.php`), the browser and
+  platform read from the user agent (`src/push/models/push_subscription.ts`,
+  its `Models/PushSubscription.php`), the endpoint checks
+  (`src/push/endpoint.ts`, its `SubscribePushRequest.php`,
+  `Push::allowsEndpoint` and `Push::hostPattern`), and the key checks
+  (`src/push/keys.ts`, its `WebPush/KeyPair.php` and `WebPush/Base64Url.php`);
 - the sending of web push (`src/push`): the `aes128gcm` payload encryption
   of RFC 8291 (`src/push/encryption.ts`, the reference's
   `WebPush/PayloadEncrypter.php`), the VAPID header of RFC 8292
@@ -114,6 +117,10 @@ copyright (c) Protone Media B.V.:
   `inbox_push_*` texts (its `preferences_push_*`), and the rule that push
   needs the in-app channel (its `inboxAllows`, in `receives` and the
   preferences table);
+- the push testing helpers (`src/testing/push.ts`: `fakePush`,
+  `createPushSubscription`, `assertPushed`, `assertNotPushed` and
+  `assertNothingPushed`, the reference's `Testing/PushFake.php`,
+  `Push::fake()` and `Testing/InteractsWithNotificationCenter.php`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

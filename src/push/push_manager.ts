@@ -22,10 +22,14 @@ import type {
   PushOwner,
   PushSubscribeRequest,
   ResolvedInboxConfig,
+  ResolvedInboxPush,
 } from '../types.js'
 import type { Translator } from '../i18n.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
+import { pushWithKeys } from '../define_config.js'
 import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } from './endpoint.js'
+import { PUSH_FAKE, type RecordedPush } from './fake_hook.js'
+import { generateVapidKeys } from './keys.js'
 import { PushSubscription } from './models/push_subscription.js'
 import { buildPayload, buildTestPayload } from './payload.js'
 import { PushSender, type PushPayloadSource, type PushResult } from './sender.js'
@@ -145,6 +149,10 @@ export class PushManager {
   #translator: (() => Promise<PushTranslation>) | null = null
   /** The sends started and not yet settled (`settled()`). */
   #inFlight = new Set<Promise<void>>()
+  /** Whether `fakePush()` is installed: pushes are recorded, run at once. */
+  #faked = false
+  /** Whether `fakePush()` turned push on (a block without keys), to turn it off again. */
+  #fakeTurnedOn = false
   readonly #sender: PushSender
 
   constructor(
@@ -300,6 +308,45 @@ export class PushManager {
   }
 
   /**
+   * `fakePush()` of `./testing`: with a recorder, each push that would be
+   * sent to a device is recorded instead (see `PushSender.useRecorder`),
+   * and runs at once, not through `push.dispatch` (a queue would run it
+   * after the test). A `push` block whose keys and subject are unset (a
+   * test environment without them) is turned on with a generated pair and
+   * its other options, for the sending only (the routes, the shared prop
+   * and the sign-in listeners were set up at boot, with push off). `null`
+   * removes the recorder and turns such a block off again.
+   *
+   * @internal
+   */
+  [PUSH_FAKE](record: ((push: RecordedPush) => void) | null): void {
+    if (record === null) {
+      this.#sender.useRecorder(null)
+      this.#faked = false
+      if (this.#fakeTurnedOn) {
+        this.#fakeTurnedOn = false
+        ;(this.config as { push: ResolvedInboxPush | null }).push = null
+      }
+      return
+    }
+    if (this.config.push === null) {
+      const push = pushWithKeys(this.config, {
+        ...generateVapidKeys(),
+        subject: 'mailto:push-tests@example.com',
+      })
+      if (push === null) {
+        throw new E_INBOX_INVALID_CONFIG([
+          '"push" is not configured in config/inbox.ts: fakePush() turns on a push block whose keys are unset, not a missing one',
+        ])
+      }
+      ;(this.config as { push: ResolvedInboxPush | null }).push = push
+      this.#fakeTurnedOn = true
+    }
+    this.#sender.useRecorder(record)
+    this.#faked = true
+  }
+
+  /**
    * Sends a push to every device of the target's person now, and answers
    * what happened to each (see `PushSender`): `payload` is one for every
    * device, or made per base url (`push.url`, else the origin the device
@@ -388,7 +435,7 @@ export class PushManager {
       this.track(running)
       return running
     }
-    const hook = this.config.push?.dispatch ?? null
+    const hook = this.#faked ? null : (this.config.push?.dispatch ?? null)
     if (hook === null) {
       this.#enqueue(run)
       return

@@ -28,11 +28,14 @@ export default defineConfig({
   mutesTable: 'inbox_mutes',
   // the table of the preferences and the pause (see "Preferences")
   preferencesTable: 'inbox_preferences',
+  // the table of the web push devices (see "Web push")
+  pushTable: 'inbox_push_subscriptions',
   // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
   throttle: {},
   throttleStore: null,
   // { channels: { inbox: { label: 'In the app' } } } turns preferences on (see "Preferences")
   // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
   pause: false,
+  // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
 })
 // #endregion

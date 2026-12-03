@@ -3,6 +3,7 @@ import type {
   InboxCategoryFilterEntry,
   InboxConfig,
   InboxPausePreset,
+  InboxPushConfig,
   ResolvedInboxConfig,
   ResolvedInboxPause,
   ResolvedInboxPush,
@@ -553,7 +554,10 @@ function isSecureUrl(value: unknown): boolean {
   return url.username === '' && url.password === ''
 }
 
-/** Marks a resolved config whose `push` block had no keys and no subject (push off). */
+/**
+ * Marks a resolved config whose `push` block had no keys and no subject
+ * (push off), holding that block as given.
+ */
 const PUSH_WITHOUT_KEYS = Symbol('adonis-inertia-notifications.pushWithoutKeys')
 
 /**
@@ -563,7 +567,26 @@ const PUSH_WITHOUT_KEYS = Symbol('adonis-inertia-notifications.pushWithoutKeys')
  * @internal
  */
 export function pushWithoutKeys(config: ResolvedInboxConfig): boolean {
-  return (config as unknown as Record<symbol, unknown>)[PUSH_WITHOUT_KEYS] === true
+  return isPlainObject((config as unknown as Record<symbol, unknown>)[PUSH_WITHOUT_KEYS])
+}
+
+/**
+ * The `push` block of a config without keys, resolved with these keys and
+ * subject (its other options as given); `null` when the config gave no
+ * such block. For `fakePush()` of `./testing`, which turns the sending on
+ * in a test process whose environment has no keys.
+ *
+ * @internal
+ */
+export function pushWithKeys(
+  config: ResolvedInboxConfig,
+  keys: { publicKey: string; privateKey: string; subject: string }
+): ResolvedInboxPush | null {
+  const block = (config as unknown as Record<symbol, unknown>)[PUSH_WITHOUT_KEYS]
+  if (!isPlainObject(block)) return null
+  const { push, problems } = resolvePush({ ...(block as unknown as InboxPushConfig), ...keys })
+  if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
+  return push
 }
 
 /**
@@ -654,6 +677,6 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 
   Object.defineProperty(resolved, RESOLVED, { value: true })
-  if (withoutKeys) Object.defineProperty(resolved, PUSH_WITHOUT_KEYS, { value: true })
+  if (withoutKeys) Object.defineProperty(resolved, PUSH_WITHOUT_KEYS, { value: config.push })
   return resolved
 }
