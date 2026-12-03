@@ -1,13 +1,15 @@
 // Adapted from inertiaui/notifications (js/preferences.ts: `createPreferencesStore`, `parsePreferences`, `receives`), MIT, © Protone Media B.V.
 import type { PreferencesResponse, PreferencesUpdate } from '../../wire.js'
-import { InboxAbortedError, InboxTimeoutError, type InboxHttp } from './http.js'
+import { InboxAbortedError, InboxTimeoutError, type HttpTimers, type InboxHttp } from './http.js'
+import { SECOND_REREAD_MS } from './inbox_store.js'
 
 /**
  * The user's preferences as the store holds them: `data` is the table the
  * server saved, with the choices still being saved shown on top. `idle`
  * before anything loaded (and after the user changed), `loading` during
- * the first load, `error` when it failed. A later load runs with the table
- * still on screen, and its failure keeps it there.
+ * the first load, `error` when the newest load failed. A later load runs
+ * with the table still on screen; when it fails, `error` comes with the
+ * table kept (`data` not null), and the switches still save.
  */
 export interface PreferencesState {
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -26,7 +28,13 @@ export interface PreferencesStore {
   subscribe(listener: () => void): () => void
   /** Reads the table from `GET {inbox url}/preferences`. Never rejects. */
   load(): Promise<void>
-  /** Shows a table the page already has (a page prop), without a request. */
+  /**
+   * Shows a table the page already has (a page prop, for the server
+   * render), without a request. Only while `idle`: once the store has
+   * loaded, or is loading, it does nothing, as a page prop restored from
+   * history is stale by nature. The component still calls `load()` after
+   * it, to read the current table.
+   */
   hydrate(data: PreferencesResponse): void
   /**
    * Turns a category on or off on a channel. Ignored for a locked
@@ -45,6 +53,13 @@ export interface PreferencesStoreOptions {
   url: () => string
   /** A switch could not be saved, and went back: the error toast. */
   onFailure?: (error: unknown) => void
+  /** The timer of the second re-read after a timeout; tests pass their own. */
+  timers?: HttpTimers
+}
+
+const realTimers: HttpTimers = {
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
 type Channel = PreferencesResponse['channels'][number]
@@ -193,7 +208,7 @@ export function createPreferencesStore(
 ): PreferencesStore {
   // Moves when the user changes, so that answers for the previous user are ignored.
   let generation = 0
-  // Moves with each load (and hydrate): only the newest one's answer counts.
+  // Moves with each load: only the newest one's answer counts.
   let request = 0
   let tick = 0
   // The loads (and hydrates) that went through, so a re-read knows it did.
@@ -209,6 +224,12 @@ export function createPreferencesStore(
   const acknowledged = new Map<string, { cell: Cell; at: number }>()
   let state: PreferencesState = IDLE
   const listeners = new Set<() => void>()
+  const timers = opts.timers ?? realTimers
+  // The waits before a second re-read, which a reset ends at once.
+  const waits = new Set<{ handle: unknown; done: () => void }>()
+  // The re-read on its way, and the one more asked for while it runs.
+  let rereading: Promise<boolean> | null = null
+  let queued: Promise<boolean> | null = null
 
   const update = (next: PreferencesState) => {
     state = next
@@ -228,19 +249,15 @@ export function createPreferencesStore(
     const current = generation
     const id = ++request
     const startedAt = tick
-    if (opts.url() === '') {
-      if (saved === null) update({ status: 'error', data: null })
-      return
-    }
+    // A failed load says so; a table already on screen stays.
+    const fail = () => update({ status: 'error', data: state.data })
+    if (opts.url() === '') return fail()
     if (saved === null) update({ status: 'loading', data: null })
     const running = (async () => {
       try {
         const answer = normalize(await http.preferences())
         if (current !== generation || id !== request) return
-        if (answer === null) {
-          if (saved === null) update({ status: 'error', data: null })
-          return
-        }
+        if (answer === null) return fail()
         // A switch saved after the request started keeps what the server
         // answered to the save: this read may predate it.
         const before = saved
@@ -253,9 +270,7 @@ export function createPreferencesStore(
         reads++
         show('ready')
       } catch {
-        if (current === generation && id === request && saved === null) {
-          update({ status: 'error', data: null })
-        }
+        if (current === generation && id === request) fail()
       }
     })()
     loading = running
@@ -264,11 +279,48 @@ export function createPreferencesStore(
   }
 
   /** Reads the table again, through any newer load; whether a read went through. */
-  async function reread(): Promise<boolean> {
+  async function readOnce(): Promise<boolean> {
     const before = reads
     await load()
     while (loading) await loading
     return reads > before
+  }
+
+  /**
+   * A re-read after a save without an answer. Saves that time out together
+   * share them: one asked while another runs waits for one more read after
+   * it (it may have been sent before the save's own request gave up), and
+   * every save asking meanwhile shares that one.
+   */
+  function reread(): Promise<boolean> {
+    if (rereading === null) {
+      const running: Promise<boolean> = readOnce().finally(() => {
+        if (rereading === running) rereading = null
+      })
+      rereading = running
+      return running
+    }
+    if (queued === null) {
+      const current = generation
+      const next: Promise<boolean> = rereading.then(() => {
+        if (queued === next) queued = null
+        return current === generation ? reread() : false
+      })
+      queued = next
+    }
+    return queued
+  }
+
+  /** Resolves after `ms`, or at once on a reset (the caller checks `generation`). */
+  function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const entry = { handle: null as unknown, done: resolve }
+      entry.handle = timers.setTimer(() => {
+        waits.delete(entry)
+        resolve()
+      }, ms)
+      waits.add(entry)
+    })
   }
 
   async function send(cell: Cell, key: string): Promise<void> {
@@ -278,25 +330,45 @@ export function createPreferencesStore(
     try {
       const answer = normalize(await http.savePreferences(bodyOf(cell, enabled)))
       if (current !== generation) return
-      // Only this switch: the answer may be older than another switch's save.
-      saved = withValue(saved!, cell, (answer && valueIn(answer, cell)) ?? enabled)
-      acknowledged.set(key, { cell, at: ++tick })
+      const value = answer === null ? undefined : valueIn(answer, cell)
+      if (value === undefined) {
+        // The server ignored the switch (no longer offered, or not a table):
+        // nothing says it was saved.
+        failure = new Error('The preferences answer left the switch out')
+      } else {
+        // Only this switch: the answer may be older than another switch's save.
+        saved = withValue(saved!, cell, value)
+        acknowledged.set(key, { cell, at: ++tick })
+        // It kept another value (a category locked meanwhile).
+        if (value !== enabled) failure = new Error('The preferences answer kept another value')
+      }
     } catch (error) {
       if (current !== generation) return
       if (error instanceof InboxTimeoutError) {
         // No answer in time: the server may have saved it all the same. The
-        // switch stays as the user left it while the table is read again;
-        // only a read that says otherwise (or no read at all) puts it back.
-        const read = await reread()
+        // switch stays as the user left it (and its queue waits) while the
+        // table is read again. A read that says "not applied" is followed
+        // by a second one a little later, as the slow request may still be
+        // committed (the inbox's rule); only then, or with no read at all,
+        // the switch goes back.
+        let read = await reread()
         if (current !== generation) return
+        if (read && valueIn(saved!, cell) !== enabled) {
+          await wait(SECOND_REREAD_MS)
+          if (current !== generation) return
+          read = await reread()
+          if (current !== generation) return
+        }
         if (!read || valueIn(saved!, cell) !== enabled) failure = error
       } else if (!(error instanceof InboxAbortedError)) {
         failure = error
       }
     }
-    if (failure !== null) opts.onFailure?.(failure)
-    // The user changed the switch again meanwhile, unless back to what the server has.
     const newest = wanted.get(key)?.value
+    // A newer choice of the switch reports for itself, or is what the
+    // server has: only the newest choice's failure is told.
+    if (failure !== null && newest === enabled) opts.onFailure?.(failure)
+    // The user changed the switch again meanwhile, unless back to what the server has.
     if (newest === enabled || newest === valueIn(saved!, cell)) wanted.delete(key)
     show()
     if (wanted.has(key)) await send(cell, key)
@@ -327,10 +399,10 @@ export function createPreferencesStore(
     },
     load,
     hydrate(data) {
+      // Only the first table: a load (on its way or done) is newer.
+      if (state.status !== 'idle') return
       const answer = normalize(data)
       if (answer === null) return
-      // A load on its way read the table before this page did.
-      request++
       saved = answer
       reads++
       show('ready')
@@ -355,6 +427,13 @@ export function createPreferencesStore(
       request++
       saved = null
       loading = null
+      rereading = null
+      queued = null
+      for (const entry of waits) {
+        timers.clearTimer(entry.handle)
+        entry.done()
+      }
+      waits.clear()
       wanted.clear()
       sending.clear()
       acknowledged.clear()

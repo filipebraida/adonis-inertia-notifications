@@ -2,6 +2,7 @@
 import { test } from '@japa/runner'
 
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
+import { SECOND_REREAD_MS } from '../../src/client/core/inbox_store.ts'
 import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
@@ -98,8 +99,11 @@ function make(url = BASE) {
   const store = createPreferencesStore(http, {
     url: () => url,
     onFailure: (error) => failures.push(error),
+    timers: clock,
   })
-  return { store, calls, clock, failures }
+  /** The requests of a method, in the order they were made. */
+  const gets = () => calls.filter(({ req }) => req.method === 'get')
+  return { store, calls, clock, failures, gets }
 }
 
 async function setup(initial: unknown = response({ inbox: true, mail: true })) {
@@ -181,8 +185,9 @@ test.group('preferences store', () => {
     await saving
     assert.deepEqual(data().groups, [])
 
-    store.hydrate(older as PreferencesResponse)
-    assert.deepEqual(data().groups, [])
+    const fresh = make()
+    fresh.store.hydrate(older as PreferencesResponse)
+    assert.deepEqual(fresh.store.getState().data!.groups, [])
   })
 
   test('hydrate shows the preferences a page passed, without a request', async ({ assert }) => {
@@ -198,23 +203,40 @@ test.group('preferences store', () => {
     assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: false, mail: true })
   })
 
-  test('hydrate wins over a load already on its way, and keeps a change being saved', async ({
+  test('hydrate does nothing while the first load runs: the load is not cancelled', async ({
+    assert,
+  }) => {
+    const { store, calls } = make()
+
+    const loading = store.load()
+    store.hydrate(response({ inbox: false, mail: false }))
+    assert.deepEqual(store.getState(), { status: 'loading', data: null })
+
+    calls[0].resolve(ok(response({ inbox: true, mail: true })))
+    await loading
+    assert.deepEqual(store.getState().data!.categories[0].channels, { inbox: true, mail: true })
+  })
+
+  test('hydrate does nothing once the table loaded, as a page prop from history is stale', async ({
     assert,
   }) => {
     const { store, calls, channels } = await setup()
 
-    const loading = store.load()
     const saving = store.setPreference('billing', 'mail', false)
-    store.hydrate(response({ inbox: false, mail: true }))
-    assert.deepEqual(channels('billing'), { inbox: false, mail: false })
+    calls[1].resolve(ok(response({ inbox: true, mail: false })))
+    await saving
 
-    calls[1].resolve(ok(response({ inbox: true, mail: true }, { inbox: false })))
-    await loading
+    store.hydrate(response({ inbox: true, mail: true }, { inbox: false }))
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
     assert.deepEqual(channels('comments'), { inbox: true })
 
-    calls[2].resolve(ok(response({ inbox: false, mail: false })))
-    await saving
-    assert.deepEqual(channels('billing'), { inbox: false, mail: false })
+    // Nor after a failed first load.
+    const failing = make()
+    const loading = failing.store.load()
+    failing.calls[0].resolve(failed)
+    await loading
+    failing.store.hydrate(response({ inbox: true, mail: true }))
+    assert.deepEqual(failing.store.getState(), { status: 'error', data: null })
   })
 
   test('shows a change at once and sends only that change', async ({ assert }) => {
@@ -320,7 +342,7 @@ test.group('preferences store', () => {
   test('sends nothing more when the user changed a switch back to what the server has', async ({
     assert,
   }) => {
-    const { store, calls, channels } = await setup()
+    const { store, calls, channels, failures } = await setup()
 
     const first = store.setPreference('billing', 'mail', false)
     const second = store.setPreference('billing', 'mail', true)
@@ -330,12 +352,14 @@ test.group('preferences store', () => {
 
     assert.deepEqual(channels('billing'), { inbox: true, mail: true })
     assert.lengthOf(calls, 2)
+    // The failed value is one the user had already given up: nothing to tell.
+    assert.lengthOf(failures, 0)
   })
 
   test('shows what the server saved when the newest change of a switch fails', async ({
     assert,
   }) => {
-    const { store, calls, channels } = await setup()
+    const { store, calls, channels, failures } = await setup()
 
     const first = store.setPreference('billing', 'mail', false)
     const second = store.setPreference('billing', 'mail', true)
@@ -346,6 +370,60 @@ test.group('preferences store', () => {
     await Promise.all([first, second])
 
     assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    assert.lengthOf(failures, 1)
+  })
+
+  test('no failure for a change while a newer one of the same switch is queued; that one reports for itself', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, channels, failures } = await setup()
+
+    // Off times out, on is queued; the re-read finds off applied, so on is sent.
+    const first = store.setPreference('billing', 'mail', false)
+    const second = store.setPreference('billing', 'mail', true)
+    clock.advance(1000)
+    await tick()
+    calls[2].resolve(ok(response({ inbox: true, mail: false })))
+    await tick()
+    assert.deepEqual(channels('billing'), { inbox: true, mail: true })
+    assert.lengthOf(failures, 0)
+
+    // The newest one fails: it reports, once.
+    calls[3].resolve(failed)
+    await Promise.all([first, second])
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    assert.lengthOf(failures, 1)
+  })
+
+  test('an answer that leaves the switch out goes back, with a failure', async ({ assert }) => {
+    const { store, calls, channels, channel, failures } = await setup()
+
+    // The server stopped offering mail for billing: it ignored the change.
+    const saving = store.setPreference('billing', 'mail', false)
+    calls[1].resolve(ok(response({ inbox: true })))
+    await saving
+    assert.deepEqual(channels('billing'), { inbox: true, mail: true })
+    assert.lengthOf(failures, 1)
+
+    // An answer that is not the table says nothing either.
+    const switching = store.setChannel('mail', false)
+    calls[2].resolve(ok({ saved: true }))
+    await switching
+    assert.isTrue(channel('mail'))
+    assert.lengthOf(failures, 2)
+  })
+
+  test('an answer with another value than the one sent goes to it, with a failure', async ({
+    assert,
+  }) => {
+    const { store, calls, channels, failures } = await setup()
+
+    // The category became locked meanwhile: the server keeps it on.
+    const saving = store.setPreference('billing', 'mail', false)
+    calls[1].resolve(ok(response({ inbox: true, mail: true })))
+    await saving
+    assert.deepEqual(channels('billing'), { inbox: true, mail: true })
+    assert.lengthOf(failures, 1)
   })
 
   test('keeps a change saved while the preferences loaded', async ({ assert }) => {
@@ -364,7 +442,7 @@ test.group('preferences store', () => {
     assert.deepEqual(channels('comments'), { inbox: false })
   })
 
-  test('a load again keeps the table on screen, and a failed one keeps it too', async ({
+  test('a failed reload says error and keeps the table; saves still work; a later load is ready again', async ({
     assert,
   }) => {
     const { store, calls, channels } = await setup()
@@ -373,8 +451,19 @@ test.group('preferences store', () => {
     assert.equal(store.getState().status, 'ready')
     calls[1].resolve(failed)
     await loading
-    assert.equal(store.getState().status, 'ready')
+    assert.equal(store.getState().status, 'error')
     assert.deepEqual(channels('billing'), { inbox: true, mail: true })
+
+    const saving = store.setPreference('billing', 'mail', false)
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    calls[2].resolve(ok(response({ inbox: true, mail: false })))
+    await saving
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+
+    const again = store.load()
+    calls[3].resolve(ok(response({ inbox: true, mail: false })))
+    await again
+    assert.equal(store.getState().status, 'ready')
   })
 
   test('turns a channel off for every category at once, and sends only that switch', async ({
@@ -475,7 +564,7 @@ test.group('preferences store', () => {
     assert.equal(store.getState().status, 'ready')
   })
 
-  test('a save without an answer in time that the server did not apply goes back, with a failure', async ({
+  test('a save without an answer in time still not applied at the second read goes back, with a failure', async ({
     assert,
   }) => {
     const { store, calls, clock, channels, failures } = await setup()
@@ -484,11 +573,92 @@ test.group('preferences store', () => {
     clock.advance(1000)
     await tick()
     calls[2].resolve(ok(response({ inbox: true, mail: true })))
+    await tick()
+
+    // Not applied yet: the slow request may still commit. The switch waits.
+    assert.lengthOf(calls, 3)
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    assert.lengthOf(failures, 0)
+
+    clock.advance(SECOND_REREAD_MS)
+    await tick()
+    assert.deepInclude(calls[3].req, { method: 'get', url: `${BASE}/preferences` })
+    calls[3].resolve(ok(response({ inbox: true, mail: true })))
     await saving
 
     assert.deepEqual(channels('billing'), { inbox: true, mail: true })
     assert.lengthOf(failures, 1)
     assert.instanceOf(failures[0], InboxTimeoutError)
+  })
+
+  test('a save without an answer in time that commits before the second read stays, without a failure', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, channels, failures } = await setup()
+
+    const saving = store.setPreference('billing', 'mail', false)
+    clock.advance(1000)
+    await tick()
+    calls[2].resolve(ok(response({ inbox: true, mail: true })))
+    await tick()
+    clock.advance(SECOND_REREAD_MS)
+    await tick()
+    calls[3].resolve(ok(response({ inbox: true, mail: false })))
+    await saving
+
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    assert.lengthOf(failures, 0)
+    assert.equal(store.getState().status, 'ready')
+  })
+
+  test('a user switch between the two reads of a save without an answer discards both', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, failures } = await setup()
+
+    const saving = store.setPreference('billing', 'mail', false)
+    clock.advance(1000)
+    await tick()
+    calls[2].resolve(ok(response({ inbox: true, mail: true })))
+    await tick()
+
+    store.reset()
+    clock.advance(SECOND_REREAD_MS)
+    await saving
+    await tick()
+
+    assert.lengthOf(calls, 3)
+    assert.lengthOf(failures, 0)
+    assert.deepEqual(store.getState(), { status: 'idle', data: null })
+    assert.equal(clock.pending(), 0)
+  })
+
+  test('saves timing out together share their re-reads: one more read after the one in flight, not one each', async ({
+    assert,
+  }) => {
+    const { store, clock, channels, channel, failures, gets } = await setup()
+
+    const saving = [
+      store.setPreference('billing', 'mail', false),
+      store.setPreference('comments', 'inbox', false),
+      store.setChannel('mail', false),
+    ]
+    clock.advance(1000)
+    await tick()
+    assert.lengthOf(gets(), 2)
+
+    const applied = ok(response({ inbox: true, mail: false }, { inbox: false }, false))
+    gets()[1].resolve(applied)
+    await tick()
+    assert.lengthOf(gets(), 3)
+    gets()[2].resolve(applied)
+    await Promise.all(saving)
+
+    assert.lengthOf(gets(), 3)
+    assert.lengthOf(failures, 0)
+    assert.deepEqual(channels('billing'), { inbox: true, mail: false })
+    assert.deepEqual(channels('comments'), { inbox: false })
+    assert.isFalse(channel('mail'))
   })
 
   test('a save without an answer in time whose re-read fails goes back, with a failure', async ({
@@ -504,12 +674,14 @@ test.group('preferences store', () => {
 
     assert.isTrue(channel('mail'))
     assert.lengthOf(failures, 1)
+    // The failed re-read is a failed reload: the table stays, with the error.
+    assert.equal(store.getState().status, 'error')
   })
 
   test('a switch changed back during a save without an answer still reads the truth', async ({
     assert,
   }) => {
-    const { store, calls, clock, channels } = await setup()
+    const { store, calls, clock, channels, failures } = await setup()
 
     const first = store.setPreference('billing', 'mail', false)
     const second = store.setPreference('billing', 'mail', true)
@@ -527,6 +699,27 @@ test.group('preferences store', () => {
     await Promise.all([first, second])
 
     assert.deepEqual(channels('billing'), { inbox: true, mail: true })
+    assert.lengthOf(failures, 0)
+  })
+
+  test('a user switch while re-reads are queued sends no more re-reads', async ({ assert }) => {
+    const { store, clock, failures, gets } = await setup()
+
+    const saving = [
+      store.setPreference('billing', 'mail', false),
+      store.setPreference('comments', 'inbox', false),
+    ]
+    clock.advance(1000)
+    await tick()
+    assert.lengthOf(gets(), 2)
+
+    store.reset()
+    gets()[1].resolve(ok(response({ inbox: true, mail: false })))
+    await Promise.all(saving)
+    await tick()
+
+    assert.lengthOf(gets(), 2)
+    assert.lengthOf(failures, 0)
   })
 
   test('forgets the preferences when the user changes, and ignores the answers for the previous user', async ({
@@ -592,7 +785,7 @@ test.group('preferences store', () => {
     store.hydrate(response({ inbox: true, mail: true }))
     assert.equal(heard, 1)
     unsubscribe()
-    store.hydrate(response({ inbox: false, mail: true }))
+    store.reset()
     assert.equal(heard, 1)
   })
 })

@@ -489,7 +489,7 @@ const REREAD_MAX = 25
  * How long a timed-out action whose re-read found it not applied waits
  * before reading once more: the slow request may still be committed.
  */
-const SECOND_REREAD_MS = 4_000
+export const SECOND_REREAD_MS = 4_000
 /** Groups whose mute the store remembers, for fetches read around it. */
 const MAX_MUTES = 500
 
