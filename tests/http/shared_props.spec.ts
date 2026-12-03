@@ -1079,6 +1079,16 @@ test.group('shareInbox | push', (group) => {
     return ctx
   }
 
+  /** Whether the context's response expired the device cookie. */
+  function forgot(ctx: HttpContext) {
+    const raw = ([] as string[]).concat((ctx.response.getHeader('set-cookie') as string[]) ?? [])
+    return raw.some(
+      (line) =>
+        line.startsWith(`${PUSH_DEVICE_COOKIE}=`) &&
+        /(Max-Age=(0|-1)|Expires=Thu, 01 Jan 1970)/i.test(line)
+    )
+  }
+
   /** The statements `fn` runs on the default connection. */
   async function statementsOf(db: any, fn: () => Promise<unknown>) {
     const statements: string[] = []
@@ -1141,6 +1151,9 @@ test.group('shareInbox | push', (group) => {
     assert.isTrue(value.push.subscribed)
     assert.lengthOf(statements, SHARED_STATEMENTS + 1, statements.join('\n'))
 
+    // This user's own device: the cookie is kept.
+    assert.isFalse(forgot(ctx))
+
     // Another user's device, or a cookie that is no hash: not this user's.
     for (const cookie of [endpointHash(hers.endpoint), 'not-a-hash']) {
       const other = await resolve(
@@ -1148,6 +1161,50 @@ test.group('shareInbox | push', (group) => {
       )
       assert.isFalse(other.push.subscribed, cookie)
     }
+  })
+
+  // Task 4 (option 3 of the ruling): a cookie no device of this user has is
+  // dead (another user's, removed on a sign-in of someone else, or removed
+  // from another device): the page forgets it, with no statement more.
+  test('forgets a device cookie no device of the signed-in user has', async ({ assert }) => {
+    const { db, manager } = await setup(PUSH)
+    const hers = subscription()
+    await manager.push.subscribe({ ...me, id: '2' }, hers, meta)
+
+    for (const cookie of [endpointHash(hers.endpoint), 'c'.repeat(64)]) {
+      const ctx = withDevice(makeCtx({ auth: withUser() }), cookie)
+      let value: any
+      const statements = await statementsOf(db, async () => {
+        value = await resolve(shareInbox(ctx).inbox)
+      })
+      assert.isFalse(value.push.subscribed)
+      assert.isTrue(forgot(ctx), cookie)
+      assert.lengthOf(statements, SHARED_STATEMENTS + 1, statements.join('\n'))
+    }
+    // Hers is still there: only the cookie is forgotten.
+    assert.lengthOf(await manager.push.devices({ ...me, id: '2' }), 1)
+  })
+
+  test('leaves the cookie alone without one, with a value that is no hash, or signed out', async ({
+    assert,
+  }) => {
+    const { manager } = await setup(PUSH)
+    const mine = subscription()
+    await manager.push.subscribe(me, mine, meta)
+
+    const none = makeCtx({ auth: withUser() })
+    await resolve(shareInbox(none).inbox)
+    assert.isFalse(forgot(none))
+
+    const garbage = withDevice(makeCtx({ auth: withUser() }), 'not-a-hash')
+    await resolve(shareInbox(garbage).inbox)
+    assert.isFalse(forgot(garbage))
+
+    // Signed out: the sign-out already handled the device, and the same
+    // user signing in again must find the cookie.
+    const guest = withDevice(makeCtx({ auth: { user: null } }), endpointHash(mine.endpoint))
+    assert.isNull(await resolve(shareInbox(guest).inbox))
+    assert.isFalse(forgot(guest))
   })
 
   // Fails open: a push table that is not there yet must not take the inbox prop down.
@@ -1161,6 +1218,8 @@ test.group('shareInbox | push', (group) => {
     assert.isNotNull(value)
     assert.isFalse(value.push.subscribed)
     assert.equal(value.push.publicKey, keys.publicKey)
+    // Not knowing is not "dead": the cookie is kept.
+    assert.isFalse(forgot(ctx))
   })
 
   test('the worker url follows the prefix the routes were registered with', async ({ assert }) => {

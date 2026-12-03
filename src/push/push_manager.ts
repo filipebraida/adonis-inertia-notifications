@@ -2,6 +2,7 @@
 // subscription by its endpoint hash, the most a person keeps, the device list
 // and the device cookie (`src/Push.php`, `src/Http/Controllers/PushController.php`).
 import { createHash } from 'node:crypto'
+import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
@@ -73,6 +74,25 @@ export function endpointHash(endpoint: string): string {
 /** A cookie value that can be an endpoint hash, or `null`. */
 export function asEndpointHash(value: unknown): string | null {
   return typeof value === 'string' && HASH.test(value) ? value : null
+}
+
+/**
+ * The endpoint hash this browser's device cookie holds, or `null`: a
+ * cookie the app did not sign, or that holds anything but a hash, counts
+ * as none.
+ */
+export function deviceCookieOf(ctx: HttpContext): string | null {
+  try {
+    return asEndpointHash(ctx.request.cookie(PUSH_DEVICE_COOKIE))
+  } catch {
+    // A partial context (an error page) may have no cookie parser.
+    return null
+  }
+}
+
+/** Forgets this browser's device cookie (on this response). */
+export function clearDeviceCookie(ctx: HttpContext): void {
+  ctx.response.clearCookie(PUSH_DEVICE_COOKIE, { httpOnly: true, sameSite: 'lax' })
 }
 
 /** What `subscribe` needs besides the browser's subscription. */
@@ -371,6 +391,82 @@ export class PushManager {
     }
   }
 
+  /**
+   * Stops this browser receiving pushes: removes the device its cookie
+   * points to, whoever owns it, and forgets the cookie. What the sign-out
+   * listener does (`session_auth:logged_out`), for an app's own flows: a
+   * token guard, a custom sign-out.
+   *
+   * The cookie is forgotten at once, on this response, before anything is
+   * awaited. The promise resolves once the row is removed, so a flow that
+   * awaits it before answering is done with it. It never rejects: a
+   * failure is logged (with neither the endpoint nor a key) and the flow
+   * goes on. Nothing happens without a cookie, or while push is off.
+   */
+  forgetDevice(ctx: HttpContext): Promise<void> {
+    if (!this.enabled) return Promise.resolve()
+    const hash = deviceCookieOf(ctx)
+    if (hash === null) return Promise.resolve()
+    try {
+      clearDeviceCookie(ctx)
+    } catch (error) {
+      this.#logForget(error)
+    }
+    return this.#track(async () => {
+      await this.db.connection().from(this.config.pushTable).where('endpoint_hash', hash).delete()
+    })
+  }
+
+  /**
+   * On a sign-in: removes the device of this endpoint hash when it is not
+   * the signing-in owner's (any device when `owner` is `null`, an owner
+   * that cannot be named). One statement. Never rejects; `settled()`
+   * waits for it.
+   *
+   * @internal The sign-in listener.
+   */
+  forgetForeignDevice(
+    hash: string,
+    owner: Pick<NotifiableRef, 'type' | 'id'> | null
+  ): Promise<void> {
+    const valid = asEndpointHash(hash)
+    if (!this.enabled || valid === null) return Promise.resolve()
+    return this.#track(async () => {
+      const query = this.db.connection().from(this.config.pushTable).where('endpoint_hash', valid)
+      if (owner !== null) {
+        const scope = personScope({ ...owner, tenantId: null })
+        query.whereNot((q) =>
+          q
+            .where('notifiable_type', scope.notifiable_type)
+            .where('notifiable_id', scope.notifiable_id)
+        )
+      }
+      await query.delete()
+    })
+  }
+
+  /** Runs `work` now, counted by `settled()`; a failure is logged, never thrown. */
+  #track(work: () => Promise<void>): Promise<void> {
+    const running = (async () => {
+      try {
+        await work()
+      } catch (error) {
+        this.#logForget(error)
+      }
+    })()
+    this.#inFlight.add(running)
+    void running.finally(() => this.#inFlight.delete(running))
+    return running
+  }
+
+  /** Logged by the error's name and message only: never the endpoint or a key. */
+  #logForget(error: unknown) {
+    this.logger?.error(
+      { err: { name: (error as Error)?.name, message: redacted(error) } },
+      'adonis-inertia-notifications: failed to forget the push device of this browser'
+    )
+  }
+
   /** Removes the person's subscription of this endpoint; whether there was one. */
   async unsubscribe(target: NotifiableRef, endpoint: string): Promise<boolean> {
     if (typeof endpoint !== 'string') return false
@@ -514,6 +610,17 @@ function personScope(target: NotifiableRef): PersonScope {
     }
   }
   return scope
+}
+
+/**
+ * An error's message without a URL in it: a driver's message may quote a
+ * statement or a value, and a device's endpoint is a capability.
+ *
+ * @internal
+ */
+export function redacted(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.replace(/https?:\/\/\S+/g, '[url]')
 }
 
 /** The rows a delete removed: drivers answer a number, or an array holding it. */

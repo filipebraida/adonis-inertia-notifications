@@ -1,23 +1,19 @@
 import type { HttpContext } from '@adonisjs/core/http'
 
-import { asEndpointHash, PUSH_DEVICE_COOKIE } from '../push/push_manager.js'
-
-/** One year, in seconds. */
-const ONE_YEAR = 365 * 24 * 60 * 60
+import { clearDeviceCookie, deviceCookieOf, PUSH_DEVICE_COOKIE } from '../push/push_manager.js'
 
 /**
  * The endpoint hash this browser's device cookie holds, or `null`: a
  * cookie the app did not sign, or that holds anything but a hash, counts
  * as none.
  */
-export function deviceHashOf(ctx: HttpContext): string | null {
-  try {
-    return asEndpointHash(ctx.request.cookie(PUSH_DEVICE_COOKIE))
-  } catch {
-    // A partial context (an error page) may have no cookie parser.
-    return null
-  }
-}
+export const deviceHashOf: (ctx: HttpContext) => string | null = deviceCookieOf
+
+/** Forgets this browser's subscription. */
+export const forgetDevice: (ctx: HttpContext) => void = clearDeviceCookie
+
+/** One year, in seconds. */
+const ONE_YEAR = 365 * 24 * 60 * 60
 
 /** Remembers this browser's subscription: a signed, `httpOnly`, `sameSite: lax` cookie for a year. */
 export function rememberDevice(ctx: HttpContext, hash: string): void {
@@ -26,11 +22,6 @@ export function rememberDevice(ctx: HttpContext, hash: string): void {
     sameSite: 'lax',
     maxAge: ONE_YEAR,
   })
-}
-
-/** Forgets this browser's subscription. */
-export function forgetDevice(ctx: HttpContext): void {
-  ctx.response.clearCookie(PUSH_DEVICE_COOKIE, { httpOnly: true, sameSite: 'lax' })
 }
 
 /**

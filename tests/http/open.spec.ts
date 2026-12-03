@@ -8,7 +8,7 @@ import { v7 } from 'uuid'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
-import type { NotifiableRef } from '../../src/types.js'
+import type { InboxBroadcaster, InboxCounts, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -24,7 +24,7 @@ async function fakeAuth(ctx: HttpContext, next: NextFn) {
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
 const servers: HttpServer[] = []
 
-async function setup() {
+async function setup(opts: { tenants?: boolean } = {}) {
   const { app, db } = await setupApp()
   apps.push(app)
   const router = await app.container.make('router')
@@ -35,6 +35,16 @@ async function setup() {
   servers.push(httpServer)
 
   const manager = await app.container.make('inbox.manager')
+  // The tenant of a request comes from a header (an app's subdomain, say).
+  if (opts.tenants) manager.resolveContextUsing((ctx) => ctx.request.header('x-tenant') ?? null)
+  const changed: Array<{ target: NotifiableRef; counts: InboxCounts; change: unknown }> = []
+  const broadcaster: InboxBroadcaster = {
+    arrived: () => {},
+    changed: (target, payload) => {
+      changed.push({ target, counts: payload.counts, change: payload.change })
+    },
+  }
+  manager.setBroadcaster(broadcaster)
   const hooks = manager[INBOX_TEST_HOOKS]()
   const bump = (id: string) =>
     db.transaction(async (trx) => {
@@ -42,8 +52,11 @@ async function setup() {
       return hooks.bump(trx, row, {})
     })
   const request = supertest(httpServer)
-  const get = (user: string, url: string) => request.get(PREFIX + url).set('x-user-id', user)
-  return { manager, bump, get }
+  const get = (user: string, url: string, tenant?: string) => {
+    const req = request.get(PREFIX + url).set('x-user-id', user)
+    return tenant ? req.set('x-tenant', tenant) : req
+  }
+  return { manager, bump, get, changed }
 }
 
 test.group('GET /:id/open with an id the row no longer has', (group) => {
@@ -104,5 +117,123 @@ test.group('GET /:id/open with an id the row no longer has', (group) => {
     const { get } = await setup()
     const res = await get('1', `/${v7()}/open`)
     assert.equal(res.status, 404)
+  })
+})
+
+/**
+ * Decision 10 of Stage 5: a link (a push, an e-mail) opens the item in
+ * whichever tenant of its owner it is, while the request's current tenant
+ * is another one. Still only the owner's (type and id).
+ */
+test.group('GET /:id/open across tenants', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const inAcme: NotifiableRef = { type: 'users', id: '1', tenantId: 'acme' }
+  const inGlobex: NotifiableRef = { type: 'users', id: '1', tenantId: 'globex' }
+
+  test("opens the owner's item of another tenant and marks it read there", async ({ assert }) => {
+    const { manager, get } = await setup({ tenants: true })
+    const row = await manager.store(inAcme, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+
+    const res = await get('1', `/${row!.id}/open`, 'globex')
+
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.location, '/inv/1')
+    assert.isNotNull((await manager.find(inAcme, row!.id))!.readAt)
+  })
+
+  test('also with no current tenant, and from a tenant to none', async ({ assert }) => {
+    const { manager, get } = await setup({ tenants: true })
+    const tenanted = await manager.store(inAcme, InboxMessage.make('A').type('test').url('/a'))
+    const plain = await manager.store(me, InboxMessage.make('B').type('test').url('/b'))
+
+    const fromNone = await get('1', `/${tenanted!.id}/open`)
+    assert.equal(fromNone.headers.location, '/a')
+    const fromAcme = await get('1', `/${plain!.id}/open`, 'acme')
+    assert.equal(fromAcme.headers.location, '/b')
+    assert.isNotNull((await manager.find(inAcme, tenanted!.id))!.readAt)
+    assert.isNotNull((await manager.find(me, plain!.id))!.readAt)
+  })
+
+  test('follows an id the row had before it moved, in another tenant', async ({ assert }) => {
+    const { manager, bump, get } = await setup({ tenants: true })
+    const row = await manager.store(inAcme, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+    const moved = await bump(row!.id)
+
+    const res = await get('1', `/${row!.id}/open`, 'globex')
+
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.location, '/inv/1')
+    assert.isNotNull((await manager.find(inAcme, moved.id))!.readAt)
+  })
+
+  test("wakes an ended snooze in the item's own tenant before marking it read", async ({
+    assert,
+  }) => {
+    const { manager, get } = await setup({ tenants: true })
+    const row = await manager.store(inAcme, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+    await manager.snooze(inAcme, [row!.id], new Date(Date.now() - 30_000))
+
+    const res = await get('1', `/${row!.id}/open`, 'globex')
+    assert.equal(res.status, 302)
+
+    assert.equal(await manager.wake(inAcme), 0)
+    const rows = await manager.query(inAcme)
+    assert.lengthOf(rows, 1)
+    assert.notEqual(rows[0].id, row!.id)
+    assert.isNull(rows[0].snoozedUntil)
+    assert.isNotNull(rows[0].readAt)
+  })
+
+  // The risk of decision 10: without the tenant filter, the owner filter
+  // is all that keeps this from reading another user's rows.
+  test("another owner's item, in any tenant, is not found", async ({ assert }) => {
+    const { manager, bump, get } = await setup({ tenants: true })
+    const sophie: NotifiableRef = { type: 'users', id: '2', tenantId: 'acme' }
+    const hers = await manager.store(sophie, InboxMessage.make('Hers').type('test').url('/h'))
+    const moved = await manager.store(sophie, InboxMessage.make('Moved').type('test').url('/m'))
+    await bump(moved!.id)
+    const admin: NotifiableRef = { type: 'admins', id: '1', tenantId: 'acme' }
+    const admins = await manager.store(admin, InboxMessage.make('Admin').type('test').url('/a'))
+
+    for (const tenant of ['acme', 'globex', undefined]) {
+      for (const id of [hers!.id, moved!.id, admins!.id]) {
+        const res = await get('1', `/${id}/open`, tenant)
+        assert.equal(res.status, 404, `${id} ${tenant}`)
+      }
+    }
+    assert.isNull((await manager.find(sophie, hers!.id))!.readAt)
+    assert.isNull((await manager.find(admin, admins!.id))!.readAt)
+  })
+
+  test('an unknown id answers 404 from any tenant', async ({ assert }) => {
+    const { get } = await setup({ tenants: true })
+    const res = await get('1', `/${v7()}/open`, 'globex')
+    assert.equal(res.status, 404)
+  })
+
+  // The read happens in the row's tenant: its tabs hear it with that
+  // tenant's counts; nothing reaches the current tenant, and the redirect
+  // carries no counts at all.
+  test("announces the read to the item's own tenant only", async ({ assert }) => {
+    const { manager, get, changed } = await setup({ tenants: true })
+    const row = await manager.store(inAcme, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+    await manager.store(inAcme, InboxMessage.make('Other').type('test'))
+    await manager.store(inGlobex, InboxMessage.make('Here').type('test'))
+    await manager.store(inGlobex, InboxMessage.make('Here too').type('test'))
+    await manager.store(inGlobex, InboxMessage.make('And here').type('test'))
+    changed.length = 0
+
+    const res = await get('1', `/${row!.id}/open`, 'globex')
+    assert.equal(res.status, 302)
+    assert.notInclude(JSON.stringify(res.body ?? {}), 'unread')
+
+    assert.lengthOf(changed, 1)
+    assert.deepEqual(changed[0].target, inAcme)
+    assert.equal(changed[0].counts.unread, 1)
+    assert.deepEqual(await manager.counts(inGlobex).then((c) => c.unread), 3)
   })
 })

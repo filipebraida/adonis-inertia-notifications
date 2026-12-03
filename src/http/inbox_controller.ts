@@ -482,12 +482,30 @@ export class InboxController {
    * whose snooze ended resolves to the woken row (by its previous id) and
    * marks that one read. Marked first, the page it redirects to would wake
    * it back as unread.
+   *
+   * The item is found in whichever tenant of its owner it is (decision 10
+   * of Stage 5, as the reference's `InboxController::open` does across
+   * teams): a push or an e-mail of one tenant may be opened while
+   * another is current. The lookup is still by the owner's type and id,
+   * so another person's id answers 404 from any tenant. The item's own
+   * tenant is then woken and the read happens there: its tabs hear it with
+   * that tenant's counts, and the current tenant's hear nothing; the
+   * redirect carries no counts. For an item of the current tenant this
+   * costs what it did before.
    */
   open = this.#handle(async (ctx, target) => {
     await this.manager.wake(target)
-    const row = await this.manager.findByAnyId(target, ctx.params.id)
+    let row = await this.manager.findByAnyId(target, ctx.params.id, { anyTenant: true })
     if (!row) throw new HttpStop(404, 'Not found')
-    await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx))
+    let owner = target
+    const tenantId = row.tenantId === '' ? null : row.tenantId
+    if (tenantId !== (target.tenantId ?? null)) {
+      owner = { type: target.type, id: target.id, tenantId }
+      await this.manager.wake(owner)
+      row = await this.manager.findByAnyId(owner, ctx.params.id)
+      if (!row) throw new HttpStop(404, 'Not found')
+    }
+    await this.manager.mark(owner, [row.id], 'read', this.#exceptUid(ctx))
     ctx.response.redirect().toPath(safeUrl(row.data.url))
   })
 

@@ -355,6 +355,17 @@ function rootTransaction(trx: TransactionClientContract): { executionPromise: Pr
   return current
 }
 
+/**
+ * The rows of a target's owner in every tenant: by type and id only, never
+ * wider (no tenant filter must never mean no owner filter).
+ */
+function personQuery(target: NotifiableRef): InboxQuery {
+  const scope = ownerScope(target)
+  return InboxNotification.query()
+    .where('notifiable_type', scope.notifiable_type)
+    .where('notifiable_id', scope.notifiable_id)
+}
+
 /** The owner of a row, as a target (no tenant is stored as ''). */
 function ownerOf(row: Pick<InboxNotification, 'notifiableType' | 'notifiableId' | 'tenantId'>) {
   return {
@@ -2509,18 +2520,27 @@ export class InboxManager {
    * live in the `collapsed` JSON column, which is read in JS over the
    * owner's {@link PREVIOUS_ID_SCAN} most recent rows: JSON SQL differs per
    * database, and a row that moved to the top is among the newest anyway.
+   *
+   * `anyTenant` looks in every tenant of the owner (by type and id only;
+   * the `open` route, decision 10 of Stage 5): the row answered carries its
+   * own `tenantId`, and writes about it go through that tenant.
    */
-  async findByAnyId(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
-    const current = await this.find(target, id)
+  async findByAnyId(
+    target: NotifiableRef,
+    id: string,
+    opts: { anyTenant?: boolean } = {}
+  ): Promise<InboxNotification | null> {
+    const owned = () => (opts.anyTenant ? personQuery(target) : inboxQuery(target))
+    const current = await owned().where('id', id).first()
     if (current) return current
     // Only the two columns the scan needs: `data` can be large, and only
     // the one row that matches is read whole.
-    const recent = await inboxQuery(target)
+    const recent = await owned()
       .select('id', 'collapsed')
       .orderBy('id', 'desc')
       .limit(PREVIOUS_ID_SCAN)
     const match = recent.find((row) => row.collapsed?.ids?.includes(id))
-    return match ? this.find(target, match.id) : null
+    return match ? owned().where('id', match.id).first() : null
   }
 
   /**

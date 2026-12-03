@@ -11,6 +11,7 @@ import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
 import { PushSubscription } from '../src/push/models/push_subscription.js'
 import { vapidKeyProblem } from '../src/push/keys.js'
+import { registerSessionListeners } from '../src/push/session_listeners.js'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import { assertTabMetaSupported } from '../src/inbox/inbox_query.js'
 import { createThrottle, type LimiterManagerLike } from '../src/inbox/throttle.js'
@@ -181,6 +182,15 @@ export default class NotificationsProvider {
     const problem = vapidKeyProblem(push.publicKey, push.privateKey)
     if (problem !== null) throw new E_INBOX_INVALID_CONFIG([problem])
     manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))
+    // A shared browser stops receiving the previous person's pushes on a
+    // sign-out or another user's sign-in (decision 13 of Stage 5): by event
+    // name, without importing @adonisjs/auth.
+    registerSessionListeners(
+      await this.app.container.make('emitter'),
+      manager.push,
+      manager.config.notifiableType,
+      await this.app.container.make('logger')
+    )
     // A push is translated in the app's default locale (a stored row
     // carries none), when the app has @adonisjs/i18n; resolved on the
     // first push, not at boot.

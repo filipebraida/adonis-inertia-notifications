@@ -95,6 +95,9 @@ copyright (c) Protone Media B.V.:
   skips the ones of another host or VAPID key (`src/push/sender.ts`, its
   `WebPush/PushSender.php`), and when a stored notification is pushed (its
   `Push::shouldPush`, in `InboxManager`);
+- forgetting the device of a shared browser when its user signs out or
+  another user signs in (`src/push/session_listeners.ts`, the reference's
+  `Listeners/ForgetPushDevice.php`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is
