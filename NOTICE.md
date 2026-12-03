@@ -47,6 +47,12 @@ copyright (c) Protone Media B.V.:
   stacked actors (the reference's `NotificationItem.tsx`), and the snooze
   times below the selection bar (its `SelectionBar.tsx`), with the classes
   of those parts (its `classes.ts`);
+- the preferences store in the browser (`src/client/core/preferences_store.ts`):
+  saving each switch on its own and at once, the newest choice last, keeping
+  saves that landed during a load, putting a failed switch back with its
+  toast, forgetting the previous user's answers (the reference's
+  `createPreferencesStore`), reading the answer (its `parsePreferences`) and
+  `receives`;
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

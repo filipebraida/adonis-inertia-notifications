@@ -5,6 +5,8 @@ import {
   type ItemResponse,
   type ListResponse,
   type MutesResponse,
+  type PreferencesResponse,
+  type PreferencesUpdate,
 } from '../../wire.js'
 import type { InertiaBindings } from './inertia.js'
 
@@ -154,6 +156,16 @@ export class InboxHttp {
   /** Ends the mute of a thread by its group (`DELETE /mutes`); idempotent. */
   unmuteGroup(group: string): Promise<ChangeResponse> {
     return this.send('delete', this.path('mutes'), { group })
+  }
+
+  /** The user's preferences table (`GET /preferences`); 404 while preferences are off. */
+  preferences(): Promise<PreferencesResponse> {
+    return this.send('get', this.path('preferences'))
+  }
+
+  /** Saves the given choices (`POST /preferences`); answers the whole table. */
+  savePreferences(update: PreferencesUpdate): Promise<PreferencesResponse> {
+    return this.send('post', this.path('preferences'), update)
   }
 
   /** Marks the given items seen; available whatever `selectable` says. At most 100 ids. */

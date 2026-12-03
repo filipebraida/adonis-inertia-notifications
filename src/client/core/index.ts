@@ -28,6 +28,8 @@ export { InboxAbortedError, InboxHttpError, InboxTimeoutError } from './http.js'
 // action's toast stays away while it is on screen.
 export { claimActionErrors } from './action_error_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
+export { isLocked, receives } from './preferences_store.js'
+export type { PreferencesState, PreferencesStore } from './preferences_store.js'
 export type {
   InboxApi,
   InboxBatchAction,

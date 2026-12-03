@@ -127,6 +127,8 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_show_new: '{count} new',
   inbox_view_all: 'View all notifications',
   inbox_update_failed: 'The notification could not be updated.',
+  // A preference switch that could not be saved (it went back).
+  inbox_preferences_save_failed: 'Your preferences could not be saved.',
   inbox_dismiss_error: 'Dismiss',
   // The list page: its button of the next page, and its day headings.
   inbox_load_more: 'Load more',

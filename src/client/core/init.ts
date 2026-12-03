@@ -1,11 +1,12 @@
 import type { InboxSharedProp } from '../../wire.js'
 import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
-import { connectActionErrorToasts } from './action_error_toasts.js'
+import { connectActionErrorToasts, preferencesFailureToast } from './action_error_toasts.js'
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
 import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from './http.js'
-import { createInboxApi, type InboxApi } from './inbox_store.js'
+import { createInboxApi, onInboxReset, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
+import { createPreferencesStore, type PreferencesStore } from './preferences_store.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
 import {
   connectToastSources,
@@ -82,6 +83,12 @@ export interface RuntimeOptions {
 export interface NotificationsClient {
   inbox: InboxApi
   toast: ToastApi
+  /**
+   * The user's preferences table, loaded from the inbox's routes (which
+   * answer 404 while the app has no `preferences`). Forgotten when the
+   * inbox becomes someone else's.
+   */
+  preferences: PreferencesStore
   /**
    * Changes options without re-creating the client (a Storybook story
    * switching error toasts on, say). The previous listeners are removed
@@ -198,6 +205,11 @@ export function initNotifications(
     timeout: requestTimeout,
   })
   const inbox = createInboxApi(http, { bindings })
+  const preferences = createPreferencesStore(http, {
+    // No url once destroyed: a table still on screen loads nothing more.
+    url: () => (destroyed ? '' : inbox.store.getSnapshot().url),
+    onFailure: preferencesFailureToast(toast),
+  })
 
   let lastProp: InboxSharedProp | null = null
   const disposers: Array<() => void> = []
@@ -215,6 +227,9 @@ export function initNotifications(
     // A failed action with no list on screen to say so (a toast's action
     // with the panel closed) is told by a toast.
     disposers.push(connectActionErrorToasts(inbox, toast))
+    // Another user (or tenant), or a logout: the table and the answers on
+    // their way were someone else's.
+    disposers.push(onInboxReset(inbox, () => preferences.reset()))
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readProp(props, sharedProp)
@@ -281,6 +296,7 @@ export function initNotifications(
   const client: NotificationsClient = {
     inbox,
     toast,
+    preferences,
     bindings,
     configure(changes) {
       if (destroyed) return
@@ -308,6 +324,7 @@ export function initNotifications(
       toast.destroy()
       // Answers in flight land nowhere, and later inbox calls do nothing.
       inbox.destroy()
+      preferences.reset()
       if (active?.client === client) active = null
     },
   }

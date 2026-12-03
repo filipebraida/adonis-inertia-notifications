@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`
+// and `preferencesStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
 import { trans } from '../ui/translations.js'
 import { isRetiredFailure, type InboxApi } from './inbox_store.js'
 import type { ToastApi } from './toast_store.js'
@@ -8,6 +9,12 @@ import type { ToastApi } from './toast_store.js'
  * a second one while the toast is open replaces it instead of stacking.
  */
 export const ACTION_ERROR_TOAST_ID = 'inbox:update-failed'
+
+/**
+ * The id of the toast of a preference that could not be saved: failures in
+ * a row (two switches, a retry) replace it instead of stacking.
+ */
+export const PREFERENCES_ERROR_TOAST_ID = 'inbox:preferences-save-failed'
 
 /** How many surfaces on screen show `actionError` themselves, per inbox. */
 const claims = new WeakMap<InboxApi, number>()
@@ -76,4 +83,17 @@ export function connectActionErrorToasts(inbox: InboxApi, toast: ToastApi): () =
     announced.add(error)
     toast.error(trans('inbox_update_failed'), { id: ACTION_ERROR_TOAST_ID })
   })
+}
+
+/**
+ * The preferences store's `onFailure`: a switch could not be saved and went
+ * back, which the table does not say by itself. As in the reference, the
+ * text is the `inbox_preferences_save_failed` translation, read at the time
+ * of the failure, whatever the status (the inbox's own requests never raise
+ * the generic error toasts).
+ */
+export function preferencesFailureToast(toast: ToastApi): () => void {
+  return () => {
+    toast.error(trans('inbox_preferences_save_failed'), { id: PREFERENCES_ERROR_TOAST_ID })
+  }
 }
