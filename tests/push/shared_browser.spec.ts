@@ -109,6 +109,18 @@ async function setup(inbox: InboxConfig = PUSH()) {
     return { ok: true }
   })
   // A user model with `withInbox()`, whose inbox target it names itself.
+  // Signs in whatever user object the test set (one the JSON body cannot carry).
+  const next: { user: unknown } = { user: null }
+  router.post('/login-next', (ctx) => {
+    void emitter.emit(LOGIN_SUCCEEDED_EVENT as any, {
+      ctx,
+      guardName: 'web',
+      sessionId: 'session',
+      user: next.user,
+      rememberMeToken: undefined,
+    })
+    return { ok: true }
+  })
   router.post('/login-as/:id/:target', (ctx) => {
     const user = {
       id: Number(ctx.params.id),
@@ -169,7 +181,15 @@ async function setup(inbox: InboxConfig = PUSH()) {
   }
   const logText = () => logged.map((entry) => JSON.stringify(entry.args)).join('\n')
 
-  return { app, db, emitter, manager, as, subscribe, rows, owners, logged, logText }
+  /** Signs `user` in on the browser of `cookie`, as the guard does, and waits for the listener. */
+  async function signIn(user: unknown, cookie: string) {
+    next.user = user
+    const res = await as(null, cookie).post('/login-next')
+    if (res.status !== 200) throw new Error(`sign-in answered ${res.status}`)
+    await manager.push.settled()
+  }
+
+  return { app, db, emitter, manager, as, subscribe, signIn, rows, owners, logged, logText }
 }
 
 function deviceCookie(res: { headers: Record<string, unknown> }) {
@@ -238,7 +258,7 @@ test.group('Push | shared browser', (group) => {
     assert.deepEqual(await owners(), ['users:1'])
   })
 
-  test("another user's sign-in removes the device at once; the next page forgets the cookie", async ({
+  test("another user's sign-in removes the device at once; the stale cookie is only read", async ({
     assert,
   }) => {
     const { as, subscribe, manager, owners } = await setup()
@@ -251,11 +271,18 @@ test.group('Push | shared browser', (group) => {
     assert.deepEqual(await owners(), ['users:1'])
 
     // The cookie still names Sophie's (now removed) device: the next page
-    // of the user signed in says "not subscribed" and forgets it.
+    // of the user signed in says "not subscribed" and leaves the cookie to
+    // the routes that own it (fix round 1).
     const page = await as('1', sophies.cookie).get('/page')
     assert.equal(page.status, 200)
     assert.isFalse(page.body.inbox.push.subscribed)
-    assert.isTrue(forgot(page))
+    assert.isNull(deviceCookie(page))
+
+    // Turning push on again here moves the cookie to the new device.
+    const again = await as('1', sophies.cookie).post(`${PREFIX}/push/subscribe`, browser())
+    assert.equal(again.status, 200)
+    assert.isFalse(forgot(again))
+    assert.isNotNull(deviceCookie(again))
   })
 
   test('the same user signing in again keeps the device and its cookie', async ({ assert }) => {
@@ -399,5 +426,144 @@ test.group('Push | shared browser', (group) => {
   test('the event names are the session guard’s', ({ assert }) => {
     assert.equal(LOGIN_SUCCEEDED_EVENT, 'session_auth:login_succeeded')
     assert.equal(LOGGED_OUT_EVENT, 'session_auth:logged_out')
+  })
+
+  // Fix round 1, I-2: an app that names its owners another way
+  // (`resolveNotifiableUsing`) tells the sign-in who the user is.
+  test('push.ownerOf decides who signs in, for an app with its own notifiable rule', async ({
+    assert,
+  }) => {
+    const { manager, subscribe, signIn, owners, logged } = await setup({
+      push: {
+        ...generateVapidKeys(),
+        subject: 'mailto:ops@acme.test',
+        ownerOf: (user) => ({ type: 'members', id: `m${(user as { id: number }).id}` }),
+      },
+    })
+    manager.resolveNotifiableUsing((ctx) => {
+      const id = ctx.request.header('x-user-id')
+      return id ? { type: 'members', id: `m${id}` } : null
+    })
+    const here = await subscribe('1')
+    assert.deepEqual(await owners(), ['members:m1'])
+
+    await signIn({ id: 1 }, here.cookie)
+    assert.deepEqual(await owners(), ['members:m1'])
+
+    await signIn({ id: 2 }, here.cookie)
+    assert.deepEqual(await owners(), [])
+    assert.lengthOf(
+      logged.filter((entry) => entry.level === 'warn'),
+      0,
+      'no warning with the hook'
+    )
+  })
+
+  test('without push.ownerOf, a custom notifiable resolver is warned about once', async ({
+    assert,
+  }) => {
+    const { manager, subscribe, signIn, logged } = await setup()
+    const here = await subscribe('1')
+    // No resolver: the default rule is the app's rule, nothing to say.
+    await signIn({ id: 1 }, here.cookie)
+    const warnings = () =>
+      logged.filter(
+        (entry) => entry.level === 'warn' && JSON.stringify(entry.args).includes('push.ownerOf')
+      )
+    assert.lengthOf(warnings(), 0)
+
+    manager.resolveNotifiableUsing((ctx) => {
+      const id = ctx.request.header('x-user-id')
+      return id ? { type: 'users', id } : null
+    })
+    await signIn({ id: 1 }, here.cookie)
+    await signIn({ id: 1 }, here.cookie)
+    assert.lengthOf(warnings(), 1)
+  })
+
+  // Fix round 1, M-2: a user the sign-in cannot name is someone else: the
+  // device of the cookie goes (fail towards privacy).
+  test('a signing-in user that cannot be named removes the device', async ({ assert }) => {
+    const long = 'x'.repeat(101)
+    const cases: Array<
+      [string, InboxConfig['push'] extends infer P ? Partial<P> : never, unknown]
+    > = [
+      [
+        'ownerOf throws',
+        {
+          ownerOf: () => {
+            throw new Error('no')
+          },
+        },
+        { id: 1 },
+      ],
+      [
+        'ownerOf rejects',
+        {
+          ownerOf: async () => {
+            throw new Error('no')
+          },
+        },
+        { id: 1 },
+      ],
+      ['ownerOf answers null', { ownerOf: () => null }, { id: 1 }],
+      ['ownerOf answers no id', { ownerOf: () => ({ type: 'users' }) as any }, { id: 1 }],
+      ['ownerOf answers a long id', { ownerOf: () => ({ type: 'users', id: long }) }, { id: 1 }],
+      [
+        'inboxTarget throws',
+        {},
+        {
+          id: 1,
+          inboxTarget: () => {
+            throw new Error('no')
+          },
+        },
+      ],
+      ['inboxTarget answers nothing', {}, { id: 1, inboxTarget: () => null }],
+      ['an id too long', {}, { id: long }],
+      ['a type too long', {}, { id: 1, inboxTarget: () => ({ type: long, id: '1' }) }],
+      ['no id', {}, { name: 'someone' }],
+    ]
+    for (const [label, push, user] of cases) {
+      const { subscribe, signIn, owners } = await setup({
+        push: { ...generateVapidKeys(), subject: 'mailto:ops@acme.test', ...(push as object) },
+      })
+      const here = await subscribe('1')
+      await signIn(user, here.cookie)
+      assert.deepEqual(await owners(), [], label)
+    }
+  })
+
+  // Fix round 1, M-4: not even a logger that throws gets out.
+  test('a logger that throws makes neither forgetDevice reject nor a listener escape', async ({
+    assert,
+  }) => {
+    const { app, as, subscribe, manager } = await setup()
+    const here = await subscribe('1')
+    const logger = await app.container.make('logger')
+    logger.error = (() => {
+      throw new Error('the log transport is down')
+    }) as any
+    ;(manager.push as any).db = {
+      connection: () => {
+        throw new Error('database down')
+      },
+    }
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const custom = await as('1', here.cookie).post('/custom-logout')
+      assert.equal(custom.status, 200)
+      const out = await as('1', here.cookie).post('/logout')
+      assert.equal(out.status, 200)
+      const login = await as(null, here.cookie).post('/login/2')
+      assert.equal(login.status, 200)
+      await manager.push.settled()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+    assert.deepEqual(unhandled, [])
   })
 })

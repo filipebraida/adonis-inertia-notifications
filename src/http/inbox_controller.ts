@@ -490,12 +490,18 @@ export class InboxController {
    * so another person's id answers 404 from any tenant. The item's own
    * tenant is then woken and the read happens there: its tabs hear it with
    * that tenant's counts, and the current tenant's hear nothing; the
-   * redirect carries no counts. For an item of the current tenant this
-   * costs what it did before.
+   * redirect carries no counts. An item of the current tenant is found
+   * first, at exactly the cost it had before; the owner's other tenants
+   * are searched only for an id the current one does not know.
    */
   open = this.#handle(async (ctx, target) => {
     await this.manager.wake(target)
-    let row = await this.manager.findByAnyId(target, ctx.params.id, { anyTenant: true })
+    // The current tenant first, exactly as before (its own previous-id
+    // budget); only an id it does not know is looked for in the owner's
+    // other tenants.
+    let row =
+      (await this.manager.findByAnyId(target, ctx.params.id)) ??
+      (await this.manager.findByAnyId(target, ctx.params.id, { anyTenant: true }))
     if (!row) throw new HttpStop(404, 'Not found')
     let owner = target
     const tenantId = row.tenantId === '' ? null : row.tenantId

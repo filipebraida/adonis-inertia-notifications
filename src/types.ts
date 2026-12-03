@@ -266,7 +266,20 @@ export interface InboxPushConfig {
    * Not applied to a `dispatch` of the app's own.
    */
   concurrency?: number
+  /**
+   * Who a user signing in is, as the inbox names its owner (`{ type, id }`),
+   * or `null` when it cannot say. On a sign-in, the device this browser's
+   * cookie points to is kept only when it is this owner's, and removed
+   * otherwise. Defaults to the user's `inboxTarget()` (`withInbox()`), else
+   * `notifiableType` and the user's `id`. Set it when the app names its
+   * owners another way (`inbox.resolveNotifiableUsing(...)`): it must give
+   * the owner that resolver gives for this user.
+   */
+  ownerOf?: (user: unknown) => PushOwner | null | Promise<PushOwner | null>
 }
+
+/** An owner of push devices: a notifiable, in no tenant. */
+export type PushOwner = { type: string; id: string | number }
 
 /** The push config with its defaults filled in. */
 export interface ResolvedInboxPush {
@@ -285,6 +298,8 @@ export interface ResolvedInboxPush {
   dispatch: ((send: () => Promise<void>) => void) | null
   /** A positive integer. */
   concurrency: number
+  /** `null` when the config gives none (the default rule applies). */
+  ownerOf: ((user: unknown) => PushOwner | null | Promise<PushOwner | null>) | null
 }
 
 /** The throttle of one category: at most `limit` notifications every `seconds`. */

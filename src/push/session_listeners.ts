@@ -4,7 +4,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 
-import type { NotifiableRef } from '../types.js'
+import type { PushOwner } from '../types.js'
 import { deviceCookieOf, redacted, type PushManager } from './push_manager.js'
 
 /** The session guard's event on a sign-in (`@adonisjs/auth`). */
@@ -29,6 +29,20 @@ type EmitterLike = {
   on(event: string, listener: (event: PushSessionEvent) => unknown): unknown
 }
 
+/** What the listeners need besides the emitter. */
+export type SessionListenersOptions = {
+  push: PushManager
+  /** The configured `notifiableType`: the default rule's type. */
+  notifiableType: string
+  /**
+   * Whether the app named its owners another way
+   * (`inbox.resolveNotifiableUsing(...)`). Asked at each sign-in: an app
+   * may set its resolver after the provider booted.
+   */
+  hasNotifiableResolver: () => boolean
+  logger?: Logger
+}
+
 /**
  * Registers, by event name on the app's emitter, what keeps a browser
  * shared by several people from receiving the previous person's pushes
@@ -40,31 +54,33 @@ type EmitterLike = {
  *   cookie forgotten (`inbox.push.forgetDevice(ctx)`).
  * - `session_auth:login_succeeded`: the device the cookie points to is
  *   removed when it is not the signing-in user's; the same user signing in
- *   again keeps it. The user is matched as the package names a notifiable:
- *   its `inboxTarget()` (`withInbox()`), else the configured
- *   `notifiableType` and its `id`. An admin who impersonates a user on that
- *   browser signs in as someone else: the admin's device there is removed,
- *   on purpose.
+ *   again keeps it. Who the user is: `push.ownerOf(user)` when the config
+ *   gives it, else its `inboxTarget()` (`withInbox()`), else the configured
+ *   `notifiableType` and its `id`. A user that cannot be named that way (a
+ *   hook that throws or answers nothing usable, a type or id longer than
+ *   the owner columns) counts as someone else: the device goes. An app
+ *   with its own notifiable resolver and no `push.ownerOf` is warned once,
+ *   at the first sign-in. An admin who impersonates a user on that browser
+ *   signs in as someone else: the admin's device there is removed, on
+ *   purpose.
  *
  * The guard emits these without awaiting its listeners, and the response
  * is written right after, so only what runs before the first `await`
  * reaches it: the sign-out's cookie is forgotten there. The rows are
- * removed right after (`inbox.push.settled()` waits for them); on another
- * user's sign-in the cookie stays on that response and the next page's
- * shared prop forgets it, since no device of the new user has its hash.
- * A remember-me sign-in on a later request emits
+ * removed right after (`inbox.push.settled()` waits for them). On another
+ * user's sign-in the cookie stays as it is: it names a device that is
+ * gone, which every route reads as "no device", until a route that owns
+ * the cookie (subscribe, unsubscribe, release, sign-out) sets or forgets
+ * it. A remember-me sign-in on a later request emits
  * `session_auth:authentication_succeeded`, which is not listened to.
  *
  * Both fail open: whatever throws is logged without the endpoint or a key,
- * and never reaches the sign-in or out.
+ * and never reaches the sign-in or out, not even a logger that throws.
  */
-export function registerSessionListeners(
-  emitter: unknown,
-  push: PushManager,
-  notifiableType: string,
-  logger?: Logger
-): void {
+export function registerSessionListeners(emitter: unknown, options: SessionListenersOptions): void {
+  const { push, notifiableType, hasNotifiableResolver, logger } = options
   const on = emitter as EmitterLike
+  let warned = false
   const guarded =
     (handle: (event: PushSessionEvent) => Promise<void>) =>
     (event: PushSessionEvent): Promise<void> | void => {
@@ -84,42 +100,54 @@ export function registerSessionListeners(
     guarded((event) => {
       const hash = deviceCookieOf(event.ctx)
       if (hash === null) return Promise.resolve()
-      return push.forgetForeignDevice(hash, ownerOfUser(event.user, notifiableType))
+      const hook = push.config.push?.ownerOf ?? null
+      if (hook === null && !warned && hasNotifiableResolver()) {
+        warned = true
+        warn(
+          logger,
+          'adonis-inertia-notifications: the app names its notifiables with resolveNotifiableUsing(), but push devices are compared at sign-in by the default rule (the user\'s inboxTarget(), else notifiableType and its id): set "push.ownerOf" in config/inbox.ts to give the owner your resolver gives for a user, or a user may lose their own device at each sign-in'
+        )
+      }
+      const user = event.user
+      return push.forgetForeignDevice(hash, () =>
+        hook === null ? ownerOfUser(user, notifiableType) : hook(user)
+      )
     })
   )
 }
 
 /**
- * The notifiable a signing-in user is: its own `inboxTarget()` when it has
- * one, else `notifiableType` with its `id`; `null` when neither names it.
+ * The default rule for the notifiable a signing-in user is: its own
+ * `inboxTarget()` when it has one, else `notifiableType` with its `id`;
+ * `null` when neither names it.
  */
-export function ownerOfUser(
-  user: unknown,
-  notifiableType: string
-): Pick<NotifiableRef, 'type' | 'id'> | null {
+export function ownerOfUser(user: unknown, notifiableType: string): PushOwner | null {
   if (typeof user !== 'object' || user === null) return null
   const named = user as { inboxTarget?: unknown; id?: unknown }
   if (typeof named.inboxTarget === 'function') {
-    const target = named.inboxTarget() as Partial<NotifiableRef> | null | undefined
-    if (
-      target &&
-      typeof target.type === 'string' &&
-      target.id !== undefined &&
-      target.id !== null
-    ) {
-      return { type: target.type, id: String(target.id) }
-    }
-    return null
+    return (named.inboxTarget() as PushOwner | null | undefined) ?? null
   }
   if (typeof named.id === 'string' || typeof named.id === 'number') {
-    return { type: notifiableType, id: String(named.id) }
+    return { type: notifiableType, id: named.id }
   }
   return null
 }
 
 function failed(logger: Logger | undefined, error: unknown) {
-  logger?.error(
-    { err: { name: (error as Error)?.name, message: redacted(error) } },
-    'adonis-inertia-notifications: a push device listener failed; the sign-in or out went on'
-  )
+  try {
+    logger?.error(
+      { err: { name: (error as Error)?.name, message: redacted(error) } },
+      'adonis-inertia-notifications: a push device listener failed; the sign-in or out went on'
+    )
+  } catch {
+    // A logger that throws must not turn into an unhandled rejection.
+  }
+}
+
+function warn(logger: Logger | undefined, message: string) {
+  try {
+    logger?.warn(message)
+  } catch {
+    // As above.
+  }
 }

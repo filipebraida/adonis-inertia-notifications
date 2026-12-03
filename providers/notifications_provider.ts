@@ -185,12 +185,13 @@ export default class NotificationsProvider {
     // A shared browser stops receiving the previous person's pushes on a
     // sign-out or another user's sign-in (decision 13 of Stage 5): by event
     // name, without importing @adonisjs/auth.
-    registerSessionListeners(
-      await this.app.container.make('emitter'),
-      manager.push,
-      manager.config.notifiableType,
-      await this.app.container.make('logger')
-    )
+    registerSessionListeners(await this.app.container.make('emitter'), {
+      push: manager.push,
+      notifiableType: manager.config.notifiableType,
+      // Asked at each sign-in: an app may set its resolver after this boot.
+      hasNotifiableResolver: () => manager.hasNotifiableResolver(),
+      logger: await this.app.container.make('logger'),
+    })
     // A push is translated in the app's default locale (a stored row
     // carries none), when the app has @adonisjs/i18n; resolved on the
     // first push, not at boot.

@@ -19,6 +19,7 @@ import type {
   InboxPushSettings,
   NotifiableRef,
   PushDevice,
+  PushOwner,
   PushSubscribeRequest,
   ResolvedInboxConfig,
 } from '../types.js'
@@ -473,28 +474,32 @@ export class PushManager {
   }
 
   /**
-   * On a sign-in: removes the device of this endpoint hash when it is not
-   * the signing-in owner's (any device when `owner` is `null`, an owner
-   * that cannot be named). One statement. Never rejects; `settled()`
-   * waits for it.
+   * On a sign-in: removes the device of this endpoint hash unless it is
+   * the signing-in owner's. `ownerOf` names that owner; whatever it gives
+   * that cannot name an owner row (it throws or rejects, answers `null`, a
+   * missing type or id, one longer than the owner columns) counts as
+   * someone else, and the device goes (fail towards privacy). One
+   * statement. Never rejects; `settled()` waits for it.
    *
    * @internal The sign-in listener.
    */
   forgetForeignDevice(
     hash: string,
-    owner: Pick<NotifiableRef, 'type' | 'id'> | null
+    ownerOf: () => PushOwner | null | Promise<PushOwner | null>
   ): Promise<void> {
     const valid = asEndpointHash(hash)
     if (!this.enabled || valid === null) return Promise.resolve()
     return this.#track(async () => {
+      let owner: { notifiable_type: string; notifiable_id: string } | null = null
+      try {
+        owner = usableOwner(await ownerOf())
+      } catch (error) {
+        this.#logForget(error)
+      }
       const query = this.db.connection().from(this.config.pushTable).where('endpoint_hash', valid)
       if (owner !== null) {
-        const scope = personScope({ ...owner, tenantId: null })
-        query.whereNot((q) =>
-          q
-            .where('notifiable_type', scope.notifiable_type)
-            .where('notifiable_id', scope.notifiable_id)
-        )
+        const { notifiable_type: type, notifiable_id: id } = owner
+        query.whereNot((q) => q.where('notifiable_type', type).where('notifiable_id', id))
       }
       await query.delete()
     })
@@ -514,12 +519,19 @@ export class PushManager {
     return running
   }
 
-  /** Logged by the error's name and message only: never the endpoint or a key. */
+  /**
+   * Logged by the error's name and message only: never the endpoint or a
+   * key. A logger that throws is ignored: forgetting never rejects.
+   */
   #logForget(error: unknown) {
-    this.logger?.error(
-      { err: { name: (error as Error)?.name, message: redacted(error) } },
-      'adonis-inertia-notifications: failed to forget the push device of this browser'
-    )
+    try {
+      this.logger?.error(
+        { err: { name: (error as Error)?.name, message: redacted(error) } },
+        'adonis-inertia-notifications: failed to forget the push device of this browser'
+      )
+    } catch {
+      // Nothing left to tell it to.
+    }
   }
 
   /** Removes the person's subscription of this endpoint; whether there was one. */
@@ -593,14 +605,23 @@ export class PushManager {
     return Boolean(row)
   }
 
-  /** The person's device of this endpoint hash (a device cookie), or `null`. */
+  /**
+   * The person's device of this endpoint hash (a device cookie), or `null`.
+   * Read on the write connection: the browser acts on "not a device of
+   * yours" (it releases its subscription), so a read replica that has not
+   * seen a subscribe yet must not answer it.
+   */
   async device(
     target: NotifiableRef,
     hash: string | null | undefined
   ): Promise<PushSubscription | null> {
     const valid = asEndpointHash(hash)
     if (valid === null) return null
-    return PushSubscription.query().where(personScope(target)).where('endpoint_hash', valid).first()
+    const client = this.db.connection(undefined, { mode: 'write' })
+    return PushSubscription.query({ client })
+      .where(personScope(target))
+      .where('endpoint_hash', valid)
+      .first()
   }
 
   /**
@@ -674,8 +695,28 @@ function personScope(target: NotifiableRef): PersonScope {
  * @internal
  */
 export function redacted(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.replace(/https?:\/\/\S+/g, '[url]')
+  try {
+    const message = error instanceof Error ? error.message : String(error)
+    return String(message).replace(/https?:\/\/\S+/g, '[url]')
+  } catch {
+    // A value without a string form (a null-prototype object).
+    return '[unprintable error]'
+  }
+}
+
+/**
+ * The owner columns of a signing-in owner, or `null` when it names no row
+ * one could own: not a `{ type, id }` of non-empty strings (or a numeric
+ * id), or longer than the columns.
+ */
+function usableOwner(owner: unknown): { notifiable_type: string; notifiable_id: string } | null {
+  if (typeof owner !== 'object' || owner === null) return null
+  const { type, id } = owner as { type?: unknown; id?: unknown }
+  if (typeof type !== 'string' || type === '') return null
+  if (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id))) return null
+  const text = String(id)
+  if (text === '' || type.length > MAX_OWNER_LENGTH || text.length > MAX_OWNER_LENGTH) return null
+  return { notifiable_type: type, notifiable_id: text }
 }
 
 /** The rows a delete removed: drivers answer a number, or an array holding it. */

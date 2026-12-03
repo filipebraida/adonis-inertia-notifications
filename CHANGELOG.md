@@ -162,6 +162,43 @@ itself on `node:crypto` and `fetch`, no new dependency.
   port or a fragment are refused; `push` with none of its keys and subject
   is off (one boot warning), with only some of them a boot error.
 
+### Web push: shared browsers and the `open` route
+
+#### Added
+
+- With `push` configured, the package listens to the session guard's
+  `session_auth:logged_out` and `session_auth:login_succeeded` (by name: no
+  `@adonisjs/auth` import). On a sign-out, the device this browser's cookie
+  points to is removed, whoever owns it, and the cookie is cleared on the
+  sign-out response. On another user's sign-in that device is removed at
+  once. The same user signing in again keeps it, and a remember-me sign-in
+  on a later request changes nothing. An admin who impersonates a user
+  loses their own device on that browser.
+- After another user's sign-in, the browser keeps a stale device cookie: it
+  names a device that is gone, which every route reads as "no device". It
+  is cleared or replaced only by the routes that own it: subscribe,
+  unsubscribe, release (when it holds that endpoint's hash), removing this
+  browser's device, and a sign-out. The shared prop only reads it, never
+  writes it.
+- `push.ownerOf(user)`: who a signing-in user is, as `{ type, id }` (or
+  `null`). Defaults to the user's `inboxTarget()`, else `notifiableType` and
+  its `id`. An app that set `resolveNotifiableUsing()` without it is warned
+  once, at the first sign-in. A user that cannot be named counts as someone
+  else: the device goes.
+- `inbox.push.forgetDevice(ctx)` does the same as a sign-out, for an app's
+  own flows (token guards, custom sign-out). It clears the cookie on that
+  response, resolves once the device is removed, and never rejects.
+  `inbox.push.settled()` also waits for the listeners' deletions.
+
+#### Changed
+
+- `GET {prefix}/:id/open` finds the item in any tenant of its owner (still
+  filtered by the owner's type and id): a push or an e-mail link of one
+  tenant works while another is current. The current tenant is searched
+  first, as before; the read is announced to the item's own tenant.
+- The device lookup behind the shared prop's `push.subscribed` reads on the
+  write connection, never on a read replica.
+
 ### Browser alerts
 
 Optional, all off by default: an app that does not pass `alerts` gets no

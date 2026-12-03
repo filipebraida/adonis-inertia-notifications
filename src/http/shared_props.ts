@@ -7,7 +7,7 @@ import { whereActive } from '../inbox/inbox_query.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import { activeManager, resolvedInboxUrl } from '../registry.js'
 import { translate, translatorOf, type Translator } from '../i18n.js'
-import { deviceHashOf, forgetDevice } from './push_cookie.js'
+import { deviceHashOf } from './push_cookie.js'
 
 export type { InboxSharedProp }
 
@@ -97,23 +97,15 @@ async function build(
  * migrated yet) is logged and reads as "not subscribed", rather than take
  * the whole inbox prop down.
  *
- * A device cookie that no device of this owner has is dead (the device
- * was removed when another user signed in on this browser, or from
- * another device): it is forgotten on this response, with no statement
- * more. Only here, with an owner: a signed-out page never builds this.
+ * The device cookie is only read here, never written: a page clearing it
+ * would race with a subscribe made meanwhile. A stale cookie (a device
+ * removed when another user signed in, or from another device) reads as
+ * "not subscribed" and stays until a route that owns it runs.
  */
 async function pushSettings(manager: InboxManager, target: NotifiableRef, ctx: HttpContext) {
   const hash = deviceHashOf(ctx)
   try {
-    const settings = await manager.push.settings(target, hash)
-    if (hash !== null && !settings.subscribed) {
-      try {
-        forgetDevice(ctx)
-      } catch {
-        // A partial context (an error page) may have no response to set it on.
-      }
-    }
-    return settings
+    return await manager.push.settings(target, hash)
   } catch (error) {
     ;(ctx as Partial<HttpContext>).logger?.error(
       { err: error },

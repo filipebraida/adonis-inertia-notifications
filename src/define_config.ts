@@ -501,6 +501,10 @@ function resolvePush(push: InboxConfig['push'] | null): {
   if (dispatch !== null && typeof dispatch !== 'function') {
     problems.push('"push.dispatch" must be a function')
   }
+  const ownerOf = push.ownerOf ?? null
+  if (ownerOf !== null && typeof ownerOf !== 'function') {
+    problems.push('"push.ownerOf" must be a function of the user signing in')
+  }
   const concurrency = push.concurrency ?? 50
   if (!Number.isInteger(concurrency) || concurrency <= 0) {
     problems.push('"push.concurrency" must be a positive integer')
@@ -532,6 +536,7 @@ function resolvePush(push: InboxConfig['push'] | null): {
     preview,
     dispatch,
     concurrency,
+    ownerOf,
   } as ResolvedInboxPush
   // Not enumerable: a config that is logged or serialized leaves it out.
   Object.defineProperty(resolved, 'privateKey', {

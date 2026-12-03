@@ -1163,10 +1163,14 @@ test.group('shareInbox | push', (group) => {
     }
   })
 
-  // Task 4 (option 3 of the ruling): a cookie no device of this user has is
-  // dead (another user's, removed on a sign-in of someone else, or removed
-  // from another device): the page forgets it, with no statement more.
-  test('forgets a device cookie no device of the signed-in user has', async ({ assert }) => {
+  // Task 4, fix round 1 (replaces option 3): the shared prop only READS the
+  // device cookie. Clearing it from a page races with a subscribe made
+  // meanwhile, and a lagging replica would make it clear the cookie of the
+  // user's own new device. A stale cookie stays until a route that owns it
+  // runs (subscribe, unsubscribe, release, sign-out).
+  test('never forgets the device cookie, even one no device of the user has', async ({
+    assert,
+  }) => {
     const { db, manager } = await setup(PUSH)
     const hers = subscription()
     await manager.push.subscribe({ ...me, id: '2' }, hers, meta)
@@ -1178,11 +1182,41 @@ test.group('shareInbox | push', (group) => {
         value = await resolve(shareInbox(ctx).inbox)
       })
       assert.isFalse(value.push.subscribed)
-      assert.isTrue(forgot(ctx), cookie)
+      assert.isFalse(forgot(ctx), cookie)
+      assert.isUndefined(ctx.response.getHeader('set-cookie'), cookie)
       assert.lengthOf(statements, SHARED_STATEMENTS + 1, statements.join('\n'))
     }
-    // Hers is still there: only the cookie is forgotten.
     assert.lengthOf(await manager.push.devices({ ...me, id: '2' }), 1)
+  })
+
+  // The client acts on `subscribed: false` (Task 6 releases the browser's
+  // subscription), so the answer must not come from a replica that has not
+  // seen the subscribe yet: the lookup reads on the write connection.
+  test('reads the device on the write connection, never on a read replica', async ({ assert }) => {
+    const { db, manager } = await setup(PUSH)
+    const mine = subscription()
+    await manager.push.subscribe(me, mine, meta)
+
+    // A read replica that has not caught up: any use of it fails the read.
+    const connection = (db as any).manager.get(db.primaryConnectionName).connection
+    const readClient = connection.readClient
+    const used: string[] = []
+    connection.readClient = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          used.push(String(property))
+          throw new Error('the read replica was used')
+        },
+      }
+    )
+    try {
+      const settings = await manager.push.settings(me, endpointHash(mine.endpoint))
+      assert.isTrue(settings.subscribed)
+    } finally {
+      connection.readClient = readClient
+    }
+    assert.deepEqual(used, [])
   })
 
   test('leaves the cookie alone without one, with a value that is no hash, or signed out', async ({

@@ -236,4 +236,25 @@ test.group('GET /:id/open across tenants', (group) => {
     assert.equal(changed[0].counts.unread, 1)
     assert.deepEqual(await manager.counts(inGlobex).then((c) => c.unread), 3)
   })
+
+  // Fix round 1, M-1: the previous-id search looks in the current tenant
+  // first, with the budget it always had, so an old link to a row of the
+  // current tenant still resolves however many newer rows other tenants
+  // have; only then in the owner's other tenants.
+  test('a previous id of the current tenant resolves behind many newer rows of another', async ({
+    assert,
+  }) => {
+    const { manager, bump, get } = await setup({ tenants: true })
+    const row = await manager.store(inAcme, InboxMessage.make('Invoice').type('test').url('/inv/1'))
+    const moved = await bump(row!.id)
+    for (let i = 0; i < 205; i++) {
+      await manager.store(inGlobex, InboxMessage.make(`Newer ${i}`).type('test'))
+    }
+
+    const res = await get('1', `/${row!.id}/open`, 'acme')
+
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.location, '/inv/1')
+    assert.isNotNull((await manager.find(inAcme, moved.id))!.readAt)
+  }).timeout(60_000)
 })
