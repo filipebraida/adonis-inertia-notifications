@@ -2156,7 +2156,9 @@ Change any of them while the page runs with
 `getNotificationsClient()?.configure({ alerts: { ... } })`; an option you
 leave out keeps its value. With none on, nothing is attached: no listener,
 no observer, no lock, no audio object, and the title is never touched. On
-the server render the alerts do nothing.
+the server render the alerts do nothing. A window runs one set of alerts:
+if a second copy of the package attaches (two bundles, a hot reload), it
+replaces the first, so the title never shows the count twice.
 
 **Only real-time arrivals alert.** The sound and the system notification
 follow `onArrival` (see [Arrivals](#arrivals)), so they need `realtime`.
@@ -2165,15 +2167,20 @@ Without it, the title and the badge still follow the counts as pages and
 
 **One tab alerts, not every tab.** Each open tab hears the arrival on its
 own (Transmit delivers it to each; tabs never relay arrivals), so the tabs
-of a browser elect one with a Web Lock named `adonis-inertia-notifications`:
-the tab the user looked at last. A tab that comes to the front takes over,
-and when the elected tab closes a waiting one follows. Three tabs, one
-arrival: one sound, one system notification. The elected tab plays the
-sound whether it is visible or not; it shows the system notification only
-while it is hidden, which means no tab of the app is visible (the user sees
-the toast and the count instead). Without Web Locks (a site served over
-plain `http://` other than `localhost`), the visible tab alerts and the
-hidden ones stay silent; system notifications need HTTPS anyway.
+of a browser elect one with a Web Lock named `adonis-inertia-notifications`.
+A tab that comes to the front takes over; an elected tab that goes to the
+background hands over to a visible window of the app if there is one (two
+windows side by side: the one still on screen), and keeps it otherwise;
+when the elected tab closes, a waiting one follows. So the elected tab is
+a visible one whenever the user can see the app. (This differs from
+inertiaui/notifications, where a minimized window keeps the election.)
+Three tabs, one arrival: one sound, one system notification. The elected
+tab plays the sound whether it is visible or not; it shows the system
+notification only while it is hidden, which means no tab of the app is
+visible (the user sees the toast and the count instead). Without Web Locks
+(a site served over plain `http://` other than `localhost`), every visible
+tab alerts and the hidden ones stay silent, so two windows side by side
+both play the sound; system notifications need HTTPS anyway.
 
 **Sound and autoplay.** Browsers only play sound in a tab the user has
 interacted with (a click, a key). Until then the tab stays silent: the
@@ -2182,7 +2189,12 @@ tell it through `navigator.userActivation`; a browser that blocks the
 sound anyway is ignored). So right after opening a tab from a bookmark, or
 in a tab restored with the browser, the first arrivals are silent until the
 user clicks somewhere in the page. The interval counts only the sounds that
-played.
+played (one the browser refused does not use it up), and the tabs of the
+device share it through `localStorage`: when the election moves to another
+tab, that tab stays quiet until the interval has passed. With
+`localStorage` blocked (some private windows), each tab keeps its own
+interval, so a tab that just took over may play again within it. A user
+switch starts the interval over.
 
 **The permission button.** Nothing asks for the notification permission on
 load (browsers penalize or hide such prompts). Call
@@ -2255,7 +2267,11 @@ function MuteToggle() {
 ```
 
 A click on the system notification brings the tab to the front, marks the
-notification read and visits its url, like a click on its row. Its `tag` is
+notification read and visits its url, like a click on its row. It closes on
+its own once its notification is read, archived, deleted, retracted or
+snoozed, in this tab, another tab or another device (through realtime),
+when nothing is unread any more, on a user switch or logout, and when you
+turn `desktopNotifications` off. Its `tag` is
 the notification's id, so a browser that replaces notifications by tag
 shows it once. On Android, a page cannot show a system notification
 without a service worker: nothing pops up there (the sound still plays).

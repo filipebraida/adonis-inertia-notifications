@@ -1,5 +1,18 @@
 // Adapted from inertiaui/notifications (js/browserAlerts.ts), MIT, © Protone Media B.V.
-import type { InboxItem } from '../../wire.js'
+//
+// Where it departs from the reference, on purpose:
+// - a tab that goes hidden while it holds the election lets go and queues
+//   again without `steal`, so a visible tab of the app holds it whenever one
+//   exists (the reference keeps it in the hidden tab, which then shows a
+//   system notification while another window is in front);
+// - at most one sound per `soundInterval`, measured in the tab on the
+//   monotonic clock and shared by the tabs of the device through
+//   `localStorage` (the reference plays one per arrival);
+// - a system notification closes when its item is read, archived, deleted,
+//   retracted or snoozed, here or elsewhere, and when the alerts stop;
+// - one instance per window: a second one (a duplicated copy of the
+//   package, a hot reload) replaces the first.
+import type { InboxItem, RealtimeMessage } from '../../wire.js'
 import { badgeText } from '../ui/badge_text.js'
 import { trans } from '../ui/translations.js'
 import { CROSS_TAB_CHANNEL } from './cross_tab.js'
@@ -110,10 +123,24 @@ export interface AlertsEnvironment {
   AudioContext?: (new () => ChimeContext) | null
   Audio?: (new (src: string) => SoundFile) | null
   MutationObserver?: typeof MutationObserver | null
-  /** Brings the window to the front when a system notification is clicked. */
-  focus?: () => void
+  /**
+   * The window: brought to the front when a system notification is
+   * clicked, and where the one instance of the alerts is marked.
+   */
+  window?: AlertsWindow | null
+  /** The device's `localStorage`, where the tabs share the sound window. */
+  storage?: AlertsStorage | null
+  /** The tab's monotonic clock in ms. Defaults to `performance.now()`. */
   now?: () => number
+  /** The wall clock in ms, shared by the tabs. Defaults to `Date.now()`. */
+  wallNow?: () => number
 }
+
+export interface AlertsWindow {
+  focus?(): void
+}
+
+export type AlertsStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export interface TabElection {
   /** Whether this tab is the one that alerts the user. */
@@ -125,9 +152,11 @@ export interface TabElection {
 /**
  * Elects one tab of the browser with a Web Lock. A tab the user looks at
  * takes the lock over (`steal`), the tab it took it from waits again, and a
- * waiting tab follows once the elected one closes: the elected tab is the
- * one the user looked at last. Without Web Locks (a site without HTTPS),
- * the visible tab is elected.
+ * waiting tab follows once the elected one closes. An elected tab that goes
+ * hidden lets go and queues again, without `steal`: a waiting tab (a
+ * visible window beside it) takes over, and with none it gets the lock back.
+ * So the holder is a visible tab whenever one exists. Without Web Locks (a
+ * site without HTTPS), the visible tab is elected.
  */
 export function electTab(name: string, page: AlertsDocument, locks?: AlertsLocks): TabElection {
   if (!locks) {
@@ -168,6 +197,7 @@ export function electTab(name: string, page: AlertsDocument, locks?: AlertsLocks
 
   const onVisibilityChange = (): void => {
     if (page.visibilityState === 'visible' && !elected) request(true)
+    else if (page.visibilityState === 'hidden' && elected) request(false)
   }
 
   page.addEventListener('visibilitychange', onVisibilityChange)
@@ -233,6 +263,15 @@ function pick<T>(given: T | null | undefined, name: string): T | undefined {
   return given ?? globalOf<T>(name)
 }
 
+/** Marks the one instance of the alerts on a window (shared by every copy of the package). */
+const INSTANCE = Symbol.for('adonis-inertia-notifications.alerts')
+
+/** The `localStorage` key where the tabs of a device keep when a sound last played. */
+export const SOUND_KEY = 'adonis-inertia-notifications:sound'
+
+/** Changes after which a system notification has nothing left to say. */
+const CLOSING_ACTIONS = new Set(['read', 'archive', 'delete', 'retract', 'snooze'])
+
 /**
  * The browser alerts of an inbox: the unread count in the tab's title and
  * on the app's icon, and, in the one tab the election picks, a sound and a
@@ -242,6 +281,7 @@ function pick<T>(given: T | null | undefined, name: string): T | undefined {
  * Everything starts off. Nothing is attached (no store listener, no
  * observer, no lock, no audio) until an option turns on, and turning it off
  * detaches it again. Without a document (a server render) it does nothing.
+ * One instance per window: creating one destroys the one before it.
  */
 export function connectBrowserAlerts(
   inbox: InboxApi,
@@ -251,8 +291,20 @@ export function connectBrowserAlerts(
   checkAlertsOptions(options)
   const page = pick(env.document, 'document')
   if (!page) return NO_ALERTS
+  const win = pick(env.window, 'window') as
+    (AlertsWindow & { [INSTANCE]?: BrowserAlerts }) | undefined
   const nav = (): AlertsNavigator | undefined => pick(env.navigator, 'navigator')
-  const now = env.now ?? (() => Date.now())
+  const now =
+    env.now ?? (() => globalOf<{ now?: () => number }>('performance')?.now?.() ?? Date.now())
+  const wallNow = env.wallNow ?? (() => Date.now())
+  const storage = (): AlertsStorage | undefined => {
+    try {
+      return pick(env.storage, 'localStorage')
+    } catch {
+      // Reading `localStorage` itself throws where storage is blocked.
+      return undefined
+    }
+  }
 
   let titleCount = false
   // The page's own title, and the title written last as the browser reads
@@ -268,6 +320,7 @@ export function connectBrowserAlerts(
   let desktopNotifications = false
   let sound: boolean | string = false
   let soundInterval = DEFAULT_SOUND_INTERVAL
+  // When this tab last played a sound, on its monotonic clock.
   let lastSound: number | undefined
   let audio: { src: string; file: SoundFile } | undefined
   let chime: ChimeContext | undefined
@@ -275,9 +328,12 @@ export function connectBrowserAlerts(
   let offStore: (() => void) | undefined
   let offArrival: (() => void) | undefined
   let offReset: (() => void) | undefined
-  // The system notifications on screen: closed when the inbox becomes
-  // someone else's, whose click would open the previous user's item.
-  const shown = new Set<SystemNotification>()
+  let offChanges: (() => void) | undefined
+  // The system notifications on screen, with their item's id.
+  const shown = new Map<SystemNotification, string>()
+  // Closed by the alerts (the item was read, the user switched): a click
+  // that still comes for one does nothing. Dismissed ones are not stale.
+  const stale = new WeakSet<SystemNotification>()
   let destroyed = false
 
   const showTitleCount = (): void => {
@@ -338,6 +394,16 @@ export function connectBrowserAlerts(
     showAppBadge()
   }
 
+  /** Closes the notifications on screen whose item `matches`. */
+  const closeShown = (matches: (id: string) => boolean = () => true): void => {
+    for (const [notification, id] of [...shown]) {
+      if (!matches(id)) continue
+      shown.delete(notification)
+      stale.add(notification)
+      notification.close()
+    }
+  }
+
   const showSystemNotification = (item: InboxItem): void => {
     const Ctor = pick(env.Notification, 'Notification')
     if (typeof Ctor !== 'function' || Ctor.permission !== 'granted') return
@@ -353,16 +419,34 @@ export function connectBrowserAlerts(
       // Android only shows a service worker's notifications.
       return
     }
-    shown.add(notification)
+    shown.set(notification, item.id)
     // Dismissed by the user, or replaced by the browser: no longer on screen.
     notification.addEventListener('close', () => shown.delete(notification))
-    // Like a click on the row: marks it read and visits its url.
+    // Like a click on the row: marks it read and visits its url. Some
+    // browsers fire `close` first, so only a stale notification is ignored.
     notification.addEventListener('click', () => {
-      if (!shown.delete(notification)) return
-      ;(env.focus ?? (() => globalOf<Window>('window')?.focus()))()
+      if (stale.has(notification)) return
+      stale.add(notification)
+      shown.delete(notification)
+      win?.focus?.()
       notification.close()
       inbox.open(item)
     })
+  }
+
+  /** A change seen here or elsewhere: the notifications it settles close. */
+  const followChange = (msg: RealtimeMessage): void => {
+    if (shown.size === 0) return
+    // Nothing unread any more ("mark all as read" anywhere).
+    if (msg.counts.unread === 0) return closeShown()
+    if (msg.event === 'arrived') {
+      // Moved to the top under a new id, which shows its own.
+      if (msg.replaces !== undefined) closeShown((id) => id === msg.replaces)
+      return
+    }
+    if (!CLOSING_ACTIONS.has(msg.change.action)) return
+    const ids = new Set(msg.change.ids)
+    closeShown((id) => ids.has(id))
   }
 
   const playChime = (): void => {
@@ -384,36 +468,78 @@ export function connectBrowserAlerts(
     }
   }
 
+  /** Whether a sound played, in this tab or another of the device, less than `soundInterval` ago. */
+  const soundRecently = (): boolean => {
+    if (lastSound !== undefined && now() - lastSound < soundInterval) return true
+    let shared: number | undefined
+    try {
+      const value = storage()?.getItem(SOUND_KEY)
+      if (value !== null && value !== undefined) shared = Number(value)
+    } catch {}
+    if (shared === undefined || !Number.isFinite(shared)) return false
+    const since = wallNow() - shared
+    // A wall clock set back (negative) does not silence the device.
+    return since >= 0 && since < soundInterval
+  }
+
+  /** Records a sound as played; returns how to take it back (the browser refused it). */
+  const markSound = (): (() => void) => {
+    const previous = lastSound
+    const at = now()
+    lastSound = at
+    const stamp = String(wallNow())
+    let before: string | null = null
+    let stored = false
+    try {
+      const store = storage()
+      if (store) {
+        before = store.getItem(SOUND_KEY)
+        store.setItem(SOUND_KEY, stamp)
+        stored = true
+      }
+    } catch {}
+    return () => {
+      if (lastSound === at) lastSound = previous
+      if (!stored) return
+      try {
+        const store = storage()
+        if (store?.getItem(SOUND_KEY) !== stamp) return
+        if (before === null) store.removeItem(SOUND_KEY)
+        else store.setItem(SOUND_KEY, before)
+      } catch {}
+    }
+  }
+
+  /** Another user: the sound window starts over. */
+  const forgetSound = (): void => {
+    lastSound = undefined
+    try {
+      storage()?.removeItem(SOUND_KEY)
+    } catch {}
+  }
+
   const playSound = (source: true | string): void => {
     // Browsers only play sound once the user interacted with the page; a
     // sound that waited for it would play late.
     if (nav()?.userActivation?.hasBeenActive === false) return
-    const at = now()
-    if (lastSound !== undefined && at - lastSound < soundInterval) return
-    lastSound = at
+    if (soundRecently()) return
+    const takeBack = markSound()
     if (source === true) return playChime()
     const Ctor = pick(env.Audio, 'Audio')
-    if (typeof Ctor !== 'function') return
+    if (typeof Ctor !== 'function') return takeBack()
     if (audio?.src !== source) audio = { src: source, file: new Ctor(source) }
     audio.file.currentTime = 0
-    // A browser that blocks the sound rejects it.
-    Promise.resolve(audio.file.play()).catch(() => {})
+    // A browser that blocks the sound rejects it: it did not use the window up.
+    Promise.resolve(audio.file.play()).catch(takeBack)
   }
 
   const alertUser = (item: InboxItem): void => {
     // Read or archived before it arrived (in another session): no alert.
     if (!election?.elected() || item.readAt !== null || item.archivedAt !== null) return
-    // A visible tab takes the election over, so a hidden elected tab means
-    // no tab of the app is visible.
+    // The holder is a visible tab whenever one exists, so a hidden elected
+    // tab means no tab of the app is visible.
     if (desktopNotifications && page.visibilityState === 'hidden') showSystemNotification(item)
     if (sound !== false) playSound(sound)
-  }
-
-  const closeShown = (): void => {
-    for (const notification of [...shown]) {
-      shown.delete(notification)
-      notification.close()
-    }
   }
 
   /** Attaches what the options on need and detaches what nothing needs any more. */
@@ -436,7 +562,7 @@ export function connectBrowserAlerts(
       offArrival = inbox.onArrival(alertUser)
       offReset = onInboxReset(inbox, () => {
         closeShown()
-        lastSound = undefined
+        forgetSound()
       })
     } else if (!alerting && election) {
       election.stop()
@@ -444,6 +570,20 @@ export function connectBrowserAlerts(
       offArrival?.()
       offReset?.()
       offArrival = offReset = undefined
+    }
+
+    // The notifications on screen follow their items.
+    if (desktopNotifications && !offChanges) {
+      const offLocal = inbox.onChange(followChange)
+      const offRemote = inbox.onReceive(followChange)
+      offChanges = () => {
+        offLocal()
+        offRemote()
+      }
+    } else if (!desktopNotifications && offChanges) {
+      offChanges()
+      offChanges = undefined
+      closeShown()
     }
   }
 
@@ -458,17 +598,27 @@ export function connectBrowserAlerts(
     attach()
   }
 
-  configure(options)
-
-  return {
+  const alerts: BrowserAlerts = {
     configure,
     destroy() {
       if (destroyed) return
       configure({ titleCount: false, appBadge: false, desktopNotifications: false, sound: false })
       destroyed = true
-      shown.clear()
+      closeShown()
       void chime?.close?.().catch(() => {})
       chime = undefined
+      if (win?.[INSTANCE] === alerts) delete win[INSTANCE]
     },
   }
+
+  // A second copy on this window (a duplicated package, a hot reload)
+  // replaces the first: two would take each other's count for the page's
+  // title and grow it without end.
+  if (win) {
+    win[INSTANCE]?.destroy()
+    win[INSTANCE] = alerts
+  }
+
+  configure(options)
+  return alerts
 }

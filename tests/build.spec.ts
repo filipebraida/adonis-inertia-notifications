@@ -198,6 +198,9 @@ test.group('build output', (group) => {
     assert.isEmpty(
       [...packages].filter((name) => name.startsWith('node:') || name.startsWith('@adonisjs/'))
     )
+    // The core (the browser alerts' badge text included) stays free of the
+    // UI layer's popover package: only the components need it.
+    assert.notInclude([...packages], '@inertiaui/vanilla')
   })
 
   /**

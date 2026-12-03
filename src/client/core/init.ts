@@ -236,11 +236,10 @@ export function initNotifications(
   let offErrorToasts: () => void = () => {}
   let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
   // Created when an option first turns on, so an app without alerts gets
-  // nothing new; a server render (no window) never gets any.
+  // nothing new; on a server render (no document) the alerts do nothing.
   checkAlertsOptions(opts.alerts)
   let alerts: BrowserAlerts | null = null
   const configureAlerts = (changes: AlertsOptions) => {
-    if (typeof window === 'undefined') return checkAlertsOptions(changes)
     if (alerts) return alerts.configure(changes)
     alerts = connectBrowserAlerts(inbox, changes)
   }

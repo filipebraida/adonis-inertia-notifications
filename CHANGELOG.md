@@ -143,6 +143,21 @@ listener, observer, lock or audio, and its title is never touched. See
 - **Translation `inbox_title_count`**: `'({count}) {title}'`, with
   `{count}` capped at "99+", `{number}` and `{title}`.
 
+#### Differs from inertiaui/notifications
+
+- An elected tab that goes to the background hands the election to a
+  visible window of the app when there is one, so a system notification
+  only shows when no window of the app is visible.
+- The sound window is measured on the tab's monotonic clock and shared by
+  the tabs of the device through `localStorage` (per tab when storage is
+  blocked); a sound the browser refused does not use it up; a user switch
+  starts it over.
+- A system notification closes when its item is read, archived, deleted,
+  retracted or snoozed (here, in another tab or through realtime), when
+  nothing is unread, on a user switch or logout, and when the alerts stop.
+- One set of alerts per window: a second copy of the package replaces the
+  first.
+
 ### Arrival without realtime: the `latest` mark
 
 - **`InboxCounts.latest`**: the largest id that is not archived and not

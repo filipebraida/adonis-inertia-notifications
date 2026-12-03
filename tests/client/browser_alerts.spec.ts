@@ -1,4 +1,9 @@
 // Adapted from inertiaui/notifications (js/browserAlerts.test.ts), MIT, © Protone Media B.V.
+import { execFile } from 'node:child_process'
+import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import * as workerThreads from 'node:worker_threads'
 
 import { test } from '@japa/runner'
@@ -16,6 +21,7 @@ import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/trans
 import type { InboxItem } from '../../src/wire.ts'
 import { FakeLockManager } from './fake_locks.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
+import { BASE_URL, scratchDir } from '../helpers.ts'
 
 /** Lets the fake locks hand the lock over (they settle on microtasks). */
 const settle = async () => {
@@ -27,7 +33,7 @@ function fakePage(visibility: DocumentVisibilityState = 'visible') {
   const target = new EventTarget()
   const page = Object.assign(target, {
     title: 'Dashboard',
-    head: null,
+    head: null as Node | null,
     visibilityState: visibility,
     show() {
       page.visibilityState = 'visible'
@@ -52,7 +58,11 @@ function browser() {
     title: string
     options: NotificationOptions
     closed: boolean
+    /** How many times the page called `close()` on it. */
+    closeCalls: number
     click(): void
+    /** The user (or the system) dismissed it: only the `close` event. */
+    dismiss(): void
   }> = []
   const badges: number[] = []
   const focused: string[] = []
@@ -70,13 +80,37 @@ function browser() {
     refuseBadge: false,
     refuseSound: false,
     hasBeenActive: true as boolean | undefined,
+    /** The wall clock (`Date.now()`); follows `time` unless a test moves it. */
+    wall: undefined as number | undefined,
+    /** The device's `localStorage`, shared by its tabs; `null` when blocked. */
+    storage: new Map<string, string>() as Map<string, string> | null,
+    requestPermissionCalls: 0,
+  }
+  const storage = {
+    getItem(key: string) {
+      if (!world.storage) throw new DOMException('Blocked.', 'SecurityError')
+      return world.storage.get(key) ?? null
+    },
+    setItem(key: string, value: string) {
+      if (!world.storage) throw new DOMException('Blocked.', 'SecurityError')
+      world.storage.set(key, value)
+    },
+    removeItem(key: string) {
+      if (!world.storage) throw new DOMException('Blocked.', 'SecurityError')
+      world.storage.delete(key)
+    },
   }
 
   class FakeNotification extends EventTarget {
     static get permission() {
       return world.permission
     }
+    static requestPermission() {
+      world.requestPermissionCalls++
+      return Promise.resolve(world.permission)
+    }
     closed = false
+    closeCalls = 0
     constructor(
       readonly title: string,
       readonly options: NotificationOptions = {}
@@ -91,10 +125,19 @@ function browser() {
         get closed() {
           return self.closed
         },
+        get closeCalls() {
+          return self.closeCalls
+        },
         click: () => self.dispatchEvent(new Event('click')),
+        dismiss: () => {
+          self.closed = true
+          self.dispatchEvent(new Event('close'))
+        },
       })
     }
     close() {
+      this.closeCalls++
+      if (this.closed) return
       this.closed = true
       this.dispatchEvent(new Event('close'))
     }
@@ -173,8 +216,10 @@ function browser() {
       AudioContext: FakeChime,
       Audio: FakeAudio,
       MutationObserver: null,
-      focus: () => void focused.push(name),
+      window: { focus: () => void focused.push(name) },
+      storage,
       now: () => world.time,
+      wallNow: () => world.wall ?? world.time,
       ...opts.env,
     }
     const controller = connectBrowserAlerts(ctx.api, alerts, env)
@@ -202,7 +247,12 @@ function browser() {
     return { ...ctx, page, alerts: controller, arrive, close: () => controller.destroy() }
   }
 
-  return Object.assign(world, { tab, Notification: FakeNotification, navigator })
+  return Object.assign(world, {
+    tab,
+    Notification: FakeNotification,
+    navigator,
+    storageApi: storage,
+  })
 }
 
 test.group('browser alerts | off by default', () => {
@@ -873,5 +923,459 @@ test.group('browser alerts | sound', () => {
     t.alerts.configure({ sound: true })
     await settle()
     assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 0, pending: 0 })
+  })
+})
+
+test.group('browser alerts | teardown (fix round 1)', () => {
+  // A tab whose alerts were turned off must not steal the lock when it is shown again.
+  test('a tab that turned its alerts off and is shown again leaves the lock alone', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const a = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    const other = b.tab({ sound: '/ping.mp3' }, { visibility: 'hidden' })
+    await settle()
+    a.alerts.configure({ sound: false })
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+
+    a.page.hide()
+    a.page.show()
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+    await other.arrive('k1')
+    assert.deepEqual(b.played, ['/ping.mp3 from 0'])
+  })
+
+  test('a waiting tab that leaves withdraws its request at once', async ({ assert }) => {
+    const locks = new FakeLockManager()
+    const holder = electTab('election', fakePage('visible'), locks)
+    const waiting = electTab('election', fakePage('hidden'), locks)
+    await settle()
+    assert.deepEqual(locks.count('election'), { held: 1, pending: 1 })
+    waiting.stop()
+    await settle()
+    assert.deepEqual(locks.count('election'), { held: 1, pending: 0 })
+    holder.stop()
+  })
+
+  test('turning the options off detaches the store subscription', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab()
+    let active = 0
+    const subscribe = t.api.store.subscribe
+    t.api.store.subscribe = (fn) => {
+      active++
+      const off = subscribe(fn)
+      return () => {
+        active--
+        off()
+      }
+    }
+    t.alerts.configure({ titleCount: true, appBadge: true })
+    assert.equal(active, 1)
+    t.alerts.configure({ titleCount: false, appBadge: false })
+    assert.equal(active, 0)
+  })
+
+  test('a tab whose alerts are off leaves the shared sound window alone on a user switch', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const first = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    const next = b.tab({ sound: '/ping.mp3' }, { visibility: 'hidden' })
+    const off = b.tab({ sound: '/ping.mp3' }, { visibility: 'hidden' })
+    await settle()
+    off.alerts.configure({ sound: false })
+    await first.arrive('w1')
+    // The tab that played closes; the next one takes over within the window.
+    b.time = 500
+    first.close()
+    await settle()
+    // Another user signs in where the alerts are off: nothing of theirs runs.
+    off.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    b.time = 1000
+    await next.arrive('w2')
+    assert.deepEqual(b.played, ['/ping.mp3 from 0'])
+  })
+
+  test('a user switch opens the sound window again', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    await t.arrive('r1')
+    b.time = 500
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2' }))
+    t.table[`get ${BASE}/r2`] = ok({ item: item('r2', { url: '/invoices/r2' }) })
+    b.time = 1000
+    await t.api.receive({ event: 'arrived', id: 'r2', counts: counts(1, 1, 60) }, 'realtime')
+    await tick()
+    assert.deepEqual(b.played, ['/ping.mp3 from 0', '/ping.mp3 from 0'])
+  })
+
+  test('a notification the user dismissed is forgotten: a switch closes nothing more', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('f1')
+    b.shown[0].dismiss()
+    t.api.hydrate(prop({ counts: counts(0, 0, 50), identity: 'user:2', url: '/other' }))
+    assert.equal(b.shown[0].closeCalls, 0)
+  })
+
+  test('a click focuses the window the browser gives by default', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true }, { env: { window: undefined } })
+    const focus = window.focus
+    let focused = 0
+    window.focus = () => void focused++
+    try {
+      await settle()
+      t.page.hide()
+      await t.arrive('df')
+      b.shown[0].click()
+      assert.equal(focused, 1)
+    } finally {
+      window.focus = focus
+      t.close()
+    }
+  })
+
+  test('nothing asks for the permission while the alerts attach and alert', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true, sound: true, titleCount: true, appBadge: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('np')
+    t.alerts.configure({ desktopNotifications: false })
+    t.alerts.configure({ desktopNotifications: true })
+    assert.lengthOf(b.shown, 1)
+    assert.equal(b.requestPermissionCalls, 0)
+  })
+
+  // The suite runs under happy-dom; a server render has no window nor document.
+  test('on a bare Node (a server render) the module imports and init attaches nothing', async ({
+    assert,
+  }) => {
+    const dir = fileURLToPath(await scratchDir('alerts-ssr'))
+    const script = join(dir, 'ssr.ts')
+    const root = fileURLToPath(BASE_URL)
+    await writeFile(
+      script,
+      `
+const { initNotifications } = await import(${JSON.stringify(join(root, 'src/client/core/init.ts'))})
+const alerts = await import(${JSON.stringify(join(root, 'src/client/core/browser_alerts.ts'))})
+const bindings = {
+  onFlash: () => () => {}, onPage: () => () => {}, onHttpResponse: () => () => {},
+  onHttpException: () => () => {}, onRequestFailure: () => () => {},
+  visit() {}, request: async () => ({ status: 404, headers: {}, data: {} }),
+}
+const on = { titleCount: true, appBadge: true, desktopNotifications: true, sound: true }
+const client = initNotifications(bindings, { crossTab: false, alerts: on })
+client.configure({ alerts: { ...on, sound: '/x.mp3' } })
+alerts.connectBrowserAlerts(client.inbox, on).configure(on)
+const query = await navigator.locks.query()
+client.destroy()
+console.log(JSON.stringify({ window: typeof window, document: typeof document, held: query.held.length, pending: query.pending.length, permission: await alerts.requestNotificationPermission() }))
+`
+    )
+    try {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ['--import=@poppinss/ts-exec', script],
+        { cwd: root }
+      )
+      assert.deepEqual(JSON.parse(stdout.trim()), {
+        window: 'undefined',
+        document: 'undefined',
+        held: 0,
+        pending: 0,
+        permission: 'denied',
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+test.group('browser alerts | clicks and closing (fix round 1)', () => {
+  test('a click still opens the item when the browser fired close before it', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true }, { name: 'main' })
+    await settle()
+    t.page.hide()
+    await t.arrive('cc')
+    b.shown[0].dismiss()
+    b.shown[0].click()
+    await tick()
+    assert.deepEqual(b.focused, ['main'])
+    assert.deepEqual(
+      t.bindings.visits.map(({ url }) => url),
+      ['/invoices/cc']
+    )
+  })
+
+  test('read in this tab closes its system notification', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('x1')
+    await t.arrive('x2')
+    // One is still unread afterwards.
+    t.table[`post ${BASE}/x1/read`] = ok({
+      change: { action: 'read', ids: ['x1'] },
+      counts: counts(1, 1, 99),
+    })
+    await t.api.read('x1')
+    await tick()
+    assert.deepEqual(
+      b.shown.map(({ closed }) => closed),
+      [true, false]
+    )
+  })
+
+  for (const action of ['read', 'archive', 'delete', 'retract', 'snooze'] as const) {
+    test(`${action} elsewhere (another tab, realtime) closes it`, async ({ assert }) => {
+      const b = browser()
+      const t = b.tab({ desktopNotifications: true })
+      await settle()
+      t.page.hide()
+      await t.arrive('y1')
+      await t.arrive('y2')
+      await t.api.receive(
+        { event: 'changed', change: { action, ids: ['y1'] }, counts: counts(1, 1, 90) },
+        action === 'read' ? 'tab' : 'realtime'
+      )
+      await tick()
+      assert.deepEqual(
+        b.shown.map(({ closed }) => closed),
+        [true, false]
+      )
+    })
+  }
+
+  test('nothing unread any more (mark all as read) closes them all', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('z1')
+    await t.arrive('z2')
+    await t.api.receive(
+      { event: 'changed', change: { action: 'read', ids: [] }, counts: counts(0, 0, 90) },
+      'tab'
+    )
+    assert.deepEqual(
+      b.shown.map(({ closed }) => closed),
+      [true, true]
+    )
+  })
+
+  test('turning system notifications off, or destroy(), closes those on screen', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true, sound: true })
+    await settle()
+    t.page.hide()
+    await t.arrive('o1')
+    t.alerts.configure({ desktopNotifications: false })
+    assert.isTrue(b.shown[0].closed)
+    t.alerts.configure({ desktopNotifications: true })
+    await t.arrive('o2')
+    t.close()
+    assert.isTrue(b.shown[1].closed)
+  })
+})
+
+test.group('browser alerts | one instance per window (fix round 1)', () => {
+  test('a second instance replaces the first: the title never grows', async ({ assert }) => {
+    const b = browser()
+    const observers = new Set<() => void>()
+    class Observer {
+      constructor(private fn: () => void) {}
+      observe() {
+        observers.add(this.fn)
+      }
+      disconnect() {
+        observers.delete(this.fn)
+      }
+    }
+    const page = Object.assign(fakePage(), { head: {} as Node })
+    const win = { focus() {} }
+    const env = {
+      document: page,
+      window: win,
+      MutationObserver: Observer as unknown as typeof MutationObserver,
+    }
+    const first = b.tab({ titleCount: true }, { env })
+    const second = b.tab({ titleCount: true }, { env })
+    first.api.hydrate(prop({ counts: counts(3, 3, 1) }))
+    second.api.hydrate(prop({ counts: counts(3, 3, 1) }))
+    for (let i = 0; i < 4; i++) for (const fn of [...observers]) fn()
+    assert.equal(page.title, '(3) Dashboard')
+    // The replaced one is done: configure() does nothing.
+    first.alerts.configure({ titleCount: true })
+    first.api.hydrate(prop({ counts: counts(5, 5, 2) }))
+    assert.equal(page.title, '(3) Dashboard')
+    second.close()
+    assert.equal(page.title, 'Dashboard')
+  })
+})
+
+test.group('browser alerts | sound window (fix round 1)', () => {
+  test('a sound the browser refused does not use the window up', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    b.refuseSound = true
+    await t.arrive('p1')
+    await settle()
+    b.refuseSound = false
+    b.time = 500
+    await t.arrive('p2')
+    assert.deepEqual(b.played, ['/ping.mp3 from 0', '/ping.mp3 from 0'])
+  })
+
+  test('the window is measured on the monotonic clock, not the wall clock', async ({ assert }) => {
+    const b = browser()
+    b.storage = null
+    // The browser's own clocks: `performance.now()` and `Date.now()`.
+    const t = b.tab({ sound: '/ping.mp3' }, { env: { now: undefined, wallNow: undefined } })
+    const perf = performance.now
+    const date = Date.now
+    let monotonic = 0
+    let wall = 10_000_000
+    performance.now = () => monotonic
+    Date.now = () => wall
+    try {
+      await settle()
+      await t.arrive('c1')
+      // The system clock is set back an hour; the page's clock goes on.
+      wall -= 3_600_000
+      monotonic = 2500
+      await t.arrive('c2')
+    } finally {
+      performance.now = perf
+      Date.now = date
+    }
+    assert.lengthOf(b.played, 2)
+  })
+
+  test('the window is shared by the tabs of the device: a moved election does not play twice', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const a = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    const c = b.tab({ sound: '/ping.mp3' }, { visibility: 'hidden' })
+    await settle()
+    await a.arrive('s1')
+    b.time = 500
+    a.page.hide()
+    c.page.show()
+    await settle()
+    b.time = 1000
+    for (const t of [a, c]) await t.arrive('s2')
+    assert.lengthOf(b.played, 1)
+    b.time = 2100
+    for (const t of [a, c]) await t.arrive('s3')
+    assert.lengthOf(b.played, 2)
+  })
+
+  test('a wall clock set back does not silence the device', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    b.wall = 10_000_000
+    await t.arrive('wb1')
+    b.wall = 10_000_000 - 3_600_000
+    b.time = 2500
+    await t.arrive('wb2')
+    assert.lengthOf(b.played, 2)
+  })
+
+  test('without localStorage (blocked) the window is per tab', async ({ assert }) => {
+    const b = browser()
+    b.storage = null
+    const a = b.tab({ sound: '/ping.mp3' })
+    await settle()
+    const c = b.tab({ sound: '/ping.mp3' }, { visibility: 'hidden' })
+    await settle()
+    await a.arrive('l1')
+    b.time = 500
+    a.page.hide()
+    c.page.show()
+    await settle()
+    b.time = 1000
+    for (const t of [a, c]) await t.arrive('l2')
+    assert.lengthOf(b.played, 2)
+  })
+})
+
+test.group('browser alerts | the holder is a visible tab (fix round 1)', () => {
+  /** Window B is visible and elected; window A, waiting, is restored and takes over. */
+  async function twoWindows() {
+    const b = browser()
+    const on = { desktopNotifications: true, sound: '/ping.mp3', soundInterval: 0 }
+    const winB = b.tab(on, { name: 'B' })
+    await settle()
+    const winA = b.tab(on, { visibility: 'hidden', name: 'A' })
+    await settle()
+    winA.page.show()
+    await settle()
+    return { b, winA, winB }
+  }
+
+  test('the elected window hidden while another is visible: the visible one holds it', async ({
+    assert,
+  }) => {
+    const { b, winA, winB } = await twoWindows()
+    winA.page.hide()
+    await settle()
+    for (const t of [winA, winB]) await t.arrive('v1')
+    assert.deepEqual(b.shown, [])
+    assert.deepEqual(b.played, ['/ping.mp3 from 0'])
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 1 })
+  })
+
+  test('both hidden: exactly one holds it and shows one notification', async ({ assert }) => {
+    const { b, winA, winB } = await twoWindows()
+    winA.page.hide()
+    await settle()
+    winB.page.hide()
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 1 })
+    for (const t of [winA, winB]) await t.arrive('v2')
+    assert.lengthOf(b.shown, 1)
+  })
+
+  test('the holder closes: the other takes over', async ({ assert }) => {
+    const { b, winA, winB } = await twoWindows()
+    winA.page.hide()
+    await settle()
+    winB.close()
+    await settle()
+    await winA.arrive('v3')
+    assert.lengthOf(b.shown, 1)
+  })
+
+  test('alone, a tab that goes hidden gets the lock back', async ({ assert }) => {
+    const b = browser()
+    const t = b.tab({ desktopNotifications: true })
+    await settle()
+    t.page.hide()
+    await settle()
+    assert.deepEqual(b.locks.count(ALERTS_LOCK), { held: 1, pending: 0 })
+    await t.arrive('v4')
+    assert.lengthOf(b.shown, 1)
   })
 })
