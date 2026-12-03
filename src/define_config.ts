@@ -506,6 +506,10 @@ function resolvePush(push: InboxConfig['push'] | null): {
   if (ownerOf !== null && typeof ownerOf !== 'function') {
     problems.push('"push.ownerOf" must be a function of the user signing in')
   }
+  const localeOf = push.localeOf ?? null
+  if (localeOf !== null && typeof localeOf !== 'function') {
+    problems.push('"push.localeOf" must be a function of the owner of the devices')
+  }
   const concurrency = push.concurrency ?? 50
   if (!Number.isInteger(concurrency) || concurrency <= 0) {
     problems.push('"push.concurrency" must be a positive integer')
@@ -538,6 +542,7 @@ function resolvePush(push: InboxConfig['push'] | null): {
     dispatch,
     concurrency,
     ownerOf,
+    localeOf,
   } as ResolvedInboxPush
   // Not enumerable: a config that is logged or serialized leaves it out.
   Object.defineProperty(resolved, 'privateKey', {

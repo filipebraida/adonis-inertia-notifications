@@ -2615,6 +2615,7 @@ the shared prop has no `push` key and no service worker is registered.
 | `concurrency` | `50`                          | How many sends the default dispatcher runs at once in this process. A send is one notification to all of one person's devices (up to 20 requests). See [Large sends](#large-sends).                                                                                                     |
 | `dispatch`    | `null`                        | `(send, job) => void`: runs each push's sending yourself (`send`), or hands its `job` (plain JSON) to a queue whose worker calls `inbox.push.deliver(job)`, instead of the default dispatcher. See [Large sends](#large-sends).                                                         |
 | `ownerOf`     | `null`                        | `(user, { guardName }) => { type, id } \| null`: who a user signing in is, as the inbox names its owner. Set it when you use `inbox.resolveNotifiableUsing()`. See [Apps with their own guard or resolver](#apps-with-their-own-guard-or-resolver).                                     |
+| `localeOf`    | `null`                        | `(owner: { type, id }) => locale \| undefined` (or a promise): the language of that person's pushes. Without it, the app's default locale. See [What a push carries](#what-a-push-carries).                                                                                             |
 
 `pushTable` (default `inbox_push_subscriptions`) names the table, outside
 the block. The published migrations create that name: for another one,
@@ -2773,13 +2774,30 @@ the item is stored either way.
 }
 ```
 
-- **The texts** are the item's title and body as the list shows them,
-  translated in the app's **default locale** (with `@adonisjs/i18n`;
-  untranslated without it): a stored item carries no locale of its
-  reader. A push fits in one 4 KB record: the body is shortened first,
+- **The texts** are the item's title and body as the list shows them
+  (and the generic text of `preview: 'generic'`), translated in the
+  person's locale that `push.localeOf(owner)` answers, else the app's
+  **default locale** (with `@adonisjs/i18n`; untranslated without it): a
+  stored item carries no locale of its reader. The hook is asked once per
+  pushed notification, only when the person has a device, also on
+  `deliver(job)`; a locale the app does not support falls back as
+  `i18n.getSupportedLocaleFor()` says, and a hook that throws is logged
+  and the default locale is used. The test push of `inbox:push:test` is
+  always in the default locale.
+
+  ```ts
+  // config/inbox.ts: each user's pushes in the language they chose
+  push: {
+    // ...the keys
+    localeOf: async (owner) => (await User.find(owner.id))?.locale ?? undefined,
+  },
+  ```
+
+  A push fits in one 4 KB record: the body is shortened first,
   then the title, each ending with "…"; the icon is dropped instead when a
   cut would leave no body (or no title), so a long avatar URL never costs
   the whole text.
+
 - **The icon** is the actor's avatar when it is an absolute `https` URL,
   else `push.icon`, else none.
 - **The link** (`navigate`) is the item's `GET {prefix}/:id/open`, as the

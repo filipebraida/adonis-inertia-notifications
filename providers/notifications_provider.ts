@@ -210,17 +210,20 @@ export default class NotificationsProvider {
   }
 
   /**
-   * A push is translated in the app's default locale (a stored row
-   * carries none), when the app has @adonisjs/i18n; resolved on the
-   * first push, not at boot.
+   * A push is translated in its person's locale (`push.localeOf`), else
+   * the app's default one (a stored row carries none), when the app has
+   * @adonisjs/i18n; resolved on the first push, not at boot. A locale the
+   * app does not support falls back as the i18n manager says.
    */
   #wireTranslator(manager: InboxManager) {
     if (!this.app.container.hasBinding('i18n')) return
-    manager.push.useTranslator(async () => {
+    manager.push.useTranslator(async (locale) => {
       const i18n = (await this.app.container.make('i18n' as any)) as {
         locale(locale?: string): Translator & { locale: string }
+        getSupportedLocaleFor(language: string): string | null
       }
-      const translator = i18n.locale()
+      const supported = locale === undefined ? null : i18n.getSupportedLocaleFor(locale)
+      const translator = supported === null ? i18n.locale() : i18n.locale(supported)
       return { translator, lang: translator.locale }
     })
   }

@@ -305,6 +305,20 @@ export interface InboxPushConfig {
     user: unknown,
     context: PushOwnerContext
   ) => PushOwner | null | Promise<PushOwner | null>
+  /**
+   * The language a person's pushes are written in: a locale (`'pt'`,
+   * `'pt-BR'`) or `undefined` (or `null`) for the app's default locale.
+   * Asked once per pushed notification, only when the person has a device
+   * (with push off, never), on the direct path and on `deliver(job)`. A
+   * hook that throws or rejects is logged and the default locale is used.
+   * With `@adonisjs/i18n`, a locale the app does not support falls back
+   * as `i18n.getSupportedLocaleFor()` says. Without it, the default
+   * locale for every push.
+   */
+  localeOf?: (owner: {
+    type: string
+    id: string
+  }) => string | null | undefined | Promise<string | null | undefined>
 }
 
 /**
@@ -339,6 +353,13 @@ export interface ResolvedInboxPush {
   /** `null` when the config gives none (the default rule applies). */
   ownerOf:
     | ((user: unknown, context: PushOwnerContext) => PushOwner | null | Promise<PushOwner | null>)
+    | null
+  /** `null` when the config gives none (the default locale). */
+  localeOf:
+    | ((owner: {
+        type: string
+        id: string
+      }) => string | null | undefined | Promise<string | null | undefined>)
     | null
 }
 

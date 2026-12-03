@@ -199,6 +199,11 @@ and [Web push](README.md#web-push).
   without the `push` block is a boot error. While push is off (its keys
   unset), a column covering only `push` is left out of the listing and a
   save to it is ignored; its stored choices stay for when push is on.
+- **`push.localeOf(owner)`**: the language of a person's pushes (a
+  locale, `undefined` for the default), asked once per pushed
+  notification and only when the person has a device, also on
+  `deliver(job)`; a hook that throws is logged and the default locale is
+  used.
 - **`InboxMessage.push()`**: once the row is committed, a push to each of
   the recipient's devices (Declarative Web Push, RFC 8291 `aes128gcm`,
   VAPID RFC 8292), not awaited by the send. Never for a quiet arrival

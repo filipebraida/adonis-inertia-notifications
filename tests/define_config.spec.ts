@@ -792,6 +792,7 @@ test.group('defineConfig | push', () => {
       dispatch: null,
       concurrency: 50,
       ownerOf: null,
+      localeOf: null,
     })
     assert.equal(push.privateKey, 'private')
   })
@@ -807,6 +808,7 @@ test.group('defineConfig | push', () => {
   test('keeps what is given', ({ assert }) => {
     const dispatch = (send: () => Promise<void>) => void send()
     const ownerOf = (user: unknown) => ({ type: 'members', id: String((user as any).id) })
+    const localeOf = () => 'pt'
     const push = defineConfig({
       push: {
         ...PUSH,
@@ -820,6 +822,7 @@ test.group('defineConfig | push', () => {
         dispatch,
         concurrency: 5,
         ownerOf,
+        localeOf,
       },
     }).push!
     assert.deepInclude(push, {
@@ -834,6 +837,7 @@ test.group('defineConfig | push', () => {
     })
     assert.strictEqual(push.dispatch, dispatch)
     assert.strictEqual(push.ownerOf, ownerOf)
+    assert.strictEqual(push.localeOf, localeOf)
   })
 
   // Fails if a subject push services refuse gets past boot.
@@ -900,6 +904,7 @@ test.group('defineConfig | push', () => {
       [{ concurrency: '10' }, 'push.concurrency'],
       [{ ownerOf: 'users' }, 'push.ownerOf'],
       [{ ownerOf: { type: 'users' } }, 'push.ownerOf'],
+      [{ localeOf: 'pt' }, 'push.localeOf'],
     ]
     for (const [option, name] of cases) {
       assert.throws(

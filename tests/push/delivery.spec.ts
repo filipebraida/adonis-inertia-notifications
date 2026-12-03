@@ -901,4 +901,92 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     await made.manager.push.settled()
     assert.lengthOf(made.service.received, 1)
   })
+
+  // Task 8 review, Minor 8: a push in its reader's language.
+  test('push.localeOf picks the language of each owner, once per push, only with a device', async ({
+    assert,
+  }) => {
+    const asked: Array<{ type: string; id: string }> = []
+    const { manager, device, pushedTo, logged } = await open({
+      push: {
+        localeOf: async (owner) => {
+          asked.push(owner)
+          if (owner.id === '2') throw new Error('locale store down')
+          return owner.id === '1' ? 'pt' : undefined
+        },
+      },
+    })
+    const locales: Array<string | undefined> = []
+    manager.push.useTranslator(async (locale) => {
+      locales.push(locale)
+      const lang = locale ?? 'en'
+      const text = (key: string) => (lang === 'pt' ? `[pt] ${key}` : key)
+      return {
+        translator: {
+          hasMessage: () => true,
+          formatMessage: (key: string) => text(key),
+          formatRawMessage: (message: string) => message,
+        },
+        lang,
+      }
+    })
+    const mine = [await device(me), await device(me)]
+    const hers = await device(sophie)
+    const third: NotifiableRef = { type: 'users', id: '3', tenantId: null }
+    const theirs = await device(third)
+    const nobody: NotifiableRef = { type: 'users', id: '4', tenantId: null }
+
+    await manager.store(me, invoice('invoice.paid').push())
+    await manager.store(sophie, invoice('invoice.paid').push())
+    await manager.store(third, invoice('invoice.paid').push())
+    await manager.store(nobody, invoice('invoice.paid').push())
+    await manager.store(me, invoice('invoice.paid'))
+    await manager.push.settled()
+
+    // Once per pushed send (two devices of mine), never for an owner without one.
+    assert.deepEqual(asked, [
+      { type: 'users', id: '1' },
+      { type: 'users', id: '2' },
+      { type: 'users', id: '3' },
+    ])
+    for (const one of mine) {
+      assert.deepInclude(pushedTo(one)[0].notification, { lang: 'pt' })
+    }
+    assert.equal(pushedTo(mine[0])[0].notification.title, '[pt] invoice.paid')
+    // A hook that throws: the default locale, logged.
+    assert.deepInclude(pushedTo(hers)[0].notification, { lang: 'en', title: 'invoice.paid' })
+    assert.isTrue(
+      logged.some(
+        (entry) => entry.level === 'error' && JSON.stringify(entry.args).includes('push.localeOf')
+      )
+    )
+    // No locale: the default.
+    assert.deepInclude(pushedTo(theirs)[0].notification, { lang: 'en' })
+    assert.deepEqual(locales, ['pt', undefined, undefined])
+  })
+
+  test('push.localeOf also decides a push sent through deliver(job)', async ({ assert }) => {
+    const jobs: unknown[] = []
+    const { manager, device, pushedTo } = await open({
+      push: { localeOf: () => 'pt', dispatch: (_send, job) => void jobs.push(job) },
+    })
+    manager.push.useTranslator(async (locale) => ({ translator: null, lang: locale ?? 'en' }))
+    const mine = await device(me)
+    await manager.store(me, invoice().push())
+    assert.lengthOf(jobs, 1)
+    await manager.push.deliver(JSON.parse(JSON.stringify(jobs[0])))
+    assert.deepInclude(pushedTo(mine)[0].notification, { lang: 'pt' })
+  })
+
+  // With @adonisjs/i18n (the provider's translator): a locale the app does
+  // not support falls back to the default one, as the i18n manager says.
+  test('push.localeOf with a locale the app does not support: the default locale', async ({
+    assert,
+  }) => {
+    const { manager, device, pushedTo } = await open({ push: { localeOf: () => 'xx-YY' } })
+    const mine = await device(me)
+    await manager.store(me, invoice().push())
+    await manager.push.settled()
+    assert.deepInclude(pushedTo(mine)[0].notification, { lang: 'en', title: 'Invoice INV-7 paid' })
+  })
 })

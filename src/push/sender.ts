@@ -113,9 +113,22 @@ export class PushSender {
    * `source` (what the payload was built from) is only handed to the
    * recorder of `fakePush()`.
    */
-  async send(
+  send(
     target: NotifiableRef,
     payload: PushPayloadSource,
+    source: PushSource | null = null
+  ): Promise<PushResult[]> {
+    return this.sendBuilt(target, async () => payload, source)
+  }
+
+  /**
+   * `send`, with the payload built only once the person's devices are
+   * read and there is at least one: what it needs (the reader's language)
+   * is not asked for a person without a device.
+   */
+  async sendBuilt(
+    target: NotifiableRef,
+    build: () => Promise<PushPayloadSource>,
     source: PushSource | null = null
   ): Promise<PushResult[]> {
     const push = this.config.push
@@ -123,6 +136,8 @@ export class PushSender {
     const devices = await PushSubscription.query()
       .where('notifiable_type', target.type)
       .where('notifiable_id', target.id)
+    if (devices.length === 0) return []
+    const payload = await build()
     const results = await Promise.all(
       devices.map((device) => this.#sendTo(push, device, payload, source))
     )

@@ -150,7 +150,7 @@ export class PushManager {
   /** Whether the open link's fallback was logged: once per manager (one per app process). */
   #openPathWarned = false
   #now: () => number = Date.now
-  #translator: (() => Promise<PushTranslation>) | null = null
+  #translator: ((locale?: string) => Promise<PushTranslation>) | null = null
   #personKey: ((target: NotifiableRef) => string) | null = null
   /** The inbox's side of `deliver(job)`: reads the row again and pushes it if it still may. */
   #jobRunner: ((job: PushJob) => Promise<void>) | null = null
@@ -470,16 +470,18 @@ export class PushManager {
    * @internal The inbox calls it once the row is committed.
    */
   async deliverRow(target: NotifiableRef, row: InboxNotification): Promise<void> {
-    const { translator, lang } = await this.#translation()
     const openPath = this.#openPathOf(row.id)
-    await this.#sender.send(
+    await this.#sender.sendBuilt(
       target,
-      (base) =>
-        buildPayload(row, this.config, base, {
-          translator,
-          lang,
-          ...(openPath === null ? {} : { openPath: () => openPath }),
-        }),
+      async () => {
+        const { translator, lang } = await this.#translation(await this.#localeOf(target))
+        return (base: string) =>
+          buildPayload(row, this.config, base, {
+            translator,
+            lang,
+            ...(openPath === null ? {} : { openPath: () => openPath }),
+          })
+      },
       // What the push was built from: only `fakePush()` records it.
       this.#faked ? pushSourceOf(row) : null
     )
@@ -638,16 +640,32 @@ export class PushManager {
    *
    * @internal
    */
-  useTranslator(resolver: (() => Promise<PushTranslation>) | null): void {
+  useTranslator(resolver: ((locale?: string) => Promise<PushTranslation>) | null): void {
     this.#translator = resolver
   }
 
-  async #translation(): Promise<PushTranslation> {
+  /** The person's language for a push (`push.localeOf`); `undefined` is the default locale. */
+  async #localeOf(target: NotifiableRef): Promise<string | undefined> {
+    const hook = this.config.push?.localeOf ?? null
+    if (hook === null) return undefined
+    try {
+      const locale = await hook({ type: target.type, id: target.id })
+      return typeof locale === 'string' && locale !== '' ? locale : undefined
+    } catch (error) {
+      this.logger?.error(
+        { err: error },
+        'adonis-inertia-notifications: push.localeOf failed; the push is in the default locale'
+      )
+      return undefined
+    }
+  }
+
+  async #translation(locale?: string): Promise<PushTranslation> {
     if (this.#translator === null || this.config.translate === false) {
       return { translator: null, lang: null }
     }
     try {
-      return await this.#translator()
+      return await this.#translator(locale)
     } catch (error) {
       this.logger?.error(
         { err: error },
