@@ -436,6 +436,13 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   // previous one change nothing and send nothing more.
   let generation = 0
   let settings: HeldSettings | null = null
+  // The last person's settings, kept across pages without push (a page
+  // from history, a sign-out): the next person's page compares with it.
+  let lastKnown: HeldSettings | null = null
+  // The current key the server told this page (a 409 `vapid-key-changed`),
+  // over the prop's key it replaced: used instead of it until a page brings
+  // another key (the next page after the deploy brings the told one).
+  let told409: { over: string; key: string } | null = null
   // The inbox switched (another identity) since the last page: with a
   // server too old to send the person's key, that is all there is to go by.
   let inboxSwitched = false
@@ -548,6 +555,17 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     return result
   }
 
+  /** The key to subscribe with: the one the server told this page, else the prop's. */
+  const keyOf = (target: HeldSettings): Uint8Array<ArrayBuffer> =>
+    base64UrlBytes(
+      told409 !== null && told409.over === target.publicKey ? told409.key : target.publicKey
+    )
+
+  /** Remembers the current key the server answered with, for this page. */
+  const learnKey = (target: HeldSettings, key: string): void => {
+    told409 = { over: target.publicKey, key }
+  }
+
   const failureOf = (error: unknown): 'brave' | 'failed' =>
     isRecord(error) && error.brave === true ? 'brave' : 'failed'
 
@@ -615,7 +633,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     checked = true
     const current = generation
     const target = settings
-    const key = base64UrlBytes(target.publicKey)
+    const key = keyOf(target)
     void (async () => {
       const registration = await registrationOf(target).catch(() => undefined)
       if (current !== generation) return
@@ -660,6 +678,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           // A device the server knows (it releases one it does not first),
           // made with a key from before the rotation.
           known = true
+          if (current !== generation) return
+          learnKey(target, changed)
           replaceWith = base64UrlBytes(changed)
         }
         // Only a well-formed answer decides: anything else (a login page a
@@ -966,7 +986,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       if (pending() || settings === null || environment !== null) return
       const current = generation
       const target = settings
-      const key = base64UrlBytes(target.publicKey)
+      const key = keyOf(target)
       // Turning push on checks the subscription: the page does not again.
       checked = true
       request = { action: 'subscribe', status: 'pending' }
@@ -993,16 +1013,31 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           const registration = await install(target)
           let subscription = await registration.pushManager.getSubscription()
           if (subscription && !madeWith(subscription, key)) {
-            // A subscription of an older key: its endpoint goes too.
+            // A subscription of an older key is replaced in the browser
+            // only: the server's device goes when the new one is saved
+            // (through the device cookie), never on a retry's guess.
             if (current !== generation) throw STALE
-            await http.pushUnsubscribe(subscription.endpoint).catch(() => {})
             await subscription.unsubscribe()
             subscription = null
           }
           let made: PushSubscriptionLike | undefined
           subscription ??= made = await subscribeBrowser(registration, key)
           try {
-            await save(current, subscription)
+            try {
+              await save(current, subscription)
+            } catch (error) {
+              // A page rendered before the app rotated its keys subscribed
+              // with the old one: the server's 409 carries the current key,
+              // used as the check of each page uses it. Once: a second
+              // failure is the click's failure.
+              const changed = changedKeyOf(error)
+              if (changed === undefined) throw error
+              if (current !== generation) throw STALE
+              learnKey(target, changed)
+              await subscription.unsubscribe()
+              subscription = made = await subscribeBrowser(registration, base64UrlBytes(changed))
+              await save(current, subscription)
+            }
           } catch (error) {
             // The browser and the server agree: what this click made goes.
             await made?.unsubscribe().catch(() => {})
@@ -1107,8 +1142,18 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
             ? settings.owner !== next.owner
             : switched
         if (other) reset()
+      } else if (
+        lastKnown?.owner !== undefined &&
+        next.owner !== undefined &&
+        lastKnown.owner !== next.owner
+      ) {
+        // The last person was seen before pages without push (from
+        // history, say): their pushes leave the screen now.
+        void closeAll(lastKnown)
+        reset()
       }
-      settings = next
+      if (lastKnown?.owner !== next.owner) told409 = null
+      settings = lastKnown = next
       attach()
       // A page from history (or a prefetch) was rendered some time ago: its
       // mark is older than what this page found out.

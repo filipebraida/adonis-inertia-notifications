@@ -1978,3 +1978,208 @@ test.group('push store | fix wave A, key rotation', () => {
     })
   }
 })
+
+// Task 7 fix round, F-1: a page loaded before a key rotation whose user
+// turns push on: the save's 409 `vapid-key-changed` is handled as the check
+// of each page handles it, with the key the answer carries.
+test.group('push store | turning push on after a key rotation', () => {
+  const NEW_KEY = encode(Array.from({ length: 65 }, (_, index) => (index * 7 + 9) % 256))
+  const keyChanged = (publicKey = NEW_KEY): HttpResponseLike => ({
+    status: 409,
+    headers: { 'content-type': 'application/json' },
+    data: { message: 'another key', reason: 'vapid-key-changed', publicKey },
+  })
+
+  test('the click subscribes again with the key of the 409 and saves once more', async ({
+    assert,
+  }) => {
+    const b = browser()
+    let answers = 0
+    const t = tab(b, settings(), (req) => {
+      if (!req.url.endsWith('/push/subscribe')) return subscribed(true)
+      return answers++ === 0 ? keyChanged() : subscribed(true)
+    })
+    await t.store.enable()
+    const registration = b.registration()!
+    assert.deepEqual(
+      registration.subscribeCalls.map((call) => Array.from(call.applicationServerKey)),
+      [Array.from(base64UrlBytes(KEY)), Array.from(base64UrlBytes(NEW_KEY))]
+    )
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/subscribe'])
+    assert.equal(t.requests[0].data?.applicationServerKey, KEY)
+    assert.equal(t.requests[1].data?.applicationServerKey, NEW_KEY)
+    const held = registration.subscription!
+    assert.deepEqual(new Uint8Array(held.options.applicationServerKey), base64UrlBytes(NEW_KEY))
+    assert.equal(held.unsubscribed, 0)
+    assert.equal(b.Notification.requests, 1)
+    assert.deepInclude(t.state(), { subscribed: true, busy: false, request: null })
+  })
+
+  for (const [name, second] of [
+    ['answers 409 again', keyChanged()],
+    ['fails', failed],
+  ] as Array<[string, HttpResponseLike]>) {
+    test(`a second save that ${name} ends in failed, and replaces nothing more`, async ({
+      assert,
+    }) => {
+      const b = browser()
+      let answers = 0
+      const t = tab(b, settings(), (req) => {
+        if (!req.url.endsWith('/push/subscribe')) return subscribed(true)
+        return answers++ === 0 ? keyChanged() : second
+      })
+      await t.store.enable()
+      const registration = b.registration()!
+      assert.lengthOf(registration.subscribeCalls, 2)
+      assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/subscribe'])
+      // What this click made goes, as for any failed save of a click.
+      assert.isNull(registration.subscription)
+      assert.deepInclude(t.state(), {
+        subscribed: false,
+        reason: 'failed',
+        request: { action: 'subscribe', status: 'failed' },
+      })
+    })
+  }
+
+  test('a 409 without the reason (a proxy’s) is a failure, as before', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b, settings(), (req) =>
+      req.url.endsWith('/push/subscribe')
+        ? { status: 409, headers: {}, data: '<html>conflict</html>' }
+        : subscribed(true)
+    )
+    await t.store.enable()
+    assert.lengthOf(b.registration()!.subscribeCalls, 1)
+    assert.deepEqual(t.urls(), ['post /push/subscribe'])
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+  })
+})
+
+// Re-review of fix wave A, N1: once the server told this page its current
+// key (a 409 `vapid-key-changed`), the store uses it, not the prop's, for
+// the rest of the page; a retry never posts `/push/unsubscribe` for the
+// subscription the browser now holds: it saves it again.
+test.group('push store | the key the server told this page', () => {
+  const NEW_KEY = encode(Array.from({ length: 65 }, (_, index) => (index * 11 + 3) % 256))
+  const keyChanged = (publicKey = NEW_KEY): HttpResponseLike => ({
+    status: 409,
+    headers: { 'content-type': 'application/json' },
+    data: { message: 'another key', reason: 'vapid-key-changed', publicKey },
+  })
+
+  test('rotation found by the check, a save that failed but went through, then retry: the device stays on', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    // The page was rendered before the deploy: the prop and the browser have KEY.
+    const old = b.installed().subscribed()
+    // The server: one row per endpoint, the old device first.
+    const rows = new Set<string>([old.endpoint])
+    let saves = 0
+    const t = tab(b, settings(true), (req) => {
+      if (req.url.endsWith('/push/unsubscribe')) {
+        rows.delete(req.data?.endpoint as string)
+        return subscribed(false)
+      }
+      if (!req.url.endsWith('/push/subscribe')) return subscribed(true)
+      if (req.data?.applicationServerKey !== NEW_KEY) return keyChanged()
+      // Stored, replacing the cookie's device; the first answer is lost.
+      rows.clear()
+      rows.add(req.data.endpoint as string)
+      return saves++ === 0 ? failed : subscribed(true)
+    })
+    await settle()
+    const held = b.registration()!.subscription!
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+    assert.equal(pushDeviceView(t.state())?.button?.label, 'Try again')
+
+    await press(t.store)
+    assert.notInclude(t.urls(), 'post /push/unsubscribe')
+    // The subscription the browser holds is saved again, not replaced.
+    assert.strictEqual(b.registration()!.subscription, held)
+    assert.equal(held.unsubscribed, 0)
+    assert.lengthOf(b.registration()!.subscribeCalls, 1)
+    assert.deepEqual(t.requests.at(-1)?.data, { ...held.toJSON(), applicationServerKey: NEW_KEY })
+    assert.deepEqual([...rows], [held.endpoint])
+    assert.deepInclude(t.state(), { subscribed: true, request: null })
+  })
+
+  test('turning on in a page loaded before the rotation ends on; a later turn-on uses the told key at once', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b, settings(), (req) =>
+      req.url.endsWith('/push/subscribe') && req.data?.applicationServerKey !== NEW_KEY
+        ? keyChanged()
+        : subscribed(req.url.endsWith('/push/subscribe'))
+    )
+    await t.store.enable()
+    assert.isTrue(t.state().subscribed)
+    assert.lengthOf(b.registration()!.subscribeCalls, 2)
+
+    await t.store.disable()
+    assert.isFalse(t.state().subscribed)
+    await t.store.enable()
+    assert.isTrue(t.state().subscribed)
+    // One more subscribe, with the told key: no 409 again.
+    assert.lengthOf(b.registration()!.subscribeCalls, 3)
+    assert.deepEqual(
+      Array.from(b.registration()!.subscribeCalls[2].applicationServerKey),
+      Array.from(base64UrlBytes(NEW_KEY))
+    )
+    assert.equal(t.requests.at(-1)?.data?.applicationServerKey, NEW_KEY)
+  })
+
+  test('a server that keeps answering 409: one replacement per press, then failed', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const OTHER = encode(Array.from({ length: 65 }, (_, index) => (index * 5 + 1) % 256))
+    let turn = 0
+    // Two nodes with two keys: each answer names the key the other node has.
+    const t = tab(b, settings(), (req) =>
+      req.url.endsWith('/push/subscribe')
+        ? keyChanged(turn++ % 2 === 0 ? NEW_KEY : OTHER)
+        : subscribed(true)
+    )
+    await t.store.enable()
+    assert.lengthOf(b.registration()!.subscribeCalls, 2)
+    assert.lengthOf(t.urls(), 2)
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+
+    await press(t.store)
+    assert.lengthOf(b.registration()!.subscribeCalls, 4)
+    assert.lengthOf(t.urls(), 4)
+    assert.notInclude(t.urls(), 'post /push/unsubscribe')
+    assert.deepInclude(t.state(), { subscribed: false, reason: 'failed' })
+  })
+})
+
+// Re-review of fix wave A, N3: the last known person is remembered across
+// pages without the prop, so the next person's page still compares.
+test.group('push store | the person across pages without push', () => {
+  for (const [name, owner, closed] of [
+    ['another person', 'person-2', true],
+    ['the same person', 'person-1', false],
+  ] as Array<[string, string, boolean]>) {
+    test(`a page from history without push, then ${name}`, async ({ assert }) => {
+      const b = browser({ permission: 'granted' })
+      const registration = b.installed()
+      registration.subscribed()
+      const t = tab(b, settings(true))
+      await settle()
+      const pushes = [new Shown('k:a', { id: 'a1' })]
+      registration.shown.push(...pushes)
+      // A page from history whose prop has no push: no word of the server's.
+      t.store.hydrate(undefined, { stale: true })
+      await settle()
+      assert.isFalse(pushes[0].closed)
+
+      t.store.hydrate(settings(true, KEY, owner))
+      await settle()
+      assert.equal(pushes[0].closed, closed)
+      assert.isTrue(t.state().available)
+    })
+  }
+})
