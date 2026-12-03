@@ -2418,9 +2418,9 @@ notification is shown through the worker's registration instead of
 device), and its click goes the way of a push's (the worker asks the tab
 to open the item). Without it, a page on Android cannot show a system
 notification: nothing pops up there (the sound still plays). The alerts and web push are separate
-options: an app may turn on either, or both. The alerts' behaviour in real
-browsers (the election between real tabs, autoplay, closing from the
-page) rests on reading, as for web push: see
+options: an app may turn on either, or both. The alerts' behaviour (the
+election between real tabs, autoplay, closing from the page) was checked
+in a real Chromium; other browsers rest on reading, as for web push: see
 [Browser support and what was verified](#browser-support-and-what-was-verified).
 
 **The title under Inertia's `<Head>`.** The count is added in the browser
@@ -2871,8 +2871,9 @@ visits a link only when the message comes from the package's worker (its
 script, whatever its version) with the page's origin, and only a link of
 its own origin without credentials. The "a push showed" message can only
 close a push whose toast is open, so it is also taken from a message with
-no `source` (whether every browser fills it for a page the worker does not
-control is unverified), never from another worker.
+no `source` (Chromium fills it, with the worker's versioned script and the
+page's origin, for a page the worker does not control; other browsers are
+unverified), never from another worker.
 
 ### Shared computers
 
@@ -3221,7 +3222,8 @@ What the package does in each case:
 | A browser without web push | The control does not render.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 The browser facts in this table come from inertiaui/notifications'
-documentation, not from tests of this package.
+documentation, not from tests of this package, except the plain `http://`
+row and "a browser without web push", seen in Chromium.
 
 What was verified, and how:
 
@@ -3233,21 +3235,29 @@ What was verified, and how:
   the client's push store, the release rule and the device control,
   against a fake browser; the alerts' election on fakes and on Node's
   real Web Locks and `BroadcastChannel`.
-- **Not run in a real browser yet.** A Chromium run through automation
-  (the real worker, a push delivered with every tab of the app closed) is
-  planned before release. Firefox, Safari (macOS and iOS), Android, Brave
-  and a real push service (Google's, Mozilla's, Apple's) are to be checked
-  by hand. Until then, these rest on reading: that the permission prompt
-  shows from the button's click, the narrow scope next to an app's own
-  worker, Web Locks between real tabs, closing notifications from the page
-  (`getNotifications()`, on Android in particular), the 500 ms wait before
-  the worker opens a window (Firefox lets a worker open one only shortly
-  after the click), what Brave and iOS do, the key check after a
-  rotation (`applicationServerKey`, and the 409 `vapid-key-changed`
-  reaching the page through Inertia's HTTP client, from the check of each
-  page and from "Turn on"), and whether a message the worker posts
-  to a page it does not control carries the worker as its `source` (the
-  page visits a link only then).
+- **Run in a real Chromium** (headless, through automation, in an app
+  that uses the package): a real push sent by the server over HTTP to a
+  fake push service that checks the VAPID signature and decrypts it,
+  handed to the real service worker with every tab of the app closed (the
+  DevTools protocol), shown with its title, body, tag and link, the link
+  opening and reading the item; the subscription itself came from a fake
+  `PushManager` with keys the test holds, as headless Chromium refuses to
+  subscribe. Also: the permission prompt from the button's click and
+  never on load, the narrow scope next to an app's own root worker, a new
+  worker version keeping the subscription, Web Locks and the election
+  between real tabs and windows (with real hidden tabs), the sound only
+  after a click in the tab, closing notifications from the page
+  (`getNotifications()`), a push shown silently and closed by the focused
+  tab, the key check after a rotation (the 409 `vapid-key-changed`
+  reaching the page through Inertia's HTTP client, one replacement), the
+  shared-computer rules, and a message of the worker to a page it does
+  not control carrying the worker as its `source`.
+- **Not verified:** a real push service (Google's, Mozilla's, Apple's) and
+  the browser's own decryption, the click on a real system notification
+  (the worker's click handler ran only from a synthetic event, so the
+  500 ms wait before it opens a window is not checked against Firefox's
+  limit), Firefox, Safari (macOS and iOS), Android and Brave. These are to
+  be checked by hand; until then they rest on reading.
 
 ### Local development
 
