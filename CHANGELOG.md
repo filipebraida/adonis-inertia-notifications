@@ -137,12 +137,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   top never reloads; a reload whose page carries the same mark starts no
   other; a reload that fails is tried again on the next answer. Each list
   also keeps the `visible` number it was read with (set only by its own
-  page reads, lowered by any answer with fewer rows); any answer with more
-  rows reloads it once, like a newer mark: an item unarchived or unsnoozed
-  by hand elsewhere shows, whatever was read in between, and an own
-  unarchive or unsnooze costs one reload. A row archived (here or
-  elsewhere) and another unarchived elsewhere between two answers cancel
-  out: the list shows the change at the next navigation. Arrivals heard before the realtime channel first
+  page reads, never above an answer that came while the page was out,
+  lowered by any answer with fewer rows, also while realtime is live; an
+  answer without the number changes nothing); any answer with more rows
+  reloads it once, like a newer mark: an item unarchived or unsnoozed by
+  hand elsewhere shows, whatever was read in between, and an own unarchive
+  or unsnooze costs one reload of each loaded list. A row archived,
+  snoozed or deleted (here or elsewhere) and another unarchived or
+  unsnoozed by hand elsewhere, both between two answers, cancel out: the
+  list shows the change at the next navigation. Arrivals heard before the realtime channel first
   goes live reload the lists then; with realtime live nothing of this runs.
   This replaces the unread arithmetic, which left four narrow windows: the
   counts `refresh()` (and the reload after a large timed-out action) reads

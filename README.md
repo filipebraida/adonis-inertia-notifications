@@ -1253,13 +1253,16 @@ it leaves it out; the client then reloads no list on its own.
 `latest`: not archived, not snoozed past now), read in the same statement.
 An item unarchived or unsnoozed by hand keeps its id, so `latest` does not
 move for it, but `visible` does: without realtime, each list also keeps the
-number it was read with, lowered by any answer with fewer rows, and an
-answer with more rows than a list was read with reloads it once. An own
-unarchive or unsnooze therefore costs one background reload. What this
-cannot see: a row archived and another unarchived (or unsnoozed by hand)
-between two answers cancel out, whether the archive was made here or on
-another device, so the list shows the change at the next navigation. A
-server from before it leaves `visible` out, and this rule does nothing.
+number it was read with, lowered by any answer with fewer rows (also
+while realtime is live), and an answer with more rows than a list was read
+with reloads it once. An own unarchive or unsnooze therefore costs one
+background reload of each loaded list (the inbox, the Archived and Snoozed
+lists, the bell panel). What this cannot see: a row that is archived,
+snoozed or deleted, here or on another device, and another row that is
+unarchived or unsnoozed by hand on another device, both between two
+answers, cancel out. The list then shows the change at the next
+navigation. A server from before it leaves `visible` out, and this rule
+does nothing; an answer without it changes nothing either.
 
 `revision` is **opaque**: compare it, never parse it. It changes when items are
 added, updated or removed, so a client can tell whether its cached list is
@@ -3198,7 +3201,8 @@ rises with its own page reads, so a row it learned another way (a row
 that moved to the top, found by an item fetch; an own unarchive of an item
 newer than the mark) costs one background reload, never a missed arrival.
 An own action that brings no item back never reloads, unread rising or
-not (an own unarchive or unsnooze reloads once), and a reload whose page
+not (an own unarchive or unsnooze reloads each loaded list once), and a
+reload whose page
 carries the same mark and number starts no other. A reload that fails is
 tried again on the next answer: a list is raised only by its own page
 reads. With

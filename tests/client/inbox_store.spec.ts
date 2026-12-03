@@ -1801,6 +1801,92 @@ test.group('Inbox store | rows back under their old id, by the visible count', (
     assert.include(d.ids(), OLD)
   })
 
+  // R1: fails if a page read before an own archive, landing after its answer, puts the
+  // list's number back above what that answer said: an item unarchived elsewhere later
+  // would leave the next poll level with it.
+  test('a page read before an own archive and landing after it keeps the lower number', async ({
+    assert,
+  }) => {
+    const held = deferred<HttpResponseLike>()
+    const d = await shown({
+      [`post ${BASE}/${ID1}/archive`]: change('archive', [ID1], seen(2, 5, 2)),
+    })
+    let calls = 0
+    // The first read is held; any read after the archive sees 2 rows.
+    d.table[`get ${BASE}`] = () => (calls++ === 0 ? held.promise : page([ID2, ID3], seen(2, 6, 2)))
+    const reloading = d.api.view().reload()
+    await d.api.archive(ID1)
+    // Read before the archive: still 3 rows.
+    held.resolve(page(three, seen(3, 4, 3)))
+    await reloading
+    await tick()
+    await tick()
+    // OLD is unarchived elsewhere: 3 again.
+    d.table[`get ${BASE}/counts`] = ok({ counts: seen(3, 7, 3) })
+    d.table[`get ${BASE}`] = page([ID2, ID3, OLD], seen(3, 8, 3))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [ID2, ID3, OLD])
+  })
+
+  // R2: fails if answers stop lowering the numbers while realtime is live: after the
+  // channel drops, an item unarchived elsewhere would leave the answers level with them.
+  test('realtime live still lowers the number; after a drop a higher one reloads', async ({
+    assert,
+  }) => {
+    const d = await shown({
+      [`post ${BASE}/${ID1}/archive`]: change('archive', [ID1], seen(2, 5, 2)),
+    })
+    setInboxRealtime(d.api, true)
+    await d.api.archive(ID1)
+    setInboxRealtime(d.api, false)
+    d.table[`get ${BASE}/counts`] = ok({ counts: seen(3, 7, 3) })
+    d.table[`get ${BASE}`] = page([ID2, ID3, OLD], seen(3, 8, 3))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [ID2, ID3, OLD])
+  })
+
+  // R3: fails if a page answer without the number (a server from before it, during a
+  // rolling deploy) replaces the list's own number with the page prop's: here the prop's
+  // lower number would make a level poll look like a row came back.
+  test('a page answer without the number leaves the number of the list as it was', async ({
+    assert,
+  }) => {
+    const ctx = setup({ [`get ${BASE}`]: page(three, seen(3, 0, 3)) })
+    // The page prop came from a server that counted fewer rows than the list read.
+    ctx.api.hydrate(prop({ counts: seen(3, 0, 1) }))
+    await ctx.api.view().load()
+    ctx.table[`get ${BASE}`] = page(three, seen(3, 4, undefined))
+    await ctx.api.view().reload()
+    ctx.bindings.requests.length = 0
+    ctx.table[`get ${BASE}/counts`] = ok({ counts: seen(3, 5, 3) })
+    await ctx.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.notInclude(ctx.urls(), `get ${BASE}`)
+  })
+
+  // Fails if a higher number heard while the lists' own reads are in flight (here the
+  // counts `refresh()` reads beside them, landing first) reloads them a second time.
+  test('a higher number heard while page reads are in flight reloads nothing more', async ({
+    assert,
+  }) => {
+    const held = deferred<HttpResponseLike>()
+    const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, 4) }) })
+    d.table[`get ${BASE}`] = () => held.promise
+    const refreshing = d.api.refresh()
+    await tick()
+    held.resolve(withOld(6))
+    await refreshing
+    await tick()
+    await tick()
+    assert.deepEqual(d.ids(), [...three, OLD])
+    assert.equal(d.reads(), 1)
+  })
+
   test('a server without the number: unread rising reloads nothing', async ({ assert }) => {
     const d = await shown({ [`get ${BASE}/counts`]: ok({ counts: seen(4, 5, undefined) }) })
     await d.api.refresh({ list: false })
