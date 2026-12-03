@@ -420,6 +420,61 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
+  // Task 8 review, Minor 9: an account deleted takes its devices with it.
+  test('forgetOwner removes every device of the person, in every tenant, and says how many', async ({
+    assert,
+  }) => {
+    const { push, store } = await setup()
+    await store(me)
+    await store(me)
+    await store(sophie)
+    assert.equal(await push.forgetOwner({ ...me, tenantId: 'acme' }), 2)
+    assert.isFalse(await push.hasDevices(me))
+    assert.isTrue(await push.hasDevices(sophie))
+    assert.equal(await push.forgetOwner(me), 0)
+    // Another type with the same id is another person.
+    assert.equal(await push.forgetOwner({ ...sophie, type: 'admins' }), 0)
+    assert.isTrue(await push.hasDevices(sophie))
+  })
+
+  test('forgetOwner: with push off it still removes; without a push block it reads nothing', async ({
+    assert,
+  }) => {
+    const keyless = await setupApp({
+      inbox: { push: { publicKey: undefined, privateKey: undefined, subject: undefined } as any },
+    })
+    apps.push(keyless.app)
+    const at = sqlDateTime(keyless.db.connection(), new Date())
+    await keyless.db.table('inbox_push_subscriptions').insert({
+      id: 'device-from-before',
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      endpoint: 'https://fcm.googleapis.com/fcm/send/old',
+      endpoint_hash: 'a'.repeat(64),
+      p256dh: 'p',
+      auth: 'a',
+      vapid_public_key: 'k',
+      created_at: at,
+      updated_at: at,
+    })
+    const off = await keyless.app.container.make('inbox.manager')
+    assert.equal(await off.push.forgetOwner(me), 1)
+
+    const { app, db } = await setupApp({ inbox: {} })
+    apps.push(app)
+    const manager = await app.container.make('inbox.manager')
+    const queries: string[] = []
+    const knex = db.connection().getWriteClient()
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    knex.on('query', listener)
+    try {
+      assert.equal(await manager.push.forgetOwner(me), 0)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.deepEqual(queries, [])
+  })
+
   // Decision 10: a device is the person's, in every tenant.
   test('a device belongs to the person in every tenant', async ({ assert }) => {
     const { push, meta } = await setup()

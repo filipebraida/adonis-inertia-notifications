@@ -27,7 +27,7 @@ import type {
 } from '../types.js'
 import type { Translator } from '../i18n.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
-import { pushWithKeys } from '../define_config.js'
+import { pushWithKeys, pushWithoutKeys } from '../define_config.js'
 import { endpointProblem, isExpirationTime, normalizedAuth, normalizedP256dh } from './endpoint.js'
 import { PUSH_FAKE, type RecordedPush } from './fake_hook.js'
 import { generateVapidKeys } from './keys.js'
@@ -833,6 +833,24 @@ export class PushManager {
       .where('id', id)
       .delete()
     return affected(deleted) > 0
+  }
+
+  /**
+   * Removes every device of the person (in every tenant) and answers how
+   * many: what an app calls when it deletes an account, so the endpoints,
+   * browsers and origins of a person who is gone are not kept. Runs while
+   * push is off too (a machine without keys keeps the rows of a time with
+   * them); without a `push` block at all there is no table to read, and it
+   * answers 0 without a query.
+   */
+  async forgetOwner(target: NotifiableRef): Promise<number> {
+    if (this.config.push === null && !pushWithoutKeys(this.config)) return 0
+    const deleted = await this.db
+      .connection()
+      .from(this.config.pushTable)
+      .where(personScope(target))
+      .delete()
+    return affected(deleted)
   }
 
   /** Whether the person has any device. */
