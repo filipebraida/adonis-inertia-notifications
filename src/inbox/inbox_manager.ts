@@ -715,8 +715,9 @@ export class InboxManager {
    *   the outer transaction after that still counts.
    *
    * The flag is written only when over the limit (the rare case): the row
-   * was stored with `throttled = false`, and a bump resets it, so a row
-   * keeps the flag of its latest delivery, as in the reference. A limiter
+   * was stored with `throttled = false`, and every bump resets it (a
+   * `key()` replacement, a collapse, a wake, which is not counted), so a
+   * row keeps the flag of its latest delivery, as in the reference. A limiter
    * that fails is logged once and the delivery goes through unthrottled.
    */
   async #deliver(
@@ -1643,6 +1644,9 @@ export class InboxManager {
           // Written either way, as a key() replacement or a collapse does:
           // a row stored quietly (a pause, quiet()) wakes with sound.
           quiet,
+          // The flag is the one of the row's latest delivery, and a wake is
+          // one that is never counted against the throttle.
+          throttled: false,
         })
         await this.#announce(target, moved.id, trx, {
           replaces: moved.replaces,

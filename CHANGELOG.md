@@ -259,6 +259,9 @@ string)` and `resume()` (optimistic, through the answer's counts, read
   `migrations.paths` folder of the default connection and publishes the
   `inbox_preferences` migration next to it when missing.
 - A snoozed item that wakes without a pause clears its row's `quiet` mark.
+- A snoozed item that wakes clears its row's `throttled` flag, as a
+  `key()` replacement and a collapse do: the flag is the one of the row's
+  latest delivery, and a wake is not counted against the throttle.
 - **May break an app's typecheck:** `InboxChange['action']` gains `pause`
   and `resume`; `InboxSharedState` gains `pauseOptions`, `pausedUntil` and
   `preferences`; `InboxApi` gains `pause`, `resume` and `serverNow`;

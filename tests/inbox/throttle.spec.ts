@@ -231,6 +231,26 @@ test.group('InboxManager | throttle', (group) => {
     assert.deepEqual(arrived[2], { id: again!.id, replaces: throttled!.id })
   })
 
+  // Fails if a wake keeps an older flag (drop `throttled: false` from
+  // `#wakeRow`): a wake moves the row to the top as a new arrival, like a
+  // key() replacement or a collapse, and is not itself throttled.
+  test('a throttled row that wakes from a snooze loses the flag', async ({ assert }) => {
+    const { manager, arrived, flags } = await setup({
+      throttle: { comments: { limit: 1, seconds: 60 } },
+    })
+
+    await manager.store(me, comment('1'))
+    const throttled = await manager.store(me, comment('2'))
+    assert.deepEqual(await flags(), [false, true])
+    await manager.snooze(me, [throttled!.id], new Date(Date.now() - 30_000))
+
+    arrived.length = 0
+    await manager.wake(me)
+    assert.lengthOf(arrived, 1)
+    assert.deepEqual(arrived[0], { id: arrived[0].id, replaces: throttled!.id })
+    assert.deepEqual(await flags(), [false, false])
+  })
+
   // Fails if a send that stored nothing is counted (muted, once repeated, key held by once).
   test('skipped sends are never counted', async ({ assert }) => {
     const { manager, limiter } = await setup({ throttle: { comments: { limit: 1, seconds: 60 } } })

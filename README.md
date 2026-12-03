@@ -537,7 +537,7 @@ export default defineConfig({
   stores nothing (a muted thread, a repeated `once()`, the loser of a
   race) does not count, nor does `inbox.import()`. The item keeps the flag
   of its **latest** delivery: a replacement or collapse under the limit
-  clears it.
+  clears it, and so does a snooze that ends (a wake is not counted).
 - Counted after the write, once it is committed. Outside a transaction
   of yours, after the inbox's own transaction commits. Inside yours
   (`.useTransaction()`), when it commits (an `after('commit')` hook, which
