@@ -30,9 +30,14 @@ self.addEventListener('activate', (event) => {
 
 /**
  * The title of a push that cannot be read or shown as sent: the last
- * resort, so a push never shows nothing.
+ * resort, so a push never shows nothing. The site's hostname: it needs no
+ * language (the worker cannot reach the app's translations) and tells the
+ * user which site it is.
  */
-const FALLBACK_TITLE = 'New notification'
+const fallbackTitle = () => self.location.hostname
+
+/** The tag of the last resort, so repeated unreadable pushes replace each other rather than pile up. */
+const FALLBACK_TAG = 'adonis-inertia-notifications:fallback'
 
 const text = (value) => (typeof value === 'string' ? value : undefined)
 
@@ -64,12 +69,26 @@ const parse = (data) => {
 const windows = () =>
   self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
 
-/** The notification, or the fallback one when the browser refuses it (an option it rejects). */
+/**
+ * The notification, or the fallback one when the browser refuses it (an
+ * option it rejects, such as an icon). The fallback keeps the push's tag
+ * and data, so it still replaces the thread's push and closes with its
+ * item; refused again, it shows under the fixed tag alone.
+ */
 const show = async (title, options) => {
   try {
     await self.registration.showNotification(title, options)
   } catch {
-    await self.registration.showNotification(FALLBACK_TITLE).catch(() => {})
+    try {
+      await self.registration.showNotification(fallbackTitle(), {
+        tag: options.tag ?? FALLBACK_TAG,
+        ...(options.data ? { data: options.data } : {}),
+      })
+    } catch {
+      await self.registration
+        .showNotification(fallbackTitle(), { tag: FALLBACK_TAG })
+        .catch(() => {})
+    }
   }
 }
 
@@ -86,13 +105,13 @@ self.addEventListener('push', (event) => {
       const clients = await windows()
       const focused = clients.some((client) => client && client.focused)
       if (notification === null) {
-        await show(FALLBACK_TITLE, { body, silent: focused })
+        await show(fallbackTitle(), { body, tag: FALLBACK_TAG, silent: focused })
         return
       }
       const tag = text(notification.tag)
       // The test push (`inbox:push:test`) carries no item.
       const id = text(isObject(notification.data) ? notification.data.id : undefined)
-      await show(text(notification.title) ?? FALLBACK_TITLE, {
+      await show(text(notification.title) ?? fallbackTitle(), {
         body: text(notification.body),
         icon: text(notification.icon),
         tag,
@@ -115,14 +134,16 @@ self.addEventListener('push', (event) => {
 
 /**
  * The link to open: the notification's when it is of this worker's origin
- * (the payload is the server's, encrypted to this device, but it is
- * treated defensively all the same), else the app's root.
+ * and carries no user name or password (the payload is the server's,
+ * encrypted to this device, but it is treated defensively all the same),
+ * else the app's root.
  */
 const linkOf = (value) => {
   const root = new URL('/', self.location.origin).href
   if (typeof value !== 'string') return root
   try {
     const url = new URL(value, self.location.origin)
+    if (url.username !== '' || url.password !== '') return root
     return url.origin === self.location.origin ? url.href : root
   } catch {
     return root

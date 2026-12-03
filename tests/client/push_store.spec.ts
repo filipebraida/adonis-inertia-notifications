@@ -84,8 +84,14 @@ function tab(
   api = createInboxApi(http, { bindings })
   api.hydrate(prop({ identity: 'user:1', counts: counts(1, 1, 1) }))
   const failures: unknown[] = []
+  // Its own requests, as `initNotifications` gives it: the inbox's switch
+  // aborts the inbox's, not the person's device's.
+  const pushHttp = new InboxHttp(bindings, {
+    baseUrl: () => api.store.getSnapshot().url,
+    uid: () => null,
+  })
   const store = createPushStore({
-    http,
+    http: pushHttp,
     inbox: api,
     bindings,
     env: b.env,
@@ -862,7 +868,7 @@ test.group('push store | devices', () => {
   test('forgets the devices of the previous user', async ({ assert }) => {
     const t = tab(browser(), settings(), routes([laptop, phone]).answer)
     await t.store.loadDevices()
-    t.show(settings(), 'user:2')
+    t.show(settings(false, KEY, 'person-2'), 'user:2')
     assert.isNull(t.state().devices)
   })
 })
@@ -886,7 +892,7 @@ test.group('push store | another user', () => {
       t.requests.push(req)
       return answer(req)
     })
-    t.show(settings(false), 'user:2')
+    t.show(settings(false, KEY, 'person-2'), 'user:2')
     await settle()
     assert.deepInclude(t.state(), { available: true, subscribed: false })
     assert.deepEqual(t.urls(), [
@@ -934,7 +940,13 @@ test.group('push store | the page and the worker', () => {
     const answered: unknown[] = []
     const port = { postMessage: (value: unknown) => void answered.push(value) }
     return {
-      event: Object.assign(new Event('message'), { data, ports: [port], source }),
+      // A worker's message carries its origin (the page's).
+      event: Object.assign(new Event('message'), {
+        data,
+        ports: [port],
+        source,
+        origin: 'https://app.test',
+      }),
       answered,
     }
   }
@@ -1112,6 +1124,7 @@ test.group('push store | the page and the worker', () => {
         data: { type: PUSH_SHOWN_MESSAGE, tag: 'k:s1', id: 's1' },
         ports: [],
         source: { scriptURL: SCRIPT },
+        origin: 'https://app.test',
       })
     )
     await settle()
@@ -1125,6 +1138,7 @@ test.group('push store | the page and the worker', () => {
         data: { type: PUSH_SHOWN_MESSAGE, tag: 'k:s2', id: 's2' },
         ports: [],
         source: { scriptURL: SCRIPT },
+        origin: 'https://app.test',
       })
     )
     await settle()
@@ -1228,7 +1242,7 @@ test.group('push store | initNotifications', (group) => {
     b.installed().subscribed()
     const { client, page, pushRequests, respond } = await boot(b, settings(true))
     respond((req) => subscribed(!req.url.endsWith('/push/subscribe')))
-    page(settings(false), 'user:2', 2)
+    page(settings(false, KEY, 'person-2'), 'user:2', 2)
     await settle()
     assert.deepEqual(
       pushRequests.map((r) => r.url.slice(BASE.length)),
@@ -1406,7 +1420,7 @@ test.group('push store | fix round 1', () => {
     await settle()
     const pushes = [new Shown('k:a', { id: 'a1' }), new Shown('test')]
     registration.shown.push(...pushes)
-    t.show(settings(false), 'user:2', 5)
+    t.show(settings(false, KEY, 'person-2'), 'user:2', 5)
     await settle()
     assert.deepEqual(
       pushes.map((push) => push.closed),
@@ -1460,7 +1474,15 @@ test.group('push store | fix round 1', () => {
   const message = (data: unknown, source: unknown) => {
     const answered: unknown[] = []
     const port = { postMessage: (value: unknown) => void answered.push(value) }
-    return { event: Object.assign(new Event('message'), { data, source, ports: [port] }), answered }
+    return {
+      event: Object.assign(new Event('message'), {
+        data,
+        source,
+        ports: [port],
+        origin: 'https://app.test',
+      }),
+      answered,
+    }
   }
   const OPEN = `https://app.test${BASE}/x/open`
 
@@ -1552,5 +1574,286 @@ test.group('push store | fix round 1', () => {
     b.container.stuck = false
     await press(t.store)
     assert.isTrue(t.state().subscribed)
+  })
+})
+
+test.group('push store | fix wave A', () => {
+  const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
+  const OPEN = `https://app.test${BASE}/${ID}/open`
+  const message = (data: unknown, fields: { source?: unknown; origin?: string }) => {
+    const answered: unknown[] = []
+    const port = { postMessage: (value: unknown) => void answered.push(value) }
+    return {
+      event: Object.assign(new Event('message'), { data, ports: [port], ...fields }),
+      answered,
+    }
+  }
+
+  // A2: a visit needs our worker AND the page's origin.
+  test('a visit from our worker’s script but another origin, or none, is ignored', async ({
+    assert,
+  }) => {
+    const b = browser()
+    const t = tab(b)
+    const answers: unknown[] = []
+    for (const origin of ['https://evil.test', '', undefined]) {
+      const m = message(
+        { type: PUSH_VISIT_MESSAGE, url: OPEN, id: ID },
+        { source: { scriptURL: SCRIPT }, origin }
+      )
+      b.container.dispatchEvent(m.event)
+      answers.push(...m.answered)
+    }
+    await settle()
+    assert.deepEqual(answers, [])
+    assert.deepEqual(t.bindings.visits, [])
+  })
+
+  // A2: `shown` can only close a push: a missing source is accepted, another worker is not.
+  test('a shown message without a source closes the push whose toast shows; another worker’s does not', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    tab(b, settings(true), undefined, { seesToast: () => true })
+    await settle()
+    const first = new Shown('k:s', { id: 's' })
+    const second = new Shown('k:t', { id: 't' })
+    registration.shown.push(first, second)
+    b.container.dispatchEvent(
+      message({ type: PUSH_SHOWN_MESSAGE, tag: 'k:s', id: 's' }, { source: null }).event
+    )
+    b.container.dispatchEvent(
+      message(
+        { type: PUSH_SHOWN_MESSAGE, tag: 'k:t', id: 't' },
+        { source: { scriptURL: 'https://app.test/sw.js' }, origin: 'https://app.test' }
+      ).event
+    )
+    await settle()
+    assert.deepEqual([first.closed, second.closed], [true, false])
+  })
+
+  // A5: a link of this origin carrying credentials is refused.
+  test('a link of this origin with a user name or a password is ignored', async ({ assert }) => {
+    const b = browser()
+    const t = tab(b)
+    const answers: unknown[] = []
+    for (const url of [
+      `https://user:pass@app.test${BASE}/${ID}/open`,
+      `https://user@app.test${BASE}/${ID}/open`,
+      `https://:pass@app.test${BASE}/${ID}/open`,
+    ]) {
+      const m = message(
+        { type: PUSH_VISIT_MESSAGE, url, id: ID },
+        { source: { scriptURL: SCRIPT }, origin: 'https://app.test' }
+      )
+      b.container.dispatchEvent(m.event)
+      answers.push(...m.answered)
+    }
+    await settle()
+    assert.deepEqual(answers, [])
+    assert.deepEqual(t.bindings.visits, [])
+    assert.deepEqual(b.assigned, [])
+  })
+
+  // A1: devices and pushes are the person's; the inbox's identity is per tenant.
+  test('a tenant switch of the same person closes nothing and keeps the device as it was', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    const subscription = registration.subscribed()
+    const device: PushDevice = {
+      id: '2',
+      browser: 'Chrome',
+      platform: 'macOS',
+      activeAt: '2026-11-22T09:00:00.000Z',
+      current: true,
+    }
+    const t = tab(b, settings(true), (req) =>
+      req.url.endsWith('/push/devices')
+        ? ok({ devices: [device] })
+        : subscribed(req.url.endsWith('/push/subscribe'))
+    )
+    await settle()
+    await t.store.loadDevices()
+    const pushes = [new Shown('k:a', { id: 'a1' }), new Shown('test')]
+    registration.shown.push(...pushes)
+    const before = t.state()
+
+    // The same person in another tenant: another identity, the same owner key.
+    t.show(settings(true), 'user:1@tenant-2', 5)
+    await settle()
+    assert.deepEqual(
+      pushes.map((push) => push.closed),
+      [false, false]
+    )
+    assert.strictEqual(t.state(), before)
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'get /push/devices'])
+    assert.equal(subscription.unsubscribed, 0)
+  })
+
+  test('a tenant switch keeps the answer on its way: it still lands', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    let answer!: (res: HttpResponseLike) => void
+    const t = tab(b, settings(false), (req) =>
+      req.url.endsWith('/push/subscribe') && req.data?.refresh
+        ? new Promise((resolve) => (answer = resolve))
+        : subscribed(false)
+    )
+    await settle()
+    t.show(settings(false), 'user:1@tenant-2', 5)
+    answer(subscribed(true))
+    await settle()
+    assert.isTrue(t.state().subscribed)
+  })
+
+  test('another person (another owner key) closes every push and starts over', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    const pushes = [new Shown('k:a', { id: 'a1' }), new Shown('test')]
+    registration.shown.push(...pushes)
+    // Even when the inbox's identity happens to stay (an impersonation the
+    // identity does not tell apart), the person's key decides.
+    t.show(settings(true, KEY, 'person-2'), 'user:1', 5)
+    await settle()
+    assert.deepEqual(
+      pushes.map((push) => push.closed),
+      [true, true]
+    )
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/subscribe'])
+  })
+
+  test('a sign-out (push leaves the prop) closes every push', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const t = tab(b, settings(true))
+    await settle()
+    const pushes = [new Shown('k:a', { id: 'a1' })]
+    registration.shown.push(...pushes)
+    t.signOut()
+    await settle()
+    assert.isTrue(pushes[0].closed)
+    assert.isFalse(t.state().available)
+  })
+
+  test('an older server without the owner key: a tenant switch resets as before', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const legacy = (mark: boolean) => {
+      const rest: Partial<InboxPushSettings> = { ...settings(mark) }
+      delete rest.owner
+      return rest as InboxPushSettings
+    }
+    const t = tab(b, legacy(true))
+    await settle()
+    const pushes = [new Shown('k:a', { id: 'a1' })]
+    registration.shown.push(...pushes)
+    t.show(legacy(true), 'user:1@tenant-2', 5)
+    await settle()
+    assert.isTrue(pushes[0].closed)
+    assert.deepEqual(t.urls(), ['post /push/subscribe', 'post /push/subscribe'])
+
+    // The same identity again: nothing more.
+    t.show(legacy(true), 'user:1@tenant-2', 6)
+    await settle()
+    assert.lengthOf(t.urls(), 2)
+  })
+})
+
+test.group('push store | fix wave A, the client', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    setPushEnvironment(null)
+  })
+
+  async function boot(b: Browser, answer?: Answer, subscribedMark = true) {
+    setPushEnvironment(b.env)
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.url.startsWith(`${BASE}/push/`)) {
+        if (answer) return answer(req)
+        return subscribed(req.url.endsWith('/push/subscribe'))
+      }
+      return { status: 404, headers: {}, data: {} }
+    })
+    const client = initNotifications(bindings, { crossTab: false })
+    const page = (identity: string, owner = 'person-1', at = 1) =>
+      bindings.emitPage({
+        inbox: prop({
+          identity,
+          counts: counts(1, 1, at),
+          push: settings(subscribedMark, KEY, owner),
+        }),
+      })
+    page('user:1')
+    await settle()
+    return { client, page }
+  }
+
+  // A1: the inbox's switch aborts the inbox's requests, never the device's.
+  test('a tenant switch while the page’s check is on its way: its answer still lands', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    let release!: (res: HttpResponseLike) => void
+    const { client, page } = await boot(
+      b,
+      (req) =>
+        req.url.endsWith('/push/subscribe')
+          ? new Promise((resolve) => (release = resolve))
+          : subscribed(false),
+      false
+    )
+    page('user:1@tenant-2', 'person-1', 2)
+    release(subscribed(true))
+    await settle()
+    assert.isTrue(client.push.getSnapshot().subscribed)
+  })
+
+  // A1, through `initNotifications`: the inbox resets on a tenant switch, push does not.
+  test('a tenant switch with a push on screen: the push stays', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const { client, page } = await boot(b)
+    const push = new Shown('k:a', { id: 'a1' })
+    registration.shown.push(push)
+    page('user:1@tenant-2', 'person-1', 2)
+    await settle()
+    assert.isFalse(push.closed)
+    assert.isTrue(client.push.getSnapshot().subscribed)
+
+    page('user:2', 'person-2', 3)
+    await settle()
+    assert.isTrue(push.closed)
+  })
+
+  // A4: destroying the client is no sign-out.
+  test('destroying the client closes no push', async ({ assert }) => {
+    const b = browser({ permission: 'granted' })
+    const registration = b.installed()
+    registration.subscribed()
+    const { client } = await boot(b)
+    const pushes = [new Shown('k:a', { id: 'a1' }), new Shown('test')]
+    registration.shown.push(...pushes)
+    client.destroy()
+    await settle()
+    assert.deepEqual(
+      pushes.map((push) => push.closed),
+      [false, false]
+    )
   })
 })

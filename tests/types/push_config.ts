@@ -55,6 +55,7 @@ export const settings: InboxPushSettings = {
   publicKey: 'k',
   worker: '/w.js?v=1',
   subscribed: false,
+  owner: 'opaque-person-key',
 }
 export const prop: InboxSharedProp['push'] = settings
 export const request: PushSubscribeRequest = {

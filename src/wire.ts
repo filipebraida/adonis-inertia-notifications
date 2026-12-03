@@ -422,6 +422,15 @@ export type InboxPushSettings = {
    * not know it as this user's: the page releases it (`POST /push/release`).
    */
   subscribed: boolean
+  /**
+   * The person, as an opaque key: an HMAC of the owner's type and id (no
+   * tenant), keyed with the app key, as `identity` is. Devices and pushes
+   * are the person's, so the page closes the pushes on screen and starts
+   * over only when this key changes (another person) or `push` leaves the
+   * prop (a sign-out); a tenant switch of the same person changes nothing.
+   * A page of a server from before this key goes by `identity` instead.
+   */
+  owner: string
 }
 
 /**

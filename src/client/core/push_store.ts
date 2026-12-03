@@ -275,13 +275,17 @@ const stringOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined
 
 /** The shared prop's `push`, or `null` when it is missing or not one. */
-function readSettings(value: unknown): InboxPushSettings | null {
+function readSettings(value: unknown): HeldSettings | null {
   if (!isRecord(value)) return null
   const publicKey = stringOf(value.publicKey)
   const worker = stringOf(value.worker)
   if (publicKey === undefined || worker === undefined) return null
-  return { publicKey, worker, subscribed: value.subscribed === true }
+  const owner = stringOf(value.owner)
+  return { publicKey, worker, subscribed: value.subscribed === true, ...(owner ? { owner } : {}) }
 }
+
+/** The shared prop's `push` as read: `owner` is missing from a server older than it. */
+type HeldSettings = Omit<InboxPushSettings, 'owner'> & { owner?: string }
 
 /** The devices of an answer, keeping only those it fully describes; `undefined` when it is not one. */
 function readDevices(value: unknown): PushDevice[] | undefined {
@@ -399,7 +403,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   // Moves when the user changes (or push goes off), so answers for the
   // previous one change nothing and send nothing more.
   let generation = 0
-  let settings: InboxPushSettings | null = null
+  let settings: HeldSettings | null = null
+  // The inbox switched (another identity) since the last page: with a
+  // server too old to send the person's key, that is all there is to go by.
+  let inboxSwitched = false
   let environment: PushReason | null = null
   let permission: NotificationPermission = 'default'
   // Whether this device receives pushes. A page's prop changes it only when
@@ -476,21 +483,19 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
 
   const container = () => nav()?.serviceWorker
   const href = () => win()?.location?.href ?? 'http://localhost/'
-  const scriptOf = (target: InboxPushSettings) => new URL(target.worker, href()).href
+  const scriptOf = (target: HeldSettings) => new URL(target.worker, href()).href
   /** The worker's scope: the folder of its script, which no page of the app is in. */
-  const scopeOf = (target: InboxPushSettings) => new URL('./', scriptOf(target)).href
+  const scopeOf = (target: HeldSettings) => new URL('./', scriptOf(target)).href
 
   /** The registration of the push worker, without registering it; another scope's (the app's own) does not count. */
-  const registrationOf = async (
-    target: InboxPushSettings
-  ): Promise<PushRegistration | undefined> => {
+  const registrationOf = async (target: HeldSettings): Promise<PushRegistration | undefined> => {
     const scope = scopeOf(target)
     const registration = await container()?.getRegistration(scope)
     return registration?.scope === scope ? registration : undefined
   }
 
   /** Registers the worker (or the version the page links) and waits until it is active. */
-  const install = async (target: InboxPushSettings): Promise<PushRegistration> => {
+  const install = async (target: HeldSettings): Promise<PushRegistration> => {
     const script = scriptOf(target)
     const existing = await registrationOf(target)
     const timeout = opts.activationTimeout ?? PUSH_ACTIVATION_TIMEOUT
@@ -700,7 +705,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   }
 
   /** Closes every notification of the registration: one without an item (the test push) too. */
-  const closeAll = async (target: InboxPushSettings | null): Promise<void> => {
+  const closeAll = async (target: HeldSettings | null): Promise<void> => {
     if (target === null || environment !== null) return
     try {
       const registration = await registrationOf(target)
@@ -745,9 +750,12 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     if (seesToast(item.id)) void closeTag(pushTagOf(item), item.id)
   }
 
+  /** A link of the page's origin, without a user name or password in it. */
   const sameOrigin = (url: string): boolean => {
     try {
-      return new URL(url, href()).origin === new URL(href()).origin
+      const parsed = new URL(url, href())
+      if (parsed.username !== '' || parsed.password !== '') return false
+      return parsed.origin === new URL(href()).origin
     } catch {
       return false
     }
@@ -774,8 +782,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
    * version (an older or newer copy of ours is still ours). The app's own
    * worker, or a message without a source, is not.
    */
-  const fromOurWorker = (event: MessageEvent): boolean => {
-    const source = (event as { source?: unknown }).source
+  const fromOurWorker = (source: unknown): boolean => {
     if (settings === null || !isRecord(source) || typeof source.scriptURL !== 'string') return false
     try {
       const strip = (url: string) => {
@@ -790,16 +797,37 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
+  /** Whether the message's origin is the page's: a worker's message carries its own, which ours shares. */
+  const ofThisOrigin = (event: MessageEvent): boolean => {
+    try {
+      return event.origin === new URL(href()).origin
+    } catch {
+      return false
+    }
+  }
+
+  // Who may send what. Whether browsers fill `source` for a message of a
+  // worker that does not control the page (ours controls none: its scope
+  // holds no page) is unverified in real browsers. So:
+  // - `shown` can only close a push of our registration whose toast the
+  //   user sees: it is taken from our worker, and also without a source;
+  //   one from another worker (the app's own) is not;
+  // - `visit` navigates: only from our worker, of this origin. When a
+  //   browser leaves `source` null nobody answers, and the worker opens its
+  //   own window after its wait: clicks still work.
   const onMessage = (event: MessageEvent): void => {
     const data: unknown = event.data
-    if (!isRecord(data) || !fromOurWorker(event)) return
+    if (!isRecord(data)) return
+    const source = (event as { source?: unknown }).source
     if (data.type === PUSH_SHOWN_MESSAGE) {
+      const sourceless = source === null || source === undefined
+      if (settings === null || (!sourceless && !fromOurWorker(source))) return
       const tag = stringOf(data.tag)
       const id = stringOf(data.id)
       if (tag !== undefined && id !== undefined && seesToast(id)) void closeTag(tag, id)
       return
     }
-    if (data.type !== PUSH_VISIT_MESSAGE) return
+    if (data.type !== PUSH_VISIT_MESSAGE || !fromOurWorker(source) || !ofThisOrigin(event)) return
     // Only a link of this origin: the worker opens its fallback itself
     // when nobody answers.
     const link =
@@ -812,7 +840,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   }
 
   const reset = (): void => {
-    // Another user (or none): the previous one's notifications leave the screen.
+    if (destroyed) return
+    // Another person (or none): the previous one's notifications leave the screen.
     if (settings !== null) void closeAll(settings)
     generation++
     settings = null
@@ -827,13 +856,26 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     emit()
   }
 
+  /**
+   * The inbox changed hands: another identity, which is per owner AND
+   * tenant, or a sign-out. Devices and pushes are the person's (decision 10
+   * of Stage 5), so a tenant switch of the same person changes nothing
+   * here: the next page's `push.owner` (the person's opaque key) tells, in
+   * `hydrate`. A server too old to send it leaves only the identity to go
+   * by: everything resets now, as before.
+   */
+  const onInboxSwitch = (): void => {
+    inboxSwitched = true
+    if (settings !== null && settings.owner === undefined) reset()
+  }
+
   /** Hooks up what push needs, once the app sends pushes. */
   const attach = (): void => {
     if (attached) return
     attached = true
     environment = environmentReason()
     detachers.push(
-      onInboxReset(inbox, reset),
+      onInboxReset(inbox, onInboxSwitch),
       inbox.onChange(follow),
       inbox.onReceive(follow),
       inbox.onArrival(arrived)
@@ -993,8 +1035,13 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     hydrate(value, hydrateOpts) {
       if (destroyed) return
       const next = readSettings(value)
+      const switched = inboxSwitched
+      inboxSwitched = false
       if (next === null) {
         if (settings !== null || attached) {
+          // Push left the prop (a sign-out): the person's pushes on screen
+          // leave it too. A page from history is no word of the server's.
+          if (settings !== null && !hydrateOpts?.stale) void closeAll(settings)
           // Push went off: what runs for it changes nothing any more.
           generation++
           settings = null
@@ -1008,6 +1055,16 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         }
         emit()
         return
+      }
+      // Another person: the previous one's state, answers and pushes go.
+      // Both keys known decide; with one missing (a server upgraded or
+      // downgraded between two pages), whether the inbox switched does.
+      if (settings !== null) {
+        const other =
+          settings.owner !== undefined && next.owner !== undefined
+            ? settings.owner !== next.owner
+            : switched
+        if (other) reset()
       }
       settings = next
       attach()

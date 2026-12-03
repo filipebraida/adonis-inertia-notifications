@@ -11,8 +11,10 @@ import type { PushPayload } from '../../src/wire.ts'
 const source = readFileSync(new URL('../../src/push/worker.js', import.meta.url), 'utf8')
 
 const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
-/** The worker's own last-resort title. */
-const FALLBACK = 'New notification'
+/** The worker's own last-resort title: the site's hostname, which needs no language. */
+const FALLBACK = 'app.acme.test'
+/** The fixed tag of the last-resort notification: repeated ones replace each other. */
+const FALLBACK_TAG = 'adonis-inertia-notifications:fallback'
 const NAVIGATE = `https://app.acme.test/_notifications/${ID}/open`
 
 const wire: PushPayload = {
@@ -375,5 +377,85 @@ test.group('the push service worker', () => {
       notification: { close: () => {}, data: { navigate: 'javascript:alert(1)' } },
     })
     assert.deepEqual(none.self.clients.openWindow.calls[0].args, ['https://app.acme.test/'])
+  })
+
+  // Fix wave A, A3: the last resort names the site and replaces itself.
+  test('the last-resort notification: the site’s hostname, under one fixed tag', async ({
+    assert,
+  }) => {
+    const { self, dispatch } = worker()
+    await dispatch('push', { data: pushData('{"notification":') })
+    await dispatch('push', { data: null })
+    await dispatch('push', { data: pushData('Your export is ready.') })
+    const calls = self.registration.showNotification.calls.map(
+      ({ args }) => args as [string, NotificationOptions]
+    )
+    assert.deepEqual(
+      calls.map(([title, options]) => [title, options.tag]),
+      [
+        [FALLBACK, FALLBACK_TAG],
+        [FALLBACK, FALLBACK_TAG],
+        [FALLBACK, FALLBACK_TAG],
+      ]
+    )
+  })
+
+  test('a push the browser refuses to show falls back under its own tag, else the fixed one', async ({
+    assert,
+  }) => {
+    const { self, dispatch } = worker([appWindow(false)])
+    const calls: Array<[string, NotificationOptions | undefined]> = []
+    let refusals = 1
+    self.registration.showNotification = Object.assign(
+      async (title: string, options?: NotificationOptions) => {
+        calls.push([title, options])
+        if (refusals-- > 0) throw new TypeError('Invalid icon')
+      },
+      { calls: [] }
+    ) as never
+    await dispatch('push', { data: pushData(JSON.stringify(wire)) })
+    assert.deepEqual(calls[1], [
+      FALLBACK,
+      { tag: wire.notification.tag, data: { navigate: NAVIGATE, id: ID } },
+    ])
+
+    // Refused again with the tag and data kept: the fixed tag alone.
+    calls.length = 0
+    refusals = 2
+    await dispatch('push', { data: pushData(JSON.stringify(wire)) })
+    assert.deepEqual(
+      calls.map(([title, options]) => [title, options?.tag]),
+      [
+        ['Invoice INV-7 paid', wire.notification.tag],
+        [FALLBACK, wire.notification.tag],
+        [FALLBACK, FALLBACK_TAG],
+      ]
+    )
+  })
+
+  // Fix wave A, A5: a same-origin link carrying a user name or password is refused.
+  test('a link of this origin with a user name or a password opens the site root', async ({
+    assert,
+  }) => {
+    for (const navigate of [
+      'https://user:pass@app.acme.test/x',
+      'https://user@app.acme.test/x',
+      'https://:pass@app.acme.test/x',
+    ]) {
+      const focused = appWindow(true)
+      await worker([focused]).dispatch('notificationclick', {
+        notification: { close: () => {}, data: { navigate, id: ID } },
+      })
+      assert.equal(
+        (focused.postMessage.calls[0].args[0] as { url: string }).url,
+        'https://app.acme.test/',
+        navigate
+      )
+      const none = worker([])
+      await none.dispatch('notificationclick', {
+        notification: { close: () => {}, data: { navigate } },
+      })
+      assert.deepEqual(none.self.clients.openWindow.calls[0].args, ['https://app.acme.test/'])
+    }
   })
 })

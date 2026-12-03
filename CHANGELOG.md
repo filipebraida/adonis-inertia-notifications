@@ -259,11 +259,15 @@ and [Web push](README.md#web-push).
 #### Added: web push in the browser
 
 - **The service worker** (`{prefix}/push/worker.js`, scope
-  `{prefix}/push/`): always shows a push (a generic "New notification"
-  when it cannot read or show one), silently while a window of the app is
-  focused; a click asks a window of the app to open the item's link with
-  Inertia, else opens one after 500 ms. Only links of its own origin are
-  opened (else the app's root).
+  `{prefix}/push/`): always shows a push (titled with the site's hostname,
+  under the fixed tag `adonis-inertia-notifications:fallback`, when it
+  cannot read one; under the push's own tag when the browser refuses to
+  show it as sent), silently while a window of the app is focused; a click
+  asks a window of the app to open the item's link with Inertia, else
+  opens one after 500 ms. Only links of its own origin without a user name
+  or password are opened (else the app's root). The page takes a visit
+  only from the package's worker with the page's origin, and a "shown"
+  message (which can only close a push) also without a `source`.
 - **`client.push`** and **`usePush()`** (`enable`, `disable`,
   `loadDevices`, `removeDevice`, `deviceState`): `enable()` asks for the
   permission first, from the click; nothing asks on load.
@@ -283,7 +287,12 @@ and [Web push](README.md#web-push).
 - **Push needs the in-app channel:** `receives()` and the table's push
   switch (disabled, `inbox_preferences_needs_inbox`) follow the category's
   in-app choice.
-- A user switch closes every notification of the push worker on screen.
+- Another person or a sign-out closes every notification of the push
+  worker on screen; a tenant switch of the same person changes nothing for
+  push (the shared prop's `push.owner`, an opaque key of the person, tells
+  them apart; a server without it falls back to the inbox's `identity`),
+  and `client.destroy()` closes and releases nothing. The push store's
+  requests are its own, so the inbox's switch does not abort them.
 
 #### Added: commands
 

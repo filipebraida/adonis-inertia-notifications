@@ -550,6 +550,7 @@ export class InboxManager {
     protected logger?: Logger
   ) {
     this.push = new PushManager(config, db, logger)
+    this.push.usePersonKey((target) => this.personKeyOf(target))
   }
 
   /**
@@ -614,14 +615,30 @@ export class InboxManager {
    * it only names the reader's own inbox to the reader.
    */
   identityOf(target: NotifiableRef): string {
+    return this.#opaqueKey('inbox-identity', [target.type, target.id, target.tenantId ?? ''])
+  }
+
+  /**
+   * Who a target is as a person, as the opaque key the shared prop's
+   * `push.owner` carries: its type and id, never its tenant, since devices
+   * and pushes are the person's (decision 10 of Stage 5). The browser
+   * compares it to tell a tenant switch of the same person (which changes
+   * nothing for push) from another person (whose pushes on screen close).
+   * Made as `identityOf` is (keyed with the app key, cut to 128 bits), under
+   * its own label, so it never equals an identity.
+   */
+  personKeyOf(target: NotifiableRef): string {
+    return this.#opaqueKey('inbox-person', [target.type, target.id])
+  }
+
+  #opaqueKey(label: string, parts: string[]): string {
     // Length-prefixed, so ("1", "23") and ("12", "3") never read the same.
-    const parts = [target.type, target.id, target.tenantId ?? '']
     const input = parts.map((part) => `${part.length}:${part}`).join('|')
     const hash =
       this.#identitySecret === null
         ? createHash('sha256')
         : createHmac('sha256', this.#identitySecret)
-    return hash.update(`inbox-identity|${input}`).digest().subarray(0, 16).toString('base64url')
+    return hash.update(`${label}|${input}`).digest().subarray(0, 16).toString('base64url')
   }
 
   /**

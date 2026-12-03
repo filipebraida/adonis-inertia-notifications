@@ -31,11 +31,16 @@ export const IPHONE =
 export const IPAD =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15'
 
-/** The `push` key of the shared prop. */
-export const settings = (subscribed = false, publicKey = KEY): InboxPushSettings => ({
+/** The `push` key of the shared prop, of the person `owner` (the server's opaque key). */
+export const settings = (
+  subscribed = false,
+  publicKey = KEY,
+  owner = 'person-1'
+): InboxPushSettings => ({
   publicKey,
   worker: WORKER,
   subscribed,
+  owner,
 })
 
 /** Lets the store's requests, the locks and the browser's promises settle. */

@@ -1722,13 +1722,14 @@ neither gets the prop as before. Whether the user is paused travels in
 `counts.pausedUntil` (the end as ISO, or `null`), there while pausing is on,
 so a newer reading of the counts always wins (see [Pausing](#pausing)).
 
-The prop has `push: { publicKey, worker, subscribed }` only while
+The prop has `push: { publicKey, worker, subscribed, owner }` only while
 [web push](#web-push) is on: the VAPID public key the browser subscribes
-with, the worker's path with `?v=<hash of the file>`, and whether this
+with, the worker's path with `?v=<hash of the file>`, whether this
 browser's device cookie names a device of the user (read on the write
 connection, never a read replica, as the page acts on a `false`; one
-statement, only when the browser has a device cookie). A lookup that
-fails reads `false`, logged.
+statement, only when the browser has a device cookie), and the person's
+opaque key (see `push.owner` below; no statement). A lookup that fails
+reads `false`, logged.
 
 `counts.latest` is the newest id on top of the inbox (not archived, not
 snoozed past now), `null` when there is none, read in the same statement as
@@ -1774,6 +1775,17 @@ key changes every identity once, which costs each open tab one reload of its
 lists. Do not use it for anything else: it is not a session, a token or a
 user id.
 
+`push.owner` (while push is on) says **which person this is**, the same
+way: an HMAC of the notifiable type and id only, no tenant, under its own
+label (so it never equals an identity). Devices and pushes are the
+person's, so the browser compares this key, not `identity`, to decide
+whether the push state changed hands: a tenant switch of the same person
+changes nothing for push (the device stays on, the pushes on screen stay,
+the answers in flight still land), while another person (a new key) or a
+sign-out (`push` gone from the prop) closes every push of the worker on
+screen and starts over. A page from a server older than this key goes by
+`identity`, as before.
+
 `url` is the real url of the list route, read from the route itself, so it follows
 the `prefix` and `as` given to `router.notifications()` and any group the routes
 sit in.
@@ -1809,8 +1821,8 @@ off), `InboxChange` actions `pause` and `resume` (with `ids: []`), and
 `InboxSharedProp.pause` (`{ presets }`) and `InboxSharedProp.preferences`
 (`true`), both absent while off. An older server leaves them out; the
 client reads that as off. Web push shows as `InboxSharedProp.push`
-(`InboxPushSettings`: `{ publicKey, worker, subscribed }`, absent while
-off), `InboxItem.tag` (the item's tag on a device, see
+(`InboxPushSettings`: `{ publicKey, worker, subscribed, owner }`, absent
+while off), `InboxItem.tag` (the item's tag on a device, see
 [The tag](#the-tag-what-replaces-what-on-a-device)), the route shapes
 `PushSubscribeRequest`, `PushSubscribeResponse` (`{ subscribed }`),
 `PushEndpointRequest` (`{ endpoint }`), `PushDevice`
@@ -2809,11 +2821,19 @@ the link: the page opens the item through the inbox when it has it (the
 same visit as a click on its row), else visits the link with Inertia.
 With no window, or none that answers within 500 ms, the worker opens a
 new window on the link. It opens only links of its own origin, else the
-app's root. A push it cannot read or show appears as "New notification"
-(fixed English text in the worker: it has no translations). An open tab
-that shows the item's toast closes the push it already showed. A page
-acts on these messages only when they come from the package's worker (its
-script, whatever its version), and visits only links of its own origin.
+app's root, and never a link with a user name or a password in it. A push
+it cannot read appears with the site's hostname as its title (the worker
+has no translations; the hostname needs none) under one fixed tag,
+`adonis-inertia-notifications:fallback`, so repeated unreadable pushes
+replace each other; a push the browser refuses to show as sent (an option
+it rejects) falls back to the hostname under the push's own tag. An open
+tab that shows the item's toast closes the push it already showed. A page
+visits a link only when the message comes from the package's worker (its
+script, whatever its version) with the page's origin, and only a link of
+its own origin without credentials. The "a push showed" message can only
+close a push whose toast is open, so it is also taken from a message with
+no `source` (whether every browser fills it for a page the worker does not
+control is unverified), never from another worker.
 
 ### Shared computers
 
@@ -2826,6 +2846,7 @@ is signed in. The server forgets a browser's device at these points:
 | The user signs out (`session_auth:logged_out`)               | Removed, whoever owns it; the device cookie is cleared on the sign-out response.                                                                                                                |
 | Another user signs in (`session_auth:login_succeeded`)       | The previous user's device is removed at once. The browser still holds the subscription: the next page's check releases it (see below), and closes the previous user's notifications on screen. |
 | The same user signs in again                                 | Kept.                                                                                                                                                                                           |
+| The same user switches tenant                                | Kept, and nothing changes in the page: the device, the pushes on screen and the answers in flight are the person's (`push.owner`).                                                              |
 | A remember-me sign-in on a later request                     | Nothing changes (that event is not a sign-in).                                                                                                                                                  |
 | An admin impersonates a user (the guard logs them in)        | The admin's device on that browser is removed, on purpose.                                                                                                                                      |
 | The cookie was cleared but the browser kept its subscription | The next page of a signed-in user releases it (see below).                                                                                                                                      |
@@ -3072,8 +3093,10 @@ What was verified, and how:
   worker, Web Locks between real tabs, closing notifications from the page
   (`getNotifications()`, on Android in particular), the 500 ms wait before
   the worker opens a window (Firefox lets a worker open one only shortly
-  after the click), what Brave and iOS do, and the key check after a
-  rotation (`applicationServerKey`).
+  after the click), what Brave and iOS do, the key check after a
+  rotation (`applicationServerKey`), and whether a message the worker posts
+  to a page it does not control carries the worker as its `source` (the
+  page visits a link only then).
 
 ### Local development
 
@@ -4376,7 +4399,7 @@ locale: the generic title of `push.preview: 'generic'`
 `inbox.push_test_title` ("Test push") and `inbox.push_test_body`
 ("Pushes reach this device. Open it to go to the app."), from your
 `@adonisjs/i18n` messages, in English without them. The service worker's
-own fallback, for a push it cannot read, is a fixed "New notification".
+own fallback, for a push it cannot read, is the site's hostname.
 
 The names of actors in a **title or body** ("Sophie and 2 others" through
 `{actors}`) are made on the server, from the translation keys
@@ -4837,7 +4860,9 @@ Views live as long as something renders them:
   aborted (their timers cleared; nothing reaches the state, and a pending
   `mutes()` rejects with `InboxAbortedError`) and later calls do nothing.
   Another signed-in user (a new inbox identity) aborts the previous
-  inbox's requests the same way.
+  inbox's requests the same way. Web push has requests of its own, which
+  neither aborts; and destroying the client closes no push on screen and
+  releases nothing (only another person, a sign-out or a release do).
 
 The bulk changes of the hook (`markAllRead`, `archiveAll`, `markAllSeen`)
 are bound to its view and act on the list on screen: they send that view's

@@ -242,9 +242,16 @@ export function initNotifications(
     onFailure: preferencesFailureToast(toast),
   })
   // Idle (nothing read, registered, locked or listened to) until a page's
-  // prop has `push`.
+  // prop has `push`. Its requests are its own: the inbox aborts its own
+  // when it changes hands, which a tenant switch of the same person does,
+  // and the device is the person's.
+  const pushHttp = new InboxHttp(bindings, {
+    baseUrl: () => inbox.store.getSnapshot().url,
+    uid: () => adapter?.uid() ?? null,
+    timeout: requestTimeout,
+  })
   const push = createPushStore({
-    http,
+    http: pushHttp,
     inbox,
     bindings,
     // The item's toast is open (the store adds: in a tab in front).
@@ -386,10 +393,12 @@ export function initNotifications(
       // this client (see the React client resolver), so the change they get
       // here re-renders them against these stores rather than a missing one.
       toast.destroy()
+      // Before the inbox, whose destroy runs its reset listeners: tearing
+      // the client down is no sign-out, so the pushes on screen stay.
+      push.destroy()
       // Answers in flight land nowhere, and later inbox calls do nothing.
       inbox.destroy()
       preferences.reset()
-      push.destroy()
       if (active?.client === client) active = null
     },
   }

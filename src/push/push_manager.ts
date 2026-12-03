@@ -147,6 +147,7 @@ export class PushManager {
   #openPathWarned = false
   #now: () => number = Date.now
   #translator: (() => Promise<PushTranslation>) | null = null
+  #personKey: ((target: NotifiableRef) => string) | null = null
   /** The sends started and not yet settled (`settled()`). */
   #inFlight = new Set<Promise<void>>()
   /** Whether `fakePush()` is installed: pushes are recorded, run at once. */
@@ -748,8 +749,9 @@ export class PushManager {
 
   /**
    * The `push` key of the shared prop: the public key, the worker's url
-   * with its version, and whether `currentHash` (this browser's cookie)
-   * is a device of the person. No query without a cookie.
+   * with its version, whether `currentHash` (this browser's cookie) is a
+   * device of the person, and the person's opaque key. No query without a
+   * cookie.
    *
    * @internal
    */
@@ -761,7 +763,18 @@ export class PushManager {
       publicKey: push.publicKey,
       worker: `${this.#workerUrl?.() ?? `${this.config.routePrefix}/push/worker.js`}?v=${this.#worker?.version ?? ''}`,
       subscribed,
+      owner: this.#personKey?.(target) ?? '',
     }
+  }
+
+  /**
+   * How the shared prop names the person (`push.owner`): the inbox
+   * manager's `personKeyOf`.
+   *
+   * @internal
+   */
+  usePersonKey(resolver: ((target: NotifiableRef) => string) | null): void {
+    this.#personKey = resolver
   }
 
   /**

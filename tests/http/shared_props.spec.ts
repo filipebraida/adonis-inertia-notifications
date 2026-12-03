@@ -1119,7 +1119,7 @@ test.group('shareInbox | push', (group) => {
   test('shares the public key, the versioned worker and whether this browser is subscribed', async ({
     assert,
   }) => {
-    const { db } = await setup(PUSH)
+    const { db, manager } = await setup(PUSH)
     const version = createHash('sha256').update(WORKER).digest('hex').slice(0, 16)
     let value: any
     // No cookie: no statement for push.
@@ -1130,8 +1130,49 @@ test.group('shareInbox | push', (group) => {
       publicKey: keys.publicKey,
       worker: `/_notifications/push/worker.js?v=${version}`,
       subscribed: false,
+      owner: manager.personKeyOf(me),
     })
     assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
+  })
+
+  // Fix wave A, A1: the person's key, so a tenant switch of the same person
+  // is told from another person (devices are the person's, decision 10).
+  test('push.owner: one opaque key per person, the same in every tenant, never the raw ids', async ({
+    assert,
+  }) => {
+    const { manager } = await setup(PUSH)
+    manager.resolveContextUsing((ctx) => ctx.request.header('x-tenant') ?? null)
+    const of = async (user: number, tenant?: string) => {
+      const ctx = makeCtx({ auth: withUser(user) })
+      if (tenant) ctx.request.request.headers['x-tenant'] = tenant
+      const value = await resolve(shareInbox(ctx).inbox)
+      return { owner: value.push.owner as string, identity: value.identity as string }
+    }
+    const plain = await of(4242)
+    const one = await of(4242, 'org-1')
+    const two = await of(4242, 'org-2')
+    const other = await of(4243, 'org-1')
+    assert.match(plain.owner, /^[A-Za-z0-9_-]{22}$/)
+    // The same person in every tenant; the identity still tells the tenants apart.
+    assert.equal(one.owner, plain.owner)
+    assert.equal(two.owner, plain.owner)
+    assert.notEqual(one.identity, two.identity)
+    // Another person, another key; and the key is not the identity.
+    assert.notEqual(other.owner, plain.owner)
+    assert.notEqual(plain.owner, plain.identity)
+    assert.notInclude(plain.owner, '4242')
+    assert.notInclude(Buffer.from(plain.owner, 'base64url').toString('latin1'), '4242')
+    // Keyed with the app key, as the identity.
+    const target = { type: 'users', id: '4242', tenantId: null }
+    assert.equal(manager.personKeyOf(target), plain.owner)
+    manager.setIdentitySecret('another-app-key')
+    assert.notEqual(manager.personKeyOf(target), plain.owner)
+    // Another notifiable type is another person.
+    manager.setIdentitySecret(null)
+    assert.notEqual(
+      manager.personKeyOf({ type: 'admins', id: '4242', tenantId: null }),
+      manager.personKeyOf(target)
+    )
   })
 
   test('subscribed: the cookie points at a device of this user, with one statement', async ({
