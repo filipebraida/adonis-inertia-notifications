@@ -3656,7 +3656,9 @@ export class InboxManager {
     // (zero rows then), so the item would be born unmarked and a row removed
     // afterwards mailed (Stage 7 Task 4). Read again once the insert is
     // committed: a row stored later is marked by `store()` itself, since its
-    // mark runs after its row and so after this insert.
+    // mark runs after its row and so after this insert. Accepted residue: a
+    // row stored and removed (or retracted) within the milliseconds before
+    // this second read is not seen by it, and its mail can still go.
     // The item is held by now: a failure here is logged, never thrown (a
     // throw would also send the channel at once), and leaves it unmarked.
     if (trx !== null || !item.inInbox || rowStored) return
