@@ -300,6 +300,7 @@ export class DigestManager {
       notification,
       people: new Map(),
       translations: new Map(),
+      handled: new Set(),
       run,
     }
     for (const items of byOwner.values()) {
@@ -313,7 +314,13 @@ export class DigestManager {
           { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
           'adonis-inertia-notifications: sending a digest failed; its items wait for their next try'
         )
-        await this.#retryLater(context, items)
+        // Only what no channel handled yet: a channel already sent keeps
+        // its claim, so it is not sent again before the lease ends (Task 6
+        // review m-6).
+        await this.#retryLater(
+          context,
+          items.filter((item) => !context.handled.has(item.id))
+        )
       }
     }
     return run
@@ -674,6 +681,7 @@ export class DigestManager {
       const all = held.filter((item) => item.channel === channel)
       const sending = all.filter((item) => kept.has(item.id))
       if (sending.length === 0) {
+        for (const item of all) context.handled.add(item.id)
         await this.#forget(context, all)
         run.left += all.length
         continue
@@ -802,6 +810,7 @@ export class DigestManager {
       failure = error
     }
     const ids = all.map((item) => item.id)
+    for (const id of ids) context.handled.add(id)
     if (status === 'failed') {
       run.failed++
       this.#log(
@@ -914,6 +923,7 @@ export class DigestManager {
    * write that fails is logged, and the lease ends the claim.
    */
   async #retryLater(context: RunContext, items: HeldItem[]) {
+    if (items.length === 0) return
     const attempts = Math.max(0, ...items.map((item) => item.attempts)) + 1
     const next = new Date(context.now.getTime() + retryDelayMs(attempts))
     try {
@@ -950,6 +960,8 @@ type RunContext = {
   notification: InboxDigestNotificationClass
   people: Map<string, Promise<PersonState>>
   translations: Map<string, Promise<Translation>>
+  /** Items a channel already sent, put back or forgot: an owner's later error leaves them. */
+  handled: Set<number>
   run: InboxDigestRun
 }
 

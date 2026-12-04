@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 import { MailMessage } from '@facteurjs/adonisjs/channels/mail'
 import { v7 } from 'uuid'
 
+import { DIGEST_TEST_HOOKS } from '../../src/digests/digest_manager.js'
 import type { Translator } from '../../src/i18n.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
@@ -519,6 +520,33 @@ test.group('sendDue | failures', (group) => {
     assert.match(String(warning.args[1]), /no target/)
     assert.match(String(warning.args[1]), /deliverBy/)
     assert.match(String(warning.args[1]), /preferences/)
+  })
+
+  // Task 6 review m-6. Fails if an error on a later channel of one owner
+  // puts back the items of a channel already sent (whose delete failed),
+  // which the next run would send a second time before the lease ends.
+  test("a later channel's error leaves the claim of a channel already sent", async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7(), { inInbox: false }), null)
+    // Content the digest cannot be built from: the second channel throws.
+    await app.manager.hold(me, heldItem(v7(), { channel: 'sms', data: null, inInbox: false }), null)
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeForget(async () => {
+      throw new Error('connection lost')
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 1, failed: 1 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const [mail, sms] = await app.claims()
+    assert.isString(mail.claimedBy)
+    assert.equal(mail.sendAt, THURSDAY_8)
+    assert.isNull(sms.claimedBy)
+    assert.equal(sms.sendAt, '2027-01-14T08:01:00.000Z')
+
+    assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 0 })
+    assert.lengthOf(app.digests(), 1)
   })
 
   // Task 6 review I-2. Fails if owners that fail on every run take the
