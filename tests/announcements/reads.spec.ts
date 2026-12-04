@@ -464,6 +464,30 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.isNull(await manager.findEntry(me, a))
   })
 
+  // Task 2 review m-9: fails if a stored notification's id (`v7()`) and a
+  // published announcement's (`v7({ msecs })` of the manager clock) do not
+  // sort by when they were made, on the real clock, in a full run.
+  test('stored notifications and published announcements interleave by time', async ({
+    assert: t,
+  }) => {
+    const { manager } = await setup()
+    manager[INBOX_TEST_HOOKS]().setClock(() => Date.now())
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 3))
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      await pause()
+      ids.push((await manager.store(me, InboxMessage.make(`n${i}`).type('test')))!.id)
+      await pause()
+      const announcement = await manager.announcements.publish(InboxMessage.make(`a${i}`))
+      ids.push(announcement.id)
+    }
+    const { entries } = await manager.listEntries(me, { perPage: 20 })
+    t.deepEqual(
+      entries.map((entry) => entry.row.id),
+      [...ids].reverse()
+    )
+  })
+
   // Task 2 review m-5: fails if an announcement is looked for only after
   // the scan of the previous ids (an announcement id is never one of them).
   test('findEntry finds an announcement before scanning previous ids, and still finds a previous id', async ({

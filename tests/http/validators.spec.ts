@@ -44,7 +44,8 @@ test.group('snoozeValidator', () => {
   // instead of the time floored to the second (the controller's RangeError
   // safety net would hide that in the HTTP test).
   test('compares the time as stored, cut to the second', async ({ assert }) => {
-    const now = 1_800_000_000_500
+    // In the past: a faked clock ahead would push `v7()` into the future.
+    const now = 1_700_000_000_500
     const realNow = Date.now
     Date.now = () => now
     try {

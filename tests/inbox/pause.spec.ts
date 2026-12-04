@@ -816,8 +816,10 @@ test.group('Pause | mail', (group) => {
 
 // Task 7 review I-1: the pause follows the manager's clock (`testing.setClock`),
 // as the held items and the reschedule do. Fails if pause(), resume() or
-// pausedUntil() read the real clock: here the real clock is moved a year
-// past the manager's.
+// pausedUntil() read the real clock: here the real clock is moved years
+// before the manager's. Before, not after: `v7()` never goes back from the
+// latest time it saw, so a real clock faked ahead would stamp every later
+// id of the run in that future (Task 2 review m-9).
 test.group('Pause | the manager clock', (group) => {
   group.each.teardown(closeHoldApps)
 
@@ -825,7 +827,7 @@ test.group('Pause | the manager clock', (group) => {
     const app = await holdApp(HOLD)
     const realNow = Date.now
     // The manager's clock stays at 2027-01-13 10:00 (the hold app's).
-    Date.now = () => Date.parse('2028-06-01T00:00:00Z')
+    Date.now = () => Date.parse('2020-06-01T00:00:00Z')
     try {
       await app.manager.pause(me, new Date('2027-01-13T12:00:00Z'))
       assert.deepEqual(await app.manager.pausedUntil(me), new Date('2027-01-13T12:00:00Z'))
@@ -851,7 +853,7 @@ test.group('Pause | the manager clock', (group) => {
     const app = await holdApp(HOLD)
     const row = await app.manager.store(me, InboxMessage.make('Snoozed').type('note'))
     const realNow = Date.now
-    Date.now = () => Date.parse('2028-06-01T00:00:00Z')
+    Date.now = () => Date.parse('2020-06-01T00:00:00Z')
     try {
       assert.deepEqual(await app.manager.snooze(me, [row!.id], new Date('2027-01-20T08:00:00Z')), [
         row!.id,
