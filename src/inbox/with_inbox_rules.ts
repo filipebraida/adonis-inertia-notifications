@@ -187,14 +187,18 @@ export function withInboxRules<T extends NotificationBase>(
   const holds = options.hold !== false
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
-      if ((await super.shouldSend()) === false) return false
       // Sent again once its `unlessReadWithin()` wait ended: decided then.
       // Only that instance (Task 8 review m-5): the first of the class.
-      const again = redeliveryScope.getStore()
-      if (again !== undefined && !again.used && this.constructor === again.notification) {
-        again.used = true
-        return true
+      const scope = redeliveryScope.getStore()
+      const again =
+        scope !== undefined && !scope.used && this.constructor === scope.notification ? scope : null
+      if (again !== null) again.used = true
+      if ((await super.shouldSend()) === false) {
+        // The app's own decision: the sender forgets the item (Task 8 review m-7).
+        if (again !== null) again.refused = true
+        return false
       }
+      if (again !== null) return true
       const seen: Seen = { target: null }
       try {
         return await applyRules(this, seen, holds)

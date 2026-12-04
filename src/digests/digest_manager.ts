@@ -966,25 +966,53 @@ export class DigestManager {
     const again = item.data as unknown as RedeliveryData
     let status: 'sent' | 'failed' | 'none'
     let failure: unknown = null
+    const scope: { sendId: string; notification: unknown; used?: boolean; refused?: boolean } = {
+      sendId: item.sendId,
+      notification: null,
+    }
     try {
       const notification = await this.#redeliveryClass(context, again.notification)
-      const result: SendResult = await redeliveryScope.run(
-        { sendId: item.sendId, notification },
-        () =>
-          context.facteur
-            .notification(notification)
-            .params(again.params ?? undefined)
-            .to(notifiable)
-            .tenant(again.tenantId ?? undefined)
-            .via({ [item.channel]: true })
-            .retries(3)
-            .throwOnError(false)
-            .send()
+      scope.notification = notification
+      const result: SendResult = await redeliveryScope.run(scope, () =>
+        context.facteur
+          .notification(notification)
+          .params(again.params ?? undefined)
+          .to(notifiable)
+          .tenant(again.tenantId ?? undefined)
+          .via({ [item.channel]: true })
+          .retries(3)
+          .throwOnError(false)
+          .send()
       )
       ;({ status, failure } = statusOf(result, item.channel))
     } catch (error) {
       status = 'failed'
       failure = error
+    }
+    // The class's own shouldSend() said no, in its base (the mixin saw it)
+    // or in an override above the mixin (the mixin never ran): the app's
+    // decision, forgotten quietly (Task 8 review m-7).
+    if (scope.refused === true || (status === 'none' && scope.used !== true)) {
+      run.left++
+      await this.#forgetSent(context, owner, [item], item.channel)
+      return
+    }
+    if ((failure as { code?: unknown } | null)?.code === 'E_INBOX_REDELIVER_UNKNOWN') {
+      // The name no longer resolves (renamed or removed since): no later try
+      // can send it (Task 8 review m-7). Forgotten, said once.
+      run.left++
+      this.#log(
+        'error',
+        {
+          owner: whoOf(owner),
+          channel: item.channel,
+          items: [item.id],
+          notification: again.notification,
+        },
+        `adonis-inertia-notifications: a notification waiting for unlessReadWithin() cannot be sent again: "digests.redeliver" has no class under "${again.notification}" any more; it is forgotten. Keep a waiting class listed there under its name until its waits ended`
+      )
+      await this.#forgetSent(context, owner, [item], item.channel)
+      return
     }
     if (status !== 'sent') {
       run.failed++

@@ -484,6 +484,13 @@ export class Reply extends withInboxRules(Notification<any, ReplyParams>) {
   }
 
   static built = 0
+  /** The app's own `shouldSend()` answer, for the tests of a refused send again. */
+  static refuse = false
+
+  async shouldSend(): Promise<boolean> {
+    if (Reply.refuse) return false
+    return super.shouldSend()
+  }
 
   asInboxMessage() {
     const message = InboxMessage.make('Reply {n}', { n: this.params.n })
@@ -804,6 +811,43 @@ test.group('unlessReadWithin | mail', (group) => {
     const items = await app.items()
     assert.lengthOf(items, 1)
     assert.deepInclude(items[0].data as object, { params: { n: 2 } })
+  })
+
+  // Task 8 review m-7 (ruling). Fails if a name that no longer resolves
+  // when the wait ends is tried again until prune, with an error each time:
+  // it is forgotten, with one error naming the class and the channel.
+  test('a name no longer in digests.redeliver when the wait ends: forgotten, one error', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { reply: async () => ({ default: Reply }) } })
+    )
+    await app.send({ n: 1 })
+    delete (app.manager.config.digests!.redeliver as Record<string, unknown>).reply
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 0, left: 1 })
+    assert.deepEqual(await app.items(), [])
+    const errors = app.logged.filter((entry) => entry.level === 'error')
+    assert.lengthOf(errors, 1)
+    assert.deepInclude(errors[0].args[0] as object, { notification: 'reply', channel: 'mail' })
+    assert.match(String(errors[0].args[1]), /digests\.redeliver/)
+    assert.notInclude(app.logText(), 'Reply 1')
+  })
+
+  // Task 8 review m-7 (ruling). Fails if the app's own `shouldSend()`
+  // refusing the send again is retried or logged: the app decided.
+  test("the app's shouldSend() refusing the send again: forgotten quietly", async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    Reply.refuse = true
+    try {
+      assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 0, left: 1 })
+    } finally {
+      Reply.refuse = false
+    }
+    assert.deepEqual(app.subjects(), [])
+    assert.deepEqual(await app.items(), [])
+    assert.deepEqual(app.logged, [])
   })
 
   // Decision 8: fails if params that JSON changes are held (the class

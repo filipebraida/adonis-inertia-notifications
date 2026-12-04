@@ -15,6 +15,8 @@ export const redeliveryScope = new AsyncLocalStorage<{
   sendId: string
   notification: unknown
   used?: boolean
+  /** The class's own `shouldSend()` refused the send again (Task 8 review m-7). */
+  refused?: boolean
 }>()
 
 /** What a `redeliver` item keeps: the class's name, its params and the send's tenant. */
