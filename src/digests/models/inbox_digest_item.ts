@@ -1,5 +1,8 @@
 import { BaseModel, column } from '@adonisjs/lucid/orm'
+import type { LucidModel, LucidRow } from '@adonisjs/lucid/types/model'
 import type { DateTime } from 'luxon'
+
+import { sqlDateTime } from '../../inbox/inbox_query.js'
 
 /**
  * What a held item waits for: a digest, a later send of the app's own
@@ -10,6 +13,27 @@ export type InboxDigestItemKind = 'digest' | 'redeliver' | 'push'
 /** Some drivers hand JSON columns back as strings and others as parsed values. */
 function parseJson(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value
+}
+
+/**
+ * A DATETIME column written as its instant, whatever zone the `DateTime`
+ * carries: Lucid alone formats the wall clock of that zone, which SQLite
+ * and MySQL read back as the process's local time (a send time computed
+ * in `Asia/Kolkata` would come back 5h30 off). Written by `sqlDateTime`,
+ * the convention every raw query of the package compares with. Read as
+ * Lucid reads any date column.
+ */
+const instant = {
+  prepare: (value: unknown, attribute: string, row: LucidRow) => {
+    if (value === null || value === undefined || typeof value === 'string') return value
+    const toJSDate = (value as Partial<DateTime>).toJSDate
+    if (typeof toJSDate !== 'function') return value
+    if ((value as DateTime).isValid === false) {
+      throw new Error(`InboxDigestItem.${attribute}: an invalid DateTime`)
+    }
+    const model = row.constructor as LucidModel
+    return sqlDateTime(model.query(row.$options).client, toJSDate.call(value))
+  },
 }
 
 /** MySQL hands booleans back as 0/1. */
@@ -79,18 +103,18 @@ export class InboxDigestItem extends BaseModel {
   declare inInbox: boolean
 
   /** When its digest is due; `null` for a held instant send. */
-  @column.dateTime()
+  @column.dateTime(instant)
   declare digestAt: DateTime | null
 
   /** When it is sent: the digest's time, moved past a pause or outside the hours. */
-  @column.dateTime()
+  @column.dateTime(instant)
   declare sendAt: DateTime
 
   /** The token of the sender that claimed it, until `claimedUntil`. */
   @column()
   declare claimedBy: string | null
 
-  @column.dateTime()
+  @column.dateTime(instant)
   declare claimedUntil: DateTime | null
 
   @column.dateTime({ autoCreate: true })

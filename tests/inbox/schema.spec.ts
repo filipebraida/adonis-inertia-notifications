@@ -3,6 +3,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { test } from '@japa/runner'
+import { DateTime } from 'luxon'
 import { compile } from 'tempura'
 
 import { stubsRoot } from '../../stubs/main.js'
@@ -408,6 +409,55 @@ test.group('push subscriptions table', (group) => {
           .table('inbox_push_subscriptions')
           .insert(row(hash, '0190a000-0000-7000-8000-000000000002'))
       )
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Task 1 review, I-1: the model writes the instant, whatever zone the
+  // DateTime carries (the time math works in the person's zone). Lucid
+  // alone formats the wall clock of that zone, which SQLite and MySQL
+  // then read back as process-local time.
+  test('the model saves the same instant from a DateTime in another zone', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const sendAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'Asia/Kolkata' })
+      const digestAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'America/New_York' })
+      const claimedUntil = DateTime.fromISO('2027-03-28T08:00:30', { zone: 'Asia/Kathmandu' })
+      const item = await InboxDigestItem.create({
+        notifiableType: 'users',
+        notifiableId: '1',
+        tenantId: '',
+        sendId: '0190a000-0000-7000-8000-000000000201',
+        kind: 'digest',
+        channel: 'mail',
+        category: 'team',
+        itemKey: null,
+        itemGroup: null,
+        data: { title: 'Invite' },
+        unlessRead: false,
+        inInbox: true,
+        digestAt,
+        sendAt,
+        claimedBy: null,
+        claimedUntil,
+      })
+      const read = await InboxDigestItem.findOrFail(item.id)
+      assert.equal(read.sendAt.toMillis(), sendAt.toMillis())
+      assert.equal(read.digestAt!.toMillis(), digestAt.toMillis())
+      assert.equal(read.claimedUntil!.toMillis(), claimedUntil.toMillis())
+      // And a raw comparison with sqlDateTime agrees.
+      const client = db.connection()
+      const due = await db
+        .from('inbox_digest_items')
+        .where('id', item.id)
+        .where('send_at', '<=', sqlDateTime(client, sendAt.toJSDate()))
+      assert.lengthOf(due, 1)
+      const early = await db
+        .from('inbox_digest_items')
+        .where('id', item.id)
+        .where('send_at', '<=', sqlDateTime(client, new Date(sendAt.toMillis() - 1000)))
+      assert.lengthOf(early, 0)
     } finally {
       await teardownApp(app)
     }
