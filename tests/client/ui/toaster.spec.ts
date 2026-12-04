@@ -36,7 +36,10 @@ function fakeTimers() {
     clearTimeout: globalThis.clearTimeout,
     now: Date.now,
   }
-  let time = real.now()
+  // A day in the past: advancing never takes the process clock ahead of
+  // the real one, where a `v7()` minted meanwhile would keep every later id
+  // of the run ahead (Task 3 review m-10).
+  let time = real.now() - 24 * 60 * 60 * 1000
   let next = 1
   // Handles are objects of their own, so a timer set before the swap (such
   // as Japa's test timeout) is still cleared by the real clearTimeout.
@@ -1027,4 +1030,19 @@ test.group('toaster: above modals', (group) => {
     assert.isFalse(t.host.hasAttribute('aria-live'))
     assert.equal(t.host.style.getPropertyValue('pointer-events'), '')
   })
+})
+
+// Task 3 review m-10. `v7()` never goes back: an id minted while `Date.now`
+// is faked ahead keeps every later id of the process ahead too. Fails if
+// the fake clock starts at the real now (an advance then runs ahead of it).
+test('the fake timers never run ahead of the real clock', ({ assert }) => {
+  const timers = fakeTimers()
+  let faked: number
+  try {
+    timers.advance(60_000)
+    faked = Date.now()
+  } finally {
+    timers.restore()
+  }
+  assert.isAtMost(faked, Date.now())
 })
