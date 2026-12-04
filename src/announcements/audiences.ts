@@ -1,0 +1,128 @@
+// Adapted from inertiaui/notifications (src/Announcement.php, `audience`, `includes` and the
+// guards of an audience; src/Models/InboxAnnouncement.php, `audiencesOf`), MIT, © Protone Media B.V.
+import type { Logger } from '@adonisjs/core/logger'
+
+import { E_INBOX_INVALID_MESSAGE, E_INBOX_UNKNOWN_AUDIENCE } from '../errors.js'
+import type { InboxAudience, NotifiableRef } from '../types.js'
+
+/** The width of the `audience` column in the migration stub. */
+export const MAX_AUDIENCE_LENGTH = 255
+
+/**
+ * Who an announcement is for: a name of `announcements.audiences`, alone
+ * or with its parameters (`['role', 'admin', 'owner']`); `null` (or
+ * absent) for everyone. A string is always a name: `'role:admin'` names
+ * no audience.
+ */
+export type AnnouncementAudience = string | readonly [name: string, ...params: string[]] | null
+
+/**
+ * The stored form of an audience, `name` or `name:p1,p2`, after checking
+ * it as `REF/src/Announcement.php:263-281,351-382` does: an unknown name
+ * throws `E_INBOX_UNKNOWN_AUDIENCE` (looked up with `Object.hasOwn`, so
+ * `constructor` is unknown too), a parameter that is not a string or has
+ * a `,`, or a result longer than the column, `E_INBOX_INVALID_MESSAGE`.
+ * Names come from the config, which already refuses `:` and `,` in them.
+ * `null` for everyone. `known` is the config's audiences; without it only
+ * the format is checked.
+ */
+export function formatAudience(
+  audience: AnnouncementAudience | undefined,
+  known?: Record<string, InboxAudience>
+): string | null {
+  if (audience === null || audience === undefined) return null
+  const [name, ...params] = (typeof audience === 'string' ? [audience] : audience) as unknown[]
+  if (typeof name !== 'string') {
+    throw new E_INBOX_INVALID_MESSAGE(['announcement audience: the name must be a string'])
+  }
+  if (known !== undefined && !Object.hasOwn(known, name)) {
+    throw new E_INBOX_UNKNOWN_AUDIENCE([name])
+  }
+  for (const param of params) {
+    if (typeof param !== 'string') {
+      throw new E_INBOX_INVALID_MESSAGE([
+        `announcement audience "${name}": each parameter must be a string`,
+      ])
+    }
+    if (param.includes(',')) {
+      throw new E_INBOX_INVALID_MESSAGE([
+        `announcement audience "${name}": a parameter must not contain ","`,
+      ])
+    }
+  }
+  const stored = params.length === 0 ? name : `${name}:${params.join(',')}`
+  if ([...stored].length > MAX_AUDIENCE_LENGTH) {
+    throw new E_INBOX_INVALID_MESSAGE([
+      `announcement audience "${name}": with its parameters it is ${[...stored].length} characters; the column stores at most ${MAX_AUDIENCE_LENGTH}`,
+    ])
+  }
+  return stored
+}
+
+/** A stored audience read back: `role:admin,owner` is `role` with `['admin', 'owner']`. */
+export function parseAudience(stored: string): { name: string; params: string[] } {
+  const colon = stored.indexOf(':')
+  if (colon === -1) return { name: stored, params: [] }
+  return { name: stored.slice(0, colon), params: stored.slice(colon + 1).split(',') }
+}
+
+type WarnLogger = Pick<Logger, 'warn'>
+
+/** Logs with identifiers only (never the parameters); a logger that throws is swallowed. */
+function warn(logger: WarnLogger | undefined, fields: object, text: string) {
+  try {
+    logger?.warn(fields, text)
+  } catch {
+    // The read goes on: the audience stays hidden.
+  }
+}
+
+/**
+ * The stored audiences (each once) that include `owner`, by calling each
+ * one's predicate of the config once, all at the same time. Fails closed
+ * (decision 2): an audience whose name is no longer in the config, whose
+ * predicate throws, or answers anything but `true` or `false` (`'true'`,
+ * `1`, `undefined`) does not include the owner, and is logged as a `warn`
+ * with the audience's name and the owner only, never its parameters.
+ */
+export async function evaluateAudiences(
+  stored: string[],
+  audiences: Record<string, InboxAudience>,
+  owner: NotifiableRef,
+  logger?: WarnLogger
+): Promise<string[]> {
+  const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
+  const checks = [...new Set(stored)].map(async (audience) => {
+    const { name, params } = parseAudience(audience)
+    if (!Object.hasOwn(audiences, name) || typeof audiences[name] !== 'function') {
+      warn(
+        logger,
+        { audience: name, owner: who },
+        'adonis-inertia-notifications: an announcement audience is not in "announcements.audiences" any more; its announcements are hidden'
+      )
+      return null
+    }
+    let included: unknown
+    try {
+      included = await audiences[name](who, ...params)
+    } catch {
+      warn(
+        logger,
+        { audience: name, owner: who },
+        'adonis-inertia-notifications: an announcement audience threw; its announcements are hidden from this owner'
+      )
+      return null
+    }
+    if (included === true) return audience
+    if (included !== false) {
+      warn(
+        logger,
+        { audience: name, owner: who },
+        'adonis-inertia-notifications: an announcement audience answered something else than a boolean; its announcements are hidden from this owner'
+      )
+    }
+    return null
+  })
+  const results = await Promise.all(checks)
+  return results.filter((audience): audience is string => audience !== null)
+}

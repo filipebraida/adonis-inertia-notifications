@@ -1,0 +1,549 @@
+import { test } from '@japa/runner'
+import { v7, validate, version } from 'uuid'
+
+import { E_INBOX_ANNOUNCEMENTS_OFF } from '../../src/errors.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import { ToastAction } from '../../src/toast/toast_action.js'
+import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import type { AnnouncementMessage } from '../../src/wire.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+/**
+ * Publishing, editing and withdrawing an announcement (Stage 7, Task 1),
+ * after the reference's `REF/src/Announcement.php:84-382` and the
+ * publishing tests of `REF/tests/AnnouncementTest.php` (an audience that
+ * is not defined, a parameter with a comma, an action with a result). The
+ * reference has no edit nor withdrawal in its API (decision 9 adds them).
+ */
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+
+/** A whole second, so every database keeps the stamps as written. */
+const T0 = new Date('2027-03-01T10:00:00.000Z').getTime()
+
+const CONFIG: InboxConfig = {
+  announcements: {
+    audiences: {
+      role: () => true,
+      staff: () => true,
+    },
+  },
+}
+
+/** The milliseconds a UUID v7 carries in its first 48 bits. */
+function msecsOf(id: string): number {
+  return Number.parseInt(id.replace(/-/g, '').slice(0, 12), 16)
+}
+
+async function setup(inbox: InboxConfig = CONFIG) {
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+  let now = T0
+  manager[INBOX_TEST_HOOKS]().setClock(() => now)
+  const announced: Array<{ message: AnnouncementMessage; tenantId: string | null }> = []
+  manager.announcements.useAnnouncer((message, tenantId) => {
+    announced.push({ message, tenantId })
+  })
+  const rows = () => db.from('inbox_announcements').select('*').orderBy('id')
+  const states = () => db.from('inbox_announcement_states').select('*')
+  async function addState(announcementId: string, who: NotifiableRef, readAt: Date | null) {
+    const client = db.connection()
+    await db.table('inbox_announcement_states').insert({
+      announcement_id: announcementId,
+      notifiable_type: who.type,
+      notifiable_id: who.id,
+      read_at: readAt === null ? null : sqlDateTime(client, readAt),
+      state_changed_at: sqlDateTime(client, new Date(now)),
+    })
+  }
+  return {
+    app,
+    db,
+    manager,
+    announced,
+    rows,
+    states,
+    addState,
+    setNow: (time: number) => {
+      now = time
+    },
+  }
+}
+
+/** Runs `fn` and answers the error it threw, failing the test if it did not throw. */
+async function thrown(fn: () => Promise<unknown>): Promise<{ code?: string; message: string }> {
+  try {
+    await fn()
+  } catch (error) {
+    return error as { code?: string; message: string }
+  }
+  throw new Error('expected a throw')
+}
+
+test.group('announcements | uuid v7 with msecs', () => {
+  test('ids minted for given times sort in time order as plain strings', ({ assert }) => {
+    const a = v7({ msecs: Date.parse('2026-12-04T10:00:00.000Z') })
+    const b = v7({ msecs: Date.parse('2026-12-04T10:00:00.001Z') })
+    const c = v7({ msecs: Date.parse('2099-01-01T00:00:00.000Z') })
+    assert.isTrue(a < b)
+    assert.isTrue(b < c)
+    assert.deepEqual([c, a, b].sort(), [a, b, c])
+    for (const id of [a, b, c]) {
+      assert.isTrue(validate(id))
+      assert.equal(version(id), 7)
+    }
+  })
+})
+
+test.group('announcements | publish', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('stores one row with the type announcement, the message data and an id of the clock', async ({
+    assert,
+  }) => {
+    const { manager, rows, announced } = await setup()
+    const message = InboxMessage.make('announcements.maintenance', { day: 'Sunday' })
+      .body('announcements.maintenance_body', { hours: 2 })
+      .url('/status')
+      .icon('wrench')
+      .category('product')
+      .with({ level: 'info' })
+      .action(ToastAction.make('announcements.read_more').url('/status'))
+
+    const announcement = await manager.announcements.publish(message)
+
+    assert.equal(announcement.type, 'announcement')
+    assert.equal(msecsOf(announcement.id), T0)
+    assert.isNull(announcement.audience)
+    assert.isNull(announcement.tenantId)
+    assert.isNull(announcement.uniqueKey)
+    assert.isNull(announcement.expiresAt)
+    assert.equal(announcement.category, 'product')
+    assert.deepEqual(announcement.data, message.toData())
+    assert.equal(announcement.createdAt.toMillis(), T0)
+
+    const stored = await rows()
+    assert.lengthOf(stored, 1)
+    assert.equal(stored[0].id, announcement.id)
+    assert.equal(stored[0].type, 'announcement')
+    assert.equal(stored[0].category, 'product')
+    const data = typeof stored[0].data === 'string' ? JSON.parse(stored[0].data) : stored[0].data
+    assert.deepEqual(data, message.toData())
+    assert.deepEqual(announced, [
+      {
+        message: { event: 'announcement', id: announcement.id, action: 'published' },
+        tenantId: null,
+      },
+    ])
+  })
+
+  test('stores the audience as name:params, the tenant as a string and the expiry', async ({
+    assert,
+  }) => {
+    const { manager, announced } = await setup()
+    const expiresAt = new Date(T0 + 3 * 86_400_000)
+    const announcement = await manager.announcements.publish(InboxMessage.make('hello'), {
+      audience: ['role', 'admin', 'owner'],
+      tenant: 42,
+      expiresAt,
+      key: 'maintenance-2027-03',
+    })
+    assert.equal(announcement.audience, 'role:admin,owner')
+    assert.equal(announcement.tenantId, '42')
+    assert.equal(announcement.uniqueKey, 'maintenance-2027-03')
+    assert.equal(announcement.expiresAt!.toMillis(), expiresAt.getTime())
+    assert.deepEqual(announced[0].tenantId, '42')
+
+    const named = await manager.announcements.publish(InboxMessage.make('hello'), {
+      audience: 'staff',
+    })
+    assert.equal(named.audience, 'staff')
+    const bare = await manager.announcements.publish(InboxMessage.make('hello'), {
+      audience: ['staff'],
+    })
+    assert.equal(bare.audience, 'staff')
+  })
+
+  test('refuses {$self}, naming the method')
+    .with([
+      { method: 'key()', build: (m: InboxMessage) => m.key('k') },
+      { method: 'once()', build: (m: InboxMessage) => m.once('o') },
+      { method: 'group()', build: (m: InboxMessage) => m.group('g') },
+      { method: 'collapse()', build: (m: InboxMessage) => m.group('g').collapse(5) },
+      { method: 'unlessReadWithin()', build: (m: InboxMessage) => m.unlessReadWithin(5, ['mail']) },
+      { method: 'push()', build: (m: InboxMessage) => m.push() },
+      { method: 'toast()', build: (m: InboxMessage) => m.toast('success') },
+      { method: 'quiet()', build: (m: InboxMessage) => m.quiet() },
+      { method: 'mention()', build: (m: InboxMessage) => m.mention() },
+      {
+        method: 'result()',
+        build: (m: InboxMessage) => m.action(ToastAction.make('ok').post('/x').result('done')),
+      },
+      { method: 'actor()', build: (m: InboxMessage) => m.actor({ name: 'Sophie' }) },
+      { method: 'type()', build: (m: InboxMessage) => m.type('custom') },
+      { method: 'from()', build: (m: InboxMessage) => m.from(new (class Note {})()) },
+    ])
+    .run(async ({ assert }, { method, build }) => {
+      const { manager, rows, announced } = await setup()
+      const message = InboxMessage.make('hello')
+      build(message)
+      const error = await thrown(() => manager.announcements.publish(message))
+      assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
+      assert.include(error.message, method)
+      assert.lengthOf(await rows(), 0)
+      assert.lengthOf(announced, 0)
+    })
+
+  test('refuses an expiry in the past, exactly now, or not a valid date', async ({ assert }) => {
+    const { manager, rows } = await setup()
+    for (const expiresAt of [
+      new Date(T0 - 1),
+      new Date(T0),
+      new Date(Number.NaN),
+      '2030-01-01' as unknown as Date,
+    ]) {
+      const error = await thrown(() =>
+        manager.announcements.publish(InboxMessage.make('hello'), { expiresAt })
+      )
+      assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
+      assert.include(error.message, 'expiresAt')
+    }
+    assert.lengthOf(await rows(), 0)
+    // 1 ms ahead is accepted.
+    await manager.announcements.publish(InboxMessage.make('hello'), {
+      expiresAt: new Date(T0 + 1),
+    })
+    assert.lengthOf(await rows(), 1)
+  })
+
+  test('refuses an unknown audience, a parameter with a comma and an audience over 255', async ({
+    assert,
+  }) => {
+    const { manager, rows } = await setup()
+    const publish = (audience: any) =>
+      thrown(() => manager.announcements.publish(InboxMessage.make('hello'), { audience }))
+
+    const unknown = await publish(['admins'])
+    assert.equal(unknown.code, 'E_INBOX_UNKNOWN_AUDIENCE')
+    assert.include(unknown.message, '"admins"')
+    // Not an own key of the config's object.
+    const inherited = await publish('toString')
+    assert.equal(inherited.code, 'E_INBOX_UNKNOWN_AUDIENCE')
+    // A string is the name: its colon is not a parameter list.
+    const colon = await publish('role:admin')
+    assert.equal(colon.code, 'E_INBOX_UNKNOWN_AUDIENCE')
+
+    const comma = await publish(['role', 'admin,owner'])
+    assert.equal(comma.code, 'E_INBOX_INVALID_MESSAGE')
+    assert.include(comma.message, ',')
+
+    const notString = await publish(['role', 7])
+    assert.equal(notString.code, 'E_INBOX_INVALID_MESSAGE')
+
+    const long = await publish(['role', 'x'.repeat(251)])
+    assert.equal(long.code, 'E_INBOX_INVALID_MESSAGE')
+    assert.include(long.message, '255')
+    assert.lengthOf(await rows(), 0)
+
+    // 255 exactly fits: 'role:' and 250 characters.
+    await manager.announcements.publish(InboxMessage.make('hello'), {
+      audience: ['role', 'x'.repeat(250)],
+    })
+    assert.lengthOf(await rows(), 1)
+  })
+
+  test('refuses a key, a category or a tenant longer than its column', async ({ assert }) => {
+    const { manager, rows } = await setup()
+    const key = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello'), { key: 'k'.repeat(256) })
+    )
+    assert.equal(key.code, 'E_INBOX_FIELD_TOO_LONG')
+    assert.include(key.message, '"key"')
+    const category = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello').category('c'.repeat(256)))
+    )
+    assert.equal(category.code, 'E_INBOX_FIELD_TOO_LONG')
+    assert.include(category.message, '"category"')
+    const tenant = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello'), { tenant: 't'.repeat(101) })
+    )
+    assert.equal(tenant.code, 'E_INBOX_FIELD_TOO_LONG')
+    assert.include(tenant.message, '"tenant"')
+    const empty = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello'), { tenant: '' })
+    )
+    assert.equal(empty.code, 'E_INBOX_INVALID_MESSAGE')
+    assert.lengthOf(await rows(), 0)
+  })
+
+  test('a repeated key answers the stored announcement without writing or announcing', async ({
+    assert,
+  }) => {
+    const { manager, rows, announced, setNow } = await setup()
+    const first = await manager.announcements.publish(InboxMessage.make('first'), { key: 'k' })
+    setNow(T0 + 5000)
+    const second = await manager.announcements.publish(InboxMessage.make('second'), { key: 'k' })
+    assert.equal(second.id, first.id)
+    assert.equal(second.data.title, 'first')
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(announced, 1)
+  })
+
+  // Task 0 review M-1: the key is global across tenants, so a loop that
+  // publishes one key per tenant fails loudly instead of handing tenant B
+  // the announcement of tenant A.
+  test('a key already used in another tenant (or for every tenant) throws', async ({ assert }) => {
+    const { manager, rows, announced } = await setup()
+    await manager.announcements.publish(InboxMessage.make('a'), { key: 'k', tenant: 'org-a' })
+    await manager.announcements.publish(InboxMessage.make('all'), { key: 'all' })
+    for (const [key, tenant] of [
+      ['k', 'org-b'],
+      ['k', null],
+      ['all', 'org-a'],
+    ] as const) {
+      const error = await thrown(() =>
+        manager.announcements.publish(InboxMessage.make('b'), { key, tenant })
+      )
+      assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
+      assert.include(error.message, `"${key}"`)
+      assert.include(error.message, 'tenant')
+      assert.notInclude(error.message, 'org-a')
+    }
+    // The same tenant, even given as a number, is the same publication.
+    await manager.announcements.publish(InboxMessage.make('n'), { key: 'n', tenant: 42 })
+    const again = await manager.announcements.publish(InboxMessage.make('n'), {
+      key: 'n',
+      tenant: '42',
+    })
+    assert.equal(again.tenantId, '42')
+    assert.lengthOf(await rows(), 3)
+    assert.lengthOf(announced, 3)
+  })
+
+  test('a repeated key in a transaction answers the stored announcement too', async ({
+    assert,
+  }) => {
+    const { db, manager, rows, announced } = await setup()
+    const first = await manager.announcements.publish(InboxMessage.make('first'), { key: 'k' })
+    const trx = await db.transaction()
+    const second = await manager.announcements.publish(
+      InboxMessage.make('second').useTransaction(trx),
+      { key: 'k' }
+    )
+    await trx.commit()
+    assert.equal(second.id, first.id)
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(announced, 1)
+  })
+
+  test('useTransaction: a rollback leaves no row and announces nothing', async ({ assert }) => {
+    const { db, manager, rows, announced } = await setup()
+    const trx = await db.transaction()
+    await manager.announcements.publish(InboxMessage.make('hello').useTransaction(trx))
+    assert.lengthOf(announced, 0)
+    await trx.rollback()
+    assert.lengthOf(await rows(), 0)
+    assert.lengthOf(announced, 0)
+  })
+
+  test('useTransaction: announced only once committed', async ({ assert }) => {
+    const { db, manager, rows, announced } = await setup()
+    const trx = await db.transaction()
+    const announcement = await manager.announcements.publish(
+      InboxMessage.make('hello').useTransaction(trx)
+    )
+    assert.lengthOf(announced, 0)
+    await trx.commit()
+    assert.lengthOf(await rows(), 1)
+    assert.deepEqual(
+      announced.map((entry) => entry.message),
+      [{ event: 'announcement', id: announcement.id, action: 'published' }]
+    )
+  })
+
+  test('an announcer that throws does not fail the publish', async ({ assert }) => {
+    const { app, manager, rows } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.announcements.useAnnouncer(() => {
+      throw new Error('boom')
+    })
+    await manager.announcements.publish(InboxMessage.make('hello'))
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(logged, 1)
+  })
+})
+
+test.group('announcements | update, withdraw, find', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('update keeps the id and the states and moves updated_at', async ({ assert }) => {
+    const { manager, states, addState, announced, setNow } = await setup()
+    const published = await manager.announcements.publish(InboxMessage.make('first'), {
+      audience: ['role', 'admin'],
+      tenant: 'org-9',
+    })
+    await addState(published.id, me, new Date(T0))
+    setNow(T0 + 60_000)
+    const updated = await manager.announcements.update(
+      published.id,
+      InboxMessage.make('second').category('billing')
+    )
+    assert.isNotNull(updated)
+    assert.equal(updated!.id, published.id)
+    assert.equal(updated!.data.title, 'second')
+    assert.equal(updated!.category, 'billing')
+    // Absent options keep what the announcement had.
+    assert.equal(updated!.audience, 'role:admin')
+    assert.equal(updated!.tenantId, 'org-9')
+    assert.equal(updated!.createdAt.toMillis(), T0)
+    assert.equal(updated!.updatedAt.toMillis(), T0 + 60_000)
+    assert.lengthOf(await states(), 1)
+    assert.deepEqual(announced.at(-1), {
+      message: { event: 'announcement', id: published.id, action: 'updated' },
+      tenantId: 'org-9',
+    })
+  })
+
+  test('update replaces the options it is given, by id and by key', async ({ assert }) => {
+    const { manager, setNow } = await setup()
+    const published = await manager.announcements.publish(InboxMessage.make('first'), {
+      audience: ['role', 'admin'],
+      tenant: 'org-9',
+      expiresAt: new Date(T0 + 86_400_000),
+      key: 'k',
+    })
+    setNow(T0 + 1000)
+    const byKey = await manager.announcements.update('k', null, {
+      audience: null,
+      tenant: null,
+      expiresAt: null,
+    })
+    assert.equal(byKey!.id, published.id)
+    assert.equal(byKey!.data.title, 'first')
+    assert.isNull(byKey!.audience)
+    assert.isNull(byKey!.tenantId)
+    assert.isNull(byKey!.expiresAt)
+    assert.equal(byKey!.uniqueKey, 'k')
+
+    const byId = await manager.announcements.update(published.id, null, {
+      audience: 'staff',
+      expiresAt: new Date(T0 + 7200_000),
+    })
+    assert.equal(byId!.audience, 'staff')
+    assert.equal(byId!.expiresAt!.toMillis(), T0 + 7200_000)
+  })
+
+  test('update validates as publish does and answers null when nothing is found', async ({
+    assert,
+  }) => {
+    const { manager, rows } = await setup()
+    const published = await manager.announcements.publish(InboxMessage.make('first'))
+    assert.isNull(await manager.announcements.update('missing', InboxMessage.make('x')))
+    const refused = await thrown(() =>
+      manager.announcements.update(published.id, InboxMessage.make('x').key('k'))
+    )
+    assert.equal(refused.code, 'E_INBOX_INVALID_MESSAGE')
+    const past = await thrown(() =>
+      manager.announcements.update(published.id, null, { expiresAt: new Date(T0) })
+    )
+    assert.equal(past.code, 'E_INBOX_INVALID_MESSAGE')
+    const unknown = await thrown(() =>
+      manager.announcements.update(published.id, null, { audience: 'admins' })
+    )
+    assert.equal(unknown.code, 'E_INBOX_UNKNOWN_AUDIENCE')
+    const [row] = await rows()
+    const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data
+    assert.equal(data.title, 'first')
+  })
+
+  test('update in a transaction that rolls back changes nothing and announces nothing', async ({
+    assert,
+  }) => {
+    const { db, manager, rows, announced } = await setup()
+    const published = await manager.announcements.publish(InboxMessage.make('first'))
+    const trx = await db.transaction()
+    await manager.announcements.update(published.id, InboxMessage.make('x').useTransaction(trx))
+    await trx.rollback()
+    const [row] = await rows()
+    const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data
+    assert.equal(data.title, 'first')
+    assert.lengthOf(announced, 1)
+  })
+
+  test('withdraw deletes the states, then the announcement, by id and by key', async ({
+    assert,
+  }) => {
+    const { manager, rows, states, addState, announced } = await setup()
+    const one = await manager.announcements.publish(InboxMessage.make('one'), { tenant: 'org-9' })
+    const two = await manager.announcements.publish(InboxMessage.make('two'), { key: 'two' })
+    await addState(one.id, me, new Date(T0))
+    await addState(one.id, { type: 'users', id: '2', tenantId: null }, null)
+    await addState(two.id, me, null)
+
+    assert.isTrue(await manager.announcements.withdraw(one.id))
+    const left = await rows()
+    assert.deepEqual(
+      left.map((row) => row.id),
+      [two.id]
+    )
+    const leftStates = await states()
+    assert.deepEqual(
+      leftStates.map((row) => row.announcement_id),
+      [two.id]
+    )
+    assert.deepEqual(announced.at(-1), {
+      message: { event: 'announcement', id: one.id, action: 'withdrawn' },
+      tenantId: 'org-9',
+    })
+
+    assert.isTrue(await manager.announcements.withdraw('two'))
+    assert.lengthOf(await rows(), 0)
+    assert.lengthOf(await states(), 0)
+
+    const count = announced.length
+    assert.isFalse(await manager.announcements.withdraw('two'))
+    assert.lengthOf(announced, count)
+  })
+
+  test('find looks up the id first, then the key', async ({ assert }) => {
+    const { manager } = await setup()
+    const keyed = await manager.announcements.publish(InboxMessage.make('keyed'), { key: 'k' })
+    // A key that is another announcement's id: the id wins.
+    const other = await manager.announcements.publish(InboxMessage.make('other'), {
+      key: keyed.id,
+    })
+    assert.equal((await manager.announcements.find(keyed.id))!.id, keyed.id)
+    assert.equal((await manager.announcements.find('k'))!.id, keyed.id)
+    assert.equal((await manager.announcements.find(other.id))!.id, other.id)
+    assert.isNull(await manager.announcements.find('missing'))
+  })
+
+  test('with announcements off, writes throw E_INBOX_ANNOUNCEMENTS_OFF and find answers null', async ({
+    assert,
+  }) => {
+    const { manager } = await setup({})
+    for (const write of [
+      () => manager.announcements.publish(InboxMessage.make('x')),
+      () => manager.announcements.update('x', null),
+      () => manager.announcements.withdraw('x'),
+    ]) {
+      const error = await thrown(write)
+      assert.instanceOf(error, E_INBOX_ANNOUNCEMENTS_OFF)
+      assert.equal(error.code, 'E_INBOX_ANNOUNCEMENTS_OFF')
+    }
+    assert.isNull(await manager.announcements.find('x'))
+  })
+})

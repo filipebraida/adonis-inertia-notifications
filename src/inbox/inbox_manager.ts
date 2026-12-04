@@ -129,6 +129,7 @@ import {
 import { serializeItem } from './serializer.js'
 import { PushManager } from '../push/push_manager.js'
 import { DigestManager, type HeldChange } from '../digests/digest_manager.js'
+import { AnnouncementManager } from '../announcements/announcement_manager.js'
 import type { InboxThrottle } from './throttle.js'
 import type { ZoneMath } from '../digests/zone_math.js'
 
@@ -742,6 +743,14 @@ export class InboxManager {
    */
   readonly digests: DigestManager
 
+  /**
+   * Announcements (Stage 7): `publish()`, `update()`, `withdraw()`,
+   * `find()`, and who sees what (`scopeFor()`). Writes throw
+   * `E_INBOX_ANNOUNCEMENTS_OFF` and reads answer nothing, without a query,
+   * while announcements are off.
+   */
+  readonly announcements: AnnouncementManager
+
   constructor(
     readonly config: ResolvedInboxConfig,
     protected db: Database,
@@ -752,6 +761,7 @@ export class InboxManager {
     this.push.usePersonKey((target) => this.personKeyOf(target))
     this.push.useJobRunner((job) => this.#deliverJob(job))
     this.push.useLocaleOf((owner) => this.localeOf(owner))
+    this.announcements = new AnnouncementManager(config, db, { now: () => this.#now() }, logger)
     this.digests = new DigestManager(config, db, emitter, logger, {
       now: () => this.#now(),
       zoneMath: () => this.#zoneMath,
