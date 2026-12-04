@@ -1169,7 +1169,12 @@ and the bell shows that notifications are paused. It is off by default.
   hours if it ends outside them; a category they get in a digest waits for
   its digest, moved the same way. It comes out as the package's **digest mail**, not as the class's own
   mail: one mail listing what waited ("You have N new notifications"),
-  which you can brand through `digests.notification`. That is every category, a notification
+  which you can brand through `digests.notification`. **The cost:** anything
+  the class's own mail carries that its inbox message does not (a one-time
+  link, an attachment) never reaches the person, as the digest lists the
+  inbox message. A class whose mail must arrive as written (a sign-in
+  link, an invoice PDF) opts out with `withInboxRules(Base, { hold: false })`,
+  or uses a locked category or `critical`. That is every category, a notification
   without one or with one outside the preferences table included. Only
   locked categories, `critical`, a class without the mixin, a class without
   an inbox message (mail only) and a class that opts out
@@ -1367,7 +1372,15 @@ import logger from '@adonisjs/core/services/logger'
 import inbox from 'adonis-inertia-notifications/services/main'
 
 export async function sendDigests() {
-  const run = await inbox.digests.sendDue() // { owners, sent, left, failed, moved }
+  let run
+  try {
+    run = await inbox.digests.sendDue() // { owners, sent, left, failed, moved }
+  } catch (error) {
+    // Nothing could be sent (the database down, a table missing): say it in
+    // the app's log, then fail the run as before, so the scheduler sees it.
+    logger.error({ err: error }, 'digests failed')
+    throw error
+  }
   // Counts only, and only for a minute that did something.
   if (run.owners > 0 || run.moved > 0) logger.info(run, 'digests sent')
   return run
@@ -1375,10 +1388,12 @@ export async function sendDigests() {
 ```
 
 Skip a minute while the previous run still goes (one call sends up to
-ten batches and can take minutes: give a workflow step a timeout to
-match), or let two run: they share the work and never send one digest
+ten batches and can take minutes: a timeout your scheduler puts on the
+job must allow for that), or let two run: they share the work and never send one digest
 twice. Keep the scheduler's past runs short-lived, as there is one a
-minute. Every process that holds or sends must run with the same `TZ`,
+minute. A `sendDue()` that throws sent nothing, and the releases of
+paused and quiet mail stop with it: log it, as above, where someone will
+look, since a failed run a minute is easy to miss. Every process that holds or sends must run with the same `TZ`,
 ideally `TZ=UTC` (see [Time zones](#time-zones)).
 
 6. `<NotificationPreferences>` shows a **Frequency** column with the
@@ -1581,12 +1596,18 @@ Outside them, new inbox notifications **arrive quietly** (stored and
 counted, no toast, no sound, not pushed, as during a [pause](#pausing)),
 and with `digests` configured the mail of a `withInboxRules()` class waits
 for the hours to start, then comes out as the digest mail (one mail
-listing what waited), not as the class's own. Locked categories and `critical` still arrive with
+listing what waited), not as the class's own. **The cost:** anything the
+class's own mail carries that its inbox message does not (a one-time link,
+an attachment) never reaches the person. A class whose mail must arrive as
+written opts out with `withInboxRules(Base, { hold: false })`, or uses a
+locked category or `critical`. Locked categories and `critical` still arrive with
 sound and mail at once. There is no "outside your hours" line in the bell.
 
 - Turn it on with `notificationHours: {}` (or `{ days }`) in
   `config/inbox.ts`; `false` or nothing is off. It needs Luxon, as
-  digests do.
+  digests do, and [preferences](#preferences): each user turns their
+  hours on in that table's routes and editor, so `notificationHours`
+  without `preferences` fails at boot (`E_INBOX_INVALID_CONFIG`).
 - `days` are the hours a user starts from, `'HH:MM-HH:MM'` in 24 h, up to
   4 ranges a day; a day left out starts at `07:00-22:00`. A range that
   ends at or before its start runs past midnight; `00:00-00:00` is the
@@ -4850,9 +4871,9 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
   made on each render: a given object is shown and hydrated once, so after
   another user signs in in the same tab, the previous user's table is not
   shown again.
-- In development, React's StrictMode runs the mount effect twice, so the
-  component sends two `GET /preferences` on mount; the first answer is
-  dropped. Production sends one.
+- One `GET /preferences` on mount, also in development: StrictMode's
+  second mount effect, and any other component mounting meanwhile (a
+  standalone hours editor), joins the load on its way (`loadOnce()`).
 - Markup: a `<table>` with a screen-reader-only `<caption>`, a column
   header per channel (`<th scope="col">`), the "All notifications" row of
   the channels that have their own switch
@@ -4955,7 +4976,7 @@ data-inbox-frequency="<category>">` per category that has a frequency,
 named "Billing: frequency", with the frequencies the server offers
 ("Instantly", "Hourly digest", "Daily digest", "Weekly digest"). A change
 shows at once and is saved with the browser's time zone; a refused one
-goes back with the error toast and the server's reason below the menu
+goes back with the error toast and the reason below the menu
 (`role="alert"`, in its `aria-describedby`, `aria-invalid`). While the
 user gets the category on no digest channel, the menu is `aria-disabled`
 (still in the tab order) and offers only its current value, and its
@@ -5006,16 +5027,23 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   `00:00-00:00` says "All day". A day turned on copies the nearest earlier
   day's first range (else 09:00-17:00); an added range starts an hour
   after the latest.
-- Each change of a day saves that day alone, at once on screen. A range
+- Each change of a day saves that day alone, at once on screen. A time
+  typed in a field is saved once the user pauses (half a second) or the
+  focus leaves the day (or the editor unmounts), so the values a field
+  passes through on the way (an end of "17" passes through 01:00) are not
+  saved; a switch, Add or Remove saves at once. A range
   being typed (an emptied field) is not saved: its day shows "Enter a
   start and an end time for each range." (`role="alert"`, tied to the
   fields). While a day has the focus, its ranges keep the order typed; the
   server's order (sorted) shows when the focus leaves it. A day the server
   refuses, or whose save fails, goes back at once, also while the focus
-  is in it, with the error toast. The day says the server's reason when it
-  gave one, and "Your notification hours could not be saved." for typed
+  is in it, with the error toast. The day says the reason when the server
+  refused it, and "Your notification hours could not be saved." for typed
   ranges that went back without one (a day switch or a Remove that failed
-  says only the toast). A refusal reads the table again.
+  says only the toast). A refusal reads the table again. A day another
+  device changed, read again, just shows its new ranges.
+- The hours switch is described by the editor's description (what the
+  hours do), and by its reason or error when it has one.
 - While the hours are off, the days stay editable, and a line under the
   title says "These hours apply once notification hours are on."
   (`[data-inbox-hours-off-note]`, the editor's description).
@@ -5023,8 +5051,11 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   the hours switch over an empty week, the last day with hours ("At least
   one day keeps its hours."), the Add button at 4 ranges or with no room
   before midnight. They stay in the tab order (`aria-disabled`).
-- "Times in America/Sao_Paulo" shows the zone saved for the user (none
-  before the first frequency or hours change). A browser zone the server
+- "Times in America/Sao_Paulo" names the zone the hours run in: what
+  your `timezoneOf` hook answers, else the zone saved for the user (none
+  before the first frequency or hours change, without a hook). The
+  browser's zone is still saved with each change, but while the hook
+  answers, the hook's zone is the one shown and used. A browser zone the server
   does not know is left out of the save, and the editor says so, below
   the table or standalone on the page; without any editor on the page (no
   `notificationHours`, or `hoursEditor={false}` and no standalone one),
@@ -5034,8 +5065,11 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   `hoursEditor={false}` to `<NotificationPreferences>`, or the page gets
   two editors.
 - Nothing shows while the table has no `notificationHours` (hours off, or
-  an older server); with neither digests nor hours, the table is exactly
-  the one of before. Nothing the editor renders depends on the browser's
+  an older server), nor while it loads; with neither digests nor hours,
+  the table is exactly the one of before. A standalone editor whose table
+  could not be loaded says "Your notification hours could not be loaded."
+  with a "Try again" button (`[data-inbox-hours-load-error]`,
+  `[data-inbox-hours-retry]`). Nothing the editor renders depends on the browser's
   zone or the current time.
 
 Query the parts by `[data-inbox-hours]` (with `data-state="on|off"`),
@@ -5349,6 +5383,7 @@ The keys and their English defaults:
 | `inbox_preferences_hours_zone`                     | `Times in {zone}`                                                                                                                                 |
 | `inbox_preferences_hours_zone_refused`             | `Your browser’s time zone could not be saved, so these times keep the zone saved before.`                                                         |
 | `inbox_preferences_hours_off_note`                 | `These hours apply once notification hours are on.`                                                                                               |
+| `inbox_preferences_hours_load_failed`              | `Your notification hours could not be loaded.`                                                                                                    |
 | `inbox_preferences_hours_description_no_digests`   | `Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.`                                 |
 | `inbox_title_count`                                | `({count}) {title}`                                                                                                                               |
 | `inbox_push_device`                                | `Push notifications on this device`                                                                                                               |
@@ -5397,7 +5432,8 @@ first digest channel the category offers; `{frequency}` in
 `inbox_preferences_frequency_not_offered` is the frequency's text. In the
 hours editor, `{day}` is the weekday's name in the `locale`, `{number}`
 counts ranges from 1, `{start}`, `{end}` and `{time}` are `HH:MM`, `{max}`
-is 4 and `{zone}` is the zone saved for the user. The digest email's own
+is 4 and `{zone}` is the zone the hours run in (the `timezoneOf` hook's,
+else the one saved for the user). The digest email's own
 texts are server keys (`inbox.digest_*`, see [Digests](#digests)). `{time}` in `inbox_push_device_active` is the relative
 time ("5 minutes ago"); `{device}` in `inbox_push_device_remove_label` is
 the device's name.
@@ -6267,8 +6303,8 @@ channels a category does not offer and unchanged values send nothing. A
 change of user (another identity in the shared prop, a logout) forgets
 the table and drops the answers still on their way. Outside React the
 same store is `getNotificationsClient()!.preferences` (`load()`, `loadOnce()`,
-`hydrate(table)`, `setPreference()`, `setChannel()`, `getState()`,
-`subscribe()`).
+`hydrate(table)`, `setPreference()`, `setChannel()`, `setFrequency()`,
+`setNotificationHours()`, `getState()`, `subscribe()`).
 
 For a table of your own, `./client` exports the pieces the component
 renders: `receives(data, category, channel)` (whether that category gets

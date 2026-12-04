@@ -145,7 +145,10 @@ preferences answer and shared prop are those of before. See
   `digests` needs `preferences`; `digests: false` is off.
 - **During a pause and outside the notification hours, the mail waits**
   (with `digests`): every category but locked ones and `critical`, until
-  the pause ends or the hours start, then its digest if it has one.
+  the pause ends or the hours start, then its digest if it has one. It
+  comes out as the digest mail, so what the class's own mail carries
+  beyond its inbox message (a one-time link, an attachment) is lost: such
+  a class uses `{ hold: false }`, a locked category or `critical`.
 - **`withInboxRules(Base, { hold: false })`**: a class that is never held
   and never waits (a class sent with its own `.via({ mail })` target must
   use it).
@@ -164,8 +167,9 @@ preferences answer and shared prop are those of before. See
   person, off until they turn them on; outside them arrivals are quiet
   (no toast, sound or push). **`timezoneOf(owner)`** at the top of the
   config; else the browser's zone, saved with each frequency or hours
-  change; else `digests.timezone`. Luxon is an optional peer dependency,
-  imported only with digests or hours on.
+  change; else `digests.timezone`. `notificationHours` needs
+  `preferences` (the person turns them on there). Luxon is an optional
+  peer dependency, imported only with digests or hours on.
 - **`InboxMessage.unlessReadWithin(minutes, channels)`**: the mail (the
   class sent again through `digests.redeliver[options.name]`) or the push
   goes only if the item is still unread after that many minutes; with a
@@ -177,14 +181,17 @@ preferences answer and shared prop are those of before. See
 - **`node ace inbox:digests:send`** prints the run's counts as one JSON
   line after its summary; it exits 0 also when sends failed (retried).
 - **Preferences**: `PreferencesResponse` gains `frequencies`, each
-  category's `frequency`, `notificationHours` and `timezone`, and each
+  category's `frequency`, `notificationHours` and `timezone` (the zone the
+  hours and digests run in: the hook's, else the one saved), and each
   channel's `digest`; `PreferencesUpdate` takes `frequencies`,
   `notificationHours` and `timezone`. A save is one transaction:
   `E_INBOX_INVALID_PREFERENCES` (422, with the field) and
   `E_INBOX_PREFERENCES_BUSY` (503). `inbox:preferences_changed` carries
   `frequencies`, `notificationHours` and `timezone` when they changed.
 - **Client**: the store's `setFrequency()` and `setNotificationHours()`
-  (also on `usePreferences()`), the Frequency column of
+  (also on `usePreferences()`), its `loadOnce()` (joins the load on its
+  way, so components mounting together send one `GET /preferences`), the
+  Frequency column of
   `<NotificationPreferences>` (and its `hoursEditor` prop), the
   `<NotificationHoursEditor>` component, the framework-free view models
   (`frequencyCell`, `hoursView`…), and new `inbox_preferences_frequency_*`,

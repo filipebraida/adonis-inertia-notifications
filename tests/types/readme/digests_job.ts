@@ -11,7 +11,15 @@ import logger from '@adonisjs/core/services/logger'
 import inbox from 'adonis-inertia-notifications/services/main'
 
 export async function sendDigests() {
-  const run = await inbox.digests.sendDue() // { owners, sent, left, failed, moved }
+  let run
+  try {
+    run = await inbox.digests.sendDue() // { owners, sent, left, failed, moved }
+  } catch (error) {
+    // Nothing could be sent (the database down, a table missing): say it in
+    // the app's log, then fail the run as before, so the scheduler sees it.
+    logger.error({ err: error }, 'digests failed')
+    throw error
+  }
   // Counts only, and only for a minute that did something.
   if (run.owners > 0 || run.moved > 0) logger.info(run, 'digests sent')
   return run
