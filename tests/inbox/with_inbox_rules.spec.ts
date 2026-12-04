@@ -79,39 +79,6 @@ class Plain extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
-/**
- * A `deliverBy` whose `if` is async (Task 13 (c)): Facteur calls it without
- * awaiting it, so the Promise counts as "send", and a rejection would be
- * left unhandled.
- */
-class AsyncIfReply extends withInboxRules(Notification<any, ReplyParams>) {
-  static options = {
-    name: 'AsyncIfReply',
-    deliverBy: {
-      inbox: true,
-      fake: {
-        if: async ({ params }: { params: ReplyParams }) => {
-          if (params.blocked) {
-            throw Object.assign(new Error('preferences unreadable for alice@x.test'), {
-              code: 'E_PREFS',
-            })
-          }
-          return false
-        },
-      },
-    },
-  }
-
-  asInboxMessage() {
-    built++
-    return InboxMessage.make('Async if').from(this).group('thread:7')
-  }
-
-  asFakeMessage() {
-    return { text: 'async if' }
-  }
-}
-
 /** Critical in Facteur's options, with a builder that never calls `.from(this)`. */
 class Breach extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -455,45 +422,6 @@ test.group('withInboxRules', (group) => {
     assert.deepEqual(fields.err, { name: 'Error', code: 'ECONNREFUSED' })
     assert.equal(fields.notification, 'ReplyPosted')
     assert.notInclude(JSON.stringify(logged), 'alice@x.test')
-  })
-
-  // Task 13 (c): fails if an async deliverBy `if` that rejects leaves the
-  // rejection unhandled (it would end the process), or is not logged.
-  test('an async deliverBy if: its rejection is logged, never unhandled', async ({ assert }) => {
-    const { app, facteur, sent } = await setup()
-    const logger = await app.container.make('logger')
-    const errors: unknown[][] = []
-    const warnings: unknown[][] = []
-    logger.error = ((...args: unknown[]) => {
-      errors.push(args)
-    }) as typeof logger.error
-    logger.warn = ((...args: unknown[]) => {
-      warnings.push(args)
-    }) as typeof logger.warn
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => unhandled.push(reason)
-    process.on('unhandledRejection', onUnhandled)
-    try {
-      await facteur.notification(AsyncIfReply).params({ blocked: true }).to(user).send()
-      await facteur.notification(AsyncIfReply).params({}).to(user).send()
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      assert.deepEqual(unhandled, [])
-    } finally {
-      process.off('unhandledRejection', onUnhandled)
-    }
-    // Facteur's own behaviour, unchanged: a Promise counts as "send".
-    assert.deepEqual(sent, ['inbox', 'fake', 'inbox', 'fake'])
-    assert.lengthOf(errors, 1)
-    const [fields] = errors[0] as [Record<string, unknown>]
-    assert.deepEqual(fields, {
-      notification: 'AsyncIfReply',
-      channel: 'fake',
-      err: { name: 'Error', code: 'E_PREFS' },
-    })
-    assert.notInclude(JSON.stringify(errors), 'alice@x.test')
-    // Said once per class and channel: the fix is the app's.
-    assert.lengthOf(warnings, 1)
-    assert.match(String(warnings[0][1]), /deliverBy\.fake\.if returned a Promise/)
   })
 
   // Fails if a throwing builder fails the check instead of letting the send

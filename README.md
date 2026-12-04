@@ -844,16 +844,10 @@ channel.
   `withInboxRules(Base, { hold: false })` opts a class out of holding and
   waiting (the other rules stay): a class sent with its own mail target
   (`.via({ mail: { to } })`) must use it.
-- **Never make a `deliverBy.<channel>.if` async** (nor return a Promise
-  from it). Facteur calls `if` without awaiting it: a Promise counts as
-  "send", so the channel always goes (and is held like any other), and a
-  rejected one would be an unhandled rejection, which ends a Node process.
-  For a class with `withInboxRules()`, and for the digest class
-  (`digests.notification`), the package catches such a rejection and logs
-  it (`notification`, `channel`, the error's name and code), and warns once
-  per class and channel; the channel is still sent. A class without the
-  mixin gets no such guard. Read what `if` needs before the send and pass
-  it in the params.
+- A `deliverBy.<channel>.if` must be **synchronous**: Facteur calls it
+  without awaiting it, so a Promise counts as "send" (the channel always
+  goes, and is held like any other) and a rejected one is an unhandled
+  rejection. Read what `if` needs before the send and pass it in the params.
 
 ### Preferences
 

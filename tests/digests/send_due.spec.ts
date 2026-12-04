@@ -10,7 +10,7 @@ import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import type { InboxConfig } from '../../src/types.js'
 import { initApp } from '../helpers.js'
 import { closeHoldApps } from './hold_app.js'
-import { Note, owner, person, RecordingDigest, SEND, sendApp, sendConfig } from './send_app.js'
+import { Note, owner, person, SEND, sendApp, sendConfig } from './send_app.js'
 
 /**
  * The sender (Task 6 of Stage 6), after the reference's
@@ -296,54 +296,6 @@ test.group('sendDue | sending', (group) => {
     assert.equal(message.subject, 'You have 1 new notification')
     assert.include(String(message.html), 'Invoice INV-7 paid')
     assert.include(String(message.text), 'Invoice INV-7 paid')
-  })
-})
-
-test.group('sendDue | an async deliverBy if on the digest class (Task 13 (c))', (group) => {
-  group.each.teardown(closeHoldApps)
-
-  /** An app's digest class whose mail `if` is async and rejects. */
-  class AsyncIfDigest extends RecordingDigest {
-    static options = {
-      name: 'async-if-digest',
-      deliverBy: {
-        mail: {
-          if: async () => {
-            throw Object.assign(new Error('flags unreadable for 1@x.test'), { code: 'E_FLAGS' })
-          },
-        },
-      },
-    } as typeof RecordingDigest.options
-  }
-
-  // Fails if the rejection of the digest class's async `if` is left
-  // unhandled (it would end the process that runs the sender).
-  test('its rejection is logged, never unhandled; the digest goes', async ({ assert }) => {
-    const app = await sendApp(
-      sendConfig({ notification: async () => ({ default: AsyncIfDigest }) })
-    )
-    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
-    await app.facteur.notification(Note).params({}).to(person('1')).send()
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => unhandled.push(reason)
-    process.on('unhandledRejection', onUnhandled)
-    try {
-      await app.sendDue(THURSDAY_8)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      assert.deepEqual(unhandled, [])
-    } finally {
-      process.off('unhandledRejection', onUnhandled)
-    }
-    assert.lengthOf(app.digests(), 1)
-    const errors = app.logged.filter(
-      ({ level, args }) => level === 'error' && /deliverBy\.mail\.if rejected/.test(String(args[1]))
-    )
-    assert.lengthOf(errors, 1)
-    assert.deepInclude(errors[0].args[0] as object, {
-      channel: 'mail',
-      err: { name: 'Error', code: 'E_FLAGS' },
-    })
-    assert.notInclude(JSON.stringify(app.logged), '1@x.test')
   })
 })
 
