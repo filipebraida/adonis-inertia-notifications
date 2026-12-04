@@ -1292,7 +1292,11 @@ test.group('sendDue | the class at boot', () => {
       }
     }
     await assert.rejects(
-      () => boot({ ...SMS, digests: { ...SMS.digests!, notification: async () => ({ default: WithSms }) } }),
+      () =>
+        boot({
+          ...SMS,
+          digests: { ...SMS.digests!, notification: async () => ({ default: WithSms }) },
+        }),
       /WithSms has no deliverBy entry for sms/
     )
     await boot(sendConfig())
