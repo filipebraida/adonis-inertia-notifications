@@ -688,6 +688,108 @@ test.group('hold | whether the inbox row was stored (Task 4 review I-1)', (group
     )
   })
 
+  // Stage 7 Task 4, carried item (a): the race behind the Postgres flake of
+  // unless_read.spec.ts. The hold reads "no row yet", then store() writes
+  // the row and marks (no item yet: zero rows), then the hold inserts.
+  // Fails if the item is then born unmarked: its row, removed afterwards,
+  // would be mailed as if never stored.
+  test('store() between the hold check and its insert: the item is still marked', async ({
+    assert,
+  }) => {
+    const { manager, items, rows } = await holdApp()
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    const sendId = v7()
+    const message = InboxMessage.make('Paid')
+      .type('paid')
+      [MARK_INBOX_VERDICT](me, true)
+      [MARK_SEND_ID](sendId)
+    hooks.setAfterHoldCheck(async () => {
+      hooks.setAfterHoldCheck(null)
+      assert.isNotNull(await manager.store(me, message))
+    })
+    try {
+      await manager.hold(
+        me,
+        {
+          sendId,
+          kind: 'digest',
+          channel: 'mail',
+          category: 'billing',
+          data: {},
+          key: null,
+          group: null,
+          unlessRead: true,
+          inInbox: true,
+          digestAt: null,
+          sendAt: at('2027-01-14T09:00:00Z'),
+        },
+        null
+      )
+    } finally {
+      hooks.setAfterHoldCheck(null)
+    }
+
+    assert.lengthOf(await rows(), 1)
+    const held = await items()
+    assert.deepEqual(
+      held.map((item) => item.rowStored),
+      [true]
+    )
+  })
+
+  // Fails if a failed second read makes hold() throw once the item is held
+  // (withInboxRules() would then send the channel at once as well).
+  test('the read again after the insert fails: logged, the item held unmarked', async ({
+    assert,
+  }) => {
+    const { db, manager, items, logged } = await holdApp()
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    const sendId = v7()
+    const message = InboxMessage.make('Paid')
+      .type('paid')
+      [MARK_INBOX_VERDICT](me, true)
+      [MARK_SEND_ID](sendId)
+    const connection = db.connection.bind(db)
+    hooks.setAfterHoldCheck(async () => {
+      hooks.setAfterHoldCheck(null)
+      await manager.store(me, message)
+      // From here every new client of the manager fails; the insert's own
+      // client was taken already.
+      db.connection = (() => {
+        throw new Error('database down')
+      }) as any
+    })
+    try {
+      await manager.hold(
+        me,
+        {
+          sendId,
+          kind: 'digest',
+          channel: 'mail',
+          category: 'billing',
+          data: {},
+          key: null,
+          group: null,
+          unlessRead: true,
+          inInbox: true,
+          digestAt: null,
+          sendAt: at('2027-01-14T09:00:00Z'),
+        },
+        null
+      )
+    } finally {
+      db.connection = connection
+      hooks.setAfterHoldCheck(null)
+    }
+
+    const held = await items()
+    assert.deepEqual(
+      held.map((item) => item.rowStored),
+      [false]
+    )
+    assert.isTrue(logged.some((entry) => entry.level === 'error'))
+  })
+
   // Fails if an item whose row was never written (the inbox channel failed,
   // the send went to another inbox through .via()) reads as stored: the
   // sender would take it for a removed row and drop the mail.

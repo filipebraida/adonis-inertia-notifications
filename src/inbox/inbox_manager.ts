@@ -748,6 +748,8 @@ export class InboxManager {
   /** Test hook: runs before a savepoint send's push checks its row is still there. */
   #beforePushRecheck: (() => Promise<void>) | null = null
   #beforeMark: (() => Promise<void>) | null = null
+  /** Test hook: runs in `#hold` between its read of the stored row and its insert. */
+  #afterHoldCheck: (() => Promise<void>) | null = null
   /** Runs once an action holds the announcements it writes (tests of a withdrawal racing it). */
   #afterAnnouncementLock: (() => Promise<void>) | null = null
 
@@ -1776,6 +1778,9 @@ export class InboxManager {
       },
       beforeMark: (hook: (() => Promise<void>) | null) => {
         this.#beforeMark = hook
+      },
+      setAfterHoldCheck: (hook: (() => Promise<void>) | null) => {
+        this.#afterHoldCheck = hook
       },
       setClock: (now: () => number) => {
         this.#now = now
@@ -3610,11 +3615,12 @@ export class InboxManager {
     item: HeldItemInput,
     trx: TransactionClientContract | null
   ): Promise<void> {
-    await this.#inSavepoint(trx ?? this.db.connection(), async (client) => {
+    const rowStored = await this.#inSavepoint(trx ?? this.db.connection(), async (client) => {
       // The inbox may have stored the row first (Facteur sends the channels
       // at once): then the item is born marked. Otherwise `store()` marks it.
-      const rowStored =
+      const stored =
         item.inInbox && (await this.#holdsStoredRow(target, item, trx === null ? null : client))
+      await this.#afterHoldCheck?.()
       const stamp = sqlDateTime(client, new Date(this.#now()))
       await client
         .knexQuery()
@@ -3630,7 +3636,7 @@ export class InboxManager {
           data: JSON.stringify(item.data ?? null),
           unless_read: item.unlessRead,
           in_inbox: item.inInbox,
-          row_stored: rowStored,
+          row_stored: stored,
           mention: item.mention === true,
           digest_at: item.digestAt === null ? null : sqlDateTime(client, item.digestAt),
           wait_until: item.waitUntil ? sqlDateTime(client, item.waitUntil) : null,
@@ -3642,7 +3648,34 @@ export class InboxManager {
         })
         .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'send_id', 'channel'])
         .ignore()
+      return stored
     })
+    // Outside a transaction the inbox runs alongside (no turns): it may have
+    // stored the row and run its mark between the read above and the insert
+    // (zero rows then), so the item would be born unmarked and a row removed
+    // afterwards mailed (Stage 7 Task 4). Read again once the insert is
+    // committed: a row stored later is marked by `store()` itself, since its
+    // mark runs after its row and so after this insert.
+    // The item is held by now: a failure here is logged, never thrown (a
+    // throw would also send the channel at once), and leaves it unmarked.
+    if (trx !== null || !item.inInbox || rowStored) return
+    try {
+      if (!(await this.#holdsStoredRow(target, item, null))) return
+      await this.db
+        .connection()
+        .knexQuery()
+        .table(this.config.digestTable)
+        .where(ownerScope(target))
+        .where('send_id', item.sendId)
+        .where('channel', item.channel)
+        .update({ row_stored: true })
+    } catch (error) {
+      this.#logIds(
+        'error',
+        { owner: whoOf(target), item: item.sendId, err: errorIds(error) },
+        'adonis-inertia-notifications: marking a held item whose row was stored meanwhile failed; it will be sent as never stored'
+      )
+    }
   }
 
   /**
