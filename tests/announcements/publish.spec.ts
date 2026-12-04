@@ -306,6 +306,22 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(await rows(), 0)
   })
 
+  // Final review A, m-4. Fails if an empty key (an optional form field
+  // posted as '') is stored: every later publish with it would answer the
+  // first one, silently.
+  test('refuses an empty or blank key, writing nothing', async ({ assert }) => {
+    const { manager, rows, announced } = await setup()
+    for (const key of ['', '   ', '\t']) {
+      const error = await thrown(() =>
+        manager.announcements.publish(InboxMessage.make('hello'), { key })
+      )
+      assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE', JSON.stringify(key))
+      assert.include(error.message, 'key')
+    }
+    assert.lengthOf(await rows(), 0)
+    assert.lengthOf(announced, 0)
+  })
+
   test('a repeated key answers the stored announcement without writing or announcing', async ({
     assert,
   }) => {

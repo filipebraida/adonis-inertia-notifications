@@ -216,6 +216,13 @@ export class AnnouncementManager {
     const audience = formatAudience(options.audience, settings.audiences)
     const tenantId = tenantOf(options.tenant)
     const key = options.key ?? null
+    // An empty key (an optional form field posted as '') would make every
+    // later publish with it answer the first one (Final review A, m-4).
+    if (key !== null && (typeof key !== 'string' || key.trim() === '')) {
+      throw new E_INBOX_INVALID_MESSAGE([
+        'announcement key: must be a non-blank string (leave it out to publish without one)',
+      ])
+    }
     checkFieldLengths({ key, category: message.getCategory() })
     const now = new Date(this.host.now())
     const expiresAt = expiryOf(options.expiresAt, now)
