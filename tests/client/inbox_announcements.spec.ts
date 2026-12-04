@@ -300,6 +300,71 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.sameMembers(ids(arrivals), [ANN, ANN2])
   })
 
+  // Task 5 review m-3. Fails if an edit told before the withdrawal of the
+  // same id in one wait is still fetched, or brings it back.
+  test('updated then withdrawn, same id, one wait: out, no fetch', async ({ assert }) => {
+    const { api, state, urls, clock } = await loaded(
+      {
+        [`get ${BASE}/${ANN}`]: ok({
+          item: announcement(ANN),
+          counts: at(counts(2, 2), START + 1),
+        }),
+        [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), START + 9) }),
+      },
+      { items: [announcement(ANN), item(A)] }
+    )
+    const waits = [
+      api.receiveAnnouncement(told(ANN, 'updated')),
+      api.receiveAnnouncement(told(ANN, 'withdrawn')),
+    ]
+    clock.advance(SECOND)
+    await Promise.all(waits)
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+    assert.deepEqual(ids(state().items), [A])
+  })
+
+  // Task 5 review m-3. Fails if a fetch in flight when the withdrawal comes
+  // puts the announcement back for good.
+  test('withdrawn while its fetch is in flight: it ends out', async ({ assert }) => {
+    let release!: (res: HttpResponseLike) => void
+    let gone = false
+    const { api, state, clock } = await loaded({
+      [`get ${BASE}/${ANN}`]: () =>
+        gone ? notFound : new Promise<HttpResponseLike>((r) => (release = r)),
+      [`get ${BASE}/counts`]: ok({ counts: at(counts(2, 2), START + 9) }),
+    })
+    const first = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(SECOND)
+    await tick()
+    gone = true
+    const second = api.receiveAnnouncement(told(ANN, 'withdrawn'))
+    release(ok({ item: announcement(ANN), counts: at(counts(3, 3), START + 1) }))
+    await first
+    clock.advance(SECOND)
+    await second
+    await tick()
+    assert.notInclude(ids(state().items), ANN)
+  })
+
+  // Task 5 review m-3. Fails if a server error on the fetch shows as an
+  // error, is retried, or places anything.
+  test('a 5xx on the fetch is silent: no error, no retry, nothing placed', async ({ assert }) => {
+    const { api, state, urls, clock, arrivals } = await loaded({
+      [`get ${BASE}/${ANN}`]: { status: 503, headers: {}, data: {} },
+    })
+    const before = state()
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(SECOND)
+    await done
+    clock.advance(DAY)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+    assert.deepEqual(ids(state().items), ids(before.items))
+    assert.isNull(state().error)
+    assert.isNull(state().actionError)
+    assert.deepEqual(arrivals, [])
+  })
+
   // Fails if a wait of the previous user's inbox fetches (or places) into
   // the next one.
   test('another user cancels the wait and drops an answer in flight', async ({ assert }) => {
@@ -421,6 +486,53 @@ test.group('Inbox store | announcements end', () => {
     )
     clock.advance(10 * SECOND)
     assert.deepEqual(ids(state().items), [A])
+  })
+
+  // Task 5 review m-3. Fails if newer counts naming a closer end leave the
+  // timer on the later one, or if counts naming none leave it armed.
+  test('the timer moves to a closer end, and goes when no end is named', async ({ assert }) => {
+    const far = START + DAY
+    const near = START + 10 * SECOND
+    let c: InboxCounts = at({ ...counts(2, 2), nextExpiry: iso(near) }, START + 1)
+    const { api, state, clock } = await loaded(
+      { [`get ${BASE}/counts`]: () => ok({ counts: c }) },
+      {
+        items: [announcement(ANN, { expiresAt: iso(near) }), item(A)],
+        counts: at({ ...counts(2, 2), nextExpiry: iso(far) }, START),
+      }
+    )
+    // The item's own end already counts; the counts now name it as well.
+    await api.refresh({ list: false })
+    clock.advance(10 * SECOND)
+    assert.deepEqual(ids(state().items), [A])
+    // The counts read after the spread.
+    clock.advance(SECOND)
+    await tick()
+
+    c = at(counts(1, 1), START + 20 * SECOND)
+    await api.refresh({ list: false })
+    await tick()
+    assert.equal(clock.pending(), 0)
+  })
+
+  // Task 5 review m-3. Fails if counts bringing a closer end than the one
+  // armed do not move the timer (no item of it is loaded).
+  test('counts with a closer nextExpiry re-arm the timer earlier', async ({ assert }) => {
+    const far = START + DAY
+    const near = START + 10 * SECOND
+    let c: InboxCounts = at({ ...counts(1, 1), nextExpiry: iso(near) }, START + 1)
+    const { api, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: () => ok({ counts: c }) },
+      { items: [item(A)], counts: at({ ...counts(1, 1), nextExpiry: iso(far) }, START) }
+    )
+    await api.refresh({ list: false })
+    const before = urls().length
+    c = at(counts(1, 1), near + 1)
+    clock.advance(10 * SECOND + SECOND)
+    await tick()
+    await tick()
+    // The end came (one counts read after the spread), long before the far one.
+    assert.isAbove(urls().length, before)
   })
 
   // Fails if a far end overflows `setTimeout` (fires at once past ~24.8
