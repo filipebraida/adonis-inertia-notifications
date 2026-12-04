@@ -16,6 +16,7 @@ import {
   checkFieldLengths,
   MAX_OWNER_LENGTH,
   ownerScope,
+  isSqlite,
   sqlDateTime,
 } from '../inbox/inbox_query.js'
 import {
@@ -189,23 +190,36 @@ export class AnnouncementManager {
       updated_at: stamp,
     }
     const table = this.config.announcementsTable
+    let stored: InboxAnnouncement
     if (key === null) {
       await client.table(table).insert(row)
+      stored = await this.#query(client).where('id', id).firstOrFail()
     } else {
       // Two publishes of one key racing settle on the unique index: the
-      // loser inserts nothing and reads the winner's row.
+      // loser inserts nothing and reads the winner's row. In the app's
+      // transaction the read locks it: a plain read there sees the
+      // transaction's snapshot (MySQL's REPEATABLE READ takes it at its
+      // first read), which may predate the winner's commit.
       await client.knexQuery().table(table).insert(row).onConflict(['unique_key']).ignore()
-      const stored = await this.#query(client).where('unique_key', key).first()
-      if (stored !== null && stored.id !== id) {
-        if (stored.tenantId !== tenantId) {
+      const byKey = this.#query(client).where('unique_key', key)
+      if (trx !== null && !isSqlite(client)) byKey.forShare()
+      const found = await byKey.first()
+      if (found === null) {
+        throw new Error(
+          `adonis-inertia-notifications: announcements.publish: the key "${key}" is taken by an announcement this transaction cannot read; publish again`
+        )
+      }
+      if (found.id !== id) {
+        if (found.tenantId !== tenantId) {
           throw new E_INBOX_INVALID_MESSAGE([
             `announcements.publish: the key "${key}" is used by an announcement of another tenant (keys are global across tenants)`,
           ])
         }
-        return stored
+        return found
       }
+      // The row just written: no need to read it again.
+      stored = found
     }
-    const stored = await this.#query(client).where('id', id).firstOrFail()
     await this.#announceAfter(trx, { event: 'announcement', id, action: 'published' }, [tenantId])
     return stored
   }

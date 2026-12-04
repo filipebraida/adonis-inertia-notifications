@@ -8,7 +8,7 @@ import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { ToastAction } from '../../src/toast/toast_action.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import type { AnnouncementMessage } from '../../src/wire.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * Publishing, editing and withdrawing an announcement (Stage 7, Task 1),
@@ -342,6 +342,44 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(await rows(), 1)
     assert.lengthOf(announced, 1)
   })
+
+  // Task 1 review m-1: the unique index settles two publishes of one key at once.
+  test('two publishes of one key at once store one row and announce it once', async ({
+    assert,
+  }) => {
+    const { manager, rows, announced } = await setup()
+    const [a, b] = await Promise.all([
+      manager.announcements.publish(InboxMessage.make('a'), { key: 'k' }),
+      manager.announcements.publish(InboxMessage.make('b'), { key: 'k' }),
+    ])
+    assert.equal(a.id, b.id)
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(announced, 1)
+  })
+
+  // Task 1 review m-2: in an app's transaction whose snapshot predates the other publish
+  // (MySQL's REPEATABLE READ), the key's row is read with a lock, so it is seen.
+  test('a key published elsewhere after the transaction read is answered, not a 500', async ({
+    assert,
+  }) => {
+    const { db, manager, rows, announced } = await setup()
+    const trx = await db.transaction()
+    try {
+      // Fixes the transaction's snapshot (InnoDB takes it at the first read).
+      await trx.from('inbox_announcements').select('id')
+      const first = await manager.announcements.publish(InboxMessage.make('first'), { key: 'k' })
+      const second = await manager.announcements.publish(
+        InboxMessage.make('second').useTransaction(trx),
+        { key: 'k' }
+      )
+      await trx.commit()
+      assert.equal(second.id, first.id)
+    } finally {
+      if (!trx.isCompleted) await trx.rollback()
+    }
+    assert.lengthOf(await rows(), 1)
+    assert.lengthOf(announced, 1)
+  }).skip(DIALECT === 'sqlite', 'SQLite has one writer: the publish outside would wait on it')
 
   test('useTransaction: a rollback leaves no row and announces nothing', async ({ assert }) => {
     const { db, manager, rows, announced } = await setup()
