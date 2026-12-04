@@ -8,6 +8,7 @@ export type {
   TenantResolver,
   NotifiableResolver,
   InboxFilter,
+  InboxEntry,
   InboxPageProps,
   InboxImportSource,
   InboxImportRow,

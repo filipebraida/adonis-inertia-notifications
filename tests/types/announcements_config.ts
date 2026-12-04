@@ -77,3 +77,16 @@ export const counts: wire.InboxCounts = {
   nextExpiry: '2027-01-01T00:00:00.000Z',
 }
 export const answer: Pick<wire.ItemResponse, 'quiet'> = { quiet: true }
+
+// Task 2: an entry of the center is a notification or an announcement, told apart by `kind`.
+export function entryTitle(entry: import('adonis-inertia-notifications').InboxEntry): string {
+  return entry.kind === 'announcement' ? entry.row.data.title : entry.row.data.title
+}
+export async function firstPage(
+  inbox: import('adonis-inertia-notifications').InboxManager,
+  owner: import('adonis-inertia-notifications').NotifiableRef
+): Promise<string[]> {
+  const scope = await inbox.announcements.scopeFor(owner)
+  const { entries } = await inbox.listEntries(owner, { perPage: 5 }, scope)
+  return [...(await inbox.latestIds(owner, 5, scope)), ...entries.map((e) => e.row.id)]
+}
