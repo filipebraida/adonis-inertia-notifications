@@ -8,6 +8,7 @@ import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { INBOX_TEST_HOOKS, MARK_CRITICAL } from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
+import { redeliveryScope } from '../../src/digests/redelivery.js'
 import { pushApp, type PushApp } from '../push/push_app.js'
 import { closeHoldApps } from './hold_app.js'
 import { Note, person, SEND, sendApp, sendConfig } from './send_app.js'
@@ -750,6 +751,25 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.match(String(warning!.args[1]), /another class/)
     assert.deepInclude(warning!.args[0] as object, { notification: 'TeamReply', channel: 'mail' })
     assert.notInclude(app.logText(), 'Reply 1')
+  })
+
+  // Task 8 review m-5. Fails if the scope of a send again skips the rules
+  // for more than the one instance it is for: another send made inside it
+  // (by the class's builder, or a listener) must keep its rules.
+  test('inside a send again, only that class is let through once; another send keeps its rules', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await redeliveryScope.run({ sendId: 'x', notification: Reply }, async () => {
+      // The re-sent instance: no rule, so not held again.
+      await app.send({ n: 1 })
+      // A second send in the same scope: held as any other.
+      await app.send({ n: 2 })
+    })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    const items = await app.items()
+    assert.lengthOf(items, 1)
+    assert.deepInclude(items[0].data as object, { params: { n: 2 } })
   })
 
   // Decision 8: fails if params that JSON changes are held (the class

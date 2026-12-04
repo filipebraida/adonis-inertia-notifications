@@ -6,10 +6,16 @@ import { isDeepStrictEqual } from 'node:util'
 /**
  * The send of a class again once its `unlessReadWithin()` wait ended
  * (Task 8 of Stage 6): inside it, `withInboxRules()` applies no rule and
- * holds nothing, so the class goes out through the one channel the sender
- * names, as it was decided when it was first sent.
+ * holds nothing for the first instance of `notification` (the class sent
+ * again), so it goes out through the one channel the sender names, as it
+ * was decided when it was first sent. Any other send made inside it (by
+ * that class's builder, or a listener) keeps its rules (Task 8 review m-5).
  */
-export const redeliveryScope = new AsyncLocalStorage<{ sendId: string }>()
+export const redeliveryScope = new AsyncLocalStorage<{
+  sendId: string
+  notification: unknown
+  used?: boolean
+}>()
 
 /** What a `redeliver` item keeps: the class's name, its params and the send's tenant. */
 export type RedeliveryData = { notification: string; params: unknown; tenantId: unknown }

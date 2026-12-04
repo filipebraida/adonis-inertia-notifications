@@ -183,7 +183,12 @@ export function withInboxRules<T extends NotificationBase>(
     async shouldSend(): Promise<boolean> {
       if ((await super.shouldSend()) === false) return false
       // Sent again once its `unlessReadWithin()` wait ended: decided then.
-      if (redeliveryScope.getStore() !== undefined) return true
+      // Only that instance (Task 8 review m-5): the first of the class.
+      const again = redeliveryScope.getStore()
+      if (again !== undefined && !again.used && this.constructor === again.notification) {
+        again.used = true
+        return true
+      }
       const seen: Seen = { target: null }
       try {
         return await applyRules(this, seen, holds)

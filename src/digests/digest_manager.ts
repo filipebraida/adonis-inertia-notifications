@@ -968,16 +968,18 @@ export class DigestManager {
     let failure: unknown = null
     try {
       const notification = await this.#redeliveryClass(context, again.notification)
-      const result: SendResult = await redeliveryScope.run({ sendId: item.sendId }, () =>
-        context.facteur
-          .notification(notification)
-          .params(again.params ?? undefined)
-          .to(notifiable)
-          .tenant(again.tenantId ?? undefined)
-          .via({ [item.channel]: true })
-          .retries(3)
-          .throwOnError(false)
-          .send()
+      const result: SendResult = await redeliveryScope.run(
+        { sendId: item.sendId, notification },
+        () =>
+          context.facteur
+            .notification(notification)
+            .params(again.params ?? undefined)
+            .to(notifiable)
+            .tenant(again.tenantId ?? undefined)
+            .via({ [item.channel]: true })
+            .retries(3)
+            .throwOnError(false)
+            .send()
       )
       ;({ status, failure } = statusOf(result, item.channel))
     } catch (error) {
