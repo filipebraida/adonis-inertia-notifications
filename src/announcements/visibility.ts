@@ -219,14 +219,16 @@ export async function applyAnnouncementState(
 ): Promise<string[]> {
   if (ids.length === 0) return []
   const s = tables.states
-  const kept = (column: string) => trx.knexRawQuery(`COALESCE(${s}.${column}, ?)`, [stamp])
+  // The stamp already there wins (two tabs writing at once keep the first),
+  // the table name quoted as an identifier (a configured name may need it).
+  const kept = (column: string) => trx.knexRawQuery('COALESCE(??, ?)', [`${s}.${column}`, stamp])
   const written: Record<AnnouncementAction, { insert: Record<string, unknown>; merge?: object }> = {
     read: {
       insert: { read_at: stamp, seen_at: stamp },
       merge: { read_at: kept('read_at'), seen_at: kept('seen_at') },
     },
     unread: { insert: { read_at: null } },
-    seen: { insert: { seen_at: stamp } },
+    seen: { insert: { seen_at: stamp }, merge: { seen_at: kept('seen_at') } },
     archive: { insert: { archived_at: stamp } },
     unarchive: { insert: { archived_at: null } },
     delete: { insert: { dismissed_at: stamp } },

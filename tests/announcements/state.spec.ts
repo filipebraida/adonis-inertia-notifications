@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import { v7 } from 'uuid'
 
+import { applyAnnouncementState } from '../../src/announcements/visibility.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -193,6 +194,44 @@ test.group('announcements | a person acts on an announcement', (group) => {
     assert.deepEqual(row.changedAt, stored(now()))
     assert.deepEqual(await manager.mark(me, [a], 'unread'), [])
     assert.equal(await count(me, 'unread'), 1)
+  })
+
+  // Task 3 review m-2. Two tabs select the announcement as unseen at once,
+  // and both write: fails if the second stamp replaces the first.
+  test('seen written twice (two tabs at once) keeps the first stamp', async ({ assert }) => {
+    const { db, publish, states, now } = await setup()
+    const a = await publish('welcome')
+    const tables = { announcements: 'inbox_announcements', states: 'inbox_announcement_states' }
+    const first = sqlDateTime(db.connection(), new Date(now()))
+    const later = sqlDateTime(db.connection(), new Date(now() + 5 * SECOND))
+    await db.transaction((trx) => applyAnnouncementState(trx, tables, me, [a], 'seen', first))
+    await db.transaction((trx) => applyAnnouncementState(trx, tables, me, [a], 'seen', later))
+    const [row] = await states()
+    assert.deepEqual(row.seenAt, stored(now()))
+    assert.deepEqual(row.changedAt, stored(now() + 5 * SECOND))
+  })
+
+  // Task 3 review m-4. Fails if the merge names the states table unquoted
+  // (a configured name with upper case, or a reserved word, would break it).
+  test('the merge quotes the states table it keeps a stamp from', async ({ assert }) => {
+    const { db, publish, now } = await setup()
+    const a = await publish('welcome')
+    const tables = { announcements: 'inbox_announcements', states: 'inbox_announcement_states' }
+    const stamp = sqlDateTime(db.connection(), new Date(now()))
+    const sql: string[] = []
+    await db.transaction(async (trx) => {
+      const knex = trx.getWriteClient() as unknown as {
+        on(event: string, fn: (q: { sql: string }) => void): void
+      }
+      knex.on('query', (query) => sql.push(query.sql))
+      await applyAnnouncementState(trx, tables, me, [a], 'read', stamp)
+    })
+    const upsert = sql.find((statement) => /coalesce/i.test(statement)) ?? ''
+    const quote = DIALECT === 'pg' ? '"' : '`'
+    assert.include(
+      upsert,
+      `COALESCE(${quote}inbox_announcement_states${quote}.${quote}read_at${quote}`
+    )
   })
 
   test('archive and unarchive move it between the lists, for me only', async ({ assert }) => {
