@@ -1340,6 +1340,12 @@ test.group('NotificationPreferences | frequency', (group) => {
       root.querySelector('[data-inbox-preference-category="billing"]')!.textContent,
       'Turn on Email to choose how often'
     )
+    // Task 10 review I-1: a native select ignores aria-disabled, so it
+    // offers only its current value: nothing to pick, nothing undone.
+    assert.deepEqual(
+      [...menu.options].map((option) => [option.value, option.textContent]),
+      [['daily', 'Daily digest']]
+    )
     await act(async () => fireEvent.change(menu, { target: { value: 'weekly' } }))
     assert.lengthOf(posts(calls), 0)
     assert.equal(select(root, 'billing')!.value, 'daily')

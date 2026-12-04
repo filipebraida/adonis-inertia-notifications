@@ -484,7 +484,13 @@ export function NotificationPreferences({
             if (chosen) void preferences.setFrequency(category, chosen.value)
           }}
         >
-          {cell.options.map((option) => (
+          {/* A native select ignores aria-disabled (Task 10 review I-1): while
+              disabled it offers its current value alone, so there is
+              nothing to pick and silently undo. */}
+          {(cell.disabled
+            ? cell.options.filter((option) => option.value === cell.value)
+            : cell.options
+          ).map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
