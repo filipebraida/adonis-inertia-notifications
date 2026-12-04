@@ -14,12 +14,15 @@ import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import {
   InboxHeader,
+  ItemGroup,
   NotificationCenter,
   NotificationHoursEditor,
   NotificationItem,
   NotificationPreferences,
   NotificationsProvider,
+  groupItems,
 } from '../../../src/client/react/index.ts'
+import { icons } from '../../../src/client/ui/icons.ts'
 import type {
   InboxCounts,
   InboxSharedProp,
@@ -585,4 +588,54 @@ test.group('Server render and hydration | push on this device', (group) => {
       await unmount()
     })
   }
+})
+
+test.group('Server render and hydration | an announcement', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  // Stage 7. Fails if the megaphone, the screen reader's "Announcement:"
+  // or `data-announcement` differ between the server and the browser, or
+  // if anything time-dependent of an announcement (its end) is drawn.
+  test('rendered on the server, hydrated without a warning', async ({ assert }) => {
+    const at = Date.now()
+    const end = new Date(at + 60_000).toISOString()
+    const inbox = prop({
+      counts: { unread: 1, unseen: 1, at, nextExpiry: end },
+      announcements: { channels: ['notifications/announcements'], spread: 1000 },
+    })
+    await boot(inbox)
+    const ann = item(ID1, {
+      announcement: true,
+      expiresAt: end,
+      actor: null,
+      actors: [],
+      actorCount: 0,
+      icon: null,
+      group: null,
+    })
+    const [entry] = groupItems([ann])
+    const tree = (
+      <NotificationsProvider page={{ url: '/', props: { inbox } }} now={at}>
+        <ul>
+          <ItemGroup group={entry} now={at} />
+        </ul>
+      </NotificationsProvider>
+    )
+    const run = await serverThenHydrate(tree)
+    assert.deepEqual(run.errors, [])
+    assert.include(run.html, 'data-announcement="true"')
+    assert.include(run.html, 'Announcement')
+    assert.include(run.html, icons.announcement)
+    const row = run.container.querySelector<HTMLElement>('[data-inbox-item]')!
+    assert.equal(row.dataset.announcement, 'true')
+    assert.include(
+      row.querySelector('[data-inbox-title]')!.parentElement!.textContent,
+      'Announcement: '
+    )
+    assert.notInclude(run.html, end)
+    await run.unmount()
+  })
 })

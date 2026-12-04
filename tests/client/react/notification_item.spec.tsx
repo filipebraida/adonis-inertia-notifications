@@ -16,6 +16,8 @@ import {
   type SnoozeOption,
 } from '../../../src/client/react/index.ts'
 import { BUSY_DELAY_MS } from '../../../src/client/react/notification_item.tsx'
+import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
+import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -409,6 +411,62 @@ test.group('NotificationItem', (group) => {
       <NotificationItem item={unread({ image: 'data:image/png;base64,x' })} now={NOW} />
     )
     assert.isNull(document.querySelector('img[src^="data:"]'))
+  })
+
+  // Stage 7. Fails if an announcement does not say what it is to a screen
+  // reader, offers mute, names its delete "Delete", or draws the bell.
+  test('an announcement: its label, its controls and the megaphone', async ({ assert }) => {
+    await boot()
+    const ann = unread({
+      announcement: true,
+      expiresAt: null,
+      actor: null,
+      actors: [],
+      actorCount: 0,
+      icon: null,
+      group: 'never',
+    })
+    const { root, title, control, view } = mount({ item: ann })
+    assert.equal(title().parentElement!.textContent, 'Unread: Announcement: Invoice 42 paid')
+    // Absent, not disabled.
+    assert.isNull(control('mute'))
+    assert.equal(control('delete')!.getAttribute('aria-label'), 'Remove: Invoice 42 paid')
+    assert.equal(
+      control('toggle-read')!.getAttribute('aria-label'),
+      'Mark as read: Invoice 42 paid'
+    )
+    const path = () => root.querySelector('[data-inbox-media] path')?.getAttribute('d')
+    assert.equal(path(), builtInIcons.announcement)
+
+    // Its own icon wins over the megaphone.
+    view.rerender(
+      <NotificationItem
+        item={{ ...ann, icon: 'receipt', readAt: '2026-12-01T10:01:00.000Z' }}
+        now={NOW}
+        icons={{ receipt: <svg data-testid="receipt" /> }}
+      />
+    )
+    assert.isNotNull(within(root).queryByTestId('receipt'))
+    assert.equal(title().parentElement!.textContent, 'Announcement: Invoice 42 paid')
+
+    // A notification keeps the bell and its texts.
+    view.rerender(<NotificationItem item={unread({ actor: null, icon: null })} now={NOW} />)
+    assert.equal(path(), builtInIcons.notification)
+    assert.equal(title().parentElement!.textContent, 'Unread: Invoice 42 paid')
+  })
+
+  test('the announcement label in another language, and from labels', async ({ assert }) => {
+    await boot()
+    setTranslations({ inbox_announcement: 'Anúncio', inbox_unread_state: 'Não lida' })
+    try {
+      const ann = unread({ announcement: true, readAt: '2026-12-01T10:01:00.000Z' })
+      const { title, view } = mount({ item: ann })
+      assert.equal(title().parentElement!.textContent, 'Anúncio: Invoice 42 paid')
+      view.rerender(<NotificationItem item={ann} now={NOW} labels={{ announcement: 'Aviso' }} />)
+      assert.equal(title().parentElement!.textContent, 'Aviso: Invoice 42 paid')
+    } finally {
+      setTranslations(DEFAULT_TRANSLATIONS)
+    }
   })
 
   test('labels and classes replace the defaults', async ({ assert }) => {
@@ -1323,6 +1381,29 @@ test.group('ItemGroup', (group) => {
     item(ID2, { group: 'invoice-42', title: 'Second' }),
     item('0192f1c0-7a3b-7c1e-9d4f-000000000001', { group: 'invoice-42', title: 'Third' }),
   ]
+
+  // Stage 7. Fails if an announcement's row is not marked for styling, or a
+  // notification's carries the attribute at all.
+  test('data-announcement only on an announcement', async ({ assert }) => {
+    await boot()
+    const groups = groupItems([
+      item(ID1, { announcement: true, group: null }),
+      item(ID2, { group: null }),
+      item('x', { announcement: false, group: null }),
+    ])
+    const view = render(
+      <ul>
+        {groups.map((g) => (
+          <ItemGroup key={g.key} group={g} now={NOW} />
+        ))}
+      </ul>
+    )
+    const rows = [...view.container.querySelectorAll<HTMLElement>('[data-inbox-item]')]
+    assert.deepEqual(
+      rows.map((r) => r.getAttribute('data-announcement')),
+      ['true', null, null]
+    )
+  })
 
   test('a group of three shows one item and "Show 2 more"', async ({ assert }) => {
     await boot()

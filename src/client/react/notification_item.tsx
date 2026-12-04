@@ -435,7 +435,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     shortcut: string | undefined,
     extra: { onClick?: () => void; expanded?: boolean; controls?: string } = {}
   ) => {
-    const text = controlLabel(labels, name)
+    const text = controlLabel(labels, name, item)
     return (
       <Tooltip text={text} shortcut={shortcut}>
         <button
@@ -462,7 +462,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
   }
 
   // An avatar first, then the item's own icon, then the actor's initials,
-  // then the bell.
+  // then the bell (the megaphone for an announcement).
   let media: ReactNode
   const custom = item.icon
     ? customIconNode(item.icon, 'inbox', icons, iconResolver, styles.mediaIconClass)
@@ -476,7 +476,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
   } else {
     media = (
       <Icon
-        name="notification"
+        name={item.announcement === true ? 'announcement' : 'notification'}
         context="inbox"
         icons={icons}
         resolver={iconResolver}
@@ -538,6 +538,11 @@ export const NotificationItem = memo(function NotificationItemComponent({
         <p className={cn(styles.itemTitleClass, classes.title)}>
           {unread && (
             <span className={styles.srOnlyClass}>{itemLabel(labels, 'unreadState')}: </span>
+          )}
+          {item.announcement === true && (
+            <span data-inbox-announcement-label="" className={styles.srOnlyClass}>
+              {itemLabel(labels, 'announcement')}:{' '}
+            </span>
           )}
           {href === undefined ? (
             <span data-inbox-title="">{item.title}</span>

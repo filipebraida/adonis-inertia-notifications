@@ -1869,3 +1869,50 @@ test.group('NotificationList | server render and hydration', (group) => {
     await h.unmount()
   })
 })
+
+test.group('NotificationList | announcements', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [stubObserver(), visitUrl('/notifications')]
+  })
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.reverse().forEach((fn) => fn())
+  })
+
+  const GENERAL = 'notifications/announcements'
+
+  // Stage 7. Fails if a list without announcements changes at all (an
+  // attribute, a label), or if one told in real time is not listed on top,
+  // marked, and taken out again when withdrawn.
+  test('one told in real time is listed and marked; withdrawn, it leaves', async ({ assert }) => {
+    const ann = row(ID0, { announcement: true, expiresAt: null, title: 'Maintenance' })
+    const { adapter, client } = await boot({
+      shared: { announcements: { channels: [GENERAL], spread: 0 } },
+      items: { [ID0]: ann },
+    })
+    const { items, titles, itemEl, page } = mount()
+    await settle()
+    assert.deepEqual(titles(), ['Invoice 42 paid', 'Invoice 42 paid'])
+    assert.isTrue(items().every((el) => !el.hasAttribute('data-announcement')))
+    assert.notInclude(page().textContent, 'Announcement')
+
+    await act(async () => {
+      adapter.emit(GENERAL, { event: 'announcement', id: ID0, action: 'published' })
+      await tick()
+      await tick()
+    })
+    await settle()
+    assert.equal(items()[0].dataset.inboxId, ID0)
+    assert.equal(itemEl(ID0).dataset.announcement, 'true')
+    assert.include(itemEl(ID0).textContent, 'Announcement: Maintenance')
+    assert.lengthOf(client.toast.store.getSnapshot().toasts, 0)
+
+    await act(async () => {
+      adapter.emit(GENERAL, { event: 'announcement', id: ID0, action: 'withdrawn' })
+    })
+    assert.isNull(page().querySelector(`[data-inbox-id="${ID0}"]`))
+    await settle()
+  })
+})

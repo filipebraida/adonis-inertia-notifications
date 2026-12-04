@@ -182,6 +182,15 @@ copyright (c) Protone Media B.V.:
   `src/realtime/transmit_broadcaster.ts`, the reference's
   `Events/AnnouncementPublished.php` and the channel authorization of
   `NotificationsServiceProvider.php`);
+- announcements in the browser: the random wait before each tab fetches
+  one told in real time and the silent "not for me" 404, the expiry that
+  takes an ended one out of the lists, no arrival toast, and the item's
+  megaphone, its screen reader label and `data-announcement`
+  (`receiveAnnouncement` and the expiry timer in
+  `src/client/core/inbox_store.ts`, `isAnnouncementMessage` in
+  `src/client/core/realtime.ts`, `src/client/react/notification_item.tsx`
+  and `item_group.tsx`; the reference's `js/realtime.ts`, `js/inbox.ts`,
+  `js/icons.ts`, `react/src/NotificationItem.tsx` and `ItemGroup.tsx`);
 - the announcement testing helpers (`src/testing/announcements.ts`:
   `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
   reference's `docs/notification-center/testing.md`);

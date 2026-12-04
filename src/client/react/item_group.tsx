@@ -166,6 +166,8 @@ export const ItemGroup = memo(function ItemGroupComponent({
         data-read={String(item.readAt !== null)}
         data-seen={String(item.seenAt !== null)}
         data-archived={String(item.archivedAt !== null)}
+        // An announcement's row, for styling (Stage 7); absent on a notification.
+        data-announcement={item.announcement === true ? 'true' : undefined}
         className={styles.listItemClass}
         onClickCapture={renderItem ? onCustomClickCapture(item) : undefined}
         onClick={renderItem ? onCustomClick(item) : undefined}

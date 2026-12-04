@@ -35,6 +35,16 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_just_now'), 'Just now')
   })
 
+  // Stage 7. Fails if the announcement texts are missing (the kit adds pt).
+  test('has the English texts of an announcement', ({ assert }) => {
+    assert.equal(trans('inbox_announcement'), 'Announcement')
+    assert.equal(trans('inbox_announcement_remove'), 'Remove')
+    assert.equal(
+      trans('inbox_item_control', { action: trans('inbox_announcement_remove'), title: 'News' }),
+      'Remove: News'
+    )
+  })
+
   test('has the English texts of the header and the selection bar', ({ assert }) => {
     assert.equal(trans('inbox_title'), 'Notifications')
     assert.equal(trans('inbox_mark_all_as_read'), 'Mark all as read')

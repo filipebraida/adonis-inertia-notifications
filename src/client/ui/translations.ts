@@ -61,6 +61,10 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_select: 'Select: {title}',
   // Read by screen readers before the title of an unread item.
   inbox_unread_state: 'Unread',
+  // An announcement (Stage 7): read by screen readers before its title,
+  // and its delete control, which takes it out of this person's center only.
+  inbox_announcement: 'Announcement',
+  inbox_announcement_remove: 'Remove',
   // The relative time of an item less than a minute old.
   inbox_just_now: 'Just now',
   // The toggle of a group of items (`{count}`: the hidden ones).

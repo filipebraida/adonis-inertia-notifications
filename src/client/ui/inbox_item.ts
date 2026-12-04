@@ -74,7 +74,8 @@ export interface ItemControlsOptions {
  * server leaves out never shows.
  */
 export function itemControls(
-  item: Pick<InboxItem, 'readAt' | 'archivedAt' | 'snoozedUntil' | 'group' | 'muted'>,
+  item: Pick<InboxItem, 'readAt' | 'archivedAt' | 'snoozedUntil' | 'group' | 'muted'> &
+    Partial<Pick<InboxItem, 'announcement'>>,
   allowedActions: readonly string[],
   options: ItemControlsOptions
 ): ItemControls {
@@ -88,7 +89,10 @@ export function itemControls(
       : options.filter === 'snoozed' || isSnoozed(item, options.now)
         ? 'unsnooze'
         : 'snooze'
-  const mute = item.group === null ? null : item.muted ? 'unmute' : 'mute'
+  // An announcement has no thread to mute (decision 8 of Stage 7); nor is
+  // it completed (no action of it declares a result).
+  const mute =
+    item.group === null || item.announcement === true ? null : item.muted ? 'unmute' : 'mute'
   return {
     read: allows(read) ? read : null,
     snooze: snooze !== null && allows(snooze) ? snooze : null,
@@ -308,6 +312,10 @@ export interface InboxItemLabels {
   unmute?: TranslationValue
   /** The note of an item whose thread is muted. */
   muted?: TranslationValue
+  /** Read by screen readers before the title of an announcement. */
+  announcement?: TranslationValue
+  /** The delete control of an announcement: it leaves this person's center only. */
+  announcementRemove?: TranslationValue
   /** Two actors (`actorsText`): `{name}` the newest one's, `{other}` the other's. */
   actorsAndOther?: TranslationValue
   /** More actors: `{name}` the newest one's, `{count}` how many others. */
@@ -339,6 +347,8 @@ export const ITEM_LABEL_KEYS = {
   mute: 'inbox_mute',
   unmute: 'inbox_unmute',
   muted: 'inbox_muted',
+  announcement: 'inbox_announcement',
+  announcementRemove: 'inbox_announcement_remove',
   actorsAndOther: 'inbox_actors_and_other',
   actorsAndOthers: 'inbox_actors_and_others',
 } as const satisfies Record<keyof InboxItemLabels, TranslationKey>
@@ -356,7 +366,15 @@ export function itemLabel(
 }
 
 /** The text of the control that makes a change, such as "Move to inbox". */
-export function controlLabel(labels: InboxItemLabels | undefined, control: ItemControl): string {
+export function controlLabel(
+  labels: InboxItemLabels | undefined,
+  control: ItemControl,
+  item?: Partial<Pick<InboxItem, 'announcement'>>
+): string {
+  // Deleting an announcement removes it from this person's center only.
+  if (control === 'delete' && item?.announcement === true) {
+    return itemLabel(labels, 'announcementRemove')
+  }
   const names = {
     read: 'markAsRead',
     unread: 'markAsUnread',

@@ -178,6 +178,35 @@ test.group('inbox item helpers', () => {
     assert.equal(itemControls({ ...thread, archivedAt: 'x' }, allowed, { now: NOW }).mute, 'mute')
   })
 
+  // Stage 7, decision 8. Fails if an announcement offers mute (or unmute),
+  // or loses a control it has (read, snooze, archive, delete for me).
+  test('an announcement: no mute, the other controls as allowed', ({ assert }) => {
+    const all = ['read', 'unread', 'snooze', 'unsnooze', 'mute', 'unmute', 'archive', 'delete']
+    // A group would never come with an announcement; even then, no mute.
+    const ann = item('a', '2026-11-15T10:00:00Z', { announcement: true, group: 'x' })
+    assert.deepEqual(itemControls(ann, all, { now: NOW }), {
+      read: 'read',
+      snooze: 'snooze',
+      mute: null,
+      archive: 'archive',
+      delete: true,
+    })
+    assert.isNull(itemControls({ ...ann, muted: true }, all, { now: NOW }).mute)
+    // A notification with `announcement: false` keeps its mute.
+    assert.equal(itemControls({ ...ann, announcement: false }, all, { now: NOW }).mute, 'mute')
+  })
+
+  // Fails if the delete control of an announcement says "Delete": it only
+  // takes it out of this person's center.
+  test("an announcement's delete is named Remove", ({ assert }) => {
+    const ann = item('a', '2026-11-15T10:00:00Z', { announcement: true })
+    assert.equal(controlLabel(undefined, 'delete', ann), 'Remove')
+    assert.equal(controlLabel(undefined, 'delete', { ...ann, announcement: false }), 'Delete')
+    assert.equal(controlLabel(undefined, 'delete'), 'Delete')
+    assert.equal(controlLabel({ announcementRemove: 'Hide' }, 'delete', ann), 'Hide')
+    assert.equal(controlLabel(undefined, 'archive', ann), 'Archive')
+  })
+
   test('names each control, the new ones included', ({ assert }) => {
     assert.equal(controlLabel(undefined, 'snooze'), 'Snooze')
     assert.equal(controlLabel(undefined, 'unsnooze'), 'Unsnooze')
@@ -305,7 +334,7 @@ test.group('inbox item helpers', () => {
   })
 
   test('the lifecycle controls have icons', ({ assert }) => {
-    for (const name of ['snooze', 'unsnooze', 'mute', 'unmute']) {
+    for (const name of ['snooze', 'unsnooze', 'mute', 'unmute', 'announcement']) {
       assert.isString(icons[name], name)
     }
   })
