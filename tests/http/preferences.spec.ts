@@ -148,6 +148,23 @@ test.group('HTTP | preferences', (group) => {
     assert.equal(logged, 1)
   })
 
+  // Final review B, m-8: fails if a save that kept conflicting (nothing
+  // written) is not answered 503 as JSON, which the client retries.
+  test('POST /preferences answers 503 as JSON when the save stays busy', async ({ assert }) => {
+    const { api, manager } = await setup()
+    const { E_INBOX_PREFERENCES_BUSY } = await import('../../src/errors.js')
+    manager.setPreferences = async () => {
+      throw new E_INBOX_PREFERENCES_BUSY()
+    }
+    const res = await api
+      .post('/preferences')
+      .set('accept', 'application/json')
+      .send({ preferences: { billing: { mail: false } } })
+    assert.equal(res.status, 503)
+    assert.match(res.headers['content-type'], /application\/json/)
+    assert.include(res.body.message, 'Try again')
+  })
+
   // Fails if locked, unknown or unoffered entries are refused instead of ignored.
   test('POST /preferences ignores what it cannot change', async ({ assert }) => {
     const { api, count } = await setup()

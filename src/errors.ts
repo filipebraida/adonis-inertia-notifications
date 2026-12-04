@@ -122,11 +122,14 @@ export const E_INBOX_INVALID_PAUSE = createError<[string]>(
  * about (`notificationHours.days`, `timezone`); the `POST /preferences`
  * route answers 422 with it.
  */
-export const E_INBOX_INVALID_PREFERENCES = createError<[string]>(
+export const E_INBOX_INVALID_PREFERENCES = class InvalidPreferences extends createError<[string]>(
   'Invalid preferences: %s',
   'E_INBOX_INVALID_PREFERENCES',
   422
-)
+) {
+  /** The input the refusal is about, such as `notificationHours.days.monday`. */
+  declare field?: string
+}
 
 /**
  * A push subscription `inbox.push.subscribe()` refuses, before anything is

@@ -7,7 +7,11 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
-import { E_INBOX_INVALID_PAUSE, E_INBOX_INVALID_PREFERENCES } from '../errors.js'
+import {
+  E_INBOX_INVALID_PAUSE,
+  E_INBOX_INVALID_PREFERENCES,
+  E_INBOX_PREFERENCES_BUSY,
+} from '../errors.js'
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
@@ -242,10 +246,13 @@ export class InboxController {
     try {
       return await this.manager.setPreferences(target, update, translatorOf(ctx))
     } catch (error) {
+      // Nothing was written: the client tries again. Answered here, as JSON,
+      // whatever the app's exception handler does (final review B, m-8).
+      if (error instanceof E_INBOX_PREFERENCES_BUSY) throw new HttpStop(503, error.message)
       // The week is checked on the hours as stored, once the row is locked:
       // the client's input, so a 422, never a 500.
       if (!(error instanceof E_INBOX_INVALID_PREFERENCES)) throw error
-      const field = (error as { field?: string }).field ?? 'notificationHours'
+      const field = error.field ?? 'notificationHours'
       throw new vineErrors.E_VALIDATION_ERROR([
         { field, message: error.message, rule: 'preferences' },
       ])
