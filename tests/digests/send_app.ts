@@ -112,7 +112,10 @@ export function sendConfig(
   }
 }
 
-export async function sendApp(config: InboxConfig = SEND, options: { now?: number } = {}) {
+export async function sendApp(
+  config: InboxConfig = SEND,
+  options: { now?: number; realClock?: boolean } = {}
+) {
   const app = await holdApp(config, options)
   app.manager.digests.useFacteur(() => app.facteur)
   const emitter = await app.app.container.make('emitter')

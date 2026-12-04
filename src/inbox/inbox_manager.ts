@@ -691,8 +691,12 @@ export class InboxManager {
   #throttleTimeout = THROTTLE_TIMEOUT_MS
   /** When the limiter last failed, on `#now`'s clock. */
   #throttleFailedAt = 0
-  /** The clock of the limiter's cool-down, of holding and of the quiet hours (tests set their own). */
-  #now: () => number = Date.now
+  /**
+   * The clock of the limiter's cool-down, of holding, of the quiet hours and
+   * of the sender (tests set their own). `Date.now` read at each call, not
+   * kept: an app test that fakes the time drives its own scheduler with it.
+   */
+  #now: () => number = () => Date.now()
   /**
    * Whether the person was paused or outside their hours, as `holdPlan()`
    * read it for a send's message: `store()` reuses it for that same person

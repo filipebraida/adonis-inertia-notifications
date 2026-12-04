@@ -187,12 +187,19 @@ export async function closeHoldApps() {
   for (const app of apps.splice(0)) await teardownApp(app)
 }
 
-export async function holdApp(inbox: InboxConfig = HOLD, options: { now?: number } = {}) {
+/**
+ * `realClock` leaves the manager on its own clock (the process's), as an
+ * app runs it: `setNow()` then does nothing.
+ */
+export async function holdApp(
+  inbox: InboxConfig = HOLD,
+  options: { now?: number; realClock?: boolean } = {}
+) {
   const { app, db } = await setupApp({ inbox })
   apps.push(app)
   const manager = await app.container.make('inbox.manager')
   let now = options.now ?? WEDNESDAY_10
-  manager[INBOX_TEST_HOOKS]().setClock(() => now)
+  if (!options.realClock) manager[INBOX_TEST_HOOKS]().setClock(() => now)
   const mail = new TestChannel<{ subject: string }, { to: string }>('mail')
   const facteur = new Facteur({
     channels: { inbox: await inboxChannel().resolver(app), mail } as any,

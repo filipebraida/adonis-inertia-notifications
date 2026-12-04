@@ -256,6 +256,31 @@ test.group('sendDue | sending', (group) => {
     assert.deepEqual(locales, ['pt-BR'])
   })
 
+  // Fails if the manager keeps the clock it was built with: an app test
+  // that fakes the time (sinon, timekeeper) to drive its own scheduler,
+  // which calls sendDue() without a time, would never see a digest due.
+  test('the hold and a sender without a time read the process clock when called', async ({
+    assert,
+    cleanup,
+  }) => {
+    const realNow = Date.now
+    cleanup(() => {
+      Date.now = realNow
+    })
+    const app = await sendApp(SEND, { realClock: true })
+    Date.now = () => Date.parse('2027-01-13T10:00:00.000Z')
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    const [held] = await app.items()
+    assert.equal(held.digestAt, THURSDAY_8)
+
+    Date.now = () => Date.parse(THURSDAY_8)
+    const run = await app.manager.digests.sendDue()
+
+    assert.equal(run.sent, 1)
+    assert.lengthOf(app.digests(), 1)
+  })
+
   // Decision 24: fails if the package's class does not build Facteur's
   // MailMessage with the subject, the HTML and the text.
   test("the package's class sends Facteur's MailMessage", async ({ assert }) => {
