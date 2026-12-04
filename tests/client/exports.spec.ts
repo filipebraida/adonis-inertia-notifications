@@ -266,6 +266,7 @@ test.group('public exports', () => {
       'InboxTimeoutError',
       'ItemGroup',
       'NotificationCenter',
+      'NotificationHoursEditor',
       'NotificationItem',
       'NotificationList',
       'NotificationPreferences',

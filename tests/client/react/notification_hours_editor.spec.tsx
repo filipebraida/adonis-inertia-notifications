@@ -1,0 +1,542 @@
+// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification hours editor, behaviour), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { renderToString } from 'react-dom/server'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
+import {
+  NotificationHoursEditor,
+  NotificationPreferences,
+  NotificationsProvider,
+  type NotificationHoursEditorProps,
+} from '../../../src/client/react/index.ts'
+import type { InboxSharedProp, PreferencesResponse } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+import { EMPTY_WEEK, digestTable, hours } from './digest_fixtures.ts'
+
+interface Call {
+  req: RecordedRequest
+  resolve(res: HttpResponseLike): void
+}
+
+/** A client whose preferences requests wait for the test; the inbox's answer at once. */
+async function boot(over: Partial<InboxSharedProp> = { preferences: true }) {
+  const bindings = fakeBindings()
+  const calls: Call[] = []
+  bindings.respond((req) => {
+    if (req.url.startsWith(`${BASE}/preferences`)) {
+      return new Promise((resolve) => calls.push({ req, resolve }))
+    }
+    return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
+  })
+  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  await act(async () => {
+    bindings.emitPage({ inbox: prop(over) })
+  })
+  const answer = async (index: number, res: HttpResponseLike) => {
+    await act(async () => {
+      calls[index].resolve(res)
+      await tick()
+    })
+  }
+  const posts = () => calls.filter(({ req }) => req.method === 'post')
+  return { client, calls, answer, posts }
+}
+
+/** Renders `element` (the editor alone by default) under a provider; the table answered. */
+async function editor(
+  table: PreferencesResponse,
+  {
+    element,
+    locale,
+    labels,
+    props = {},
+  }: {
+    element?: ReactNode
+    locale?: string
+    labels?: Record<string, string>
+    props?: NotificationHoursEditorProps
+  } = {}
+) {
+  const booted = await boot()
+  const view = render(
+    <NotificationsProvider
+      page={{ url: '/settings', props: { inbox: prop({ preferences: true }) } }}
+      locale={locale}
+      labels={labels}
+    >
+      {element ?? <NotificationHoursEditor {...props} />}
+    </NotificationsProvider>
+  )
+  await booted.answer(0, ok(table))
+  const root = view.container
+  const $ = <E extends Element = HTMLElement>(selector: string) => root.querySelector<E>(selector)
+  const day = (name: string) => $(`[data-inbox-hours-day="${name}"]`)!
+  const inDay = <E extends Element = HTMLElement>(name: string, selector: string) => [
+    ...day(name).querySelectorAll<E>(selector),
+  ]
+  const daySwitch = (name: string) =>
+    inDay<HTMLButtonElement>(name, '[data-inbox-hours-day-switch]')[0]
+  const starts = (name: string) => inDay<HTMLInputElement>(name, '[data-inbox-hours-start]')
+  const ends = (name: string) => inDay<HTMLInputElement>(name, '[data-inbox-hours-end]')
+  const add = (name: string) => inDay<HTMLButtonElement>(name, '[data-inbox-hours-add]')[0]
+  const removes = (name: string) => inDay<HTMLButtonElement>(name, '[data-inbox-hours-remove]')
+  const main = () => $<HTMLButtonElement>('[data-inbox-hours-switch]')!
+  return { ...booted, view, root, $, day, daySwitch, starts, ends, add, removes, main }
+}
+
+/** The texts of the elements an element's `aria-describedby` names. */
+const describedBy = (element: Element) =>
+  (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent)
+
+const refused = (...fields: string[]): HttpResponseLike => ({
+  status: 422,
+  headers: {},
+  data: { errors: fields.map((field) => ({ field, message: `${field} is invalid`, rule: 'x' })) },
+})
+
+const hoursBody = (data: unknown) => (data as { notificationHours: unknown }).notificationHours
+
+test.group('NotificationHoursEditor', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  // A feature that is off is an absent key: fails if the editor shows for
+  // an older server or an app without notification hours.
+  test('renders nothing without notificationHours in the table, or without preferences', async ({
+    assert,
+  }) => {
+    const { root } = await editor(digestTable({ notificationHours: null }))
+    assert.equal(root.innerHTML, '')
+
+    cleanup()
+    getNotificationsClient()?.destroy()
+    const { calls } = await boot({})
+    const off = render(<NotificationHoursEditor />)
+    await act(async () => await tick())
+    assert.equal(off.container.innerHTML, '')
+    assert.lengthOf(calls, 0)
+  })
+
+  // Fails if the editor lacks its switch, its days in order with their
+  // names, or its ranges as time fields named by day and range.
+  test('the switch, Monday first, each day with its switch and its ranges', async ({ assert }) => {
+    const { $, root, main, daySwitch, starts, ends } = await editor(digestTable())
+    const section = $('[data-inbox-hours]')!
+    assert.equal(section.getAttribute('role'), 'group')
+    assert.equal(section.getAttribute('data-state'), 'off')
+    assert.equal(
+      document.getElementById(section.getAttribute('aria-labelledby')!)!.textContent,
+      'Notification hours'
+    )
+    // The switch is named by the same title.
+    assert.equal(main().getAttribute('aria-labelledby'), section.getAttribute('aria-labelledby'))
+    assert.equal(main().getAttribute('role'), 'switch')
+    assert.equal(main().getAttribute('aria-checked'), 'false')
+    assert.isNull(main().getAttribute('aria-disabled'))
+    // The digests text: this table offers digests.
+    assert.equal(
+      $('[data-inbox-hours-description]')!.textContent,
+      'Outside these hours, emails wait and notifications arrive without a toast or a sound. Categories that are always on still send.'
+    )
+    assert.deepEqual(
+      [...root.querySelectorAll('[data-inbox-hours-day]')].map((day) => [
+        day.getAttribute('data-inbox-hours-day'),
+        day.getAttribute('role'),
+        day.getAttribute('data-state'),
+      ]),
+      [
+        ['monday', 'group', 'on'],
+        ['tuesday', 'group', 'on'],
+        ['wednesday', 'group', 'on'],
+        ['thursday', 'group', 'on'],
+        ['friday', 'group', 'on'],
+        ['saturday', 'group', 'off'],
+        ['sunday', 'group', 'off'],
+      ]
+    )
+    assert.equal(daySwitch('monday').getAttribute('aria-label'), 'Notification hours on Monday')
+    assert.equal(daySwitch('monday').getAttribute('aria-checked'), 'true')
+    assert.equal(daySwitch('saturday').getAttribute('aria-checked'), 'false')
+    const [start] = starts('monday')
+    const [end] = ends('monday')
+    assert.equal(start.type, 'time')
+    assert.equal(start.value, '09:00')
+    assert.equal(end.value, '17:00')
+    assert.equal(start.getAttribute('aria-label'), 'Monday, range 1: from')
+    assert.equal(end.getAttribute('aria-label'), 'Monday, range 1: until')
+    assert.include(
+      root.querySelector('[data-inbox-hours-day="saturday"] [data-inbox-hours-off]')!.textContent,
+      'Notifications wait all day'
+    )
+    // An app without digests: the description promises no waiting email.
+    cleanup()
+    getNotificationsClient()?.destroy()
+    const plain = await editor(digestTable({ frequencies: null }))
+    assert.equal(
+      plain.$('[data-inbox-hours-description]')!.textContent,
+      'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.'
+    )
+  })
+
+  // Fails if the switch waits for the server, or sends more than `enabled`.
+  test('the switch turns the hours on and off, at once', async ({ assert }) => {
+    const { main, posts, $ } = await editor(digestTable())
+    await act(async () => fireEvent.click(main()))
+    assert.equal(main().getAttribute('aria-checked'), 'true')
+    assert.equal($('[data-inbox-hours]')!.getAttribute('data-state'), 'on')
+    assert.deepEqual(hoursBody(posts()[0].req.data), { enabled: true })
+    await act(async () => {
+      posts()[0].resolve(ok(digestTable({ notificationHours: hours({}, true) })))
+      await tick()
+    })
+    await act(async () => fireEvent.click(main()))
+    assert.equal(main().getAttribute('aria-checked'), 'false')
+    assert.deepEqual(hoursBody(posts()[1].req.data), { enabled: false })
+  })
+
+  // Task 9 review I-1: fails if the switch over an empty week does nothing
+  // without saying why (the server would refuse it).
+  test('an empty week while off: the switch says why it cannot turn on', async ({ assert }) => {
+    const { main, posts } = await editor(
+      digestTable({ notificationHours: { enabled: false, days: EMPTY_WEEK } })
+    )
+    assert.equal(main().getAttribute('aria-disabled'), 'true')
+    assert.isFalse(main().disabled)
+    assert.deepEqual(describedBy(main()), [
+      'Keep hours on at least one day while notification hours are on.',
+    ])
+    await act(async () => fireEvent.click(main()))
+    assert.lengthOf(posts(), 0)
+  })
+
+  // Fails if a day turned on does not copy the nearest earlier day's
+  // range, or a day's change sends the whole week.
+  test('a day turns on with the nearest earlier day’s range, and off, saving that day only', async ({
+    assert,
+  }) => {
+    const { daySwitch, starts, posts } = await editor(digestTable())
+    await act(async () => fireEvent.click(daySwitch('saturday')))
+    assert.equal(daySwitch('saturday').getAttribute('aria-checked'), 'true')
+    assert.equal(starts('saturday')[0].value, '09:00')
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { saturday: ['09:00-17:00'] } })
+    await act(async () => {
+      posts()[0].resolve(
+        ok(digestTable({ notificationHours: hours({ saturday: ['09:00-17:00'] }) }))
+      )
+      await tick()
+    })
+    await act(async () => fireEvent.click(daySwitch('monday')))
+    assert.equal(daySwitch('monday').getAttribute('aria-checked'), 'false')
+    assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: [] } })
+  })
+
+  // Fails if the last day with hours can be turned off, or its switch does
+  // nothing without the reason.
+  test('the last day with hours does not turn off, and says why', async ({ assert }) => {
+    const { daySwitch, posts, removes } = await editor(
+      digestTable({
+        notificationHours: { enabled: true, days: { ...EMPTY_WEEK, monday: ['09:00-17:00'] } },
+      })
+    )
+    const monday = daySwitch('monday')
+    assert.equal(monday.getAttribute('aria-disabled'), 'true')
+    assert.deepEqual(describedBy(monday), ['At least one day keeps its hours.'])
+    await act(async () => fireEvent.click(monday))
+    assert.equal(monday.getAttribute('aria-checked'), 'true')
+    assert.lengthOf(posts(), 0)
+    // One range: no remove button (the switch turns a day off).
+    assert.lengthOf(removes('monday'), 0)
+  })
+
+  // Fails if adding a range sends the wrong range, loses the focus, or a
+  // day at 4 ranges offers a fifth without saying why.
+  test('adds a range an hour after the latest, up to 4, the focus on the new one', async ({
+    assert,
+  }) => {
+    const { add, starts, posts } = await editor(digestTable())
+    assert.equal(add('monday').getAttribute('aria-label'), 'Add hours on Monday')
+    assert.equal(add('monday').textContent, 'Add hours')
+    await act(async () => fireEvent.click(add('monday')))
+    assert.deepEqual(hoursBody(posts()[0].req.data), {
+      days: { monday: ['09:00-17:00', '18:00-19:00'] },
+    })
+    assert.lengthOf(starts('monday'), 2)
+    assert.strictEqual(document.activeElement, starts('monday')[1])
+    assert.equal(starts('monday')[1].getAttribute('aria-label'), 'Monday, range 2: from')
+
+    cleanup()
+    getNotificationsClient()?.destroy()
+    const four = ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00']
+    const full = await editor(digestTable({ notificationHours: hours({ monday: four }) }))
+    const button = full.add('monday')
+    assert.equal(button.getAttribute('aria-disabled'), 'true')
+    assert.deepEqual(describedBy(button), ['A day can have at most 4 ranges.'])
+    await act(async () => fireEvent.click(button))
+    assert.lengthOf(full.posts(), 0)
+    assert.lengthOf(full.starts('monday'), 4)
+  })
+
+  // Fails if removing a range sends the wrong day, names the range
+  // vaguely, or drops the focus on the page.
+  test('removes a range, named by its times and day; the focus stays in the day', async ({
+    assert,
+  }) => {
+    const { removes, add, posts } = await editor(
+      digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
+    )
+    const [, second] = removes('monday')
+    assert.equal(second.getAttribute('aria-label'), 'Remove 13:00 to 17:00 on Monday')
+    assert.equal(second.textContent, 'Remove')
+    second.focus()
+    await act(async () => fireEvent.click(second))
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-12:00'] } })
+    assert.lengthOf(removes('monday'), 0)
+    assert.strictEqual(document.activeElement, add('monday'))
+  })
+
+  // Fails if a typed time is not saved, or the range moves while typed.
+  test('a typed time saves the day, the ranges kept in the order shown', async ({ assert }) => {
+    const { starts, posts } = await editor(
+      digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
+    )
+    await act(async () => fireEvent.change(starts('monday')[1], { target: { value: '08:00' } }))
+    // Sorted in the request, as the store sends it…
+    assert.deepEqual(hoursBody(posts()[0].req.data), {
+      days: { monday: ['08:00-17:00', '09:00-12:00'] },
+    })
+    await act(async () => {
+      posts()[0].resolve(
+        ok(digestTable({ notificationHours: hours({ monday: ['08:00-17:00', '09:00-12:00'] }) }))
+      )
+      await tick()
+    })
+    // …but the field being typed in stays where it was.
+    assert.deepEqual(
+      starts('monday').map((input) => input.value),
+      ['09:00', '08:00']
+    )
+  })
+
+  // Fails if a range being typed (an emptied field) is sent, or its error
+  // is not announced and tied to the fields.
+  test('an invalid range is not sent; its error is announced by its day', async ({ assert }) => {
+    const { ends, starts, posts, day } = await editor(digestTable())
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '' } }))
+    assert.lengthOf(posts(), 0)
+    const error = day('monday').querySelector('[data-inbox-hours-day-error]')!
+    assert.equal(error.getAttribute('role'), 'alert')
+    assert.equal(error.textContent, 'Enter a start and an end time for each range.')
+    assert.equal(ends('monday')[0].getAttribute('aria-invalid'), 'true')
+    assert.deepEqual(describedBy(starts('monday')[0]), [
+      'Enter a start and an end time for each range.',
+    ])
+    // Fixed: saved, and the error gone.
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-18:00'] } })
+    assert.isNull(day('monday').querySelector('[data-inbox-hours-day-error]'))
+    assert.isNull(ends('monday')[0].getAttribute('aria-invalid'))
+  })
+
+  // Fails if a range past midnight or the whole day reads like any range.
+  test('a range past midnight ends "the next day"; 00:00-00:00 is all day', async ({ assert }) => {
+    const { ends } = await editor(
+      digestTable({
+        notificationHours: hours({ friday: ['22:00-02:00'], saturday: ['00:00-00:00'] }),
+      })
+    )
+    assert.deepEqual(describedBy(ends('friday')[0]), ['02:00 the next day'])
+    assert.deepEqual(describedBy(ends('saturday')[0]), ['All day'])
+    assert.isNull(ends('monday')[0].getAttribute('aria-describedby'))
+  })
+
+  // Fails if a refused day stays, or the refusal is not told: the toast,
+  // and the error by that day; then the table is read again.
+  test('a 422 for a day: back, the toast, the error by the day, the table read again', async ({
+    assert,
+  }) => {
+    const { client, add, starts, posts, calls, day, answer } = await editor(digestTable())
+    await act(async () => fireEvent.click(add('monday')))
+    await act(async () => {
+      posts()[0].resolve(refused('notificationHours.days.monday.1'))
+      await tick()
+    })
+    assert.lengthOf(starts('monday'), 1)
+    assert.equal(
+      day('monday').querySelector('[data-inbox-hours-day-error]')!.textContent,
+      'Enter a start and an end time for each range.'
+    )
+    assert.equal(starts('monday')[0].getAttribute('aria-invalid'), 'true')
+    assert.equal(client.toast.store.getSnapshot().toasts[0].type, 'error')
+    const reads = calls.filter(({ req }) => req.method === 'get')
+    assert.lengthOf(reads, 2)
+    await answer(calls.indexOf(reads[1]), ok(digestTable()))
+    assert.lengthOf(starts('monday'), 1)
+  })
+
+  // Task 9 review m-1: fails if the editor does not say the zone the hours
+  // run in, or a browser zone the server refused.
+  test('the zone the hours run in', async ({ assert }) => {
+    const { $ } = await editor({ ...digestTable(), timezone: 'America/Sao_Paulo' })
+    assert.equal($('[data-inbox-hours-zone]')!.textContent, 'Times in America/Sao_Paulo')
+    cleanup()
+    getNotificationsClient()?.destroy()
+    const none = await editor({ ...digestTable(), timezone: null })
+    assert.isNull(none.$('[data-inbox-hours-zone]'))
+  })
+
+  // Fails if a control is out of the tab order, out of the order shown, or
+  // a switch toggles on a key by itself (the browser's click does it).
+  test('keyboard: every control a native one, in the order shown; Space reaches the switch', async ({
+    assert,
+  }) => {
+    const { $, main, posts } = await editor(
+      digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
+    )
+    const focusables = [
+      ...$('[data-inbox-hours]')!.querySelectorAll<HTMLElement>('button, input, select'),
+    ]
+    assert.isTrue(focusables.every((element) => !element.hasAttribute('tabindex')))
+    assert.isTrue(focusables.every((element) => !(element as HTMLButtonElement).disabled))
+    const names = focusables
+      .slice(0, 9)
+      .map(
+        (element) =>
+          element.getAttribute('aria-label') ??
+          element.getAttribute('data-inbox-hours-switch') ??
+          element.tagName
+      )
+    assert.deepEqual(names, [
+      '',
+      'Notification hours on Monday',
+      'Monday, range 1: from',
+      'Monday, range 1: until',
+      'Remove 09:00 to 12:00 on Monday',
+      'Monday, range 2: from',
+      'Monday, range 2: until',
+      'Remove 13:00 to 17:00 on Monday',
+      'Add hours on Monday',
+    ])
+    main().focus()
+    assert.strictEqual(document.activeElement, main())
+    await act(async () => {
+      fireEvent.keyDown(main(), { key: ' ' })
+    })
+    assert.lengthOf(posts(), 0)
+    await act(async () => fireEvent.click(main()))
+    assert.lengthOf(posts(), 1)
+  })
+
+  // Fails if a class sets a side by left or right: in a right-to-left page
+  // the editor must mirror (logical properties only, and the switch thumb's
+  // rtl variant).
+  test('right to left: only logical sides, the switch mirrors', async ({ assert }) => {
+    const { root, main } = await editor(digestTable(), {
+      element: (
+        <div dir="rtl">
+          <NotificationHoursEditor />
+        </div>
+      ),
+    })
+    const classes = [...root.querySelectorAll('[class]')].map((element) => element.className)
+    for (const name of classes) {
+      assert.notMatch(name, /(^|\s)(-?m[lr]|p[lr]|left|right|text-left|text-right)-/, name)
+    }
+    assert.include(main().querySelector('span')!.className, 'rtl:')
+  })
+
+  // Fails if the weekday names ignore the locale, or the labels do not
+  // reach the editor (the prop, then the provider, then English).
+  test('weekday names in the locale; labels from the prop, the provider, else English', async ({
+    assert,
+  }) => {
+    const { $, daySwitch, starts, add } = await editor(digestTable(), {
+      locale: 'pt-BR',
+      labels: { inbox_preferences_hours_start_label: '{day}, faixa {number}: de' },
+      props: { labels: { title: 'Horário de notificação' } },
+    })
+    assert.equal($('[data-inbox-hours-title]')!.textContent, 'Horário de notificação')
+    assert.equal(starts('monday')[0].getAttribute('aria-label'), 'segunda-feira, faixa 1: de')
+    // Not given anywhere: English, with the day in the locale.
+    assert.equal(
+      daySwitch('monday').getAttribute('aria-label'),
+      'Notification hours on segunda-feira'
+    )
+    assert.equal(add('monday').textContent, 'Add hours')
+  })
+
+  // Fails if the editor needs a load to render on the server.
+  test('renders on the server from initial, without a load', ({ assert }) => {
+    const page = { url: '/', props: { inbox: prop({ preferences: true }) } }
+    const saved = { window: globalThis.window, document: globalThis.document }
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'document')
+    let html = ''
+    try {
+      html = renderToString(
+        <NotificationsProvider page={page} locale="en">
+          <NotificationHoursEditor initial={digestTable()} />
+        </NotificationsProvider>
+      )
+    } finally {
+      Object.assign(globalThis, saved)
+    }
+    assert.include(html, 'data-inbox-hours=""')
+    assert.include(html, 'Monday')
+  })
+})
+
+test.group('NotificationPreferences | notification hours', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  // Fails if the table does not bring the editor below it, or an older
+  // server's table does.
+  test('below the table, only with notificationHours', async ({ assert }) => {
+    const { root } = await editor(digestTable(), { element: <NotificationPreferences /> })
+    const table = root.querySelector('table')!
+    const hoursEditor = root.querySelector('[data-inbox-hours]')!
+    assert.equal(
+      table.compareDocumentPosition(hoursEditor) & Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+    cleanup()
+    getNotificationsClient()?.destroy()
+    const without = await editor(digestTable({ notificationHours: null }), {
+      element: <NotificationPreferences />,
+    })
+    assert.isNull(without.root.querySelector('[data-inbox-hours]'))
+  })
+
+  // Fails if a table with every category locked (the "empty" text) hides
+  // the hours, which still apply to the user.
+  test('every category locked: the empty text, and the editor all the same', async ({ assert }) => {
+    const { root } = await editor(digestTable({ allLocked: true }), {
+      element: <NotificationPreferences />,
+    })
+    assert.isNotNull(root.querySelector('[data-inbox-preferences-empty]'))
+    assert.isNotNull(root.querySelector('[data-inbox-hours]'))
+  })
+
+  // Fails if the component's `hoursLabels` do not reach the editor.
+  test('hoursLabels reach the editor', async ({ assert }) => {
+    const { $ } = await editor(digestTable(), {
+      element: <NotificationPreferences hoursLabels={{ title: 'Quiet hours' }} />,
+    })
+    assert.equal($('[data-inbox-hours-title]')!.textContent, 'Quiet hours')
+  })
+})

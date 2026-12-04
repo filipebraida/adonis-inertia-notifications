@@ -1,0 +1,435 @@
+// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification hours editor), MIT, © Protone Media B.V.
+import { useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
+
+import type { InboxWeekday, PreferencesResponse } from '../../wire.js'
+import type { NotificationHoursChange, PreferencesInvalid } from '../core/preferences_store.js'
+import { cn } from '../ui/cn.js'
+import {
+  NOTIFICATION_HOURS_LABEL_KEYS,
+  addRange,
+  dayProblem,
+  hoursView,
+  removeRange,
+  setRange,
+  toggleDay,
+  type HoursDays,
+  type NotificationHoursLabels,
+} from '../ui/notification_hours.js'
+import * as styles from './classes.js'
+import type { PreferencesClasses } from './classes.js'
+import { useLabels, useLocale } from './notifications_provider.js'
+import { usePreferences } from './use_preferences.js'
+
+/** Class names added to the parts of the editor. */
+export type NotificationHoursClasses = Pick<
+  PreferencesClasses,
+  'hours' | 'label' | 'description' | 'switch' | 'time' | 'error'
+>
+
+export interface NotificationHoursEditorProps {
+  /**
+   * The table the page already has (the answer of `GET /preferences`), so
+   * the server renders the editor and the browser starts with it. The
+   * current table loads after mount all the same.
+   */
+  initial?: PreferencesResponse | null
+  /** Texts, in place of the `inbox_preferences_hours*` translations. */
+  labels?: NotificationHoursLabels
+  /** Class names added to the parts of the editor. */
+  classes?: NotificationHoursClasses
+  /** The language of the weekday names. The provider's when left out. */
+  locale?: string
+}
+
+const NO_CLASSES: NotificationHoursClasses = {}
+
+/** Where the focus goes after a range is added or removed. */
+type Refocus = { day: InboxWeekday; kind: 'added' | 'removed'; index: number }
+
+/**
+ * The editor itself, for a table that has `notificationHours`: shared by
+ * `<NotificationPreferences>` (below its table) and
+ * `<NotificationHoursEditor>`.
+ *
+ * @internal
+ */
+export function HoursEditor({
+  data,
+  invalid,
+  setNotificationHours,
+  labels,
+  classes,
+  locale,
+}: {
+  data: PreferencesResponse
+  invalid: Readonly<Record<string, PreferencesInvalid>> | undefined
+  setNotificationHours: (change: NotificationHoursChange) => Promise<void>
+  labels: NotificationHoursLabels | undefined
+  classes: NotificationHoursClasses
+  locale: string | undefined
+}) {
+  const idBase = useId()
+  const root = useRef<HTMLDivElement>(null)
+  // The ranges of a day as typed, while its focus stays in it or while
+  // they are not a valid day: the store sorts what it saves, and a range
+  // must not move under the field being typed in; a range being typed is
+  // not saved, and stays with its error.
+  const [drafts, setDrafts] = useState<Partial<HoursDays>>({})
+  const refocus = useRef<Refocus | null>(null)
+
+  const hours = data.notificationHours!
+  const days: HoursDays = { ...hours.days, ...drafts }
+  const view = hoursView({ enabled: hours.enabled, days }, labels, locale, invalid, {
+    timezone: data.timezone,
+    digests: Array.isArray(data.frequencies),
+  })
+
+  useLayoutEffect(() => {
+    const target = refocus.current
+    if (target === null) return
+    refocus.current = null
+    const day = root.current?.querySelector(`[data-inbox-hours-day="${target.day}"]`)
+    if (!day) return
+    const pick = (selector: string) => [...day.querySelectorAll<HTMLElement>(selector)]
+    const removes = pick('[data-inbox-hours-remove]')
+    // Added: the new range's start. Removed: the remove button now in its
+    // place (or the last one), else the day's add button, else its switch.
+    const next =
+      target.kind === 'added'
+        ? pick('[data-inbox-hours-start]')[target.index]
+        : (removes[Math.min(target.index, removes.length - 1)] ??
+          pick('[data-inbox-hours-add]')[0] ??
+          pick('[data-inbox-hours-day-switch]')[0])
+    next?.focus()
+  })
+
+  /**
+   * Shows the day's new ranges and saves them once they make a valid day.
+   * `typed`: from a time field, kept as a draft while the day has focus.
+   */
+  const edit = (day: InboxWeekday, next: HoursDays, typed: boolean) => {
+    if (next === days) return
+    const ranges = next[day]
+    if (typed || drafts[day] !== undefined) setDrafts((current) => ({ ...current, [day]: ranges }))
+    if (dayProblem(ranges) === null) void setNotificationHours({ days: { [day]: ranges } })
+  }
+
+  // The focus left a day: its draft goes, unless it is not a valid day yet.
+  const leaveDay = (day: InboxWeekday) => (event: FocusEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    const draft = drafts[day]
+    if (draft === undefined || dayProblem(draft) !== null) return
+    setDrafts(({ [day]: _gone, ...rest }) => rest)
+  }
+
+  const titleId = `${idBase}-title`
+  const descriptionId = `${idBase}-description`
+  const enableReasonId = `${idBase}-enable-reason`
+  const errorId = `${idBase}-error`
+  const zoneErrorId = `${idBase}-zone-error`
+
+  return (
+    <div
+      ref={root}
+      role="group"
+      aria-labelledby={titleId}
+      data-inbox-hours=""
+      data-state={view.enabled ? 'on' : 'off'}
+      className={cn(styles.hoursClass, classes.hours)}
+    >
+      <div className={styles.hoursHeaderClass}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={view.enabled}
+          aria-labelledby={titleId}
+          // Not `disabled`: in the tab order, so its reason is heard.
+          aria-disabled={!view.canEnable || undefined}
+          aria-describedby={
+            [view.enableReason && enableReasonId, view.error && errorId]
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
+          data-inbox-hours-switch=""
+          className={cn(styles.switchClass, classes.switch)}
+          onClick={() => {
+            if (view.canEnable) void setNotificationHours({ enabled: !view.enabled })
+          }}
+        >
+          <span aria-hidden="true" className={styles.switchThumbClass} />
+        </button>
+        <div className={styles.hoursTextClass}>
+          <span
+            id={titleId}
+            data-inbox-hours-title=""
+            className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+          >
+            {view.title}
+          </span>
+          <span
+            id={descriptionId}
+            data-inbox-hours-description=""
+            className={cn(styles.preferencesDescriptionClass, classes.description)}
+          >
+            {view.description}
+          </span>
+          {view.zone && (
+            <span
+              data-inbox-hours-zone=""
+              className={cn(styles.preferencesDescriptionClass, classes.description)}
+            >
+              {view.zone}
+            </span>
+          )}
+          {view.enableReason && (
+            <span
+              id={enableReasonId}
+              data-inbox-hours-enable-reason=""
+              className={cn(styles.preferencesReasonClass, classes.description)}
+            >
+              {view.enableReason}
+            </span>
+          )}
+          {view.error && (
+            <span
+              id={errorId}
+              role="alert"
+              data-inbox-hours-error=""
+              className={cn(styles.preferencesFieldErrorClass, classes.error)}
+            >
+              {view.error}
+            </span>
+          )}
+          {view.zoneError && (
+            <span
+              id={zoneErrorId}
+              role="alert"
+              data-inbox-hours-zone-error=""
+              className={cn(styles.preferencesFieldErrorClass, classes.error)}
+            >
+              {view.zoneError}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className={styles.hoursDaysClass}>
+        {view.days.map((day) => {
+          const dayId = `${idBase}-${day.day}`
+          const dayErrorId = `${dayId}-error`
+          const turnOffId = `${dayId}-turn-off`
+          const addReasonId = `${dayId}-add-reason`
+          const switchDisabled = day.on && !day.canTurnOff
+          return (
+            <div
+              key={day.day}
+              role="group"
+              aria-labelledby={`${dayId}-name`}
+              data-inbox-hours-day={day.day}
+              data-state={day.on ? 'on' : 'off'}
+              className={styles.hoursDayClass}
+              onBlur={leaveDay(day.day)}
+            >
+              <div className={styles.hoursDayNameClass}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={day.on}
+                  aria-label={day.label}
+                  aria-disabled={switchDisabled || undefined}
+                  aria-describedby={day.turnOffReason ? turnOffId : undefined}
+                  data-inbox-hours-day-switch=""
+                  className={cn(styles.switchClass, classes.switch)}
+                  onClick={() => {
+                    if (!switchDisabled) edit(day.day, toggleDay(days, day.day), false)
+                  }}
+                >
+                  <span aria-hidden="true" className={styles.switchThumbClass} />
+                </button>
+                <div className={styles.hoursTextClass}>
+                  <span
+                    id={`${dayId}-name`}
+                    className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+                  >
+                    {day.name}
+                  </span>
+                  {day.turnOffReason && (
+                    <span
+                      id={turnOffId}
+                      data-inbox-hours-day-reason=""
+                      className={cn(styles.preferencesReasonClass, classes.description)}
+                    >
+                      {day.turnOffReason}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {day.on ? (
+                <div className={styles.hoursRangesClass}>
+                  {day.ranges.map((range, index) => {
+                    const endTextId = `${dayId}-${index}-end-text`
+                    const extra = range.endText !== range.end
+                    const describe = (more: string | false) =>
+                      [day.error && dayErrorId, more].filter(Boolean).join(' ') || undefined
+                    const last = index === day.ranges.length - 1
+                    return (
+                      <div
+                        key={range.id}
+                        data-inbox-hours-range={range.id}
+                        className={styles.hoursRangeClass}
+                      >
+                        <input
+                          type="time"
+                          required
+                          value={range.start}
+                          aria-label={range.startLabel}
+                          aria-invalid={day.error !== null || undefined}
+                          aria-describedby={describe(false)}
+                          data-inbox-hours-start=""
+                          className={cn(styles.preferencesControlClass, classes.time)}
+                          onChange={(event) =>
+                            edit(
+                              day.day,
+                              setRange(days, day.day, index, { start: event.target.value }),
+                              true
+                            )
+                          }
+                        />
+                        <span aria-hidden="true">–</span>
+                        <input
+                          type="time"
+                          required
+                          value={range.end}
+                          aria-label={range.endLabel}
+                          aria-invalid={day.error !== null || undefined}
+                          aria-describedby={describe(extra && endTextId)}
+                          data-inbox-hours-end=""
+                          className={cn(styles.preferencesControlClass, classes.time)}
+                          onChange={(event) =>
+                            edit(
+                              day.day,
+                              setRange(days, day.day, index, { end: event.target.value }),
+                              true
+                            )
+                          }
+                        />
+                        {extra && (
+                          <span
+                            id={endTextId}
+                            data-inbox-hours-end-text=""
+                            className={styles.hoursEndTextClass}
+                          >
+                            {range.endText}
+                          </span>
+                        )}
+                        {/* One range is turned off by the day's switch, as in the reference. */}
+                        {day.ranges.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={range.removeLabel}
+                            aria-disabled={!range.canRemove || undefined}
+                            data-inbox-hours-remove=""
+                            className={styles.itemSecondaryActionClass}
+                            onClick={() => {
+                              if (!range.canRemove) return
+                              refocus.current = { day: day.day, kind: 'removed', index }
+                              edit(day.day, removeRange(days, day.day, index), false)
+                            }}
+                          >
+                            {view.remove}
+                          </button>
+                        )}
+                        {last && (
+                          <button
+                            type="button"
+                            aria-label={day.addLabel}
+                            aria-disabled={!day.canAdd || undefined}
+                            aria-describedby={day.addReason ? addReasonId : undefined}
+                            data-inbox-hours-add=""
+                            className={styles.itemSecondaryActionClass}
+                            onClick={() => {
+                              if (!day.canAdd) return
+                              refocus.current = { day: day.day, kind: 'added', index: index + 1 }
+                              edit(day.day, addRange(days, day.day), false)
+                            }}
+                          >
+                            {view.add}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {day.addReason && (
+                    <span
+                      id={addReasonId}
+                      data-inbox-hours-add-reason=""
+                      className={cn(styles.preferencesReasonClass, classes.description)}
+                    >
+                      {day.addReason}
+                    </span>
+                  )}
+                  {day.error && (
+                    <span
+                      id={dayErrorId}
+                      role="alert"
+                      data-inbox-hours-day-error=""
+                      className={cn(styles.preferencesFieldErrorClass, classes.error)}
+                    >
+                      {day.error}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <p data-inbox-hours-off="" className={styles.hoursOffClass}>
+                  {day.off}
+                  {day.error && (
+                    <span
+                      id={dayErrorId}
+                      role="alert"
+                      data-inbox-hours-day-error=""
+                      className={cn(styles.preferencesFieldErrorClass, classes.error)}
+                    >
+                      {day.error}
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The notification hours editor on its own: what `<NotificationPreferences>`
+ * shows below its table, for an app that wants it elsewhere. A switch that
+ * turns the hours on or off, and a row per weekday with its ranges, each
+ * change saved at once (and put back, with the error toast and the
+ * refusal by its day, when it cannot be). Renders nothing while the app
+ * offers no preferences or no notification hours (no `notificationHours`
+ * in the table, also from an older server), and nothing before the table
+ * loaded.
+ */
+export function NotificationHoursEditor({
+  initial,
+  labels: labelsProp,
+  classes = NO_CLASSES,
+  locale: localeProp,
+}: NotificationHoursEditorProps) {
+  const preferences = usePreferences({ initial })
+  const labels = useLabels(labelsProp, NOTIFICATION_HOURS_LABEL_KEYS)
+  const locale = useLocale(localeProp)
+  const data = preferences.data
+  if (!preferences.enabled || !data?.notificationHours) return null
+  return (
+    <HoursEditor
+      data={data}
+      invalid={preferences.invalid}
+      setNotificationHours={preferences.setNotificationHours}
+      labels={labels}
+      classes={classes}
+      locale={locale}
+    />
+  )
+}

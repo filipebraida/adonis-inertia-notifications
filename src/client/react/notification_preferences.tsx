@@ -30,8 +30,13 @@ import {
   pushLabel,
   type PushLabels,
 } from '../ui/push_device.js'
+import {
+  NOTIFICATION_HOURS_LABEL_KEYS,
+  type NotificationHoursLabels,
+} from '../ui/notification_hours.js'
 import * as styles from './classes.js'
 import type { PreferencesClasses } from './classes.js'
+import { HoursEditor } from './notification_hours_editor.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
@@ -52,6 +57,12 @@ export interface NotificationPreferencesProps {
    * push control.
    */
   labels?: PreferencesLabels & PushLabels
+  /**
+   * Texts of the notification hours editor below the table, in place of
+   * the `inbox_preferences_hours*` translations (apart, as both have a
+   * `title`).
+   */
+  hoursLabels?: NotificationHoursLabels
   /** Class names added to the parts of the component. */
   classes?: PreferencesClasses
   /**
@@ -310,6 +321,7 @@ export function PushDevices({ labels: labelsProp, classes, locale }: PushDevices
 export function NotificationPreferences({
   initial,
   labels: labelsProp,
+  hoursLabels: hoursLabelsProp,
   classes = NO_CLASSES,
   locale: localeProp,
   renderCategory,
@@ -321,6 +333,7 @@ export function NotificationPreferences({
   // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, LABEL_KEYS)
   const locale = useLocale(localeProp)
+  const hoursLabels = useLabels(hoursLabelsProp, NOTIFICATION_HOURS_LABEL_KEYS)
   // The element ids of the frequency menus' reasons and errors.
   const idBase = useId()
   // Only a reload the user asked for (the retry) shows progress: the load
@@ -402,6 +415,21 @@ export function NotificationPreferences({
   }
 
   // A reload that failed while a table (or the empty text) stays on screen.
+  // Stage 6: the notification hours editor, below the table (or the
+  // "empty" text: the hours apply also when no category can change), only
+  // while the table has `notificationHours`.
+  const hoursData = preferences.data
+  const hoursEditor = hoursData?.notificationHours ? (
+    <HoursEditor
+      data={hoursData}
+      invalid={preferences.invalid}
+      setNotificationHours={preferences.setNotificationHours}
+      labels={hoursLabels}
+      classes={classes}
+      locale={locale}
+    />
+  ) : null
+
   const reloadError = view.error && (
     <div
       data-inbox-preferences-reload-error=""
@@ -419,6 +447,7 @@ export function NotificationPreferences({
         <div data-inbox-preferences-empty="" className={styles.stateClass}>
           {renderEmpty ? renderEmpty() : <p>{view.text}</p>}
         </div>
+        {hoursEditor}
         <PushDeviceControl labels={labels} classes={classes} locale={locale} />
       </>
     )
@@ -643,6 +672,7 @@ export function NotificationPreferences({
           ))}
         </table>
       </div>
+      {hoursEditor}
       <PushDeviceControl labels={labels} classes={classes} locale={locale} />
     </>
   )
