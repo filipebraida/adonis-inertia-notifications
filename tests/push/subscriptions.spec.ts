@@ -337,6 +337,20 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.deepEqual(replica.hidden, [])
   })
 
+  // Stage 6 final review Minor 4. Fails if `hasDevices` reads a replica: a
+  // device subscribed within the replica's lag would get no held push.
+  test('hasDevices reads the write connection, never a lagging replica', async ({ assert }) => {
+    const { db, push, store } = await setup()
+    await store(me)
+    const replica = replicaBehind(db, ['inbox_push_subscriptions'])
+    try {
+      assert.isTrue(await push.hasDevices(me))
+    } finally {
+      replica.restore()
+    }
+    assert.deepEqual(replica.hidden, [])
+  })
+
   test("removes the previous subscription of this browser, only when it is the owner's", async ({
     assert,
   }) => {

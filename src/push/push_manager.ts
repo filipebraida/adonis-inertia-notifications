@@ -969,10 +969,14 @@ export class PushManager {
     return affected(deleted)
   }
 
-  /** Whether the person has any device. */
+  /**
+   * Whether the person has any device. Read on the write connection: a
+   * push is held only for a person with a device, so a read replica that
+   * has not seen a subscribe yet would drop that person's held push.
+   */
   async hasDevices(target: NotifiableRef): Promise<boolean> {
     const row = await this.db
-      .connection()
+      .connection(undefined, { mode: 'write' })
       .from(this.config.pushTable)
       .where(personScope(target))
       .select('id')
