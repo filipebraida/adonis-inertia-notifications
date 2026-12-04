@@ -124,6 +124,53 @@ test.group('announcements | told on the announcement channels', (group) => {
     assert.lengthOf(announcements(), 1)
   })
 
+  // Task 4 review I-1. Fails if a savepoint's release tells the pages: they
+  // would fetch before the outer commit, get a 404 and drop it for good.
+  test('in a nested transaction: sent after the outermost commit, never at the release', async ({
+    assert,
+  }) => {
+    const { db, manager, announcements } = await setup()
+    const outer = await db.transaction()
+    // An assertion failing with the transaction open would hang the teardown.
+    let sentAtRelease: number
+    let published: { id: string }
+    try {
+      const inner = await outer.transaction()
+      published = await manager.announcements.publish(
+        InboxMessage.make('Nested').useTransaction(inner)
+      )
+      await inner.commit()
+      await new Promise((r) => setTimeout(r, 0))
+      sentAtRelease = announcements().length
+    } catch (error) {
+      await outer.rollback()
+      throw error
+    }
+    await outer.commit()
+    assert.equal(sentAtRelease, 0)
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(
+      announcements().map((entry) => entry.payload),
+      [{ event: 'announcement', id: published.id, action: 'published' }]
+    )
+  })
+
+  test('in a nested transaction whose outer one rolls back: nothing is sent', async ({
+    assert,
+  }) => {
+    const { db, manager, announcements } = await setup()
+    const kept = await manager.announcements.publish(InboxMessage.make('Kept'))
+    const before = announcements().length
+    const outer = await db.transaction()
+    const inner = await outer.transaction()
+    await manager.announcements.publish(InboxMessage.make('Nested').useTransaction(inner))
+    await manager.announcements.update(kept.id, InboxMessage.make('Edit').useTransaction(inner))
+    await inner.commit()
+    await outer.rollback()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.lengthOf(announcements(), before)
+  })
+
   test('a key published again sends nothing more', async ({ assert }) => {
     const { manager, announcements } = await setup()
     await manager.announcements.publish(InboxMessage.make('Once'), { key: 'k' })

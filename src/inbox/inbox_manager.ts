@@ -133,6 +133,7 @@ import { PushManager } from '../push/push_manager.js'
 import { DigestManager, type HeldChange } from '../digests/digest_manager.js'
 import { AnnouncementManager } from '../announcements/announcement_manager.js'
 import { serializeAnnouncement } from '../announcements/serializer.js'
+import { isNested, rootTransaction } from './transactions.js'
 import {
   applyAnnouncementState,
   pendingAnnouncements,
@@ -408,28 +409,9 @@ const RELOOKUP_ATTEMPTS = 5
 /** What a write on a locked row returns when it changed nothing: the row moved or went. */
 const MOVED: unique symbol = Symbol('moved')
 
-/**
- * Whether a transaction is nested (a savepoint): its `after('commit')`
- * hooks run when it is released, with the outer transaction still open.
- */
-function isNested(trx: TransactionClientContract): boolean {
-  return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
-}
-
 /** Whether a query client is a transaction that already ended (committed or rolled back). */
 function finished(client: QueryClientContract): boolean {
   return client.isTransaction && (client as TransactionClientContract).isCompleted === true
-}
-
-/**
- * The outermost transaction of a savepoint, as knex holds it: its
- * `executionPromise` settles once it committed or rolled back.
- */
-function rootTransaction(trx: TransactionClientContract): { executionPromise: Promise<unknown> } {
-  type Knex = { parentTransaction?: Knex; executionPromise: Promise<unknown> }
-  let current = trx.knexClient as unknown as Knex
-  while (current.parentTransaction) current = current.parentTransaction
-  return current
 }
 
 /**

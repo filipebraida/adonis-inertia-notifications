@@ -13,6 +13,7 @@ import {
   E_INBOX_INVALID_MESSAGE,
 } from '../errors.js'
 import type { InboxMessage } from '../inbox/inbox_message.js'
+import { afterOutermostCommit, isNested } from '../inbox/transactions.js'
 import {
   checkFieldLengths,
   MAX_OWNER_LENGTH,
@@ -529,14 +530,20 @@ export class AnnouncementManager {
     return (await query('id')) ?? query('unique_key')
   }
 
-  /** `#announce`, once `trx` (if any) committed; nothing on a rollback. */
+  /** `#announce`, once `trx` (if any) and its outermost transaction committed; nothing on a rollback. */
   async #announceAfter(
     trx: TransactionClientContract | null,
     message: AnnouncementMessage,
     tenants: Array<string | null>
   ): Promise<void> {
     if (trx === null) return this.#announce(message, tenants)
-    trx.after('commit', () => this.#announce(message, tenants))
+    // A savepoint's release is no commit: the pages would fetch it before
+    // the outer transaction commits, get a 404 and drop it for good. Told
+    // once the outermost one committed; nothing on any rollback.
+    trx.after('commit', () => {
+      if (!isNested(trx)) return this.#announce(message, tenants)
+      afterOutermostCommit(trx, () => void this.#announce(message, tenants))
+    })
   }
 
   /**
