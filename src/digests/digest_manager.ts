@@ -1178,12 +1178,15 @@ export class DigestManager {
    */
   async #retryLater(context: RunContext, items: HeldItem[]) {
     if (items.length === 0) return
+    // Each item counts its own tries (Task 7 review m-3): a fresh item does
+    // not take on a failing one's, and is not pruned with it. The wait
+    // follows the most tried, so the owner's items go out together.
     const attempts = Math.max(0, ...items.map((item) => item.attempts)) + 1
     const next = new Date(context.now.getTime() + retryDelayMs(attempts))
     try {
       await this.#mine(context, items).update({
         send_at: sqlDateTime(context.client, next),
-        attempts,
+        attempts: context.client.raw('?? + 1', ['attempts']),
         claimed_by: null,
         claimed_until: null,
       })

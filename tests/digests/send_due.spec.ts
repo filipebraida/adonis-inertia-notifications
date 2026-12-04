@@ -661,6 +661,39 @@ test.group('sendDue | failures', (group) => {
     assert.equal(claim.sendAt, '2027-01-14T09:07:00.000Z')
   })
 
+  // Task 7 review m-3. Fails if a fresh item inherits the tries of a
+  // failing item of the same owner (and is pruned with it), or if the
+  // wait does not follow the item that failed most.
+  test('each item counts its own tries; the wait follows the most tried', async ({ assert }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: () => {
+          throw new Error('gone')
+        },
+      })
+    )
+    const old = v7()
+    await app.manager.hold(me, heldItem(old), null)
+    await app.db.from(app.manager.config.digestTable).where('send_id', old).update({ attempts: 5 })
+    await app.manager.hold(me, heldItem(v7()), null)
+
+    assert.include(await app.sendDue(THURSDAY_8), { failed: 1 })
+    const rows = await app.db
+      .from(app.manager.config.digestTable)
+      .orderBy('id')
+      .select('attempts', 'send_id')
+    assert.deepEqual(
+      rows.map((row: any) => Number(row.attempts)),
+      [6, 1]
+    )
+    const claims = await app.claims()
+    // 2^(6-1) = 32 minutes, from the most tried.
+    assert.deepEqual(
+      claims.map((claim) => claim.sendAt),
+      ['2027-01-14T08:32:00.000Z', '2027-01-14T08:32:00.000Z']
+    )
+  })
+
   // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
   test('timezoneOf and localeOf that throw: the default zone and locale, logged', async ({
     assert,
