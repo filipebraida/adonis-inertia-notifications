@@ -157,4 +157,59 @@ test.group('sendDue | two senders', (group) => {
     const claims = await app.claims()
     assert.isTrue(claims.every((claim) => claim.claimedBy === null))
   })
+
+  // Task 6 review m-1. Fails if a run whose lease on an owner was taken
+  // over (it ran longer than the lease) still sends that owner, which the
+  // other run sends too.
+  test('a run checks its lease before each owner and leaves one taken over', async ({ assert }) => {
+    const app = await heldFor(['1', '2'])
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    const other = v7()
+    let first = true
+    hooks.beforeForget(async () => {
+      if (!first) return
+      first = false
+      // Another sender takes owner 2 over, as after this run's lease ended.
+      await app.db
+        .from(app.manager.config.digestTable)
+        .where('notifiable_id', '2')
+        .update({ claimed_by: other })
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { owners: 2, sent: 1 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    assert.deepEqual(
+      app.digests().map((mail) => mail.to),
+      ['1@x.test']
+    )
+    const [left] = await app.claims()
+    assert.equal(left.claimedBy, other)
+  })
+
+  // Task 6 review m-1. Fails if the lease is not renewed before each owner:
+  // the claim of an owner not yet reached would end at the first one's.
+  test('each owner is sent under a lease renewed from the run clock', async ({ assert }) => {
+    const app = await heldFor(['1', '2'])
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let seen: Awaited<ReturnType<typeof app.claims>> = []
+    let calls = 0
+    hooks.beforeForget(async () => {
+      if (++calls === 1) {
+        // Five minutes go by while owner 1 is sent.
+        app.setNow('2027-01-14T08:05:00Z')
+        return
+      }
+      seen = await app.claims()
+    })
+    app.setNow(THURSDAY_8)
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 2 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const owner2 = seen.find((claim) => claim.claimedBy !== null)!
+    assert.equal(owner2.claimedUntil, '2027-01-14T08:15:00.000Z')
+  })
 })

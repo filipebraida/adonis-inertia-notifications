@@ -281,6 +281,7 @@ export class DigestManager {
     const notification = await this.notificationClass()
     const client = this.db.connection(undefined, { mode: 'write' })
     const token = v7()
+    const startedAt = this.host.now()
 
     await this.#claim(client, token, now, limit, digests)
     const claimed = await this.#readClaimed(client, token)
@@ -301,11 +302,22 @@ export class DigestManager {
       people: new Map(),
       translations: new Map(),
       handled: new Set(),
+      startedAt,
       run,
     }
     for (const items of byOwner.values()) {
       const owner = items[0].owner
       try {
+        // The lease again, before each owner (Task 6 review m-1): a run
+        // slower than its lease leaves an owner another run took over.
+        if (!(await this.#renew(context, items))) {
+          this.#log(
+            'warn',
+            { owner: whoOf(owner), items: items.map((item) => item.id) },
+            'adonis-inertia-notifications: the claim of a digest ended before its turn and another run has it; left to that run'
+          )
+          continue
+        }
         await this.#sendOwner(context, owner, items)
       } catch (error) {
         run.failed++
@@ -900,6 +912,21 @@ export class DigestManager {
     return translation
   }
 
+  /**
+   * Renews this run's lease on `items` from the run's clock (its `now`
+   * plus the time the manager's clock says went by); `false` when another
+   * run holds any of them now (this run's lease ended and was taken over).
+   */
+  async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
+    const elapsed = Math.max(0, this.host.now() - context.startedAt)
+    const until = new Date(context.now.getTime() + elapsed + context.digests.lease * 1000)
+    await this.#mine(context, items).update({ claimed_until: sqlDateTime(context.client, until) })
+    // Counted by a read: MySQL's affected rows leave out a row whose value
+    // did not change (a renewal at the instant of the claim).
+    const mine = await this.#mine(context, items).count('* as total')
+    return Number(mine[0]?.total) === items.length
+  }
+
   /** The given items of this run's claim. */
   #mine(context: RunContext, items: HeldItem[]) {
     return context.client
@@ -973,6 +1000,8 @@ type RunContext = {
   translations: Map<string, Promise<Translation>>
   /** Items a channel already sent, put back or forgot: an owner's later error leaves them. */
   handled: Set<number>
+  /** The manager's clock when the run started: the run's `now` plus what went by since renews a lease. */
+  startedAt: number
   run: InboxDigestRun
 }
 
