@@ -870,3 +870,535 @@ test.group('Preferences | the push column', (group) => {
     assert.deepEqual(await keys(), ['inbox', 'mail'])
   })
 })
+
+/**
+ * Digests, notification hours and the time zone in the preferences
+ * (Task 3 of Stage 6), after the reference's
+ * `REF/src/Concerns/UpdatesPreferences.php` and
+ * `REF/tests/NotificationHoursTest.php:415,447`. The frequency is per
+ * owner and tenant, on the `(category, '*')` row; the hours and the zone
+ * are the person's, on the `('*', '*')` row of tenant `''` (decision 1).
+ */
+const HOURS_DAYS = {
+  monday: ['07:00-22:00'],
+  tuesday: ['07:00-22:00'],
+  wednesday: ['07:00-22:00'],
+  thursday: ['07:00-22:00'],
+  friday: ['07:00-22:00'],
+  saturday: ['09:00-12:00'],
+  sunday: [],
+}
+
+const DIGESTS: InboxConfig = {
+  categories: {
+    billing: { label: 'Billing', digest: true },
+    comments: { label: 'Comments', channels: ['inbox'] },
+    security: { label: 'Security', locked: true },
+    team: { label: 'Team', digest: true },
+    product: { label: 'Product updates' },
+  },
+  preferences: {
+    channels: {
+      inbox: { label: 'In the app', via: ['inbox', 'database'] },
+      mail: { label: 'Email' },
+    },
+  },
+  digests: {
+    url: 'https://app.acme.test',
+    notifiableOf: () => null,
+    frequencies: ['daily', 'weekly'],
+    timezone: 'Europe/Lisbon',
+  },
+  notificationHours: { days: { saturday: ['09:00-12:00'], sunday: [] } },
+}
+
+/** The settings of the person's `('*', '*')` row of tenant `''`, parsed. */
+async function personSettings(db: Awaited<ReturnType<typeof setup>>['db'], target = me) {
+  const row = await db
+    .from('inbox_preferences')
+    .where({
+      notifiable_type: target.type,
+      notifiable_id: target.id,
+      tenant_id: '',
+      category: '*',
+      channel: '*',
+    })
+    .select('settings')
+    .first()
+  if (!row || row.settings === null) return null
+  return typeof row.settings === 'string' ? JSON.parse(row.settings) : row.settings
+}
+
+/** The frequency of each category in a response. */
+function frequencies(response: { categories: Array<{ key: string; frequency: unknown }> }) {
+  return Object.fromEntries(response.categories.map((c) => [c.key, c.frequency]))
+}
+
+test.group('Preferences | digests and hours, listing', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a digest channel or a frequency is not marked, a category
+  // without a digest gets one, or a new key is missing.
+  test('lists the digest channels, the frequencies, the hours and the zone', async ({ assert }) => {
+    const { manager } = await setup(DIGESTS)
+    const table = await manager.preferencesFor(me)
+
+    assert.deepEqual(
+      table.channels.map((c) => [c.key, c.digest]),
+      [
+        ['inbox', false],
+        ['mail', true],
+      ]
+    )
+    assert.deepEqual(frequencies(table), {
+      billing: 'instant',
+      comments: null,
+      security: null,
+      team: 'instant',
+      product: null,
+    })
+    assert.deepEqual(table.frequencies, ['instant', 'daily', 'weekly'])
+    // Off until the person turns them on, with the config's days.
+    assert.deepEqual(table.notificationHours, { enabled: false, days: HOURS_DAYS })
+    assert.isNull(table.timezone)
+  })
+
+  // Fails if digests without hours list hours, or hours without digests
+  // list frequencies (feature off = key absent, not null).
+  test('each feature adds only its own keys', async ({ assert }) => {
+    const onlyDigests = await setup({ ...DIGESTS, notificationHours: false })
+    const a = await onlyDigests.manager.preferencesFor(me)
+    assert.notProperty(a, 'notificationHours')
+    assert.deepEqual(a.frequencies, ['instant', 'daily', 'weekly'])
+    assert.property(a, 'timezone')
+
+    const withoutDigests = { ...DIGESTS, digests: false as const }
+    const onlyHours = await setup({
+      ...withoutDigests,
+      categories: { ...DIGESTS.categories, billing: { label: 'Billing' }, team: { label: 'Team' } },
+    })
+    const b = await onlyHours.manager.preferencesFor(me)
+    assert.notProperty(b, 'frequencies')
+    assert.deepEqual(frequencies(b), {
+      billing: null,
+      comments: null,
+      security: null,
+      team: null,
+      product: null,
+    })
+    assert.isTrue(b.channels.every((c) => c.digest === false))
+    assert.deepEqual(b.notificationHours, { enabled: false, days: HOURS_DAYS })
+    assert.property(b, 'timezone')
+  })
+
+  // Fails if the listing with digests and hours pays a second query, or the
+  // one without them reads more than before (off = zero cost).
+  test('reads with one query, and without the features as before', async ({ assert }) => {
+    const on = await setup(DIGESTS)
+    await on.manager.setPreferences(meInOrg, {
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true },
+      timezone: 'Asia/Kolkata',
+    })
+    const queries = await on.sqlOf(() => on.manager.preferencesFor(meInOrg))
+    assert.lengthOf(queries, 1)
+    const table = await on.manager.preferencesFor(meInOrg)
+    assert.equal(frequencies(table).billing, 'daily')
+    assert.isTrue(table.notificationHours?.enabled)
+    assert.equal(table.timezone, 'Asia/Kolkata')
+
+    const off = await setup()
+    const plain = await off.sqlOf(() => off.manager.preferencesFor(me))
+    assert.lengthOf(plain, 1)
+    assert.notMatch(plain[0], /settings|\bor\b/i)
+    const listed = await off.manager.preferencesFor(me)
+    assert.deepEqual(Object.keys(listed), ['channels', 'groups', 'categories'])
+    assert.isTrue(listed.channels.every((c) => c.digest === false))
+    assert.isTrue(listed.categories.every((c) => c.frequency === null))
+  })
+
+  // Fails if a frequency the config no longer offers, or a garbled one, is
+  // listed instead of `instant` (REF `ChecksPreferences.php:83-90`).
+  test('a stored frequency that is no longer offered reads as instant', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    const now = sqlDateTime(db.connection(), new Date())
+    for (const [category, frequency] of [
+      ['billing', 'hourly'],
+      ['team', 'weekly'],
+    ]) {
+      await db.table('inbox_preferences').insert({
+        notifiable_type: 'users',
+        notifiable_id: '1',
+        tenant_id: '',
+        category,
+        channel: '*',
+        enabled: null,
+        settings: JSON.stringify({ frequency }),
+        created_at: now,
+        updated_at: now,
+      })
+    }
+    const table = await manager.preferencesFor(me)
+    assert.equal(frequencies(table).billing, 'instant')
+    assert.equal(frequencies(table).team, 'weekly')
+  })
+})
+
+test.group('Preferences | digests and hours, saving', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a frequency is not saved, not read back, or no event says so.
+  test('saves a frequency and reads it back', async ({ assert }) => {
+    const { manager, events } = await setup(DIGESTS)
+    const table = await manager.setPreferences(me, { frequencies: { billing: 'weekly' } })
+    assert.equal(frequencies(table).billing, 'weekly')
+    assert.equal(frequencies(await manager.preferencesFor(me)).billing, 'weekly')
+    assert.deepEqual(events, [
+      { target: me, categories: {}, channels: {}, frequencies: { billing: 'weekly' } },
+    ])
+
+    // Back to instant, then the same again: one more event, not two.
+    await manager.setPreferences(me, { frequencies: { billing: 'instant' } })
+    await manager.setPreferences(me, { frequencies: { billing: 'instant' } })
+    assert.lengthOf(events, 2)
+    assert.equal(frequencies(await manager.preferencesFor(me)).billing, 'instant')
+  })
+
+  // Fails if a frequency not offered, or one for a category without a
+  // digest (locked, no digest channel, unknown), is stored.
+  test('ignores a frequency it cannot save', async ({ assert }) => {
+    const { manager, rows, events } = await setup(DIGESTS)
+    const table = await manager.setPreferences(me, {
+      frequencies: {
+        billing: 'hourly',
+        comments: 'daily',
+        security: 'daily',
+        product: 'daily',
+        marketing: 'daily',
+        team: 'nightly' as never,
+      },
+    })
+    assert.deepEqual(frequencies(table), {
+      billing: 'instant',
+      comments: null,
+      security: null,
+      team: 'instant',
+      product: null,
+    })
+    assert.deepEqual(await rows(), [])
+    assert.deepEqual(events, [])
+  })
+
+  // Fails if the frequency leaks between tenants, or the hours do not
+  // follow the person into every tenant (decision 1).
+  test('the frequency is per tenant, the hours and the zone are the person’s', async ({
+    assert,
+  }) => {
+    const { manager, db } = await setup(DIGESTS)
+    await manager.setPreferences(meInOrg, {
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true, days: { monday: ['09:00-17:00'] } },
+      timezone: 'America/Sao_Paulo',
+    })
+    const inOrg = await manager.preferencesFor(meInOrg)
+    const inNone = await manager.preferencesFor(me)
+    const inOther = await manager.preferencesFor({ ...me, tenantId: 'org-3' })
+    assert.equal(frequencies(inOrg).billing, 'daily')
+    assert.equal(frequencies(inNone).billing, 'instant')
+    assert.equal(frequencies(inOther).billing, 'instant')
+    for (const table of [inOrg, inNone, inOther]) {
+      assert.deepEqual(table.notificationHours, {
+        enabled: true,
+        days: { ...HOURS_DAYS, monday: ['09:00-17:00'] },
+      })
+      assert.equal(table.timezone, 'America/Sao_Paulo')
+    }
+    assert.deepEqual(await personSettings(db), {
+      timezone: 'America/Sao_Paulo',
+      notification_hours: { enabled: true, days: { ...HOURS_DAYS, monday: ['09:00-17:00'] } },
+    })
+    // Another owner is untouched.
+    const theirs = await manager.preferencesFor(sophie)
+    assert.equal(frequencies(theirs).billing, 'instant')
+    assert.deepEqual(theirs.notificationHours, { enabled: false, days: HOURS_DAYS })
+    assert.isNull(theirs.timezone)
+    assert.isNull(await personSettings(db, sophie))
+  })
+
+  // Fails if turning the hours on does not start from the config's days,
+  // a day saved replaces the others, or the ranges are not sorted
+  // (REF `NotificationHoursTest.php:415`).
+  test('hours: on with the config’s days; a day saved keeps the others', async ({ assert }) => {
+    const { manager, events } = await setup(DIGESTS)
+    const on = await manager.setPreferences(me, { notificationHours: { enabled: true } })
+    assert.deepEqual(on.notificationHours, { enabled: true, days: HOURS_DAYS })
+
+    const changed = await manager.setPreferences(me, {
+      notificationHours: { days: { monday: [], tuesday: ['14:00-18:00', '08:00-10:00'] } },
+      timezone: 'Europe/Amsterdam',
+    })
+    const days = { ...HOURS_DAYS, monday: [], tuesday: ['08:00-10:00', '14:00-18:00'] }
+    assert.deepEqual(changed.notificationHours, { enabled: true, days })
+    assert.equal(changed.timezone, 'Europe/Amsterdam')
+
+    // The same again changes nothing, and says nothing.
+    await manager.setPreferences(me, {
+      notificationHours: { days: { tuesday: ['08:00-10:00', '14:00-18:00'] } },
+      timezone: 'Europe/Amsterdam',
+    })
+    assert.deepEqual(
+      events.map((e) => [e.notificationHours, e.timezone]),
+      [
+        [{ enabled: true, days: HOURS_DAYS }, undefined],
+        [{ enabled: true, days }, 'Europe/Amsterdam'],
+      ]
+    )
+  })
+
+  // Fails if a save could leave the hours on with no range in the week, or
+  // stores ranges it should refuse, or half a save (REF :100-112).
+  test('hours: refuses a week without a range while on, and saves nothing', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    const empty = Object.fromEntries(Object.keys(HOURS_DAYS).map((day) => [day, []]))
+    await assert.rejects(
+      () =>
+        manager.setPreferences(me, {
+          notificationHours: { enabled: true, days: empty },
+          frequencies: { billing: 'daily' },
+        }),
+      /at least one range/
+    )
+    assert.isNull(await personSettings(db))
+    assert.equal(frequencies(await manager.preferencesFor(me)).billing, 'instant')
+
+    // Off, an empty week is kept; turning them on is then refused.
+    await manager.setPreferences(me, { notificationHours: { days: empty } })
+    await assert.rejects(
+      () => manager.setPreferences(me, { notificationHours: { enabled: true } }),
+      /at least one range/
+    )
+    for (const days of [
+      { monday: ['7-22'] },
+      { monday: ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00', '09:00-10:00'] },
+    ]) {
+      await assert.rejects(
+        () => manager.setPreferences(me, { notificationHours: { days } }),
+        /notificationHours\.days\.monday/
+      )
+    }
+    for (const timezone of ['Mars/Olympus', '+03:00', '']) {
+      await assert.rejects(() => manager.setPreferences(me, { timezone }), /time zone/)
+    }
+  })
+
+  // Fails if the zone is stored as typed instead of its spelling, or an
+  // alias of the stored zone counts as a change.
+  test('the zone: stored in its spelling; an alias is no change', async ({ assert }) => {
+    const { manager, db, events } = await setup(DIGESTS)
+    await manager.setPreferences(me, { timezone: 'utc' })
+    assert.deepEqual(await personSettings(db), { timezone: 'UTC' })
+    await manager.setPreferences(me, { timezone: 'Asia/Kolkata' })
+    await manager.setPreferences(me, { timezone: 'Asia/Calcutta' })
+    const settings = await personSettings(db)
+    assert.equal(settings.timezone, 'Asia/Kolkata')
+    assert.deepEqual(
+      events.map((e) => e.timezone),
+      ['UTC', 'Asia/Kolkata']
+    )
+  })
+
+  // Fails if the flags Task 7 reschedules from miss a change, or report one
+  // that did not happen.
+  test('reports what changed, for rescheduling', async ({ assert }) => {
+    const { manager } = await setup(DIGESTS)
+    const first = await manager.savePreferences(me, {
+      frequencies: { billing: 'daily', team: 'instant' },
+      notificationHours: { enabled: true },
+      timezone: 'Asia/Tokyo',
+    })
+    assert.deepEqual(first.changed, { frequencies: ['billing'], hours: true, timezone: true })
+    const again = await manager.savePreferences(me, {
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true },
+      timezone: 'Asia/Tokyo',
+    })
+    assert.deepEqual(again.changed, { frequencies: [], hours: false, timezone: false })
+  })
+
+  // Fails if a zone saved while the app's hook answers one is reported as
+  // a change to reschedule from (decision 5: the hook's zone applies).
+  test('a zone saved under the app’s hook is no change to reschedule from', async ({ assert }) => {
+    const { manager, events } = await setup({ ...DIGESTS, timezoneOf: () => 'Asia/Tokyo' })
+    const saved = await manager.savePreferences(me, { timezone: 'Europe/Paris' })
+    assert.deepEqual(saved.changed, { frequencies: [], hours: false, timezone: false })
+    const table = await manager.preferencesFor(me)
+    assert.equal(table.timezone, 'Europe/Paris')
+    assert.equal(await manager.timezoneOf(me), 'Asia/Tokyo')
+    assert.deepEqual(
+      events.map((e) => e.timezone),
+      ['Europe/Paris']
+    )
+  })
+
+  // Fails if a key whose feature is off is stored by a direct call.
+  test('a feature that is off ignores its keys', async ({ assert }) => {
+    const { manager, rows, db, events } = await setup()
+    const table = await manager.setPreferences(me, {
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true },
+      timezone: 'Asia/Tokyo',
+    })
+    assert.notProperty(table, 'frequencies')
+    assert.deepEqual(await rows(), [])
+    assert.isNull(await personSettings(db))
+    assert.deepEqual(events, [])
+  })
+})
+
+test.group('Preferences | hours at the same time', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if one save of a day overwrites another made at the same time
+  // (a read-modify-write without the lock; REF NotificationHoursTest :447).
+  test('two saves of different days at once keep both days', async ({ assert }) => {
+    const { manager } = await setup(DIGESTS)
+    const results = await Promise.allSettled([
+      manager.setPreferences(me, { notificationHours: { days: { monday: ['09:00-17:00'] } } }),
+      manager.setPreferences(meInOrg, {
+        notificationHours: { days: { tuesday: ['10:00-11:00'] } },
+      }),
+      manager.setPreferences(me, { notificationHours: { days: { friday: ['12:00-13:00'] } } }),
+      manager.setPreferences(me, { notificationHours: { enabled: true } }),
+    ])
+    assert.deepEqual(
+      results.map((r) => r.status),
+      Array(4).fill('fulfilled')
+    )
+    const table = await manager.preferencesFor(me)
+    assert.deepEqual(table.notificationHours, {
+      enabled: true,
+      days: {
+        ...HOURS_DAYS,
+        monday: ['09:00-17:00'],
+        tuesday: ['10:00-11:00'],
+        friday: ['12:00-13:00'],
+      },
+    })
+  })
+
+  // Fails if a pause and an hours save at once lose one of them.
+  test('a save of the hours and a pause at once keep both', async ({ assert }) => {
+    const { manager, db } = await setup({ ...DIGESTS, pause: {} })
+    const until = new Date(Date.now() + 3_600_000)
+    const results = await Promise.allSettled([
+      manager.setPreferences(me, { notificationHours: { days: { monday: ['09:00-17:00'] } } }),
+      manager.pause(meInOrg, until),
+      manager.setPreferences(me, { timezone: 'Asia/Tokyo' }),
+    ])
+    assert.deepEqual(
+      results.map((r) => r.status),
+      Array(3).fill('fulfilled')
+    )
+    const settings = await personSettings(db)
+    assert.equal(settings.paused_until, until.toISOString())
+    assert.equal(settings.timezone, 'Asia/Tokyo')
+    assert.deepEqual(settings.notification_hours.days.monday, ['09:00-17:00'])
+  })
+})
+
+test.group('Preferences | timezoneOf and quietState', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the sources are read in another order (decision 5): the app's
+  // hook, the zone saved, `digests.timezone`, then UTC.
+  test('timezoneOf: the hook, then the zone saved, then the config, then UTC', async ({
+    assert,
+  }) => {
+    const zones: Record<string, string | null> = { '1': 'Asia/Kathmandu', '2': null }
+    const { manager } = await setup({
+      ...DIGESTS,
+      timezoneOf: (owner) => zones[owner.id],
+    })
+    assert.equal(await manager.timezoneOf(me), 'Asia/Kathmandu')
+    assert.equal(await manager.timezoneOf(sophie), 'Europe/Lisbon')
+    await manager.setPreferences({ ...sophie, tenantId: 'org-9' }, { timezone: 'utc' })
+    assert.equal(await manager.timezoneOf(sophie), 'UTC')
+    await manager.setPreferences(sophie, { timezone: 'Asia/Tokyo' })
+    assert.equal(await manager.timezoneOf({ ...sophie, tenantId: 'org-3' }), 'Asia/Tokyo')
+
+    const hoursOnly = { ...DIGESTS, digests: false as const }
+    const plain = await setup({
+      ...hoursOnly,
+      categories: { billing: { label: 'Billing' } },
+    })
+    assert.equal(await plain.manager.timezoneOf(me), 'UTC')
+  })
+
+  // Fails if a hook that throws, or answers a zone that is not one, fails
+  // the caller, is not logged, or is logged with more than identifiers.
+  test('timezoneOf: a failing or wrong hook is logged and skipped', async ({ assert }) => {
+    let answer: () => unknown = () => {
+      throw new TypeError('secret detail')
+    }
+    const { app, manager } = await setup({
+      ...DIGESTS,
+      timezoneOf: () => answer() as string,
+    })
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => logged.push(args)) as typeof logger.error
+    logger.warn = ((...args: unknown[]) => logged.push(args)) as typeof logger.warn
+    await manager.setPreferences(meInOrg, { timezone: 'Asia/Tokyo' })
+
+    assert.equal(await manager.timezoneOf(meInOrg), 'Asia/Tokyo')
+    assert.deepEqual(logged[0][0], {
+      owner: { type: 'users', id: '1', tenantId: 'org-9' },
+      err: { name: 'TypeError' },
+    })
+    assert.notInclude(JSON.stringify(logged), 'secret detail')
+
+    answer = async () => '+03:00'
+    assert.equal(await manager.timezoneOf(meInOrg), 'Asia/Tokyo')
+    assert.deepEqual(logged[1][0], { owner: { type: 'users', id: '1', tenantId: 'org-9' } })
+    assert.notInclude(JSON.stringify(logged[1]), '+03:00')
+
+    answer = () => 'europe/paris'
+    assert.equal(await manager.timezoneOf(meInOrg), 'Europe/Paris')
+    assert.lengthOf(logged, 2)
+  })
+
+  // Fails if the state takes more than one read, misses the pause or the
+  // hours, or reports hours the person has not turned on.
+  test('quietState: the pause, the hours and the zone from one read', async ({ assert }) => {
+    const { manager, sqlOf } = await setup({ ...DIGESTS, pause: {} })
+    assert.deepEqual(await manager.quietState(me), {
+      pausedUntil: null,
+      hours: null,
+      timezone: 'Europe/Lisbon',
+    })
+    const until = new Date(Date.now() + 3_600_000)
+    await manager.pause(me, until)
+    await manager.setPreferences(meInOrg, {
+      notificationHours: { enabled: true, days: { monday: ['09:00-17:00'] } },
+      timezone: 'Asia/Kolkata',
+    })
+    let state: Awaited<ReturnType<typeof manager.quietState>> | undefined
+    const queries = await sqlOf(async () => {
+      state = await manager.quietState(meInOrg)
+    })
+    assert.lengthOf(queries, 1)
+    assert.deepEqual(state, {
+      pausedUntil: new Date(Math.floor(until.getTime())),
+      hours: { ...HOURS_DAYS, monday: ['09:00-17:00'] },
+      timezone: 'Asia/Kolkata',
+    })
+  })
+})

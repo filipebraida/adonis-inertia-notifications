@@ -15,6 +15,7 @@ import {
   E_INBOX_IMPORT_ID_TAKEN,
   E_INBOX_INVALID_MESSAGE,
   E_INBOX_INVALID_PAUSE,
+  E_INBOX_INVALID_PREFERENCES,
   E_INBOX_MISSING_TYPE,
   E_INBOX_UNAUTHENTICATED,
   E_INBOX_UNKNOWN_CATEGORY,
@@ -35,6 +36,8 @@ import type {
   InboxItem,
   InboxMuteEntry,
   InboxPreferencesChanged,
+  InboxPreferencesSaved,
+  InboxQuietState,
   InboxResult,
   NotifiableRef,
   PreferencesResponse,
@@ -45,6 +48,7 @@ import type {
   ResolvedPreferenceChannel,
 } from '../types.js'
 import type { InboxMessage } from './inbox_message.js'
+import type { InboxNotificationHours } from '../wire.js'
 import {
   checkFieldLengths,
   isDeadlock,
@@ -74,12 +78,21 @@ import {
   InboxNotification,
   type StoredActor,
 } from './models/inbox_notification.js'
-import { ANY, PUSH_CHANNEL } from '../define_config.js'
+import {
+  ANY,
+  canonicalTimeZone,
+  hoursDayProblem,
+  PUSH_CHANNEL,
+  WEEKDAYS,
+} from '../define_config.js'
+import { normalizeDays } from '../digests/hours.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import {
   activePause,
   changesOf,
   coveredChannels,
+  frequencyChangesOf,
+  type PreferenceFeatures,
   INBOX_CHANNEL,
   isLockedCategory,
   preferenceCategory,
@@ -87,6 +100,10 @@ import {
   offeredPreferences,
   preferencesResponse,
   readSettings,
+  readsSettings,
+  sameZone,
+  savedHours,
+  savedZone,
   StoredPreferences,
   undecided,
   verdict,
@@ -2375,8 +2392,14 @@ export class InboxManager {
   ): Promise<PreferencesResponse> {
     const preferences = this.#offeredPreferences()
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
-    const stored = await this.#storedPreferences(this.db.connection(), target)
-    return preferencesResponse(preferences, stored, translator)
+    const features = this.#features()
+    const stored = await this.#storedPreferences(this.db.connection(), target, features)
+    return preferencesResponse(preferences, stored, translator, features)
+  }
+
+  /** Digests and notification hours, as the config has them (`null` each while off). */
+  #features(): PreferenceFeatures {
+    return { digests: this.config.digests, hours: this.config.notificationHours }
   }
 
   /** The table as offered to users: without a push-only column while push is off. */
@@ -2409,9 +2432,42 @@ export class InboxManager {
   ): Promise<PreferencesResponse> {
     const preferences = this.#offeredPreferences()
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
+    const { stored, saved } = await this.#savePreferences(preferences, target, update)
+    if (!saved) return preferencesResponse(preferences, stored, translator, this.#features())
+    // Read again: a save running alongside may have changed other cells.
+    return this.preferencesFor(target, translator)
+  }
+
+  /**
+   * Saves as `setPreferences` does, and answers what changed that a held
+   * digest depends on (Task 7 reschedules from it). Nothing changes while
+   * preferences are off.
+   *
+   * @internal
+   */
+  async savePreferences(
+    target: NotifiableRef,
+    update: PreferencesUpdate
+  ): Promise<InboxPreferencesSaved> {
+    const preferences = this.#offeredPreferences()
+    if (!preferences) return { changed: { frequencies: [], hours: false, timezone: false } }
+    const { changed } = await this.#savePreferences(preferences, target, update)
+    return { changed }
+  }
+
+  async #savePreferences(
+    preferences: ResolvedInboxPreferences,
+    target: NotifiableRef,
+    update: PreferencesUpdate
+  ) {
+    const features = this.#features()
+    // Checked before anything is written, so a refused save writes nothing.
+    const zone = this.#zoneOfUpdate(update, features)
+    const hoursChange = this.#hoursOfUpdate(update, features)
     const client = this.db.connection()
-    const stored = await this.#storedPreferences(client, target)
+    const stored = await this.#storedPreferences(client, target, features)
     const changes = changesOf(preferences, stored, update)
+    const frequencies = frequencyChangesOf(preferences, stored, update, features.digests)
     const cells: Array<[string, string, boolean]> = [
       ...Object.entries(changes.channels).map(([channel, enabled]): [string, string, boolean] => [
         ANY,
@@ -2426,10 +2482,39 @@ export class InboxManager {
         ])
       ),
     ]
-    if (cells.length === 0) return preferencesResponse(preferences, stored, translator)
 
-    await this.#upsertPreferences(client, target, cells)
-    const event: InboxPreferencesChanged = { target, ...changes }
+    // The person's settings first: the week check needs the locked row,
+    // and a refusal there must leave the rest unwritten.
+    let hours: InboxNotificationHours | null = null
+    let savedZoneNow: string | null = null
+    if (zone !== null || hoursChange !== null) {
+      ;({ hours, zone: savedZoneNow } = await this.#saveSettings(
+        target,
+        zone,
+        hoursChange,
+        features
+      ))
+    }
+    if (cells.length > 0) await this.#upsertPreferences(client, target, cells)
+    const frequencyKeys = Object.keys(frequencies)
+    if (frequencyKeys.length > 0) await this.#upsertFrequencies(client, target, frequencies)
+
+    const changed = {
+      frequencies: frequencyKeys,
+      hours: hours !== null,
+      // A zone the app's hook answers outranks the one saved (decision 5).
+      timezone: savedZoneNow !== null && (await this.#hookZone(target, { log: false })) === null,
+    }
+    const saved = cells.length > 0 || changed.frequencies.length > 0 || hours !== null
+    if (!saved && savedZoneNow === null) return { stored, saved: false, changed }
+
+    const event: InboxPreferencesChanged = {
+      target,
+      ...changes,
+      ...(frequencyKeys.length > 0 ? { frequencies } : {}),
+      ...(hours !== null ? { notificationHours: hours } : {}),
+      ...(savedZoneNow !== null ? { timezone: savedZoneNow } : {}),
+    }
     try {
       await this.emitter.emit('inbox:preferences_changed', event)
     } catch (error) {
@@ -2439,8 +2524,105 @@ export class InboxManager {
         'adonis-inertia-notifications: an inbox:preferences_changed listener failed'
       )
     }
-    // Read again: a save running alongside may have changed other cells.
-    return this.preferencesFor(target, translator)
+    return { stored, saved: true, changed }
+  }
+
+  /**
+   * The zone a save carries, in its spelling, while digests or hours are
+   * on (`null` without one, or while both are off: ignored). A value that
+   * is not a zone, or is a fixed offset, is refused.
+   */
+  #zoneOfUpdate(update: PreferencesUpdate, features: PreferenceFeatures): string | null {
+    if (!readsSettings(features) || update.timezone === undefined || update.timezone === null) {
+      return null
+    }
+    const zone = canonicalTimeZone(update.timezone)
+    if (zone === null) {
+      throw invalidPreferences(
+        'timezone',
+        'timezone must be an IANA time zone such as "Europe/Paris" (not an offset)'
+      )
+    }
+    return zone
+  }
+
+  /**
+   * The change of the hours a save carries, while they are on (`null`
+   * without one, or while off: ignored): each day given checked on its
+   * own; the whole week is checked once the row is locked.
+   */
+  #hoursOfUpdate(
+    update: PreferencesUpdate,
+    features: PreferenceFeatures
+  ): { enabled?: boolean; days: Partial<Record<InboxWeekdayName, string[]>> } | null {
+    const given = update.notificationHours
+    if (!features.hours || given === undefined || given === null) return null
+    if (typeof given !== 'object') {
+      throw invalidPreferences('notificationHours', 'notificationHours must be { enabled?, days? }')
+    }
+    if (given.enabled !== undefined && typeof given.enabled !== 'boolean') {
+      throw invalidPreferences(
+        'notificationHours.enabled',
+        'notificationHours.enabled must be a boolean'
+      )
+    }
+    const days: Partial<Record<InboxWeekdayName, string[]>> = {}
+    const asked = (given.days ?? {}) as Record<string, unknown>
+    for (const day of WEEKDAYS) {
+      if (asked[day] === undefined) continue
+      // Named by the request's field (Task 2 review M-5).
+      const problem = hoursDayProblem(`notificationHours.days.${day}`, asked[day])
+      if (problem !== null) {
+        throw invalidPreferences(`notificationHours.days.${day}`, problem.replaceAll('"', ''))
+      }
+      days[day] = asked[day] as string[]
+    }
+    return { ...(given.enabled === undefined ? {} : { enabled: given.enabled }), days }
+  }
+
+  /**
+   * Writes the zone and the hours on the person's row with the locked
+   * read the pause uses (decision 18): the days change on the hours as
+   * stored once the row is locked, so a save of Monday keeps a save of
+   * Tuesday made at the same time. Answers the hours when they changed and
+   * the zone when it changed (an alias of the saved zone is no change).
+   */
+  async #saveSettings(
+    target: NotifiableRef,
+    zone: string | null,
+    hoursChange: { enabled?: boolean; days: Partial<Record<InboxWeekdayName, string[]>> } | null,
+    features: PreferenceFeatures
+  ): Promise<{ hours: InboxNotificationHours | null; zone: string | null }> {
+    let hours: InboxNotificationHours | null = null
+    let zoneChanged: string | null = null
+    await this.#rewriteSettings(target, true, (settings) => {
+      hours = null
+      zoneChanged = null
+      const next = { ...settings }
+      if (zone !== null && !sameZone(savedZone(settings), zone)) {
+        next.timezone = zone
+        zoneChanged = zone
+      }
+      if (hoursChange !== null && features.hours) {
+        const current = savedHours(settings, features.hours.days)
+        const wanted: InboxNotificationHours = {
+          enabled: hoursChange.enabled ?? current.enabled,
+          days: normalizeDays(hoursChange.days, current.days),
+        }
+        if (wanted.enabled && WEEKDAYS.every((day) => wanted.days[day].length === 0)) {
+          throw invalidPreferences(
+            'notificationHours.days',
+            'notificationHours.days must have at least one range in the week while the hours are on'
+          )
+        }
+        if (JSON.stringify(wanted) !== JSON.stringify(current)) {
+          next.notification_hours = wanted
+          hours = wanted
+        }
+      }
+      return hours === null && zoneChanged === null ? null : next
+    })
+    return { hours, zone: zoneChanged }
   }
 
   /**
@@ -2507,13 +2689,164 @@ export class InboxManager {
     return verdicts
   }
 
-  /** The target's preference rows in its tenant: the one query of every read. */
-  async #storedPreferences(client: QueryClientContract, target: NotifiableRef) {
-    const rows = await client
-      .from(this.config.preferencesTable)
-      .where(ownerScope(target))
-      .select('category', 'channel', 'enabled')
+  /**
+   * The target's preference rows in its tenant: the one query of every
+   * read. While digests or hours are on (`features`), the same query also
+   * reads the settings (the frequencies) and the person's row of tenant
+   * `''` (the hours and the zone); off, it is the query of Stage 5.
+   */
+  async #storedPreferences(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    features: PreferenceFeatures | null = null
+  ) {
+    const owner = ownerScope(target)
+    if (features === null || !readsSettings(features)) {
+      const rows = await client
+        .from(this.config.preferencesTable)
+        .where(owner)
+        .select('category', 'channel', 'enabled')
+      return new StoredPreferences(rows)
+    }
+    const person = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
+    const query = client.from(this.config.preferencesTable)
+    if (owner.tenant_id === '') query.where(owner)
+    else query.where((q) => q.where(owner).orWhere((p) => p.where(person)))
+    const rows = await query.select('category', 'channel', 'enabled', 'settings', 'tenant_id')
     return new StoredPreferences(rows)
+  }
+
+  /**
+   * Writes the frequencies on the categories' `(category, '*')` rows in
+   * one upsert, as `#upsertPreferences` writes the choices (sorted, run
+   * again on a deadlock). The row holds only the frequency.
+   */
+  async #upsertFrequencies(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    frequencies: Record<string, string>
+  ) {
+    const owner = ownerScope(target)
+    const sorted = Object.entries(frequencies).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    for (let attempt = 0; ; attempt++) {
+      const now = sqlDateTime(client, new Date())
+      try {
+        await client
+          .knexQuery()
+          .table(this.config.preferencesTable)
+          .insert(
+            sorted.map(([category, frequency]) => ({
+              ...owner,
+              category,
+              channel: ANY,
+              enabled: null,
+              settings: JSON.stringify({ frequency }),
+              created_at: now,
+              updated_at: now,
+            }))
+          )
+          .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
+          .merge(['settings', 'updated_at'])
+        return
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= RELOOKUP_ATTEMPTS - 1) throw error
+      }
+    }
+  }
+
+  /**
+   * The person's zone (decision 5): what the app's `timezoneOf` answers,
+   * else the zone they saved (with a frequency or their hours), else
+   * `digests.timezone`, else `'UTC'`. A hook that throws, or answers
+   * something that is not a zone, is logged (the owner and the error's
+   * name only) and the next source is used. Read on the write connection:
+   * it decides a send time, right after a save may have changed it.
+   */
+  async timezoneOf(owner: NotifiableRef): Promise<string> {
+    const hooked = await this.#hookZone(owner)
+    if (hooked !== null) return hooked
+    const settings = await this.#personSettings(
+      this.db.connection(undefined, { mode: 'write' }),
+      owner
+    )
+    return savedZone(settings) ?? this.#defaultZone()
+  }
+
+  /**
+   * What quiets the person now, from one read of their settings row: the
+   * end of a running pause (`null` while pausing is off), their hours
+   * while they turned them on (`null` otherwise, or while the feature is
+   * off), and their zone as `timezoneOf` answers it. On `client` when
+   * given (a send's transaction), else on the write connection.
+   */
+  async quietState(owner: NotifiableRef, client?: QueryClientContract): Promise<InboxQuietState> {
+    const settings = await this.#personSettings(
+      client ?? this.db.connection(undefined, { mode: 'write' }),
+      owner
+    )
+    const hours = this.config.notificationHours
+      ? savedHours(settings, this.config.notificationHours.days)
+      : null
+    const zone = (await this.#hookZone(owner)) ?? savedZone(settings) ?? this.#defaultZone()
+    return {
+      pausedUntil: this.config.pause ? activePause(settings, this.#now()) : null,
+      hours: hours?.enabled ? hours.days : null,
+      timezone: zone,
+    }
+  }
+
+  /** The settings of the person's `('*', '*')` row of tenant `''`; `{}` without it. */
+  async #personSettings(client: QueryClientContract, owner: NotifiableRef) {
+    const row = await client
+      .from(this.config.preferencesTable)
+      .where({ ...ownerScope(pauseOwner(owner)), category: ANY, channel: ANY })
+      .select('settings')
+      .first()
+    return row ? readSettings(row.settings) : {}
+  }
+
+  #defaultZone(): string {
+    return this.config.digests?.timezone ?? 'UTC'
+  }
+
+  /**
+   * The zone the app's `timezoneOf` answers, in its spelling; `null`
+   * without a hook, for an empty answer, or (logged unless `log` is off)
+   * for a hook that throws or answers something that is not a zone.
+   */
+  async #hookZone(owner: NotifiableRef, options: { log?: boolean } = {}): Promise<string | null> {
+    const hook = this.config.timezoneOf
+    if (hook === null) return null
+    const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
+    const log = (level: 'error' | 'warn', fields: object, message: string) => {
+      if (options.log === false) return
+      try {
+        this.logger?.[level](fields, message)
+      } catch {
+        // A logger that throws must not cost the person their zone.
+      }
+    }
+    let answer: unknown
+    try {
+      answer = await hook({ type: owner.type, id: owner.id })
+    } catch (error) {
+      log(
+        'error',
+        { owner: who, err: { name: (error as Error)?.name } },
+        'adonis-inertia-notifications: the "timezoneOf" hook threw or rejected; using the next zone'
+      )
+      return null
+    }
+    if (answer === null || answer === undefined || answer === '') return null
+    const zone = canonicalTimeZone(answer)
+    if (zone === null) {
+      log(
+        'warn',
+        { owner: who },
+        'adonis-inertia-notifications: the "timezoneOf" hook answered something that is not an IANA time zone; using the next zone'
+      )
+    }
+    return zone
   }
 
   /**
@@ -3794,4 +4127,12 @@ export class InboxManager {
   #report(error: unknown) {
     this.logger?.error({ err: error }, 'adonis-inertia-notifications: failed to broadcast')
   }
+}
+
+/** A day of the week, as `notificationHours.days` names it. */
+type InboxWeekdayName = (typeof WEEKDAYS)[number]
+
+/** `E_INBOX_INVALID_PREFERENCES`, with the input it is about (`field`) for the route's 422. */
+function invalidPreferences(field: string, message: string) {
+  return Object.assign(new E_INBOX_INVALID_PREFERENCES([message]), { field })
 }

@@ -3,7 +3,15 @@
 // verdict of a category on a channel (`src/Concerns/ChecksPreferences.php`),
 // the listing (`src/Concerns/ListsPreferences.php`) and what a save keeps and
 // changes (`src/Concerns/UpdatesPreferences.php`).
-import { ANY, PUSH_CHANNEL } from '../define_config.js'
+import {
+  ANY,
+  canonicalTimeZone,
+  DIGEST_FREQUENCIES,
+  hoursDayProblem,
+  PUSH_CHANNEL,
+  WEEKDAYS,
+} from '../define_config.js'
+import type { HoursDays } from '../digests/hours.js'
 import { translate, type Translator } from '../i18n.js'
 import type {
   InboxPreferencesChanged,
@@ -11,10 +19,13 @@ import type {
   PreferencesResponse,
   PreferencesUpdate,
   ResolvedInboxConfig,
+  ResolvedInboxDigests,
+  ResolvedInboxNotificationHours,
   ResolvedInboxPreferences,
   ResolvedPreferenceCategory,
   ResolvedPreferenceChannel,
 } from '../types.js'
+import type { InboxDigestFrequency, InboxNotificationHours } from '../wire.js'
 
 /** The name of the package's inbox channel in Facteur (`InboxChannel.name`). */
 export const INBOX_CHANNEL = 'inbox'
@@ -32,8 +43,35 @@ export function isLockedCategory(
   return categories[category]?.locked === true
 }
 
-/** One stored row, as read: `enabled` is `null` on a settings row or a row without a value. */
-export type PreferenceRow = { category: string; channel: string; enabled: unknown }
+/**
+ * One stored row, as read: `enabled` is `null` on a settings row or a row
+ * without a value. `settings` and `tenant_id` are only read while digests
+ * or notification hours are on.
+ */
+export type PreferenceRow = {
+  category: string
+  channel: string
+  enabled: unknown
+  settings?: unknown
+  tenant_id?: string
+}
+
+/**
+ * The features that add to the preferences (Stage 6): `null` each while
+ * off. Both off, the listing and the saves are those of Stage 5.
+ */
+export type PreferenceFeatures = {
+  digests: ResolvedInboxDigests | null
+  hours: ResolvedInboxNotificationHours | null
+}
+
+/** Digests and notification hours both off. */
+export const NO_FEATURES: PreferenceFeatures = Object.freeze({ digests: null, hours: null })
+
+/** Whether the person's settings (hours, zone) are read and written: either feature on. */
+export function readsSettings(features: PreferenceFeatures): boolean {
+  return features.digests !== null || features.hours !== null
+}
 
 /**
  * An owner's stored rows in one tenant, read once: the choices by
@@ -43,9 +81,21 @@ export type PreferenceRow = { category: string; channel: string; enabled: unknow
 export class StoredPreferences {
   #choices = new Map<string, Map<string, boolean>>()
   #switches = new Map<string, boolean>()
+  #frequencies = new Map<string, unknown>()
+  #person: Record<string, unknown> = {}
 
   constructor(rows: PreferenceRow[] = []) {
     for (const row of rows) {
+      // The person's row (tenant `''`) is read along when its settings are.
+      if (row.category === ANY && row.channel === ANY) {
+        if (row.tenant_id === '') this.#person = readSettings(row.settings)
+        continue
+      }
+      // A category's settings row in the owner's tenant: its frequency.
+      if (row.channel === ANY && row.settings !== undefined) {
+        const frequency = readSettings(row.settings).frequency
+        if (frequency !== undefined) this.#frequencies.set(row.category, frequency)
+      }
       if (row.enabled === null || row.enabled === undefined) continue
       // MySQL and SQLite hand booleans back as 0/1.
       const enabled = Boolean(row.enabled)
@@ -75,6 +125,88 @@ export class StoredPreferences {
     if (!channel.globalSwitch) return true
     return this.#switches.get(channel.key) ?? true
   }
+
+  /**
+   * How often the category's digest channels reach the owner: `null` for
+   * a category without a digest (not `digest: true`, locked, or digests
+   * off); what is stored when the config still offers it, else `instant`
+   * (REF `ChecksPreferences.php:83-90`).
+   */
+  frequency(
+    category: ResolvedPreferenceCategory,
+    digests: ResolvedInboxDigests | null
+  ): InboxDigestFrequency | null {
+    if (!digests || !category.digest) return null
+    const stored = this.#frequencies.get(category.key)
+    return (digests.frequencies as unknown[]).includes(stored)
+      ? (stored as InboxDigestFrequency)
+      : 'instant'
+  }
+
+  /** The settings of the person's `('*', '*')` row of tenant `''`, when they were read. */
+  get personSettings(): Record<string, unknown> {
+    return this.#person
+  }
+}
+
+/**
+ * The zone saved in the person's settings, in its spelling; `null`
+ * without one, or for a value that is not a zone.
+ */
+export function savedZone(settings: Record<string, unknown>): string | null {
+  return canonicalTimeZone(settings.timezone)
+}
+
+/**
+ * Whether two zones are the same zone: what `Intl` resolves each to, so an
+ * alias pair (`Asia/Kolkata`, `Asia/Calcutta`) is not a change.
+ */
+export function sameZone(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b
+  const resolved = (zone: string) => {
+    try {
+      return new Intl.DateTimeFormat(undefined, { timeZone: zone }).resolvedOptions().timeZone
+    } catch {
+      return zone
+    }
+  }
+  return resolved(a) === resolved(b)
+}
+
+/**
+ * The person's notification hours as saved: off until turned on, and each
+ * day the config's until saved. A stored day that is not a valid list of
+ * ranges reads as the config's day.
+ */
+export function savedHours(
+  settings: Record<string, unknown>,
+  defaults: HoursDays
+): InboxNotificationHours {
+  const raw = settings.notification_hours
+  const saved =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as { enabled?: unknown; days?: unknown })
+      : {}
+  const days = (typeof saved.days === 'object' && saved.days !== null ? saved.days : {}) as Record<
+    string,
+    unknown
+  >
+  const week = {} as HoursDays
+  for (const day of WEEKDAYS) {
+    const ranges = days[day]
+    week[day] =
+      ranges !== undefined && hoursDayProblem(day, ranges) === null
+        ? [...(ranges as string[])]
+        : [...defaults[day]]
+  }
+  return { enabled: saved.enabled === true, days: week }
+}
+
+/** The frequencies a user is offered, `instant` first, in the canonical order. */
+export function offeredFrequencies(digests: ResolvedInboxDigests): InboxDigestFrequency[] {
+  return DIGEST_FREQUENCIES.filter(
+    (frequency) => frequency === 'instant' || digests.frequencies.includes(frequency)
+  )
 }
 
 const offWhilePushOff = new WeakMap<ResolvedInboxPreferences, ResolvedInboxPreferences>()
@@ -170,18 +302,21 @@ export function verdict(
 export function preferencesResponse(
   preferences: ResolvedInboxPreferences | null,
   stored: StoredPreferences,
-  translator: Translator
+  translator: Translator,
+  features: PreferenceFeatures = NO_FEATURES
 ): PreferencesResponse {
   if (!preferences) return { channels: [], groups: [], categories: [] }
   const text = (value: string) => translate(value, {}, translator)
   const used = new Set(preferences.categories.map((category) => category.group))
+  const { digests, hours } = features
+  const person = stored.personSettings
   return {
     channels: preferences.channels.map((channel) => ({
       key: channel.key,
       label: text(channel.label),
       globalSwitch: channel.globalSwitch,
       enabled: stored.channelEnabled(channel),
-      digest: false,
+      digest: digests !== null && digests.channels.includes(channel.key),
       inbox: channel.via.includes(INBOX_CHANNEL),
       // `push` in `via` is web push (decision 14 of Stage 5), only accepted while configured.
       push: channel.via.includes(PUSH_CHANNEL),
@@ -203,9 +338,41 @@ export function preferencesResponse(
       channels: Object.fromEntries(
         category.channels.map((channel) => [channel, stored.choice(category, channel)])
       ),
-      frequency: null,
+      frequency: stored.frequency(category, digests),
     })),
+    // Each key only while its feature is on (off = absent, not null).
+    ...(digests ? { frequencies: offeredFrequencies(digests) } : {}),
+    ...(hours ? { notificationHours: savedHours(person, hours.days) } : {}),
+    ...(readsSettings(features) ? { timezone: savedZone(person) } : {}),
   }
+}
+
+/**
+ * The frequencies a save changes: a category with a digest, a frequency
+ * the config offers (`instant` included), different from the effective
+ * one. The rest is ignored, as in the reference
+ * (`UpdatesPreferences.php:157-167`); the route refuses an unoffered
+ * frequency first.
+ */
+export function frequencyChangesOf(
+  preferences: ResolvedInboxPreferences,
+  stored: StoredPreferences,
+  update: PreferencesUpdate,
+  digests: ResolvedInboxDigests | null
+): Record<string, InboxDigestFrequency> {
+  const changes: Record<string, InboxDigestFrequency> = {}
+  if (!digests || typeof update.frequencies !== 'object' || update.frequencies === null) {
+    return changes
+  }
+  const offered = offeredFrequencies(digests)
+  for (const [key, frequency] of Object.entries(update.frequencies)) {
+    const category = preferenceCategory(preferences, key)
+    if (!category || !offered.includes(frequency)) continue
+    const current = stored.frequency(category, digests)
+    if (current === null || current === frequency) continue
+    changes[key] = frequency
+  }
+  return changes
 }
 
 /**

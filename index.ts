@@ -65,6 +65,8 @@ export type {
   ResolvedInboxDigests,
   ResolvedInboxNotificationHours,
   InboxPreferencesChanged,
+  InboxPreferencesSaved,
+  InboxQuietState,
   InboxPaused,
   InboxResumed,
   NotifiableRef,

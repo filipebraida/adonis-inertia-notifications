@@ -3,7 +3,13 @@ import type { RouteGroup } from '@adonisjs/core/http'
 import type { InboxRoutesOptions } from './http/routes.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
 import type { ToastQueue } from './toast/toast_queue.js'
-import type { InboxChange, InboxCounts, InboxDigestFrequency, InboxWeekday } from './wire.js'
+import type {
+  InboxChange,
+  InboxCounts,
+  InboxDigestFrequency,
+  InboxNotificationHours,
+  InboxWeekday,
+} from './wire.js'
 
 /**
  * The wire types live in their own augmentation-free module so the browser
@@ -625,6 +631,33 @@ export interface InboxPreferencesChanged {
   target: NotifiableRef
   categories: Record<string, Record<string, boolean>>
   channels: Record<string, boolean>
+  /** The frequencies that changed, by category; only when one did (digests on). */
+  frequencies?: Record<string, InboxDigestFrequency>
+  /** The person's notification hours as now saved; only when they changed. */
+  notificationHours?: InboxNotificationHours
+  /** The person's zone as now saved; only when it changed (an alias of it is no change). */
+  timezone?: string
+}
+
+/**
+ * What a save changed that a held digest depends on, for rescheduling: the
+ * categories whose frequency changed, whether the hours changed, and
+ * whether the zone that applies changed (a zone saved while the app's
+ * `timezoneOf` answers one is not). @internal
+ */
+export type InboxPreferencesSaved = {
+  changed: { frequencies: string[]; hours: boolean; timezone: boolean }
+}
+
+/**
+ * What quiets a person now, from one read of their settings: the end of a
+ * running pause (`null` while not paused or pausing is off), their hours
+ * while on (`null` while off, or the feature is), and their zone.
+ */
+export type InboxQuietState = {
+  pausedUntil: Date | null
+  hours: Record<InboxWeekday, string[]> | null
+  timezone: string
 }
 
 /**

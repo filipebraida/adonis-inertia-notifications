@@ -114,6 +114,21 @@ export const E_INBOX_INVALID_PAUSE = createError<[string]>(
 )
 
 /**
+ * A preferences save with notification hours or a time zone the server
+ * cannot keep: a range that is not `HH:MM-HH:MM`, more than 4 ranges in a
+ * day, hours turned on (or kept on) with no range in the whole week, or a
+ * zone that is not an IANA name (a fixed offset such as `+03:00` is
+ * refused). Nothing of the save is written. `field` names the input it is
+ * about (`notificationHours.days`, `timezone`); the `POST /preferences`
+ * route answers 422 with it.
+ */
+export const E_INBOX_INVALID_PREFERENCES = createError<[string]>(
+  'Invalid preferences: %s',
+  'E_INBOX_INVALID_PREFERENCES',
+  422
+)
+
+/**
  * A push subscription `inbox.push.subscribe()` refuses, before anything is
  * written: an endpoint that is not an `https` URL of a push service in
  * `push.hosts` (or is longer than 2048 characters, or names a user), keys
