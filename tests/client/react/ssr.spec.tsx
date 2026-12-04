@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -9,6 +11,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
+import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import {
   InboxHeader,
   NotificationCenter,
@@ -239,6 +242,10 @@ test.group('Server render and hydration | pause and preferences', (group) => {
     assert,
   }) => {
     const zone = process.env.TZ
+    // 02:45 UTC is 23:45 in São Paulo: the menu's half-hour preset ends
+    // after midnight there, on the next day. Pinned, so the test reads the
+    // same at any hour of the real clock.
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T02:45:00.000Z') })
     try {
       const { html, container, errors, until, unmount } =
         await pausedInSaoPaulo('America/Sao_Paulo')
@@ -255,12 +262,17 @@ test.group('Server render and hydration | pause and preferences', (group) => {
         fireEvent.click(container.querySelector<HTMLButtonElement>('[data-inbox-menu-button]')!)
       )
       const shown = container.querySelector('[data-inbox-pause-time]')!.textContent
-      const ends = [0, 60_000].map((late) =>
-        hourIn(new Date(Date.now() - late + 30 * 60 * 1000).toISOString(), 'America/Sao_Paulo')
+      // As the menu writes an end (the weekday too when it falls on another day).
+      const now = Date.now()
+      assert.equal(shown, snoozeTime(new Date(now + 30 * 60 * 1000), now, undefined))
+      // It ends on the next day there, so it is more than the hour alone.
+      assert.notEqual(
+        shown,
+        hourIn(new Date(now + 30 * 60 * 1000).toISOString(), 'America/Sao_Paulo')
       )
-      assert.include(ends, shown)
       await unmount()
     } finally {
+      mock.timers.reset()
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone
     }
@@ -390,6 +402,7 @@ test.group('Server render and hydration | an item in the user zone', (group) => 
       assert.equal(timeTitle(container.querySelector('[data-plain]')!), title)
       await unmount()
     } finally {
+      mock.timers.reset()
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone
     }
