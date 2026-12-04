@@ -789,6 +789,19 @@ export class DigestManager {
     for (let attempt = 1; ; attempt++) {
       try {
         const owners: Array<Record<string, string>> = await due(client.from(table))
+          // Not an owner another run is sending now (final review Minor 9):
+          // an item that came due meanwhile waits for the next run rather
+          // than go in a second digest the same minute.
+          .whereNotExists((busy) =>
+            busy
+              .from(`${table} as busy`)
+              .select('busy.id')
+              .whereColumn('busy.notifiable_type', `${table}.notifiable_type`)
+              .whereColumn('busy.notifiable_id', `${table}.notifiable_id`)
+              .whereColumn('busy.tenant_id', `${table}.tenant_id`)
+              .whereNotNull('busy.claimed_by')
+              .where('busy.claimed_until', '>=', live)
+          )
           .select('notifiable_type', 'notifiable_id', 'tenant_id')
           .min('send_at as first_due')
           .groupBy('notifiable_type', 'notifiable_id', 'tenant_id')

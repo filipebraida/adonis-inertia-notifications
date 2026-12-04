@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 import { v7 } from 'uuid'
 
 import { DIGEST_TEST_HOOKS } from '../../src/digests/digest_manager.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { closeHoldApps } from './hold_app.js'
 import { Note, owner, person, sendApp, sendConfig } from './send_app.js'
 
@@ -386,6 +387,32 @@ test.group('sendDue | renewing the lease', (group) => {
     const [left] = await app.claims()
     assert.equal(left.claimedBy, other)
     assert.match(JSON.stringify(app.logged), /another run has it/)
+  })
+
+  // Final review Minor 9. Fails if an item that came due while another run
+  // is sending its owner's digest is claimed by a second run: the owner
+  // would get two digests in the same minute. It waits for the next run.
+  test('an owner another run is sending is left to it: no second digest that minute', async ({
+    assert,
+  }) => {
+    const app = await heldFor(['1'], 2)
+    const table = app.manager.config.digestTable
+    const [first] = await app.claims()
+    // Another run holds the first item, live.
+    await app.db
+      .from(table)
+      .where('id', first.id)
+      .update({
+        claimed_by: v7(),
+        claimed_until: sqlDateTime(app.db.connection(), new Date('2027-01-14T08:10:00Z')),
+      })
+    app.setNow(THURSDAY_8)
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 0, sent: 0 })
+    assert.lengthOf(app.digests(), 0)
+    // Once that claim ended, both go in one digest.
+    assert.include(await app.sendDue('2027-01-14T08:11:00Z'), { owners: 1, sent: 1 })
+    assert.lengthOf(app.digests(), 1)
   })
 
   // Fails if a database error while renewing counts as a failed try (the
