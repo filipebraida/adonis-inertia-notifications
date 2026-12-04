@@ -313,7 +313,9 @@ export class DigestManager {
    * `limit` owners (an owner in a tenant; by default ten batches of
    * `digests.batch`, see {@link BATCHES_PER_CALL}), those whose items came
    * due first, batch after batch while due owners remain. `now` is the
-   * clock of the run (the manager's by default).
+   * clock of the run (the manager's by default); a lease runs from the
+   * manager's clock when `now` is behind it, so a missed tick replayed
+   * with its scheduled time never takes a lease already over.
    *
    * 1. **Claim**, portable on the three databases: one `UPDATE` sets a
    *    token of this batch and a lease (`digests.lease`) on the due items
@@ -325,16 +327,17 @@ export class DigestManager {
    * 2. Per owner, the lease is renewed first: an owner another run took
    *    over (this run outlived its lease) is left to it. Still paused or
    *    outside the hours → the items move to when that ends (`moved`).
-   * 3. `digests.notifiableOf(owner)`: `null` forgets the owner's items;
-   *    one that throws puts them back for their next try (logged, with
-   *    the hook's name).
+   * 3. `digests.notifiableOf(owner)`: `null` (strictly) forgets the
+   *    owner's items, logged at warn; one that throws, or answers
+   *    `undefined` or anything but an object, puts them back for their
+   *    next try (logged, with the hook's name).
    * 4. Checks again (decision 16), with one read of the preferences, one
    *    of the mutes and `linkHeld()`: a category or channel switched off
    *    since, an item whose inbox row was removed (its row gone after it
    *    was stored; a row never stored is sent from the held data), an
    *    `unlessRead` item read since, a thread muted since (not for a
    *    mention). Items of one row show once, with the row's current data.
-   * 5. Per channel, one digest through Facteur (`retries(3)`, never
+   * 5. Per channel, the lease renewed again, then one digest through Facteur (`retries(3)`, never
    *    throwing): sent → its items are forgotten and `inbox:digest_sent`
    *    is emitted; failed, or no channel ran → the items wait for their
    *    next try, 1, 2, 4… minutes later (at most 60; `prune()` bounds the
@@ -388,7 +391,7 @@ export class DigestManager {
       // claim (one kept after its delete failed, say).
       context.token = v7()
       const size = Math.min(digests.batch, remaining)
-      context.leasedFrom = this.#current(context).getTime()
+      context.leasedFrom = this.#leaseNow(context)
       await this.#claim(client, context.token, now, new Date(context.leasedFrom), size, digests)
       const claimed = await this.#readClaimed(client, context.token)
       const byOwner = new Map<string, HeldItem[]>()
@@ -461,6 +464,16 @@ export class DigestManager {
   /** The run's clock now: its `now` plus what the manager's clock says went by. */
   #current(context: RunContext): Date {
     return new Date(context.now.getTime() + Math.max(0, this.host.now() - context.startedAt))
+  }
+
+  /**
+   * The clock a lease runs from and is judged by: the run's, or the
+   * manager's when the run's is behind it (final review Minor 1). A `now`
+   * from the past (a missed tick replayed with its scheduled time) judges
+   * what is due, never a lease already over for the runs beside it.
+   */
+  #leaseNow(context: RunContext): number {
+    return Math.max(this.#current(context).getTime(), this.host.now())
   }
 
   /**
@@ -1518,7 +1531,7 @@ export class DigestManager {
    * run holds any of them now (this run's lease ended and was taken over).
    */
   async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
-    const current = this.#current(context).getTime()
+    const current = this.#leaseNow(context)
     const lease = context.digests.lease * 1000
     // Within the first half of an item's lease (from the batch's claim, or
     // its last renewal) nobody can have taken it over: no statement (Task 7

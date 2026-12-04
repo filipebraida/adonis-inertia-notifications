@@ -1136,6 +1136,35 @@ test.group('sendDue | what the Task 6 review found untested', (group) => {
   })
 })
 
+// Final review Minor 1. Fails if a `now` from the past (a scheduler that
+// replays a missed tick with its scheduled time) takes a lease that is
+// already over by the manager's clock: a run beside it would claim the same
+// owner at once, and both would send.
+test.group('sendDue | a stale now', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  test('the lease runs from the manager clock when now is behind it', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7(), { inInbox: false }), null)
+    app.setNow('2027-01-14T10:00:00Z')
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeForget(async () => {
+      throw new Error('connection lost')
+    })
+    try {
+      // Due by the stale now: sent, and its claim kept (the delete failed).
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const [claim] = await app.claims()
+    assert.equal(claim.claimedUntil, '2027-01-14T10:10:00.000Z')
+    // A run with the current time sees the claim alive: not sent twice.
+    assert.include(await app.sendDue('2027-01-14T10:01:00Z'), { owners: 0 })
+    assert.lengthOf(app.digests(), 1)
+  })
+})
+
 test.group('sendDue | the class at boot', () => {
   async function boot(inbox: InboxConfig) {
     const app = await initApp({ inbox })
