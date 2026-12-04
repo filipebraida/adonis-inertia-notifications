@@ -123,9 +123,10 @@ function refusedBuilder(message: InboxMessage): string | null {
 
 /**
  * Publishing, editing and withdrawing announcements (Stage 7), reached as
- * `inbox.announcements`. Every write throws `E_INBOX_ANNOUNCEMENTS_OFF`
- * while `announcements` is not in the config; every read answers nothing
- * then, without a query.
+ * `inbox.announcements`. While `announcements` is not in the config,
+ * `publish()`, `update()` and `withdraw()` throw
+ * `E_INBOX_ANNOUNCEMENTS_OFF`; `prune()` and `forgetOwner()` answer 0 and
+ * every read answers nothing, without a query.
  */
 export class AnnouncementManager {
   #announcer: AnnouncementAnnouncer | null = null

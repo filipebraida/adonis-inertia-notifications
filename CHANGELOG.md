@@ -82,7 +82,14 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **Requirements:** Inertia `^3.11.0`.
 - **MySQL:** every table of the package is binary (`utf8mb4_0900_bin`),
   which needs MySQL 8.0.17 or later; strings compare exactly (case,
-  accents, trailing spaces). See [Announcements](#announcements).
+  accents, and trailing spaces under an older `PAD SPACE` collation). See
+  [Announcements](#announcements).
+- **`inbox:prune --days 0`** (or a negative count) exits 1 and deletes
+  nothing; it deleted every read notification. One rule for the command,
+  `prune(days)` of the inbox, the digests and the announcements (a
+  `RangeError`) and `pruneAfterDays` (`E_INBOX_INVALID_CONFIG` at boot):
+  a positive, finite number of days. With announcements, `--days 0` would
+  also have deleted every live one.
 - **Announcements:** optional, but an existing install **must** run the
   `inbox_announcements` migration before deploying with `announcements`
   configured. See [its section](#announcements).
@@ -145,10 +152,11 @@ items carry no new key. See [Announcements](README.md#announcements).
   read. Options: `audiences` (named predicates
   `(owner, ...params) => boolean | Promise<boolean>`), `broadcast`
   (default `false`) and `spread` (default 1000 ms).
-- **`inbox.announcements`**: `publish(message, { audience?, tenant?,
-expiresAt?, key? })`, `update(idOrKey, message | null, options?)` (keeps
-  the id and every person's state; only an explicit `null` clears an
-  option), `withdraw(idOrKey)`, `find(idOrKey)`, `visibleTo(target)`,
+- **`inbox.announcements`**: `publish(message, options?)` (`audience`,
+  `tenant`, `expiresAt`, `key`),
+  `update(idOrKey, message | null, options?)` (keeps the id and every
+  person's state; only an explicit `null` clears an option),
+  `withdraw(idOrKey)`, `find(idOrKey)`, `visibleTo(target)`,
   `scopeFor(target)` and `scopeForAction(target)` (`AnnouncementScope`,
   with its `owner`), `prune(days?)` and `forgetOwner(target)`, `enabled`.
   A message refuses the builders about one person or one delivery
@@ -195,11 +203,16 @@ expiresAt?, key? })`, `update(idOrKey, message | null, options?)` (keeps
   screen readers, `data-announcement="true"` and "Remove" in place of
   "Delete", no mute control. New texts `inbox_announcement` and
   `inbox_announcement_remove`.
-- **Commands**: `node ace inbox:announce <title> [--body] [--url] [--icon]
-[--category] [--audience name:p1,p2] [--tenant] [--expires 30m|12h|7d|ISO]
-[--key]` and `node ace inbox:announcements:withdraw <idOrKey>`;
-  `inbox:prune` deletes the ended announcements and those older than
-  `pruneAfterDays`, read or not, with every person's state.
+- **Commands**: `node ace inbox:announce <title>` (with `--body`, `--url`,
+  `--icon`, `--category`, `--audience name:p1,p2`, `--tenant`,
+  `--expires 30m|12h|7d|ISO` and `--key`) and
+  `node ace inbox:announcements:withdraw <idOrKey>`; `inbox:prune` deletes
+  the ended announcements and those older than `pruneAfterDays`, read or
+  not, with every person's state, at most 1000 states per transaction,
+  each locking the announcement row first (an announcement read by many
+  never holds the locks of one unbounded delete); the search for states
+  whose announcement is gone runs on SQLite only, where the foreign key
+  may not be enforced. An end past the year 9999 is refused.
 - **Testing** (`./testing`): `assertAnnouncementVisible` and
   `assertAnnouncementHidden`.
 - **Errors**: `E_INBOX_UNKNOWN_AUDIENCE` (500), `E_INBOX_ANNOUNCEMENTS_OFF`
@@ -215,8 +228,8 @@ expiresAt?, key? })`, `update(idOrKey, message | null, options?)` (keeps
   groups and categories compare exactly, as on PostgreSQL and SQLite (with
   MySQL's default collation tenant `Acme` read tenant `acme`'s rows, and
   `key('Promo')` replaced `key('promo')`'s). Tables created before keep
-  their collation until converted (`ALTER TABLE ... CONVERT TO CHARACTER
-SET utf8mb4 COLLATE utf8mb4_0900_bin`, see the README's Install).
+  their collation until converted (`ALTER TABLE ... CONVERT TO`, see the
+  README's Install; it rebuilds the table and holds its writes meanwhile).
 - **Digests: a race fixed.** A row stored between the hold's check and its
   insert left the held item unmarked, so an `unlessReadWithin` mail could
   go out for a row deleted right after the send. The hold now checks again
@@ -232,7 +245,10 @@ SET utf8mb4 COLLATE utf8mb4_0900_bin`, see the README's Install).
 - **The revision** gains a part for the announcements the person sees
   (`…~a.a.a.a.lo.hi`), absent when they see none. It stays opaque.
 - **`GET /:id`** of an id that is not a notification looks it up as an
-  announcement on the primary, and counts it there.
+  announcement on the primary, with its scope (audiences and preferences)
+  built there, and reads the counts once, there. A notification's counts
+  are read after its lookup (looked up again when it was snoozed, since
+  the counts' wake may give it a new id); a 404 reads no counts.
 
 ### Digests and notification hours
 
