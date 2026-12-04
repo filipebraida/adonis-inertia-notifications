@@ -309,11 +309,15 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   // `{ hold: false }`: the inbox's push does not wait either (Task 8 review m-6).
   if (message && !holds && typeof message[MARK_NO_HOLD] === 'function') message[MARK_NO_HOLD]()
 
+  let builders: string[] | null = null
   if (target && message) {
     seen.target = target
     if (!(await manager.wouldStore(target, message))) return false
-    // Every builder of the class runs, until a switched-off one is known.
-    markBuilders(message, target, otherBuilders(notification))
+    // The builders this send runs, as far as the mixin sees: those of
+    // `deliverBy` (an `if` answered for this send), until a switched-off
+    // one is known (Task 10 review m-3). `.via()` is not seen.
+    builders = await sendBuilders(notification, self)
+    markBuilders(message, target, builders)
   }
   // A wait asked for that cannot be kept: the channel goes at once, said so.
   const unkept = message === null ? null : unkeptWait(manager, message, target, holds, locked)
@@ -332,7 +336,7 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   const trx = message?.getTransaction() ?? null
   if (manager.config.digests === null) {
     const verdicts = await manager.channelVerdicts(owner, category, trx)
-    switchOff(notification, verdicts, message, owner)
+    switchOff(notification, verdicts, message, owner, builders)
     return true
   }
   // Holding needs the inbox message of the owner the mixin sees (decision 9):
@@ -340,7 +344,7 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   // from `.via()` (no target here) is never held.
   const holdable = target !== null && holds ? message : null
   const plan = await manager.holdPlan(owner, category, holdable, trx)
-  switchOff(notification, plan.verdicts, message, owner)
+  switchOff(notification, plan.verdicts, message, owner, builders)
   if (holdable !== null) {
     await holdChannels(notification, manager, plan, holdable, owner, category)
   }
@@ -420,7 +424,8 @@ function switchOff(
   notification: object,
   verdicts: Record<string, boolean>,
   message: InboxMessage | null,
-  owner: NotifiableRef
+  owner: NotifiableRef,
+  builders: string[] | null
 ): void {
   // Two channels may build through one method (`sms`, `Sms`): it is off
   // only when every channel of it is.
@@ -438,7 +443,7 @@ function switchOff(
     markBuilders(
       message,
       owner,
-      otherBuilders(notification).filter((name) => on.get(name) !== false)
+      (builders ?? otherBuilders(notification)).filter((name) => on.get(name) !== false)
     )
   }
   // An older copy of the package's message has no such mark: its inbox
@@ -658,12 +663,6 @@ async function reportHold(owner: NotifiableRef, sendId: string, channel: string,
   }
 }
 
-/**
- * Whether the class builds for a channel other than the inbox (any
- * `as<Channel>Message` method but `asInboxMessage`, own or inherited): only
- * then does a `once()` key protect another channel from a repeat, so only
- * then does `store()` keep it in a hidden row when the inbox is off.
- */
 /** The builders of the class's channels other than the inbox (`asMailMessage`, …). */
 function otherBuilders(notification: object): string[] {
   const names = new Set<string>()
@@ -686,6 +685,46 @@ function markBuilders(message: InboxMessage, owner: NotifiableRef, builders: str
     message[MARK_SEND_BUILDERS](owner, builders)
 }
 
+/**
+ * The builders this send runs, as far as the mixin sees (Task 10 review
+ * m-3): of the class's builders other than the inbox's, those of a channel
+ * `deliverBy` sends to, `true` or an `if` answering true for this send's
+ * notifiable and params (Facteur asks the same). An `if` that throws counts
+ * as not sending: a later send then never takes over a waiting mail it
+ * might not send. Without `deliverBy` (channels given by `.via()` only)
+ * every builder counts. `.via()` itself is never seen: a send whose
+ * `.via()` leaves the mail out still counts as mailing.
+ */
+async function sendBuilders(notification: object, self: SendContext): Promise<string[]> {
+  const all = otherBuilders(notification)
+  const deliverBy = (notification.constructor as { options?: { deliverBy?: unknown } }).options
+    ?.deliverBy
+  if (deliverBy === null || typeof deliverBy !== 'object') return all
+  const sends = new Set<string>()
+  for (const [channel, rule] of Object.entries(deliverBy as Record<string, unknown>)) {
+    let runs = rule === true
+    if (rule !== null && typeof rule === 'object') {
+      const condition = (rule as { if?: unknown }).if
+      if (typeof condition !== 'function' || self.notifiable === undefined) runs = true
+      else {
+        try {
+          runs = (await condition({ to: self.notifiable, params: self.params })) === true
+        } catch {
+          runs = false
+        }
+      }
+    }
+    if (runs) sends.add(builderOf(channel))
+  }
+  return all.filter((name) => sends.has(name))
+}
+
+/**
+ * Whether the class builds for a channel other than the inbox (any
+ * `as<Channel>Message` method but `asInboxMessage`, own or inherited): only
+ * then does a `once()` key protect another channel from a repeat, so only
+ * then does `store()` keep it in a hidden row when the inbox is off.
+ */
 function hasOtherBuilder(notification: object): boolean {
   for (
     let proto: object | null = notification;

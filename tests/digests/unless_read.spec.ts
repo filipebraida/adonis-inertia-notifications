@@ -561,6 +561,33 @@ export class InboxOnlyReply extends withInboxRules(Notification<any, ReplyParams
   }
 }
 
+/** Mail only when `urgent`: Facteur leaves the mail out of the other sends (`deliverBy.mail.if`). */
+export class MaybeMailReply extends withInboxRules(
+  Notification<any, ReplyParams & { urgent?: boolean }>
+) {
+  static options = {
+    name: 'maybe-mail-reply',
+    category: 'billing',
+    deliverBy: {
+      inbox: true,
+      mail: { if: ({ params }: { params: { urgent?: boolean } }) => params.urgent === true },
+    },
+  }
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Reply {n}', { n: this.params.n })
+      .type('reply')
+      .category('billing')
+      .unlessReadWithin(30, ['mail'])
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
 /** The same, under a name `digests.redeliver` does not list. */
 export class Unlisted extends Reply {
   static options = { ...Reply.options, name: 'unlisted' }
@@ -751,6 +778,28 @@ test.group('unlessReadWithin | mail', (group) => {
     )
     app.setNow('2027-01-13T10:20:00Z')
     await app.facteur.notification(InboxOnlyReply).params({ n: 3, key: 'k' }).to(person('1')).send()
+    assert.lengthOf(await app.rows(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Task 10 review m-3. Fails if a later send of the key whose mail
+  // Facteur leaves out (`deliverBy.mail.if` false) counts as "a later
+  // mail took over": nothing mails, and the waiting mail is lost.
+  test('a later send of its key that does not mail (deliverBy if) keeps the waiting mail', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { 'maybe-mail-reply': async () => ({ default: MaybeMailReply }) } })
+    )
+    const send = (params: ReplyParams & { urgent?: boolean }) =>
+      app.facteur.notification(MaybeMailReply).params(params).to(person('1')).send()
+    await send({ n: 1, key: 'k', urgent: true })
+    assert.lengthOf(await app.items(), 1)
+    app.setNow('2027-01-13T10:10:00Z')
+    await send({ n: 2, key: 'k' })
+    assert.deepEqual(app.subjects(), [])
     assert.lengthOf(await app.rows(), 1)
 
     assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
