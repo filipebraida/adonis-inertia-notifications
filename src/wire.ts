@@ -633,6 +633,30 @@ export interface MutesResponse {
 }
 
 /**
+ * How often a category's held e-mails (or other digest channel) reach a
+ * person: `'instant'` sends each one as it comes, the others gather them
+ * in one digest per hour, per day or per week, in the person's zone.
+ */
+export type InboxDigestFrequency = 'instant' | 'hourly' | 'daily' | 'weekly'
+
+/** A day of the week, as the notification hours and `digests.weekday` name it. */
+export type InboxWeekday =
+  'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday'
+
+/**
+ * A person's notification hours: outside them arrivals are quiet and held
+ * mail waits for them to start. Each day lists up to 4 ranges
+ * `'HH:MM-HH:MM'` (24 h, the person's zone); a range that ends at or before
+ * its start runs past midnight, `'00:00-00:00'` is the whole day, an empty
+ * list is a day without hours.
+ */
+export type InboxNotificationHours = {
+  /** Off until the person turns the hours on. */
+  enabled: boolean
+  days: Record<InboxWeekday, string[]>
+}
+
+/**
  * `GET /preferences`: the table of the user's choices in the current
  * tenant, in config order. Labels and descriptions arrive translated.
  * Absent choices read as the default (on, or off for an opt-in category),
@@ -647,8 +671,11 @@ export type PreferencesResponse = {
     globalSwitch: boolean
     /** The channel's own switch, `true` when it has none. */
     enabled: boolean
-    /** Reserved for the digests of a later release: always `false`. */
-    digest: false
+    /**
+     * The channel's messages can wait for a digest (it is one of
+     * `digests.channels`); always `false` without digests.
+     */
+    digest: boolean
     /** The channel covers the inbox. */
     inbox: boolean
     /** The channel covers web push. */
@@ -664,9 +691,24 @@ export type PreferencesResponse = {
     locked: boolean
     /** The choice for each channel the category offers, by channel key. */
     channels: Record<string, boolean>
-    /** Reserved for the digests of a later release: always `null`. */
-    frequency: null
+    /**
+     * How often its digest channels reach the user; `null` for a category
+     * without a digest (not `digest: true`, locked, or digests off).
+     */
+    frequency: InboxDigestFrequency | null
   }>
+  /**
+   * The frequencies offered, `'instant'` first. Absent while digests are
+   * off; an older server never sends it.
+   */
+  frequencies?: InboxDigestFrequency[]
+  /** The user's notification hours. Absent while the hours are off. */
+  notificationHours?: InboxNotificationHours
+  /**
+   * The user's saved time zone (an IANA name), `null` when none was saved.
+   * Absent while digests and notification hours are both off.
+   */
+  timezone?: string | null
 }
 
 /**
@@ -678,6 +720,15 @@ export type PreferencesResponse = {
 export type PreferencesUpdate = {
   preferences?: Record<string, Record<string, boolean>>
   channels?: Record<string, boolean>
+  /** The frequency of each category with a digest, by category key. */
+  frequencies?: Record<string, InboxDigestFrequency>
+  /** The browser's time zone (an IANA name), saved with a frequency or the hours. */
+  timezone?: string
+  /** Turns the hours on or off, and changes the ranges of the given days. */
+  notificationHours?: {
+    enabled?: boolean
+    days?: Partial<Record<InboxWeekday, string[]>>
+  }
 }
 
 /** `GET /counts` */

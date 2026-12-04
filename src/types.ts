@@ -3,7 +3,7 @@ import type { RouteGroup } from '@adonisjs/core/http'
 import type { InboxRoutesOptions } from './http/routes.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
 import type { ToastQueue } from './toast/toast_queue.js'
-import type { InboxChange, InboxCounts } from './wire.js'
+import type { InboxChange, InboxCounts, InboxDigestFrequency, InboxWeekday } from './wire.js'
 
 /**
  * The wire types live in their own augmentation-free module so the browser
@@ -33,6 +33,12 @@ export interface InboxCategoryConfig {
    * Ignored, like `description`, while the config has no `preferences`.
    */
   optIn?: boolean
+  /**
+   * Its messages on a digest channel (`digests.channels`) can wait for a
+   * digest: the user picks how often. Needs `digests`, a category that is
+   * not locked and offers a digest channel; ignored without `digests`.
+   */
+  digest?: boolean
 }
 
 /** A column of switches on the preferences screen. */
@@ -226,6 +232,118 @@ export interface InboxConfig {
    * for another one, edit them before running them.
    */
   pushTable?: string
+  /**
+   * The table of the messages held for a digest or a later send. Defaults
+   * to `inbox_digest_items`. The published migrations create that name:
+   * for another one, edit them before running them.
+   */
+  digestTable?: string
+  /**
+   * A person's time zone (an IANA name such as `'America/Sao_Paulo'`), or
+   * `null`/`undefined` to use the one their browser saved, else
+   * `digests.timezone`. When its answer changes, call
+   * `inbox.digests.reschedule(target, { timezoneChanged: true })`.
+   */
+  timezoneOf?: (owner: {
+    type: string
+    id: string
+  }) => string | null | undefined | Promise<string | null | undefined>
+  /**
+   * Notification hours: each person may choose the hours they accept
+   * notifications in (off for each person until they turn them on);
+   * outside them arrivals are quiet and held mail waits. `{}` turns them on
+   * with `07:00-22:00` every day as the starting ranges. Needs `luxon`.
+   */
+  notificationHours?: false | InboxNotificationHoursConfig
+  /**
+   * Digests: a category with `digest: true` can send its mail (or another
+   * digest channel) every hour, day or week in one message, as each user
+   * picks. Needs `preferences` and `luxon`, and an app that runs
+   * `inbox.digests.sendDue()` every minute.
+   */
+  digests?: InboxDigestsConfig
+}
+
+export interface InboxNotificationHoursConfig {
+  /**
+   * The starting ranges of each day, `'HH:MM-HH:MM'` (24 h), at most 4 a
+   * day; a day left out keeps `07:00-22:00`, an empty list is a day
+   * without hours. At least one range in the week.
+   */
+  days?: Partial<Record<InboxWeekday, string[]>>
+}
+
+/**
+ * The class that sends a digest: `InboxDigestNotification` or a subclass
+ * of the app's.
+ */
+export type InboxDigestNotificationClass = new (...args: any[]) => object
+
+/** The owner of held messages: a notifiable in a tenant (`null` without one). */
+export type InboxDigestOwner = { type: string; id: string; tenantId: string | null }
+
+export interface InboxDigestsConfig {
+  /**
+   * The preference channels (keys of `preferences.channels`) whose messages
+   * can wait for a digest. Never one covering the inbox or web push.
+   * Defaults to `['mail']`.
+   */
+  channels?: string[]
+  /** The frequencies offered besides `'instant'`. Defaults to all three. */
+  frequencies?: Array<Exclude<InboxDigestFrequency, 'instant'>>
+  /** When the daily and weekly digests go out, `'HH:MM'` in the person's zone. Defaults to `'08:00'`. */
+  time?: string
+  /** The day of the weekly digest. Defaults to `'monday'`. */
+  weekday?: InboxWeekday
+  /** The zone of a person without one (an IANA name, not an offset). Defaults to `'UTC'`. */
+  timezone?: string
+  /** The absolute `http(s)` base of the links in a digest (`https://app.acme.com`). */
+  url: string
+  /** The inbox page the digest links to, absolute or from `url`; `null` (the default) hides the button. */
+  inboxUrl?: string | null
+  /** The preferences page the digest links to, absolute or from `url`; `null` (the default) hides the link. */
+  preferencesUrl?: string | null
+  /** The class that sends the digest, to send it with the app's own layout. */
+  notification?: () => Promise<{ default: InboxDigestNotificationClass }>
+  /**
+   * The notifiable Facteur sends an owner's digest to (the user model),
+   * or `null` when there is none any more: its held messages are then
+   * forgotten.
+   */
+  notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>
+  /**
+   * The notification classes `unlessReadWithin()` may send again later,
+   * by class name.
+   */
+  redeliver?: Record<string, () => Promise<{ default: unknown }>>
+  /** Seconds a sender holds the messages it claimed. At least 60; defaults to 600. */
+  lease?: number
+  /** Owners sent per `sendDue()` call. Defaults to 100. */
+  batch?: number
+}
+
+/** The digests config with its defaults filled in. */
+export interface ResolvedInboxDigests {
+  channels: string[]
+  /** In the order hourly, daily, weekly. */
+  frequencies: Array<Exclude<InboxDigestFrequency, 'instant'>>
+  time: string
+  weekday: InboxWeekday
+  timezone: string
+  url: string
+  inboxUrl: string | null
+  preferencesUrl: string | null
+  /** `null` for the package's `InboxDigestNotification`. */
+  notification: (() => Promise<{ default: InboxDigestNotificationClass }>) | null
+  notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>
+  redeliver: Record<string, () => Promise<{ default: unknown }>>
+  lease: number
+  batch: number
+}
+
+/** The notification hours with every day filled in. */
+export interface ResolvedInboxNotificationHours {
+  days: Record<InboxWeekday, string[]>
 }
 
 /** How urgently a push service should deliver a push (RFC 8030 `Urgency`). */
@@ -428,6 +546,8 @@ export interface ResolvedPreferenceCategory {
   locked: boolean
   /** Always false when `locked`. */
   optIn: boolean
+  /** It offers a digest frequency: `digest: true` with digests on; never when `locked`. */
+  digest: boolean
 }
 
 export interface ResolvedInboxPreferences {
@@ -441,7 +561,18 @@ export interface ResolvedInboxPause {
 }
 
 export type ResolvedInboxConfig = Required<
-  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause' | 'push' | 'localeOf'>
+  Omit<
+    InboxConfig,
+    | 'actions'
+    | 'categoryFilter'
+    | 'preferences'
+    | 'pause'
+    | 'push'
+    | 'localeOf'
+    | 'timezoneOf'
+    | 'notificationHours'
+    | 'digests'
+  >
 > & {
   actions: Required<NonNullable<InboxConfig['actions']>>
   /** The chips, in order, each with its label; empty when there are none. */
@@ -459,6 +590,17 @@ export type ResolvedInboxConfig = Required<
         id: string
       }) => string | null | undefined | Promise<string | null | undefined>)
     | null
+  /** `null` when the config gives none. */
+  timezoneOf:
+    | ((owner: {
+        type: string
+        id: string
+      }) => string | null | undefined | Promise<string | null | undefined>)
+    | null
+  /** `null` while notification hours are off. */
+  notificationHours: ResolvedInboxNotificationHours | null
+  /** `null` while digests are off. */
+  digests: ResolvedInboxDigests | null
 }
 
 export interface NotifiableRef {

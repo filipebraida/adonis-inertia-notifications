@@ -3,13 +3,17 @@ import { decodeBase64Url } from './push/keys.js'
 import type {
   InboxCategoryFilterEntry,
   InboxConfig,
+  InboxDigestFrequency,
   InboxPausePreset,
   InboxPushConfig,
   ResolvedInboxConfig,
+  ResolvedInboxDigests,
+  ResolvedInboxNotificationHours,
   ResolvedInboxPause,
   ResolvedInboxPush,
   ResolvedInboxPreferences,
   ResolvedPreferenceCategory,
+  InboxWeekday,
 } from './types.js'
 
 /**
@@ -350,7 +354,7 @@ function resolvePreferences(config: InboxConfig): {
     if (category.description !== undefined && typeof category.description !== 'string') {
       problems.push(`category "${key}": description must be a string`)
     }
-    for (const flag of ['locked', 'optIn'] as const) {
+    for (const flag of ['locked', 'optIn', 'digest'] as const) {
       if (category[flag] !== undefined && typeof category[flag] !== 'boolean') {
         problems.push(`category "${key}": ${flag} must be a boolean`)
       }
@@ -393,6 +397,8 @@ function resolvePreferences(config: InboxConfig): {
       locked,
       // A locked category is always sent: it cannot start off.
       optIn: !locked && category.optIn === true,
+      // Set by `resolveDigests`, once the digest channels are known.
+      digest: false,
     })
   }
 
@@ -637,6 +643,262 @@ function resolveLocaleOf(config: InboxConfig): {
   return { localeOf: problems.length > 0 ? null : (top ?? alias), problems }
 }
 
+/** The days of the week, Monday first. */
+export const WEEKDAYS: readonly InboxWeekday[] = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+]
+
+/** The digest frequencies, `'instant'` first. */
+export const DIGEST_FREQUENCIES: readonly InboxDigestFrequency[] = [
+  'instant',
+  'hourly',
+  'daily',
+  'weekly',
+]
+
+/** A time of day, `HH:MM` in 24 h. */
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+/** A range of notification hours, `HH:MM-HH:MM` in 24 h (decision 18). */
+export const HOURS_RANGE = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/
+
+/** At most this many ranges of notification hours in a day. */
+export const MAX_HOURS_RANGES = 4
+
+/** The starting ranges of a day the config leaves out. */
+const DEFAULT_HOURS_RANGES = ['07:00-22:00']
+
+/** The shortest claim of a digest sender, in seconds. */
+const MIN_DIGEST_LEASE = 60
+
+/**
+ * Whether a value is a time zone a person can live in: an IANA name the
+ * runtime knows (`UTC` included), never a fixed offset such as `+03:00`,
+ * which has no daylight saving and so drifts from the person's clock
+ * (decision 5).
+ */
+export function isTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || value === '' || /^[+\-−\d]/.test(value)) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * What is wrong with a day of notification hours, under its key
+ * (`notificationHours.days.monday`): a list of up to 4 `HH:MM-HH:MM`.
+ */
+export function hoursDayProblem(key: string, ranges: unknown): string | null {
+  if (!Array.isArray(ranges) || !ranges.every((range) => typeof range === 'string')) {
+    return `"${key}" must be a list of "HH:MM-HH:MM" ranges`
+  }
+  const bad = ranges.find((range) => !HOURS_RANGE.test(range))
+  if (bad !== undefined) {
+    return `"${key}" has the range ${JSON.stringify(bad)}: write it "HH:MM-HH:MM" in 24 h`
+  }
+  if (ranges.length > MAX_HOURS_RANGES) {
+    return `"${key}" lists ${ranges.length} ranges: at most ${MAX_HOURS_RANGES} a day`
+  }
+  return null
+}
+
+/**
+ * The notification hours with every day filled in (`07:00-22:00` for a
+ * day left out), or `null` while they are off (decision 18).
+ */
+function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null): {
+  notificationHours: ResolvedInboxNotificationHours | null
+  problems: string[]
+} {
+  // `null` is "off", as a resolved config holds it.
+  if (hours === undefined || hours === false || hours === null) {
+    return { notificationHours: null, problems: [] }
+  }
+  if (!isPlainObject(hours)) {
+    return { notificationHours: null, problems: ['"notificationHours" must be false or { days? }'] }
+  }
+  if (hours.days !== undefined && !isPlainObject(hours.days)) {
+    return {
+      notificationHours: null,
+      problems: ['"notificationHours.days" must be an object of ranges by day'],
+    }
+  }
+  const problems: string[] = []
+  const given: Record<string, unknown> = { ...hours.days }
+  for (const day of Object.keys(given)) {
+    if (!WEEKDAYS.includes(day as InboxWeekday)) {
+      problems.push(
+        `"notificationHours.days" has the day "${day}": use ${WEEKDAYS.map((d) => `"${d}"`).join(', ')}`
+      )
+    }
+  }
+  const days = {} as Record<InboxWeekday, string[]>
+  for (const day of WEEKDAYS) {
+    const ranges = given[day] === undefined ? DEFAULT_HOURS_RANGES : given[day]
+    const problem = hoursDayProblem(`notificationHours.days.${day}`, ranges)
+    if (problem !== null) problems.push(problem)
+    days[day] = problem === null ? [...(ranges as string[])] : []
+  }
+  if (problems.length === 0 && WEEKDAYS.every((day) => days[day].length === 0)) {
+    problems.push('"notificationHours.days" must have at least one range in the week')
+  }
+  return { notificationHours: { days }, problems }
+}
+
+/**
+ * The digests block with its defaults (decision 17), and what is wrong
+ * with it. Marks the preference categories that offer a frequency. Needs
+ * the preferences table (decision 3): the frequency is chosen there, and a
+ * digest channel is one of its columns, never one covering the inbox or
+ * web push.
+ */
+function resolveDigests(
+  config: InboxConfig,
+  preferences: ResolvedInboxPreferences | null
+): { digests: ResolvedInboxDigests | null; problems: string[] } {
+  const given = config.digests ?? null
+  if (given === null) return { digests: null, problems: [] }
+  if (!isPlainObject(given)) {
+    return { digests: null, problems: ['"digests" must be { url, notifiableOf, ... }'] }
+  }
+  if (preferences === null) {
+    return {
+      digests: null,
+      problems: [
+        '"digests" needs "preferences": a frequency is chosen in the preferences table, and a digest channel is one of its channels',
+      ],
+    }
+  }
+  const problems: string[] = []
+
+  const channels = given.channels ?? ['mail']
+  if (!isStringList(channels) || channels.length === 0) {
+    problems.push('"digests.channels" must list at least one preference channel')
+  } else {
+    for (const key of channels) {
+      const channel = preferences.channels.find((c) => c.key === key)
+      if (channel === undefined) {
+        problems.push(`"digests.channels" names "${key}", which is not in "preferences.channels"`)
+      } else if (channel.via.includes('inbox') || channel.via.includes(PUSH_CHANNEL)) {
+        problems.push(
+          `"digests.channels" names "${key}", which covers the inbox or web push: only a channel such as mail can wait for a digest`
+        )
+      }
+    }
+  }
+
+  const known = DIGEST_FREQUENCIES.filter((f) => f !== 'instant')
+  const frequencies = given.frequencies ?? known
+  if (
+    !Array.isArray(frequencies) ||
+    frequencies.length === 0 ||
+    !frequencies.every((f) => known.includes(f))
+  ) {
+    problems.push(
+      `"digests.frequencies" must list some of ${known.map((f) => `'${f}'`).join(', ')}`
+    )
+  }
+
+  const time = given.time ?? '08:00'
+  if (typeof time !== 'string' || !TIME.test(time)) {
+    problems.push('"digests.time" must be "HH:MM" in 24 h')
+  }
+  const weekday = given.weekday ?? 'monday'
+  if (!WEEKDAYS.includes(weekday)) {
+    problems.push(`"digests.weekday" must be one of ${WEEKDAYS.join(', ')}`)
+  }
+  const timezone = given.timezone ?? 'UTC'
+  if (!isTimeZone(timezone)) {
+    problems.push(
+      '"digests.timezone" must be a time zone name such as "UTC" or "America/Sao_Paulo", not an offset'
+    )
+  }
+  const url = given.url as unknown
+  if (!(typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url))) {
+    problems.push('"digests.url" must be the absolute http(s) URL of the app')
+  }
+  for (const key of ['inboxUrl', 'preferencesUrl'] as const) {
+    const value = given[key] ?? null
+    if (value !== null && !(typeof value === 'string' && value.trim() !== '')) {
+      problems.push(`"digests.${key}" must be a URL or a path, or null to leave it out`)
+    }
+  }
+  const notification = given.notification ?? null
+  if (notification !== null && typeof notification !== 'function') {
+    problems.push(
+      '"digests.notification" must be a function importing the class: () => import(...)'
+    )
+  }
+  if (typeof given.notifiableOf !== 'function') {
+    problems.push('"digests.notifiableOf" must be a function of the owner, giving its notifiable')
+  }
+  const redeliver = given.redeliver ?? {}
+  if (!isPlainObject(redeliver)) {
+    problems.push('"digests.redeliver" must be an object of imports by class name')
+  } else {
+    for (const [name, load] of Object.entries(redeliver)) {
+      if (typeof load !== 'function') {
+        problems.push(`"digests.redeliver" entry "${name}" must be a function: () => import(...)`)
+      }
+    }
+  }
+  const lease = given.lease ?? 600
+  if (!Number.isInteger(lease) || lease < MIN_DIGEST_LEASE) {
+    problems.push(`"digests.lease" must be whole seconds, at least ${MIN_DIGEST_LEASE}`)
+  }
+  const batch = given.batch ?? 100
+  if (!Number.isInteger(batch) || batch <= 0) {
+    problems.push('"digests.batch" must be a positive integer')
+  }
+
+  // A category offers a frequency when it asks for one, is not locked and
+  // offers a digest channel; asking without the rest is a mistake.
+  const digestChannels = isStringList(channels) ? channels : []
+  for (const [key, category] of Object.entries(config.categories ?? {})) {
+    if (!isPlainObject(category) || category.digest !== true) continue
+    const resolved = preferences.categories.find((c) => c.key === key)
+    if (category.locked === true) {
+      problems.push(
+        `category "${key}" is locked and asks for a digest: a locked one is always sent now`
+      )
+    } else if (!resolved || !resolved.channels.some((c) => digestChannels.includes(c))) {
+      problems.push(
+        `category "${key}" asks for a digest but offers none of "digests.channels" (${digestChannels.join(', ')})`
+      )
+    } else {
+      resolved.digest = true
+    }
+  }
+
+  return {
+    digests: {
+      channels: [...digestChannels],
+      frequencies: Array.isArray(frequencies) ? known.filter((f) => frequencies.includes(f)) : [],
+      time,
+      weekday,
+      timezone,
+      url: String(url ?? ''),
+      inboxUrl: given.inboxUrl ?? null,
+      preferencesUrl: given.preferencesUrl ?? null,
+      notification,
+      notifiableOf: given.notifiableOf,
+      redeliver: isPlainObject(redeliver) ? { ...redeliver } : {},
+      lease,
+      batch,
+    } as ResolvedInboxDigests,
+    problems,
+  }
+}
+
 /**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
@@ -657,6 +919,15 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   const { pause, problems: pauseProblems } = resolvePause(config.pause)
   const { push, problems: pushProblems, withoutKeys } = resolvePush(withoutLocaleOf(config.push))
   const { localeOf, problems: localeProblems } = resolveLocaleOf(config)
+  const { digests, problems: digestProblems } = resolveDigests(config, preferences)
+  const { notificationHours, problems: hoursProblems } = resolveNotificationHours(
+    config.notificationHours
+  )
+  const timezoneOf = config.timezoneOf ?? null
+  const timezoneOfProblems =
+    timezoneOf !== null && typeof timezoneOf !== 'function'
+      ? ['"timezoneOf" must be a function of the owner']
+      : []
   // `push` in a column's `via` names web push, which only exists while configured.
   // Read from the given channels: a table no category offers is still checked.
   const givenChannels = isPlainObject(config.preferences?.channels)
@@ -707,6 +978,10 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     pushTable: config.pushTable ?? 'inbox_push_subscriptions',
     push,
     localeOf,
+    digestTable: config.digestTable ?? 'inbox_digest_items',
+    timezoneOf,
+    notificationHours,
+    digests,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -724,6 +999,9 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     ...pushProblems,
     ...pushViaProblems,
     ...localeProblems,
+    ...digestProblems,
+    ...hoursProblems,
+    ...timezoneOfProblems,
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 

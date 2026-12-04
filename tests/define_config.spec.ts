@@ -35,6 +35,10 @@ test.group('defineConfig', () => {
       pushTable: 'inbox_push_subscriptions',
       push: null,
       localeOf: null,
+      digestTable: 'inbox_digest_items',
+      timezoneOf: null,
+      digests: null,
+      notificationHours: null,
     })
   })
 
@@ -361,6 +365,7 @@ test.group('defineConfig | preferences', () => {
           channels: ['inbox', 'mail'],
           locked: false,
           optIn: false,
+          digest: false,
         },
       ],
     })
@@ -405,6 +410,7 @@ test.group('defineConfig | preferences', () => {
           channels: ['inbox', 'mail'],
           locked: true,
           optIn: false,
+          digest: false,
         },
         {
           key: 'team',
@@ -414,6 +420,7 @@ test.group('defineConfig | preferences', () => {
           channels: ['inbox', 'mail'],
           locked: false,
           optIn: true,
+          digest: false,
         },
         {
           key: 'comments',
@@ -423,6 +430,7 @@ test.group('defineConfig | preferences', () => {
           channels: ['inbox'],
           locked: false,
           optIn: false,
+          digest: false,
         },
       ],
     })
@@ -1062,5 +1070,320 @@ test.group('defineConfig | localeOf', () => {
         assert.include(error.message, '"push.localeOf" must be a function')
       }
     }
+  })
+})
+
+// Stage 6, Task 1: digests (decisions 3, 5, 17 and 19).
+test.group('defineConfig | digests', () => {
+  const columns = { inbox: { label: 'In the app' }, mail: { label: 'E-mail' } }
+  const categories = {
+    team: { label: 'Team', digest: true },
+    billing: { label: 'Billing' },
+  }
+  const notifiableOf = () => null
+  const DIGESTS = { url: 'https://app.acme.test', notifiableOf }
+  const base = { categories, preferences: { channels: columns }, digests: DIGESTS }
+
+  /** The message of the boot error the config raises; fails when it boots. */
+  const problemOf = (config: unknown): string => {
+    try {
+      defineConfig(config as any)
+    } catch (error: any) {
+      if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
+      return error.message
+    }
+    throw new Error(`accepted ${JSON.stringify(config)}`)
+  }
+
+  test('is off without the block, and digest is then ignored', ({ assert }) => {
+    const config = defineConfig({ categories, preferences: { channels: columns } })
+    assert.isNull(config.digests)
+    assert.isFalse(config.preferences!.categories.find((c) => c.key === 'team')!.digest)
+    assert.equal(config.digestTable, 'inbox_digest_items')
+  })
+
+  test('fills in the defaults (decision 17)', ({ assert }) => {
+    const config = defineConfig(base)
+    assert.deepEqual(config.digests, {
+      channels: ['mail'],
+      frequencies: ['hourly', 'daily', 'weekly'],
+      time: '08:00',
+      weekday: 'monday',
+      timezone: 'UTC',
+      url: 'https://app.acme.test',
+      inboxUrl: null,
+      preferencesUrl: null,
+      notification: null,
+      notifiableOf,
+      redeliver: {},
+      lease: 600,
+      batch: 100,
+    })
+    const team = config.preferences!.categories.find((c) => c.key === 'team')!
+    const billing = config.preferences!.categories.find((c) => c.key === 'billing')!
+    assert.isTrue(team.digest)
+    assert.isFalse(billing.digest)
+  })
+
+  test('keeps what is given', ({ assert }) => {
+    const notification = async () => ({ default: class {} })
+    const redeliver = { InviteNotification: async () => ({ default: class {} }) }
+    const config = defineConfig({
+      ...base,
+      categories: { team: { label: 'Team', digest: true, channels: ['inbox', 'sms'] } },
+      preferences: { channels: { ...columns, sms: { label: 'SMS' } } },
+      digestTable: 'held_items',
+      timezoneOf: () => 'America/Sao_Paulo',
+      digests: {
+        channels: ['sms', 'mail'],
+        frequencies: ['weekly', 'daily'],
+        time: '18:30',
+        weekday: 'friday',
+        timezone: 'Asia/Kolkata',
+        url: 'https://acme.test/app',
+        inboxUrl: '/notifications',
+        preferencesUrl: 'https://acme.test/app/settings',
+        notification,
+        notifiableOf,
+        redeliver,
+        lease: 60,
+        batch: 5,
+      },
+    })
+    assert.equal(config.digestTable, 'held_items')
+    assert.isFunction(config.timezoneOf)
+    assert.deepInclude(config.digests!, {
+      channels: ['sms', 'mail'],
+      frequencies: ['daily', 'weekly'],
+      time: '18:30',
+      weekday: 'friday',
+      timezone: 'Asia/Kolkata',
+      url: 'https://acme.test/app',
+      inboxUrl: '/notifications',
+      preferencesUrl: 'https://acme.test/app/settings',
+      lease: 60,
+      batch: 5,
+    })
+    assert.strictEqual(config.digests!.notification, notification)
+    assert.deepEqual(config.digests!.redeliver, redeliver)
+    assert.isTrue(config.preferences!.categories[0].digest)
+  })
+
+  test('needs preferences (decision 3)', ({ assert }) => {
+    assert.include(problemOf({ categories, digests: DIGESTS }), '"digests" needs "preferences"')
+    // A table nobody is offered is no table either.
+    assert.include(
+      problemOf({ preferences: { channels: columns }, digests: DIGESTS }),
+      '"digests" needs "preferences"'
+    )
+  })
+
+  test('refuses a digest channel that is not a preference channel, or covers the inbox or push', ({
+    assert,
+  }) => {
+    assert.include(
+      problemOf({ ...base, digests: { ...DIGESTS, channels: ['sms'] } }),
+      '"digests.channels"'
+    )
+    assert.include(
+      problemOf({ ...base, digests: { ...DIGESTS, channels: ['inbox'] } }),
+      '"digests.channels"'
+    )
+    assert.include(
+      problemOf({
+        ...base,
+        preferences: { channels: { ...columns, app: { via: ['inbox'] } } },
+        digests: { ...DIGESTS, channels: ['app'] },
+      }),
+      '"digests.channels"'
+    )
+    assert.include(
+      problemOf({
+        ...base,
+        preferences: { channels: { ...columns, push: { via: ['push'] } } },
+        push: { publicKey: 'p', privateKey: 'k', subject: 'mailto:ops@acme.test' },
+        digests: { ...DIGESTS, channels: ['push'] },
+      }),
+      '"digests.channels"'
+    )
+    assert.include(
+      problemOf({ ...base, digests: { ...DIGESTS, channels: [] } }),
+      '"digests.channels"'
+    )
+    // The default `['mail']` with no mail column.
+    assert.include(
+      problemOf({ ...base, preferences: { channels: { inbox: {}, sms: {} } } }),
+      '"digests.channels"'
+    )
+  })
+
+  test('refuses digest on a locked category or one without a digest channel, naming it', ({
+    assert,
+  }) => {
+    const locked = problemOf({
+      ...base,
+      categories: { ...categories, account: { label: 'Account', locked: true, digest: true } },
+    })
+    assert.include(locked, 'category "account"')
+    assert.include(locked, 'locked')
+    const inboxOnly = problemOf({
+      ...base,
+      categories: { ...categories, chat: { label: 'Chat', channels: ['inbox'], digest: true } },
+    })
+    assert.include(inboxOnly, 'category "chat"')
+    assert.include(inboxOnly, 'digest')
+    assert.include(
+      problemOf({ ...base, categories: { team: { label: 'Team', digest: 'yes' } } }),
+      'category "team": digest must be a boolean'
+    )
+  })
+
+  test('refuses options of the wrong shape, naming the key', ({ assert }) => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ time: '8:00' }, 'digests.time'],
+      [{ time: '24:00' }, 'digests.time'],
+      [{ time: '08:60' }, 'digests.time'],
+      [{ weekday: 'mon' }, 'digests.weekday'],
+      [{ frequencies: [] }, 'digests.frequencies'],
+      [{ frequencies: ['instant'] }, 'digests.frequencies'],
+      [{ frequencies: ['monthly'] }, 'digests.frequencies'],
+      [{ timezone: 'Mars/Olympus' }, 'digests.timezone'],
+      [{ timezone: '+03:00' }, 'digests.timezone'],
+      [{ timezone: '-0530' }, 'digests.timezone'],
+      [{ url: '/app' }, 'digests.url'],
+      [{ url: 'ftp://acme.test' }, 'digests.url'],
+      [{ url: undefined }, 'digests.url'],
+      [{ notifiableOf: undefined }, 'digests.notifiableOf'],
+      [{ notifiableOf: 'users' }, 'digests.notifiableOf'],
+      [{ notification: 'Digest' }, 'digests.notification'],
+      [{ inboxUrl: 42 }, 'digests.inboxUrl'],
+      [{ preferencesUrl: '' }, 'digests.preferencesUrl'],
+      [{ redeliver: { Invite: 'x' } }, 'digests.redeliver'],
+      [{ redeliver: [] }, 'digests.redeliver'],
+      [{ lease: 59 }, 'digests.lease'],
+      [{ lease: 90.5 }, 'digests.lease'],
+      [{ batch: 0 }, 'digests.batch'],
+    ]
+    for (const [option, name] of cases) {
+      assert.include(
+        problemOf({ ...base, digests: { ...DIGESTS, ...option } }),
+        `"${name}"`,
+        JSON.stringify(option)
+      )
+    }
+    assert.include(problemOf({ ...base, digests: true }), '"digests"')
+    assert.include(problemOf({ ...base, timezoneOf: 'UTC' }), '"timezoneOf"')
+  })
+
+  test('accepts UTC and named zones, whatever the offset', ({ assert }) => {
+    for (const timezone of [
+      'UTC',
+      'Asia/Kolkata',
+      'Asia/Kathmandu',
+      'Australia/Lord_Howe',
+      'America/Sao_Paulo',
+    ]) {
+      assert.equal(
+        defineConfig({ ...base, digests: { ...DIGESTS, timezone } }).digests!.timezone,
+        timezone
+      )
+    }
+  })
+
+  // Fails if an app of Stage 5 must change its config for Stage 6.
+  test('a Stage 5 config stays valid, with digests and hours off', ({ assert }) => {
+    const config = defineConfig({
+      categories: {
+        account: { label: 'Account', locked: true },
+        team: { label: 'Team', optIn: true },
+      },
+      preferences: { channels: { ...columns, push: { via: ['push'] } } },
+      pause: {},
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined },
+    })
+    assert.isNull(config.digests)
+    assert.isNull(config.notificationHours)
+    assert.isNull(config.timezoneOf)
+    assert.isTrue(config.preferences!.categories.every((category) => category.digest === false))
+  })
+
+  test('a resolved config goes through again unchanged', ({ assert }) => {
+    const resolved = defineConfig({ ...base, notificationHours: {} })
+    assert.strictEqual(defineConfig(resolved), resolved)
+  })
+})
+
+// Stage 6, Task 1: notification hours (decision 18).
+test.group('defineConfig | notificationHours', () => {
+  const EVERY_DAY = ['07:00-22:00']
+  const week = (ranges: string[]) => ({
+    monday: ranges,
+    tuesday: ranges,
+    wednesday: ranges,
+    thursday: ranges,
+    friday: ranges,
+    saturday: ranges,
+    sunday: ranges,
+  })
+
+  const problemOf = (notificationHours: unknown): string => {
+    try {
+      defineConfig({ notificationHours: notificationHours as any })
+    } catch (error: any) {
+      if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
+      return error.message
+    }
+    throw new Error(`accepted ${JSON.stringify(notificationHours)}`)
+  }
+
+  test('is off without the block, or with false', ({ assert }) => {
+    assert.isNull(defineConfig({}).notificationHours)
+    assert.isNull(defineConfig({ notificationHours: false }).notificationHours)
+  })
+
+  test('defaults to 07:00-22:00 every day, and needs no preferences', ({ assert }) => {
+    assert.deepEqual(defineConfig({ notificationHours: {} }).notificationHours, {
+      days: week(EVERY_DAY),
+    })
+  })
+
+  test('takes the given days over the defaults', ({ assert }) => {
+    const config = defineConfig({
+      notificationHours: {
+        days: { saturday: [], sunday: [], monday: ['09:00-12:00', '22:00-02:00', '00:00-00:00'] },
+      },
+    })
+    assert.deepEqual(config.notificationHours, {
+      days: {
+        ...week(EVERY_DAY),
+        monday: ['09:00-12:00', '22:00-02:00', '00:00-00:00'],
+        saturday: [],
+        sunday: [],
+      },
+    })
+  })
+
+  test('refuses bad ranges, days and weeks, naming the key', ({ assert }) => {
+    for (const days of [
+      { monday: ['7:00-22:00'] },
+      { monday: ['07:00-24:00'] },
+      { monday: ['07:00'] },
+      { monday: ['07:00 - 22:00'] },
+      { monday: '07:00-22:00' },
+    ]) {
+      assert.include(problemOf({ days }), '"notificationHours.days.monday"', JSON.stringify(days))
+    }
+    assert.include(
+      problemOf({
+        days: {
+          monday: ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00', '09:00-10:00'],
+        },
+      }),
+      'at most 4'
+    )
+    assert.include(problemOf({ days: { someday: ['07:00-22:00'] } }), '"someday"')
+    assert.include(problemOf({ days: week([]) }), 'at least one range')
+    assert.include(problemOf({ days: [] }), '"notificationHours.days"')
+    assert.include(problemOf(true), '"notificationHours"')
   })
 })
