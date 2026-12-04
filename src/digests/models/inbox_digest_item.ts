@@ -21,13 +21,20 @@ function parseJson(value: unknown): unknown {
  * and MySQL read back as the process's local time (a send time computed
  * in `Asia/Kolkata` would come back 5h30 off). Written by `sqlDateTime`,
  * the convention every raw query of the package compares with. Read as
- * Lucid reads any date column.
+ * Lucid reads any date column. Anything else than a `DateTime`, `null`
+ * or a string (a JS `Date`, a number) is refused, as Lucid refuses it.
  */
 const instant = {
   prepare: (value: unknown, attribute: string, row: LucidRow) => {
     if (value === null || value === undefined || typeof value === 'string') return value
     const toJSDate = (value as Partial<DateTime>).toJSDate
-    if (typeof toJSDate !== 'function') return value
+    // As Lucid refuses on its own date columns: a JS Date or a number would
+    // reach the driver raw (SQLite would store epoch milliseconds).
+    if (typeof toJSDate !== 'function' || value instanceof Date) {
+      throw new Error(
+        `InboxDigestItem.${attribute}: the value must be a luxon DateTime (DateTime.fromJSDate(date) for a Date)`
+      )
+    }
     if ((value as DateTime).isValid === false) {
       throw new Error(`InboxDigestItem.${attribute}: an invalid DateTime`)
     }

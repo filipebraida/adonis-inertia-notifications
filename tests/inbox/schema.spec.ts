@@ -594,6 +594,42 @@ test.group('digest items table', (group) => {
     }
   })
 
+  // Task 2 review M-2: a JS Date or a number on a time column is refused,
+  // as Lucid refuses it on its own date columns, instead of reaching the
+  // driver raw (SQLite would store epoch milliseconds).
+  test('the model refuses a time that is not a DateTime', async ({ assert }) => {
+    const { app } = await setupApp()
+    try {
+      for (const value of [new Date('2027-03-28T08:00:00Z'), 1806220800000]) {
+        await assert.rejects(
+          () =>
+            InboxDigestItem.create({
+              notifiableType: 'users',
+              notifiableId: '1',
+              tenantId: '',
+              sendId: '0190a000-0000-7000-8000-000000000202',
+              kind: 'digest',
+              channel: 'mail',
+              category: null,
+              itemKey: null,
+              itemGroup: null,
+              data: {},
+              unlessRead: false,
+              inInbox: false,
+              digestAt: null,
+              sendAt: value as never,
+              claimedBy: null,
+              claimedUntil: null,
+            }),
+          /InboxDigestItem\.sendAt.*luxon DateTime/
+        )
+      }
+      assert.lengthOf(await InboxDigestItem.all(), 0)
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
   // Task 1 review, M-4: the DATETIME round trip in a process whose zone
   // has daylight saving (Europe/London). SQLite and MySQL keep the local
   // wall clock (decision 19), so the autumn's repeated hour cannot round
