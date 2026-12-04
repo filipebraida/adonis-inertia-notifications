@@ -927,6 +927,18 @@ export class DigestManager {
         run.left += all.length
         continue
       }
+      // The lease again right before the send (final review I-2): the
+      // owner's sends before this one can outlive it, and another run that
+      // took these items over sends the digest itself.
+      if (!(await this.#renew(context, all))) {
+        for (const item of all) context.handled.add(item.id)
+        this.#log(
+          'warn',
+          { owner: whoOf(owner), channel, items: all.map((item) => item.id) },
+          'adonis-inertia-notifications: the claim of a digest ended before its send and another run has it; left to that run'
+        )
+        continue
+      }
       await this.#sendChannel(context, owner, notifiable, channel, all, sending, kept, person)
     }
   }

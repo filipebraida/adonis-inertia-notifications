@@ -345,6 +345,49 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.equal(left.claimedBy, other)
   })
 
+  // Final review I-2. Fails if the digest of an owner is sent after the
+  // owner's other sends outlived the lease and another run took the
+  // digest's items over: both runs would send it.
+  test("a digest whose items another run took over during the owner's pushes is not sent", async ({
+    assert,
+  }) => {
+    const app = await heldFor(['1'])
+    await app.manager.hold(me, {
+      sendId: v7(),
+      kind: 'push',
+      channel: 'push',
+      category: 'billing',
+      data: {},
+      key: null,
+      group: null,
+      unlessRead: false,
+      inInbox: false,
+      digestAt: null,
+      sendAt: new Date(THURSDAY_8),
+    })
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    const other = v7()
+    app.setNow(THURSDAY_8)
+    // After the push: past the lease, and another run has the digest items.
+    hooks.beforeForget(async () => {
+      hooks.beforeForget(null)
+      app.setNow('2027-01-14T08:11:00Z')
+      await app.db
+        .from(app.manager.config.digestTable)
+        .where('kind', 'digest')
+        .update({ claimed_by: other })
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, failed: 0 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    assert.lengthOf(app.digests(), 0)
+    const [left] = await app.claims()
+    assert.equal(left.claimedBy, other)
+    assert.match(JSON.stringify(app.logged), /another run has it/)
+  })
+
   // Fails if a database error while renewing counts as a failed try (the
   // owner then waits, and its tries add up towards prune).
   test('a renewal that fails is no failed try', async ({ assert }) => {
