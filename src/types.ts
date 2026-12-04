@@ -1,6 +1,7 @@
 import type { RouteGroup } from '@adonisjs/core/http'
 
 import type { InboxRoutesOptions } from './http/routes.js'
+import type { InboxDigestNotification } from './digests/inbox_digest_notification.js'
 import type { InboxManager } from './inbox/inbox_manager.js'
 import type { ToastQueue } from './toast/toast_queue.js'
 import type {
@@ -284,7 +285,90 @@ export interface InboxNotificationHoursConfig {
  * The class that sends a digest: `InboxDigestNotification` or a subclass
  * of the app's.
  */
-export type InboxDigestNotificationClass = new (...args: any[]) => object
+export type InboxDigestNotificationClass = typeof InboxDigestNotification
+
+/**
+ * One notification of a digest, as the mail shows it: translated in the
+ * owner's locale, its links absolute (from `digests.url`), its time in
+ * the owner's zone. Plain JSON.
+ */
+export type InboxDigestEntry = {
+  /** The inbox row's id (the send's id when the row was never stored). */
+  id: string
+  title: string
+  body: string | null
+  url: string | null
+  /** Who is behind it ("Sophie and 2 others"); `null` without an actor. */
+  actors: string | null
+  /** The newest actor's avatar, an absolute `http(s)` URL, or `null`. */
+  avatar: string | null
+  /** The newest actor's initials, for a mail without the avatar. */
+  initials: string | null
+  /** When it was sent, ISO 8601 in UTC. */
+  at: string
+  /** That time as the mail shows it, in the owner's zone and locale. */
+  time: string
+}
+
+/** The notifications of one category in a digest, newest first. */
+export type InboxDigestSection = {
+  /** `null` for notifications without a category (listed last). */
+  category: string | null
+  label: string
+  items: InboxDigestEntry[]
+}
+
+/**
+ * What `InboxDigestNotification` (or the app's subclass) receives as its
+ * params: one digest of one owner in one tenant, through one channel,
+ * already translated. Plain JSON, so an app may queue it.
+ */
+export type InboxDigest = {
+  owner: InboxDigestOwner
+  /** The language of the texts (a BCP 47 tag), `null` for the app's default. */
+  locale: string | null
+  /** The owner's zone, the one the times are written in. */
+  timezone: string
+  /** The Facteur channels this digest goes through (one per digest). */
+  channels: string[]
+  /** How many notifications it lists. */
+  count: number
+  subject: string
+  /** "3 in Comments and 2 in Billing", with more than one section; else `null`. */
+  lead: string | null
+  /** In the order of the config's categories, without a category last. */
+  sections: InboxDigestSection[]
+  /** `digests.inboxUrl`, absolute; `null` hides the button. */
+  inboxUrl: string | null
+  /** `digests.preferencesUrl`, absolute; `null` hides the link. */
+  preferencesUrl: string | null
+  texts: { viewAll: string; manage: string; footer: string }
+}
+
+/**
+ * `inbox:digest_sent`: a digest went out through `channels` for `target`
+ * with `count` notifications. Emitted once the send succeeded, awaited; a
+ * listener that throws is logged and changes nothing.
+ */
+export interface InboxDigestSent {
+  target: NotifiableRef
+  count: number
+  channels: string[]
+}
+
+/** What one `inbox.digests.sendDue()` did. */
+export type InboxDigestRun = {
+  /** Owners (an owner in a tenant) whose due items this call claimed. */
+  owners: number
+  /** Digests sent (one per owner, tenant and channel). */
+  sent: number
+  /** Held items left out by the checks at send, forgotten unsent. */
+  left: number
+  /** Digests (or owners) whose send failed: their items wait for the next call. */
+  failed: number
+  /** Held items moved to the end of a pause or into the hours. */
+  moved: number
+}
 
 /** The owner of held messages: a notifiable in a tenant (`null` without one). */
 export type InboxDigestOwner = { type: string; id: string; tenantId: string | null }
@@ -689,6 +773,7 @@ declare module '@adonisjs/core/types' {
     'inbox:preferences_changed': InboxPreferencesChanged
     'inbox:paused': InboxPaused
     'inbox:resumed': InboxResumed
+    'inbox:digest_sent': InboxDigestSent
   }
 }
 

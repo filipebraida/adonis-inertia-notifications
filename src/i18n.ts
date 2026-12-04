@@ -143,3 +143,60 @@ export function usesPlaceholder(text: string, name: string, translator: Translat
     return true
   }
 }
+
+/**
+ * The server texts of a digest mail (Stage 6): the translation key the
+ * app may define, and the English ICU message used when the translator
+ * lacks it (or there is none). `subject` takes `{count}` (a plural),
+ * `lead` `{count}` and `{category}` for one section (the sections are then
+ * joined as the locale lists things), `other` labels notifications
+ * without a category.
+ */
+export const DIGEST_TEXTS = {
+  subject: {
+    key: 'inbox.digest_subject',
+    fallback: 'You have {count, plural, one {# new notification} other {# new notifications}}',
+  },
+  lead: { key: 'inbox.digest_lead', fallback: '{count} in {category}' },
+  viewAll: { key: 'inbox.digest_view_all', fallback: 'View all notifications' },
+  manage: { key: 'inbox.digest_manage', fallback: 'Manage your preferences' },
+  footer: {
+    key: 'inbox.digest_footer',
+    fallback: 'You receive this digest because of your notification preferences.',
+  },
+  other: { key: 'inbox.digest_other', fallback: 'Other' },
+} as const
+
+export type DigestTextName = keyof typeof DIGEST_TEXTS
+
+/** The English fallbacks of `DIGEST_TEXTS` without an ICU formatter (no translator). */
+const ENGLISH_DIGEST: Record<DigestTextName, (values: Record<string, unknown>) => string> = {
+  subject: (v) => `You have ${v.count} new ${v.count === 1 ? 'notification' : 'notifications'}`,
+  lead: (v) => `${v.count} in ${v.category}`,
+  viewAll: () => DIGEST_TEXTS.viewAll.fallback,
+  manage: () => DIGEST_TEXTS.manage.fallback,
+  footer: () => DIGEST_TEXTS.footer.fallback,
+  other: () => DIGEST_TEXTS.other.fallback,
+}
+
+/**
+ * A text of the digest mail in the translator's language: the app's
+ * translation of its key, else the English fallback (formatted by the
+ * translator, for its plural rules), else, without a translator or when
+ * either fails, plain English. Never the key itself.
+ */
+export function digestText(
+  name: DigestTextName,
+  values: Record<string, unknown>,
+  translator: Translator
+): string {
+  const { key, fallback } = DIGEST_TEXTS[name]
+  if (translator) {
+    try {
+      return translator.hasMessage(key)
+        ? translator.formatMessage(key, values)
+        : translator.formatRawMessage(fallback, values)
+    } catch {}
+  }
+  return ENGLISH_DIGEST[name](values)
+}

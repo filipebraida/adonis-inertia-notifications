@@ -5,7 +5,7 @@
  * wire types of Stage 6 are public from the root entry and `./wire`. It is
  * never executed.
  */
-import { defineConfig } from 'adonis-inertia-notifications'
+import { defineConfig, InboxDigestNotification } from 'adonis-inertia-notifications'
 import type {
   InboxDigestFrequency,
   InboxDigestsConfig,
@@ -43,7 +43,13 @@ export const config = defineConfig({
     url: env.get('APP_URL') ?? 'http://localhost:3333',
     inboxUrl: '/notifications',
     preferencesUrl: null,
-    notification: async () => ({ default: class Digest {} }),
+    notification: async () => ({
+      default: class Digest extends InboxDigestNotification {
+        renderMail() {
+          return { subject: this.digest.subject, html: '<p>branded</p>', text: 'branded' }
+        }
+      },
+    }),
     notifiableOf: (owner) => User.find(owner.id),
     redeliver: { invite: async () => ({ default: class Invite {} }) },
     lease: 600,

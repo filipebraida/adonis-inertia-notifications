@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import { canonicalTimeZone, defineConfig, pushWithoutKeys } from '../src/define_config.js'
+import { InboxDigestNotification } from '../src/digests/inbox_digest_notification.js'
 
 test.group('defineConfig', () => {
   test('returns the defaults', ({ assert }) => {
@@ -1139,7 +1140,7 @@ test.group('defineConfig | digests', () => {
   })
 
   test('keeps what is given', ({ assert }) => {
-    const notification = async () => ({ default: class {} })
+    const notification = async () => ({ default: class extends InboxDigestNotification {} })
     // Keyed by the notification's `options.name` (Task 1 review, M-6).
     const redeliver = { invite: async () => ({ default: class {} }) }
     const config = defineConfig({
