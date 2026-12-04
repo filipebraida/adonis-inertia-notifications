@@ -475,11 +475,10 @@ async function holdChannels(
       // Sent again by its name and params once the wait ends (decision 8):
       // a class that cannot be found again, or params JSON would change,
       // goes out at once, and the logger says how to fix it.
-      const problem = redeliveryProblem(
-        options?.name,
-        self.params,
-        manager.config.digests?.redeliver ?? {}
-      )
+      const registry = manager.config.digests?.redeliver ?? {}
+      const problem =
+        redeliveryProblem(options?.name, self.params, registry) ??
+        (await registeredElsewhere(registry, options!.name as string, notification.constructor))
       if (problem !== null) {
         await reportWait(notification, owner, channels[0], problem)
         continue
@@ -567,6 +566,26 @@ function waitingChannels(notification: object, message: InboxMessage): string[] 
 }
 
 /** A wait that is not kept: the channel goes out now. Identifiers only, never the params. */
+/**
+ * Why the entry of `digests.redeliver` under the class's name does not
+ * load this very class (Task 8 review I-2), or `null` when it does:
+ * `options.name` is a label a subclass inherits, so the sender would build
+ * the parent with this class's params. A loader that throws counts too.
+ */
+async function registeredElsewhere(
+  registry: Record<string, () => Promise<{ default: unknown }>>,
+  name: string,
+  Class: unknown
+): Promise<string | null> {
+  try {
+    const loaded = await registry[name]()
+    if (loaded?.default === Class) return null
+  } catch {
+    // Below: it cannot be found again by that name.
+  }
+  return `"digests.redeliver" loads another class under "${name}" (a subclass inherits its parent's "options.name"): give this class a name of its own and list it there`
+}
+
 async function reportWait(
   notification: object,
   owner: NotifiableRef | null,

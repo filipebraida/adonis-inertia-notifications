@@ -471,6 +471,9 @@ export class Unlisted extends Reply {
   static options = { ...Reply.options, name: 'unlisted' }
 }
 
+/** A subclass: it inherits `options.name` ('reply'), which `digests.redeliver` maps to `Reply`. */
+export class TeamReply extends Reply {}
+
 /** Facteur's `critical`: never waits. */
 export class UrgentReply extends Reply {
   static options = { ...Reply.options, name: 'urgent-reply', critical: true }
@@ -732,6 +735,23 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'Reply 1')
   })
 
+  // Task 8 review I-2. Fails if a subclass that inherits its parent's
+  // `options.name` is held: it would come back as the parent with its params.
+  test("a subclass under its parent's name mails at once, and the logger says why", async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 }, TeamReply)
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+    const warning = app.logged.find((entry) => String(entry.args[1]).includes('unlessReadWithin'))
+    assert.exists(warning)
+    assert.match(String(warning!.args[1]), /"reply"/)
+    assert.match(String(warning!.args[1]), /another class/)
+    assert.deepInclude(warning!.args[0] as object, { notification: 'TeamReply', channel: 'mail' })
+    assert.notInclude(app.logText(), 'Reply 1')
+  })
+
   // Decision 8: fails if params that JSON changes are held (the class
   // would be sent again with other params) or logged.
   test('params that do not survive JSON mail at once, and the logger says why', async ({
@@ -830,7 +850,9 @@ test.group('unlessReadWithin | mail', (group) => {
 
   // Fails if a registry entry that cannot be loaded loses the mail.
   test('a registry entry that fails to load: kept and tried again', async ({ assert }) => {
-    let broken = true
+    // It loads when the mail is held (the class is checked then, Task 8
+    // review I-2), and fails when the wait ends.
+    let broken = false
     const app = await mailWaits(
       sendConfig({
         redeliver: {
@@ -842,6 +864,7 @@ test.group('unlessReadWithin | mail', (group) => {
       })
     )
     await app.send({ n: 1 })
+    broken = true
     assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { failed: 1 })
     broken = false
     assert.include(await app.sendDue('2027-01-13T10:32:00Z'), { sent: 1 })
