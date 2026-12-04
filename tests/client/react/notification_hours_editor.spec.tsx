@@ -307,6 +307,58 @@ test.group('NotificationHoursEditor', (group) => {
     assert.strictEqual(document.activeElement, add('monday'))
   })
 
+  // Task 10 review m-9: fails if the focus after removing a middle range
+  // does not go to the remove button now in its place.
+  test('removing a middle range of three: the focus on the remove now in its place', async ({
+    assert,
+  }) => {
+    const { removes } = await editor(
+      digestTable({
+        notificationHours: hours({ monday: ['08:00-09:00', '10:00-11:00', '12:00-13:00'] }),
+      })
+    )
+    removes('monday')[1].focus()
+    await act(async () => fireEvent.click(removes('monday')[1]))
+    assert.lengthOf(removes('monday'), 2)
+    assert.strictEqual(document.activeElement, removes('monday')[1])
+    assert.equal(removes('monday')[1].getAttribute('aria-label'), 'Remove 12:00 to 13:00 on Monday')
+  })
+
+  // Task 10 review m-9: fails if the typed order outlives the focus leaving
+  // the day (the server's order never shows), is lost while the focus moves
+  // within the day, or a range being typed is lost when the focus leaves.
+  test('the typed order holds while the focus is in the day, the saved one once it leaves', async ({
+    assert,
+  }) => {
+    const { starts, ends, posts, daySwitch } = await editor(
+      digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
+    )
+    const shown = () => starts('monday').map((input) => input.value)
+    await act(async () => fireEvent.change(starts('monday')[1], { target: { value: '08:00' } }))
+    await act(async () => {
+      posts()[0].resolve(
+        ok(digestTable({ notificationHours: hours({ monday: ['08:00-17:00', '09:00-12:00'] }) }))
+      )
+      await tick()
+    })
+    // Within the day: kept as typed.
+    await act(async () =>
+      fireEvent.focusOut(starts('monday')[1], { relatedTarget: ends('monday')[1] })
+    )
+    assert.deepEqual(shown(), ['09:00', '08:00'])
+    // Out of the day: the saved order.
+    await act(async () =>
+      fireEvent.focusOut(ends('monday')[1], { relatedTarget: daySwitch('friday') })
+    )
+    assert.deepEqual(shown(), ['08:00', '09:00'])
+
+    // A range being typed stays, with its error, when the focus leaves.
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '' } }))
+    await act(async () => fireEvent.focusOut(ends('monday')[0], { relatedTarget: null }))
+    assert.equal(ends('monday')[0].value, '')
+    assert.equal(ends('monday')[0].getAttribute('aria-invalid'), 'true')
+  })
+
   // Fails if a typed time is not saved, or the range moves while typed.
   test('a typed time saves the day, the ranges kept in the order shown', async ({ assert }) => {
     const { starts, posts } = await editor(

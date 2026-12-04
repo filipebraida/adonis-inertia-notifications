@@ -1408,6 +1408,46 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.isNotNull($('[data-inbox-preferences-zone-error]'))
   })
 
+  // Task 10 review m-9: fails if the frequency column uses a physical side
+  // (it would not mirror right to left).
+  test('right to left: the frequency column uses only logical sides', async ({ assert }) => {
+    const { answer } = await boot()
+    const { root } = mount()
+    await answer(0, ok(digestTable({ mail: false, notificationHours: null })))
+    const parts = [...root.querySelectorAll('thead th:last-child, td:last-child, td:last-child *')]
+    assert.isAbove(parts.length, 3)
+    for (const element of parts) {
+      assert.notMatch(
+        element.className,
+        /(^|\s)(-?m[lr]|p[lr]|left|right|text-left|text-right)-/,
+        element.className
+      )
+    }
+  })
+
+  // Task 10 review m-9: fails if a frequency the server no longer offers
+  // disappears from the menu (the select would show another value).
+  test('a current frequency no longer offered stays, marked', async ({ assert }) => {
+    const { answer } = await boot()
+    const { root } = mount()
+    await answer(
+      0,
+      ok(
+        digestTable({
+          frequency: 'hourly',
+          frequencies: ['instant', 'daily', 'weekly'],
+          notificationHours: null,
+        })
+      )
+    )
+    const menu = select(root, 'billing')!
+    assert.equal(menu.value, 'hourly')
+    assert.include(
+      [...menu.options].map((option) => option.textContent),
+      'Hourly digest (no longer offered)'
+    )
+  })
+
   // Fails if the menu is not reached by Tab after the row's switches.
   test('keyboard: the menu comes after the row’s switches, a native select', async ({ assert }) => {
     const { answer } = await boot()
