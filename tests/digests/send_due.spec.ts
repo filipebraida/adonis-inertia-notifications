@@ -134,6 +134,32 @@ test.group('sendDue | sending', (group) => {
     assert.notInclude(logs, 'x.test')
   })
 
+  // Task 7 review m-6. Fails if a link function's answer reaches the
+  // digest's href unsanitized (a `javascript:` URL), or a non-string answer
+  // is dropped without a word.
+  test('a link function: an unsafe answer is left out, a non-string one is logged by name', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        inboxUrl: () => 'javascript:alert(1)',
+        preferencesUrl: () => 42 as unknown as string,
+      })
+    )
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    app.logged.length = 0
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    const [mail] = app.digests()
+    assert.isNull(mail.digest.inboxUrl)
+    assert.isNull(mail.digest.preferencesUrl)
+    assert.notInclude(mail.html, 'javascript:')
+    const warnings = app.logged.filter((entry) => entry.level === 'warn')
+    assert.isTrue(warnings.some((entry) => String(entry.args[1]).includes('"preferencesUrl"')))
+    assert.isTrue(warnings.some((entry) => String(entry.args[1]).includes('"inboxUrl"')))
+  })
+
   // Fails if hourly, daily and weekly items due together go in more than one digest.
   test('hourly, daily and weekly items due together go out in one digest', async ({ assert }) => {
     const app = await sendApp()

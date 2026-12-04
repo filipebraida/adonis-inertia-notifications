@@ -7,6 +7,7 @@ import type { QueryClientContract, TransactionClientContract } from '@adonisjs/l
 import { v7 } from 'uuid'
 
 import type { Translator } from '../i18n.js'
+import { sanitizeUrl } from '../http/safe_url.js'
 import type { HeldLink } from '../inbox/inbox_manager.js'
 import { isDeadlock, ownerScope, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
@@ -1177,8 +1178,19 @@ export class DigestManager {
   ): Promise<string | null> {
     if (typeof link !== 'function') return link
     try {
-      const value = await link(whoOf(owner))
-      return typeof value === 'string' && value.trim() !== '' ? value : null
+      const value: unknown = await link(whoOf(owner))
+      if (value === null || value === undefined || value === '') return null
+      // Through the rule every item's url takes (Task 7 review m-6): a
+      // `javascript:` answer never reaches the digest's href.
+      const safe = typeof value === 'string' ? sanitizeUrl(value.trim()) : null
+      if (safe === null) {
+        this.#log(
+          'warn',
+          { owner: whoOf(owner) },
+          `adonis-inertia-notifications: the "${name}" hook answered ${typeof value === 'string' ? 'an unsafe url' : `a ${typeof value}, not a string`}; the digest goes without that link`
+        )
+      }
+      return safe
     } catch (error) {
       this.#log(
         'error',
