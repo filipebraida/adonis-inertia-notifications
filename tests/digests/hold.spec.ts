@@ -1058,8 +1058,10 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
         .via({ inbox: true, mail: { to: 'billing@acme.test' } } as any)
         .send()
 
+    // Only this event's listeners: `clearAllListeners()` drops them the
+    // same way, but would also drop listeners later tests of the run rely on.
     await send()
-    emitter.clearAllListeners()
+    emitter.clearListeners('facteur:notification:sending' as any)
     await send()
     emitter.clearListeners('facteur:notification:sending' as any)
     await send()
