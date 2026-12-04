@@ -136,6 +136,29 @@ test.group('translations', (group) => {
     )
   })
 
+  // Fails if a key of the frequency column is missing or its English text
+  // differs from the reference (`:category` becomes `{category}`).
+  test('has the English texts of the frequency column', ({ assert }) => {
+    const texts: Record<string, string> = {
+      inbox_preferences_frequency: 'Frequency',
+      inbox_preferences_frequency_label: '{category}: frequency',
+      inbox_preferences_frequency_instant: 'Instantly',
+      inbox_preferences_frequency_hourly: 'Hourly digest',
+      inbox_preferences_frequency_daily: 'Daily digest',
+      inbox_preferences_frequency_weekly: 'Weekly digest',
+      // Not in the reference: why the menu is disabled, and a refused frequency.
+      inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
+      inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
+    }
+    for (const [key, text] of Object.entries(texts)) {
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
+    }
+    assert.equal(
+      trans('inbox_preferences_frequency_label', { category: 'Billing' }),
+      'Billing: frequency'
+    )
+  })
+
   // Fails if the tab title's key is missing or its English text differs from the reference
   // (`(:count) :title`, with `{name}` placeholders).
   test('has the English text of the unread count in the tab title', ({ assert }) => {

@@ -175,6 +175,19 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_retry: 'Try again',
   // A preference switch that could not be saved (it went back).
   inbox_preferences_save_failed: 'Your preferences could not be saved.',
+  // The frequency column (only while the server offers digests): its
+  // heading, a menu's accessible name (`{category}` is its label), the
+  // options, why a menu is disabled while the user gets the category on no
+  // digest channel (`{channel}` is the first digest channel's label), and a
+  // frequency the server refused.
+  inbox_preferences_frequency: 'Frequency',
+  inbox_preferences_frequency_label: '{category}: frequency',
+  inbox_preferences_frequency_instant: 'Instantly',
+  inbox_preferences_frequency_hourly: 'Hourly digest',
+  inbox_preferences_frequency_daily: 'Daily digest',
+  inbox_preferences_frequency_weekly: 'Weekly digest',
+  inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
+  inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
   // Web push on this device, below the preferences table: the control's
   // name, its text per state, its button per state; then the user's other
   // devices (`{browser}`, `{platform}`, `{time}` such as "5 minutes ago",

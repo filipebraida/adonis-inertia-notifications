@@ -3,6 +3,8 @@ import { test } from '@japa/runner'
 
 import type { PreferencesState } from '../../../src/client/core/preferences_store.ts'
 import {
+  frequencyCell,
+  frequencyColumn,
   preferencesLabel,
   preferencesTable,
   preferencesView,
@@ -438,5 +440,110 @@ test.group('preferences view', (group) => {
     })
     assert.equal(preferencesLabel({ saveFailed: 'Não salvou' }, 'saveFailed'), 'Não salvou')
     assert.equal(preferencesLabel(undefined, 'saveFailed'), 'Your preferences could not be saved.')
+  })
+})
+
+/** Mail is a digest channel; `billing` has a frequency, `comments` none. */
+const digests = (over: Partial<PreferencesResponse> = {}): PreferencesResponse => ({
+  channels: [
+    channel('inbox', 'In-app', { inbox: true }),
+    channel('mail', 'Email', { globalSwitch: true, digest: true }),
+  ],
+  groups: [],
+  categories: [
+    category('billing', 'Billing', { frequency: 'daily' }),
+    category('comments', 'Comments', { channels: { inbox: true } }),
+  ],
+  frequencies: ['instant', 'daily', 'weekly'],
+  ...over,
+})
+
+test.group('preferences frequency', (group) => {
+  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+
+  // Fails if an older server (or digests off) gets a frequency column:
+  // the table must stay Stage 5's (Review Focus 7).
+  test('no column without `frequencies`, or when no category has a frequency', ({ assert }) => {
+    assert.isFalse(frequencyColumn(data()))
+    const older = digests()
+    delete older.frequencies
+    assert.isFalse(frequencyColumn(older))
+    assert.isNull(frequencyCell('billing', older))
+    assert.isFalse(
+      frequencyColumn(
+        digests({ categories: [category('comments', 'Comments', { channels: { inbox: true } })] })
+      )
+    )
+    assert.isTrue(frequencyColumn(digests()))
+  })
+
+  // Fails if the menu offers what the server does not, or its texts and
+  // name are not the labels.
+  test('a cell: the value, the offered options with their texts, its name', ({ assert }) => {
+    assert.deepEqual(frequencyCell('billing', digests()), {
+      value: 'daily',
+      options: [
+        { value: 'instant', label: 'Instantly' },
+        { value: 'daily', label: 'Daily digest' },
+        { value: 'weekly', label: 'Weekly digest' },
+      ],
+      disabled: false,
+      reason: null,
+      label: 'Billing: frequency',
+      error: null,
+    })
+    assert.isNull(frequencyCell('comments', digests()))
+    assert.isNull(frequencyCell('unknown', digests()))
+  })
+
+  // Fails if the menu stays enabled while it changes nothing (no digest
+  // channel on for the category): a dead control, without the reason.
+  test('disabled, with the reason, while the user gets the category on no digest channel', ({
+    assert,
+  }) => {
+    const off = digests({
+      categories: [
+        category('billing', 'Billing', {
+          frequency: 'daily',
+          channels: { inbox: true, mail: false },
+        }),
+      ],
+    })
+    const cell = frequencyCell('billing', off)!
+    assert.isTrue(cell.disabled)
+    assert.equal(cell.reason, 'Turn on Email to choose how often')
+    assert.equal(cell.label, 'Billing: frequency, Turn on Email to choose how often')
+
+    // The channel off at its own switch disables it too.
+    const channelOff = digests({
+      channels: [
+        channel('inbox', 'In-app', { inbox: true }),
+        channel('mail', 'Email', { globalSwitch: true, digest: true, enabled: false }),
+      ],
+    })
+    assert.isTrue(frequencyCell('billing', channelOff)!.disabled)
+  })
+
+  // Fails if a refusal of the server is not shown by its own menu.
+  test('the error the server gave for the category', ({ assert }) => {
+    const invalid = { 'frequency:billing': { problem: 'frequency' as const, message: 'x' } }
+    assert.equal(
+      frequencyCell('billing', digests(), undefined, invalid)!.error,
+      'This frequency is not offered any more.'
+    )
+    assert.isNull(frequencyCell('billing', digests(), undefined, {})!.error)
+  })
+
+  // Fails if labels or the global translations do not reach the cell.
+  test('labels in place of the translations', ({ assert }) => {
+    const cell = frequencyCell('billing', digests(), {
+      frequencyLabel: '{category}: frequência',
+      frequencyInstant: 'Na hora',
+    })!
+    assert.equal(cell.label, 'Billing: frequência')
+    assert.equal(cell.options[0].label, 'Na hora')
+    setTranslations({ inbox_preferences_frequency_daily: 'Resumo diário' })
+    assert.equal(frequencyCell('billing', digests())!.options[1].label, 'Resumo diário')
+    assert.equal(preferencesLabel(undefined, 'frequency'), 'Frequency')
   })
 })

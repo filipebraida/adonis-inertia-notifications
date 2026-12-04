@@ -1,4 +1,4 @@
-// Adapted from inertiaui/notifications (js/preferences.ts: `preferencesTable`, `preferenceSections`, `isDisabled`; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/preferences.ts: `preferencesTable`, `preferenceSections`, `isDisabled`, `frequencyApplies`; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
 //
 // Framework-free view model of the preferences table: what each section,
 // row and switch shows, and which state the component is in. Pure: no DOM,
@@ -6,8 +6,15 @@
 // (what the user receives, what is locked) are the preferences store's
 // `receives` and `isLocked`, not worked out again here.
 
-import { isLocked, needsInbox, receives, type PreferencesState } from '../core/preferences_store.js'
-import type { PreferencesResponse } from '../../wire.js'
+import {
+  frequencyApplies,
+  isLocked,
+  needsInbox,
+  receives,
+  type PreferencesInvalid,
+  type PreferencesState,
+} from '../core/preferences_store.js'
+import type { InboxDigestFrequency, PreferencesResponse } from '../../wire.js'
 import {
   formatTranslation,
   trans,
@@ -51,6 +58,18 @@ export interface PreferencesLabels {
   retry?: TranslationValue
   /** The toast of a switch that could not be saved. */
   saveFailed?: TranslationValue
+  /** The heading of the frequency column. */
+  frequency?: TranslationValue
+  /** A frequency menu's accessible name: `{category}`, its label. */
+  frequencyLabel?: TranslationValue
+  frequencyInstant?: TranslationValue
+  frequencyHourly?: TranslationValue
+  frequencyDaily?: TranslationValue
+  frequencyWeekly?: TranslationValue
+  /** Why a frequency menu is disabled: `{channel}`, the digest channel to turn on. */
+  frequencyNeedsDigestChannel?: TranslationValue
+  /** A frequency the server refused (it went back). */
+  frequencyInvalid?: TranslationValue
 }
 
 /** The translation key of each preferences label. */
@@ -70,6 +89,14 @@ export const PREFERENCES_LABEL_KEYS = {
   reloadFailed: 'inbox_preferences_reload_failed',
   retry: 'inbox_preferences_retry',
   saveFailed: 'inbox_preferences_save_failed',
+  frequency: 'inbox_preferences_frequency',
+  frequencyLabel: 'inbox_preferences_frequency_label',
+  frequencyInstant: 'inbox_preferences_frequency_instant',
+  frequencyHourly: 'inbox_preferences_frequency_hourly',
+  frequencyDaily: 'inbox_preferences_frequency_daily',
+  frequencyWeekly: 'inbox_preferences_frequency_weekly',
+  frequencyNeedsDigestChannel: 'inbox_preferences_frequency_needs_digest_channel',
+  frequencyInvalid: 'inbox_preferences_frequency_invalid',
 } as const satisfies Record<keyof PreferencesLabels, TranslationKey>
 
 /** The text of a preferences label: the one given, else the translation. */
@@ -339,5 +366,86 @@ export function preferencesView(
     category: preferencesLabel(labels, 'category'),
     locked: preferencesLabel(labels, 'locked'),
     error,
+  }
+}
+
+const FREQUENCY_LABELS = {
+  instant: 'frequencyInstant',
+  hourly: 'frequencyHourly',
+  daily: 'frequencyDaily',
+  weekly: 'frequencyWeekly',
+} as const satisfies Record<InboxDigestFrequency, keyof PreferencesLabels>
+
+/**
+ * Whether the table has a frequency column: the server offers digests
+ * (`frequencies`, absent from an older server or with digests off) and
+ * some category has a frequency. Without it the table is Stage 5's.
+ */
+export function frequencyColumn(data: PreferencesResponse): boolean {
+  return (
+    Array.isArray(data.frequencies) && data.categories.some(({ frequency }) => frequency !== null)
+  )
+}
+
+/** A category's frequency menu. */
+export interface FrequencyCell {
+  /** The frequency chosen. */
+  value: InboxDigestFrequency
+  /** The frequencies offered, `instant` first, with their texts. */
+  options: Array<{ value: InboxDigestFrequency; label: string }>
+  /**
+   * The menu changes nothing: the user gets the category on no digest
+   * channel (its choice off, or the channel off at its switch). Shown
+   * disabled, with `reason`.
+   */
+  disabled: boolean
+  /** Why it is disabled (`inbox_preferences_frequency_needs_digest_channel`); `null` while it is not. */
+  reason: string | null
+  /** The accessible name, such as "Billing: frequency"; a disabled menu adds `reason`, as a switch does. */
+  label: string
+  /** What the server refused of the last change (it went back), from the store's `invalid`; else `null`. */
+  error: string | null
+}
+
+/**
+ * A category's frequency menu, or `null` where it has none: no frequency
+ * column (see `frequencyColumn`), an unknown category, or one without a
+ * frequency (not `digest: true`, or locked). `invalid` is the store
+ * state's, for the server's refusal of this category.
+ */
+export function frequencyCell(
+  category: string,
+  data: PreferencesResponse,
+  labels?: PreferencesLabels,
+  invalid?: Readonly<Record<string, PreferencesInvalid>>
+): FrequencyCell | null {
+  const entry = data.categories.find(({ key }) => key === category)
+  if (!Array.isArray(data.frequencies) || !entry || entry.frequency === null) return null
+  const name = preferencesLabel(labels, 'frequencyLabel', { category: entry.label })
+  const disabled = !frequencyApplies(data, category)
+  const digest = data.channels.find(
+    (channel) => channel.digest && Object.hasOwn(entry.channels, channel.key)
+  )
+  const reason = disabled
+    ? preferencesLabel(labels, 'frequencyNeedsDigestChannel', { channel: digest?.label ?? '' })
+    : null
+  const refused = invalid?.[`frequency:${category}`]
+  return {
+    value: entry.frequency,
+    options: data.frequencies.map((value) => ({
+      value,
+      label: preferencesLabel(labels, FREQUENCY_LABELS[value]),
+    })),
+    disabled,
+    reason,
+    label:
+      reason === null ? name : preferencesLabel(labels, 'toggleDisabled', { label: name, reason }),
+    error:
+      refused === undefined
+        ? null
+        : preferencesLabel(
+            labels,
+            refused.problem === 'frequency' ? 'frequencyInvalid' : 'saveFailed'
+          ),
   }
 }
