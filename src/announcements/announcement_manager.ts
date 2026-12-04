@@ -13,6 +13,7 @@ import {
   E_INBOX_INVALID_MESSAGE,
 } from '../errors.js'
 import type { InboxMessage } from '../inbox/inbox_message.js'
+import { INBOX_TEST_HOOKS } from '../inbox/internal.js'
 import { afterOutermostCommit, isNested } from '../inbox/transactions.js'
 import {
   checkFieldLengths,
@@ -83,6 +84,9 @@ export type AnnouncementHost = {
   storedPreferences(client: QueryClientContract, owner: NotifiableRef): Promise<StoredPreferences>
 }
 
+/** Ids per `IN (...)` list of the upkeep. */
+const CHUNK = 500
+
 /** The type every announcement is stored with: it has no type of its own (decision 12). */
 const ANNOUNCEMENT_TYPE = 'announcement'
 
@@ -120,6 +124,8 @@ export class AnnouncementManager {
   #announcer: AnnouncementAnnouncer | null = null
   /** The broken audiences already logged, by name and failure (bounded; forgotten after an hour). */
   #warned: OnceLog
+  /** Test hook: runs between prune's choice of the rows and their lock. */
+  #afterPruneChoice: (() => Promise<void>) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -137,6 +143,15 @@ export class AnnouncementManager {
    */
   useAnnouncer(announcer: AnnouncementAnnouncer | null): void {
     this.#announcer = announcer
+  }
+
+  /** @internal */
+  [INBOX_TEST_HOOKS]() {
+    return {
+      setAfterPruneChoice: (hook: (() => Promise<void>) | null) => {
+        this.#afterPruneChoice = hook
+      },
+    }
   }
 
   /** Whether announcements are on (`announcements` in the config). */
@@ -299,8 +314,15 @@ export class AnnouncementManager {
     const removed = await write.transaction(async (trx) => {
       // Locked before anything is deleted: a person's action holding the
       // row (shared) is waited for, and its state removed below; one that
-      // comes later waits, then finds nothing to write.
-      const found = await this.#lookup(trx, idOrKey, !isSqlite(trx))
+      // comes later waits, then finds nothing to write. Found first without
+      // a lock, then locked by its id: on MySQL a locking read that finds
+      // nothing (an id that is a key, a key that is not there) locks the
+      // gap, which would hold every publish up meanwhile.
+      const seen = await this.#lookup(trx, idOrKey)
+      if (seen === null) return null
+      const found = isSqlite(trx)
+        ? seen
+        : await this.#query(trx).where('id', seen.id).forUpdate().first()
       if (found === null) return null
       await trx
         .from(this.config.announcementStatesTable)
@@ -314,6 +336,90 @@ export class AnnouncementManager {
       removed.tenantId,
     ])
     return true
+  }
+
+  /**
+   * Deletes the announcements that ended (`expiresAt` reached) and those
+   * published more than `days` ago (by default `pruneAfterDays`), read or
+   * not, each with every person's state (decision 5), and answers how many
+   * announcements went. `inbox:prune` calls it. The states go first, by
+   * the announcement's id, never through the foreign key's cascade (SQLite
+   * applies it only with its pragma); states whose announcement is already
+   * gone go too. The rows are chosen without a lock, then locked
+   * (`FOR UPDATE`) and checked again before anything is deleted, as
+   * `withdraw()` does: a person's action holding one is waited for (on
+   * MySQL, deleting its states first would deadlock with it), and one
+   * edited back to life meanwhile is kept. 0 without a query while
+   * announcements are off.
+   */
+  async prune(days: number = this.config.pruneAfterDays): Promise<number> {
+    if (this.config.announcements === null) return 0
+    const write = this.db.connection(undefined, { mode: 'write' })
+    const now = this.host.now()
+    const stamp = sqlDateTime(write, new Date(now))
+    const cutoff = sqlDateTime(write, new Date(now - days * 24 * 60 * 60 * 1000))
+    const table = this.config.announcementsTable
+    const states = this.config.announcementStatesTable
+    const due = <Q extends AnnouncementQuery>(query: Q): Q =>
+      query.where((q) =>
+        q
+          .where((e) => e.whereNotNull('expires_at').where('expires_at', '<=', stamp))
+          .orWhere('created_at', '<', cutoff)
+      ) as Q
+    // A plain read takes no lock: the scan of a small table holds nothing up.
+    const idsOf = (rows: Array<Record<string, unknown>>, column = 'id') =>
+      rows.map((row) => String(row[column]))
+    const chosen = idsOf(await due(write.from(table).select('id') as AnnouncementQuery))
+    await this.#afterPruneChoice?.()
+
+    let removed = 0
+    for (let i = 0; i < chosen.length; i += CHUNK) {
+      const ids = chosen.slice(i, i + CHUNK)
+      removed += await write.transaction(async (trx) => {
+        const lock = due(trx.from(table).whereIn('id', ids).select('id') as AnnouncementQuery)
+        if (!isSqlite(trx)) lock.orderBy('id').forUpdate()
+        const locked = idsOf(await lock)
+        if (locked.length === 0) return 0
+        await trx.from(states).whereIn('announcement_id', locked).delete()
+        await trx.from(table).whereIn('id', locked).delete()
+        return locked.length
+      })
+    }
+
+    // States whose announcement is gone: left on SQLite without the
+    // cascade by a delete made by hand or by an older release.
+    const orphans = idsOf(
+      await write
+        .from(states)
+        .distinct(`${states}.announcement_id`)
+        .leftJoin(table, `${table}.id`, `${states}.announcement_id`)
+        .whereNull(`${table}.id`),
+      'announcement_id'
+    )
+    for (let i = 0; i < orphans.length; i += CHUNK) {
+      await write
+        .from(states)
+        .whereIn('announcement_id', orphans.slice(i, i + CHUNK))
+        .delete()
+    }
+    return removed
+  }
+
+  /**
+   * Forgets the person's state of every announcement (read, archived,
+   * removed...), in every tenant, since the state is per person (decision
+   * 3), and answers how many rows went: what an app calls when it deletes
+   * an account. The announcements stay. 0 without a query while
+   * announcements are off.
+   */
+  async forgetOwner(target: NotifiableRef): Promise<number> {
+    if (this.config.announcements === null) return 0
+    const deleted: unknown = await this.db
+      .connection(undefined, { mode: 'write' })
+      .from(this.config.announcementStatesTable)
+      .where({ notifiable_type: target.type, notifiable_id: target.id })
+      .delete()
+    return Number(Array.isArray(deleted) ? deleted[0] : deleted)
   }
 
   /**
@@ -517,16 +623,8 @@ export class AnnouncementManager {
     return InboxAnnouncement.query({ client })
   }
 
-  async #lookup(
-    client: QueryClientContract,
-    idOrKey: string,
-    lock = false
-  ): Promise<InboxAnnouncement | null> {
-    const query = (column: string) => {
-      const found = this.#query(client).where(column, idOrKey)
-      if (lock) found.forUpdate()
-      return found.first()
-    }
+  async #lookup(client: QueryClientContract, idOrKey: string): Promise<InboxAnnouncement | null> {
+    const query = (column: string) => this.#query(client).where(column, idOrKey).first()
     return (await query('id')) ?? query('unique_key')
   }
 

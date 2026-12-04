@@ -605,6 +605,29 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.lengthOf(announced, count)
   })
 
+  // Task 4's note for Task 6. Fails if withdraw locks a read by the key
+  // (or by an id that is not there): on MySQL a locking read that finds
+  // nothing locks the gap, and holds every publish up for the withdrawal.
+  test('withdraw by key locks the row found, by its id only', async ({ assert }) => {
+    const { db, manager } = await setup()
+    const keyed = await manager.announcements.publish(InboxMessage.make('keyed'), { key: 'k' })
+    const locking: unknown[][] = []
+    const listener = (query: { sql: string; bindings?: unknown[] }) => {
+      if (/for update/i.test(query.sql)) locking.push(query.bindings ?? [])
+    }
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      assert.isTrue(await manager.announcements.withdraw('k'))
+      assert.isFalse(await manager.announcements.withdraw('missing'))
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.isAbove(locking.length, 0)
+    for (const bindings of locking) assert.include(bindings, keyed.id)
+    for (const bindings of locking) assert.notInclude(bindings, 'k')
+  }).skip(DIALECT === 'sqlite', 'SQLite has no row locks')
+
   test('find looks up the id first, then the key', async ({ assert }) => {
     const { manager } = await setup()
     const keyed = await manager.announcements.publish(InboxMessage.make('keyed'), { key: 'k' })
