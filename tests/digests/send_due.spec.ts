@@ -5,6 +5,7 @@ import { v7 } from 'uuid'
 import { DIGEST_TEST_HOOKS } from '../../src/digests/digest_manager.js'
 import type { Translator } from '../../src/i18n.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import type { InboxConfig } from '../../src/types.js'
 import { initApp } from '../helpers.js'
@@ -737,6 +738,199 @@ test.group('sendDue | failures', (group) => {
     assert.deepEqual(sql, [])
     assert.equal(await app.manager.digests.forgetOwner(me), 0)
     assert.equal(await app.manager.digests.prune(1), 0)
+  })
+})
+
+test.group('sendDue | what the Task 6 review found untested', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  /** One held item of person 1, due Thursday 08:00, without an inbox row. */
+  async function oneDue(config = SEND) {
+    const app = await sendApp(config)
+    await app.manager.hold(me, heldItem(v7(), { inInbox: false }), null)
+    return app
+  }
+
+  // Fails if only a pause, not the hours, moves the items at send.
+  test('outside the hours at send: the items move to their opening', async ({ assert }) => {
+    const app = await oneDue()
+    // Written raw: a save would move the item already (Task 7).
+    await app.writeSettings({
+      notification_hours: { enabled: true, days: { thursday: ['09:00-17:00'] } },
+    })
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, moved: 1 })
+    const [claim] = await app.claims()
+    assert.equal(claim.sendAt, '2027-01-14T09:00:00.000Z')
+    assert.isNull(claim.claimedBy)
+  })
+
+  // Fails if the owners due first are not the ones taken first.
+  test('owners are taken oldest due first', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(
+      owner('1'),
+      heldItem(v7(), { inInbox: false, sendAt: new Date('2027-01-14T07:50:00Z') }),
+      null
+    )
+    await app.manager.hold(
+      owner('2'),
+      heldItem(v7(), { inInbox: false, sendAt: new Date('2027-01-14T07:40:00Z') }),
+      null
+    )
+    assert.include(await app.sendDue(THURSDAY_8, 1), { owners: 1, sent: 1 })
+    assert.deepEqual(
+      app.digests().map((mail) => mail.to),
+      ['2@x.test']
+    )
+  })
+
+  // Fails if a send() that throws (not a failed result) loses the items or keeps them claimed.
+  test('a send() that throws puts the items back for their next try', async ({ assert }) => {
+    const app = await oneDue()
+    const chain: Record<string, unknown> = {}
+    for (const name of ['params', 'to', 'tenant', 'retries', 'throwOnError']) {
+      chain[name] = () => chain
+    }
+    chain.send = async () => {
+      throw Object.assign(new Error('transport down for 1@x.test'), { code: 'ECONNREFUSED' })
+    }
+    app.manager.digests.useFacteur(() => ({ notification: () => chain }))
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, failed: 1 })
+    const [claim] = await app.claims()
+    assert.isNull(claim.claimedBy)
+    assert.equal(claim.sendAt, '2027-01-14T08:01:00.000Z')
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, 'ECONNREFUSED')
+    assert.notInclude(logs, 'x.test')
+  })
+
+  // Decision 16: fails if a snoozed or an archived row is left out of the digest.
+  test('snoozed and archived rows stay in the digest', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    for (const title of ['Snoozed', 'Archived']) {
+      await app.facteur.notification(Note).params({ title }).to(person('1')).send()
+    }
+    const [snoozed, archived] = await app.rows()
+    await app.manager.snooze(me, [snoozed.id], new Date('2027-01-20T08:00:00Z'))
+    await app.db
+      .from('inbox_notifications')
+      .where('id', archived.id)
+      .update({
+        archived_at: sqlDateTime(app.db.connection(), new Date('2027-01-13T11:00:00Z')),
+      })
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 0 })
+    assert.sameMembers(
+      app.digests()[0].digest.sections[0].items.map((item) => item.title),
+      ['Snoozed', 'Archived']
+    )
+  })
+
+  // Fails if a listener of inbox:digest_sent that throws undoes the send or stops the run.
+  test('an inbox:digest_sent listener that throws undoes nothing', async ({ assert }) => {
+    const app = await oneDue()
+    const emitter = await app.app.container.make('emitter')
+    emitter.on('inbox:digest_sent', () => {
+      throw new TypeError('listener broke for 1@x.test')
+    })
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, failed: 0 })
+    assert.lengthOf(await app.items(), 0)
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, 'TypeError')
+    assert.notInclude(logs, 'x.test')
+  })
+
+  // Fails if a translator that throws stops the digest instead of sending it in English.
+  test('a translator that throws: the digest goes in English, logged', async ({ assert }) => {
+    const app = await oneDue()
+    app.manager.digests.useTranslator(async () => {
+      throw new RangeError('no locale')
+    })
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    assert.equal(app.digests()[0].subject, 'You have 1 new notification')
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, 'RangeError')
+    assert.notInclude(logs, 'no locale')
+  })
+
+  // Fails if a run deletes, moves or puts back items another run took over.
+  test('delete, move and put back touch only the run own claim', async ({ assert }) => {
+    const other = v7()
+    const takeOver = async (app: Awaited<ReturnType<typeof oneDue>>) => {
+      await app.db.from(app.manager.config.digestTable).update({ claimed_by: other })
+    }
+
+    // Delete, after the send.
+    const sent = await oneDue()
+    const hooks = sent.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeForget(() => takeOver(sent))
+    try {
+      assert.include(await sent.sendDue(THURSDAY_8), { sent: 1 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const [kept] = await sent.claims()
+    assert.equal(kept.claimedBy, other)
+
+    // Move, for a pause: the zone hook runs just before it.
+    let moving: Awaited<ReturnType<typeof oneDue>> | null = null
+    moving = await oneDue({
+      ...SEND,
+      timezoneOf: async () => {
+        await takeOver(moving!)
+        return 'UTC'
+      },
+    })
+    await moving.pauseUntil('2027-01-14T12:00:00Z')
+    await moving.sendDue(THURSDAY_8)
+    const [moved] = await moving.claims()
+    assert.equal(moved.claimedBy, other)
+    assert.equal(moved.sendAt, THURSDAY_8)
+
+    // Put back, after notifiableOf threw.
+    let failing: Awaited<ReturnType<typeof oneDue>> | null = null
+    failing = await oneDue(
+      sendConfig({
+        notifiableOf: async () => {
+          await takeOver(failing!)
+          throw new Error('gone')
+        },
+      })
+    )
+    assert.include(await failing.sendDue(THURSDAY_8), { failed: 1 })
+    const [back] = await failing.claims()
+    assert.equal(back.claimedBy, other)
+    assert.equal(back.sendAt, THURSDAY_8)
+  })
+
+  // Fails if sendDue() takes a limit or a time it cannot use.
+  test('sendDue() refuses a bad limit or now', async ({ assert }) => {
+    const app = await sendApp()
+    for (const limit of [0, -1, 1.5]) {
+      await assert.rejects(() => app.manager.digests.sendDue({ limit }), /`limit`/)
+    }
+    await assert.rejects(
+      () => app.manager.digests.sendDue({ now: new Date('nope') }),
+      /`now` is not a valid date/
+    )
+  })
+
+  // Fails if the lease is not the config's (a hard-coded 600 s).
+  test('the lease is the config one', async ({ assert }) => {
+    const app = await oneDue(sendConfig({ lease: 120 }))
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeForget(async () => {
+      throw new Error('connection lost')
+    })
+    try {
+      await app.sendDue(THURSDAY_8)
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const [claim] = await app.claims()
+    assert.equal(claim.claimedUntil, '2027-01-14T08:02:00.000Z')
   })
 })
 
