@@ -769,12 +769,14 @@ test.group('NotificationPreferences | push on this device', (group) => {
       preferences?: boolean
       /** What renders under the provider; `<NotificationPreferences />` by default. */
       element?: ReactNode
+      /** The table the server answers; the pinned one by default. */
+      table?: PreferencesResponse
     } = {}
   ) {
     setPushEnvironment(b.env)
     const bindings = fakeBindings()
     let devices = opts.devices ?? []
-    let saved = PIN_TABLE
+    let saved = opts.table ?? PIN_TABLE
     bindings.respond((req) => {
       if (req.url === `${BASE}/preferences` && req.method === 'post') {
         // Saves the choices the request carries, as the server does.
@@ -838,6 +840,38 @@ test.group('NotificationPreferences | push on this device', (group) => {
       `${BASE}/push/devices`
     )
     assert.equal(b.calls.getRegistration, 0)
+  })
+
+  // Stage 6, Task 10 (Review Focus 7): fails if a server with digests or
+  // hours off, or one that offers digests with no category taking them,
+  // gets a single new element, attribute or class: the markup must stay
+  // exactly Stage 5's.
+  test('digests and hours off: exactly the markup of before, whatever else the answer says', async ({
+    assert,
+  }) => {
+    const pinned = readFileSync('tests/fixtures/preferences_markup.html', 'utf8').trim()
+    const stage6 = (over: Partial<PreferencesResponse>): PreferencesResponse => ({
+      ...PIN_TABLE,
+      ...over,
+    })
+    for (const answer of [
+      // A Stage 6 server with both features off (a `frequency: null` everywhere).
+      PIN_TABLE,
+      // Digests on, but no category takes one: no column.
+      stage6({ frequencies: ['instant', 'daily'], timezone: null }),
+      // A category with a frequency but no `frequencies` (never sent so): no column.
+      stage6({
+        categories: PIN_TABLE.categories.map((category) =>
+          category.key === 'billing' ? { ...category, frequency: 'daily' } : category
+        ),
+      }),
+    ]) {
+      const b = browser({ permission: 'granted' })
+      const { root } = await bootPush(b, null, { table: answer })
+      assert.equal(root.innerHTML, pinned)
+      cleanup()
+      getNotificationsClient()?.destroy()
+    }
   })
 
   test('off: below the table, its name, its state and the button that turns it on', async ({
@@ -1171,5 +1205,182 @@ test.group('NotificationPreferences | push on this device', (group) => {
     const { root } = await bootPush(b, null, { element: <PushDevices /> })
     assert.equal(root.innerHTML, '')
     assert.equal(b.calls.getRegistration, 0)
+  })
+})
+
+// Stage 6, Task 10: the frequency column, after REF/react/src/NotificationPreferences.tsx:142-145,230-246.
+test.group('NotificationPreferences | frequency', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const select = (root: HTMLElement, category: string) =>
+    root.querySelector<HTMLSelectElement>(`[data-inbox-frequency="${category}"]`)
+  const describedBy = (element: Element) =>
+    (element.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent)
+
+  // Fails if the column is missing while digests are offered, is not after
+  // the channels, or a row without a frequency gets a menu.
+  test('a Frequency column after the channels, a menu per category with a frequency', async ({
+    assert,
+  }) => {
+    const { answer } = await boot()
+    const { root, $ } = mount()
+    await answer(0, ok(digestTable({ notificationHours: null })))
+
+    assert.deepEqual(
+      [...root.querySelectorAll('thead th')].map((th) => th.textContent),
+      ['Category', 'In the app', 'Email', 'Frequency']
+    )
+    const menu = select(root, 'billing')!
+    assert.equal(menu.tagName, 'SELECT')
+    assert.equal(menu.getAttribute('aria-label'), 'Billing: frequency')
+    assert.equal(menu.value, 'daily')
+    assert.deepEqual(
+      [...menu.options].map((option) => [option.value, option.textContent, option.selected]),
+      [
+        ['instant', 'Instantly', false],
+        ['hourly', 'Hourly digest', false],
+        ['daily', 'Daily digest', true],
+        ['weekly', 'Weekly digest', false],
+      ]
+    )
+    assert.isNull(menu.getAttribute('aria-disabled'))
+    assert.isNull(menu.getAttribute('aria-describedby'))
+    // No menu where the category has no frequency, but the cell is there.
+    const comments = root.querySelector('[data-inbox-preference-category="comments"]')!
+    assert.lengthOf(comments.querySelectorAll('td'), 3)
+    assert.isNull(select(root, 'comments'))
+    assert.isNull(select(root, 'security'))
+    // The global row and the group heading span the new column.
+    assert.lengthOf($('[data-inbox-preferences-global] tr')!.querySelectorAll('td'), 3)
+    assert.equal($('th[scope="rowgroup"]')!.getAttribute('colspan'), '4')
+  })
+
+  // Review Focus 7: fails if an older server, or digests off, gets anything new.
+  test('no column without `frequencies`', async ({ assert }) => {
+    const { answer } = await boot()
+    const { root, $ } = mount()
+    await answer(0, ok(digestTable({ frequencies: null, notificationHours: null })))
+    assert.deepEqual(
+      [...root.querySelectorAll('thead th')].map((th) => th.textContent),
+      ['Category', 'In the app', 'Email']
+    )
+    assert.isNull(root.querySelector('select'))
+    assert.equal($('th[scope="rowgroup"]')!.getAttribute('colspan'), '3')
+  })
+
+  // Fails if a change waits for the server, or sends more than the frequency.
+  test('a change shows at once and saves the frequency alone', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const { root } = mount()
+    await answer(0, ok(digestTable({ notificationHours: null })))
+    await act(async () =>
+      fireEvent.change(select(root, 'billing')!, { target: { value: 'weekly' } })
+    )
+    assert.equal(select(root, 'billing')!.value, 'weekly')
+    assert.deepInclude(posts(calls)[0].req, { data: { frequencies: { billing: 'weekly' } } })
+    await answer(1, ok(digestTable({ frequency: 'weekly', notificationHours: null })))
+    assert.equal(select(root, 'billing')!.value, 'weekly')
+  })
+
+  // Fails if a refused frequency stays, or its error is not told: a toast,
+  // and the server's refusal by the menu (announced, and tied to it).
+  test('a refused change goes back, with the toast and the error at the cell', async ({
+    assert,
+  }) => {
+    const { client, answer } = await boot()
+    const { root } = mount()
+    await answer(0, ok(digestTable({ notificationHours: null })))
+    await act(async () =>
+      fireEvent.change(select(root, 'billing')!, { target: { value: 'weekly' } })
+    )
+    await answer(1, {
+      status: 422,
+      headers: {},
+      data: { errors: [{ field: 'frequencies.billing', message: 'not offered', rule: 'x' }] },
+    })
+    const menu = select(root, 'billing')!
+    assert.equal(menu.value, 'daily')
+    assert.equal(menu.getAttribute('aria-invalid'), 'true')
+    const error = root.querySelector('[data-inbox-frequency-error="billing"]')!
+    assert.equal(error.getAttribute('role'), 'alert')
+    assert.equal(error.textContent, 'This frequency is not offered any more.')
+    assert.deepEqual(describedBy(menu), ['This frequency is not offered any more.'])
+    const toasts = client.toast.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.equal(toasts[0].type, 'error')
+
+    // A new choice clears it.
+    await act(async () => fireEvent.change(menu, { target: { value: 'hourly' } }))
+    assert.isNull(root.querySelector('[data-inbox-frequency-error="billing"]'))
+    assert.isNull(menu.getAttribute('aria-invalid'))
+  })
+
+  // Fails if a menu that changes nothing is enabled, has no reason, or is
+  // out of the tab order (it is found and heard, as a disabled switch is).
+  test('disabled while the category gets no digest channel: the reason, in the tab order', async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot()
+    const { root } = mount()
+    await answer(0, ok(digestTable({ mail: false, notificationHours: null })))
+    const menu = select(root, 'billing')!
+    assert.equal(menu.getAttribute('aria-disabled'), 'true')
+    assert.isFalse(menu.disabled)
+    assert.isFalse(menu.hasAttribute('tabindex'))
+    // The name alone; the reason as its description, shown in the cell.
+    assert.equal(menu.getAttribute('aria-label'), 'Billing: frequency')
+    assert.deepEqual(describedBy(menu), ['Turn on Email to choose how often'])
+    assert.include(
+      root.querySelector('[data-inbox-preference-category="billing"]')!.textContent,
+      'Turn on Email to choose how often'
+    )
+    await act(async () => fireEvent.change(menu, { target: { value: 'weekly' } }))
+    assert.lengthOf(posts(calls), 0)
+    assert.equal(select(root, 'billing')!.value, 'daily')
+  })
+
+  // Fails if the menu is not reached by Tab after the row's switches.
+  test('keyboard: the menu comes after the row’s switches, a native select', async ({ assert }) => {
+    const { answer } = await boot()
+    const { root } = mount()
+    await answer(0, ok(digestTable({ notificationHours: null })))
+    const row = root.querySelector('[data-inbox-preference-category="billing"]')!
+    const focusables = [...row.querySelectorAll<HTMLElement>('button, select')]
+    assert.deepEqual(
+      focusables.map((element) => element.getAttribute('data-inbox-preference') ?? element.tagName),
+      ['billing.inbox', 'billing.mail', 'SELECT']
+    )
+    for (const element of focusables) {
+      element.focus()
+      assert.strictEqual(document.activeElement, element)
+    }
+  })
+
+  // Fails if the provider's texts do not reach the column, or a text it
+  // lacks does not fall back to English.
+  test("the provider's texts, and English for the ones it lacks", async ({ assert }) => {
+    const { answer } = await boot()
+    const view = render(
+      <NotificationsProvider
+        page={{ url: '/', props: { inbox: prop({ preferences: true }) } }}
+        labels={{
+          inbox_preferences_frequency: 'Frequência',
+          inbox_preferences_frequency_label: '{category}: frequência',
+        }}
+      >
+        <NotificationPreferences />
+      </NotificationsProvider>
+    )
+    await answer(0, ok(digestTable({ notificationHours: null })))
+    const root = view.container
+    assert.equal([...root.querySelectorAll('thead th')].at(-1)!.textContent, 'Frequência')
+    assert.equal(select(root, 'billing')!.getAttribute('aria-label'), 'Billing: frequência')
+    assert.equal(select(root, 'billing')!.options[0].textContent, 'Instantly')
   })
 })

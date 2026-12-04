@@ -13,6 +13,9 @@ import type { PreferencesResponse } from '../../wire.js'
 import { cn } from '../ui/cn.js'
 import {
   PREFERENCES_LABEL_KEYS,
+  frequencyCell,
+  frequencyColumn,
+  preferencesLabel,
   preferencesView,
   type PreferencesColumn,
   type PreferencesLabels,
@@ -318,6 +321,8 @@ export function NotificationPreferences({
   // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, LABEL_KEYS)
   const locale = useLocale(localeProp)
+  // The element ids of the frequency menus' reasons and errors.
+  const idBase = useId()
   // Only a reload the user asked for (the retry) shows progress: the load
   // that runs on every mount over a table already shown stays invisible.
   const [retrying, setRetrying] = useState(false)
@@ -420,7 +425,64 @@ export function NotificationPreferences({
   }
 
   const { table } = view
-  const columns = table.columns.length + 1
+  // The answer `view` was made from (the view is 'table' only with one).
+  const answer = preferences.data!
+  // Stage 6: a column of frequency menus, only while the server offers
+  // digests and some category has one; otherwise the table is Stage 5's.
+  const frequencies = frequencyColumn(answer)
+  const columns = table.columns.length + 1 + (frequencies ? 1 : 0)
+  const frequencyMenu = (category: string) => {
+    const cell = frequencyCell(category, answer, labels, preferences.invalid)
+    if (cell === null) return null
+    const reasonId = `${idBase}-frequency-${category}-reason`
+    const errorId = `${idBase}-frequency-${category}-error`
+    const described = [cell.reason && reasonId, cell.error && errorId].filter(Boolean).join(' ')
+    return (
+      <>
+        <select
+          value={cell.value}
+          aria-label={cell.name}
+          // Not `disabled`: it stays in the tab order, so it is found and
+          // its reason heard; a change is ignored and the value stays.
+          aria-disabled={cell.disabled || undefined}
+          aria-invalid={cell.error !== null || undefined}
+          aria-describedby={described || undefined}
+          data-inbox-frequency={category}
+          className={cn(styles.preferencesControlClass, classes.select)}
+          onChange={(event) => {
+            if (cell.disabled) return
+            const chosen = cell.options.find((option) => option.value === event.target.value)
+            if (chosen) void preferences.setFrequency(category, chosen.value)
+          }}
+        >
+          {cell.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        {cell.reason && (
+          <span
+            id={reasonId}
+            data-inbox-frequency-reason={category}
+            className={cn(styles.preferencesReasonClass, classes.description)}
+          >
+            {cell.reason}
+          </span>
+        )}
+        {cell.error && (
+          <span
+            id={errorId}
+            role="alert"
+            data-inbox-frequency-error={category}
+            className={cn(styles.preferencesFieldErrorClass, classes.error)}
+          >
+            {cell.error}
+          </span>
+        )}
+      </>
+    )
+  }
   const toggle = (
     key: string,
     cell: { checked: boolean; ariaLabel: string; disabled?: boolean },
@@ -465,6 +527,11 @@ export function NotificationPreferences({
                   {renderChannel ? renderChannel(column) : column.label}
                 </th>
               ))}
+              {frequencies && (
+                <th scope="col" className={cn(styles.preferencesFrequencyHeadClass, classes.head)}>
+                  {preferencesLabel(labels, 'frequency')}
+                </th>
+              )}
             </tr>
           </thead>
           {table.global && (
@@ -489,6 +556,7 @@ export function NotificationPreferences({
                       )}
                   </td>
                 ))}
+                {frequencies && <td className={styles.preferencesFrequencyCellClass} />}
               </tr>
             </tbody>
           )}
@@ -564,6 +632,11 @@ export function NotificationPreferences({
                         )}
                     </td>
                   ))}
+                  {frequencies && (
+                    <td className={styles.preferencesFrequencyCellClass}>
+                      {frequencyMenu(row.key)}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

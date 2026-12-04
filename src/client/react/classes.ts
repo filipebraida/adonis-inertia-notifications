@@ -425,7 +425,10 @@ export type PreferencesClasses = Partial<
     | 'badge'
     | 'switch'
     | 'error'
-    | 'push',
+    | 'push'
+    | 'select'
+    | 'hours'
+    | 'time',
     string
   >
 >
@@ -476,6 +479,55 @@ export const switchClass =
 
 export const switchThumbClass =
   'bg-inbox-surface ms-0.5 size-4 rounded-full shadow-sm forced-color-adjust-none group-aria-checked/switch:translate-x-4 forced-colors:bg-[ButtonText] forced-colors:group-aria-checked/switch:bg-[Highlight] motion-safe:transition-transform rtl:group-aria-checked/switch:-translate-x-4'
+
+// The frequency column (Stage 6): a menu per category with a frequency.
+
+/** The heading of the frequency column. */
+export const preferencesFrequencyHeadClass =
+  'text-inbox-muted-foreground px-2 py-2.5 text-start text-xs font-medium'
+
+export const preferencesFrequencyCellClass = 'px-2 py-3 text-start align-middle'
+
+/**
+ * A native menu and a time field: the border is the icon token (3:1 and more
+ * on the surface, as a control's edge needs), the ring the focus token.
+ */
+export const preferencesControlClass =
+  'border-inbox-icon bg-inbox-surface text-inbox-foreground focus-visible:ring-inbox-ring focus-visible:ring-offset-inbox-surface rounded-inbox border px-2 py-1 text-sm focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden aria-disabled:cursor-default aria-disabled:opacity-60 aria-invalid:border-2'
+
+/** Why a control does nothing, below it. */
+export const preferencesReasonClass = 'text-inbox-muted-foreground mt-1 block text-xs'
+
+/** What the server refused, by its control: in the foreground color, as the reload error. */
+export const preferencesFieldErrorClass = 'text-inbox-foreground mt-1 block text-xs font-medium'
+
+// The notification hours editor (Stage 6), below the table.
+
+export const hoursClass =
+  'border-inbox-border text-inbox-foreground mt-2 border-t px-4 py-3 text-sm'
+
+/** Its name and description, with the switch at the start. */
+export const hoursHeaderClass = 'flex items-start gap-3'
+
+export const hoursTextClass = 'min-w-0'
+
+export const hoursDaysClass = 'mt-3 flex flex-col'
+
+/** A day: its switch and name, then its ranges (below them on a narrow screen). */
+export const hoursDayClass =
+  'border-inbox-border flex flex-col gap-2 border-t py-2 first:border-t-0 sm:flex-row sm:items-start sm:gap-4'
+
+export const hoursDayNameClass = 'flex min-w-40 items-center gap-2 sm:pt-1'
+
+export const hoursRangesClass = 'flex min-w-0 flex-col gap-2'
+
+export const hoursRangeClass = 'flex flex-wrap items-center gap-2'
+
+/** The end of a range past midnight, or of the whole day. */
+export const hoursEndTextClass = 'text-inbox-muted-foreground text-xs'
+
+/** "Notifications wait all day", for a day without hours. */
+export const hoursOffClass = 'text-inbox-muted-foreground sm:pt-1'
 
 // Web push on this device, below the preferences table.
 
