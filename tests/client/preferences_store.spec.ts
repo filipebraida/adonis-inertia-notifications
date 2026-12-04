@@ -1210,6 +1210,29 @@ test.group('preferences store | frequency', () => {
     assert.lengthOf(failures, 0)
   })
 
+  // Task 9 review m-9 (the test left out): fails if, when a frequency
+  // answer and an hours answer arrive in the other order, the later one
+  // undoes the other's cell, or the zone both carry is lost.
+  test('a frequency and an hours answer in the other order: each keeps its cell and the zone', async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse({ timezone: 'UTC' }))
+    const frequency = store.setFrequency('billing', 'daily')
+    const hours = store.setNotificationHours({ enabled: true })
+    assert.equal((calls[1].req.data as { timezone?: string }).timezone, 'Europe/Lisbon')
+    assert.equal((calls[2].req.data as { timezone?: string }).timezone, 'Europe/Lisbon')
+    // The hours answer first: it was read before the frequency committed.
+    calls[2].resolve(ok(digestResponse({ enabled: true, timezone: 'Europe/Lisbon' })))
+    await hours
+    // Then the frequency's, read before the hours committed.
+    calls[1].resolve(ok(digestResponse({ frequency: 'daily', timezone: 'Europe/Lisbon' })))
+    await frequency
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.isTrue(data().notificationHours!.enabled)
+    assert.equal(data().timezone, 'Europe/Lisbon')
+    assert.lengthOf(failures, 0)
+  })
+
   // Fails if a browser without a zone sends `timezone: undefined` or an empty one.
   test('a browser without a zone sends the frequency alone', async ({ assert }) => {
     const made = make(BASE, () => undefined)

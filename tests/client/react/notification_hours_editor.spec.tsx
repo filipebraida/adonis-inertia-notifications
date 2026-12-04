@@ -58,14 +58,18 @@ async function editor(
     locale,
     labels,
     props = {},
+    beforeRender,
   }: {
     element?: ReactNode
     locale?: string
     labels?: Record<string, string>
     props?: NotificationHoursEditorProps
+    /** Runs with the client before the first render (a spy on its stores). */
+    beforeRender?: (client: Awaited<ReturnType<typeof boot>>['client']) => void
   } = {}
 ) {
   const booted = await boot()
+  beforeRender?.(booted.client)
   const view = render(
     <NotificationsProvider
       page={{ url: '/settings', props: { inbox: prop({ preferences: true }) } }}
@@ -210,8 +214,21 @@ test.group('NotificationHoursEditor', (group) => {
   // Task 9 review I-1: fails if the switch over an empty week does nothing
   // without saying why (the server would refuse it).
   test('an empty week while off: the switch says why it cannot turn on', async ({ assert }) => {
+    // What the editor asks the store: the store refuses this change too, so
+    // only a spy shows the editor itself does not ask (Task 11).
+    const asked: unknown[] = []
     const { main, posts } = await editor(
-      digestTable({ notificationHours: { enabled: false, days: EMPTY_WEEK } })
+      digestTable({ notificationHours: { enabled: false, days: EMPTY_WEEK } }),
+      {
+        beforeRender: (client) => {
+          const store = client.preferences
+          const original = store.setNotificationHours
+          store.setNotificationHours = (change) => {
+            asked.push(change)
+            return original(change)
+          }
+        },
+      }
     )
     assert.equal(main().getAttribute('aria-disabled'), 'true')
     assert.isFalse(main().disabled)
@@ -220,6 +237,7 @@ test.group('NotificationHoursEditor', (group) => {
     ])
     await act(async () => fireEvent.click(main()))
     assert.lengthOf(posts(), 0)
+    assert.deepEqual(asked, [])
   })
 
   // Fails if a day turned on does not copy the nearest earlier day's
