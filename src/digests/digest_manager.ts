@@ -22,6 +22,7 @@ import type {
   InboxDigestRun,
   InboxDigestSent,
   NotifiableRef,
+  PushJob,
   ResolvedInboxConfig,
   ResolvedInboxDigests,
 } from '../types.js'
@@ -116,6 +117,12 @@ export type DigestHost = {
   ): Promise<Set<string>>
   /** The person's locale (the config's hook, logged when it throws), `undefined` for the default. */
   localeOf(owner: { type: string; id: string }): Promise<string | undefined>
+  /**
+   * Sends a held push as `inbox.push.deliver(job)` does (the row read
+   * again: read, archived, removed or quiet pushes nothing), but throws
+   * when that fails, so the item is tried again later. Nothing while push is off.
+   */
+  deliverPush(job: PushJob): Promise<void>
 }
 
 /** The part of Facteur the sender uses. */
@@ -598,11 +605,13 @@ export class DigestManager {
     const stamp = sqlDateTime(client, now)
     const live = sqlDateTime(client, current)
     const until = sqlDateTime(client, new Date(current.getTime() + digests.lease * 1000))
-    const due = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
+    // Digests and pushes waiting for `unlessReadWithin()` (`push`); mails
+    // waiting for it (`redeliver`) stay unclaimed until the sender sends them.
+    const due = <Q extends { where(...args: any[]): Q; whereNot(...args: any[]): Q }>(
+      query: Q
+    ): Q =>
       query
-        // Only what the sender delivers today: `push` and `redeliver` wait
-        // for Task 8, unclaimed (Task 6 review m-7).
-        .where('kind', 'digest')
+        .whereNot('kind', 'redeliver')
         .where('send_at', '<=', stamp)
         .where((free: any) => free.whereNull('claimed_until').orWhere('claimed_until', '<', live))
     let raced = 0
@@ -684,20 +693,34 @@ export class DigestManager {
     }))
   }
 
-  async #sendOwner(context: RunContext, owner: NotifiableRef, held: HeldItem[]) {
+  async #sendOwner(context: RunContext, owner: NotifiableRef, items: HeldItem[]) {
     const { run, digests, now } = context
     const person = await this.#person(context, owner)
     const math = this.#zoneMath()
+    const pushes = items.filter((item) => item.kind === 'push')
+    const held = items.filter((item) => item.kind !== 'push')
     if (silencedAt(person.quiet, person.zone, math, now)) {
+      // A push is never held for a pause or the hours (decision 25): one
+      // that comes due while the person is not to be disturbed is dropped,
+      // as a quiet arrival's push is.
+      if (pushes.length > 0) {
+        for (const item of pushes) context.handled.add(item.id)
+        await this.#forget(context, pushes)
+        run.left += pushes.length
+      }
+      if (held.length === 0) return
       const until = math.quietEndsAt(person.quiet, person.zone, now)
       await this.#mine(context, held).update({
         send_at: sqlDateTime(context.client, until),
         claimed_by: null,
         claimed_until: null,
       })
+      for (const item of held) context.handled.add(item.id)
       run.moved += held.length
       return
     }
+    for (const item of pushes) await this.#sendPush(context, owner, item)
+    if (held.length === 0) return
 
     let notifiable: unknown
     try {
@@ -733,6 +756,52 @@ export class DigestManager {
         continue
       }
       await this.#sendChannel(context, owner, notifiable, channel, all, sending, kept, person)
+    }
+  }
+
+  /**
+   * A push that waited for `unlessReadWithin()` (Task 8): handed to the
+   * runner of `inbox.push.deliver(job)`, which reads the row again and
+   * pushes nothing for a row read, archived, removed (or replaced by its
+   * key) or quiet, or whose push preference is off now; then forgotten.
+   * One whose sending throws (a read that failed) waits for its next
+   * try. A device's own failure is the push sender's, logged there and
+   * not tried again, as for a push sent at once.
+   */
+  async #sendPush(context: RunContext, owner: NotifiableRef, item: HeldItem) {
+    const { run } = context
+    context.handled.add(item.id)
+    try {
+      await this.host.deliverPush(item.data as unknown as PushJob)
+    } catch (error) {
+      run.failed++
+      this.#log(
+        'error',
+        { owner: whoOf(owner), channel: item.channel, items: [item.id], err: errorIds(error) },
+        'adonis-inertia-notifications: a push that waited to be read failed; it waits for its next try'
+      )
+      await this.#retryLater(context, [item])
+      return
+    }
+    run.sent++
+    await this.#forgetSent(context, owner, [item], item.channel)
+  }
+
+  /**
+   * Forgets the items of something sent; a delete that fails leaves the
+   * claim until the lease ends, and it is sent again then (at least once,
+   * decision 12).
+   */
+  async #forgetSent(context: RunContext, owner: NotifiableRef, items: HeldItem[], channel: string) {
+    try {
+      await this.#beforeForget?.()
+      await this.#forget(context, items)
+    } catch (error) {
+      this.#log(
+        'error',
+        { owner: whoOf(owner), channel, items: items.map((item) => item.id), err: errorIds(error) },
+        'adonis-inertia-notifications: forgetting the items of a sent digest failed; they are sent again once the claim ends'
+      )
     }
   }
 
@@ -879,17 +948,8 @@ export class DigestManager {
       await this.#retryLater(context, all)
       return
     }
-    try {
-      await this.#beforeForget?.()
-      await this.#forget(context, all)
-    } catch (error) {
-      // The claim stays until the lease ends: the digest goes again then.
-      this.#log(
-        'error',
-        { owner: whoOf(owner), channel, items: ids, err: errorIds(error) },
-        'adonis-inertia-notifications: forgetting the items of a sent digest failed; they are sent again once the claim ends'
-      )
-    }
+    // The claim stays until the lease ends if this fails: the digest goes again then.
+    await this.#forgetSent(context, owner, all, channel)
     run.left += all.length - sending.length
     run.sent++
     const event: InboxDigestSent = { target: owner, count: digest.count, channels: [channel] }

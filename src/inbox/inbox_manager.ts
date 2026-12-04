@@ -733,6 +733,11 @@ export class InboxManager {
         return new Set(rows.map((row) => row.group_key))
       },
       localeOf: (owner) => this.localeOf(owner),
+      // `inbox.push.deliver(job)`'s runner, without its catch: a failure
+      // (the row's read, say) reaches the sender, which tries again later.
+      deliverPush: async (job) => {
+        if (this.push.enabled) await this.#deliverJob(job)
+      },
     })
   }
 
@@ -1231,18 +1236,107 @@ export class InboxManager {
           message.isCritical() ||
           (exempt && !isLockedCategory(this.config.categories, row.category)),
       }
-      this.push.dispatch(async () => {
-        const client = await this.#connectionAfterCommit()
-        // Read again right before sending, as `deliver(job)` does: a push
-        // that waited in the dispatcher's queue skips a row read, archived
-        // or deleted meanwhile. Fail closed for a savepoint send, whose
-        // check is what tells a rolled-back one; open otherwise.
-        if (!(await this.#stillUnread(client, target, row, verify))) return
-        if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
-        await this.push.deliverRow(target, row)
-      }, job)
+      const dispatch = () =>
+        this.push.dispatch(async () => {
+          const client = await this.#connectionAfterCommit()
+          // Read again right before sending, as `deliver(job)` does: a push
+          // that waited in the dispatcher's queue skips a row read, archived
+          // or deleted meanwhile. Fail closed for a savepoint send, whose
+          // check is what tells a rolled-back one; open otherwise.
+          if (!(await this.#stillUnread(client, target, row, verify))) return
+          if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
+          await this.push.deliverRow(target, row)
+        }, job)
+      const wait = this.#pushWait(target, message, row, exempt)
+      if (wait === null) return dispatch()
+      // The owner's push column is off (the mixin's verdict): nothing to hold.
+      if (pushVerdict === false) return
+      // Written after the commit, by this same hook: `settled()` waits for it.
+      this.push.track(this.#holdPush(target, row, job, wait, dispatch))
     } catch (error) {
       this.#reportPush(error)
+    }
+  }
+
+  /**
+   * The minutes the push of `message` waits for its row to be read
+   * (`unlessReadWithin(..., ['push'])`, Task 8 of Stage 6), or `null` to
+   * push now: a message that does not wait (no query, nothing new), a
+   * critical message or a locked category (never held), and a config
+   * without `digests` (the wait needs the held items and their sender),
+   * the last two logged with identifiers only.
+   */
+  #pushWait(
+    target: NotifiableRef,
+    message: InboxMessage,
+    row: InboxNotification,
+    exempt: boolean
+  ): number | null {
+    // A message of an older copy of the package cannot wait.
+    const minutes =
+      typeof message.getReadDelay === 'function' ? message.getReadDelay(PUSH_CHANNEL) : null
+    if (minutes === null) return null
+    const fix = exempt
+      ? 'a critical message or a locked category never waits'
+      : this.config.digests === null
+        ? 'waiting needs "digests" in the inbox config and its sender (inbox.digests.sendDue())'
+        : null
+    if (fix === null) return minutes
+    this.#logIds(
+      'warn',
+      { owner: whoOf(target), item: row.id, type: message.getType(), channel: PUSH_CHANNEL },
+      `adonis-inertia-notifications: unlessReadWithin() on "push": ${fix}; pushing now`
+    )
+    return null
+  }
+
+  /**
+   * Holds the push of a stored row until its wait ends (Task 8 of Stage
+   * 6): a `push` item whose data is the job, due `minutes` from now on the
+   * manager's clock, which `inbox.digests.sendDue()` hands to the job
+   * runner of `inbox.push.deliver(job)` (it reads the row again: a row
+   * read, archived, removed or replaced meanwhile pushes nothing). Not
+   * held for a person without a device. A write that fails pushes now
+   * (logged with identifiers only). Never rejects.
+   */
+  async #holdPush(
+    target: NotifiableRef,
+    row: InboxNotification,
+    job: PushJob,
+    minutes: number,
+    dispatch: () => void
+  ): Promise<void> {
+    try {
+      if (!(await this.push.hasDevices(target))) return
+      await this.#hold(
+        target,
+        {
+          // One push per row: a later send under the same key is another row.
+          sendId: row.id,
+          kind: 'push',
+          channel: PUSH_CHANNEL,
+          category: row.category,
+          data: job,
+          key: null,
+          group: null,
+          unlessRead: true,
+          inInbox: false,
+          digestAt: null,
+          sendAt: new Date(this.#now() + minutes * 60_000),
+        },
+        null
+      )
+    } catch (error) {
+      this.#logIds(
+        'error',
+        { owner: whoOf(target), item: row.id, channel: PUSH_CHANNEL, err: errorIds(error) },
+        'adonis-inertia-notifications: holding a push until it is read failed, pushing it now'
+      )
+      try {
+        dispatch()
+      } catch (dispatchError) {
+        this.#reportPush(dispatchError)
+      }
     }
   }
 
