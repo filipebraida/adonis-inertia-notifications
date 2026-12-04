@@ -1,6 +1,8 @@
 import { test } from '@japa/runner'
 
-import { tabCondition } from '../../src/inbox/inbox_query.js'
+import { DateTime } from 'luxon'
+
+import { instantColumn, parseJson, tabCondition } from '../../src/inbox/inbox_query.js'
 
 /** Only the dialect name is read, so a stub client is enough. */
 const client = (name: string) => ({ dialect: { name } }) as any
@@ -89,5 +91,64 @@ test.group('tabCondition', () => {
         bindings: ['deploys'],
       })
     }
+  })
+})
+
+// Task 0 review I-1: the one date-column helper of the held items and the
+// announcements (and the one JSON reader of every model).
+test.group('instantColumn and parseJson', () => {
+  /** A row whose model's query client writes like SQLite. */
+  const row = {
+    $options: undefined,
+    constructor: {
+      query: () => ({ client: { dialect: { dateTimeFormat: 'yyyy-MM-dd HH:mm:ss' } } }),
+    },
+  } as any
+
+  test('passes null, undefined and strings through, and writes a DateTime as its instant', ({
+    assert,
+  }) => {
+    const { prepare } = instantColumn('InboxAnnouncement')
+    assert.isNull(prepare(null, 'expiresAt', row))
+    assert.isUndefined(prepare(undefined, 'expiresAt', row))
+    assert.equal(prepare('2040-01-01 00:00:00', 'expiresAt', row), '2040-01-01 00:00:00')
+    const instant = new Date('2040-01-01T00:00:00.000Z')
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const local =
+      `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())} ` +
+      `${pad(instant.getHours())}:${pad(instant.getMinutes())}:${pad(instant.getSeconds())}`
+    assert.equal(
+      prepare(DateTime.fromJSDate(instant).setZone('Asia/Kolkata'), 'expiresAt', row),
+      local
+    )
+  })
+
+  test('refuses a JS Date, a number and an invalid DateTime, naming the model and attribute', ({
+    assert,
+  }) => {
+    const { prepare } = instantColumn('InboxAnnouncement')
+    assert.throws(
+      () => prepare(new Date(), 'expiresAt', row),
+      /InboxAnnouncement\.expiresAt.*luxon DateTime/
+    )
+    assert.throws(
+      () => prepare(5, 'expiresAt', row),
+      /InboxAnnouncement\.expiresAt.*luxon DateTime/
+    )
+    assert.throws(
+      () => prepare(DateTime.invalid('nope'), 'expiresAt', row),
+      /InboxAnnouncement\.expiresAt: an invalid DateTime/
+    )
+    assert.throws(
+      () => instantColumn('InboxDigestItem').prepare(new Date(), 'sendAt', row),
+      /InboxDigestItem\.sendAt/
+    )
+  })
+
+  test('parseJson reads a JSON string and leaves a parsed value as it is', ({ assert }) => {
+    assert.deepEqual(parseJson('{"a":1}'), { a: 1 })
+    const value = { a: 1 }
+    assert.strictEqual(parseJson(value), value)
+    assert.isNull(parseJson(null))
   })
 })

@@ -2,14 +2,7 @@ import { BaseModel, column } from '@adonisjs/lucid/orm'
 import type { DateTime } from 'luxon'
 
 import type { InboxData, InboxResult } from '../../types.js'
-
-/**
- * Some drivers hand JSON columns back as strings and others as parsed
- * values, so reading has to accept both.
- */
-function parseJson<T>(value: unknown): T {
-  return (typeof value === 'string' ? JSON.parse(value) : value) as T
-}
+import { parseJson } from '../inbox_query.js'
 
 /** An actor as a collapsed row keeps it: `key` tells two actors apart. */
 export interface StoredActor {

@@ -1,8 +1,7 @@
 import { BaseModel, column } from '@adonisjs/lucid/orm'
-import type { LucidModel, LucidRow } from '@adonisjs/lucid/types/model'
 import type { DateTime } from 'luxon'
 
-import { sqlDateTime } from '../../inbox/inbox_query.js'
+import { instantColumn, parseJson } from '../../inbox/inbox_query.js'
 
 /**
  * What a held item waits for: a digest, a later send of the app's own
@@ -10,38 +9,8 @@ import { sqlDateTime } from '../../inbox/inbox_query.js'
  */
 export type InboxDigestItemKind = 'digest' | 'redeliver' | 'push'
 
-/** Some drivers hand JSON columns back as strings and others as parsed values. */
-function parseJson(value: unknown): unknown {
-  return typeof value === 'string' ? JSON.parse(value) : value
-}
-
-/**
- * A DATETIME column written as its instant, whatever zone the `DateTime`
- * carries: Lucid alone formats the wall clock of that zone, which SQLite
- * and MySQL read back as the process's local time (a send time computed
- * in `Asia/Kolkata` would come back 5h30 off). Written by `sqlDateTime`,
- * the convention every raw query of the package compares with. Read as
- * Lucid reads any date column. Anything else than a `DateTime`, `null`
- * or a string (a JS `Date`, a number) is refused, as Lucid refuses it.
- */
-const instant = {
-  prepare: (value: unknown, attribute: string, row: LucidRow) => {
-    if (value === null || value === undefined || typeof value === 'string') return value
-    const toJSDate = (value as Partial<DateTime>).toJSDate
-    // As Lucid refuses on its own date columns: a JS Date or a number would
-    // reach the driver raw (SQLite would store epoch milliseconds).
-    if (typeof toJSDate !== 'function' || value instanceof Date) {
-      throw new Error(
-        `InboxDigestItem.${attribute}: the value must be a luxon DateTime (DateTime.fromJSDate(date) for a Date)`
-      )
-    }
-    if ((value as DateTime).isValid === false) {
-      throw new Error(`InboxDigestItem.${attribute}: an invalid DateTime`)
-    }
-    const model = row.constructor as LucidModel
-    return sqlDateTime(model.query(row.$options).client, toJSDate.call(value))
-  },
-}
+/** `send_at` and `digest_at` written as their instant (see `instantColumn`). */
+const instant = instantColumn('InboxDigestItem')
 
 /** MySQL hands booleans back as 0/1. */
 const bool = { consume: (value: unknown) => Boolean(value) }

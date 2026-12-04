@@ -1,39 +1,14 @@
 import { BaseModel, column } from '@adonisjs/lucid/orm'
-import type { LucidModel, LucidRow } from '@adonisjs/lucid/types/model'
 import type { DateTime } from 'luxon'
 
-import { sqlDateTime } from '../../inbox/inbox_query.js'
+import { instantColumn, parseJson } from '../../inbox/inbox_query.js'
 import type { InboxData } from '../../types.js'
-
-/** Some drivers hand JSON columns back as strings and others as parsed values. */
-function parseJson<T>(value: unknown): T {
-  return (typeof value === 'string' ? JSON.parse(value) : value) as T
-}
 
 /**
  * `expires_at` written as its instant, whatever zone the `DateTime`
- * carries, by `sqlDateTime`: the convention every raw query of the package
- * compares with (Lucid alone would write the wall clock of that zone,
- * which SQLite and MySQL read back as the process's local time). Read as
- * Lucid reads any date column. A JS `Date` or a number is refused, as
- * Lucid refuses it on its own date columns.
+ * carries (see `instantColumn`).
  */
-const instant = {
-  prepare: (value: unknown, attribute: string, row: LucidRow) => {
-    if (value === null || value === undefined || typeof value === 'string') return value
-    const toJSDate = (value as Partial<DateTime>).toJSDate
-    if (typeof toJSDate !== 'function' || value instanceof Date) {
-      throw new Error(
-        `InboxAnnouncement.${attribute}: the value must be a luxon DateTime (DateTime.fromJSDate(date) for a Date)`
-      )
-    }
-    if ((value as DateTime).isValid === false) {
-      throw new Error(`InboxAnnouncement.${attribute}: an invalid DateTime`)
-    }
-    const model = row.constructor as LucidModel
-    return sqlDateTime(model.query(row.$options).client, toJSDate.call(value))
-  },
-}
+const instant = instantColumn('InboxAnnouncement')
 
 /**
  * One announcement (Stage 7), stored once for everyone, a tenant or a

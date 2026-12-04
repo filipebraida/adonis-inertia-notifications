@@ -1,5 +1,6 @@
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
-import type { ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
+import type { LucidModel, LucidRow, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
+import type { DateTime } from 'luxon'
 
 import { E_INBOX_FIELD_TOO_LONG, E_INBOX_OWNER_TOO_LONG } from '../errors.js'
 import type { InboxTabConfig, NotifiableRef } from '../types.js'
@@ -102,6 +103,41 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
     `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   )
+}
+
+/**
+ * A DATETIME column written as its instant, whatever zone the `DateTime`
+ * carries: Lucid alone formats the wall clock of that zone, which SQLite
+ * and MySQL read back as the process's local time (a time computed in
+ * `Asia/Kolkata` would come back 5h30 off). Written by `sqlDateTime`, the
+ * convention every raw query of the package compares with; read as Lucid
+ * reads any date column. Anything else than a `DateTime`, `null` or a
+ * string (a JS `Date`, a number) is refused, as Lucid refuses it on its
+ * own date columns: it would reach the driver raw (SQLite would store
+ * epoch milliseconds). `model` names the model in the errors.
+ */
+export function instantColumn(model: string) {
+  return {
+    prepare: (value: unknown, attribute: string, row: LucidRow) => {
+      if (value === null || value === undefined || typeof value === 'string') return value
+      const toJSDate = (value as Partial<DateTime>).toJSDate
+      if (typeof toJSDate !== 'function' || value instanceof Date) {
+        throw new Error(
+          `${model}.${attribute}: the value must be a luxon DateTime (DateTime.fromJSDate(date) for a Date)`
+        )
+      }
+      if ((value as DateTime).isValid === false) {
+        throw new Error(`${model}.${attribute}: an invalid DateTime`)
+      }
+      const lucidModel = row.constructor as LucidModel
+      return sqlDateTime(lucidModel.query(row.$options).client, toJSDate.call(value))
+    },
+  }
+}
+
+/** Some drivers hand JSON columns back as strings and others as parsed values. */
+export function parseJson<T = unknown>(value: unknown): T {
+  return (typeof value === 'string' ? JSON.parse(value) : value) as T
 }
 
 /**
