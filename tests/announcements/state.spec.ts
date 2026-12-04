@@ -250,9 +250,12 @@ test.group('announcements | a person acts on an announcement', (group) => {
   })
 
   test('delete removes it from my center and not from another person’s', async ({ assert }) => {
-    const { manager, publish, listed, now, first } = await setup()
+    const { manager, publish, listed, now, first, count } = await setup()
     const a = await publish('welcome')
     assert.deepEqual(await manager.mark(me, [a], 'delete'), [a])
+    assert.equal(await count(me, 'unread'), 0)
+    assert.equal(await count(me, 'visible'), 0)
+    assert.equal(await count(other, 'unread'), 1)
     assert.deepEqual(await first('dismissedAt'), stored(now()))
     assert.deepEqual(await listed(me), [])
     assert.deepEqual(await listed(me, { filter: 'archived' }), [])

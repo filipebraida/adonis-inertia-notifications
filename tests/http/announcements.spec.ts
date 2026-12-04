@@ -257,7 +257,7 @@ test.group('HTTP | acting on announcements', (group) => {
   test('each action route changes the announcement for me and answers its id', async ({
     assert,
   }) => {
-    const { post, publish, states, manager } = await setup()
+    const { post, get, publish, states, manager } = await setup()
     const a = await publish('welcome')
     for (const action of ['read', 'unread', 'archive', 'unarchive', 'delete']) {
       const res = await post(`/${a}/${action}`)
@@ -267,8 +267,9 @@ test.group('HTTP | acting on announcements', (group) => {
     }
     const [row] = await states()
     assert.isNotNull(row.dismissed_at)
-    // Removed for me: any later route is a 404.
+    // Removed for me: any later route is a 404, and so is reading it.
     assert.equal(await post(`/${a}/read`).then((r) => r.status), 404)
+    assert.equal(await get(`/${a}`).then((r) => r.status), 404)
     // Another person still has it.
     const theirs = await manager.counts({ type: 'users', id: '2', tenantId: null })
     assert.equal(theirs.unread, 1)
