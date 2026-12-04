@@ -1201,12 +1201,13 @@ export class DigestManager {
       failure = error
     }
     // The class's own shouldSend() said no, in its base (the mixin saw it)
-    // or in an override above the mixin (the mixin never ran, nor did its
-    // afterSend()): the app's decision, forgotten quietly (Task 8 review m-7).
+    // or in an override above the mixin, before or after `super` (Facteur
+    // never went past shouldSend(), so the mixin's afterSend() never ran):
+    // the app's decision, forgotten quietly (Task 8 review m-7, re-review
+    // Minor 3). The cost: a subclass that overrides afterSend() without
+    // `super` and runs no channel is taken for a refusal too.
     const rules = (scope.notification as Record<symbol, unknown> | null)?.[RULES_CLASS] === true
-    const refused =
-      scope.refused === true ||
-      (status === 'none' && rules && scope.used !== true && scope.reached !== true)
+    const refused = scope.refused === true || (status === 'none' && rules && scope.reached !== true)
     if (refused) {
       run.left++
       await this.#forgetSent(context, owner, [item], item.channel)

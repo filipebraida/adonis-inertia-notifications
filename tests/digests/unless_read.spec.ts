@@ -587,6 +587,19 @@ export class SkipsSuperReply extends withInboxRules(Notification<any, ReplyParam
   }
 }
 
+/** Calls `super.shouldSend()`, then refuses: the app's own decision (re-review Minor 3). */
+export class RefusesAfterSuperReply extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = { name: 'reply', deliverBy: { mail: true } as Record<string, boolean> }
+
+  async shouldSend(): Promise<boolean> {
+    return (await super.shouldSend()) && false
+  }
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
 /** A `reply` mail waiting to be sent again, written directly, due at 10:30. */
 function waitingReply() {
   return {
@@ -1299,6 +1312,20 @@ test.group('unlessReadWithin | mail', (group) => {
     const [warning] = app.logged
     assert.equal(warning?.level, 'warn')
     assert.match(String(warning.args[1]), /no channel/)
+  })
+
+  // Re-review Minor 3. Fails if an override that calls `super.shouldSend()`
+  // and then refuses is retried until prune: Facteur never went past
+  // shouldSend() (no afterSend), so it is the app's refusal.
+  test('an override that refuses after super: forgotten quietly', async ({ assert }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { reply: async () => ({ default: RefusesAfterSuperReply }) } })
+    )
+    await app.manager.hold(me, waitingReply(), null)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 0, left: 1 })
+    assert.deepEqual(await app.items(), [])
+    assert.deepEqual(app.logged, [])
   })
 
   // Task 8 review m-8. Fails if an owner's sends again run past the lease

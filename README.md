@@ -1715,8 +1715,11 @@ follows the same rule: a later store that pushed nothing (quiet, over the
 throttle, during a pause) leaves it to go. A category or channel switched off since, or a
 thread muted since, leaves it out. A pause or the hours at that moment
 move the mail to their end. If your class's `shouldSend()` answers `false`
-when it is sent again, the mail is dropped quietly. A failure is tried
-again 1, 2, 4… minutes later, at most 60.
+when it is sent again (before or after calling `super.shouldSend()`), the
+mail is dropped quietly. An `afterSend()` of your class must call
+`super.afterSend()`: without it, a send again that ran no channel is taken
+for such a refusal and dropped too. A failure is tried again 1, 2, 4…
+minutes later, at most 60.
 
 **Sent at once instead, with a warning in the log** (the class, the
 channel and the owner; never the params): no `digests` configured; a
