@@ -123,6 +123,16 @@ export class StoredPreferences {
     return this.#choices.get(category.key)?.get(channel) ?? !category.optIn
   }
 
+  /** Whether a row holds the category's choice on the channel (`null` rows do not). */
+  storesChoice(category: string, channel: string): boolean {
+    return this.#choices.get(category)?.has(channel) ?? false
+  }
+
+  /** Whether a row holds the channel's switch. */
+  storesSwitch(channel: string): boolean {
+    return this.#switches.has(channel)
+  }
+
   /** A channel's own switch: what is stored, else on; always on without a switch. */
   channelEnabled(channel: ResolvedPreferenceChannel): boolean {
     if (!channel.globalSwitch) return true
@@ -447,6 +457,44 @@ export function changesOf(
     if (stored.channelEnabled(channel) !== enabled) channels[key] = enabled
   }
   return { categories, channels }
+}
+
+/**
+ * The cells a save writes: what changes (`changesOf`), and what it asks
+ * for where no row holds a value yet, even at the default (Task 5 review
+ * m-1): a save running alongside may be inserting that row, and the
+ * write makes the two conflict, so the later save wins. Only what
+ * `changesOf` returns is a change (the event).
+ */
+export function cellWritesOf(
+  preferences: ResolvedInboxPreferences,
+  stored: StoredPreferences,
+  update: PreferencesUpdate
+): Omit<InboxPreferencesChanged, 'target'> {
+  const { categories, channels } = changesOf(preferences, stored, update)
+  const writes = {
+    categories: Object.fromEntries(
+      Object.entries(categories).map(([key, byChannel]) => [key, { ...byChannel }])
+    ),
+    channels: { ...channels },
+  }
+  for (const [key, byChannel] of Object.entries(update.preferences ?? {})) {
+    const category = preferenceCategory(preferences, key)
+    if (!category || category.locked || typeof byChannel !== 'object' || byChannel === null) {
+      continue
+    }
+    for (const [channel, enabled] of Object.entries(byChannel)) {
+      if (typeof enabled !== 'boolean' || !category.channels.includes(channel)) continue
+      if (stored.storesChoice(key, channel)) continue
+      writes.categories[key] = { ...writes.categories[key], [channel]: enabled }
+    }
+  }
+  for (const [key, enabled] of Object.entries(update.channels ?? {})) {
+    const channel = preferences.channels.find((entry) => entry.key === key)
+    if (!channel || !channel.globalSwitch || typeof enabled !== 'boolean') continue
+    if (!stored.storesSwitch(key)) writes.channels[key] = enabled
+  }
+  return writes
 }
 
 /**

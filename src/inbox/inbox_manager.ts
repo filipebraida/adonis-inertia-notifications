@@ -98,6 +98,7 @@ import { normalizeDays } from '../digests/hours.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import {
   activePause,
+  cellWritesOf,
   changesOf,
   coveredChannels,
   coveringChannel,
@@ -2716,9 +2717,10 @@ export class InboxManager {
   /**
    * Saves the target's choices in its tenant and answers the table as it
    * then is. Locked or unknown categories, channels a category does not
-   * offer and channels without a switch are ignored, not refused. Only
-   * what differs from the effective value (stored, else the default) is
-   * written (a frequency: what differs from the one stored on its row),
+   * offer and channels without a switch are ignored, not refused. What
+   * differs from the stored value is written, and so is a value with no row
+   * yet, even the default (a frequency likewise: what differs from the one
+   * stored on its row),
    * upserted on the unique key, so concurrent saves of one cell keep one
    * row (the last write wins). Everything is decided and written in one
    * transaction, from a locked read on the write connection. When something changed,
@@ -2784,15 +2786,14 @@ export class InboxManager {
     const write = async (trx: TransactionClientContract) => {
       const stored = await this.#storedPreferences(trx, target, features, true)
       const changes = changesOf(preferences, stored, update)
+      const cellWrites = cellWritesOf(preferences, stored, update)
       const frequencies = frequencyChangesOf(preferences, stored, update, features.digests)
       const writes = frequencyWritesOf(preferences, stored, update, features.digests)
       const cells: Array<[string, string, boolean]> = [
-        ...Object.entries(changes.channels).map(([channel, enabled]): [string, string, boolean] => [
-          ANY,
-          channel,
-          enabled,
-        ]),
-        ...Object.entries(changes.categories).flatMap(([category, byChannel]) =>
+        ...Object.entries(cellWrites.channels).map(
+          ([channel, enabled]): [string, string, boolean] => [ANY, channel, enabled]
+        ),
+        ...Object.entries(cellWrites.categories).flatMap(([category, byChannel]) =>
           Object.entries(byChannel).map(([channel, enabled]): [string, string, boolean] => [
             category,
             channel,

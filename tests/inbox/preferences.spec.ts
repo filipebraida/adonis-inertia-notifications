@@ -296,15 +296,18 @@ test.group('Preferences | saving', (group) => {
     assert.deepEqual(await rows(), [])
   })
 
-  // Fails if a value equal to the effective one is written (a default, or
-  // what is already stored).
-  test('writes only what changes against the effective value', async ({ assert }) => {
-    const { manager, rows } = await setup()
+  // Fails if a value equal to what is already stored is written again. A
+  // default with no row is written (Task 5 review m-1, below).
+  test('writes nothing for what is already stored', async ({ assert }) => {
+    const { manager, rows, insertRow } = await setup()
+    await insertRow(me, 'billing', 'inbox', true)
+    await insertRow(me, '*', 'mail', true)
+    const before = await rows()
     await manager.setPreferences(me, {
-      preferences: { billing: { inbox: true }, product: { mail: false } },
+      preferences: { billing: { inbox: true } },
       channels: { mail: true },
     })
-    assert.deepEqual(await rows(), [])
+    assert.deepEqual(await rows(), before)
   })
 
   // Fails if turning a channel off forgets the choices per category, or a
@@ -356,7 +359,8 @@ test.group('Preferences | saving', (group) => {
       push: false,
     })
     assert.isTrue(await manager.allows(me, 'billing', 'mail'))
-    assert.deepEqual(await rows(), ['*/mail=false'])
+    // `inbox` at its default is written, having no row (Task 5 review m-1).
+    assert.deepEqual(await rows(), ['*/inbox=true', '*/mail=false'])
   })
 
   // Fails if an opt-in category starts on, or a saved choice of it is lost.
@@ -1622,5 +1626,31 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.include(['weekly', 'daily'], billing.frequency)
     assert.include(['daily', 'weekly'], team.frequency)
     assert.equal(person.timezone, 'Asia/Tokyo')
+  })
+})
+
+test.group('Preferences | saving, Task 5 review fixes', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // m-1: fails if a choice at its default writes nothing when no row
+  // exists: a save running alongside that inserts the other value would
+  // then win although it finished first (serializable accepts that order).
+  test('a choice at its default is written when no row exists, and is no change', async ({
+    assert,
+  }) => {
+    const { manager, rows, events } = await setup()
+    await manager.setPreferences(me, {
+      preferences: { billing: { mail: true }, product: { inbox: false } },
+      channels: { mail: true },
+    })
+    assert.deepEqual(await rows(), ['*/mail=true', 'billing/mail=true', 'product/inbox=false'])
+    assert.lengthOf(events, 0)
+
+    // With the row there, the same value again writes nothing new.
+    await manager.setPreferences(me, { preferences: { billing: { mail: true } } })
+    assert.deepEqual(await rows(), ['*/mail=true', 'billing/mail=true', 'product/inbox=false'])
+    assert.lengthOf(events, 0)
   })
 })
