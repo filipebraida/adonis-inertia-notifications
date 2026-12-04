@@ -194,6 +194,12 @@ copyright (c) Protone Media B.V.:
 - the announcement testing helpers (`src/testing/announcements.ts`:
   `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
   reference's `docs/notification-center/testing.md`);
+- the pruning of announcements: the ended ones and those older than the
+  configured days, read or not, with each person's state
+  (`prune` in `src/announcements/announcement_manager.ts`, called by
+  `commands/inbox_prune.ts`; the reference's `model:prune` of
+  `Models/InboxAnnouncement.php`, described in
+  `docs/notification-center/announcements.md`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

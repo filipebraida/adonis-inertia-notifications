@@ -80,6 +80,12 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   or tenant) throws `E_INBOX_OWNER_TOO_LONG`, naming the field, on any read
   or write, instead of a raw database error at insert time.
 - **Requirements:** Inertia `^3.11.0`.
+- **MySQL:** every table of the package is binary (`utf8mb4_0900_bin`),
+  which needs MySQL 8.0.17 or later; strings compare exactly (case,
+  accents, trailing spaces). See [Announcements](#announcements).
+- **Announcements:** optional, but an existing install **must** run the
+  `inbox_announcements` migration before deploying with `announcements`
+  configured. See [its section](#announcements).
 - **Preferences and pause:** optional, but an existing install **must**
   run the `inbox_preferences` migration before deploying with either on;
   the type changes are listed under "Changed" in
@@ -120,6 +126,113 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (a mounted `<NotificationList>`, an open `<NotificationCenter>`, or a
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
+
+### Announcements
+
+Optional and off by default: an app without `announcements` in
+`config/inbox.ts` reads nothing more, and its shared prop, counts and
+items carry no new key. See [Announcements](README.md#announcements).
+
+#### Added
+
+- **Announcements (`announcements` in `config/inbox.ts`)**: a message
+  published once for everyone, a tenant or a named audience, with an
+  optional end, that each person sees in the notification center with a
+  state of their own (read, seen, archived, snoozed, removed for them),
+  including people who sign up later. Stored once in the new tables
+  `inbox_announcements` (`announcementsTable`) and
+  `inbox_announcement_states` (`announcementStatesTable`), joined to each
+  read. Options: `audiences` (named predicates
+  `(owner, ...params) => boolean | Promise<boolean>`), `broadcast`
+  (default `false`) and `spread` (default 1000 ms).
+- **`inbox.announcements`**: `publish(message, { audience?, tenant?,
+expiresAt?, key? })`, `update(idOrKey, message | null, options?)` (keeps
+  the id and every person's state; only an explicit `null` clears an
+  option), `withdraw(idOrKey)`, `find(idOrKey)`, `visibleTo(target)`,
+  `scopeFor(target)` and `scopeForAction(target)` (`AnnouncementScope`,
+  with its `owner`), `prune(days?)` and `forgetOwner(target)`, `enabled`.
+  A message refuses the builders about one person or one delivery
+  (`key()`, `once()`, `group()`, `collapse()`, `unlessReadWithin()`,
+  `push()`, `toast()`, `quiet()`, `mention()`, `actor()`, `type()`/`from()`,
+  an action with a result). `key` is idempotent and global across tenants
+  (another tenant's key throws).
+- **Audiences fail closed**: only `true` shows; a throw, another answer or
+  a name gone from the config hides it, logged once an hour per audience
+  and failure, with identifiers only. Each is called once per read entry
+  point.
+- **Reads**: the lists, counts, revision, shared prop, `inbox.page()`,
+  `GET /` and `GET /:id` include what the person sees (one cursor for
+  both, an announcement in its place by id); `inbox.listEntries()`,
+  `inbox.findEntry()`, `inbox.serializeEntries()`, `inbox.latestIds()`,
+  `inbox.quietNow()` and the type `InboxEntry`. `inbox.list()` and
+  `inbox.find()` stay notifications only. A category switched off for the
+  inbox hides an announcement of that category; an announcement leaves
+  every list and count at `expiresAt`.
+- **Actions**: read, unread, seen, archive, unarchive, snooze, unsnooze
+  and delete (removed for that person) on the single, batch, "mark all"
+  and `/seen/items` routes and on `mark()`, `snooze()`, `unsnooze()` and
+  `markAll()` (each takes an optional scope); `complete`, `mute` and
+  `unmute` answer 404 for an announcement. A snooze ends with it back in
+  its own place.
+- **Real time** (with `broadcast: true`): one id-only message
+  (`AnnouncementMessage`) after the outermost commit, on
+  `notifications/announcements` or
+  `notifications/tenants/:tenant/announcements`, authorized for any
+  resolved owner (the tenant channel for its own tenant only);
+  `InboxBroadcaster.announced?()` and `announcementChannelsFor?()`;
+  `TransmitBroadcaster` implements both.
+- **Wire**: `InboxItem.announcement` and `InboxItem.expiresAt`,
+  `InboxCounts.nextExpiry`, `InboxSharedProp.announcements`
+  (`InboxAnnouncementSettings`: `{ channels, spread }`),
+  `ItemResponse.quiet`, `AnnouncementMessage`. All absent while
+  announcements are off.
+- **Client**: the store follows the announcement channels, waits a random
+  part of `spread`, fetches the announcement (a 404 is "not for me",
+  silent), takes it out at once when withdrawn and at its end (a timer on
+  the server's clock), ends its snooze in place, shows no arrival toast
+  for it and plays the browser alerts (closed again when it is withdrawn
+  or ends). The item has a megaphone, an "Announcement:" prefix for
+  screen readers, `data-announcement="true"` and "Remove" in place of
+  "Delete", no mute control. New texts `inbox_announcement` and
+  `inbox_announcement_remove`.
+- **Commands**: `node ace inbox:announce <title> [--body] [--url] [--icon]
+[--category] [--audience name:p1,p2] [--tenant] [--expires 30m|12h|7d|ISO]
+[--key]` and `node ace inbox:announcements:withdraw <idOrKey>`;
+  `inbox:prune` deletes the ended announcements and those older than
+  `pruneAfterDays`, read or not, with every person's state.
+- **Testing** (`./testing`): `assertAnnouncementVisible` and
+  `assertAnnouncementHidden`.
+- **Errors**: `E_INBOX_UNKNOWN_AUDIENCE` (500), `E_INBOX_ANNOUNCEMENTS_OFF`
+  (500), `E_INBOX_ANNOUNCEMENT_KEY_BUSY` (503).
+- **Migration**: the create migration makes both tables; an older install
+  gets `<time>_inbox_announcements.ts` from `node ace configure`.
+
+#### Changed
+
+- **MySQL: every table of the package is binary** (`utf8mb4_0900_bin`,
+  MySQL 8.0.17 or later; MariaDB unsupported for this), in the create
+  migration and every migration it publishes: tenants, owners, keys,
+  groups and categories compare exactly, as on PostgreSQL and SQLite (with
+  MySQL's default collation tenant `Acme` read tenant `acme`'s rows, and
+  `key('Promo')` replaced `key('promo')`'s). Tables created before keep
+  their collation until converted (`ALTER TABLE ... CONVERT TO CHARACTER
+SET utf8mb4 COLLATE utf8mb4_0900_bin`, see the README's Install).
+- **Digests: a race fixed.** A row stored between the hold's check and its
+  insert left the held item unmarked, so an `unlessReadWithin` mail could
+  go out for a row deleted right after the send. The hold now checks again
+  after its insert. A row stored and removed within the same instant as
+  the send can still be mailed (documented).
+- **Realtime: both announcement channel patterns are always registered**
+  by `authorizeInboxChannels` (four patterns in all), and refuse everyone
+  while announcements or their `broadcast` are off: an unregistered
+  pattern is an open channel in Transmit.
+- **The serializer sends an announcement's `snoozedUntil` only while its
+  snooze runs** (a past one is `null`), so a client never holds an
+  announcement whose snooze ended as snoozed. Notifications are unchanged.
+- **The revision** gains a part for the announcements the person sees
+  (`…~a.a.a.a.lo.hi`), absent when they see none. It stays opaque.
+- **`GET /:id`** of an id that is not a notification looks it up as an
+  announcement on the primary, and counts it there.
 
 ### Digests and notification hours
 
