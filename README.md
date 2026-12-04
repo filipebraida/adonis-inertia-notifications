@@ -109,12 +109,13 @@ node ace add adonis-inertia-notifications
 
 - publishes `config/inbox.ts` and the `create_inbox_notifications_table`
   migration (or, in an app that already has an older one, the
-  `inbox_lifecycle`, `inbox_preferences`, `inbox_push_subscriptions` and
-  `inbox_digest_items` migrations it lacks: see
+  `inbox_lifecycle`, `inbox_preferences`, `inbox_push_subscriptions`,
+  `inbox_digest_items` and `inbox_announcements` migrations it lacks: see
   [Upgrading an existing install](#upgrading-an-existing-install-inbox_lifecycle),
   [the preferences table](#upgrading-the-preferences-table-inbox_preferences),
-  [the push table](#upgrading-the-push-table-inbox_push_subscriptions)
-  and [the held items table](#upgrading-the-held-items-table-inbox_digest_items));
+  [the push table](#upgrading-the-push-table-inbox_push_subscriptions),
+  [the held items table](#upgrading-the-held-items-table-inbox_digest_items)
+  and [the announcements tables](#upgrading-the-announcements-tables-inbox_announcements));
 - registers the provider and the commands in `adonisrc.ts`;
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps below.
@@ -129,7 +130,7 @@ Then run the migration:
 node ace migration:run
 ```
 
-The table works on PostgreSQL, MySQL 8 and SQLite. Its owner columns
+The table works on PostgreSQL, MySQL 8.0.17 or later and SQLite. Its owner columns
 (`notifiable_type`, `notifiable_id`, `tenant_id`) are 100 characters wide:
 together with `unique_key` they form one unique index, and MySQL refuses an
 index key over 3072 bytes.
@@ -143,9 +144,25 @@ the table and migrate again; the
 
 The migrations create the default table names (`inbox_notifications`,
 `inbox_mutes`, `inbox_preferences`, `inbox_push_subscriptions`,
-`inbox_digest_items`). With another `table`, `mutesTable`,
-`preferencesTable`, `pushTable` or `digestTable` in `config/inbox.ts`,
-edit the published migrations before running them.
+`inbox_digest_items`, `inbox_announcements`, `inbox_announcement_states`).
+With another `table`, `mutesTable`, `preferencesTable`, `pushTable`,
+`digestTable`, `announcementsTable` or `announcementStatesTable` in
+`config/inbox.ts`, edit the published migrations before running them.
+
+**On MySQL every table is binary** (`utf8mb4_0900_bin`, MySQL 8.0.17 or
+later; MariaDB is not supported for this): tenants, owners, keys, groups,
+categories and audiences compare exactly, as on PostgreSQL and SQLite.
+MySQL's default collation ignores case, accents and trailing spaces, so
+tenant `Acme` would read tenant `acme`'s notifications and `key('Promo')`
+would replace `key('promo')`'s row. An app installed before this version
+keeps that loose matching on its existing tables until it converts them,
+one statement per table (a stricter collation cannot make two rows
+collide):
+
+```sql
+ALTER TABLE inbox_notifications CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+-- the same for inbox_mutes, inbox_preferences, inbox_push_subscriptions, inbox_digest_items
+```
 
 ### Upgrading an existing install (`inbox_lifecycle`)
 
@@ -314,6 +331,42 @@ channel:
   `inbox_digest_items_send_at` and `inbox_digest_items_claimed_by`.
 
 Its `down()` drops the table.
+
+### Upgrading: the announcements tables (`inbox_announcements`)
+
+Only for [announcements](#announcements); an app without `announcements`
+in its config never reads them. The create migration of this version
+creates both tables; an app whose create migration is older gets them
+from configure:
+
+```sh
+node ace configure adonis-inertia-notifications
+node ace migration:run
+```
+
+It publishes `<time>_inbox_announcements.ts` next to the create
+migration, only when the create migration does not create
+`inbox_announcements` and no `*_inbox_announcements.ts` is there yet (or
+copy `stubs/make/migration/inbox_announcements.stub` by hand; for other
+table names, edit it before running it). Two tables, binary on MySQL like
+the others:
+
+- `inbox_announcements`, one row per announcement: `id` (36, a UUID v7
+  minted at publication, so a list of notifications and announcements
+  shares one cursor), `unique_key` (255, unique, null without a key),
+  `audience` (255, `name` or `name:p1,p2`), `tenant_id` (100, null for
+  every tenant), `type` (`announcement`), `category`, `data` (JSON),
+  `expires_at`, `created_at`, `updated_at` (`DATETIME`); indexes on the
+  audience, the tenant and `expires_at`;
+- `inbox_announcement_states`, one row per person who acted on one:
+  `announcement_id`, `notifiable_type`, `notifiable_id` (the primary key,
+  944 bytes on MySQL), `read_at`, `seen_at`, `archived_at`,
+  `snoozed_until`, `dismissed_at` (removed for them) and
+  `state_changed_at`; an index on the owner, and a foreign key to the
+  announcement with `ON DELETE CASCADE`, which the package never relies on
+  (it deletes the states itself).
+
+Its `down()` drops the states, then the announcements.
 
 ## Setup
 
@@ -1744,6 +1797,387 @@ params JSON would change; a send whose inbox target comes only from
 - A push the same way: when a later send of the row pushed at once, the
   earlier waiting push still goes if the item is unread. Both carry the
   item's tag, so on the device the second replaces the first.
+- A row stored and then removed or retracted within the same instant as
+  its send (the milliseconds before the hold checks it a second time) can
+  still have its `unlessReadWithin` mail sent.
+
+### Announcements
+
+An announcement is a message the app publishes **once** for everyone, for
+one tenant or for a named audience (a role, a plan, any rule of yours),
+with an optional end. Each person sees it in their notification center as
+one more item, with a state of their own: read, seen, archived, snoozed or
+removed for them. Someone who signs up after the publication sees it too.
+It leaves everyone's center when it ends, when the app withdraws it, or
+when the person leaves its audience.
+
+What an announcement is **not**:
+
+- not a notification per person: it is stored once and joined to each
+  person's reads, so nothing is written for the people who never touch it;
+- never an arrival toast (not even with `arrivalToasts: 'all'`), never a
+  web push, a mail, a digest line or an `unlessReadWithin` wait: it never
+  goes through Facteur. An app that wants a push or a mail for it sends a
+  notification as well;
+- not in `inbox.list()` nor `inbox.find()`, which stay notifications only:
+  the center reads through `inbox.listEntries()` and `inbox.findEntry()`,
+  which return both (`InboxEntry`: `{ kind: 'notification' | 'announcement', row }`).
+
+It is optional. An app without `announcements` in `config/inbox.ts` reads
+nothing more: no query, no new key in the shared prop, the counts or the
+items.
+
+#### Quick start
+
+1. Run the announcements migration. A new install has the two tables in
+   its create migration; an older one gets them from `configure` (see
+   [Upgrading: the announcements tables](#upgrading-the-announcements-tables-inbox_announcements)).
+2. Add an `announcements` block to `config/inbox.ts` (an empty `{}` is
+   enough for announcements to everyone):
+
+<!-- mirror: tests/types/readme/announcements_config.ts -->
+
+```ts
+// config/inbox.ts
+import { defineConfig } from 'adonis-inertia-notifications'
+
+// The model is imported when a predicate runs, not at the top: this config
+// is read during the boot, and a model's imports must not hold it up.
+async function userOf(owner: { id: string }) {
+  const { default: User } = await import('#models/user')
+  return User.find(owner.id)
+}
+
+export default defineConfig({
+  categories: { product: { label: 'Product news' } },
+  announcements: {
+    audiences: {
+      // { audience: ['role', 'admin'] }: the owner, not the request; true shows it.
+      role: (owner, role) => userOf(owner).then((user) => user?.role === role),
+      // { audience: ['plan', 'pro', 'business'] }: any of the plans given.
+      plan: (owner, ...plans) => userOf(owner).then((user) => plans.includes(user?.plan ?? '')),
+    },
+    // Tell the open tabs at once (off by default: they see it on their next read).
+    broadcast: true,
+    // Each tab waits a random time up to this many ms before it fetches it.
+    spread: 1000,
+  },
+  // The defaults; the published migrations hardcode them.
+  announcementsTable: 'inbox_announcements',
+  announcementStatesTable: 'inbox_announcement_states',
+})
+```
+
+3. Publish one, from your code or from the terminal
+   (`node ace inbox:announce "We moved to a new office" --expires 7d`):
+
+<!-- mirror: tests/types/readme/announcements_publish.ts -->
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+import { InboxMessage } from 'adonis-inertia-notifications'
+
+const WEEK = 7 * 24 * 60 * 60 * 1000
+
+// Everyone, in every tenant, for a week. Texts are translation keys (or
+// plain text), translated in each reader's language when read.
+await inbox.announcements.publish(
+  InboxMessage.make('announcements.maintenance', { day: 'Sunday' })
+    .body('announcements.maintenance_body')
+    .url('/status')
+    .icon('wrench')
+    .category('product'),
+  { expiresAt: new Date(Date.now() + WEEK), key: 'maintenance-2027-01' }
+)
+
+// The admins of one team. A key is global: put the tenant in it.
+const terms = await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
+  audience: ['role', 'admin'],
+  tenant: team.id,
+  key: `terms-2027:${team.id}`,
+})
+
+// A correction keeps the id and each person's state (read stays read).
+// An option left out is kept; null clears it (here: no end any more).
+await inbox.announcements.update(terms.id, InboxMessage.make('announcements.terms_fixed'), {
+  expiresAt: null,
+})
+
+// Gone for everyone, with each person's state; by id or by key.
+await inbox.announcements.withdraw('maintenance-2027-01')
+```
+
+The components need nothing more: `<NotificationCenter>` and
+`<NotificationList>` list it with a megaphone, an "Announcement:" prefix
+for screen readers (`inbox_announcement`), `data-announcement="true"` on
+its row, and "Remove" (`inbox_announcement_remove`) in place of "Delete".
+Add both keys to your translations (see [Translations and icons](#translations-and-icons)).
+
+**Configuration.** `announcements` is `false` (or absent) by default.
+
+| Option      | Default | What it does                                                                                                                                                                         |
+| ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audiences` | `{}`    | Named predicates: `(owner, ...params) => boolean \| Promise<boolean>`. A name is 1 to 100 characters, without `:` or `,`, and not a name of `Object.prototype` (`constructor`, ...). |
+| `broadcast` | `false` | Tell the open tabs in real time (needs `@adonisjs/transmit`, see [Realtime](#real-time-of-announcements)). Off, a tab sees a new announcement on its next page or counts read.       |
+| `spread`    | `1000`  | Whole milliseconds, 0 to 60 000: each tab waits a random time up to this before it fetches an announcement told in real time, and before it reads the counts again after one ended.  |
+
+`announcementsTable` and `announcementStatesTable` (at the top of the
+config, like `digestTable`) name the two tables; the migrations hardcode
+the defaults, so edit them before running them if you change these.
+`defineConfig` fails at boot on a block that is not `false` or an object,
+an audience that is not a function, a bad name, a `broadcast` that is not
+a boolean and a `spread` out of range.
+
+#### Publishing: `inbox.announcements`
+
+| Method                                        | What it does                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publish(message, options?)`                  | Stores one and answers it (`InboxAnnouncement`: `id`, `uniqueKey`, `audience`, `tenantId`, `category`, `data`, `expiresAt`, `createdAt`, `updatedAt`). Options: `audience`, `tenant`, `expiresAt`, `key`.                                                                                                                                                                       |
+| `update(idOrKey, message \| null, options?)`  | Changes its content (a message) and its `audience`, `tenant` or `expiresAt`: an option left out (or `undefined`) is kept, only an explicit `null` clears it. Keeps the id and every person's state. `null` when none has that id or key.                                                                                                                                        |
+| `withdraw(idOrKey)`                           | Deletes it and every person's state of it; `false` when none has that id or key.                                                                                                                                                                                                                                                                                                |
+| `find(idOrKey)`                               | The announcement by id, else by key, whoever it is for; `null` (no query) while announcements are off.                                                                                                                                                                                                                                                                          |
+| `visibleTo(target)`                           | Every announcement the target sees now, newest first, with their state (what the testing helpers read).                                                                                                                                                                                                                                                                         |
+| `prune(days?)` / `forgetOwner(target)`        | See [Cleaning up](#cleaning-up-announcements).                                                                                                                                                                                                                                                                                                                                  |
+| `scopeFor(target)` / `scopeForAction(target)` | The `AnnouncementScope` of one read (`owner`, `tenantId`, `now`, the audiences the owner is in, the categories it switched off): built once per entry point and passed to `counts()`, `listEntries()`, `mark()`... For a route of your own; `scopeForAction` reads on the primary and answers `null` (logged) when the read fails. A scope built for someone else sees nothing. |
+
+Every write throws `E_INBOX_ANNOUNCEMENTS_OFF` while `announcements` is not
+configured.
+
+- **The message.** `publish()` and `update()` take an `InboxMessage` with a
+  title, `body`, `icon`, `image`, `url` (or `toRoute`), actions **without**
+  a result, `category` and `with()`. Anything about one person or one
+  delivery is refused with `E_INBOX_INVALID_MESSAGE` naming it, and nothing
+  is written: `key()`, `once()`, `group()`, `collapse()`,
+  `unlessReadWithin()`, `push()`, `toast()`, `quiet()`, `mention()`,
+  `actor()`, `type()`/`from()` (an announcement's type is always
+  `announcement`) and an action with `result()`. `useTransaction(trx)`
+  stores it in your transaction; the realtime message waits for the commit.
+- **`audience`.** A name of `announcements.audiences`, alone
+  (`'staff'`) or with parameters (`['role', 'admin']`, `['plan', 'pro',
+'business']`); `null` or absent for everyone. A string is always a
+  name: `'role:admin'` is an unknown name. An unknown name throws
+  `E_INBOX_UNKNOWN_AUDIENCE`; a parameter with a `,` or that is not a
+  string, or more than 255 characters in all, `E_INBOX_INVALID_MESSAGE`.
+- **`tenant`.** The tenant it shows in (a string or a number); `null` or
+  absent for every tenant. `''` is refused, over 100 characters is
+  `E_INBOX_FIELD_TOO_LONG`.
+- **`expiresAt`.** A `Date` strictly after now; absent or `null` for no
+  end (see [Ends](#the-end-of-an-announcement)).
+- **`key`.** Makes publishing idempotent: publishing a key again answers
+  the stored announcement, without writing or telling anyone (safe in a
+  deploy script that may run twice). **A key is global, across tenants**:
+  publishing one already used by another tenant's announcement (or by one
+  for every tenant, or the other way round) throws
+  `E_INBOX_INVALID_MESSAGE` instead of answering the other tenant's. Put
+  the tenant in the key (`terms-2027:${team.id}`) to publish one per
+  tenant. In your transaction, a key published by another transaction
+  that committed after yours took its snapshot throws
+  `E_INBOX_ANNOUNCEMENT_KEY_BUSY` (503), having written nothing: publish
+  again in a new transaction. Two publishes of one key racing store one
+  announcement. Keys, categories and the audience are at most 255
+  characters (`E_INBOX_FIELD_TOO_LONG`).
+- **`update()`** runs the same checks and moves `updated_at`, so the open
+  lists reload; nobody gets it back unread (an important change is a new
+  announcement). A move to another tenant is told to both tenants' tabs.
+
+#### Audiences
+
+An audience is a predicate of the config, called with the **owner**
+(`{ type, id, tenantId }`, the person as the inbox knows them) and the
+parameters the announcement was published with. It is not given the
+request: the counts of a realtime message are read in a job, a command or
+another person's request, where there is none. So it loads what it needs
+itself, and a model is imported inside the predicate, as in the example
+above.
+
+- **It fails closed.** Only an answer of exactly `true` shows the
+  announcement. A predicate that throws, rejects, or answers anything else
+  (`'true'`, `1`, `undefined`), and a name that is no longer in the config,
+  hide it from that person, and are logged at `warn` with the audience's
+  name and the owner (never the parameters, the title or the data), once
+  an hour for each audience and way it failed. This is the opposite of
+  preferences, which fail open: a preference read that fails sends the
+  notification, while an announcement for the admins shown to everyone
+  could leak what it says. A hidden one is only late.
+- **It runs on reads.** Who sees what is decided when the inbox is read,
+  so someone who joins the audience sees it from their next read, and
+  someone who leaves stops seeing it, read or not. Each read entry point
+  (the shared prop, a page, `GET /:id`, an action, the counts of a
+  realtime message) calls each audience of the live announcements once,
+  not once per announcement. Keep it cheap: one read of the user, not a
+  query per call of a loop, and nothing slow (the reference gives the
+  same warning).
+- **Transactions.** The counts that go with a realtime message read the
+  scope too. When a notification is stored in a nested transaction of
+  yours (`useTransaction()` with a savepoint), your predicates run while
+  that transaction is open: a predicate that queries the database takes
+  another connection, which does not see your uncommitted rows (and on
+  SQLite, whose pool holds one connection, waits until the acquire times
+  out, then hides the announcement and warns).
+
+#### Tenants and each person's state
+
+An announcement without a tenant shows in every tenant, and in an app
+without tenants; one with a tenant shows only there. Its state is the
+**person's**, not the tenant's: read in one team, read in all of them
+(unlike preferences and muted threads, which are per tenant). A change of
+that state (read, archived, removed) reaches the person's open tabs in the
+tenant where they made it at once; a tab open in another tenant catches up
+on its next read (counts, list or page).
+
+#### What the person can do
+
+Read, mark unread, see, archive, unarchive, snooze, unsnooze and delete,
+one by one, in a batch, with "mark all" and `POST /seen/items`: all for
+that person only. **Delete removes it from their center** ("Remove" in the
+components); the others still have it. `complete`, `mute` and `unmute` of
+an announcement answer 404 (it has no result and no thread). An id the
+person does not see (another tenant, outside the audience, ended,
+withdrawn, removed) answers 404 on every route, whether it exists or not.
+
+A **snooze** ends with the announcement back **in its own place**, under
+the same id, not on top as a new item as a snoozed notification comes back
+(`inbox:unsnooze` and the reads' wake never touch announcements); an open
+tab puts it back at the end of the snooze, by the server's clock. The
+longest snooze is 366 days, as for notifications.
+
+#### What reaches the person
+
+- It counts as unread and unseen, in the categories and tabs it matches.
+- No arrival toast, ever.
+- The [browser alerts](#browser-alerts) do play for a new one told in real
+  time: the title count, the sound and the system notification. Not while
+  the person is [paused](#pausing) or outside their
+  [notification hours](#notification-hours): `GET /:id` answers
+  `quiet: true` then, judged at the moment of the fetch. The system
+  notification of an announcement closes when it is withdrawn, ends, or
+  leaves the person's audience.
+- An edit (`updated`) plays nothing.
+
+**Preferences.** An announcement with a category is hidden while the person
+has that category switched off for the `inbox` channel in the tenant read,
+and comes back when they switch it on. Without a category, or with a
+locked one, it always shows. Reading the preferences costs one query per
+read entry point, only when a live announcement has a category the person
+could switch off.
+
+#### The end of an announcement
+
+At `expiresAt` it leaves every list (Archived and Snoozed too) and every
+count: a read at `expiresAt` already misses it. An open tab takes it out at
+that instant without a request for the list (the counts carry
+`nextExpiry`, the next end among what the person sees, and the client
+arms a timer on the server's clock), then reads the counts after a random
+wait of up to `spread`.
+
+- On SQLite and MySQL the end is stored to the second: its milliseconds
+  are dropped, so an end can come up to 1 s early (never late). Postgres
+  keeps them.
+- On SQLite and MySQL, times are stored as the process's local wall
+  clock. In a zone with daylight saving, an end inside the hour the clocks
+  go back comes back an **hour early**. Run every process with `TZ=UTC`
+  (see [Running it in production](#running-it-in-production)); Postgres
+  stores the instant and is not affected.
+- `publish()` and `update()` refuse an end that is not after now.
+
+#### Real time of announcements
+
+Off by default (`broadcast: false`): a new announcement shows on the
+person's next page or counts read. With `broadcast: true` and
+[Transmit](#realtime-with-transmit), each publication, edit and withdrawal
+sends **one** message, `{ event: 'announcement', id, action }` (`action`:
+`published`, `updated` or `withdrawn`), and nothing else (no title,
+audience, category or counts), on a shared channel:
+`notifications/announcements` for an announcement of every tenant, or
+`notifications/tenants/:tenant/announcements` for a tenant's (an edit that
+moves it is told on both).
+
+- **Who may listen.** Any request whose resolver gives an owner may
+  subscribe to `notifications/announcements`; the tenant channel only from
+  that tenant. Both are refused while announcements or `broadcast` are
+  off, and both patterns are registered even then, so their names are
+  never open channels. **Whoever listens learns that an announcement
+  exists, and when it is edited or withdrawn, even outside its audience**:
+  the message carries only the id, and the content is fetched through
+  `GET /:id`, which answers 404 to anyone who does not see it.
+- **The spread.** Each open tab of everyone waits a random time up to
+  `spread` (1 s by default), then fetches the announcement
+  (`GET /:id`, which runs the audiences for that person): with N open
+  tabs, N fetches within the spread. A 404 means "not for me" and changes
+  nothing; a withdrawal takes it out of the lists at once and reads the
+  counts after the wait.
+- **After the commit.** In `useTransaction(trx)` the message is sent once
+  the transaction commits, and nothing on a rollback. In a **nested**
+  transaction it waits for the outermost commit. So under Lucid's global
+  test transaction (`withGlobalTransaction()`, which never commits), after
+  a raw `ROLLBACK` statement of the app, or after a MySQL DDL statement's
+  implicit commit inside the transaction, a nested publish is **not**
+  broadcast (the tabs still see it on their next read).
+- **Arrivals of notifications.** With announcements on, the counts sent
+  with each notification's realtime message read the announcements' scope
+  too. If that read fails (the tables are not migrated, an outage), that
+  arrival's message is dropped and logged, as for any failed counts read:
+  the item is stored, and the tabs see it on their next read.
+
+#### Cost
+
+While announcements are off, nothing: the same queries and keys as before.
+On, with nothing live for the person's tenant, each read entry point costs
+one more query (the scope: the distinct audiences and categories of the
+live announcements). With something live:
+
+| Read                           | Statements                                                                                                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `counts()`                     | 2: the scope, then one `UNION ALL` of the notifications and the announcements                                                                                            |
+| the shared prop                | 5 (3 while off): the scope, the counts, two lists of latest ids, the revision                                                                                            |
+| `inbox.page()`                 | 5 (3 while off): the scope, the counts, the revision, and one list of each                                                                                               |
+| `GET /:id` of an announcement  | the scope and the counts, the notification lookup, then on the primary the scope's query again (its audiences are not asked again), the announcement and the counts      |
+| an action (read, archive, ...) | one scope read on the primary (its query and the audiences) on top of the action, also for a notification id, and a short shared lock on the announcement rows it writes |
+
+Plus, per entry point, one call of each live audience and at most one
+preferences read. A failed scope read in an action is logged once an hour
+and the action goes on for the notifications (an announcement id is then a
+404).
+
+#### Cleaning up announcements
+
+`node ace inbox:prune` (and `inbox.announcements.prune(days?)`) deletes
+the announcements that **ended** and those **published more than
+`pruneAfterDays` ago** (90 by default, or `--days`), read or not, with
+every person's state of them. Unlike unread notifications, which are kept
+forever, an unread announcement goes after that many days: give one an
+end, or publish it again, if it must stay. States whose announcement is
+already gone (deleted by hand on SQLite, where the cascade needs a pragma)
+go too. Run it daily.
+
+`inbox.announcements.forgetOwner(target)` deletes the person's state of
+every announcement, in every tenant (the state is per person), and answers
+how many rows went: call it when you delete an account, with
+`inbox.digests.forgetOwner()` and `inbox.push.forgetOwner()`.
+
+#### From the terminal
+
+```sh
+# Everyone, for a week (the texts are stored as typed: they are translated
+# only when they are keys of your translations)
+node ace inbox:announce announcements.welcome --body announcements.welcome_body --expires 7d
+
+# The admins of one tenant, once (running it again prints the same id)
+node ace inbox:announce "New terms of service" --audience role:admin --tenant 42 \
+  --url /terms --category product --key terms-2027:42 --expires 2027-02-01T00:00:00Z
+
+# Gone for everyone, by id or key
+node ace inbox:announcements:withdraw terms-2027:42
+```
+
+`inbox:announce <title>` takes `--body`, `--url`, `--icon`, `--category`,
+`--audience name` or `name:p1,p2`, `--tenant`, `--expires` (`30m`, `12h`,
+`7d` from now, or an ISO date; an ISO date without an offset is the
+process's local time) and `--key`, prints the id, and exits 1 with the
+error when the announcement is refused (an unknown audience, an end in the
+past, `0d`...) and while announcements are off.
+`inbox:announcements:withdraw <idOrKey>` exits 1 when none has that id or
+key.
 
 ### Time zones
 
@@ -2481,6 +2915,20 @@ genericTitle? }`, absent while off; `genericTitle`, the translated
 (`{ id, browser, platform, activeAt, current }`) and `PushDevicesResponse`
 (`{ devices }`), and `PushPayload`, what the service worker receives (see
 [What a push carries](#what-a-push-carries)).
+Announcements show as `InboxItem.announcement` (`true` for an announcement,
+`false` for a notification) and `InboxItem.expiresAt` (ISO or `null`), both
+sent on every item while announcements are on and absent while they are
+off; `InboxCounts.nextExpiry` (the next end among what the person sees,
+ISO, absent without one); `InboxSharedProp.announcements`
+(`InboxAnnouncementSettings`: `{ channels, spread }`, `channels` empty
+unless `broadcast` is on; absent while off); `ItemResponse.quiet`
+(`true` on an announcement fetched while the person is paused or outside
+their hours); and `AnnouncementMessage`, the realtime message of the
+announcement channels (`{ event: 'announcement', id, action }`). An
+announcement's item has the type `announcement`, its id as `tag`, no
+group, actor, toast or result, and `snoozedUntil` only while its snooze
+runs. An older server leaves the keys out; the client reads that as no
+announcement.
 The module also exports the two header names the client needs:
 `TRANSMIT_UID_HEADER` (`x-transmit-uid`, the realtime connection id of the tab
 making a change, left out of the broadcast) and `TOASTS_HEADER`
@@ -2505,15 +2953,17 @@ prop's `channel` carries that channel name (otherwise `null`).
 
 ### Commands
 
-| Command                                   | Description                                                                                                                                                                                                                                                                      |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                                                                                                                                                                    |
-| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept), and, with digests, held items whose send time or failed tries are older than N days.                                                                                                                          |
-| `node ace inbox:digests:send [--limit=N]` | Send the digests (and what waits for `unlessReadWithin`) that are due; run it every minute. `--limit` caps the owners of the run. Prints what it did, then the counts as one JSON line; exits 0 also when sends failed (retried by the next run); a no-op while digests are off. |
-| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)).                                                                                                                                               |
-| `node ace inbox:push:vapid`               | Generate a VAPID key pair and print the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file.                                                                                                                                              |
-| `node ace inbox:push:check`               | Check each part of the web push setup and say how to fix each failure; exits with 1 when one fails (warnings do not).                                                                                                                                                            |
-| `node ace inbox:push:test <id>`           | Send a test push to every device of that user (no inbox row) and print each push service's answer (host, status, reason).                                                                                                                                                        |
+| Command                                           | Description                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node ace make:inbox-notification <name>`         | Create a Facteur notification delivered by the inbox channel.                                                                                                                                                                                                                    |
+| `node ace inbox:prune [--days=N]`                 | Delete read or archived items older than N days (unread are kept), and, with digests, held items whose send time or failed tries are older than N days; with announcements, those that ended and those published more than N days ago, read or not, with every person's state.   |
+| `node ace inbox:digests:send [--limit=N]`         | Send the digests (and what waits for `unlessReadWithin`) that are due; run it every minute. `--limit` caps the owners of the run. Prints what it did, then the counts as one JSON line; exits 0 also when sends failed (retried by the next run); a no-op while digests are off. |
+| `node ace inbox:announce <title> [...]`           | Publish an [announcement](#from-the-terminal) and print its id; exits 1 with the error when it is refused, and while announcements are off.                                                                                                                                      |
+| `node ace inbox:announcements:withdraw <idOrKey>` | Withdraw an announcement from everyone; exits 1 when none has that id or key.                                                                                                                                                                                                    |
+| `node ace inbox:unsnooze`                         | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)).                                                                                                                                               |
+| `node ace inbox:push:vapid`                       | Generate a VAPID key pair and print the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file.                                                                                                                                              |
+| `node ace inbox:push:check`                       | Check each part of the web push setup and say how to fix each failure; exits with 1 when one fails (warnings do not).                                                                                                                                                            |
+| `node ace inbox:push:test <id>`                   | Send a test push to every device of that user (no inbox row) and print each push service's answer (host, status, reason).                                                                                                                                                        |
 
 The three push commands are described in
 [Commands (`inbox:push:*`)](#commands-inboxpush).
@@ -2538,6 +2988,9 @@ an exception handler can tell them apart (`error instanceof errors.E_INBOX_FIELD
 | `E_INBOX_INVALID_PREFERENCES`                      | 422    | `inbox.setPreferences()` gets notification hours or a time zone it cannot keep (a bad range, over 4 a day, hours on with none in the week, an offset). Nothing is saved.                                                                                                                                        |
 | `E_INBOX_PREFERENCES_BUSY`                         | 503    | A preferences save kept conflicting with other saves (retried 20 times): of the same person, or on MySQL a neighbouring person's first save, as every save takes row locks, with or without digests. Nothing is saved; try again.                                                                               |
 | `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY` | 500    | The app's own code passes a tab or category the config does not have (`list()`, `page()`). Request input answers 422 instead.                                                                                                                                                                                   |
+| `E_INBOX_UNKNOWN_AUDIENCE`                         | 500    | `inbox.announcements.publish()` or `update()` names an audience that is not in `announcements.audiences`. Nothing is written.                                                                                                                                                                                   |
+| `E_INBOX_ANNOUNCEMENTS_OFF`                        | 500    | `publish()`, `update()` or `withdraw()` of `inbox.announcements` while `announcements` is not configured.                                                                                                                                                                                                       |
+| `E_INBOX_ANNOUNCEMENT_KEY_BUSY`                    | 503    | `publish()` with a `key` in your transaction meets the key of an announcement your transaction cannot read yet (published by another transaction that committed after your snapshot). Nothing is written; publish again in a new transaction.                                                                   |
 | `E_INBOX_UNAUTHENTICATED`                          | 401    | `inbox.page(ctx)` without a logged-in notifiable.                                                                                                                                                                                                                                                               |
 | `E_INBOX_NO_ROUTER`                                | 500    | `toRoute()` before the app booted.                                                                                                                                                                                                                                                                              |
 
@@ -2546,6 +2999,13 @@ snooze `until` that is not a date or an empty import `sourceId`, a
 `RangeError` for a snooze in the past or beyond 366 days, a `collapse()`
 window that is not between 0 and 366 days, and import dates in the future
 or before 1970.
+
+For announcements, `E_INBOX_INVALID_MESSAGE` is also what `publish()` and
+`update()` throw for a builder an announcement cannot use (naming it), an
+`expiresAt` that is not a `Date` after now, an audience parameter with a
+`,`, an empty tenant, and a key used by another tenant's announcement;
+`E_INBOX_FIELD_TOO_LONG`, for a key, category or audience over 255
+characters, or a tenant over 100.
 
 ### Running it in production
 
@@ -2593,6 +3053,9 @@ or before 1970.
   accepted, and they have no daylight saving: a person in New York saved
   as `EST` gets the digest an hour off in summer. A browser never reports
   them; they come only from a `timezoneOf` hook or a hand-made request.
+- **Announcements need a daily prune.** With `announcements`, run
+  `node ace inbox:prune` every day: it deletes the ended announcements
+  (and those older than `pruneAfterDays`) with every person's state.
 - **Modular apps.** `configure` publishes the create migration to the
   first of the `migrations.paths` of the default connection in
   `config/database.ts` (`database/migrations` without them), and the
@@ -2643,6 +3106,10 @@ export default defineConfig({
   // digests: { url, notifiableOf } turns digests on (see "Digests"); needs preferences
   // the table of the held mail (see "Digests")
   digestTable: 'inbox_digest_items',
+  // announcements: { audiences: {...} } turns announcements on (see "Announcements")
+  // the tables of the announcements and of each person's state of them
+  announcementsTable: 'inbox_announcements',
+  announcementStatesTable: 'inbox_announcement_states',
 })
 ```
 
@@ -5288,6 +5755,8 @@ The keys and their English defaults:
 | `inbox_bell_new`                                   | `Notifications, {count} new`                                                                                                                      |
 | `inbox_result_done`                                | `Done`                                                                                                                                            |
 | `inbox_item_control`                               | `{action}: {title}`                                                                                                                               |
+| `inbox_announcement`                               | `Announcement` (read before an announcement's title by screen readers, followed by `: `)                                                          |
+| `inbox_announcement_remove`                        | `Remove` (an announcement's delete control: it leaves this person's center only)                                                                  |
 | `inbox_mark_as_read`                               | `Mark as read`                                                                                                                                    |
 | `inbox_mark_as_unread`                             | `Mark as unread`                                                                                                                                  |
 | `inbox_archive`                                    | `Archive`                                                                                                                                         |
@@ -7164,6 +7633,68 @@ More things to know:
   is no match, so an async predicate can never pass by accident. Return a
   boolean (`(item) => item.category === 'billing'`).
 
+### Testing announcements
+
+Two helpers read what a person sees through the notification center's own
+visibility query (audience, tenant, end, switched-off categories, removal),
+through the inbox manager you hand them:
+
+<!-- mirror: tests/types/readme/testing_announcements.ts -->
+
+```ts
+import inbox from 'adonis-inertia-notifications/services/main'
+import { InboxMessage } from 'adonis-inertia-notifications'
+import {
+  assertAnnouncementHidden,
+  assertAnnouncementVisible,
+} from 'adonis-inertia-notifications/testing'
+
+test('the admins of team 1 see the new terms, nobody else does', async ({ assert }) => {
+  await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
+    audience: ['role', 'admin'],
+    tenant: 'team-1',
+  })
+  const adminIn1 = { type: 'users', id: String(admin.id), tenantId: 'team-1' }
+  const memberIn1 = { type: 'users', id: String(member.id), tenantId: 'team-1' }
+
+  // Matched by the title as published (the untranslated key) or by the id.
+  await assertAnnouncementVisible(assert, inbox, adminIn1, 'announcements.terms')
+  await assertAnnouncementHidden(assert, inbox, memberIn1, 'announcements.terms')
+  await assertAnnouncementHidden(
+    assert,
+    inbox,
+    { ...adminIn1, tenantId: 'team-2' },
+    'announcements.terms'
+  )
+
+  // A function gets the row as that person sees it: values and state.
+  await assertAnnouncementVisible(assert, inbox, adminIn1, (row) => row.readAt === null)
+})
+```
+
+| Helper                                                       | What it does                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assertAnnouncementVisible(assert, inbox, target, matcher?)` | Fails unless the target sees an announcement that matches: a string is its id or its title as published (`'announcements.terms'`, untranslated), a function gets the row (`data.titleValues`, `readAt`, `archivedAt`...); without a matcher, any. The message lists what it sees. |
+| `assertAnnouncementHidden(assert, inbox, target, matcher)`   | Fails if the target sees one that matches, naming it.                                                                                                                                                                                                                             |
+
+Both fail while announcements are off, so a misconfigured test cannot
+pass. A predicate matches only when it returns `true` itself. More things
+to know:
+
+- `inbox.announcements.visibleTo(target)` answers the rows themselves.
+- Audiences run in the test as in the app: a predicate that loads the user
+  needs the user in the database.
+- **Ids and a faked clock.** An announcement's id comes from the clock the
+  inbox manager reads at publication (`Date.now()`); a notification's from
+  `uuid`'s v7, which never goes back once it has seen a later time. A test
+  that fakes `Date` ahead and then back (or a suite where an earlier test
+  did) can store notifications whose ids are later than the announcements
+  published after them, and the merged list sorts by id. Fake clocks in
+  the past, or publish and store in the order you assert.
+- The realtime message of a publish in a nested transaction is not sent
+  under a global test transaction, which never commits (see
+  [Real time of announcements](#real-time-of-announcements)).
+
 ## Differences from inertiaui/notifications
 
 Where this package behaves differently from the reference, on purpose:
@@ -7257,6 +7788,17 @@ Where this package behaves differently from the reference, on purpose:
 - **A notification removed before its digest leaves it**, and one replaced
   by its `key()` shows its newest content once (the reference removes a
   replaced one).
+- **Announcements are published with `inbox.announcements.publish()`**
+  (or `node ace inbox:announce`), and can be **edited and withdrawn**
+  (`update()`, `withdraw()`; the reference has neither). Audiences are
+  named predicates of the config, given the owner and checked at boot (the
+  reference defines them at run time with `defineAudience()`), and an
+  answer that is not `true` hides the announcement. An announcement
+  **leaves the lists at its end** in an open tab (the reference waits for
+  the next refresh), it is **never pushed, mailed or toasted**, and `inbox:prune`
+  deletes the ended ones and those older than `pruneAfterDays` (the
+  reference uses `model:prune`). Real time is off by default and sends
+  only the id, on shared channels.
 
 ## Credits
 

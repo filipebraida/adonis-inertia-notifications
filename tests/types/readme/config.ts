@@ -43,5 +43,9 @@ export default defineConfig({
   // digests: { url, notifiableOf } turns digests on (see "Digests"); needs preferences
   // the table of the held mail (see "Digests")
   digestTable: 'inbox_digest_items',
+  // announcements: { audiences: {...} } turns announcements on (see "Announcements")
+  // the tables of the announcements and of each person's state of them
+  announcementsTable: 'inbox_announcements',
+  announcementStatesTable: 'inbox_announcement_states',
 })
 // #endregion

@@ -8,6 +8,9 @@ export default class User {
   declare email: string
   declare locale: string | null
   declare timezone: string | null
+  // The announcements example's audiences read these.
+  declare role: string
+  declare plan: string | null
   declare static find: (id: string | number) => Promise<User | null>
 
   // The types project's mail channel is the test channel (`{ to }`); an
