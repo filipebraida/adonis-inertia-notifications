@@ -57,7 +57,11 @@ const bool = { consume: (value: unknown) => Boolean(value) }
 export class InboxDigestItem extends BaseModel {
   static table = 'inbox_digest_items'
 
-  @column({ isPrimary: true })
+  /**
+   * A number on every database: Postgres hands a `bigIncrements` id back
+   * as a string, read here as a number (exact up to 2^53).
+   */
+  @column({ isPrimary: true, consume: (value: unknown) => Number(value) })
   declare id: number
 
   @column()

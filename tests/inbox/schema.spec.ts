@@ -578,6 +578,12 @@ test.group('digest items table', (group) => {
         claimedUntil,
       })
       const read = await InboxDigestItem.findOrFail(item.id)
+      // Re-review Minor 4: a number on every database (Postgres hands a
+      // bigIncrements id back as a string), as the model declares it.
+      assert.isNumber(item.id)
+      assert.isNumber(read.id)
+      const queried = await InboxDigestItem.query().where('id', item.id).firstOrFail()
+      assert.isNumber(queried.id)
       assert.equal(read.sendAt.toMillis(), sendAt.toMillis())
       assert.equal(read.digestAt!.toMillis(), digestAt.toMillis())
       assert.equal(read.claimedUntil!.toMillis(), claimedUntil.toMillis())
