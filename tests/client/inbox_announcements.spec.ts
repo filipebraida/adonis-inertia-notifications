@@ -407,6 +407,76 @@ test.group('Inbox store | announcements told in real time', () => {
   })
 })
 
+test.group('Inbox store | announcements without their broadcast', () => {
+  /**
+   * Realtime live for the notifications, the announcements' broadcast off
+   * (the default): no message ever tells an announcement.
+   */
+  async function silent(routes: Parameters<typeof inboxWith>[0] = {}) {
+    const clock = manualClock()
+    const c = at({ ...counts(2, 2), latest: A, visible: 2 }, clock.now())
+    let listed: InboxItem[] = [item(A), item(B)]
+    let listCounts = c
+    const ctx = inboxWith(
+      { [`get ${BASE}`]: () => list(listed, listCounts), ...routes },
+      { clock, random: () => 0.5 }
+    )
+    ctx.api.hydrate(prop({ counts: c, announcements: { channels: [], spread: SECOND } }))
+    await ctx.api.view().load()
+    setInboxRealtime(ctx.api, true)
+    ctx.bindings.requests.length = 0
+    const arrivals: InboxItem[] = []
+    ctx.api.onArrival((i) => arrivals.push(i))
+    const serve = (items: InboxItem[], next: InboxCounts) => {
+      listed = items
+      listCounts = next
+    }
+    return { ...ctx, clock, arrivals, serve }
+  }
+
+  // Final review B, I-1. Fails if a counts read whose newest entry is an
+  // announcement no list holds raises the bell and leaves the open list
+  // without it (decision 10: "on the next page or counts read"), or if it
+  // comes with an arrival (alert or toast).
+  test('a counts read naming an untold announcement brings it into the open list', async ({
+    assert,
+  }) => {
+    const after = at({ ...counts(2, 3), latest: ANN, visible: 3 }, START + 5)
+    const ctx = await silent({
+      [`post ${BASE}/${B}/read`]: ok({ change: { action: 'read', ids: [B] }, counts: after }),
+    })
+    ctx.serve([announcement(ANN), item(A), item(B, { readAt: iso(START) })], after)
+    await ctx.api.read(B)
+    await tick()
+    await tick()
+    assert.deepEqual(ids(ctx.state().items), [ANN, A, B])
+    assert.equal(ctx.state().counts.unread, 2)
+    assert.include(ctx.urls(), `get ${BASE}`)
+    assert.deepEqual(ctx.arrivals, [])
+
+    // The same mark again reads no list.
+    const before = ctx.urls().length
+    await ctx.api.refresh({ list: false })
+    await tick()
+    assert.deepEqual(ctx.urls().slice(before), [`get ${BASE}/counts`])
+  })
+
+  // Fails if a notification told by its own message (whose counts name it
+  // as the newest) reloads the list as if nothing had told it.
+  test('a notification its message told reloads nothing', async ({ assert }) => {
+    const c = at({ ...counts(3, 3), latest: NEW, visible: 3 }, START + 5)
+    const ctx = await silent({
+      [`get ${BASE}/${NEW}`]: ok({ item: item(NEW) }),
+      [`get ${BASE}/counts`]: ok({ counts: c }),
+    })
+    await ctx.api.receive({ event: 'arrived', id: NEW, counts: c }, 'realtime')
+    await ctx.api.refresh({ list: false })
+    await tick()
+    assert.deepEqual(ids(ctx.state().items), [NEW, A, B])
+    assert.notInclude(ctx.urls(), `get ${BASE}`)
+  })
+})
+
 test.group('Inbox store | announcements end', () => {
   // Fails if an ended announcement stays in a list (the archive and the
   // snoozed list too) or in the counts, or if its end reloads a list.

@@ -1242,6 +1242,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // old id (unarchived, unsnoozed by hand, elsewhere) leaves the mark
   // level and raises this number. The largest heard above a list's.
   let heardVisible: number | undefined
+  // The newest id an arrival message told (realtime or another tab): with
+  // realtime live, a newer `latest` that no list holds came untold.
+  let toldLatest: string | undefined
   // One entry per first page read in flight: the lowest `visible` any
   // reading carried since it started (see `lowerVisible`).
   const readsLow = new Set<{ low: number }>()
@@ -3196,6 +3199,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     epoch++
     pageSeq++
     heardLatest = undefined
+    toldLatest = undefined
     heardVisible = undefined
     // The previous inbox's requests (or a destroyed store's) are not wanted:
     // aborted, so none runs on (or keeps its timer) for up to the timeout.
@@ -3421,7 +3425,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function hear(counts: InboxCounts) {
     const visible = counts.visible
     lowerVisible(visible)
-    if (realtimeLive) return
+    if (realtimeLive) {
+      // No message tells an announcement while its broadcast is off: a
+      // newest entry nothing told is one, and the lists reload for it as
+      // they would without realtime (decision 10; Final review B, I-1).
+      if (untold(counts.latest) && newerMark(counts.latest, heardLatest ?? null)) {
+        heardLatest = counts.latest
+      }
+      return
+    }
     if (newerMark(counts.latest, heardLatest ?? null)) heardLatest = counts.latest
     if (
       typeof visible === 'number' &&
@@ -3430,6 +3442,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     ) {
       heardVisible = visible
     }
+  }
+
+  /**
+   * Whether `latest` mark `mark` names an entry nothing told this tab of,
+   * while realtime is live, announcements are on and their broadcast is
+   * off: newer than every arrival message, no list holds it nor anything
+   * newer, and no fetch of it runs. Only an announcement gets there (a
+   * notification comes with its message); a notification whose message is
+   * still on its way costs one list read.
+   */
+  function untold(mark: string | null | undefined): mark is string {
+    if (typeof mark !== 'string' || !announcementsOn) return false
+    if (get().announcementChannels.length > 0) return false
+    if (toldLatest !== undefined && mark <= toldLatest) return false
+    if (itemCache.has(mark)) return false
+    for (const id of collectKnown().keys()) if (id >= mark) return false
+    return true
   }
 
   /**
@@ -4377,6 +4406,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           const moved = { id: msg.id, replaces: msg.replaces }
           for (const fn of [...replaceListeners]) callListener(fn, moved)
         }
+        if (toldLatest === undefined || msg.id > toldLatest) toldLatest = msg.id
         // Every arrival message is a new one: a `key()` re-send reuses the id
         // (with the same stamp, or none, when it comes fast) and its new
         // content must be fetched. The wire carries no message id, so a
