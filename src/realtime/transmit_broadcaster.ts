@@ -2,8 +2,14 @@ import type { HttpContext } from '@adonisjs/core/http'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { InboxBroadcaster, NotifiableRef } from '../types.js'
-import type { InboxChange, InboxCounts, RealtimeMessage } from '../wire.js'
-import { CHANNEL_PATTERNS, channelName } from './channels.js'
+import type { AnnouncementMessage, InboxChange, InboxCounts, RealtimeMessage } from '../wire.js'
+import {
+  ANNOUNCEMENT_CHANNEL_PATTERNS,
+  CHANNEL_PATTERNS,
+  announcementChannel,
+  announcementChannelsFor,
+  channelName,
+} from './channels.js'
 
 /**
  * The part of the Transmit instance this package uses. Written out instead
@@ -67,13 +73,38 @@ export class TransmitBroadcaster implements InboxBroadcaster {
       this.#transmit.broadcast(channel, message)
     }
   }
+
+  /**
+   * An announcement published, edited or withdrawn (Stage 7): its id and
+   * action only, on everyone's channel or its tenant's. Nothing for an
+   * empty tenant (see `announcementChannel`).
+   */
+  announced(payload: {
+    id: string
+    action: AnnouncementMessage['action']
+    tenantId: string | null
+  }): void {
+    const channel = announcementChannel(payload.tenantId)
+    if (channel === null) return
+    const message: AnnouncementMessage = {
+      event: 'announcement',
+      id: payload.id,
+      action: payload.action,
+    }
+    this.#transmit.broadcast(channel, message)
+  }
+
+  announcementChannelsFor(target: NotifiableRef): string[] {
+    return announcementChannelsFor(target)
+  }
 }
 
 /**
  * Only the notifiable itself, in its own tenant, may subscribe to its
- * channel. Transmit passes the params as they appear in the channel, still
- * URL-encoded, so they are decoded before comparing with the request's
- * notifiable. Any failure (a malformed escape, a resolver that throws)
+ * channel; the announcement channels, any resolved owner (a tenant's, an
+ * owner of that tenant). Transmit passes the params as they appear in the
+ * channel, still URL-encoded, so they are decoded before comparing with
+ * the request's notifiable. Any failure (a malformed escape, a resolver that throws)
  * refuses the subscription.
  */
 export function authorizeInboxChannels(transmit: TransmitLike, manager: InboxManager): void {
@@ -97,5 +128,24 @@ export function authorizeInboxChannels(transmit: TransmitLike, manager: InboxMan
 
   for (const pattern of CHANNEL_PATTERNS) {
     transmit.authorize<{ type: string; id: string; tenant?: string }>(pattern, check)
+  }
+
+  // Stage 7: the announcement channels carry ids only, yet are secured all
+  // the same (Transmit lets anyone into a channel no pattern secures):
+  // everyone's to any request with a resolved owner, a tenant's only to an
+  // owner of that tenant. Registered whether announcements are on or not,
+  // so the names are never open.
+  const announcements = async (ctx: HttpContext, params: { tenant?: string }) => {
+    try {
+      const target = await manager.targetFor(ctx)
+      if (!target) return false
+      if (params.tenant === undefined) return true
+      return decodeURIComponent(params.tenant) === target.tenantId
+    } catch {
+      return false
+    }
+  }
+  for (const pattern of ANNOUNCEMENT_CHANNEL_PATTERNS) {
+    transmit.authorize<{ tenant?: string }>(pattern, announcements)
   }
 }

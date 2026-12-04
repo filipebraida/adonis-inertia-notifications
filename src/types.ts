@@ -5,6 +5,7 @@ import type { InboxDigestNotification } from './digests/inbox_digest_notificatio
 import type { InboxManager } from './inbox/inbox_manager.js'
 import type { ToastQueue } from './toast/toast_queue.js'
 import type {
+  AnnouncementMessage,
   InboxChange,
   InboxCounts,
   InboxDigestFrequency,
@@ -948,4 +949,24 @@ export interface InboxBroadcaster {
    * `null`, for a notifiable it cannot name safely) the prop says `null`.
    */
   channelFor?(target: NotifiableRef): string | null
+  /**
+   * An announcement was published, edited or withdrawn (Stage 7), once
+   * committed, with the tenant it shows in (`null` for every tenant; an
+   * edit that moved it is told in both). Only while
+   * `announcements.broadcast` is on. The message carries the id and the
+   * action only, never the content, audience or counts: each tab fetches
+   * the item (`GET /:id`), and a 404 means it is not for that person.
+   * Optional: a broadcaster without it tells nothing, and the
+   * announcements show on the next read.
+   */
+  announced?(payload: {
+    id: string
+    action: AnnouncementMessage['action']
+    tenantId: string | null
+  }): void | Promise<void>
+  /**
+   * The announcement channels a person's browser listens to (everyone's,
+   * and their tenant's): the shared prop's `announcements.channels`.
+   */
+  announcementChannelsFor?(target: NotifiableRef): string[]
 }

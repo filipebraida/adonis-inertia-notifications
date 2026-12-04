@@ -8,7 +8,12 @@ import type { ApplicationService } from '@adonisjs/core/types'
 
 import { shareInbox } from '../../src/http/shared_props.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
-import { CHANNEL_PATTERNS, channelName } from '../../src/realtime/channels.js'
+import {
+  ANNOUNCEMENT_CHANNEL_PATTERNS,
+  CHANNEL_PATTERNS,
+  announcementChannel,
+  channelName,
+} from '../../src/realtime/channels.js'
 import {
   TransmitBroadcaster,
   authorizeInboxChannels,
@@ -126,6 +131,38 @@ test.group('TransmitBroadcaster', () => {
     assert.deepEqual(transmit.excepts, [])
     assert.isNull(broadcaster.channelFor(blank))
   })
+
+  // Stage 7: an id-only message on everyone's channel or the tenant's.
+  // Fails if it goes elsewhere, or carries more than the event, id and action.
+  test("announced publishes an id-only message on everyone's or the tenant's channel", async ({
+    assert,
+  }) => {
+    const transmit = new FakeTransmit()
+    const broadcaster = new TransmitBroadcaster(transmit)
+    await broadcaster.announced({ id: 'a1', action: 'published', tenantId: null })
+    await broadcaster.announced({ id: 'a2', action: 'updated', tenantId: 'org/1' })
+    await broadcaster.announced({ id: 'a3', action: 'withdrawn', tenantId: '' })
+    assert.deepEqual(transmit.broadcasts, [
+      {
+        channel: 'notifications/announcements',
+        payload: { event: 'announcement', id: 'a1', action: 'published' },
+      },
+      {
+        channel: 'notifications/tenants/org%2F1/announcements',
+        payload: { event: 'announcement', id: 'a2', action: 'updated' },
+      },
+    ])
+    assert.deepEqual(transmit.excepts, [])
+  })
+
+  test('names the announcement channels of a person', ({ assert }) => {
+    const broadcaster = new TransmitBroadcaster(new FakeTransmit())
+    assert.deepEqual(broadcaster.announcementChannelsFor(me), ['notifications/announcements'])
+    assert.deepEqual(broadcaster.announcementChannelsFor({ ...me, tenantId: 'acme' }), [
+      'notifications/announcements',
+      'notifications/tenants/acme/announcements',
+    ])
+  })
 })
 
 test.group('authorizeInboxChannels', (group) => {
@@ -156,7 +193,7 @@ test.group('authorizeInboxChannels', (group) => {
     return async (
       user: { id: number | string } | null,
       tenant: string | null,
-      pattern: (typeof CHANNEL_PATTERNS)[number],
+      pattern: (typeof CHANNEL_PATTERNS)[number] | (typeof ANNOUNCEMENT_CHANNEL_PATTERNS)[number],
       params: Record<string, string>
     ) => {
       const ctx = new HttpContextFactory().create()
@@ -166,11 +203,46 @@ test.group('authorizeInboxChannels', (group) => {
     }
   }
 
-  test('registers both channel patterns', async ({ assert }) => {
+  test('registers the owner and announcement channel patterns', async ({ assert }) => {
     ;({ app } = await setupApp())
     const transmit = new FakeTransmit()
     authorizeInboxChannels(transmit, await app.container.make('inbox.manager'))
-    assert.deepEqual([...transmit.authorized.keys()], [...CHANNEL_PATTERNS])
+    assert.deepEqual(
+      [...transmit.authorized.keys()],
+      [...CHANNEL_PATTERNS, ...ANNOUNCEMENT_CHANNEL_PATTERNS]
+    )
+  })
+
+  // Stage 7, security: Transmit lets anyone into a channel no pattern
+  // secures. Fails if a guest may listen to everyone's announcements.
+  test("everyone's announcement channel: any resolved owner, never a guest", async ({ assert }) => {
+    const check = await setup()
+    const pattern = ANNOUNCEMENT_CHANNEL_PATTERNS[0]
+    assert.isTrue(await check({ id: 7 }, null, pattern, {}))
+    assert.isTrue(await check({ id: 8 }, 'acme', pattern, {}))
+    assert.isFalse(await check(null, null, pattern, {}))
+    assert.isFalse(await check(null, 'acme', pattern, {}))
+  })
+
+  // Fails if a member of tenant A (or someone without a tenant, or a guest)
+  // may listen to tenant B's announcements.
+  test("a tenant's announcement channel: only an owner of that tenant", async ({ assert }) => {
+    const check = await setup()
+    const pattern = ANNOUNCEMENT_CHANNEL_PATTERNS[1]
+    assert.isTrue(await check({ id: 7 }, 'org/1', pattern, { tenant: 'org%2F1' }))
+    assert.isTrue(await check({ id: 8 }, 'org/1', pattern, { tenant: 'org%2F1' }))
+    assert.isFalse(await check({ id: 7 }, 'acme', pattern, { tenant: 'org%2F1' }))
+    assert.isFalse(await check({ id: 7 }, null, pattern, { tenant: 'org%2F1' }))
+    assert.isFalse(await check(null, 'org/1', pattern, { tenant: 'org%2F1' }))
+    assert.isFalse(await check({ id: 7 }, '%E0', pattern, { tenant: '%E0' }))
+  })
+
+  test('announcement channels refuse when the resolver throws', async ({ assert }) => {
+    const check = await setup({ throwing: true })
+    assert.isFalse(await check({ id: 7 }, null, ANNOUNCEMENT_CHANNEL_PATTERNS[0], {}))
+    assert.isFalse(
+      await check({ id: 7 }, 'acme', ANNOUNCEMENT_CHANNEL_PATTERNS[1], { tenant: 'acme' })
+    )
   })
 
   test('lets a user into their own channel without tenant', async ({ assert }) => {
@@ -265,6 +337,17 @@ test.group('authorizeInboxChannels', (group) => {
       // Why channelName refuses empty segments: an empty trailing segment
       // matches no pattern, and Transmit lets anyone into such a channel.
       assert.isTrue(await allowed('notifications/users/', null, null))
+
+      // Stage 7: the announcement channels are secured.
+      const everyone = announcementChannel(null)
+      assert.isTrue(await allowed(everyone, { id: 7 }, null))
+      assert.isTrue(await allowed(everyone, { id: 7 }, 'org/1'))
+      assert.isFalse(await allowed(everyone, null, null))
+      const ofTenant = announcementChannel('org/1')
+      assert.isTrue(await allowed(ofTenant, { id: 7 }, 'org/1'))
+      assert.isFalse(await allowed(ofTenant, { id: 7 }, 'org'))
+      assert.isFalse(await allowed(ofTenant, { id: 7 }, null))
+      assert.isFalse(await allowed(ofTenant, null, 'org/1'))
     } finally {
       await transmit.shutdown()
     }
@@ -313,7 +396,10 @@ test.group('provider wiring', (group) => {
     const transmit = new FakeTransmit()
     const { manager, channel } = await boot({ transmit })
     assert.equal(channel, 'notifications/users/1')
-    assert.deepEqual([...transmit.authorized.keys()], [...CHANNEL_PATTERNS])
+    assert.deepEqual(
+      [...transmit.authorized.keys()],
+      [...CHANNEL_PATTERNS, ...ANNOUNCEMENT_CHANNEL_PATTERNS]
+    )
 
     const row = await manager.store(
       { type: 'users', id: '1', tenantId: null },
