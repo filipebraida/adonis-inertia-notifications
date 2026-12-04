@@ -57,6 +57,19 @@ export interface NotificationHoursLabels {
   emptyWeek?: TranslationValue
   /** Any other refusal of the hours by the server. */
   notSaved?: TranslationValue
+  /** Why the last day with hours cannot turn off, nor its last range go. */
+  lastDay?: TranslationValue
+  /** Why a range cannot be added: no hour-long range fits before midnight. */
+  noRoom?: TranslationValue
+  /** A range's time fields' names: `{day}`, `{number}` (from 1). */
+  startLabel?: TranslationValue
+  endLabel?: TranslationValue
+  /** The zone the hours run in: `{zone}`. */
+  zone?: TranslationValue
+  /** The server refused the browser's zone (the hours were saved without it). */
+  zoneRefused?: TranslationValue
+  /** The description in an app without digests, where emails do not wait. */
+  descriptionNoDigests?: TranslationValue
 }
 
 /** The translation key of each notification hours label. */
@@ -77,6 +90,13 @@ export const NOTIFICATION_HOURS_LABEL_KEYS = {
   tooMany: 'inbox_preferences_hours_too_many',
   emptyWeek: 'inbox_preferences_hours_empty_week',
   notSaved: 'inbox_preferences_hours_not_saved',
+  lastDay: 'inbox_preferences_hours_last_day',
+  noRoom: 'inbox_preferences_hours_no_room',
+  startLabel: 'inbox_preferences_hours_start_label',
+  endLabel: 'inbox_preferences_hours_end_label',
+  zone: 'inbox_preferences_hours_zone',
+  zoneRefused: 'inbox_preferences_hours_zone_refused',
+  descriptionNoDigests: 'inbox_preferences_hours_description_no_digests',
 } as const satisfies Record<keyof NotificationHoursLabels, TranslationKey>
 
 /** The text of a notification hours label: the one given, else the translation. */
@@ -221,8 +241,19 @@ export interface HoursRangeView {
   endText: string
   /** Not the week's last range. */
   canRemove: boolean
+  /** Why it cannot be removed (`lastDay`); `null` while it can. */
+  removeReason: string | null
   /** Such as "Remove 09:00 to 17:00 on Monday". */
   removeLabel: string
+  /**
+   * `<day>-<index>`: unique in the editor, for keys and element ids. The
+   * index is the place shown, and the store sorts what it saves: an editor
+   * that keeps focus in a range while saving keeps its own order meanwhile.
+   */
+  id: string
+  /** The time fields' names, such as "Monday, range 2: from". */
+  startLabel: string
+  endLabel: string
 }
 
 /** A day of the editor. */
@@ -236,11 +267,17 @@ export interface HoursDayView {
   label: string
   /** Not the last day with hours (that one's switch is disabled). */
   canTurnOff: boolean
-  /** Why its switch does nothing (the last day with hours: `emptyWeek`); `null` while it can turn off or on. */
+  /** Why its switch does nothing (the last day with hours: `lastDay`); `null` while it can turn off or on. */
   turnOffReason: string | null
   ranges: HoursRangeView[]
   /** A range can be added: fewer than 4, and room before midnight. */
   canAdd: boolean
+  /**
+   * Why a day with hours cannot add one: 4 ranges (`tooMany`), no room
+   * before midnight (`noRoom`), or a range being typed (`invalidRange`);
+   * `null` while it can, and for a day without hours (its switch turns it on).
+   */
+  addReason: string | null
   addLabel: string
   /** "Notifications wait all day" for a day without hours; `null` otherwise. */
   off: string | null
@@ -263,20 +300,34 @@ export interface HoursView {
   enableReason: string | null
   /** The editor's error: an empty week while on, else the server's refusal of the hours. */
   error: string | null
+  /** "Times in America/Sao_Paulo": the zone saved for the user; `null` while none is (or an older server). */
+  zone: string | null
+  /** The server refused the browser's zone, and saved the hours without it; else `null`. */
+  zoneError: string | null
   /** Monday first. */
   days: HoursDayView[]
+}
+
+/** What of the preferences answer the editor's texts depend on. */
+export interface HoursContext {
+  /** The answer's `timezone`: the zone saved for the user, `null` while none is. */
+  timezone?: string | null
+  /** The app has digests (the answer has `frequencies`): emails wait outside the hours. */
+  digests?: boolean
 }
 
 /**
  * What the notification hours editor shows, for the hours (the store's,
  * or a draft being typed), with the weekday names in `locale`. `invalid`
- * is the store state's: the server's refusals, by day or for the editor.
+ * is the store state's: the server's refusals, by day or for the editor,
+ * and of the browser's zone (`timezone`). `context` comes from the answer.
  */
 export function hoursView(
   hours: InboxNotificationHours,
   labels?: NotificationHoursLabels,
   locale?: string,
-  invalid?: Readonly<Record<string, PreferencesInvalid>>
+  invalid?: Readonly<Record<string, PreferencesInvalid>>,
+  context: HoursContext = {}
 ): HoursView {
   const t = (name: keyof NotificationHoursLabels, params?: TranslationParams) =>
     notificationHoursLabel(labels, name, params)
@@ -295,7 +346,7 @@ export function hoursView(
   return {
     enabled: hours.enabled,
     title: t('title'),
-    description: t('description'),
+    description: t(context.digests ? 'description' : 'descriptionNoDigests'),
     start: t('start'),
     end: t('end'),
     add: t('add'),
@@ -303,35 +354,51 @@ export function hoursView(
     canEnable: hours.enabled || hasHours,
     enableReason: hours.enabled || hasHours ? null : t('emptyWeek'),
     error: editorProblem === null ? null : problemText(editorProblem),
+    zone: typeof context.timezone === 'string' ? t('zone', { zone: context.timezone }) : null,
+    zoneError: invalid?.timezone === undefined ? null : t('zoneRefused'),
     days: INBOX_WEEKDAYS.map((day): HoursDayView => {
       const name = weekdayName(day, locale)
       const ranges = days[day] ?? []
       const only = onlyDayWithHours(days, day)
       const problem = dayProblem(ranges) ?? invalid?.[`hours:${day}`]?.problem ?? null
+      const canAdd =
+        ranges.length > 0 && ranges.length < MAX_HOURS_RANGES && nextRange(ranges) !== undefined
       return {
         day,
         name,
         on: ranges.length > 0,
         label: t('day', { day: name }),
         canTurnOff: !only,
-        turnOffReason: only ? t('emptyWeek') : null,
-        ranges: ranges.map((range): HoursRangeView => {
+        turnOffReason: only ? t('lastDay') : null,
+        ranges: ranges.map((range, index): HoursRangeView => {
           const [start, end] = rangeTimes(range)
           const valid = isHoursRange(range)
           const wholeDay = start === '00:00' && end === '00:00'
           const overnight = valid && !wholeDay && minutesOf(end) <= minutesOf(start)
+          const canRemove = !(only && ranges.length === 1)
           return {
             start,
             end,
             overnight,
             wholeDay,
             endText: wholeDay ? t('allDay') : overnight ? t('nextDay', { time: end }) : end,
-            canRemove: !(only && ranges.length === 1),
+            canRemove,
+            removeReason: canRemove ? null : t('lastDay'),
             removeLabel: t('removeLabel', { start, end, day: name }),
+            id: `${day}-${index}`,
+            startLabel: t('startLabel', { day: name, number: index + 1 }),
+            endLabel: t('endLabel', { day: name, number: index + 1 }),
           }
         }),
-        canAdd:
-          ranges.length > 0 && ranges.length < MAX_HOURS_RANGES && nextRange(ranges) !== undefined,
+        canAdd,
+        addReason:
+          canAdd || ranges.length === 0
+            ? null
+            : ranges.length >= MAX_HOURS_RANGES
+              ? t('tooMany', { max: MAX_HOURS_RANGES })
+              : ranges.every(isHoursRange)
+                ? t('noRoom')
+                : t('invalidRange'),
         addLabel: t('addLabel', { day: name }),
         off: ranges.length === 0 ? t('off') : null,
         error: problem === null ? null : problemText(problem),

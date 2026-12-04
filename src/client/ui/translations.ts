@@ -216,6 +216,20 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_hours_empty_week:
     'Keep hours on at least one day while notification hours are on.',
   inbox_preferences_hours_not_saved: 'Your notification hours could not be saved.',
+  // Why a control does nothing: the last day with hours (its switch, its
+  // last range's remove) and an add without room before midnight; each
+  // time field's name (`{number}` counts from 1); the zone the hours run
+  // in, and a browser zone the server refused; the description in an app
+  // without digests, where emails do not wait.
+  inbox_preferences_hours_last_day: 'At least one day keeps its hours.',
+  inbox_preferences_hours_no_room: 'No room for another range before midnight.',
+  inbox_preferences_hours_start_label: '{day}, range {number}: from',
+  inbox_preferences_hours_end_label: '{day}, range {number}: until',
+  inbox_preferences_hours_zone: 'Times in {zone}',
+  inbox_preferences_hours_zone_refused:
+    'Your browser’s time zone could not be saved, so these times keep the zone saved before.',
+  inbox_preferences_hours_description_no_digests:
+    'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.',
   // Web push on this device, below the preferences table: the control's
   // name, its text per state, its button per state; then the user's other
   // devices (`{browser}`, `{platform}`, `{time}` such as "5 minutes ago",

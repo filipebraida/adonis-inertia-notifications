@@ -159,6 +159,7 @@ export {
   weekdayName,
 } from '../ui/notification_hours.js'
 export type {
+  HoursContext,
   HoursDays,
   HoursDayView,
   HoursRangeView,

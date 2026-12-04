@@ -186,6 +186,17 @@ test.group('translations', (group) => {
       inbox_preferences_hours_empty_week:
         'Keep hours on at least one day while notification hours are on.',
       inbox_preferences_hours_not_saved: 'Your notification hours could not be saved.',
+      // Task 9 review I-1, m-1, m-2, m-8: why a control does nothing, the
+      // zone, the time fields' names, and the description without digests.
+      inbox_preferences_hours_last_day: 'At least one day keeps its hours.',
+      inbox_preferences_hours_no_room: 'No room for another range before midnight.',
+      inbox_preferences_hours_start_label: '{day}, range {number}: from',
+      inbox_preferences_hours_end_label: '{day}, range {number}: until',
+      inbox_preferences_hours_zone: 'Times in {zone}',
+      inbox_preferences_hours_zone_refused:
+        'Your browser’s time zone could not be saved, so these times keep the zone saved before.',
+      inbox_preferences_hours_description_no_digests:
+        'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
