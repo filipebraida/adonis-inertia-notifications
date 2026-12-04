@@ -406,7 +406,9 @@ test.group('withInboxRules', (group) => {
       logged.push(args)
     }) as typeof logger.error
     manager.wouldStore = async () => {
-      throw new Error('database down')
+      throw Object.assign(new Error('database down, writing for alice@x.test'), {
+        code: 'ECONNREFUSED',
+      })
     }
 
     await facteur.notification(ReplyPosted).params({}).to(user).send()
@@ -414,6 +416,12 @@ test.group('withInboxRules', (group) => {
     assert.sameMembers(sent, ['inbox', 'fake'])
     assert.lengthOf(await rows(), 1)
     assert.lengthOf(logged, 1)
+    // Identifiers only (Task 5 review m-3): the error's name and code, never
+    // its message, which may quote the send's params or the SQL's values.
+    const [fields] = logged[0] as [Record<string, unknown>]
+    assert.deepEqual(fields.err, { name: 'Error', code: 'ECONNREFUSED' })
+    assert.equal(fields.notification, 'ReplyPosted')
+    assert.notInclude(JSON.stringify(logged), 'alice@x.test')
   })
 
   // Fails if a throwing builder fails the check instead of letting the send

@@ -531,7 +531,16 @@ async function report(
           : error instanceof NotAnInboxMessage
             ? `adonis-inertia-notifications: withInboxRules() check skipped, ${error.message}; sending anyway`
             : 'adonis-inertia-notifications: withInboxRules() check failed, sending anyway'
-    logger.error({ err: error, notification: notification.constructor.name, target }, message)
+    // Identifiers only (Task 5 review m-3): the error's message may quote
+    // the send's params (an app's builder) or the values of its SQL.
+    logger.error(
+      {
+        err: errorIds(error),
+        notification: notification.constructor.name,
+        target: target === null ? null : whoOf(target),
+      },
+      message
+    )
   } catch {
     // No logger either: nothing more to do, the send goes on.
   }
