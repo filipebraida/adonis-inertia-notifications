@@ -84,6 +84,15 @@ export type AnnouncementHost = {
   storedPreferences(client: QueryClientContract, owner: NotifiableRef): Promise<StoredPreferences>
 }
 
+/**
+ * What each scope's audiences and categories answered for its owner, so a
+ * second scope of the same entry point (`seed`) asks none of them again.
+ */
+const ANSWERS = new WeakMap<
+  AnnouncementScope,
+  { audiences: Map<string, boolean>; categories: Map<string, boolean> }
+>()
+
 /** Ids per `IN (...)` list of the upkeep. */
 const CHUNK = 500
 
@@ -452,10 +461,14 @@ export class AnnouncementManager {
    * person could switch off for the inbox (a read that fails is logged and
    * hides nothing, as preferences fail open). `null` without a query while
    * announcements are off. `client` is the read's (a transaction, say).
+   * `seed`, a scope this entry point already built for `target` (on a
+   * replica, say): the audiences and categories it answered are not asked
+   * again, only the query runs again on `client`.
    */
   async scopeFor(
     target: NotifiableRef,
-    client?: QueryClientContract
+    client?: QueryClientContract,
+    seed?: AnnouncementScope | null
   ): Promise<AnnouncementScope | null> {
     const settings = this.config.announcements
     if (settings === null) return null
@@ -473,16 +486,43 @@ export class AnnouncementManager {
     )) as Array<{ audience: string | null; category: string | null }>
     if (live.length === 0) return null
 
-    const stored = live.flatMap((row) => (row.audience === null ? [] : [row.audience]))
-    const audiences =
-      stored.length === 0
+    // What `seed` (an earlier scope of the same entry point, on a replica)
+    // already answered is not asked again: each predicate runs once per
+    // entry point, and the preferences are read once (decision 19).
+    const known = seed && scopeFits(seed, target) ? ANSWERS.get(seed) : undefined
+    const stored = [
+      ...new Set(live.flatMap((row) => (row.audience === null ? [] : [row.audience]))),
+    ]
+    const asked = stored.filter((audience) => !known?.audiences.has(audience))
+    const included = new Set(
+      asked.length === 0
         ? []
-        : await evaluateAudiences(stored, settings.audiences, target, this.logger, this.#warned)
+        : await evaluateAudiences(asked, settings.audiences, target, this.logger, this.#warned)
+    )
+    const audienceAnswers = new Map<string, boolean>()
+    for (const audience of stored) {
+      audienceAnswers.set(audience, known?.audiences.get(audience) ?? included.has(audience))
+    }
+    const audiences = stored.filter((audience) => audienceAnswers.get(audience))
     const categories = [
       ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
     ]
-    const switchedOff = await this.#switchedOff(reader, target, categories)
-    return { owner: { type: target.type, id: target.id }, now, tenantId, audiences, switchedOff }
+    const toDecide = categories.filter((category) => !known?.categories.has(category))
+    const off = new Set(await this.#switchedOff(reader, target, toDecide))
+    const categoryAnswers = new Map<string, boolean>()
+    for (const category of categories) {
+      categoryAnswers.set(category, known?.categories.get(category) ?? off.has(category))
+    }
+    const switchedOff = categories.filter((category) => categoryAnswers.get(category))
+    const scope: AnnouncementScope = {
+      owner: { type: target.type, id: target.id },
+      now,
+      tenantId,
+      audiences,
+      switchedOff,
+    }
+    ANSWERS.set(scope, { audiences: audienceAnswers, categories: categoryAnswers })
+    return scope
   }
 
   /**
@@ -495,10 +535,13 @@ export class AnnouncementManager {
    * id is then not found (fail closed), never a failed action on a
    * notification (m-8). `null` without a query while announcements are off.
    */
-  async scopeForAction(target: NotifiableRef): Promise<AnnouncementScope | null> {
+  async scopeForAction(
+    target: NotifiableRef,
+    seed?: AnnouncementScope | null
+  ): Promise<AnnouncementScope | null> {
     if (this.config.announcements === null) return null
     try {
-      return await this.scopeFor(target, this.writeClient())
+      return await this.scopeFor(target, this.writeClient(), seed)
     } catch (error) {
       const code = (error as { code?: unknown })?.code
       if (this.#warned.first(`scope\u0000${String(code)}`)) {

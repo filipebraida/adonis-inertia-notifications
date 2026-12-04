@@ -2477,6 +2477,9 @@ export class InboxManager {
    * common case) it costs no other query. Never called inside a
    * transaction: it reads and wakes on the manager's own connection.
    *
+   * `client` reads them on another connection than the default one (the
+   * primary, after a lookup there: `GET /:id` of an announcement).
+   *
    * `{ wake: false }` reads the counts as they are, for the response of a
    * write: a write is not a read entry point, and waking there would undo
    * it (a "mark all read" that marked a due row read would bring it back
@@ -2484,9 +2487,9 @@ export class InboxManager {
    */
   async counts(
     target: NotifiableRef,
-    opts: { wake?: boolean; scope?: AnnouncementScope | null } = {}
+    opts: { wake?: boolean; scope?: AnnouncementScope | null; client?: QueryClientContract } = {}
   ): Promise<InboxCounts> {
-    return this.#read(target, opts.wake !== false, true, opts.scope)
+    return this.#read(target, opts.wake !== false, true, opts.scope, opts.client)
   }
 
   /**
@@ -2499,9 +2502,10 @@ export class InboxManager {
     target: NotifiableRef,
     wake: boolean,
     pause: boolean,
-    scope?: AnnouncementScope | null
+    scope?: AnnouncementScope | null,
+    reader?: QueryClientContract
   ): Promise<InboxCounts> {
-    const client = this.db.connection()
+    const client = reader ?? this.db.connection()
     const read = await this.#scopeOf(target, scope, client)
     const { counts, due } = await this.#summary(client, target, pause, read)
     if (due === 0 || !wake) return counts

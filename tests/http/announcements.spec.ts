@@ -624,3 +624,73 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
     assert.equal(moved.status, 200)
   })
 })
+
+test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) => {
+  group.each.teardown(async () => {
+    for (const server of servers.splice(0)) server.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // I-1. Fails if the fetch every open tab makes within a second of a
+  // publish runs an audience's predicate, or reads the preferences, twice
+  // (decision 19: one scope per entry point).
+  test('an announcement fetch calls each audience once and reads the preferences once', async ({
+    assert,
+  }) => {
+    const calls: string[] = []
+    // No pause nor hours: their settings live in the same table.
+    const { db, get, publish } = await setup({
+      categories: CONFIG.categories,
+      preferences: { channels: { inbox: { label: 'In the app' } } },
+      announcements: {
+        audiences: {
+          staff: () => {
+            calls.push('staff')
+            return true
+          },
+          admins: (owner) => {
+            calls.push('admins')
+            return admins.has(owner.id)
+          },
+        },
+      },
+    })
+    admins.add('1')
+    await publish('for staff', { audience: 'staff' })
+    const a = await publish('for admins', { audience: 'admins' })
+    await db.from('inbox_announcements').where('id', a).update({ category: 'comments' })
+    const reads: string[] = []
+    const listener = (query: { sql: string }) => {
+      if (query.sql.includes('inbox_preferences')) reads.push(query.sql)
+    }
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      const res = await get(`/${a}`)
+      assert.equal(res.status, 200)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.sameMembers(calls, ['staff', 'admins'])
+    assert.lengthOf(reads, 1)
+  })
+
+  // m-1. Fails if the counts answered with an announcement found on the
+  // primary are read on a replica that may not have it yet (the bell one
+  // too low): they are read again on the primary.
+  test('an announcement found on the primary is counted on the primary', async ({ assert }) => {
+    const { get, manager, publish } = await setup()
+    await publish('older, live')
+    const a = await publish('just published')
+    const original = manager.counts.bind(manager)
+    const modes: Array<string | undefined> = []
+    manager.counts = (target, opts) => {
+      modes.push((opts?.client as { mode?: string } | undefined)?.mode)
+      return original(target, opts)
+    }
+    const res = await get(`/${a}`)
+    assert.equal(res.status, 200)
+    assert.equal(modes.at(-1), 'write')
+    assert.equal(res.body.counts.unread, 2)
+  })
+})

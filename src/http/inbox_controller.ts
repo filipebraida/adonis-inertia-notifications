@@ -143,19 +143,20 @@ export class InboxController {
     let counts = await this.manager.counts(target, { scope })
     let entry: InboxEntry | null = await this.manager.findEntry(target, ctx.params.id, null)
     if (!entry) {
-      const primary = await announcements.scopeForAction(target)
+      // The replica's scope seeds this one: each audience's predicate and
+      // the preferences still run once for the request (decision 19).
+      const primary = await announcements.scopeForAction(target, scope)
+      const write = primary === null ? null : announcements.writeClient()
       const row =
-        primary === null
+        primary === null || write === null
           ? null
-          : await announcements.findVisible(
-              target,
-              ctx.params.id,
-              primary,
-              announcements.writeClient()
-            )
+          : await announcements.findVisible(target, ctx.params.id, primary, write)
       entry = row ? { kind: 'announcement', row } : null
-      // The replica saw nothing live yet: the counts did not count it.
-      if (row && scope === null) counts = await this.manager.counts(target, { scope: primary })
+      // Found on the primary: counted there too, or a replica that has not
+      // replayed the publish answers the bell one too low.
+      if (row && write !== null) {
+        counts = await this.manager.counts(target, { scope: primary, client: write, wake: false })
+      }
     }
     if (!entry) throw new HttpStop(404, 'Not found')
     const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
