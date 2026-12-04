@@ -667,6 +667,44 @@ test.group('sendDue | failures', (group) => {
     assert.match(String(warning.args[1]), /preferences/)
   })
 
+  // Final review Minor 11. Fails if an owner who can never be mailed (no
+  // address) logs a warning on every try, hourly for months: the first
+  // try warns, then one warning a day of tries.
+  test('a digest that keeps running no channel warns on its first try, then once a day', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: (who) => ({
+          id: Number(who.id),
+          notificationTargets: () => ({ inbox: { notifiableId: who.id } }),
+        }),
+      })
+    )
+    await app.manager.hold(me, heldItem(v7(), { inInbox: false }), null)
+    const table = app.manager.config.digestTable
+    const warnings = () => app.logged.filter((entry) => entry.level === 'warn').length
+    app.logged.length = 0
+
+    await app.sendDue(THURSDAY_8)
+    assert.equal(warnings(), 1)
+    // The second to the 28th try (under a day of waiting): quiet.
+    for (const attempts of [1, 5, 27]) {
+      await app.db
+        .from(table)
+        .update({ attempts, send_at: sqlDateTime(app.db.connection(), new Date(THURSDAY_8)) })
+      await app.sendDue(THURSDAY_8)
+    }
+    assert.equal(warnings(), 1)
+    // The try that ends the first day of waiting: warned again, with its count.
+    await app.db
+      .from(table)
+      .update({ attempts: 28, send_at: sqlDateTime(app.db.connection(), new Date(THURSDAY_8)) })
+    await app.sendDue(THURSDAY_8)
+    assert.equal(warnings(), 2)
+    assert.deepInclude(app.logged.at(-1)!.args[0] as object, { tries: 29 })
+  })
+
   // Task 6 review m-6. Fails if an error on a later channel of one owner
   // puts back the items of a channel already sent (whose delete failed),
   // which the next run would send a second time before the lease ends.

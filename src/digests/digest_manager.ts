@@ -75,6 +75,20 @@ export function retryDelayMs(attempt: number): number {
   return minutes * 60_000
 }
 
+/**
+ * Whether try number `tries` (the first is 1) is one to warn about when a
+ * send keeps running no channel (final review Minor 11): the first, then
+ * the one that ends each day of waiting, so an owner who can never be
+ * mailed warns once a day, not hourly until `prune()`.
+ */
+export function warnsOnTry(tries: number): boolean {
+  if (tries <= 1) return true
+  const day = 24 * 60 * 60_000
+  let waited = 0
+  for (let attempt = 1; attempt < tries; attempt++) waited += retryDelayMs(attempt)
+  return Math.floor((waited + retryDelayMs(tries)) / day) > Math.floor(waited / day)
+}
+
 /** How many failed tries add up to `days` of waiting: `prune()` forgets an item past them. */
 export function attemptsWithin(days: number): number {
   const total = days * 24 * 60 * 60_000
@@ -1234,19 +1248,25 @@ export class DigestManager {
     }
     if (status !== 'sent') {
       run.failed++
-      this.#log(
-        status === 'failed' ? 'error' : 'warn',
-        {
-          owner: whoOf(owner),
-          channel: item.channel,
-          items: [item.id],
-          notification: again.notification,
-          err: errorIds(failure),
-        },
-        status === 'failed'
-          ? 'adonis-inertia-notifications: sending a notification again after its unlessReadWithin() wait failed; it waits for its next try'
-          : `adonis-inertia-notifications: a notification sent again after its unlessReadWithin() wait went through no channel; it waits for its next try. Check that the notifiable has a target for "${item.channel}"`
-      )
+      // Ran no channel: said on the first try, then once a day (final
+      // review Minor 11). A failure is said each time.
+      const tries = item.attempts + 1
+      if (status === 'failed' || warnsOnTry(tries)) {
+        this.#log(
+          status === 'failed' ? 'error' : 'warn',
+          {
+            owner: whoOf(owner),
+            channel: item.channel,
+            items: [item.id],
+            notification: again.notification,
+            tries,
+            err: errorIds(failure),
+          },
+          status === 'failed'
+            ? 'adonis-inertia-notifications: sending a notification again after its unlessReadWithin() wait failed; it waits for its next try'
+            : `adonis-inertia-notifications: a notification sent again after its unlessReadWithin() wait went through no channel; it waits for its next try. Check that the notifiable has a target for "${item.channel}"`
+        )
+      }
       await this.#retryLater(context, [item])
       return
     }
@@ -1482,13 +1502,17 @@ export class DigestManager {
     }
     if (status === 'none') {
       // A configuration mistake must never delete a mail (Task 6 review
-      // m-5): kept, and tried again later as a failure is.
+      // m-5): kept, and tried again later as a failure is. Said on the
+      // first try, then once a day (final review Minor 11).
       run.failed++
-      this.#log(
-        'warn',
-        { owner: whoOf(owner), channel, items: ids },
-        `adonis-inertia-notifications: a digest went through no channel; its items wait for their next try. Check that the notifiable has a target for "${channel}" (no target), that the digest class has a deliverBy entry for it, and that Facteur's preferences do not turn it off`
-      )
+      const tries = Math.max(0, ...all.map((item) => item.attempts)) + 1
+      if (warnsOnTry(tries)) {
+        this.#log(
+          'warn',
+          { owner: whoOf(owner), channel, items: ids, tries },
+          `adonis-inertia-notifications: a digest went through no channel; its items wait for their next try (said on the first try, then once a day). Check that the notifiable has a target for "${channel}" (no target), that the digest class has a deliverBy entry for it, and that Facteur's preferences do not turn it off`
+        )
+      }
       await this.#retryLater(context, all)
       return
     }
