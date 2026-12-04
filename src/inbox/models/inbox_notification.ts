@@ -32,7 +32,8 @@ export interface StoredActor {
  *   of the same string never replaces it. A keyed row stored before the
  *   state existed has `null`, and counts as keyed.
  * - Either: `ids`, the ids the row had before it moved to the top under a
- *   new one (the newest few).
+ *   new one (the newest few), and `send`, the newest send that stored or
+ *   took over the row.
  *
  * The two shapes never mix: a collapsing message cannot have a key.
  */
@@ -45,6 +46,12 @@ export type CollapsedState = {
   keyed?: true
   once?: string[]
   ids?: string[]
+  /**
+   * The newest send that stored or took over the row (a `key()` or
+   * collapse send with its send id): a held item of an older send was
+   * superseded by it. A wake does not change it.
+   */
+  send?: string
 } | null
 
 export class InboxNotification extends BaseModel {

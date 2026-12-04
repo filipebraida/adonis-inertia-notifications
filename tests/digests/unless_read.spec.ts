@@ -1,7 +1,9 @@
 import { test } from '@japa/runner'
+import { v7 } from 'uuid'
 import { Notification } from '@facteurjs/core/types'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { INBOX_TEST_HOOKS, MARK_CRITICAL } from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
@@ -530,6 +532,65 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 1 })
     assert.deepEqual(app.subjects(), [])
     assert.include(await app.sendDue('2027-01-13T10:41:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 2'])
+  })
+
+  // Task 8 review I-1. Fails if a row that changed id without a later
+  // send (a wake from snooze) counts as superseded: the unread row's mail
+  // would never go.
+  test('snoozed and woken before the wait ends: the mail still goes, once', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    const [row] = await app.rows()
+    await app.manager.snooze(mine, [row.id], new Date('2027-01-13T10:10:00Z'))
+    // The wake picks due rows by the real clock: the snooze is made due now.
+    await app.db
+      .from('inbox_notifications')
+      .where('id', row.id)
+      .update({ snoozed_until: sqlDateTime(app.db.connection(), new Date('2020-01-01T00:00:00Z')) })
+    assert.equal(await app.manager.wake(mine), 1)
+    const [woken] = await app.rows()
+    assert.notEqual(woken.id, row.id)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+  })
+
+  // Task 8 review I-1. Fails if two sends of one key stored in the other
+  // order than their ids (the row then takes a third id) send no mail at
+  // all, or both: exactly the later send's mail goes.
+  test('two sends of one key stored in the other order: exactly the later send mails', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    // Send A's id is minted first, but B is stored first.
+    const a = v7()
+    await app.send({ n: 2, key: 'k' })
+    const [b] = await app.rows()
+    await app.manager.hold(mine, {
+      sendId: a,
+      kind: 'redeliver',
+      channel: 'mail',
+      category: 'billing',
+      data: { notification: 'reply', params: { n: 1, key: 'k' }, tenantId: null } as never,
+      key: 'k',
+      group: null,
+      unlessRead: true,
+      inInbox: true,
+      digestAt: new Date('2027-01-13T10:30:00Z'),
+      sendAt: new Date('2027-01-13T10:30:00Z'),
+    })
+    const hooks = app.manager[INBOX_TEST_HOOKS]()
+    await app.db.transaction(async (trx) => {
+      const row = await InboxNotification.query({ client: trx }).where('id', b.id).firstOrFail()
+      await hooks.bump(trx, row, {}, a)
+    })
+    const [third] = await app.rows()
+    assert.notEqual(third.id, b.id)
+    assert.notEqual(third.id, a)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 1 })
     assert.deepEqual(app.subjects(), ['Reply 2'])
   })
 

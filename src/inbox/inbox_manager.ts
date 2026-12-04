@@ -1572,6 +1572,11 @@ export class InboxManager {
       id = v7()
     }
     const next: CollapsedState = { ...(state ?? { v: 1 }), ids: ids.slice(0, PREVIOUS_IDS) }
+    // The newest send that took the row (Task 8 review I-1): a send moves
+    // it to the newer of the two; a wake (no send) keeps it.
+    const sent = [row.collapsed?.send, sendId].filter((one): one is string => one !== undefined)
+    if (sent.length > 0) next.send = sent.sort().at(-1)
+    else delete next.send
 
     const updated: unknown = await trx
       .from(this.config.table)
@@ -1600,8 +1605,12 @@ export class InboxManager {
    */
   [INBOX_TEST_HOOKS]() {
     return {
-      bump: (trx: TransactionClientContract, row: InboxNotification, patch?: BumpPatch) =>
-        this.#bump(trx, row, patch),
+      bump: (
+        trx: TransactionClientContract,
+        row: InboxNotification,
+        patch?: BumpPatch,
+        sendId?: string
+      ) => this.#bump(trx, row, patch, sendId),
       announce: (
         target: NotifiableRef,
         id: string,
@@ -1997,7 +2006,10 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet,
-      collapsed: JSON.stringify(collapsedState(null, message)),
+      collapsed: JSON.stringify({
+        ...collapsedState(null, message),
+        ...(sendId === null ? {} : { send: sendId }),
+      }),
       collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
       created_at: stamp,
       updated_at: stamp,
@@ -2058,7 +2070,10 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet: hidden || quiet,
-      collapsed: JSON.stringify(collapsed),
+      // The send that stored the row (Task 8 review I-1).
+      collapsed: JSON.stringify(
+        sendId !== null && collapsed !== null ? { ...collapsed, send: sendId } : collapsed
+      ),
       // A row that only holds a `once()` key: read, seen and archived.
       ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),
       created_at: stamp,

@@ -1035,11 +1035,16 @@ export class DigestManager {
       if (link === undefined || link.state === 'gone') return 'gone'
       return link.row
     }
-    // A row that moved on to a later send of its key or group (REF
-    // `supersedes`): that send waits, or was sent, on its own.
+    // A row that a later send of its key or group took over (REF
+    // `supersedes`): that send waits, or was sent, on its own. Only a later
+    // send (Task 8 review I-1): a row that changed id without one (a wake
+    // from snooze, the fresh id of two sends stored in the other order) is
+    // still this send's.
     const superseded = (item: HeldItem) => {
       const link = item.inInbox ? links.get(item.sendId) : undefined
-      return link?.state === 'row' && !link.current
+      if (link?.state !== 'row' || link.current) return false
+      const newest = link.row.collapsed?.send
+      return typeof newest === 'string' && newest > item.sendId
     }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
