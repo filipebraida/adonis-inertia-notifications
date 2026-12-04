@@ -649,9 +649,10 @@ export interface InboxPushConfig {
    * admin 1 from user 1.
    *
    * The `type` must be the stored notifiable type, written the same way:
-   * it is not guessed. Some databases compare it without regard to case
-   * (MySQL's default collation, which also ignores trailing spaces), so
-   * two notifiable types must never differ by case alone. The `id` is
+   * it is not guessed. It is compared exactly, case and accents included,
+   * on every database (on MySQL the package's tables are binary; a table
+   * created before that compares without regard to case, so there two
+   * notifiable types must never differ by case alone). The `id` is
    * compared as a string (`String(id)`, as the inbox stores it), so a
    * number or a bigint names the same owner as its digits.
    */
