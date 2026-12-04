@@ -128,9 +128,11 @@ export default defineConfig({
   //   // stores job (plain JSON) in a persistent queue, whose worker calls
   //   // inbox.push.deliver(job); or call send() later in this process.
   //   // concurrency: 50,
-  //   // The language of a person's pushes (else the app's default locale):
-  //   // localeOf: async (owner) => (await User.find(owner.id))?.locale,
   // },
+
+  // The language of each person's texts, such as their pushes (else the
+  // app's default locale):
+  // localeOf: async (owner) => (await User.find(owner.id))?.locale,
 
   // Table of the push subscriptions (each person's devices). The published
   // migrations hardcode 'inbox_push_subscriptions': if you change it here,

@@ -121,6 +121,21 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
+### Digests and notification hours
+
+#### Changed
+
+- **`localeOf(owner)` moves to the top of the config**: the language of a
+  person's texts (their pushes now, their digest later), a locale or
+  `undefined` for the default. `push.localeOf` stays as an alias of it;
+  setting both fails at boot (`E_INBOX_INVALID_CONFIG`, "use only the
+  top-level `localeOf`"), and so does a hook that is not a function,
+  naming its key. The resolved config carries it as `localeOf` (`null`
+  without a hook); `ResolvedInboxPush` no longer has `localeOf`.
+- **`inbox.localeOf(owner)`** answers the person's language as the hook
+  says; a hook that throws or rejects is logged with the owner only
+  (never its error message) and the default locale is used.
+
 ### Browser alerts and web push
 
 Both are optional and off by default: an app that passes no `alerts` gets
@@ -207,7 +222,8 @@ preview, genericTitle? }`), only
   without the `push` block is a boot error. While push is off (its keys
   unset), a column covering only `push` is left out of the listing and a
   save to it is ignored; its stored choices stay for when push is on.
-- **`push.localeOf(owner)`**: the language of a person's pushes (a
+- **`push.localeOf(owner)`** (now an alias of the top-level `localeOf`,
+  see "Digests and notification hours"): the language of a person's pushes (a
   locale, `undefined` for the default), asked once per pushed
   notification and only when the person has a device, also on
   `deliver(job)`; a hook that throws is logged and the default locale is

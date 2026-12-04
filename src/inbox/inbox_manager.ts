@@ -560,6 +560,7 @@ export class InboxManager {
     this.push = new PushManager(config, db, logger)
     this.push.usePersonKey((target) => this.personKeyOf(target))
     this.push.useJobRunner((job) => this.#deliverJob(job))
+    this.push.useLocaleOf((owner) => this.localeOf(owner))
   }
 
   /**
@@ -638,6 +639,31 @@ export class InboxManager {
    */
   personKeyOf(target: NotifiableRef): string {
     return this.#opaqueKey('inbox-person', [target.type, target.id])
+  }
+
+  /**
+   * The person's language, as the config's `localeOf` (or its alias
+   * `push.localeOf`) answers it for the owner: a locale, or `undefined`
+   * for the app's default locale (no hook, an empty answer, or a hook that
+   * throws or rejects, which is logged with the owner only).
+   */
+  async localeOf(owner: { type: string; id: string }): Promise<string | undefined> {
+    const hook = this.config.localeOf
+    if (hook === null) return undefined
+    try {
+      const locale = await hook({ type: owner.type, id: owner.id })
+      return typeof locale === 'string' && locale !== '' ? locale : undefined
+    } catch (error) {
+      try {
+        this.logger?.error(
+          { owner: { type: owner.type, id: owner.id }, err: { name: (error as Error)?.name } },
+          'adonis-inertia-notifications: the "localeOf" hook threw or rejected; using the default locale'
+        )
+      } catch {
+        // A logger that throws must not cost the person their text.
+      }
+      return undefined
+    }
   }
 
   #opaqueKey(label: string, parts: string[]): string {

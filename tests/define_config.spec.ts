@@ -34,6 +34,7 @@ test.group('defineConfig', () => {
       pause: null,
       pushTable: 'inbox_push_subscriptions',
       push: null,
+      localeOf: null,
     })
   })
 
@@ -792,8 +793,8 @@ test.group('defineConfig | push', () => {
       dispatch: null,
       concurrency: 50,
       ownerOf: null,
-      localeOf: null,
     })
+    assert.notProperty(push, 'localeOf')
     assert.equal(push.privateKey, 'private')
   })
 
@@ -808,7 +809,6 @@ test.group('defineConfig | push', () => {
   test('keeps what is given', ({ assert }) => {
     const dispatch = (send: () => Promise<void>) => void send()
     const ownerOf = (user: unknown) => ({ type: 'members', id: String((user as any).id) })
-    const localeOf = () => 'pt'
     const push = defineConfig({
       push: {
         ...PUSH,
@@ -822,7 +822,6 @@ test.group('defineConfig | push', () => {
         dispatch,
         concurrency: 5,
         ownerOf,
-        localeOf,
       },
     }).push!
     assert.deepInclude(push, {
@@ -837,7 +836,6 @@ test.group('defineConfig | push', () => {
     })
     assert.strictEqual(push.dispatch, dispatch)
     assert.strictEqual(push.ownerOf, ownerOf)
-    assert.strictEqual(push.localeOf, localeOf)
   })
 
   // Fails if a subject push services refuse gets past boot.
@@ -1003,5 +1001,66 @@ test.group('defineConfig | push', () => {
     const resolved = defineConfig({ push: PUSH })
     assert.strictEqual(defineConfig(resolved), resolved)
     assert.isNull(defineConfig(defineConfig({})).push)
+  })
+})
+
+// Stage 6, Task 0: the person's language is the config's, not push's (the
+// digest needs it too); `push.localeOf` stays as an alias.
+test.group('defineConfig | localeOf', () => {
+  test('is null without a hook', ({ assert }) => {
+    assert.isNull(defineConfig({}).localeOf)
+    assert.isNull(defineConfig({ push: PUSH }).localeOf)
+  })
+
+  test('keeps the top-level hook', ({ assert }) => {
+    const localeOf = () => 'pt'
+    assert.strictEqual(defineConfig({ localeOf }).localeOf, localeOf)
+    assert.strictEqual(defineConfig({ localeOf, push: PUSH }).localeOf, localeOf)
+  })
+
+  // Fails if the alias stops working: an app (the kit) that set `push.localeOf`.
+  test('takes push.localeOf as an alias, with or without the push keys', ({ assert }) => {
+    const localeOf = () => 'pt'
+    const on = defineConfig({ push: { ...PUSH, localeOf } })
+    assert.strictEqual(on.localeOf, localeOf)
+    assert.notProperty(on.push!, 'localeOf')
+    const keyless = defineConfig({
+      push: { publicKey: undefined, privateKey: undefined, subject: undefined, localeOf },
+    })
+    assert.isNull(keyless.push)
+    assert.strictEqual(keyless.localeOf, localeOf)
+  })
+
+  test('refuses both at once', ({ assert }) => {
+    try {
+      defineConfig({ localeOf: () => 'pt', push: { ...PUSH, localeOf: () => 'en' } })
+      assert.fail('accepted both')
+    } catch (error: any) {
+      assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+      assert.include(error.message, 'use only the top-level `localeOf`')
+    }
+  })
+
+  test('refuses a hook that is not a function, naming its key', ({ assert }) => {
+    try {
+      defineConfig({ localeOf: 'pt' as any })
+      assert.fail('accepted a string')
+    } catch (error: any) {
+      assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+      assert.include(error.message, '"localeOf" must be a function')
+      assert.notInclude(error.message, 'push.localeOf')
+    }
+    for (const push of [
+      { ...PUSH, localeOf: 'pt' },
+      { publicKey: undefined, privateKey: undefined, subject: undefined, localeOf: 'pt' },
+    ]) {
+      try {
+        defineConfig({ push: push as any })
+        assert.fail('accepted a string')
+      } catch (error: any) {
+        assert.equal(error.code, 'E_INBOX_INVALID_CONFIG')
+        assert.include(error.message, '"push.localeOf" must be a function')
+      }
+    }
   })
 })

@@ -1096,7 +1096,7 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     assert.deepInclude(pushedTo(hers)[0].notification, { lang: 'en', title: 'invoice.paid' })
     assert.isTrue(
       logged.some(
-        (entry) => entry.level === 'error' && JSON.stringify(entry.args).includes('push.localeOf')
+        (entry) => entry.level === 'error' && JSON.stringify(entry.args).includes('localeOf')
       )
     )
     // No locale: the default.
@@ -1115,6 +1115,51 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     assert.lengthOf(jobs, 1)
     await manager.push.deliver(JSON.parse(JSON.stringify(jobs[0])))
     assert.deepInclude(pushedTo(mine)[0].notification, { lang: 'pt' })
+  })
+
+  // Stage 6, Task 0: the language is the config's `localeOf` (the digest's
+  // too); `push.localeOf` is its alias. A hook that throws logs the owner only.
+  test('the top-level localeOf and its push.localeOf alias pick the language of a push', async ({
+    assert,
+  }) => {
+    for (const config of [
+      { inbox: { localeOf: () => 'pt' } },
+      { push: { localeOf: () => 'pt' } },
+    ]) {
+      const { manager, device, pushedTo } = await open(config)
+      manager.push.useTranslator(async (locale) => ({ translator: null, lang: locale ?? 'en' }))
+      const mine = await device(me)
+      await manager.store(me, invoice().push())
+      await manager.push.settled()
+      assert.deepInclude(pushedTo(mine)[0].notification, { lang: 'pt' }, JSON.stringify(config))
+      assert.equal(await manager.localeOf({ type: 'users', id: '1' }), 'pt')
+    }
+  })
+
+  test('manager.localeOf: a hook that throws is the default locale, logged with the owner only', async ({
+    assert,
+  }) => {
+    const { manager, device, pushedTo, logged } = await open({
+      inbox: {
+        localeOf: (owner) => {
+          if (owner.id === '2') throw new Error('no locale for ada@acme.test')
+          return owner.id === '1' ? '' : null
+        },
+      },
+    })
+    manager.push.useTranslator(async (locale) => ({ translator: null, lang: locale ?? 'en' }))
+    const hers = await device(sophie)
+    await manager.store(sophie, invoice().push())
+    await manager.push.settled()
+    assert.deepInclude(pushedTo(hers)[0].notification, { lang: 'en' })
+    assert.isUndefined(await manager.localeOf({ type: 'users', id: '1' }))
+    assert.isUndefined(await manager.localeOf({ type: 'users', id: '3' }))
+    const errors = logged.filter((entry) => entry.level === 'error')
+    assert.lengthOf(errors, 1)
+    const [fields, message] = errors[0].args as [Record<string, unknown>, string]
+    assert.deepEqual(fields.owner, { type: 'users', id: '2' })
+    assert.include(message, 'localeOf')
+    assert.notInclude(JSON.stringify(errors[0].args), 'ada@acme.test')
   })
 
   // With @adonisjs/i18n (the provider's translator): a locale the app does

@@ -207,6 +207,20 @@ export interface InboxConfig {
    */
   push?: InboxPushConfig
   /**
+   * The language a person's texts are written in: a locale (`'pt'`,
+   * `'pt-BR'`) or `undefined` (or `null`) for the app's default locale.
+   * Asked once per pushed notification, only when the person has a device
+   * (with push off, never), on the direct path and on `deliver(job)`. A
+   * hook that throws or rejects is logged with the owner and the default
+   * locale is used. With `@adonisjs/i18n`, a locale the app does not
+   * support falls back as `i18n.getSupportedLocaleFor()` says. Without it,
+   * the default locale. `push.localeOf` is an alias of it.
+   */
+  localeOf?: (owner: {
+    type: string
+    id: string
+  }) => string | null | undefined | Promise<string | null | undefined>
+  /**
    * The table of the push subscriptions (a person's devices). Defaults to
    * `inbox_push_subscriptions`. The published migrations create that name:
    * for another one, edit them before running them.
@@ -313,14 +327,8 @@ export interface InboxPushConfig {
     context: PushOwnerContext
   ) => PushOwner | null | Promise<PushOwner | null>
   /**
-   * The language a person's pushes are written in: a locale (`'pt'`,
-   * `'pt-BR'`) or `undefined` (or `null`) for the app's default locale.
-   * Asked once per pushed notification, only when the person has a device
-   * (with push off, never), on the direct path and on `deliver(job)`. A
-   * hook that throws or rejects is logged and the default locale is used.
-   * With `@adonisjs/i18n`, a locale the app does not support falls back
-   * as `i18n.getSupportedLocaleFor()` says. Without it, the default
-   * locale for every push.
+   * An alias of the top-level {@link InboxConfig.localeOf}, kept for apps
+   * that set it here; setting both fails at boot.
    */
   localeOf?: (owner: {
     type: string
@@ -360,13 +368,6 @@ export interface ResolvedInboxPush {
   /** `null` when the config gives none (the default rule applies). */
   ownerOf:
     | ((user: unknown, context: PushOwnerContext) => PushOwner | null | Promise<PushOwner | null>)
-    | null
-  /** `null` when the config gives none (the default locale). */
-  localeOf:
-    | ((owner: {
-        type: string
-        id: string
-      }) => string | null | undefined | Promise<string | null | undefined>)
     | null
 }
 
@@ -440,7 +441,7 @@ export interface ResolvedInboxPause {
 }
 
 export type ResolvedInboxConfig = Required<
-  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause' | 'push'>
+  Omit<InboxConfig, 'actions' | 'categoryFilter' | 'preferences' | 'pause' | 'push' | 'localeOf'>
 > & {
   actions: Required<NonNullable<InboxConfig['actions']>>
   /** The chips, in order, each with its label; empty when there are none. */
@@ -451,6 +452,13 @@ export type ResolvedInboxConfig = Required<
   pause: ResolvedInboxPause | null
   /** `null` while push is off. */
   push: ResolvedInboxPush | null
+  /** `null` when the config gives none (the default locale); `push.localeOf` lands here. */
+  localeOf:
+    | ((owner: {
+        type: string
+        id: string
+      }) => string | null | undefined | Promise<string | null | undefined>)
+    | null
 }
 
 export interface NotifiableRef {

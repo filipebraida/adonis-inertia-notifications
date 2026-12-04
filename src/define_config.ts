@@ -507,10 +507,6 @@ function resolvePush(push: InboxConfig['push'] | null): {
   if (ownerOf !== null && typeof ownerOf !== 'function') {
     problems.push('"push.ownerOf" must be a function of the user signing in')
   }
-  const localeOf = push.localeOf ?? null
-  if (localeOf !== null && typeof localeOf !== 'function') {
-    problems.push('"push.localeOf" must be a function of the owner of the devices')
-  }
   const concurrency = push.concurrency ?? 50
   if (!Number.isInteger(concurrency) || concurrency <= 0) {
     problems.push('"push.concurrency" must be a positive integer')
@@ -543,7 +539,6 @@ function resolvePush(push: InboxConfig['push'] | null): {
     dispatch,
     concurrency,
     ownerOf,
-    localeOf,
   } as ResolvedInboxPush
   // Not enumerable: a config that is logged or serialized leaves it out.
   Object.defineProperty(resolved, 'privateKey', {
@@ -608,6 +603,41 @@ export function pushWithKeys(
 }
 
 /**
+ * The `push` block without its `localeOf`, which the config resolves at
+ * its top (`push.localeOf` is an alias).
+ */
+function withoutLocaleOf(push: InboxConfig['push'] | null): InboxConfig['push'] | null {
+  if (!isPlainObject(push) || !('localeOf' in push)) return push
+  const rest = { ...push }
+  delete rest.localeOf
+  return rest
+}
+
+/**
+ * The person's language hook: the top-level `localeOf`, else its alias
+ * `push.localeOf` (with or without the push keys). Both at once is refused,
+ * so an app never wonders which one wins.
+ */
+function resolveLocaleOf(config: InboxConfig): {
+  localeOf: ResolvedInboxConfig['localeOf']
+  problems: string[]
+} {
+  const top = config.localeOf ?? null
+  const alias = isPlainObject(config.push) ? (config.push.localeOf ?? null) : null
+  const problems: string[] = []
+  if (top !== null && typeof top !== 'function') {
+    problems.push('"localeOf" must be a function of the owner')
+  }
+  if (alias !== null && typeof alias !== 'function') {
+    problems.push('"push.localeOf" must be a function of the owner')
+  }
+  if (top !== null && alias !== null) {
+    problems.push('"localeOf" and "push.localeOf" are both set: use only the top-level `localeOf`')
+  }
+  return { localeOf: problems.length > 0 ? null : (top ?? alias), problems }
+}
+
+/**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
  */
@@ -625,7 +655,8 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   })
   const { preferences, problems: preferenceProblems } = resolvePreferences(config)
   const { pause, problems: pauseProblems } = resolvePause(config.pause)
-  const { push, problems: pushProblems, withoutKeys } = resolvePush(config.push)
+  const { push, problems: pushProblems, withoutKeys } = resolvePush(withoutLocaleOf(config.push))
+  const { localeOf, problems: localeProblems } = resolveLocaleOf(config)
   // `push` in a column's `via` names web push, which only exists while configured.
   // Read from the given channels: a table no category offers is still checked.
   const givenChannels = isPlainObject(config.preferences?.channels)
@@ -675,6 +706,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     pause,
     pushTable: config.pushTable ?? 'inbox_push_subscriptions',
     push,
+    localeOf,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -691,6 +723,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     ...pauseProblems,
     ...pushProblems,
     ...pushViaProblems,
+    ...localeProblems,
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 

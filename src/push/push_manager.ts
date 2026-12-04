@@ -164,6 +164,8 @@ export class PushManager {
   #now: () => number = Date.now
   #translator: ((locale?: string) => Promise<PushTranslation>) | null = null
   #personKey: ((target: NotifiableRef) => string) | null = null
+  #localeResolver: ((owner: { type: string; id: string }) => Promise<string | undefined>) | null =
+    null
   /** The inbox's side of `deliver(job)`: reads the row again and pushes it if it still may. */
   #jobRunner: ((job: PushJob) => Promise<void>) | null = null
   /** The sends started and not yet settled (`settled()`). */
@@ -724,20 +726,22 @@ export class PushManager {
     this.#translator = resolver
   }
 
-  /** The person's language for a push (`push.localeOf`); `undefined` is the default locale. */
+  /**
+   * How a push learns its person's language: the inbox manager's
+   * `localeOf` (the config's `localeOf`, or its alias `push.localeOf`).
+   *
+   * @internal
+   */
+  useLocaleOf(
+    resolver: ((owner: { type: string; id: string }) => Promise<string | undefined>) | null
+  ): void {
+    this.#localeResolver = resolver
+  }
+
+  /** The person's language for a push; `undefined` is the default locale. */
   async #localeOf(target: NotifiableRef): Promise<string | undefined> {
-    const hook = this.config.push?.localeOf ?? null
-    if (hook === null) return undefined
-    try {
-      const locale = await hook({ type: target.type, id: target.id })
-      return typeof locale === 'string' && locale !== '' ? locale : undefined
-    } catch (error) {
-      this.logger?.error(
-        { err: error },
-        'adonis-inertia-notifications: push.localeOf failed; the push is in the default locale'
-      )
-      return undefined
-    }
+    if (this.#localeResolver === null) return undefined
+    return this.#localeResolver({ type: target.type, id: target.id })
   }
 
   async #translation(locale?: string): Promise<PushTranslation> {

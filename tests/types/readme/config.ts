@@ -37,5 +37,6 @@ export default defineConfig({
   // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
   pause: false,
   // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
+  // localeOf: async (owner) => locale, each person's language (see "What a push carries")
 })
 // #endregion

@@ -1085,9 +1085,8 @@ and the bell shows that notifications are paused. It is off by default.
   kept for the end of the pause. Locked and `critical` ones push (unless
   `.quiet()` or the throttle made them quiet).
 - **Only the inbox is paused.** Mail and the other channels go out as
-  usual during a pause (a later release holds them for a digest). Until
-  then, a class that must not mail during a pause has to check
-  `inbox.pausedUntil()` itself.
+  usual during a pause: a class that must not mail during a pause has to
+  check `inbox.pausedUntil()` itself.
 - A toast your code queues (`ctx.toast`) is not an arrival: it still shows.
 - **The pause is the person's**, in every tenant: pausing in one tenant
   pauses the others. The user's other tabs in the same tenant see it at
@@ -1971,6 +1970,7 @@ export default defineConfig({
   // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
   pause: false,
   // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
+  // localeOf: async (owner) => locale, each person's language (see "What a push carries")
 })
 ```
 
@@ -2626,7 +2626,7 @@ the shared prop has no `push` key and no service worker is registered.
 | `concurrency` | `50`                          | How many sends the default dispatcher runs at once in this process. A send is one notification to all of one person's devices (up to 20 requests). See [Large sends](#large-sends).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `dispatch`    | `null`                        | `(send, job) => void \| Promise`: runs each push's sending yourself (`send`), or hands its `job` (plain JSON) to a queue whose worker calls `inbox.push.deliver(job)`, instead of the default dispatcher. Return the queue's promise: a rejection is logged. See [Large sends](#large-sends).                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `ownerOf`     | `null`                        | `(user, { guardName }) => { type, id } \| null`: who a user signing in is, as the inbox names its owner. Set it when you use `inbox.resolveNotifiableUsing()`. See [Apps with their own guard or resolver](#apps-with-their-own-guard-or-resolver).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `localeOf`    | `null`                        | `(owner: { type, id }) => locale \| undefined` (or a promise): the language of that person's pushes. Without it, the app's default locale. See [What a push carries](#what-a-push-carries).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `localeOf`    | `null`                        | An alias of the top-level `localeOf` (see [What a push carries](#what-a-push-carries)), kept for apps that set it here. Setting both fails at boot.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | undefined` (or a promise): the language of that person's pushes. Without it, the app's default locale. See [What a push carries](#what-a-push-carries). |
 
 `pushTable` (default `inbox_push_subscriptions`) names the table, outside
 the block. The published migrations create that name: for another one,
@@ -2802,22 +2802,23 @@ retry a refused send.
 
 - **The texts** are the item's title and body as the list shows them
   (and the generic text of `preview: 'generic'`), translated in the
-  person's locale that `push.localeOf(owner)` answers, else the app's
-  **default locale** (with `@adonisjs/i18n`; untranslated without it): a
+  person's locale that the top-level `localeOf(owner)` answers, else the
+  app's **default locale** (with `@adonisjs/i18n`; untranslated without it): a
   stored item carries no locale of its reader. The hook is asked once per
   pushed notification, only when the person has a device, also on
   `deliver(job)`; a locale the app does not support falls back as
   `i18n.getSupportedLocaleFor()` says, and a hook that throws is logged
-  and the default locale is used. The test push of `inbox:push:test` is
-  always in the default locale.
+  with the owner (never its error message) and the default locale is
+  used. `inbox.localeOf(owner)` answers the same, for your own texts. The
+  test push of `inbox:push:test` is always in the default locale.
 
   ```ts
   // config/inbox.ts: each user's pushes in the language they chose
-  push: {
-    // ...the keys
-    localeOf: async (owner) => (await User.find(owner.id))?.locale ?? undefined,
-  },
+  localeOf: async (owner) => (await User.find(owner.id))?.locale ?? undefined,
   ```
+
+  `push.localeOf` is an alias of it, kept for apps that set it there;
+  setting both fails at boot (`E_INBOX_INVALID_CONFIG`).
 
   A push fits in one 4 KB record: the body is shortened first,
   then the title, each ending with "…"; the icon is dropped instead when a
@@ -6234,9 +6235,8 @@ Where this package behaves differently from the reference, on purpose:
   reference keeps both for the user as a whole).
 - **The pause quiets everything** but locked categories and `critical`,
   mentions included, with or without preferences (the reference quiets
-  only configured categories). Until digests, mail and the other channels
-  still go out during a pause (the reference holds them in its digest
-  table).
+  only configured categories). Mail and the other channels still go out
+  during a pause (the reference holds them in its digest table).
 - **The end of the pause travels in the counts** (`counts.pausedUntil`),
   ordered by their `at` like everything else in them.
 - **`<NotificationPreferences>` renders nothing** while the app has no
