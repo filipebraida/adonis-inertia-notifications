@@ -8,7 +8,9 @@
 
 **Tech Stack:** o das Etapas 1 a 5. `luxon` vira dependência par opcional (decisão 10); `@adonisjs/mail` entra só como dependência de desenvolvimento (decisão 24).
 
-**Pré-requisito:** Etapa 5 concluída (a metade manual dela, com serviço de push real, continua com o autor e não bloqueia). A decisão 18 da Etapa 4 (o convite do kit também por e-mail) continua em aberto com o autor e precisa de resposta antes da Task 12 (decisão 15 abaixo).
+**Pré-requisito:** Etapa 5 concluída (a metade manual dela, com serviço de push real, continua com o autor e não bloqueia). A decisão 18 da Etapa 4 (o convite do kit também por e-mail) foi confirmada pelo autor em 2026-12-04 ("pode manter").
+
+**Confirmação do autor (2026-12-04, "segue"):** ele confirmou as decisões 1, 5, 6, 7, 11, 12 e 13, apresentadas em termos da lib, e deixou as demais marcadas com ⚠ (2, 3, 4, 8, 9, 10, 14) para o executor decidir e registrar. Orientação dele: o foco é a lib; o kit serve para avaliar o uso. Na Task 12 o kit recebe o mínimo que mostra o recurso funcionando, e detalhe do kit não vira pergunta para o autor.
 
 **Spec:** `docs/superpowers/specs/2026-12-01-adonis-notifications-design.md`, `docs/superpowers/roteiro.md` (linha 6), o mapa de lacunas (`docs/superpowers/notes/2026-12-01-gap-map-inertiaui.md`, itens P5, P6, N7, a metade de e-mail de P4, a chave `digest` de P1, o seletor de P2, C1, X1) e o levantamento desta etapa, `docs/superpowers/notes/2026-12-03-etapa-6-levantamento.md`. O levantamento traz, por recurso, os arquivos e linhas da referência, o que já temos e os testes da referência que servem de especificação; cada task aponta a seção dele que deve ser lida. As decisões D1 a D18 do levantamento (§13) viraram as decisões abaixo; onde este plano se afasta da recomendação, a decisão diz por quê. O quadro "Still unverified" no topo do levantamento lista o que foi só lido: a task dona de cada item confere antes de depender dele.
 
@@ -72,6 +74,8 @@
 
 - **Gancho do app falha aberto e registra:** `notifiableOf`, `timezoneOf` e `localeOf` que lançam usam o padrão (ou devolvem a reivindicação) e o log diz qual gancho.
 - **Recurso desligado esconde o controle,** não mostra um interruptor que não faz nada: sem canal de resumo ligado para a categoria, o seletor de frequência fica desabilitado com o motivo; sem `digests`, a coluna nem existe.
+- **Leitura logo depois de um commit vai na conexão de escrita** (`db.connection(nome, { mode: 'write' })`): numa réplica atrasada a linha ainda não existe (achado N-1 da revisão final da Etapa 5). Vale para o remetente que relê linhas e itens.
+- **Bloco de código do README com espelho** em `tests/types/readme/*.ts` muda junto com o espelho (`tests/readme_mirrors.spec.ts`).
 - **`settled()` só espera o que já foi despachado:** o item `push` retido é gravado depois do commit, pelo mesmo gancho do push.
 - **`forgetOwner` para exclusão de conta** existe em cada tabela nossa por dono.
 - **Auxiliar de teste casa pela chave não traduzida e pelos valores,** além do texto (decisão I-1 da Task 7 da Etapa 5).
