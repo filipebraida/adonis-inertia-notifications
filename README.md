@@ -1931,7 +1931,8 @@ or before 1970.
   clock, so every process that holds or sends them (web, workers, the
   scheduler) must run with the same `TZ`. Prefer `TZ=UTC`: in a zone with
   daylight saving, the hour the clocks go back happens twice, both times
-  are stored the same, and one of them comes back an hour off. Postgres
+  are stored the same, and one of them comes back an hour off (which one
+  is not guaranteed: it depends on the driver and the date). Postgres
   stores the instant and is not affected.
 - **Modular apps.** `configure` publishes the create migration to the
   first of the `migrations.paths` of the default connection in

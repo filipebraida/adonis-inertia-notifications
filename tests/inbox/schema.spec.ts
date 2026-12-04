@@ -634,8 +634,10 @@ test.group('digest items table', (group) => {
   // has daylight saving (Europe/London). SQLite and MySQL keep the local
   // wall clock (decision 19), so the autumn's repeated hour cannot round
   // trip: 00:30Z and 01:30Z on 2027-10-31 are both written "01:30:00",
-  // and a read gets one of the two (a JS Date the first; Lucid on SQLite,
-  // through luxon, the second). Every other time round trips, the spring
+  // and a read gets one of the two. Which one is not guaranteed: it
+  // depends on the reader (a JS Date, or Lucid through luxon) and, for
+  // luxon, on the season of the clock it runs at (Task 2 review M-4). Every
+  // other time round trips, the spring
   // gap included. Postgres keeps the instant. The README asks for the
   // same TZ in every process and recommends TZ=UTC; this pins the limit.
   test('in a process zone with daylight saving, only the repeated hour is lost', async ({
