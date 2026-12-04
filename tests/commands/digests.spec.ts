@@ -136,6 +136,27 @@ test.group('digests | forgetOwner and prune', (group) => {
     )
   })
 
+  // Final review Minor 5. Fails if a person removed from one team keeps
+  // getting that team's digest (no way to forget one tenant's items), or
+  // if forgetting one tenant reaches another tenant or person.
+  test("forgetOwnerIn removes the person's items in that tenant only", async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, held('2027-01-14T08:00:00Z'), null)
+    await app.manager.hold(owner('1', 'org-9'), held('2027-01-14T08:00:00Z'), null)
+    await app.manager.hold(owner('1', 'org-3'), held('2027-01-14T08:00:00Z'), null)
+    await app.manager.hold(owner('2', 'org-9'), held('2027-01-14T08:00:00Z'), null)
+
+    assert.equal(await app.manager.digests.forgetOwnerIn(owner('1', 'org-9')), 1)
+    const left = await app.items()
+    assert.sameMembers(
+      left.map((item) => `${item.owner}@${item.tenantId}`),
+      ['users:1@', 'users:1@org-3', 'users:2@org-9']
+    )
+    // No tenant: the items held without one.
+    assert.equal(await app.manager.digests.forgetOwnerIn(me), 1)
+    assert.lengthOf(await app.items(), 2)
+  })
+
   // Fails if prune removes items not yet that old, or keeps older ones; or
   // if inbox:prune leaves the held items alone.
   test('prune removes items whose send time is older than the days given', async ({ assert }) => {

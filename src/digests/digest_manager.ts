@@ -720,6 +720,23 @@ export class DigestManager {
   }
 
   /**
+   * Forgets the person's held items in the target's tenant only (none:
+   * the items held without a tenant), and answers how many: what an app
+   * calls when it removes a person from a team, so that team's digest does
+   * not reach them (final review Minor 5). 0 without a query while digests
+   * are off.
+   */
+  async forgetOwnerIn(target: NotifiableRef): Promise<number> {
+    if (this.config.digests === null) return 0
+    const deleted = await this.db
+      .connection()
+      .from(this.config.digestTable)
+      .where(ownerScope(target))
+      .delete()
+    return affected(deleted)
+  }
+
+  /**
    * Forgets the held items whose send time is more than `days` ago (by
    * default `pruneAfterDays`), a sender that never ran, and those whose
    * failed tries add up to that many days (`attemptsWithin`), an owner
