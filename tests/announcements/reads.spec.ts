@@ -542,6 +542,20 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.match(queries[2], /union all/i)
   })
 
+  // Final review A, m-7. Fails if the revision writes the configured table
+  // name into raw SQL unquoted (a name that needs quoting, such as one with
+  // capitals on Postgres, would break every page and the shared prop).
+  test('the revision quotes the announcements table it names', async ({ assert: t }) => {
+    const { manager, notify, publish, sqlOf } = await setup()
+    await notify(me, 'n1')
+    await publish('a1')
+    const queries = await sqlOf(() => manager.revision(me))
+    const statement = queries.find((sql) => /union all/i.test(sql))!
+    t.notMatch(statement, /\((MAX|MIN)\(inbox_announcements\./i, statement)
+    t.match(statement, /MAX\(["`]inbox_announcements["`]\.["`]updated_at["`]\)/i, statement)
+    t.match(statement, /MIN\(["`]inbox_announcements["`]\.["`]id["`]\)/i, statement)
+  })
+
   // Pins the README's cost row: fails if counts() reads more than the scope
   // and one UNION ALL with an announcement live.
   test('counts() with an announcement live: the scope, then one UNION ALL', async ({

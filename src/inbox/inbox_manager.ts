@@ -5248,7 +5248,7 @@ export class InboxManager {
       this.#visibleAnnouncements(target, read, client)
         .clearSelect()
         .select(
-          client.raw(`MAX(${this.config.announcementsTable}.updated_at) AS newest`),
+          client.raw('MAX(??) AS newest', [`${this.config.announcementsTable}.updated_at`]),
           client.raw('COUNT(*) AS total'),
           client.raw('COUNT(read_at) AS n_read'),
           client.raw('COUNT(archived_at) AS n_archived'),
@@ -5257,8 +5257,10 @@ export class InboxManager {
           client.raw('MAX(state_changed_at) AS changed'),
           // The two ends: an announcement ending while an older one comes
           // into the audience leaves the counts and stamps as they were.
-          client.raw(`MIN(${this.config.announcementsTable}.id) AS lowest`),
-          client.raw(`MAX(${this.config.announcementsTable}.id) AS highest`)
+          // The configured table name is quoted by knex (`??`), as in every
+          // other statement (Final review A, m-7).
+          client.raw('MIN(??) AS lowest', [`${this.config.announcementsTable}.id`]),
+          client.raw('MAX(??) AS highest', [`${this.config.announcementsTable}.id`])
         )
     )
     const own = rows.find((row) => Number(row.side) === 0)
