@@ -1926,6 +1926,13 @@ or before 1970.
   For large sends, see [Large sends](#large-sends). Run
   `node ace inbox:push:check` in the deploy: it exits with 1 when push is
   off or a part is missing.
+- **The process time zone (digests and notification hours).** On SQLite
+  and MySQL the held items' times are stored as the process's local wall
+  clock, so every process that holds or sends them (web, workers, the
+  scheduler) must run with the same `TZ`. Prefer `TZ=UTC`: in a zone with
+  daylight saving, the hour the clocks go back happens twice, both times
+  are stored the same, and one of them comes back an hour off. Postgres
+  stores the instant and is not affected.
 - **Modular apps.** `configure` publishes the create migration to the
   first of the `migrations.paths` of the default connection in
   `config/database.ts` (`database/migrations` without them), and the

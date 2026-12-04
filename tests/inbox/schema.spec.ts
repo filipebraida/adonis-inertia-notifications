@@ -419,55 +419,6 @@ test.group('push subscriptions table', (group) => {
     }
   })
 
-  // Task 1 review, I-1: the model writes the instant, whatever zone the
-  // DateTime carries (the time math works in the person's zone). Lucid
-  // alone formats the wall clock of that zone, which SQLite and MySQL
-  // then read back as process-local time.
-  test('the model saves the same instant from a DateTime in another zone', async ({ assert }) => {
-    const { app, db } = await setupApp()
-    try {
-      const sendAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'Asia/Kolkata' })
-      const digestAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'America/New_York' })
-      const claimedUntil = DateTime.fromISO('2027-03-28T08:00:30', { zone: 'Asia/Kathmandu' })
-      const item = await InboxDigestItem.create({
-        notifiableType: 'users',
-        notifiableId: '1',
-        tenantId: '',
-        sendId: '0190a000-0000-7000-8000-000000000201',
-        kind: 'digest',
-        channel: 'mail',
-        category: 'team',
-        itemKey: null,
-        itemGroup: null,
-        data: { title: 'Invite' },
-        unlessRead: false,
-        inInbox: true,
-        digestAt,
-        sendAt,
-        claimedBy: null,
-        claimedUntil,
-      })
-      const read = await InboxDigestItem.findOrFail(item.id)
-      assert.equal(read.sendAt.toMillis(), sendAt.toMillis())
-      assert.equal(read.digestAt!.toMillis(), digestAt.toMillis())
-      assert.equal(read.claimedUntil!.toMillis(), claimedUntil.toMillis())
-      // And a raw comparison with sqlDateTime agrees.
-      const client = db.connection()
-      const due = await db
-        .from('inbox_digest_items')
-        .where('id', item.id)
-        .where('send_at', '<=', sqlDateTime(client, sendAt.toJSDate()))
-      assert.lengthOf(due, 1)
-      const early = await db
-        .from('inbox_digest_items')
-        .where('id', item.id)
-        .where('send_at', '<=', sqlDateTime(client, new Date(sendAt.toMillis() - 1000)))
-      assert.lengthOf(early, 0)
-    } finally {
-      await teardownApp(app)
-    }
-  })
-
   // Fails if an index of the table grows past what MySQL can index (3072
   // bytes): the endpoint itself (up to 2048 characters) is never indexed,
   // its SHA-256 is.
@@ -590,6 +541,107 @@ test.group('digest items table', (group) => {
         assert.strictEqual(item.inInbox, true)
       }
     } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Task 1 review, I-1: the model writes the instant, whatever zone the
+  // DateTime carries (the time math works in the person's zone). Lucid
+  // alone formats the wall clock of that zone, which SQLite and MySQL
+  // then read back as process-local time.
+  test('the model saves the same instant from a DateTime in another zone', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const sendAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'Asia/Kolkata' })
+      const digestAt = DateTime.fromISO('2027-03-28T08:00', { zone: 'America/New_York' })
+      const claimedUntil = DateTime.fromISO('2027-03-28T08:00:30', { zone: 'Asia/Kathmandu' })
+      const item = await InboxDigestItem.create({
+        notifiableType: 'users',
+        notifiableId: '1',
+        tenantId: '',
+        sendId: '0190a000-0000-7000-8000-000000000201',
+        kind: 'digest',
+        channel: 'mail',
+        category: 'team',
+        itemKey: null,
+        itemGroup: null,
+        data: { title: 'Invite' },
+        unlessRead: false,
+        inInbox: true,
+        digestAt,
+        sendAt,
+        claimedBy: null,
+        claimedUntil,
+      })
+      const read = await InboxDigestItem.findOrFail(item.id)
+      assert.equal(read.sendAt.toMillis(), sendAt.toMillis())
+      assert.equal(read.digestAt!.toMillis(), digestAt.toMillis())
+      assert.equal(read.claimedUntil!.toMillis(), claimedUntil.toMillis())
+      // And a raw comparison with sqlDateTime agrees.
+      const client = db.connection()
+      const due = await db
+        .from('inbox_digest_items')
+        .where('id', item.id)
+        .where('send_at', '<=', sqlDateTime(client, sendAt.toJSDate()))
+      assert.lengthOf(due, 1)
+      const early = await db
+        .from('inbox_digest_items')
+        .where('id', item.id)
+        .where('send_at', '<=', sqlDateTime(client, new Date(sendAt.toMillis() - 1000)))
+      assert.lengthOf(early, 0)
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Task 1 review, M-4: the DATETIME round trip in a process whose zone
+  // has daylight saving (Europe/London). SQLite and MySQL keep the local
+  // wall clock (decision 19), so the autumn's repeated hour cannot round
+  // trip: 00:30Z and 01:30Z on 2027-10-31 are both written "01:30:00",
+  // and a read gets one of the two (a JS Date the first; Lucid on SQLite,
+  // through luxon, the second). Every other time round trips, the spring
+  // gap included. Postgres keeps the instant. The README asks for the
+  // same TZ in every process and recommends TZ=UTC; this pins the limit.
+  test('in a process zone with daylight saving, only the repeated hour is lost', async ({
+    assert,
+  }) => {
+    const { app, db } = await setupApp()
+    const zone = process.env.TZ
+    process.env.TZ = 'Europe/London'
+    try {
+      const client = db.connection()
+      const local = DIALECT !== 'pg'
+      const first = '2027-10-31T00:30:00.000Z'
+      const second = '2027-10-31T01:30:00.000Z'
+      // The two 01:30 of the night London falls back write the same text.
+      if (local)
+        assert.equal(sqlDateTime(client, new Date(first)), sqlDateTime(client, new Date(second)))
+      const instants = ['2027-03-28T01:30:00.000Z', '2027-07-01T12:00:00.000Z', first, second]
+      for (const [index, written] of instants.entries()) {
+        const sendId = `0190a000-0000-7000-8000-00000000030${index}`
+        await db.table('inbox_digest_items').insert(
+          row({
+            send_id: sendId,
+            send_at: sqlDateTime(client, new Date(written)),
+            created_at: sqlDateTime(client, new Date()),
+            updated_at: sqlDateTime(client, new Date()),
+          })
+        )
+        const stored = await db.from('inbox_digest_items').where('send_id', sendId).firstOrFail()
+        const raw = parseSqlDateTime(client, stored.send_at)?.toISOString()
+        const item = await InboxDigestItem.findByOrFail('sendId', sendId)
+        const model = item.sendAt.toUTC().toISO()
+        if (local && (written === first || written === second)) {
+          assert.oneOf(raw, [first, second], written)
+          assert.oneOf(model, [first, second], `model ${written}`)
+        } else {
+          assert.equal(raw, written)
+          assert.equal(model, written, `model ${written}`)
+        }
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
       await teardownApp(app)
     }
   })
