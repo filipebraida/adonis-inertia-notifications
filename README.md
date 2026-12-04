@@ -3471,8 +3471,13 @@ retry a refused send.
   test push of `inbox:push:test` is always in the default locale.
 
   ```ts
-  // config/inbox.ts: each user's pushes in the language they chose
-  localeOf: async (owner) => (await User.find(owner.id))?.locale ?? undefined,
+  // config/inbox.ts: each user's pushes in the language they chose. The model
+  // is imported when the hook runs, not at the top: this config is read
+  // during the boot, and a model's imports must not hold it up.
+  localeOf: async (owner) => {
+    const { default: User } = await import('#models/user')
+    return (await User.find(owner.id))?.locale ?? undefined
+  },
   ```
 
   `push.localeOf` is an alias of it, kept for apps that set it there;

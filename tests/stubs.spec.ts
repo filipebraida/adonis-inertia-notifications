@@ -168,9 +168,14 @@ test.group('stubs', () => {
     assert.include(output, '// digests: {')
     assert.include(output, "//   channels: ['mail'],")
     assert.include(output, "//   time: '08:00',")
-    assert.include(output, '//   notifiableOf: (owner)')
+    assert.include(output, '//   notifiableOf: async (owner)')
     assert.include(output, 'npm install luxon')
     assert.include(output, 'inbox:digests:send')
+    // Final review B, I-3: fails if a hook example leads to a model imported
+    // at the top of config/inbox.ts (its imports wait for the boot, which
+    // waits for this config): every hook imports the model when it runs.
+    assert.notInclude(output, 'User.find(')
+    assert.include(output, "await import('#models/user')")
     // Regression: tempura 0.4.1 (the engine Adonis uses) failed to compile this
     // stub while a comment in it contained backticks.
     assert.include(output, 'inbox:prune')

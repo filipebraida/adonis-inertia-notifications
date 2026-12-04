@@ -132,8 +132,11 @@ export default defineConfig({
   // },
 
   // The language of each person's texts, such as their pushes (else the
-  // app's default locale):
-  // localeOf: async (owner) => (await User.find(owner.id))?.locale,
+  // app's default locale). A hook imports your model when it runs, never at
+  // the top of this file: the model's imports wait for the boot, which
+  // waits for this config.
+  // localeOf: async (owner) =>
+  //   (await (await import('#models/user')).default.find(owner.id))?.locale,
 
   // Table of the push subscriptions (each person's devices). The published
   // migrations hardcode 'inbox_push_subscriptions': if you change it here,
@@ -142,7 +145,8 @@ export default defineConfig({
 
   // Each person's time zone, for digests and notification hours; else the
   // zone their browser saved, else digests.timezone:
-  // timezoneOf: async (owner) => (await User.find(owner.id))?.timezone,
+  // timezoneOf: async (owner) =>
+  //   (await (await import('#models/user')).default.find(owner.id))?.timezone,
 
   // Let users choose the hours they accept notifications in (each user
   // turns them on): outside them new items arrive quietly and held mail
@@ -161,7 +165,7 @@ export default defineConfig({
   // (null forgets their held messages). Off by default.
   // digests: {
   //   url: env.get('APP_URL'),
-  //   notifiableOf: (owner) => User.find(owner.id),
+  //   notifiableOf: async (owner) => (await import('#models/user')).default.find(owner.id),
   //   channels: ['mail'],
   //   frequencies: ['hourly', 'daily', 'weekly'],
   //   time: '08:00',
