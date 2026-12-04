@@ -4,7 +4,7 @@
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { DatabaseQueryBuilderContract } from '@adonisjs/lucid/types/querybuilder'
 
-import { parseJson, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
+import { parseJson, parseSqlDateTime } from '../inbox/inbox_query.js'
 import type { InboxData, NotifiableRef } from '../types.js'
 
 /**
@@ -64,6 +64,18 @@ export function scopeTenant(target: NotifiableRef): string | null {
 }
 
 /**
+ * An end as the `expires_at` column keeps it, epoch milliseconds (a
+ * BIGINT, exact on every database; Final review A, m-1), read back: pg
+ * hands a BIGINT as a string. `null` without an end.
+ */
+export function instantOf(value: unknown): Date | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  const ms = Number(value)
+  return Number.isFinite(ms) ? new Date(ms) : null
+}
+
+/**
  * Not expired at `now`, strictly (decision 4: an end that is now is
  * gone), in the tenant read: an announcement without a tenant shows in
  * every tenant and in an app without tenants; one with a tenant only in
@@ -71,13 +83,12 @@ export function scopeTenant(target: NotifiableRef): string | null {
  */
 export function whereLive<Q extends AnnouncementQuery>(
   query: Q,
-  client: QueryClientContract,
   table: string,
   now: Date,
   tenantId: string | null
 ): Q {
   query.where((q: AnnouncementQuery) =>
-    q.whereNull(`${table}.expires_at`).orWhere(`${table}.expires_at`, '>', sqlDateTime(client, now))
+    q.whereNull(`${table}.expires_at`).orWhere(`${table}.expires_at`, '>', now.getTime())
   )
   if (tenantId === null) query.whereNull(`${table}.tenant_id`)
   else
@@ -124,7 +135,7 @@ export function visibleAnnouncements(
       `${s}.archived_at`,
       `${s}.snoozed_until`
     ) as AnnouncementQuery
-  whereLive(query, client, a, scope.now, scope.tenantId)
+  whereLive(query, a, scope.now, scope.tenantId)
   if (scope.audiences.length === 0) query.whereNull(`${a}.audience`)
   else {
     query.where((q: AnnouncementQuery) =>
@@ -149,7 +160,7 @@ export function toAnnouncementRow(
     type: String(row.type),
     category: (row.category as string | null) ?? null,
     data: parseJson<InboxData>(row.data),
-    expiresAt: parseSqlDateTime(client, row.expires_at),
+    expiresAt: instantOf(row.expires_at),
     createdAt: parseSqlDateTime(client, row.created_at)!,
     readAt: parseSqlDateTime(client, row.read_at),
     seenAt: parseSqlDateTime(client, row.seen_at),

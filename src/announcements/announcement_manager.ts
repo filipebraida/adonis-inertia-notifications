@@ -232,7 +232,7 @@ export class AnnouncementManager {
       type: ANNOUNCEMENT_TYPE,
       category: message.getCategory(),
       data: JSON.stringify(message.toData()),
-      expires_at: expiresAt === null ? null : sqlDateTime(client, expiresAt),
+      expires_at: expiresAt === null ? null : expiresAt.getTime(),
       created_at: stamp,
       updated_at: stamp,
     }
@@ -311,7 +311,7 @@ export class AnnouncementManager {
       patch.data = JSON.stringify(message.toData())
     }
     if (expiresAt !== undefined) {
-      patch.expires_at = expiresAt === null ? null : sqlDateTime(client, expiresAt)
+      patch.expires_at = expiresAt === null ? null : expiresAt.getTime()
     }
     patch.updated_at = sqlDateTime(client, now)
     await client.from(this.config.announcementsTable).where('id', found.id).update(patch)
@@ -388,14 +388,13 @@ export class AnnouncementManager {
     const before = pruneCutoff(now, days)
     if (this.config.announcements === null) return 0
     const write = this.db.connection(undefined, { mode: 'write' })
-    const stamp = sqlDateTime(write, new Date(now))
     const cutoff = sqlDateTime(write, before)
     const table = this.config.announcementsTable
     const states = this.config.announcementStatesTable
     const due = <Q extends AnnouncementQuery>(query: Q): Q =>
       query.where((q) =>
         q
-          .where((e) => e.whereNotNull('expires_at').where('expires_at', '<=', stamp))
+          .where((e) => e.whereNotNull('expires_at').where('expires_at', '<=', now))
           .orWhere('created_at', '<', cutoff)
       ) as Q
     // A plain read takes no lock: the scan of a small table holds nothing up.
@@ -515,7 +514,6 @@ export class AnnouncementManager {
     const table = this.config.announcementsTable
     const live = (await whereLive(
       reader.from(table).distinct(`${table}.audience`, `${table}.category`) as AnnouncementQuery,
-      reader,
       table,
       now,
       tenantId

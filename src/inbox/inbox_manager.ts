@@ -137,6 +137,7 @@ import { serializeAnnouncement } from '../announcements/serializer.js'
 import { isNested, rootTransaction } from './transactions.js'
 import {
   applyAnnouncementState,
+  instantOf,
   pendingAnnouncements,
   scopeFits,
   toAnnouncementRow,
@@ -5530,10 +5531,11 @@ export class InboxManager {
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
         client.raw('MIN(snoozed_until) AS wake_at'),
         // Only with announcements in the read: the column of their earliest
-        // end, which a notification never has (a typed NULL, not a bare one).
+        // end (epoch milliseconds), which a notification never has (a typed
+        // NULL, a number as theirs, not a bare one).
         ...(scope === null
           ? []
-          : [client.raw('MIN(CASE WHEN 1 = 0 THEN updated_at ELSE NULL END) AS next_expiry')]),
+          : [client.raw('MIN(CASE WHEN 1 = 0 THEN 0 ELSE NULL END) AS next_expiry')]),
         ...notifications.tail
       )
     if (scope !== null) query.unionAll(this.#announcementSums(client, target, scope, sums))
@@ -5561,11 +5563,9 @@ export class InboxManager {
     const wakeAt = parseSqlDateTime(client, row?.wake_at)
     if (wakeAt) counts.wakeAt = wakeAt.toISOString()
     // Only while a visible announcement has an end: the client sets one
-    // timer for it, as for `wakeAt`. Read back from the column, so it is the
-    // end the database keeps (whole seconds on SQLite and MySQL), the one
-    // the expiry condition compares with: the timer never fires before the
-    // server agrees the announcement is gone.
-    const nextExpiry = parseSqlDateTime(client, row?.next_expiry)
+    // timer for it, as for `wakeAt`. The exact instant the expiry condition
+    // compares with (epoch milliseconds on every database).
+    const nextExpiry = instantOf(row?.next_expiry)
     if (nextExpiry) counts.nextExpiry = nextExpiry.toISOString()
     // Left out when not configured, so an app without them sends the same
     // counts as before.
@@ -5748,8 +5748,13 @@ function sumSummaryRows(
             : typeof before === 'string' && before > value
               ? before
               : value
-      } else if (key === 'wake_at' || key === 'next_expiry') {
+      } else if (key === 'wake_at') {
         merged[key] = earliest(before ?? null, value)
+      } else if (key === 'next_expiry') {
+        // Epoch milliseconds (pg: a string); the notifications' row has none.
+        const left = instantOf(before)
+        const right = instantOf(value)
+        merged[key] = !left ? right : !right ? left : left <= right ? left : right
       } else {
         merged[key] = Number(before ?? 0) + Number(value ?? 0)
       }

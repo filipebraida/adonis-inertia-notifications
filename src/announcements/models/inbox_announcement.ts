@@ -1,14 +1,32 @@
 import { BaseModel, column } from '@adonisjs/lucid/orm'
-import type { DateTime } from 'luxon'
+import { DateTime } from 'luxon'
 
-import { instantColumn, parseJson } from '../../inbox/inbox_query.js'
+import { parseJson } from '../../inbox/inbox_query.js'
 import type { InboxData } from '../../types.js'
+import { instantOf } from '../visibility.js'
 
 /**
- * `expires_at` written as its instant, whatever zone the `DateTime`
- * carries (see `instantColumn`).
+ * `expires_at` is the instant in epoch milliseconds (a BIGINT, exact on
+ * every database, whatever the process's zone; Final review A, m-1),
+ * read and written as a `DateTime`. Anything else than a `DateTime` or
+ * `null` is refused, as Lucid refuses it on its own date columns.
  */
-const instant = instantColumn('InboxAnnouncement')
+const instant = {
+  prepare: (value: unknown, attribute: string) => {
+    if (value === null || value === undefined) return null
+    if (!DateTime.isDateTime(value)) {
+      throw new Error(
+        `InboxAnnouncement.${attribute}: the value must be a luxon DateTime (DateTime.fromJSDate(date) for a Date)`
+      )
+    }
+    if (!value.isValid) throw new Error(`InboxAnnouncement.${attribute}: an invalid DateTime`)
+    return value.toMillis()
+  },
+  consume: (value: unknown) => {
+    const date = instantOf(value)
+    return date === null ? null : DateTime.fromJSDate(date)
+  },
+}
 
 /**
  * One announcement (Stage 7), stored once for everyone, a tenant or a
@@ -53,7 +71,7 @@ export class InboxAnnouncement extends BaseModel {
   declare data: InboxData
 
   /** It stops showing at this instant; `null` without an end. */
-  @column.dateTime(instant)
+  @column(instant)
   declare expiresAt: DateTime | null
 
   @column.dateTime({ autoCreate: true })

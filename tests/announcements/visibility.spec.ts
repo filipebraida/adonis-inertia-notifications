@@ -336,6 +336,50 @@ test.group('announcements | who sees what', (group) => {
     assert.isAbove(most, 1)
   })
 
+  // Final review A, m-1 (decision 4: the end is exact). Fails if the end
+  // loses its milliseconds (SQLite and MySQL kept whole seconds, so the
+  // announcement went up to a second early) or `nextExpiry` names another
+  // instant than the one the reads hide it at.
+  test('an end 500 ms ahead is exact, in the reads and in nextExpiry', async ({ assert }) => {
+    const { manager, publish, setNow } = await setup()
+    const now = Date.UTC(2026, 9, 1, 10, 0, 0)
+    setNow(now)
+    await publish('ends soon', { expiresAt: new Date(now + 500) })
+    setNow(now + 499)
+    await assertAnnouncementVisible(assert, manager, me, 'ends soon')
+    const before = await manager.counts(me)
+    assert.equal(before.nextExpiry, new Date(now + 500).toISOString())
+    setNow(now + 500)
+    await assertAnnouncementHidden(assert, manager, me, 'ends soon')
+    assert.notProperty(await manager.counts(me), 'nextExpiry')
+  })
+
+  // Final review A, m-1. Fails if the end is kept as a wall clock of the
+  // process's zone: on the night the clocks go back, an end inside the
+  // repeated hour shows again for its second pass.
+  test('an end inside the hour the clocks go back stays ended (a zone with DST)', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Europe/Berlin'
+    try {
+      const { manager, publish, setNow } = await setup()
+      // 2026-10-25: 02:30 CEST is 00:30Z; 02:10 CET (40 minutes later) is 01:10Z.
+      const end = Date.UTC(2026, 9, 25, 0, 30)
+      setNow(Date.UTC(2026, 9, 25, 0, 0))
+      await publish('ends in the repeated hour', { expiresAt: new Date(end) })
+      setNow(end - 1)
+      await assertAnnouncementVisible(assert, manager, me, 'ends in the repeated hour')
+      setNow(Date.UTC(2026, 9, 25, 1, 10))
+      await assertAnnouncementHidden(assert, manager, me, 'ends in the repeated hour')
+      const counted = await manager.counts(me)
+      assert.equal(counted.unread, 0)
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   // Task 2 review m-8: a predicate broken for good is logged again after an
   // hour, by the manager's clock. Fails if it is logged once per process
   // only, or again before the hour.

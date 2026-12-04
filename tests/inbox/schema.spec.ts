@@ -10,6 +10,7 @@ import { stubsRoot } from '../../stubs/main.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxDigestItem } from '../../src/digests/models/inbox_digest_item.js'
 import { InboxAnnouncement } from '../../src/announcements/models/inbox_announcement.js'
+import { instantOf } from '../../src/announcements/visibility.js'
 import { BASE_URL, DIALECT, scratchDir, setupApp, teardownApp } from '../helpers.js'
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
@@ -377,6 +378,10 @@ test.group('lifecycle migration', (group) => {
     for (const name of ['type', 'data', 'created_at', 'updated_at']) {
       assert.isFalse(announcementNullable[name], name)
     }
+    // Final review A, m-1: the end is an instant in epoch milliseconds, a
+    // 64-bit integer (bigint, bigint(20), integer on SQLite), never a DATETIME.
+    const end = upgraded.inbox_announcements.columns.find((c) => c.name === 'expires_at')!
+    assert.match(String(end.type), /^(bigint|integer)/i)
     const announcementIndexes = upgraded.inbox_announcements.indexes.map((i) => i.name)
     assert.includeMembers(announcementIndexes, [
       'inbox_announcements_unique_key',
@@ -871,13 +876,14 @@ test.group('announcements tables', (group) => {
     }
   })
 
-  // Fails if an end does not come back as written: DATETIME has no 2038
-  // end on MySQL and no session zone; an instant just after a spring
-  // forward of a zone with daylight saving (2027-03-28 01:30Z, 02:30 BST
-  // in London: a wall clock that exists once) round trips too. Read raw
-  // and through the model, and written through the model. The autumn
-  // overlap, which does not round trip everywhere, is the next test.
-  test('expires_at comes back as the same instant, past 2038 and just after a spring forward', async ({
+  // Fails if an end does not come back as the instant written: epoch
+  // milliseconds in a BIGINT (Final review A, m-1), no 2038 end, no zone.
+  // An instant just after a spring forward (2027-03-28 01:30Z, 02:30 BST in
+  // London), one inside the autumn overlap (2027-10-31 01:30Z, a wall clock
+  // London shows twice, which a DATETIME read back an hour early on SQLite
+  // and MySQL) and one with milliseconds all round trip, compare exactly
+  // with a JS-computed instant, and read and write through the model.
+  test('expires_at comes back as the same instant: past 2038, around daylight saving, to the millisecond', async ({
     assert,
   }) => {
     const { app, db } = await setupApp()
@@ -885,26 +891,30 @@ test.group('announcements tables', (group) => {
     process.env.TZ = 'Europe/London'
     try {
       const client = db.connection()
-      const instants = ['2040-01-01T00:00:00.000Z', '2027-03-28T01:30:00.000Z']
+      const instants = [
+        '2040-01-01T00:00:00.000Z',
+        '2027-03-28T01:30:00.000Z',
+        '2027-10-31T01:30:00.000Z',
+        '2027-10-31T01:30:00.500Z',
+      ]
       for (const [index, written] of instants.entries()) {
-        await db.table('inbox_announcements').insert(
-          announcement(client, {
-            id: id(index),
-            expires_at: sqlDateTime(client, new Date(written)),
-          })
-        )
+        const at = Date.parse(written)
+        await db
+          .table('inbox_announcements')
+          .insert(announcement(client, { id: id(index), expires_at: at }))
         const stored = await db.from('inbox_announcements').where('id', id(index)).firstOrFail()
-        assert.equal(parseSqlDateTime(client, stored.expires_at)?.toISOString(), written)
-        // A comparison with a JS-computed time finds it, a second later does not.
+        assert.equal(instantOf(stored.expires_at)?.toISOString(), written)
+        // A comparison with a JS-computed instant finds it a millisecond
+        // before, not at it.
         const live = await db
           .from('inbox_announcements')
           .where('id', id(index))
-          .where('expires_at', '>', sqlDateTime(client, new Date(Date.parse(written) - 1000)))
+          .where('expires_at', '>', at - 1)
         assert.lengthOf(live, 1)
         const gone = await db
           .from('inbox_announcements')
           .where('id', id(index))
-          .where('expires_at', '>', sqlDateTime(client, new Date(written)))
+          .where('expires_at', '>', at)
         assert.lengthOf(gone, 0)
         const model = await InboxAnnouncement.findOrFail(id(index))
         assert.equal(model.expiresAt!.toUTC().toISO(), written)
@@ -919,47 +929,15 @@ test.group('announcements tables', (group) => {
         type: 'announcement',
         category: 'news',
         data: { title: 'Hello' } as never,
-        expiresAt: DateTime.fromISO('2040-01-01T00:00:00.000Z').setZone('Asia/Kolkata'),
+        expiresAt: DateTime.fromISO('2040-01-01T00:00:00.250Z').setZone('Asia/Kolkata'),
       })
       const stored = await db.from('inbox_announcements').where('id', created.id).firstOrFail()
-      assert.equal(
-        parseSqlDateTime(client, stored.expires_at)?.toISOString(),
-        '2040-01-01T00:00:00.000Z'
-      )
+      assert.equal(instantOf(stored.expires_at)?.toISOString(), '2040-01-01T00:00:00.250Z')
       const read = await InboxAnnouncement.findOrFail(id(5))
-      assert.equal(read.expiresAt!.toMillis(), Date.parse('2040-01-01T00:00:00.000Z'))
+      assert.equal(read.expiresAt!.toMillis(), Date.parse('2040-01-01T00:00:00.250Z'))
       assert.equal(read.audience, 'team:42')
       assert.equal(read.tenantId, 'acme')
       assert.isNull(read.uniqueKey)
-    } finally {
-      if (zone === undefined) delete process.env.TZ
-      else process.env.TZ = zone
-      await teardownApp(app)
-    }
-  })
-
-  // The known limit of the package's convention (Task 0 review M-2), held
-  // here so a change to it is seen: SQLite and MySQL keep the process's
-  // local wall clock without a zone, and an instant in an autumn overlap
-  // (2027-10-31 01:30Z is 01:30 GMT, a wall clock London shows twice)
-  // reads back as the first of the two, an hour early: an announcement
-  // expiring in that hour goes an hour early. Postgres keeps the instant.
-  // A server in UTC has no overlap. For the README task to state.
-  test('expires_at in an autumn overlap of the process zone comes back an hour early on SQLite and MySQL, exact on Postgres', async ({
-    assert,
-  }) => {
-    const { app, db } = await setupApp()
-    const zone = process.env.TZ
-    process.env.TZ = 'Europe/London'
-    try {
-      const client = db.connection()
-      const written = '2027-10-31T01:30:00.000Z'
-      await db
-        .table('inbox_announcements')
-        .insert(announcement(client, { expires_at: sqlDateTime(client, new Date(written)) }))
-      const stored = await db.from('inbox_announcements').firstOrFail()
-      const read = parseSqlDateTime(client, stored.expires_at)?.toISOString()
-      assert.equal(read, DIALECT === 'pg' ? written : '2027-10-31T00:30:00.000Z')
     } finally {
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone

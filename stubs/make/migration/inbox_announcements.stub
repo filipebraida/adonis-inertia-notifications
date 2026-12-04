@@ -42,9 +42,10 @@ export default class extends BaseSchema {
       table.string('category').nullable()
       // The message's data, as the inbox table keeps it: read in JS, never queried.
       table.jsonb('data').notNullable()
-      // DATETIME on MySQL: no session zone, no 2038 end. Always compared
-      // with a time computed in JS, never the database's clock.
-      table.dateTime('expires_at').nullable()
+      // The end as an instant: epoch milliseconds, exact on every database
+      // (no zone, no daylight saving hour, no second cut off). Always
+      // compared with a time computed in JS, never the database's clock.
+      table.bigInteger('expires_at').nullable()
       table.dateTime('created_at').notNullable()
       table.dateTime('updated_at').notNullable()
 
