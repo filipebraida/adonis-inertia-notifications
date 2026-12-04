@@ -116,6 +116,10 @@ export class InboxDigestItem extends BaseModel {
   @column(bool)
   declare rowStored: boolean
 
+  /** A mention, which passes a mute: the sender's mute check leaves it in. */
+  @column(bool)
+  declare mention: boolean
+
   /** When its digest is due; `null` for a held instant send. */
   @column.dateTime(instant)
   declare digestAt: DateTime | null

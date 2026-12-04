@@ -3291,6 +3291,7 @@ export class InboxManager {
           unless_read: item.unlessRead,
           in_inbox: item.inInbox,
           row_stored: rowStored,
+          mention: item.mention === true,
           digest_at: item.digestAt === null ? null : sqlDateTime(client, item.digestAt),
           send_at: sqlDateTime(client, item.sendAt),
           claimed_by: null,

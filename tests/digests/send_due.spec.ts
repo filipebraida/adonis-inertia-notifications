@@ -314,6 +314,34 @@ test.group('sendDue | the checks at send (decision 16)', (group) => {
     )
   })
 
+  // Task 6 review I-1. Fails if a mention, which passes a mute when it is
+  // sent, is left out of the digest because its thread is muted, before
+  // the hold or after it.
+  test('a mention in a muted thread stays in the digest, muted before or after the hold', async ({
+    assert,
+  }) => {
+    const app = await daily()
+    await app.manager.mute(me, 'thread-1')
+    await app.facteur
+      .notification(Note)
+      .params({ group: 'thread-1', mention: true, title: 'Muted before' })
+      .to(person('1'))
+      .send()
+    await app.facteur
+      .notification(Note)
+      .params({ group: 'thread-2', mention: true, title: 'Muted after' })
+      .to(person('1'))
+      .send()
+    await app.manager.mute(me, 'thread-2')
+    assert.lengthOf(await app.items(), 2)
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 0 })
+    assert.sameMembers(
+      app.digests()[0].digest.sections[0].items.map((item) => item.title),
+      ['Muted before', 'Muted after']
+    )
+  })
+
   // Fails if items of one row show more than once, or not with the row's
   // current data and the actors line.
   test('items of one row show once, with its current data and actors', async ({ assert }) => {

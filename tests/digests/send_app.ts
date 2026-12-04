@@ -47,6 +47,7 @@ export interface NoteParams {
   key?: string
   group?: string
   collapse?: number
+  mention?: boolean
 }
 
 /** A notification in `billing` unless the params say otherwise; inbox, then mail. */
@@ -68,6 +69,7 @@ export class Note extends withInboxRules(Notification<any, NoteParams>) {
     if (p.key) message.key(p.key)
     if (p.group) message.group(p.group)
     if (p.collapse) message.collapse(p.collapse)
+    if (p.mention) message.mention()
     return message
   }
 

@@ -29,6 +29,8 @@ export type HeldItemInput = {
   unlessRead: boolean
   /** Whether the inbox stores this send for the owner (its verdict allowed it). */
   inInbox: boolean
+  /** A mention: it passed a mute when sent, so the sender's mute check leaves it in (`false` by default). */
+  mention?: boolean
   digestAt: Date | null
   sendAt: Date
 }

@@ -115,6 +115,7 @@ type HeldItem = {
   unlessRead: boolean
   inInbox: boolean
   rowStored: boolean
+  mention: boolean
   at: Date
 }
 
@@ -572,6 +573,7 @@ export class DigestManager {
         'unless_read',
         'in_inbox',
         'row_stored',
+        'mention',
         'created_at'
       )
     return rows.map((row: Record<string, unknown>) => ({
@@ -591,6 +593,7 @@ export class DigestManager {
       unlessRead: Boolean(row.unless_read),
       inInbox: Boolean(row.in_inbox),
       rowStored: Boolean(row.row_stored),
+      mention: Boolean(row.mention),
       at: parseSqlDateTime(client, row.created_at) ?? new Date(this.host.now()),
     }))
   }
@@ -680,6 +683,7 @@ export class DigestManager {
       return link.row
     }
     const groups = held.flatMap((item) => {
+      if (item.mention) return []
       const row = rowOf(item)
       const group = row !== null && row !== 'gone' ? row.groupKey : item.group
       return group === null ? [] : [group]
@@ -702,7 +706,9 @@ export class DigestManager {
       const shown = row === 'gone' ? null : row
       if (item.unlessRead && shown !== null && shown.readAt !== null) continue
       const group = shown !== null ? shown.groupKey : item.group
-      if (group !== null && muted.has(group)) continue
+      // A mention passed the mute when it was sent (REF `threadIsMuted`):
+      // a mute, before the hold or since, leaves it in.
+      if (group !== null && !item.mention && muted.has(group)) continue
       kept.set(item.id, shown)
     }
     return kept

@@ -38,6 +38,8 @@ export default class extends BaseSchema {
       // hold when the row was there first. A row never stored is not a row
       // removed: the sender sends such an item rather than drop it.
       table.boolean('row_stored').notNullable().defaultTo(false)
+      // A mention passes a mute: the sender's mute check leaves it in.
+      table.boolean('mention').notNullable().defaultTo(false)
       // DATETIME on MySQL: no session zone, no 2038 end. Always compared
       // with a time computed in JS, never the database's clock.
       table.dateTime('digest_at').nullable()

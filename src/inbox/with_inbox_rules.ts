@@ -460,6 +460,7 @@ function holdChannels(
             group: message.getCollapseMinutes() !== null ? message.getGroup() : null,
             unlessRead: false,
             inInbox,
+            mention: message.isMention(),
             digestAt: decision.digestAt,
             sendAt: decision.sendAt,
           },
