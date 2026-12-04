@@ -1642,7 +1642,7 @@ export class InboxManager {
     builders: readonly string[] = []
   ): Promise<{ id: string; replaces: string }> {
     let id = sendId ?? v7()
-    const stamp = sqlDateTime(trx, new Date())
+    const stamp = sqlDateTime(trx, new Date(this.#now()))
     const { collapsed, ...columns } = patch
     // The previous ids are the row's own, whatever state the patch brings.
     const state = collapsed === undefined ? row.collapsed : collapsed
@@ -2016,7 +2016,7 @@ export class InboxManager {
 
   /** The newest open window of the target's group: its row's id, or null. */
   #openWindow(client: QueryClientContract, target: NotifiableRef, group: string, lock: boolean) {
-    const now = new Date()
+    const now = new Date(this.#now())
     const query = whereActive(
       inboxQuery(target, client)
         .where('group_key', group)
@@ -2046,7 +2046,7 @@ export class InboxManager {
     quiet: boolean,
     id: string
   ): Promise<Written | typeof ALREADY_STORED | null> {
-    const now = new Date()
+    const now = new Date(this.#now())
     const query = whereActive(
       inboxQuery(target, trx)
         .where('id', id)
@@ -2095,7 +2095,7 @@ export class InboxManager {
   ): Promise<Written | null> {
     const sendId = sendIdFor(target, message)
     const id = sendId ?? v7()
-    const now = new Date()
+    const now = new Date(this.#now())
     const stamp = sqlDateTime(client, now)
     const record = {
       id,
@@ -2452,7 +2452,7 @@ export class InboxManager {
    */
   async wake(target: NotifiableRef): Promise<number> {
     return this.#sweep(
-      () => whereDue(inboxQuery(target)),
+      () => whereDue(inboxQuery(target), new Date(this.#now())),
       () => target,
       WAKE_PER_READ,
       false
@@ -2461,7 +2461,12 @@ export class InboxManager {
 
   /** `wake()` for every owner and tenant, by batches of {@link WAKE_BATCH}. */
   async wakeAll(): Promise<number> {
-    return this.#sweep(() => whereDue(InboxNotification.query()), ownerOf, WAKE_BATCH, true)
+    return this.#sweep(
+      () => whereDue(InboxNotification.query(), new Date(this.#now())),
+      ownerOf,
+      WAKE_BATCH,
+      true
+    )
   }
 
   /**
@@ -2537,7 +2542,7 @@ export class InboxManager {
     const paused = await pausedOf(target)
     try {
       return await this.db.transaction(async (trx) => {
-        const query = whereDue(inboxQuery(target, trx).where('id', seen.id))
+        const query = whereDue(inboxQuery(target, trx).where('id', seen.id), new Date(this.#now()))
         if (!isSqlite(trx)) query.forUpdate()
         const row = await query.first()
         // Compared as read through the same driver, so a precision the
@@ -2889,7 +2894,7 @@ export class InboxManager {
       .insert({
         ...ownerScope(target),
         group_key: group,
-        created_at: sqlDateTime(client, new Date()),
+        created_at: sqlDateTime(client, new Date(this.#now())),
       })
       .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key'])
       .ignore()
@@ -3657,7 +3662,7 @@ export class InboxManager {
     const owner = ownerScope(target)
     const sorted = Object.entries(frequencies).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     for (let attempt = 0; ; attempt++) {
-      const now = sqlDateTime(client, new Date())
+      const now = sqlDateTime(client, new Date(this.#now()))
       try {
         await client
           .knexQuery()
@@ -3789,7 +3794,7 @@ export class InboxManager {
       a === c ? (b < d ? -1 : b > d ? 1 : 0) : a < c ? -1 : 1
     )
     for (let attempt = 0; ; attempt++) {
-      const now = sqlDateTime(client, new Date())
+      const now = sqlDateTime(client, new Date(this.#now()))
       try {
         await client
           .knexQuery()
@@ -3951,7 +3956,7 @@ export class InboxManager {
     const seen = await trx.from(table).where(where).select('id').first()
     if (!seen) {
       if (!create) return null
-      const stamp = sqlDateTime(trx, new Date())
+      const stamp = sqlDateTime(trx, new Date(this.#now()))
       await trx
         .knexQuery()
         .table(table)
@@ -3969,7 +3974,10 @@ export class InboxManager {
       await trx
         .from(table)
         .where('id', row.id)
-        .update({ settings: JSON.stringify(next), updated_at: sqlDateTime(trx, new Date()) })
+        .update({
+          settings: JSON.stringify(next),
+          updated_at: sqlDateTime(trx, new Date(this.#now())),
+        })
     }
     return previous
   }
@@ -4008,9 +4016,9 @@ export class InboxManager {
     if (filter === 'archived') {
       query.whereNotNull('archived_at')
     } else if (filter === 'snoozed') {
-      whereSnoozed(query)
+      whereSnoozed(query, new Date(this.#now()))
     } else {
-      whereActive(query)
+      whereActive(query, new Date(this.#now()))
       if (filter === 'unread') query.whereNull('read_at')
     }
     if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
@@ -4240,7 +4248,10 @@ export class InboxManager {
   ): Promise<string[]> {
     const affected = await this.db.transaction(async (trx) => {
       // The inbox on screen: snoozed items are out of it, and stay as they are.
-      const query = this.#pending(whereActive(inboxQuery(target, trx)), action)
+      const query = this.#pending(
+        whereActive(inboxQuery(target, trx), new Date(this.#now())),
+        action
+      )
       if (opts.before) query.where('id', '<=', opts.before)
       // "Archive read" (the reference's `archiveAll({ onlyRead })`): what
       // the user already dealt with goes, the unread stay in the way.
@@ -4270,7 +4281,7 @@ export class InboxManager {
     exceptUid?: string
   ): Promise<boolean> {
     const id = await this.#onLockedRow(target, ref, null, async (trx, row) => {
-      const now = new Date()
+      const now = new Date(this.#now())
       const stamp = sqlDateTime(trx, now)
       const stored = completedResult(result, now)
       const updated = await this.#ownRow(trx, target, row.id).update({
@@ -4316,7 +4327,7 @@ export class InboxManager {
             }
       const updated = await this.#ownRow(trx, target, row.id).update({
         ...columns,
-        updated_at: sqlDateTime(trx, new Date()),
+        updated_at: sqlDateTime(trx, new Date(this.#now())),
       })
       return affectedRows(updated) === 1 ? row.id : MOVED
     })
@@ -4358,7 +4369,7 @@ export class InboxManager {
     const id = await this.#onLockedRow(target, ref, withResult, async (trx, row) => {
       const reverted = await this.#ownRow(trx, target, row.id)
         .whereNotNull('result')
-        .update({ result: null, updated_at: sqlDateTime(trx, new Date()) })
+        .update({ result: null, updated_at: sqlDateTime(trx, new Date(this.#now())) })
       return affectedRows(reverted) === 1 ? row.id : MOVED
     })
     if (id === null) return false
@@ -4452,7 +4463,7 @@ export class InboxManager {
   ): Promise<number> {
     if (typeof message !== 'function') checkMessageFields(message)
     return this.#forEveryOwner(key, 'update', async (trx, rows) => {
-      const stamp = sqlDateTime(trx, new Date())
+      const stamp = sqlDateTime(trx, new Date(this.#now()))
       const done: InboxNotification[] = []
       for (const seen of rows) {
         const row = await this.#lockByKey(trx, seen, key)
@@ -4506,7 +4517,7 @@ export class InboxManager {
     result: { action?: number | null; message?: string | null }
   ): Promise<number> {
     return this.#forEveryOwner(key, 'complete', async (trx, rows) => {
-      const now = new Date()
+      const now = new Date(this.#now())
       const stamp = sqlDateTime(trx, now)
       const stored = JSON.stringify(completedResult(result, now))
       const done: InboxNotification[] = []
@@ -4535,7 +4546,7 @@ export class InboxManager {
    */
   async revertResultAll(key: string): Promise<number> {
     return this.#forEveryOwner(key, 'update', async (trx, rows) => {
-      const stamp = sqlDateTime(trx, new Date())
+      const stamp = sqlDateTime(trx, new Date(this.#now()))
       const done: InboxNotification[] = []
       for (const seen of rows) {
         const row = await this.#lockByKey(trx, seen, key)
@@ -4938,7 +4949,7 @@ export class InboxManager {
   ): Promise<string[]> {
     const rows = await query.select('id').orderBy('id', 'asc')
     const ids = rows.map((row) => row.id)
-    const stamp = sqlDateTime(trx, new Date())
+    const stamp = sqlDateTime(trx, new Date(this.#now()))
 
     const changes: Record<ChangeAction, Record<string, unknown> | null> = {
       read: {

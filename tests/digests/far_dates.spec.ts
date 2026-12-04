@@ -1,5 +1,7 @@
 import { test } from '@japa/runner'
 
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { parseSqlDateTime } from '../../src/inbox/inbox_query.js'
 import { closeHoldApps, holdApp, InvoicePaid, me, member } from './hold_app.js'
 
 /**
@@ -28,5 +30,48 @@ test.group('dates past 2038 (final review, ruling M-9)', (group) => {
     assert.isDefined(row)
     const stored = await manager.find(me, row.id)
     assert.equal(stored?.createdAt.toMillis(), Date.parse('2039-03-02T10:00:00Z'))
+  })
+})
+
+/**
+ * Final review Minor 7: every stamp the manager writes comes from its own
+ * clock (`setClock`), never the process's, so a rule that compares them
+ * (prune by the manager's clock against a `read_at`) reads one time.
+ */
+test.group("stamps from the manager's clock (final review Minor 7)", (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a frequency save, a settings rewrite, a mute, a read or a
+  // collapse window is stamped with the process's clock.
+  test('saves, mutes, reads and collapse windows take the manager clock', async ({ assert }) => {
+    const { db, manager } = await holdApp()
+    const at = Date.parse('2027-01-13T10:00:00Z')
+    const client = db.connection()
+    const time = (value: unknown) => parseSqlDateTime(client, value)?.getTime()
+
+    await manager.savePreferences(me, {
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true },
+      timezone: 'Europe/Paris',
+    })
+    await manager.pause(me, new Date('2027-01-13T12:00:00Z'))
+    await manager.mute(me, 'thread-1')
+    const row = await manager.store(
+      me,
+      InboxMessage.make('Joined').type('joined').group('team').collapse(30)
+    )
+    await manager.mark(me, [row!.id], 'read')
+
+    const preferences = await client.from('inbox_preferences').select('created_at', 'updated_at')
+    assert.isAbove(preferences.length, 0)
+    for (const stored of preferences) {
+      assert.equal(time(stored.created_at), at)
+      assert.equal(time(stored.updated_at), at)
+    }
+    const [mute] = await client.from('inbox_mutes').select('created_at')
+    assert.equal(time(mute.created_at), at)
+    const [stored] = await client.from('inbox_notifications').select('read_at', 'collapses_until')
+    assert.equal(time(stored.read_at), at)
+    assert.equal(time(stored.collapses_until), at + 30 * 60 * 1000)
   })
 })
