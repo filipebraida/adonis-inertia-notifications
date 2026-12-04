@@ -4264,11 +4264,16 @@ export class InboxManager {
     id: string,
     scope?: AnnouncementScope | null
   ): Promise<InboxEntry | null> {
-    const row = await this.findByAnyId(target, id)
-    if (row) return { kind: 'notification', row }
+    // The exact id, then an announcement, then the previous ids (a scan
+    // of the newest rows): an announcement id is never a previous id, so
+    // "a notification first" holds without paying the scan for it.
+    const current = await this.find(target, id)
+    if (current) return { kind: 'notification', row: current }
     const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
     const announcement = await this.announcements.findVisible(target, id, read)
-    return announcement ? { kind: 'announcement', row: announcement } : null
+    if (announcement) return { kind: 'announcement', row: announcement }
+    const row = await this.#findByPreviousId(target, id)
+    return row ? { kind: 'notification', row } : null
   }
 
   find(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
@@ -4294,6 +4299,16 @@ export class InboxManager {
     const owned = () => (opts.anyTenant ? personQuery(target) : inboxQuery(target))
     const current = await owned().where('id', id).first()
     if (current) return current
+    return this.#findByPreviousId(target, id, opts)
+  }
+
+  /** `findByAnyId` past the exact id: a previous id among the owner's newest rows. */
+  async #findByPreviousId(
+    target: NotifiableRef,
+    id: string,
+    opts: { anyTenant?: boolean } = {}
+  ): Promise<InboxNotification | null> {
+    const owned = () => (opts.anyTenant ? personQuery(target) : inboxQuery(target))
     // Only the two columns the scan needs: `data` can be large, and only
     // the one row that matches is read whole.
     const recent = await owned()

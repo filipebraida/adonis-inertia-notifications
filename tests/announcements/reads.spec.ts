@@ -187,7 +187,7 @@ test.group('announcements | off costs nothing', (group) => {
   })
 
   // Fails if any read asks the announcements tables (or anything more) while off.
-  test('counts read one statement, page() four, and none names an announcement table', async ({
+  test('counts read one statement, page() three, and none names an announcement table', async ({
     assert: t,
   }) => {
     const { manager, notify, sqlOf } = await setup(OFF)
@@ -462,6 +462,20 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.isNull(await manager.findEntry(me, expiring))
     await manager.announcements.withdraw(a)
     t.isNull(await manager.findEntry(me, a))
+  })
+
+  // Task 2 review m-5: fails if an announcement is looked for only after
+  // the scan of the previous ids (an announcement id is never one of them).
+  test('findEntry finds an announcement before scanning previous ids, and still finds a previous id', async ({
+    assert: t,
+  }) => {
+    const { manager, publish, sqlOf } = await setup()
+    const a = await publish('a')
+    const scope = await manager.announcements.scopeFor(me)
+    const queries = await sqlOf(() => manager.findEntry(me, a, scope))
+    t.lengthOf(queries, 2, queries.join('\n'))
+    t.notMatch(queries.join('\n'), /collapsed/)
+    t.isNull(await manager.findEntry(me, 'nope', scope))
   })
 
   test('page() renders the announcements in their place, serialized, and builds the scope once', async ({
