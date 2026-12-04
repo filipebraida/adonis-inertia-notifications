@@ -1658,8 +1658,11 @@ and Facteur channel names, plus `'push'` for the message's web push
 the mail and the push. Seeing it in the list, archiving or snoozing it is
 not reading: the mail still goes (an archived row, or one still snoozed, is not pushed). A
 notification removed since sends nothing. One replaced by a later send of
-its `key()` sends nothing for the first one only when that later send's
-own mail is waiting on the same channel (it goes at its own time). A category or channel switched off since, or a
+its `key()` (or collapsed into the same row) sends nothing for the first
+one only when a later send's own mail is still waiting on the same channel
+(it goes at its own time), whatever was sent after it. A waiting push
+follows the same rule: a later store that pushed nothing (quiet, over the
+throttle, during a pause) leaves it to go. A category or channel switched off since, or a
 thread muted since, leaves it out. A pause or the hours at that moment
 move the mail to their end. If your class's `shouldSend()` answers `false`
 when it is sent again, the mail is dropped quietly. A failure is tried
@@ -1680,9 +1683,14 @@ params JSON would change; a send whose inbox target comes only from
   mail waiting on that channel. A later send that mailed **at once** (a
   locked category, `critical`, `{ hold: false }`, a wait it could not
   keep) leaves the first mail waiting, and it still goes if the item is
-  unread: two mails rather than none. A later send that mailed nothing
-  (`.via()` without the mail, Facteur's own preferences turning it off)
-  keeps the first mail too.
+  unread: two mails rather than none. The same when the later send's own
+  held mail **already went** (a shorter wait, or hours that opened before
+  the first mail was due): no evidence is left, and the first mail goes
+  too. A later send that mailed nothing (`.via()` without the mail,
+  Facteur's own preferences turning it off) keeps the first mail too.
+- A push the same way: when a later send of the row pushed at once, the
+  earlier waiting push still goes if the item is unread. Both carry the
+  item's tag, so on the device the second replaces the first.
 
 ### Time zones
 

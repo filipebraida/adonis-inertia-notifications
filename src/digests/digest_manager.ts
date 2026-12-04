@@ -126,10 +126,12 @@ export type DigestHost = {
   localeOf(owner: { type: string; id: string }): Promise<string | undefined>
   /**
    * Sends a held push as `inbox.push.deliver(job)` does (the row read
-   * again: read, archived, removed or quiet pushes nothing), but throws
-   * when that fails, so the item is tried again later. Nothing while push is off.
+   * again: read, archived or removed pushes nothing), but throws when that
+   * fails, so the item is tried again later. Nothing while push is off.
+   * `held`: the row's quiet flags are skipped (Task 12 review M-3): they
+   * tell of the row's newest arrival, and this push's own was not quiet.
    */
-  deliverPush(job: PushJob): Promise<void>
+  deliverPush(job: PushJob, held?: boolean): Promise<void>
 }
 
 /** The part of Facteur the sender uses. */
@@ -183,9 +185,9 @@ type PersonState = {
  */
 function laterSendOf(link: HeldLink, sendId: string, channel: string): string | null {
   if (link.state !== 'row' || link.current) return null
-  // A push: any later store of the row pushes on its own. Another channel:
-  // only a later send meant to run that channel (Task 9 review m-4), so a
-  // store that mails nothing keeps a waiting mail.
+  // A push: any later store of the row. Another channel: only a later send
+  // meant to run that channel (Task 9 review m-4). Only a gate: the held
+  // rows then say whether that send still waits (Task 12 review M-1, M-3).
   const newest =
     channel === PUSH_CHANNEL
       ? link.row.collapsed?.send
@@ -852,8 +854,13 @@ export class DigestManager {
       if (fresh === null) return
       context.people.set(JSON.stringify([owner.type, owner.id]), Promise.resolve(fresh))
     }
+    // Read once, before any of them goes: a later send's push that goes
+    // first in this run is still evidence for an earlier one.
+    const evidence = pushes.length === 0 ? [] : await this.#laterHeld(context.client, owner, pushes)
     for (const item of pushes) {
-      if (await this.#stillMine(context, owner, item)) await this.#sendPush(context, owner, item)
+      if (await this.#stillMine(context, owner, item)) {
+        await this.#sendPush(context, owner, item, evidence)
+      }
     }
     if (held.length === 0) return
 
@@ -971,13 +978,13 @@ export class DigestManager {
    * try. A device's own failure is the push sender's, logged there and
    * not tried again, as for a push sent at once.
    */
-  async #sendPush(context: RunContext, owner: NotifiableRef, item: HeldItem) {
+  async #sendPush(context: RunContext, owner: NotifiableRef, item: HeldItem, evidence: HeldSend[]) {
     const { run } = context
     context.handled.add(item.id)
     let job: PushJob | null
     try {
-      job = await this.#heldPushJob(context, owner, item)
-      if (job !== null) await this.host.deliverPush(job)
+      job = await this.#heldPushJob(context, owner, item, evidence)
+      if (job !== null) await this.host.deliverPush(job, true)
     } catch (error) {
       run.failed++
       this.#log(
@@ -1018,15 +1025,16 @@ export class DigestManager {
    * The job of a held push as it goes now, or `null` when it must not go
    * (Task 8 review I-1 and m-1): its row found again by the send (a wake
    * from snooze gave it a new id, which the job then takes), and nothing
-   * when the row is gone, a later send of its key took it over (that one
-   * pushes on its own), it is still snoozed, or its thread was muted
+   * when the row is gone, a later send of its row took it over (its own
+   * push waits too), it is still snoozed, or its thread was muted
    * (unless a mention). The runner checks the rest (read, archived, quiet,
    * the push preference).
    */
   async #heldPushJob(
     context: RunContext,
     owner: NotifiableRef,
-    item: HeldItem
+    item: HeldItem,
+    evidence: HeldSend[]
   ): Promise<PushJob | null> {
     const job = item.data as unknown as PushJob
     const links = await this.host.linkHeld(
@@ -1035,14 +1043,17 @@ export class DigestManager {
       context.client
     )
     const link = links.get(item.sendId)
+    if (link === undefined || link.state === 'gone') return null
+    const row = link.row
+    // A later send of the row takes the push over only when its own push
+    // waits too (Task 12 review M-3, the mail's rule): a later store that
+    // pushed nothing (quiet) leaves this one to go.
     if (
-      link === undefined ||
-      link.state === 'gone' ||
-      laterSendOf(link, item.sendId, PUSH_CHANNEL) !== null
+      laterSendOf(link, item.sendId, PUSH_CHANNEL) !== null &&
+      evidence.some((other) => takesOver(other, item, row))
     ) {
       return null
     }
-    const row = link.row
     const until = row.snoozedUntil?.toMillis()
     if (until !== undefined && until > this.#current(context).getTime()) return null
     if (row.groupKey !== null && !item.mention && this.config.actions.mute) {

@@ -788,8 +788,8 @@ export class InboxManager {
       localeOf: (owner) => this.localeOf(owner),
       // `inbox.push.deliver(job)`'s runner, without its catch: a failure
       // (the row's read, say) reaches the sender, which tries again later.
-      deliverPush: async (job) => {
-        if (this.push.enabled) await this.#deliverJob(job)
+      deliverPush: async (job, held) => {
+        if (this.push.enabled) await this.#deliverJob(job, held === true)
       },
     })
   }
@@ -1449,18 +1449,20 @@ export class InboxManager {
    * or archived pushes nothing, nor one that arrived quietly (`quiet`, a
    * pause, over the throttle: the flags it was stored with), nor one whose
    * owner's push preference is off now (unless the row's category is
-   * locked, read here, or the job says the send was `critical`).
+   * locked, read here, or the job says the send was `critical`). A push
+   * held for `unlessReadWithin()` skips the quiet flags (`held`).
    */
-  async #deliverJob(job: PushJob): Promise<void> {
+  async #deliverJob(job: PushJob, held = false): Promise<void> {
     const target: NotifiableRef = { type: job.owner.type, id: job.owner.id, tenantId: job.tenantId }
     const client = await this.#connectionAfterCommit()
     const row = await InboxNotification.query({ client })
       .where(ownerScope(target))
       .where('id', job.id)
       .first()
-    if (!row || row.readAt !== null || row.archivedAt !== null || row.quiet || row.throttled) {
-      return
-    }
+    if (!row || row.readAt !== null || row.archivedAt !== null) return
+    // A held push (Task 12 review M-3): the flags tell of the row's newest
+    // arrival, a later quiet store of its key, not of this push's own.
+    if (!held && (row.quiet || row.throttled)) return
     const exempt = job.critical || isLockedCategory(this.config.categories, row.category)
     if (!exempt && !(await this.#pushAllowed(client, target, row, undefined))) return
     await this.push.deliverRow(target, row)

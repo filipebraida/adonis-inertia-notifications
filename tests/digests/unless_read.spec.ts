@@ -221,6 +221,23 @@ test.group('unlessReadWithin | push', (group) => {
     assert.equal(pushed[0].notification.data.id, later!.id)
   })
 
+  // Task 12 review M-3 (ruling). Fails if a later store of the key that
+  // pushed nothing (quiet: the throttle, `.quiet()`, a pause) drops the
+  // waiting push: the row is unread and nobody else pushes it.
+  test('a later quiet store of its key keeps the waiting push', async ({ assert }) => {
+    const { manager, device, pushedTo, sendDue } = await pushWaits()
+    const phone = await device(me)
+    await manager.store(me, comment('first').key('k').unlessReadWithin(30, ['push']))
+    const later = await manager.store(me, comment('second').key('k').quiet())
+    await manager.push.settled()
+    assert.lengthOf(pushedTo(phone), 0)
+
+    await sendDue('2027-01-13T10:31:00Z')
+    const pushed = pushedTo(phone)
+    assert.lengthOf(pushed, 1)
+    assert.equal(pushed[0].notification.data.id, later!.id)
+  })
+
   // Task 9 review m-5. Fails if two sends of one key, stored in the other
   // order than their send ids were minted (the row then takes a third id),
   // both push when their waits end: one push for the row, the later send's.
