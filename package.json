@@ -109,6 +109,7 @@
     "@inertiajs/core": "^3.11.0",
     "@inertiajs/react": "^3.11.0",
     "@vinejs/vine": "^4.0.0",
+    "luxon": "^3.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -132,6 +133,9 @@
       "optional": true
     },
     "@inertiajs/react": {
+      "optional": true
+    },
+    "luxon": {
       "optional": true
     },
     "react": {
@@ -186,6 +190,7 @@
     "@adonisjs/inertia": "^5.0.6",
     "@adonisjs/limiter": "^3.1.0",
     "@adonisjs/lucid": "^22.0.0",
+    "@adonisjs/mail": "^10.4.1",
     "@adonisjs/prettier-config": "^1.5.0",
     "@adonisjs/session": "^8.4.0",
     "@adonisjs/transmit": "^3.0.3",

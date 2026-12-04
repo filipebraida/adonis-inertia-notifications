@@ -6,6 +6,8 @@ import type { ApplicationService } from '@adonisjs/core/types'
 
 import { defineConfig, PUSH_CHANNEL, pushWithoutKeys } from '../src/define_config.js'
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
+import { loadLuxon } from '../src/digests/luxon.js'
+import { InboxDigestItem } from '../src/digests/models/inbox_digest_item.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
@@ -47,7 +49,9 @@ export default class NotificationsProvider {
     InboxMute.table = manager.config.mutesTable
     InboxPreference.table = manager.config.preferencesTable
     PushSubscription.table = manager.config.pushTable
+    InboxDigestItem.table = manager.config.digestTable
     await this.#checkTabMeta(manager)
+    await this.#wireLuxon(manager)
     await this.#warnUnknownChannels(manager)
     await this.#wireThrottle(manager)
     await this.#wirePush(manager)
@@ -161,6 +165,17 @@ export default class NotificationsProvider {
       ])
     }
     manager.setThrottle(createThrottle(limiter, { throttle, throttleStore }))
+  }
+
+  /**
+   * Luxon is an optional peer (decision 10 of Stage 6), needed only by the
+   * time math of digests and notification hours: imported at boot while
+   * either is on, so a missing install fails here rather than on the first
+   * send, and never imported otherwise.
+   */
+  async #wireLuxon(manager: InboxManager) {
+    if (manager.config.digests === null && manager.config.notificationHours === null) return
+    await loadLuxon()
   }
 
   /**

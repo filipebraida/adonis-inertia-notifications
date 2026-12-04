@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { test } from '@japa/runner'
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import { Secret } from '@adonisjs/core/helpers'
@@ -8,6 +9,7 @@ import { defineConfig as defineLucidConfig } from '@adonisjs/lucid'
 import NotificationsProvider from '../providers/notifications_provider.ts'
 import { generateVapidKeys } from '../src/push/keys.ts'
 import { defineConfig } from '../src/define_config.ts'
+import { setLuxonImporter } from '../src/digests/luxon.ts'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
 import type { InboxConfig } from '../src/types.ts'
 import { BASE_URL, setupApp, teardownApp } from './helpers.js'
@@ -373,5 +375,60 @@ test.group('NotificationsProvider | throttle and @adonisjs/limiter', () => {
       () => bootWithLimiter({ ...throttle, throttleStore: 'redis' }, fakeLimiter),
       /throttleStore "redis" is not a store of config\/limiter.ts/
     )
+  })
+})
+
+// Stage 6, Task 1 (decision 10): luxon is an optional peer, imported only
+// while digests or notification hours are on.
+test.group('NotificationsProvider | luxon', (group) => {
+  group.each.teardown(() => setLuxonImporter(null))
+
+  const digests: InboxConfig = {
+    categories: { team: { label: 'Team', digest: true } },
+    preferences: { channels: { inbox: {}, mail: {} } },
+    digests: { url: 'https://app.acme.test', notifiableOf: () => null },
+  }
+
+  test('digests or hours without luxon fail at boot, saying how to install it', async ({
+    assert,
+  }) => {
+    setLuxonImporter(async () => {
+      throw Object.assign(new Error("Cannot find package 'luxon'"), {
+        code: 'ERR_MODULE_NOT_FOUND',
+      })
+    })
+    for (const inbox of [digests, { notificationHours: {} }] as InboxConfig[]) {
+      const error = await bootWithLimiter(inbox).then(
+        () => null,
+        (reason) => reason
+      )
+      assert.equal(error?.code, 'E_INBOX_INVALID_CONFIG', JSON.stringify(Object.keys(inbox)))
+      assert.include(error?.message, 'luxon')
+      assert.include(error?.message, 'install luxon')
+    }
+  })
+
+  test('without digests or hours luxon is never imported', async ({ assert }) => {
+    let imported = 0
+    setLuxonImporter(async () => {
+      imported++
+      throw new Error('luxon was imported')
+    })
+    await assert.doesNotReject(() => bootWithLimiter({}))
+    await assert.doesNotReject(() => bootWithLimiter({ notificationHours: false }))
+    assert.equal(imported, 0)
+  })
+
+  test('the package declares luxon as an optional peer', async ({ assert }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.equal(pkg.peerDependencies.luxon, '^3.0.0')
+    assert.deepEqual(pkg.peerDependenciesMeta.luxon, { optional: true })
+    // Decision 24: mail only to test the default digest mail.
+    assert.property(pkg.devDependencies, '@adonisjs/mail')
+    assert.notProperty(pkg.dependencies, '@adonisjs/mail')
+  })
+
+  test('digests and hours boot with luxon installed', async ({ assert }) => {
+    await assert.doesNotReject(() => bootWithLimiter({ ...digests, notificationHours: {} }))
   })
 })
