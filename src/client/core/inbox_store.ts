@@ -2503,8 +2503,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let announcementsOn = false
 
   /**
-   * Brings back the loaded announcements whose snooze ended (by the wake's
-   * clock): the same id, without the snooze, placed in every view where it
+   * Brings back the loaded announcements whose snooze ended (by the
+   * server's clock): the same id, without the snooze, placed in every view where it
    * sorts (out of the snoozed list, into the inbox lists in its place).
    * How many came back.
    */
