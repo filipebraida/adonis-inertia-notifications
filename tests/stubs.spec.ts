@@ -214,6 +214,7 @@ test.group('stubs', () => {
     assert.include(output, '//   audiences: {')
     assert.include(output, '//   broadcast: false,')
     assert.include(output, '//   spread: 1000,')
+    assert.include(output, '//   audienceTimeout: 1000,')
     assert.include(output, "// announcementsTable: 'inbox_announcements'")
     assert.include(output, "// announcementStatesTable: 'inbox_announcement_states'")
     assert.notMatch(output, /^\s*announcements:/m)

@@ -325,6 +325,13 @@ export interface InboxAnnouncementsConfig {
    * crowd of tabs does not ask at once. Defaults to 1000.
    */
   spread?: number
+  /**
+   * How long one call of an audience may take, in milliseconds (1 to
+   * 60000). One that has not answered by then hides its announcements
+   * from that owner for that read, as one that throws, and is logged; its
+   * late answer is dropped. Defaults to 1000.
+   */
+  audienceTimeout?: number
 }
 
 /** `announcements` with its defaults filled in. */
@@ -332,6 +339,7 @@ export interface ResolvedInboxAnnouncements {
   audiences: Record<string, InboxAudience>
   broadcast: boolean
   spread: number
+  audienceTimeout: number
 }
 
 export interface InboxNotificationHoursConfig {

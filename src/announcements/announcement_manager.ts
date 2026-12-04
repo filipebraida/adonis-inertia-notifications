@@ -528,7 +528,9 @@ export class AnnouncementManager {
     const audiences =
       stored.length === 0
         ? []
-        : await evaluateAudiences(stored, settings.audiences, target, this.logger, this.#warned)
+        : await evaluateAudiences(stored, settings.audiences, target, this.logger, this.#warned, {
+            timeout: settings.audienceTimeout,
+          })
     const categories = [
       ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
     ]

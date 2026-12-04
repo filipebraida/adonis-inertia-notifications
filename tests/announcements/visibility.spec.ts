@@ -1,6 +1,11 @@
 import { test } from '@japa/runner'
 
-import { evaluateAudiences, ONCE_LOG_TTL, OnceLog } from '../../src/announcements/audiences.js'
+import {
+  AUDIENCE_CONCURRENCY,
+  evaluateAudiences,
+  ONCE_LOG_TTL,
+  OnceLog,
+} from '../../src/announcements/audiences.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -249,6 +254,86 @@ test.group('announcements | who sees what', (group) => {
     await evaluateAudiences(['third'], config, me, logger as never)
     await evaluateAudiences(['third'], config, me, logger as never)
     assert.deepEqual(warnings.slice(-2), ['third', 'third'])
+  })
+
+  // Final review A, I-1. Fails if a predicate that never answers stalls the
+  // read (every page, every action, a send's counts), if a late answer is
+  // taken, or if its timer outlives the read.
+  test('a predicate that does not answer in time is hidden and warned as one that threw', async ({
+    assert,
+  }) => {
+    const warnings: Array<[Record<string, unknown>, string]> = []
+    const logger = {
+      warn: (fields: Record<string, unknown>, text: string) => warnings.push([fields, text]),
+    }
+    let late!: (v: boolean) => void
+    const config: Record<string, InboxAudience> = {
+      hangs: () => new Promise<boolean>(() => {}),
+      slow: () => new Promise<boolean>((r) => (late = r)),
+      quick: () => true,
+    }
+    const started = Date.now()
+    const seen = await evaluateAudiences(
+      ['hangs:secret-param', 'slow', 'quick'],
+      config,
+      me,
+      logger as never,
+      undefined,
+      { timeout: 30 }
+    )
+    assert.isBelow(Date.now() - started, 1000)
+    assert.deepEqual(seen, ['quick'])
+    assert.deepEqual(warnings.map(([f]) => f.audience).sort(), ['hangs', 'slow'])
+    assert.notInclude(JSON.stringify(warnings), 'secret-param')
+    // The answer after the bound changes nothing.
+    late(true)
+    await new Promise((r) => setTimeout(r, 5))
+    assert.deepEqual(seen, ['quick'])
+  })
+
+  // Final review A, I-1. Fails if the manager does not pass the config's
+  // `audienceTimeout` on: a read would wait the default (or forever).
+  test('a read waits for an audience at most announcements.audienceTimeout', async ({ assert }) => {
+    const { manager, publish, warned } = await setup({
+      ...CONFIG,
+      announcements: {
+        audiences: { ...audiences, hangs: () => new Promise<boolean>(() => {}) },
+        audienceTimeout: 20,
+      },
+    })
+    await publish('for nobody in time', { audience: 'hangs' })
+    await publish('for everyone')
+    const started = Date.now()
+    const page = await manager.announcements.visibleTo(me)
+    assert.isBelow(Date.now() - started, 900)
+    assert.deepEqual(
+      page.map((a) => a.data.title),
+      ['for everyone']
+    )
+    assert.lengthOf(warned, 1)
+  })
+
+  // Final review A, I-1. Fails if every distinct audience (one per team,
+  // say) is asked at once: a read of 300 starts 300 queries of the app.
+  test('the predicates run a few at a time', async ({ assert }) => {
+    let running = 0
+    let most = 0
+    const config: Record<string, InboxAudience> = {
+      team: async () => {
+        running++
+        most = Math.max(most, running)
+        await new Promise((r) => setTimeout(r, 1))
+        running--
+        return true
+      },
+    }
+    const stored = Array.from({ length: 40 }, (_, i) => `team:${i}`)
+    const seen = await evaluateAudiences(stored, config, me, undefined, undefined, {
+      timeout: 1000,
+    })
+    assert.lengthOf(seen, 40)
+    assert.isAtMost(most, AUDIENCE_CONCURRENCY)
+    assert.isAbove(most, 1)
   })
 
   // Task 2 review m-8: a predicate broken for good is logged again after an

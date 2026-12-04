@@ -1,5 +1,6 @@
 import { E_INBOX_INVALID_CONFIG } from './errors.js'
 import { decodeBase64Url } from './push/keys.js'
+import { DEFAULT_AUDIENCE_TIMEOUT } from './announcements/audiences.js'
 import type {
   InboxCategoryFilterEntry,
   InboxConfig,
@@ -1004,6 +1005,9 @@ export const MAX_AUDIENCE_NAME = 100
 /** The most a tab waits before it fetches a broadcast announcement, in ms. */
 export const MAX_ANNOUNCEMENT_SPREAD = 60_000
 
+/** The longest `announcements.audienceTimeout`, in ms. */
+export const MAX_AUDIENCE_TIMEOUT = 60_000
+
 /**
  * The announcements block with its defaults, and what is wrong with it:
  * `null` while off (decision 11 of Stage 7).
@@ -1019,7 +1023,9 @@ function resolveAnnouncements(given: InboxConfig['announcements'] | null): {
   if (!isPlainObject(given)) {
     return {
       announcements: null,
-      problems: ['"announcements" must be false or { audiences?, broadcast?, spread? }'],
+      problems: [
+        '"announcements" must be false or { audiences?, broadcast?, spread?, audienceTimeout? }',
+      ],
     }
   }
   const problems: string[] = []
@@ -1073,8 +1079,24 @@ function resolveAnnouncements(given: InboxConfig['announcements'] | null): {
       `"announcements.spread" must be whole milliseconds from 0 to ${MAX_ANNOUNCEMENT_SPREAD}`
     )
   }
+  const audienceTimeout: unknown = given.audienceTimeout ?? DEFAULT_AUDIENCE_TIMEOUT
+  if (
+    typeof audienceTimeout !== 'number' ||
+    !Number.isInteger(audienceTimeout) ||
+    audienceTimeout < 1 ||
+    audienceTimeout > MAX_AUDIENCE_TIMEOUT
+  ) {
+    problems.push(
+      `"announcements.audienceTimeout" must be whole milliseconds from 1 to ${MAX_AUDIENCE_TIMEOUT}`
+    )
+  }
   return {
-    announcements: { audiences, broadcast: broadcast === true, spread: Number(spread) },
+    announcements: {
+      audiences,
+      broadcast: broadcast === true,
+      spread: Number(spread),
+      audienceTimeout: Number(audienceTimeout),
+    },
     problems,
   }
 }

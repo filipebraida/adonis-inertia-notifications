@@ -1567,14 +1567,25 @@ test.group('defineConfig | announcements', () => {
       audiences: {},
       broadcast: false,
       spread: 1000,
+      audienceTimeout: 1000,
     })
   })
 
   test('keeps what is given', ({ assert }) => {
     const resolved = defineConfig({
-      announcements: { audiences: { admins, team }, broadcast: true, spread: 0 },
+      announcements: {
+        audiences: { admins, team },
+        broadcast: true,
+        spread: 0,
+        audienceTimeout: 250,
+      },
     }).announcements
-    assert.deepEqual(resolved, { audiences: { admins, team }, broadcast: true, spread: 0 })
+    assert.deepEqual(resolved, {
+      audiences: { admins, team },
+      broadcast: true,
+      spread: 0,
+      audienceTimeout: 250,
+    })
     assert.strictEqual(resolved!.audiences.admins, admins)
     assert.equal(defineConfig({ announcements: { spread: 60_000 } }).announcements!.spread, 60_000)
   })
@@ -1636,6 +1647,24 @@ test.group('defineConfig | announcements', () => {
         String(spread)
       )
     }
+  })
+
+  // Final review A, I-1: a predicate that never answers would stall every
+  // read; its wait is bounded, and the bound is checked at boot.
+  test('refuses an audienceTimeout that is not whole milliseconds from 1 to 60000', ({
+    assert,
+  }) => {
+    for (const audienceTimeout of [0, -1, 60_001, 1.5, '1000', Number.NaN, Infinity]) {
+      assert.include(
+        problemOf({ announcements: { audienceTimeout } }),
+        '"announcements.audienceTimeout"',
+        String(audienceTimeout)
+      )
+    }
+    assert.equal(
+      defineConfig({ announcements: { audienceTimeout: 60_000 } }).announcements!.audienceTimeout,
+      60_000
+    )
   })
 
   test('refuses options of the wrong shape, naming the key', ({ assert }) => {

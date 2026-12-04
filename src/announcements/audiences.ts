@@ -108,7 +108,35 @@ export class OnceLog {
 }
 
 /** How an audience failed, part of what the once-log keys it by. */
-type AudienceFailure = 'missing' | 'threw' | 'answered'
+type AudienceFailure = 'missing' | 'threw' | 'timedOut' | 'answered'
+
+/**
+ * How many predicates one read runs at the same time: the distinct
+ * audiences are unbounded (`['team', id]`), and each call may be a query
+ * of the app (Final review A, I-1).
+ */
+export const AUDIENCE_CONCURRENCY = 8
+
+/** The default of `announcements.audienceTimeout`, in ms. */
+export const DEFAULT_AUDIENCE_TIMEOUT = 1000
+
+const TIMED_OUT = Symbol('timed out')
+
+/**
+ * `answer`, or `TIMED_OUT` once `ms` passed first; the timer is cleared
+ * either way, and an answer after it is dropped.
+ */
+async function within<T>(answer: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms)
+  })
+  try {
+    return await Promise.race([answer, bound])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 /**
  * Logs with identifiers only (never the parameters), once per name and
@@ -131,23 +159,26 @@ function warn(
 
 /**
  * The stored audiences (each once) that include `owner`, by calling each
- * one's predicate of the config once, all at the same time. Fails closed
- * (decision 2): an audience whose name is no longer in the config, whose
- * predicate throws, or answers anything but `true` or `false` (`'true'`,
- * `1`, `undefined`) does not include the owner, and is logged as a `warn`
- * with the audience's name and the owner only, never its parameters:
- * once an hour per name and way of failing with `once` (the manager's),
- * else on every call.
+ * one's predicate of the config once, `AUDIENCE_CONCURRENCY` at a time,
+ * each within `timeout` ms. Fails closed (decision 2): an audience whose
+ * name is no longer in the config, whose predicate throws, does not answer
+ * within `timeout` (its late answer is dropped), or answers anything but
+ * `true` or `false` (`'true'`, `1`, `undefined`) does not include the
+ * owner, and is logged as a `warn` with the audience's name and the owner
+ * only, never its parameters: once an hour per name and way of failing
+ * with `once` (the manager's), else on every call.
  */
 export async function evaluateAudiences(
   stored: string[],
   audiences: Record<string, InboxAudience>,
   owner: NotifiableRef,
   logger?: WarnLogger,
-  once?: OnceLog
+  once?: OnceLog,
+  options: { timeout?: number } = {}
 ): Promise<string[]> {
+  const timeout = options.timeout ?? DEFAULT_AUDIENCE_TIMEOUT
   const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
-  const checks = [...new Set(stored)].map(async (audience) => {
+  const check = async (audience: string): Promise<string | null> => {
     const { name, params } = parseAudience(audience)
     if (!Object.hasOwn(audiences, name) || typeof audiences[name] !== 'function') {
       warn(
@@ -161,7 +192,12 @@ export async function evaluateAudiences(
     }
     let included: unknown
     try {
-      included = await audiences[name](who, ...params)
+      // Called inside the promise, so a predicate that throws at once
+      // rejects it like one that rejects.
+      included = await within(
+        new Promise<unknown>((resolve) => resolve(audiences[name](who, ...params))),
+        timeout
+      )
     } catch {
       warn(
         logger,
@@ -169,6 +205,16 @@ export async function evaluateAudiences(
         'threw',
         { audience: name, owner: who },
         'adonis-inertia-notifications: an announcement audience threw; its announcements are hidden from this owner'
+      )
+      return null
+    }
+    if (included === TIMED_OUT) {
+      warn(
+        logger,
+        once,
+        'timedOut',
+        { audience: name, owner: who },
+        `adonis-inertia-notifications: an announcement audience did not answer within "announcements.audienceTimeout" (${timeout} ms); its announcements are hidden from this owner`
       )
       return null
     }
@@ -183,7 +229,18 @@ export async function evaluateAudiences(
       )
     }
     return null
-  })
-  const results = await Promise.all(checks)
+  }
+  const queue = [...new Set(stored)]
+  const results: Array<string | null> = new Array(queue.length).fill(null)
+  let next = 0
+  const worker = async () => {
+    while (next < queue.length) {
+      const index = next++
+      results[index] = await check(queue[index])
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(AUDIENCE_CONCURRENCY, queue.length) }, () => worker())
+  )
   return results.filter((audience): audience is string => audience !== null)
 }
