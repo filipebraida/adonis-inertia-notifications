@@ -2496,6 +2496,32 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return 'placed'
   }
 
+  // Whether the shared prop says announcements are on (its `announcements` key).
+  let announcementsOn = false
+
+  /**
+   * Brings back the loaded announcements whose snooze ended (by the wake's
+   * clock): the same id, without the snooze, placed in every view where it
+   * sorts (out of the snoozed list, into the inbox lists in its place).
+   * How many came back.
+   */
+  function endAnnouncementSnoozes(): number {
+    const now = clock.now()
+    const back = new Map<string, InboxItem>()
+    for (const v of views.values()) {
+      const s = vget(v)
+      for (const item of [...s.items, ...s.pending]) {
+        if (!isAnnouncement(item) || item.archivedAt !== null || back.has(item.id)) continue
+        const until = parseTime(item.snoozedUntil)
+        if (until !== null && until <= now) back.set(item.id, { ...item, snoozedUntil: null })
+      }
+    }
+    for (const item of back.values()) {
+      for (const v of liveViews()) placeItem(v, item)
+    }
+    return back.size
+  }
+
   // ---- the expiry timer (Stage 7) -----------------------------------------
 
   let expiryTimer: unknown = null
@@ -3181,6 +3207,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     cancelAnnouncements()
     disarmExpiry()
     expiredThrough = -Infinity
+    announcementsOn = false
     for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
 
@@ -3591,6 +3618,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     waking = true
     woke = false
     const before = get().counts.unread
+    // An announcement's snooze ends in place, under its id, and nothing
+    // tells it (decision 8): the loaded rows come back here.
+    const returned = endAnnouncementSnoozes()
+    const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
     try {
       // Without realtime the reload is what brings the row back, and the
       // rows below its first page are to verify: one there may be the old
@@ -3600,6 +3631,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       waking = false
     }
     if (destroyed) return
+    // With realtime, a list that never held a returning announcement learns
+    // of it only from the counts: more rows visible than it was read with,
+    // beyond those brought back above. Only while announcements are on: a
+    // notification comes back with a message.
+    const visible = get().counts.visible
+    if (realtimeLive && announcementsOn && typeof visible === 'number') {
+      for (const [v, read] of visibleBefore) {
+        if (vget(v).loaded && read !== undefined && visible > read + returned) {
+          void reloadInBackground(v)
+        }
+      }
+    }
     const now = clock.now()
     const target = wakeTarget()
     if (target !== null && target <= now) {
@@ -4005,6 +4048,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const preferences = prop.preferences === true
       if (preferences !== s.preferences) next.preferences = preferences
       const announcements = announcementsOf(prop)
+      announcementsOn = typeof prop.announcements === 'object' && prop.announcements !== null
       if (!sameList(announcements.channels, s.announcementChannels)) {
         next.announcementChannels = announcements.channels
       }

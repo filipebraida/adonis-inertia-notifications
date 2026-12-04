@@ -539,6 +539,29 @@ test.group('serializeItem and serializeAnnouncement | announcements on', () => {
     assert.isNull(serializeAnnouncement({ ...row, expiresAt: null }, null).expiresAt)
   })
 
+  // Stage 7, Task 5. Fails if an ended snooze is sent: the announcement is
+  // back in the inbox under its id (decision 8), and a client reading
+  // `snoozedUntil` would hold it as snoozed (and wake it again and again).
+  test('an announcement sends its snooze only while it runs', ({ assert }) => {
+    const until = new Date('2027-01-01T10:00:00.000Z')
+    const row: AnnouncementRow = {
+      id: 'x',
+      type: 'announcement',
+      category: null,
+      data: baseData,
+      expiresAt: null,
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      readAt: null,
+      seenAt: null,
+      archivedAt: null,
+      snoozedUntil: until,
+    }
+    const before = new Date(until.getTime() - 1)
+    assert.equal(serializeAnnouncement(row, null, [], before).snoozedUntil, until.toISOString())
+    assert.isNull(serializeAnnouncement(row, null, [], until).snoozedUntil)
+    assert.isNull(serializeAnnouncement(row, null, [], new Date(until.getTime() + 1)).snoozedUntil)
+  })
+
   test('an announcement title is translated like a notification without an actor', ({ assert }) => {
     const { translator, calls } = fakeTranslator(['announcements.welcome'])
     const row: AnnouncementRow = {

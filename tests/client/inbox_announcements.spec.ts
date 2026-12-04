@@ -472,3 +472,53 @@ test.group('Inbox store | announcements end', () => {
     assert.include(urls(), `get ${BASE}`)
   })
 })
+
+test.group('Inbox store | an announcement snooze ends', () => {
+  // Fails if the snooze of an announcement ends "on top as new" (a
+  // notification's way) or not at all in an open tab: the server keeps its
+  // id and tells nothing, so the store brings it back where it sorts.
+  test('back in its own place in the open lists, out of the snoozed one', async ({ assert }) => {
+    const until = START + 10 * SECOND
+    const snoozedAnn = announcement(C, { snoozedUntil: iso(until) })
+    const c = at({ ...counts(2, 2), wakeAt: iso(until), visible: 2 }, START)
+    const { api, state, urls, clock } = await loaded(
+      {
+        [`get ${BASE}?filter=snoozed`]: list([snoozedAnn], c),
+        [`get ${BASE}/counts`]: ok({ counts: at({ ...counts(3, 3), visible: 3 }, until + 1) }),
+      },
+      { counts: c }
+    )
+    setInboxRealtime(api, true)
+    const snoozed = api.view('snoozed')
+    await snoozed.load({ filter: 'snoozed' })
+    const before = urls().length
+    clock.advance(10 * SECOND)
+    await tick()
+    await tick()
+    assert.deepEqual(ids(state().items), [A, B, C])
+    assert.isNull(state().items[2].snoozedUntil)
+    assert.deepEqual(ids(snoozed.store.getSnapshot().items), [])
+    // The counts only: the lists already show it.
+    assert.deepEqual(urls().slice(before), [`get ${BASE}/counts`])
+    // Nothing is due any more: no wake again.
+    clock.advance(DAY)
+    await tick()
+    assert.lengthOf(urls(), before + 1)
+  })
+
+  // Fails if, with realtime live, a list that never held the snoozed
+  // announcement misses its return (no message tells it).
+  test('a list that never held it reloads when the counts show it back', async ({ assert }) => {
+    const until = START + 10 * SECOND
+    const c = at({ ...counts(2, 2), wakeAt: iso(until), visible: 2 }, START)
+    const { api, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at({ ...counts(3, 3), visible: 3 }, until + 1) }) },
+      { counts: c }
+    )
+    setInboxRealtime(api, true)
+    clock.advance(10 * SECOND)
+    await tick()
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`, `get ${BASE}`])
+  })
+})

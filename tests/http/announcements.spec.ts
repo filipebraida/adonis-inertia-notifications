@@ -285,6 +285,28 @@ test.group('HTTP | acting on announcements', (group) => {
     assert.deepEqual(again.body.change.ids, [])
   })
 
+  // Stage 7, Task 5. Fails if the list sends an ended snooze: the client
+  // would hold the announcement as snoozed in the inbox list.
+  test('an ended snooze is not sent: the announcement is back, unsnoozed', async ({ assert }) => {
+    const { get, post, publish, setNow } = await setup(CONFIG, { realClock: true })
+    const a = await publish('welcome')
+    // The route wants a time ahead of the real clock; the manager's is a day back.
+    const until = new Date(Math.floor((Date.now() + HOUR) / 1000) * 1000)
+    const snooze = await post(`/${a}/snooze`, { until: until.toISOString() })
+    assert.equal(snooze.status, 200)
+    const snoozed = await get('/?filter=snoozed')
+    assert.equal(snoozed.body.items[0].snoozedUntil, until.toISOString())
+    setNow(until.getTime() + 1000)
+    const back = await get('/')
+    assert.deepEqual(
+      back.body.items.map((i: { id: string }) => i.id),
+      [a]
+    )
+    assert.isNull(back.body.items[0].snoozedUntil)
+    const one = await get(`/${a}`)
+    assert.isNull(one.body.item.snoozedUntil)
+  })
+
   test('snooze and unsnooze an announcement', async ({ assert }) => {
     const { post, publish } = await setup(CONFIG, { realClock: true })
     const a = await publish('welcome')

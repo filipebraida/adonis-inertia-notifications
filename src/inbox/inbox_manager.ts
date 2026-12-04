@@ -4390,9 +4390,10 @@ export class InboxManager {
     const rows = entries.flatMap((entry) => (entry.kind === 'notification' ? [entry.row] : []))
     const muted = await this.mutedFor(target, rows)
     const announcements = this.config.announcements !== null
+    const now = new Date(this.#now())
     return entries.map((entry) =>
       entry.kind === 'announcement'
-        ? serializeAnnouncement(entry.row, translator, this.config.tabs)
+        ? serializeAnnouncement(entry.row, translator, this.config.tabs, now)
         : serializeItem(entry.row, translator, this.config.tabs, {
             muted: entry.row.groupKey !== null && muted.has(entry.row.groupKey),
             announcements,

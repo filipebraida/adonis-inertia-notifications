@@ -16,11 +16,16 @@ const iso = (date: Date | null) => (date ? date.toISOString() : null)
  * actor, result or mute; one delivery). `announcement: true` and its end
  * (`expiresAt`) tell the client what it is; the tag of a system
  * notification is its id.
+ *
+ * `snoozedUntil` only while the snooze runs at `now`: an ended one stays
+ * stored (decision 8) but the announcement is back in the inbox under its
+ * id, as a woken notification is (whose `snoozedUntil` is cleared).
  */
 export function serializeAnnouncement(
   row: AnnouncementRow,
   translator: Translator,
-  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = []
+  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = [],
+  now?: Date
 ): InboxItem {
   const data = row.data
   const { title, body, actions } = translatedTexts(data, translator, [], 0)
@@ -44,7 +49,10 @@ export function serializeAnnouncement(
     archivedAt: iso(row.archivedAt),
     result: null,
     createdAt: row.createdAt.toISOString(),
-    snoozedUntil: iso(row.snoozedUntil),
+    snoozedUntil:
+      row.snoozedUntil !== null && (now === undefined || row.snoozedUntil > now)
+        ? iso(row.snoozedUntil)
+        : null,
     muted: false,
     actors: [],
     actorCount: 0,
