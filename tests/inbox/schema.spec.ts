@@ -872,10 +872,12 @@ test.group('announcements tables', (group) => {
   })
 
   // Fails if an end does not come back as written: DATETIME has no 2038
-  // end on MySQL and no session zone; the spring gap of a zone with
-  // daylight saving (2027-03-28 01:30Z in London) round trips too. Read
-  // raw and through the model, and written through the model.
-  test('expires_at comes back as the same instant, past 2038 and in a spring gap', async ({
+  // end on MySQL and no session zone; an instant just after a spring
+  // forward of a zone with daylight saving (2027-03-28 01:30Z, 02:30 BST
+  // in London: a wall clock that exists once) round trips too. Read raw
+  // and through the model, and written through the model. The autumn
+  // overlap, which does not round trip everywhere, is the next test.
+  test('expires_at comes back as the same instant, past 2038 and just after a spring forward', async ({
     assert,
   }) => {
     const { app, db } = await setupApp()
@@ -929,6 +931,35 @@ test.group('announcements tables', (group) => {
       assert.equal(read.audience, 'team:42')
       assert.equal(read.tenantId, 'acme')
       assert.isNull(read.uniqueKey)
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+      await teardownApp(app)
+    }
+  })
+
+  // The known limit of the package's convention (Task 0 review M-2), held
+  // here so a change to it is seen: SQLite and MySQL keep the process's
+  // local wall clock without a zone, and an instant in an autumn overlap
+  // (2027-10-31 01:30Z is 01:30 GMT, a wall clock London shows twice)
+  // reads back as the first of the two, an hour early: an announcement
+  // expiring in that hour goes an hour early. Postgres keeps the instant.
+  // A server in UTC has no overlap. For the README task to state.
+  test('expires_at in an autumn overlap of the process zone comes back an hour early on SQLite and MySQL, exact on Postgres', async ({
+    assert,
+  }) => {
+    const { app, db } = await setupApp()
+    const zone = process.env.TZ
+    process.env.TZ = 'Europe/London'
+    try {
+      const client = db.connection()
+      const written = '2027-10-31T01:30:00.000Z'
+      await db
+        .table('inbox_announcements')
+        .insert(announcement(client, { expires_at: sqlDateTime(client, new Date(written)) }))
+      const stored = await db.from('inbox_announcements').firstOrFail()
+      const read = parseSqlDateTime(client, stored.expires_at)?.toISOString()
+      assert.equal(read, DIALECT === 'pg' ? written : '2027-10-31T00:30:00.000Z')
     } finally {
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone

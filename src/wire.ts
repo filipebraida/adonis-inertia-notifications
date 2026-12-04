@@ -181,14 +181,15 @@ export type InboxItem = {
   /**
    * An announcement (Stage 7): published once for everyone, a tenant or an
    * audience, with this person's own state. It cannot be completed or
-   * muted. Always sent by a server that knows announcements; absent from
-   * an older one, read as `false`.
+   * muted. Sent while announcements are on (`true` for an announcement,
+   * `false` for a notification); absent while they are off and from an
+   * older server, read as `false`.
    */
   announcement?: boolean
   /**
-   * When an announcement stops showing (ISO), `null` without an end; always
-   * `null` for a notification. Absent from a server older than it, read as
-   * `null`.
+   * When an announcement stops showing (ISO), `null` without an end and for
+   * a notification. Sent while announcements are on; absent while they are
+   * off and from an older server, read as `null`.
    */
   expiresAt?: string | null
 }
