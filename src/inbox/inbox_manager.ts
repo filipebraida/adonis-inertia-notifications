@@ -68,6 +68,7 @@ import {
   wholeSeconds,
 } from './inbox_query.js'
 import {
+  endsTransaction,
   INBOX_TEST_HOOKS,
   INBOX_VERDICT,
   IS_MARKED_LOCKED,
@@ -725,6 +726,7 @@ export class InboxManager {
   #afterSettingsSaved: (() => Promise<void>) | null = null
   /** Test hook: runs before a savepoint send's push checks its row is still there. */
   #beforePushRecheck: (() => Promise<void>) | null = null
+  #beforeMark: (() => Promise<void>) | null = null
 
   /**
    * Web push: the devices of each person (subscribe, list, remove). Its
@@ -999,15 +1001,19 @@ export class InboxManager {
     if (sendId === null) return row
     const trx = message.getTransaction()
     try {
-      await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
-        client
+      await this.#inSavepoint(trx ?? this.db.connection(), async (client) => {
+        await this.#beforeMark?.()
+        return client
           .knexQuery()
           .table(this.config.digestTable)
           .where(ownerScope(target))
           .where('send_id', sendId)
           .update({ row_stored: true })
-      )
+      })
     } catch (error) {
+      // The app's transaction is gone (a MySQL deadlock, final review I-3):
+      // its caller must hear it, not go on in autocommit.
+      if (trx !== null && endsTransaction(error)) throw error
       this.#logIds(
         'error',
         { owner: whoOf(target), item: sendId, err: errorIds(error) },
@@ -1708,6 +1714,9 @@ export class InboxManager {
       },
       beforePushRecheck: (hook: (() => Promise<void>) | null) => {
         this.#beforePushRecheck = hook
+      },
+      beforeMark: (hook: (() => Promise<void>) | null) => {
+        this.#beforeMark = hook
       },
       setClock: (now: () => number) => {
         this.#now = now

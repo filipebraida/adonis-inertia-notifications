@@ -16,6 +16,7 @@ import {
   MARK_SEND_BUILDERS,
   MARK_SEND_ID,
   builderOf,
+  endsTransaction,
 } from './internal.js'
 import { isLockedCategory } from './preferences.js'
 import { PUSH_CHANNEL } from '../define_config.js'
@@ -549,6 +550,11 @@ async function holdChannels(
         )
         return null
       } catch (error) {
+        // Sending at once is right for an outage, not when the database
+        // rolled the app's whole transaction back (a MySQL deadlock, final
+        // review I-3): the channel fails and the app hears it, as it would
+        // from any write in its transaction.
+        if (message.getTransaction() !== null && endsTransaction(error)) throw error
         await reportHold(owner, sendId, channel, error)
         return original.apply(notification, args)
       }

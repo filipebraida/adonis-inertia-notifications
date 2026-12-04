@@ -8,7 +8,7 @@ import { loadLuxon } from '../../src/digests/luxon.js'
 import { createZoneMath } from '../../src/digests/zone_math.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { parseSqlDateTime } from '../../src/inbox/inbox_query.js'
-import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
+import { INBOX_TEST_HOOKS, MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import {
   CardDeclined,
@@ -508,6 +508,90 @@ test.group('hold | on send', (group) => {
     assert.notInclude(JSON.stringify(failures), 'INV-7')
     assert.notInclude(JSON.stringify(failures), 'me@x.test')
     assert.notInclude(text, 'INV-7')
+  })
+})
+
+// Final review I-3. On MySQL a deadlock rolls back the victim's whole
+// transaction, savepoints included: a hold or a mark that meets one in the
+// app's transaction must not fail open (the mail sent at once while the
+// app's transaction is gone), it must reach the app. Simulated with the
+// driver's error: the lock order itself is MySQL's (verified by reading).
+test.group('hold | a deadlock in the app transaction (final review I-3)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  const mysqlDeadlock = () =>
+    Object.assign(new Error('Deadlock found when trying to get lock'), {
+      code: 'ER_LOCK_DEADLOCK',
+      errno: 1213,
+    })
+
+  // Fails if the hold's deadlock is swallowed and the mail goes at once.
+  test("a MySQL deadlock on the hold in the app's transaction reaches the app; no mail", async ({
+    assert,
+  }) => {
+    const { db, facteur, manager, mail } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    manager.hold = async () => {
+      throw mysqlDeadlock()
+    }
+
+    const outcome = await db
+      .transaction(async (trx) => {
+        await facteur.notification(InvoicePaid).params({ trx }).to(member).send()
+      })
+      .then(
+        () => null,
+        (error: any) => error
+      )
+
+    assert.lengthOf(mail.sent, 0)
+    assert.isNotNull(outcome)
+    assert.include(JSON.stringify(outcome?.cause ?? outcome?.errors ?? outcome), '1213')
+  })
+
+  // Fails if the fail-open is lost where it is safe: without a transaction,
+  // or a deadlock the database recovered from in a savepoint (Postgres).
+  test('outside a transaction, or a Postgres deadlock: the mail goes at once', async ({
+    assert,
+  }) => {
+    const { db, facteur, manager, mail } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    manager.hold = async () => {
+      throw mysqlDeadlock()
+    }
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+    manager.hold = async () => {
+      throw Object.assign(new Error('deadlock detected'), { code: '40P01' })
+    }
+    await db.transaction(async (trx) => {
+      await facteur.notification(InvoicePaid).params({ trx }).to(member).send()
+    })
+
+    assert.lengthOf(mail.sent, 2)
+  })
+
+  // Fails if the mark after store() swallows a MySQL deadlock in the app's
+  // transaction (the inbox row then reads as stored though it is gone).
+  test("a MySQL deadlock on the mark in the app's transaction makes store() throw", async ({
+    assert,
+  }) => {
+    const { db, manager } = await holdApp()
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    const message = () =>
+      InboxMessage.make('Paid').type('paid')[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](v7())
+    hooks.beforeMark(async () => {
+      throw mysqlDeadlock()
+    })
+    try {
+      await assert.rejects(
+        () => db.transaction((trx) => manager.store(me, message().useTransaction(trx))),
+        /Deadlock/
+      )
+      // Without a transaction the mark still fails open.
+      assert.isNotNull(await manager.store(me, message()))
+    } finally {
+      hooks.beforeMark(null)
+    }
   })
 })
 

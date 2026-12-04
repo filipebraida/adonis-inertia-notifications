@@ -112,3 +112,14 @@ export class InboxRowGoneError extends Error {
     this.name = 'InboxRowGoneError'
   }
 }
+
+/**
+ * Whether `error`, met in a transaction, rolled that whole transaction back
+ * (final review I-3): a MySQL deadlock does, savepoints included, so
+ * nothing the caller does on it afterwards is in a transaction any more. A
+ * Postgres deadlock in a savepoint leaves the transaction usable.
+ */
+export function endsTransaction(error: unknown): boolean {
+  const { code, errno } = (error ?? {}) as { code?: unknown; errno?: unknown }
+  return code === 'ER_LOCK_DEADLOCK' || errno === 1213
+}
