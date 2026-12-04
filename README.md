@@ -189,8 +189,10 @@ Its `down()` drops all of it again. The columns `snoozed_until`,
 `collapses_until` and `collapsed` were already in the first create
 migration. On MySQL every index fits the 3072-byte key limit (the widest,
 `inbox_notifications_collapse`: three 100-character owner columns, the
-255-character group and a timestamp, about 2.2 KB in utf8mb4), and `TIMESTAMP`
-columns end in 2038, which is why a snooze is at most 366 days long.
+255-character group and a timestamp, about 2.2 KB in utf8mb4). Every date
+column is a `dateTime` (DATETIME on MySQL): nothing ends in 2038. A table
+an earlier version created on MySQL keeps its `TIMESTAMP` columns, which
+end in 2038.
 
 ### Upgrading: the preferences table (`inbox_preferences`)
 
@@ -706,9 +708,8 @@ if (target) {
   read or not. "Mark all" and "archive all" leave snoozed items alone.
 - **Limits.** `until` is cut to the second and must be in the future (the
   route allows 60 s of clock skew; `inbox.snooze()` throws a `RangeError`
-  for an older time) and at most **366 days** ahead (MySQL's `TIMESTAMP`
-  ends in 2038): the route answers 422, `inbox.snooze()` throws a
-  `RangeError`.
+  for an older time) and at most **366 days** ahead: the route answers
+  422, `inbox.snooze()` throws a `RangeError`.
 - **Turning it off.** `actions: { snooze: false }` in `config/inbox.ts`
   answers 404 on the snooze routes, hides the controls (`snooze` and
   `unsnooze` leave `allowedActions`) and lists `?filter=snoozed` as All.
@@ -842,8 +843,8 @@ channel.
   hours, and keeps a mail or a push waiting for
   [`unlessReadWithin`](#waiting-for-a-read-unlessreadwithin).
   `withInboxRules(Base, { hold: false })` opts a class out of holding and
-  waiting (the other rules stay): a class sent with its own mail target
-  (`.via({ mail: { to } })`) must use it.
+  waiting (the other rules stay). A send that names its own mail target
+  (`.via({ mail: { to } })`) mails at once (see [Digests](#digests)).
 - A `deliverBy.<channel>.if` must be **synchronous**: Facteur calls it
   without awaiting it, so a Promise counts as "send" (the channel always
   goes, and is held like any other) and a rejected one is an unhandled
@@ -1182,12 +1183,15 @@ and the bell shows that notifications are paused. It is off by default.
   **Without `digests`, only the inbox is paused**: mail and the other
   channels go out as usual, and a class that must not mail during a pause
   has to check `inbox.pausedUntil()` itself.
-- **A class sent with its own mail target must opt out of holding.** A
-  target given through `.via({ mail: { to: 'billing@acme.com' } })` is
-  handed to the mail channel, never to the class, so a held mail cannot
-  keep it: it would go to the owner's own address, in their digest.
-  Declare such a class with
-  `withInboxRules(Notification<User, Params>, { hold: false })`: its mail
+- **A send with its own mail target is not held.** A send that names its
+  own target for a held channel
+  (`.via({ mail: { to: 'billing@acme.com' } })`) sends that channel at
+  once instead of holding it; the package reads the targets from
+  Facteur's `facteur:notification:sending` event on the app's emitter. If
+  your app fakes that event in tests, or Facteur is given another
+  emitter, the target is not seen and the mail is held for the owner's
+  own address: declare such a class with
+  `withInboxRules(Notification<User, Params>, { hold: false })`. Its mail
   then always goes out at once, while the mute, `once()`, the preferences
   and the quiet arrival still apply.
 - A toast your code queues (`ctx.toast`) is not an arrival: it still shows.
@@ -1402,21 +1406,21 @@ ideally `TZ=UTC` (see [Time zones](#time-zones)).
 
 `digests` takes:
 
-| Option           | Default                         | What it does                                                                                                                                                                                                                               |
-| ---------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `url`            | required                        | The absolute `http(s)` base of the digest's links (items, buttons).                                                                                                                                                                        |
-| `notifiableOf`   | required                        | `(owner) => notifiable \| null`: the notifiable Facteur sends the owner's digest to (your user model). `null` forgets the owner's held mail (a deleted account). One that throws keeps the mail for the next try and logs the hook's name. |
-| `channels`       | `['mail']`                      | The preference channels (keys of `preferences.channels`) whose messages can wait. Never one covering the inbox or web push.                                                                                                                |
-| `frequencies`    | `['hourly', 'daily', 'weekly']` | The frequencies offered besides "Instantly".                                                                                                                                                                                               |
-| `time`           | `'08:00'`                       | When the daily and weekly digests go out, `HH:MM` in the person's zone.                                                                                                                                                                    |
-| `weekday`        | `'monday'`                      | The day of the weekly digest.                                                                                                                                                                                                              |
-| `timezone`       | `'UTC'`                         | The zone of a person without one (see [Time zones](#time-zones)).                                                                                                                                                                          |
-| `inboxUrl`       | `null`                          | The inbox page the digest's button opens, a path (joined to `url`) or a URL; a function of the owner for one per tenant. `null` hides the button.                                                                                          |
-| `preferencesUrl` | `null`                          | The preferences page its footer links to, as `inboxUrl`.                                                                                                                                                                                   |
-| `notification`   | the package's class             | `() => import(...)` of your subclass of `InboxDigestNotification`, for a mail with your layout.                                                                                                                                            |
-| `redeliver`      | `{}`                            | The classes `unlessReadWithin()` sends again, by their `options.name` (see [below](#waiting-for-a-read-unlessreadwithin)).                                                                                                                 |
-| `lease`          | `600`                           | Seconds a sender holds what it claimed (at least 60).                                                                                                                                                                                      |
-| `batch`          | `100`                           | Owners claimed at once; one call sends up to ten batches.                                                                                                                                                                                  |
+| Option           | Default                         | What it does                                                                                                                                                                                                                                                                                                            |
+| ---------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`            | required                        | The absolute `http(s)` base of the digest's links (items, buttons).                                                                                                                                                                                                                                                     |
+| `notifiableOf`   | required                        | `(owner) => notifiable \| null`: the notifiable Facteur sends the owner's digest to (your user model). `null` (strictly) forgets the owner's held mail (a deleted account), logged at warn; `undefined` or a non-object is a failure: kept, logged with the hook's name, tried again. One that throws is a failure too. |
+| `channels`       | `['mail']`                      | The preference channels (keys of `preferences.channels`) whose messages can wait. Never one covering the inbox or web push.                                                                                                                                                                                             |
+| `frequencies`    | `['hourly', 'daily', 'weekly']` | The frequencies offered besides "Instantly".                                                                                                                                                                                                                                                                            |
+| `time`           | `'08:00'`                       | When the daily and weekly digests go out, `HH:MM` in the person's zone.                                                                                                                                                                                                                                                 |
+| `weekday`        | `'monday'`                      | The day of the weekly digest.                                                                                                                                                                                                                                                                                           |
+| `timezone`       | `'UTC'`                         | The zone of a person without one (see [Time zones](#time-zones)).                                                                                                                                                                                                                                                       |
+| `inboxUrl`       | `null`                          | The inbox page the digest's button opens, a path (joined to `url`) or a URL; a function of the owner for one per tenant. `null` hides the button.                                                                                                                                                                       |
+| `preferencesUrl` | `null`                          | The preferences page its footer links to, as `inboxUrl`.                                                                                                                                                                                                                                                                |
+| `notification`   | the package's class             | `() => import(...)` of your subclass of `InboxDigestNotification`, for a mail with your layout.                                                                                                                                                                                                                         |
+| `redeliver`      | `{}`                            | The classes `unlessReadWithin()` sends again, by their `options.name` (see [below](#waiting-for-a-read-unlessreadwithin)).                                                                                                                                                                                              |
+| `lease`          | `600`                           | Seconds a sender holds what it claimed (at least 60).                                                                                                                                                                                                                                                                   |
+| `batch`          | `100`                           | Owners claimed at once; one call sends up to ten batches.                                                                                                                                                                                                                                                               |
 
 `digests: false` (or no `digests`) is off. A category's `digest: true`
 is refused at boot on a locked category or one that offers none of
@@ -1494,12 +1498,15 @@ Never held, always mailed at once:
   nothing to list;
 - a send whose inbox target comes only from `.via({ inbox })` (the class
   cannot see it);
-- a class declared `withInboxRules(Base, { hold: false })`. **A class
-  sent with its own mail target must use it**
-  (`.via({ mail: { to: 'billing@acme.com' } })`): the target is handed to
-  the mail channel, never to the class, so a held mail would go to the
-  owner's own address, in their digest. `{ hold: false }` keeps the mute,
-  `once()`, the preferences and the quiet arrival, and also covers
+- a send that names its own target for a held channel
+  (`.via({ mail: { to: 'billing@acme.com' } })`): that channel goes at
+  once; the package reads the targets from Facteur's
+  `facteur:notification:sending` event on the app's emitter. If your app
+  fakes that event in tests, or Facteur is given another emitter, the
+  target is not seen and the mail is held for the owner's own address:
+  use `withInboxRules(Base, { hold: false })` for such a class;
+- a class declared `withInboxRules(Base, { hold: false })`: it keeps the
+  mute, `once()`, the preferences and the quiet arrival, and also covers
   [`unlessReadWithin`](#waiting-for-a-read-unlessreadwithin): nothing of
   such a class waits.
 
@@ -1533,8 +1540,14 @@ outside their hours, gets theirs when that ends.
 - **A digest that ran no channel is kept**, retried the same way, with a
   warning naming the likely causes: the notifiable has no target for the
   channel (no `notificationTargets().mail`), your subclass's `deliverBy`
-  lacks the channel, or Facteur's own preferences turned it off.
-  `inbox:prune` ends it.
+  lacks the channel (the boot refuses a digest channel without a
+  `deliverBy` entry), or Facteur's own preferences turned it off.
+  `inbox:prune` ends it. An owner whose digest keeps going through no
+  channel is warned on the first try, then once a day of tries.
+- **A deadlock in your transaction reaches you.** On MySQL, a deadlock
+  met while holding a channel or marking the held items inside your
+  transaction is not swallowed: the channel fails and your send hears it
+  (MySQL rolled your whole transaction back).
 - **Concurrent senders are safe and add throughput**: two at once never
   send one digest twice. One call sends batch after batch (`batch` owners
   each, up to ten batches: 1000 owners by default, 60 000 an hour at one
@@ -1567,6 +1580,9 @@ outside their hours, gets theirs when that ends.
   forgets the person's held items in every tenant (`notifiableOf`
   answering `null` does it too, at the next send). Do it with
   `inbox.push.forgetOwner()` for their devices.
+  `inbox.digests.forgetOwnerIn({ type, id, tenantId })` forgets the
+  person's held items in that tenant only: call it when a person leaves a
+  team, so that team's digest does not reach them.
 - `inbox.digests.held(target)` lists what waits for the target in its
   tenant (`InboxHeldItem`: `kind`, `channel`, `category`, `digestAt`,
   `sendAt`, `data`…), oldest first, all of it (no limit: a busy owner on
@@ -1965,7 +1981,7 @@ Most methods take a `target` (`{ type: 'users', id: '1', tenantId: null }`).
 | `push.subscribe(target, subscription, { origin, userAgent, previous?, refresh? })`                                               | Store a browser's subscription (`PushSubscribeRequest`) as a device of the target's person, what `POST /push/subscribe` does: an endpoint another person had moves to this one (not with `refresh: true`, whose write is conditional on the owner: `null` then), the person's 20 most recently active devices are kept. Checks the endpoint against `push.hosts` and the keys before writing (`E_INBOX_INVALID_PUSH_SUBSCRIPTION`), and stores the device with its `applicationServerKey` (the current key when left out; another key is refused). See [Web push](#web-push).                                                                                                                                                                               |
 | `push.keyChanged(applicationServerKey)`                                                                                          | Whether a subscription made with that key (URL-safe base64) is of another key than the current one: the app rotated its keys since. What answers the 409 of `POST /push/subscribe`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `push.unsubscribe(target, endpoint)` / `push.release(endpoint)`                                                                  | Remove the person's device of that endpoint, or the device of that endpoint whoever owns it. `true` when there was one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `push.devices(target, currentHash?)` / `push.removeDevice(target, id)` / `push.hasDevices(target)` / `push.device(target, hash)` | The person's devices (`PushDevice[]`, the most recently active first, `current` on the one of `currentHash`, a device cookie's value), remove one by id (`false` for one gone or someone else's), whether there is any, or the person's device of a cookie's hash (read on the write connection).                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `push.devices(target, currentHash?)` / `push.removeDevice(target, id)` / `push.hasDevices(target)` / `push.device(target, hash)` | The person's devices (`PushDevice[]`, the most recently active first, `current` on the one of `currentHash`, a device cookie's value), remove one by id (`false` for one gone or someone else's), whether there is any (read on the write connection), or the person's device of a cookie's hash (read on the write connection too).                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `push.forgetDevice(ctx)`                                                                                                         | What a sign-out does to this browser's device: clears the cookie on this response, removes the device (three attempts, then logged), never rejects. A flow that awaits it may wait for all three attempts (25 ms and 50 ms apart) when the database fails. See [Shared computers](#shared-computers).                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `push.forgetOwner(target)`                                                                                                       | Removes every device of the person (in every tenant) and answers how many. Call it when you delete an account, so a person who is gone leaves no endpoint, browser or origin behind (nothing more is sent to them anyway). It works with push off; without a `push` block it answers 0 without a query.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `push.send(target, payload)` / `push.sendTest(target)`                                                                           | Send a payload (or the test push) to every device of the target's person now, and answer what happened to each (`PushResult[]`: `subscription`, `status`, `delivered`, `removed`, `skipped`, `reason`). Inbox notifications push on their own (`.push()`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2739,7 +2755,7 @@ With them, `defineConfig` also fails at boot on:
 - `timezoneOf` that is not a function;
 - and, from the provider, Luxon missing (`npm install luxon`), a
   `digests.notification` that cannot be imported or lacks the
-  `as<Channel>Message()` of a digest channel.
+  `as<Channel>Message()` or the `deliverBy` entry of a digest channel.
 
 Pass `defineConfig` your input, not a copy of what it returned: the
 resolved config is marked so the provider does not resolve it twice, and a
@@ -7109,7 +7125,7 @@ test('a daily billing digest holds the mail and sends it at 08:00; instant mails
 | `assertNothingHeldForDigest(assert, inbox, target)`                                  | Fails if anything of the target, in its tenant, is held, naming it. A mail waiting for `unlessReadWithin` is not "held for a digest".                                                                                                                                                                                                                                                                                                                               |
 | `assertDigestSent(assert, channel, target, titleOrPredicate?)`                       | Fails unless the `TestChannel` received a digest for the target in its tenant: any, or one listing an item whose title (as sent, as given, or formatted) matches, or that a predicate given `(entry, digest)` accepts. A mail sent at once is not a digest; your subclass's mail is one. The message lists the digests and items sent instead.                                                                                                                      |
 | `assertNoDigestSent(assert, channel, target?)`                                       | Fails if the channel received a digest for the target, or without a target for anyone.                                                                                                                                                                                                                                                                                                                                                                              |
-| `sendDueDigests(inbox, at)`                                                          | Runs the sender as of `at` (`inbox.digests.sendDue({ now: at })`) and answers what it did. Throws while digests are off.                                                                                                                                                                                                                                                                                                                                            |
+| `sendDueDigests(inbox, at)`                                                          | Runs the sender as of `at` (`inbox.digests.sendDue({ now: at })`) and answers what it did. A `now` behind the server's clock judges what is due; leases always run from the later of the two. Throws while digests are off.                                                                                                                                                                                                                                         |
 | `assertDigestFrequency(assert, inbox, target, category, frequency)`                  | Fails unless the target gets the category with that frequency in its tenant (`instant` until it chose one).                                                                                                                                                                                                                                                                                                                                                         |
 | `assertWithinNotificationHours(assert, inbox, target, at?)`                          | Fails unless `at` (now by default) is within the person's hours, in their zone. Hours the person never turned on pass.                                                                                                                                                                                                                                                                                                                                              |
 | `assertOutsideNotificationHours(assert, inbox, target, at?)`                         | Fails unless `at` is outside them; fails while the person has not turned them on. The message gives the local time and that day's hours.                                                                                                                                                                                                                                                                                                                            |

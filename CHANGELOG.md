@@ -150,17 +150,28 @@ preferences answer and shared prop are those of before. See
   beyond its inbox message (a one-time link, an attachment) is lost: such
   a class uses `{ hold: false }`, a locked category or `critical`.
 - **`withInboxRules(Base, { hold: false })`**: a class that is never held
-  and never waits (a class sent with its own `.via({ mail })` target must
-  use it).
+  and never waits. A send that names its own target for a held channel
+  (`.via({ mail: { to } })`) sends that channel at once: the targets are
+  read from Facteur's `facteur:notification:sending` event on the app's
+  emitter, so an app that fakes that event, or gives Facteur another
+  emitter, uses `{ hold: false }` for such a class.
 - **The sender**: `inbox.digests.sendDue({ now?, limit? })` answers
   `{ owners, sent, left, failed, moved }`; `node ace inbox:digests:send
 [--limit=N]` runs it (every minute, by cron or the app's scheduler).
   Claims with a token and a lease (portable, concurrent senders are safe),
   checks again (preferences, removed rows, mutes but for mentions, reads
   of `unlessReadWithin` items), sends at least once, backs off 1, 2, 4…
-  minutes (at most 60) on failure, keeps a digest that ran no channel.
+  minutes (at most 60) on failure, keeps a digest that ran no channel
+  (warned on the first try, then once a day of tries). A `now` behind the
+  server's clock judges what is due; leases run from the later of the
+  two. `notifiableOf` answering `null` (strictly) forgets the owner's held
+  items, logged at warn; `undefined` or a non-object is a failure, kept
+  and tried again. On MySQL, a deadlock met while holding or marking
+  inside the app's transaction fails the channel, so the send hears it.
   `inbox.digests.reschedule(target, { category?, timezoneChanged? })`,
-  `inbox.digests.forgetOwner(target)`, `inbox.digests.held(target)`; the
+  `inbox.digests.forgetOwner(target)`,
+  `inbox.digests.forgetOwnerIn(target)` (that tenant only),
+  `inbox.digests.held(target)`; the
   event `inbox:digest_sent` (`{ target, count, channels }`); `inbox:prune`
   also prunes held items.
 - **Notification hours (`notificationHours`)**: up to 4 ranges a day per
@@ -204,8 +215,14 @@ preferences answer and shared prop are those of before. See
   sender sends with a thin subclass that keeps the class's name), and the
   inbox manager reads `Date.now()` at each call, so a test that fakes the
   clock drives the app's own scheduler.
-- **Migration**: the create migration makes `inbox_digest_items`; an older
-  install gets `inbox_digest_items` from `node ace configure`.
+- **Migration**: the create migration makes `inbox_digest_items` (its
+  `id` a `bigIncrements`); an older install gets `inbox_digest_items` from
+  `node ace configure`. Every date column of the migrations is now a
+  `dateTime` (DATETIME on MySQL: nothing ends in 2038; Postgres and SQLite
+  are unchanged); tables an earlier version created keep their columns.
+- **Boot**: a `digests.notification` class without the `deliverBy` entry
+  of a digest channel fails the boot (`E_INBOX_INVALID_CONFIG`), as one
+  without its `as<Channel>Message()` does.
 
 #### Changed
 
@@ -394,7 +411,8 @@ preview, genericTitle? }`), only
   app is ready in the `web` process (or at the first sign-in, for a
   resolver set later). A user that cannot be named counts as someone else.
 - `inbox.push` (`PushManager`): `subscribe`, `unsubscribe`, `release`,
-  `devices`, `removeDevice`, `hasDevices`, `device`, `forgetDevice(ctx)`
+  `devices`, `removeDevice`, `hasDevices` (read on the write connection:
+  a push is held only for a person with a device), `device`, `forgetDevice(ctx)`
   (a sign-out for an app's own flows: clears the cookie on that response,
   resolves once the device is removed, tries a failing delete three times
   before it logs it, so a flow that awaits it may wait for all three,
