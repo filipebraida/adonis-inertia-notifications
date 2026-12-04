@@ -8,6 +8,7 @@ import {
   MARK_CRITICAL,
   MARK_INBOX_VERDICT,
   MARK_LOCKED,
+  MARK_SEND_ID,
   type InboxVerdict,
 } from './internal.js'
 import type { InboxData, NotifiableRef, ToastType } from '../types.js'
@@ -45,6 +46,7 @@ export class InboxMessage {
   #push = false
   #inboxVerdict: InboxVerdict | null = null
   #locked = false
+  #sendId: string | null = null
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
   #trx: TransactionClientContract | null = null
@@ -339,6 +341,17 @@ export class InboxMessage {
   /** @internal Whether {@link MARK_LOCKED} was set. */
   [IS_MARKED_LOCKED](): boolean {
     return this.#locked
+  }
+
+  /** @internal `withInboxRules()` minted this send's id (see {@link MARK_SEND_ID}). */
+  [MARK_SEND_ID](id: string): this {
+    this.#sendId = id
+    return this
+  }
+
+  /** @internal The id {@link MARK_SEND_ID} recorded, or `null`. */
+  getSendId(): string | null {
+    return this.#sendId
   }
 
   getTransaction(): TransactionClientContract | null {

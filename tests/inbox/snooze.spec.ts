@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
+import { v7 } from 'uuid'
 
-import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
+import { INBOX_TEST_HOOKS, MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
@@ -585,5 +586,32 @@ test.group('InboxManager | snooze', (group) => {
     await manager.counts(me)
     assert.lengthOf(arrived, 1)
     assert.equal(arrived[0].replaces, due)
+  })
+
+  // Decision 4 of Stage 6: a key() send over a snoozed row brings it back
+  // under the send id; a wake (no send) under an id of its own, the send id
+  // kept in collapsed.ids either way.
+  test('a send that brings a snoozed row back takes its send id; a wake keeps it as previous', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    const mark = (message: InboxMessage, id: string) =>
+      message[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](id)
+    const first = v7()
+    const second = v7()
+    const keyed = (title: string) => InboxMessage.make(title).type('test').key('k')
+    await manager.store(me, mark(keyed('One'), first))
+    await manager.snooze(me, [first], from(HOUR))
+    const back = await manager.store(me, mark(keyed('Two'), second))
+    assert.equal(back!.id, second)
+    assert.isNull(back!.snoozedUntil)
+    assert.deepEqual(back!.collapsed?.ids, [first])
+
+    await manager.snooze(me, [second], from(-30_000))
+    assert.equal(await manager.wake(me), 1)
+    const { rows: listed } = await manager.list(me)
+    const [woken] = listed
+    assert.notInclude([first, second], woken.id)
+    assert.deepEqual(woken.collapsed?.ids, [second, first])
   })
 })

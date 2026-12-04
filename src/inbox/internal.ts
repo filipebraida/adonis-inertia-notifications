@@ -50,6 +50,17 @@ export type InboxVerdict = {
 }
 
 /**
+ * `withInboxRules()` minted the send id of this send (a UUID v7, decision 4
+ * of Stage 6): `store()` uses it as the new row's id, or as the new id of
+ * the row a `key()`, a collapse or a send of a snoozed row moves, for the
+ * owner of the send's {@link MARK_INBOX_VERDICT} only. A held item keeps it
+ * and finds its row with `linkHeld()`. Registered, like the marks above; a
+ * message of an older copy of the package has no such mark and stores
+ * under an id of its own (its held item then has no link).
+ */
+export const MARK_SEND_ID: unique symbol = Symbol.for('adonis-inertia-notifications.markSendId')
+
+/**
  * `withInboxRules()` resolved a category the config marks `locked` (from
  * `notificationCategory()`, the message or Facteur's options): the message
  * then goes through a mute and the preferences even when it carries no

@@ -193,6 +193,16 @@ const PREVIOUS_ID_SCAN = 200
  */
 export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState }
 
+/**
+ * The row a held item belongs to (`linkHeld()`): `current` when it still
+ * has the item's send id, `false` when it moved on under a newer one (a
+ * `key()` replacement, a collapse, a wake), so it shows the row's current
+ * data. `gone` when no row of the owner holds the send any more (deleted,
+ * retracted, or never stored).
+ */
+export type HeldLink =
+  { state: 'row'; row: InboxNotification; current: boolean } | { state: 'gone' }
+
 /** What `#announce` adds to an arrival. */
 type AnnounceOptions = { replaces?: string; quiet?: true }
 
@@ -417,6 +427,57 @@ function holdsOnceFor(target: NotifiableRef, message: InboxMessage): boolean {
     typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
   return decided !== null && decided.holdsOnce === true && sameOwner(decided.target, target)
 }
+
+/**
+ * The send id `store()` writes for `target` (decision 4 of Stage 6), or
+ * `null` for an id of its own: only when `withInboxRules()` minted one and
+ * decided the inbox for this same owner, and allowed it. Another target
+ * of the same message (a `.via()` inbox) never takes it, so one id is
+ * never written for two rows, and neither does the hidden row that keeps
+ * a `once()` key of a switched-off inbox (`#holdOnce`). A message of an
+ * older copy of the package has no send id.
+ */
+function sendIdFor(target: NotifiableRef, message: InboxMessage): string | null {
+  const id = typeof message.getSendId === 'function' ? message.getSendId() : null
+  if (typeof id !== 'string' || id === '') return null
+  const decided: InboxVerdict | null =
+    typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
+  return decided !== null && decided.allowed && sameOwner(decided.target, target) ? id : null
+}
+
+/** Whether `row` holds the send `id`, as its id or a previous one. */
+function holdsSend(row: Pick<InboxNotification, 'id' | 'collapsed'>, id: string | null): boolean {
+  return id !== null && (row.id === id || (row.collapsed?.ids ?? []).includes(id))
+}
+
+/**
+ * Step 3 of `linkHeld()`: the live row of the link's key (or else its
+ * collapse group) that holds the send, or that more moves than it keeps
+ * ({@link PREVIOUS_IDS}, all newer than the send) pushed it out of. Of a
+ * group's windows (`candidates` oldest first), the oldest that fits: a
+ * later window's previous ids are newer than every id of an earlier one.
+ */
+function heldFallback(
+  link: { sendId: string; key: string | null; group: string | null },
+  candidates: InboxNotification[]
+): InboxNotification | null {
+  const own = candidates.filter((row) =>
+    link.key !== null
+      ? row.uniqueKey === link.key
+      : row.groupKey === link.group && row.collapsesUntil !== null
+  )
+  const listing = own.find((row) => (row.collapsed?.ids ?? []).includes(link.sendId))
+  if (listing) return listing
+  return (
+    own.find((row) => {
+      const ids = row.collapsed?.ids ?? []
+      return ids.length >= PREVIOUS_IDS && ids[ids.length - 1] > link.sendId
+    }) ?? null
+  )
+}
+
+/** `#collapseInto` met its send id already in the row (the same send run again). */
+const ALREADY_STORED: unique symbol = Symbol('alreadyStored')
 
 /** How many rows an UPDATE or DELETE reports, whatever shape the driver gives. */
 function affectedRows(result: unknown): number {
@@ -746,6 +807,13 @@ export class InboxManager {
    * (see `pause()`; never a critical message or a locked category), then
    * stored `quiet` as well.
    *
+   * With a send id (`withInboxRules()` minted one and decided the inbox
+   * for this owner, decision 4 of Stage 6), a new row takes it as its id
+   * and a `key()` replacement or a collapse moves the row to it, the id
+   * before it kept in `collapsed.ids`; the same send id met again (as the
+   * row's id or a previous one) stores nothing and answers `null`. Without
+   * one, ids are minted here as before, and nothing more is read.
+   *
    * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
    * or with `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key,
    * once key, type, category or group over 255 characters, before anything
@@ -795,6 +863,16 @@ export class InboxManager {
       message.isQuiet() ||
       (await this.#quietedByPause(trx ?? this.db.connection(), target, message))
 
+    // The same send run again (Facteur retrying the channel with the same
+    // message): its id is a row already, and nothing is stored twice. Read
+    // on the write connection, as the row may have been committed a moment
+    // ago. Only with a send id: without one nothing more is read.
+    const sendId = sendIdFor(target, message)
+    if (sendId !== null) {
+      const client = trx ?? this.db.connection(undefined, { mode: 'write' })
+      if (await inboxQuery(target, client).where('id', sendId).select('id').first()) return null
+    }
+
     const minutes = message.getCollapseMinutes()
     if (minutes !== null) return this.#storeCollapsing(target, message, type, minutes, quiet, trx)
 
@@ -813,7 +891,7 @@ export class InboxManager {
     }
 
     const row = new InboxNotification()
-    row.id = v7()
+    row.id = sendId ?? v7()
     row.notifiableType = scope.notifiable_type
     row.notifiableId = scope.notifiable_id
     row.tenantId = scope.tenant_id
@@ -1208,9 +1286,9 @@ export class InboxManager {
   async #bump(
     trx: TransactionClientContract,
     row: InboxNotification,
-    patch: BumpPatch = {}
+    patch: BumpPatch = {},
+    id: string = v7()
   ): Promise<{ id: string; replaces: string }> {
-    const id = v7()
     const stamp = sqlDateTime(trx, new Date())
     const { collapsed, ...columns } = patch
     // The previous ids are the row's own, whatever state the patch brings.
@@ -1396,28 +1474,36 @@ export class InboxManager {
 
     const once = message.getOnce()
     if (refusesReplacement(row, once)) return null
+    // The same send run again after the row moved on: stored already.
+    const sendId = sendIdFor(target, message)
+    if (holdsSend(row, sendId)) return null
 
     const state = row.collapsed
     const sent = state?.once ?? []
-    const moved = await this.#bump(trx, row, {
-      type,
-      category: message.getCategory(),
-      group_key: message.getGroup(),
-      data: JSON.stringify(message.toData()),
-      quiet,
-      throttled: false,
-      read_at: null,
-      seen_at: null,
-      archived_at: null,
-      snoozed_until: null,
-      result: null,
-      collapsed: {
-        ...(state ?? { v: 1 }),
-        keyed: true,
-        // The newest MAX_ONCE_KEYS: an older key is forgotten, and replaces again.
-        once: once === null ? sent : [...sent, once].slice(-MAX_ONCE_KEYS),
+    const moved = await this.#bump(
+      trx,
+      row,
+      {
+        type,
+        category: message.getCategory(),
+        group_key: message.getGroup(),
+        data: JSON.stringify(message.toData()),
+        quiet,
+        throttled: false,
+        read_at: null,
+        seen_at: null,
+        archived_at: null,
+        snoozed_until: null,
+        result: null,
+        collapsed: {
+          ...(state ?? { v: 1 }),
+          keyed: true,
+          // The newest MAX_ONCE_KEYS: an older key is forgotten, and replaces again.
+          once: once === null ? sent : [...sent, once].slice(-MAX_ONCE_KEYS),
+        },
       },
-    })
+      sendId ?? undefined
+    )
     const replaced = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: replaced, replaces: moved.replaces }
   }
@@ -1467,13 +1553,14 @@ export class InboxManager {
     minutes: number,
     quiet: boolean,
     trx: TransactionClientContract | null
-  ): Promise<InboxNotification> {
+  ): Promise<InboxNotification | null> {
     const group = message.getGroup() as string
     if (trx) {
       for (let attempt = 0; attempt < COLLAPSE_ATTEMPTS; attempt++) {
         const open = await this.#openWindow(trx, target, group, false)
         if (!open) break
         const joined = await this.#collapseInto(trx, target, message, type, quiet, open.id)
+        if (joined === ALREADY_STORED) return null
         if (joined) return this.#deliver(target, message, joined, quiet, trx)
       }
       const written = await this.#openNewWindow(trx, target, message, type, quiet, minutes)
@@ -1489,7 +1576,7 @@ export class InboxManager {
         break
       }
       const wait = attempt >= COLLAPSE_ATTEMPTS
-      let joined: Written | null
+      let joined: Written | typeof ALREADY_STORED | null
       try {
         joined = await this.db.transaction((t) =>
           wait
@@ -1500,6 +1587,7 @@ export class InboxManager {
         if (!isDeadlock(error)) throw error
         continue
       }
+      if (joined === ALREADY_STORED) return null
       if (joined) return this.#deliver(target, message, joined, quiet, null)
     }
     // Every attempt lost (the loop did not break on "no window").
@@ -1533,7 +1621,7 @@ export class InboxManager {
     message: InboxMessage,
     type: string,
     quiet: boolean
-  ): Promise<Written | null> {
+  ): Promise<Written | typeof ALREADY_STORED | null> {
     const open = await this.#openWindow(trx, target, message.getGroup() as string, true)
     return open ? this.#collapseInto(trx, target, message, type, quiet, open.id) : null
   }
@@ -1559,6 +1647,8 @@ export class InboxManager {
    * and still an open window of the group. `null` when it is not any more
    * (moved under a new id, archived, snoozed, its window over). The state
    * is merged in JS (no JSON SQL), and `collapses_until` is left as it is.
+   * {@link ALREADY_STORED} when the row holds the send id already (the same
+   * send run again): nothing is written.
    */
   async #collapseInto(
     trx: TransactionClientContract,
@@ -1567,7 +1657,7 @@ export class InboxManager {
     type: string,
     quiet: boolean,
     id: string
-  ): Promise<Written | null> {
+  ): Promise<Written | typeof ALREADY_STORED | null> {
     const now = new Date()
     const query = whereActive(
       inboxQuery(target, trx)
@@ -1579,21 +1669,28 @@ export class InboxManager {
     if (!isSqlite(trx)) query.forUpdate()
     const row = await query.first()
     if (!row) return null
+    const sendId = sendIdFor(target, message)
+    if (holdsSend(row, sendId)) return ALREADY_STORED
 
-    const moved = await this.#bump(trx, row, {
-      type,
-      category: message.getCategory(),
-      data: JSON.stringify(message.toData()),
-      quiet,
-      throttled: false,
-      read_at: null,
-      seen_at: null,
-      result: null,
-      // Active means not snoozed or snoozed until a time gone by: a snooze
-      // that ended and was not woken yet ends here.
-      snoozed_until: null,
-      collapsed: collapsedState(row.collapsed, message),
-    })
+    const moved = await this.#bump(
+      trx,
+      row,
+      {
+        type,
+        category: message.getCategory(),
+        data: JSON.stringify(message.toData()),
+        quiet,
+        throttled: false,
+        read_at: null,
+        seen_at: null,
+        result: null,
+        // Active means not snoozed or snoozed until a time gone by: a snooze
+        // that ended and was not woken yet ends here.
+        snoozed_until: null,
+        collapsed: collapsedState(row.collapsed, message),
+      },
+      sendId ?? undefined
+    )
     const joined = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: joined, replaces: moved.replaces }
   }
@@ -1607,7 +1704,7 @@ export class InboxManager {
     quiet: boolean,
     minutes: number
   ): Promise<Written> {
-    const id = v7()
+    const id = sendIdFor(target, message) ?? v7()
     const now = new Date()
     const stamp = sqlDateTime(client, now)
     await client
@@ -1646,7 +1743,9 @@ export class InboxManager {
     collapsed: CollapsedState,
     { hidden = false, quiet = message.isQuiet() }: { hidden?: boolean; quiet?: boolean } = {}
   ): Promise<string> {
-    const id = v7()
+    // Never the send id for a hidden row: `#holdOnce` runs for a
+    // switched-off inbox, whose verdict `sendIdFor` refuses anyway.
+    const id = (hidden ? null : sendIdFor(target, message)) ?? v7()
     const stamp = sqlDateTime(client, new Date())
     await client
       .knexQuery()
@@ -3113,6 +3212,92 @@ export class InboxManager {
       .limit(PREVIOUS_ID_SCAN)
     const match = recent.find((row) => row.collapsed?.ids?.includes(id))
     return match ? owned().where('id', match.id).first() : null
+  }
+
+  /**
+   * Finds the row each held item belongs to (decision 4 of Stage 6), by
+   * the send id the item kept with its `key()` and its collapse `group`
+   * (`null` unless the message collapsed). Every link gets an answer:
+   *
+   * 1. one query for the send ids that are a row's current id (`current`);
+   * 2. only if some are left, the owner's {@link PREVIOUS_ID_SCAN} newest
+   *    rows read for their previous ids (`collapsed.ids`), then the rows
+   *    that match;
+   * 3. only if some are still left with a key or group, one query for the
+   *    live rows of those keys and collapse groups newer than the send. A
+   *    row there answers when it lists the send among its previous ids
+   *    (past the scan), or when it lists {@link PREVIOUS_IDS} of them, all
+   *    newer than the send: more moves than it keeps pushed the send out.
+   *    Of a group's windows, the oldest that fits. A row with fewer ids
+   *    that does not list it is another send's (the item's row was deleted
+   *    or retracted and the key or group used again): gone.
+   *
+   * Everything else is `gone`. Scoped to the owner and tenant of `target`.
+   * Reads through `client` (the sender's transaction) or else the write
+   * connection, as it decides right after writes. A held item whose inbox
+   * was switched off (`in_inbox = false`) has no row and is never asked.
+   */
+  async linkHeld(
+    target: NotifiableRef,
+    links: Array<{ sendId: string; key: string | null; group: string | null }>,
+    client?: QueryClientContract
+  ): Promise<Map<string, HeldLink>> {
+    const answers = new Map<string, HeldLink>()
+    if (links.length === 0) return answers
+    const db = client ?? this.db.connection(undefined, { mode: 'write' })
+    const wanted = new Map(links.map((link) => [link.sendId, link]))
+    const left = () => [...wanted.keys()].filter((id) => !answers.has(id))
+
+    for (const row of await inboxQuery(target, db).whereIn('id', [...wanted.keys()])) {
+      answers.set(row.id, { state: 'row', row, current: true })
+    }
+    if (left().length > 0) {
+      const recent = await inboxQuery(target, db)
+        .select('id', 'collapsed')
+        .orderBy('id', 'desc')
+        .limit(PREVIOUS_ID_SCAN)
+      const matched = new Map<string, string>()
+      for (const id of left()) {
+        const match = recent.find((row) => row.collapsed?.ids?.includes(id))
+        if (match) matched.set(id, match.id)
+      }
+      if (matched.size > 0) {
+        const rows = await inboxQuery(target, db).whereIn('id', [...new Set(matched.values())])
+        for (const [id, rowId] of matched) {
+          const row = rows.find((candidate) => candidate.id === rowId)
+          if (row) answers.set(id, { state: 'row', row, current: false })
+        }
+      }
+    }
+
+    const rest = left()
+      .map((id) => wanted.get(id)!)
+      .filter((link) => link.key !== null || link.group !== null)
+    if (rest.length > 0) {
+      const keys = rest.flatMap((link) => (link.key === null ? [] : [link.key]))
+      const groups = rest.flatMap((link) =>
+        link.key === null && link.group !== null ? [link.group] : []
+      )
+      const oldest = rest.map((link) => link.sendId).sort()[0]
+      const candidates = await inboxQuery(target, db)
+        .where('id', '>', oldest)
+        .where((query) => {
+          if (keys.length > 0) query.whereIn('unique_key', keys)
+          if (groups.length > 0) {
+            query.orWhere((byGroup) =>
+              byGroup.whereIn('group_key', groups).whereNotNull('collapses_until')
+            )
+          }
+        })
+        .orderBy('id', 'asc')
+      for (const link of rest) {
+        const row = heldFallback(link, candidates)
+        if (row) answers.set(link.sendId, { state: 'row', row, current: false })
+      }
+    }
+
+    for (const id of wanted.keys()) if (!answers.has(id)) answers.set(id, { state: 'gone' })
+    return answers
   }
 
   /**

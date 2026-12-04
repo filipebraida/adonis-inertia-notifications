@@ -1,6 +1,8 @@
 import { test } from '@japa/runner'
+import { v7 } from 'uuid'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
@@ -373,5 +375,22 @@ test.group('InboxManager | key and once', (group) => {
     )
     const stored = await db.from('inbox_notifications').count('* as n')
     assert.equal(Number(stored[0].n), 3)
+  })
+
+  // Decision 4 of Stage 6: a replacement takes the send id of the send that
+  // replaced, and the id before it stays reachable in `collapsed.ids`.
+  test('a key() replacement takes the send id, the previous one in collapsed.ids', async ({
+    assert,
+  }) => {
+    const { manager, exportStatus } = await setup()
+    const first = v7()
+    const second = v7()
+    const mark = (message: InboxMessage, id: string) =>
+      message[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](id)
+    const stored = await manager.store(me, mark(exportStatus('Exporting'), first))
+    assert.equal(stored!.id, first)
+    const replaced = await manager.store(me, mark(exportStatus('Ready'), second))
+    assert.equal(replaced!.id, second)
+    assert.deepEqual(replaced!.collapsed?.ids, [first])
   })
 })

@@ -1,6 +1,8 @@
 import { test } from '@japa/runner'
+import { v7 } from 'uuid'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { serializeItem } from '../../src/inbox/serializer.js'
 import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
@@ -441,5 +443,22 @@ test.group('InboxManager | collapse', (group) => {
     assert.lengthOf(await rows(), 3)
     assert.lengthOf(warned, 1)
     assert.match(String(warned[0][1]), /collapse/)
+  })
+
+  // Decision 4 of Stage 6: the window opens under the first send's id, and
+  // each delivery that joins moves it to its own send id.
+  test('a window opens and moves under the send ids, the earlier ones in collapsed.ids', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    const ann = v7()
+    const bob = v7()
+    const mark = (message: InboxMessage, id: string) =>
+      message[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](id)
+    const opened = await manager.store(me, mark(comment('Ann'), ann))
+    assert.equal(opened!.id, ann)
+    const joined = await manager.store(me, mark(comment('Bob'), bob))
+    assert.equal(joined!.id, bob)
+    assert.deepEqual(joined!.collapsed?.ids, [ann])
   })
 })
