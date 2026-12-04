@@ -10,6 +10,7 @@ import type { Translator } from '../i18n.js'
 import { sanitizeUrl } from '../http/safe_url.js'
 import type { HeldLink } from '../inbox/inbox_manager.js'
 import { builderOf } from '../inbox/internal.js'
+import { guardAsyncIfs } from '../inbox/async_if_guard.js'
 import { PUSH_CHANNEL } from '../define_config.js'
 import { isDeadlock, ownerScope, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
@@ -259,6 +260,7 @@ export class DigestManager {
     const module = load === null ? null : await load()
     const loaded = module === null ? InboxDigestNotification : module.default
     this.#notification = markingDigestClass(loaded)
+    guardAsyncIfs(this.#notification, (level, fields, text) => this.#log(level, fields, text))
     return this.#notification
   }
 

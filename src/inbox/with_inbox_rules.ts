@@ -4,6 +4,7 @@ import type { Notification } from '@facteurjs/core/types'
 
 import type { InboxTargets } from './inbox_channel.js'
 import { inboxTargetOf } from './inbox_channel.js'
+import { guardAsyncIfs } from './async_if_guard.js'
 import { v7 } from 'uuid'
 
 import { errorIds, whoOf, type HoldDecision } from '../digests/hold.js'
@@ -189,6 +190,8 @@ export function withInboxRules<T extends NotificationBase>(
   const holds = options.hold !== false
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
+      // Before Facteur asks the class's `deliverBy` (it calls `shouldSend()` first).
+      guardAsyncIfs(this.constructor, reportIf)
       // Sent again once its `unlessReadWithin()` wait ended: decided then.
       // Only that instance (Task 8 review m-5): the first of the class.
       const scope = redeliveryScope.getStore()
@@ -647,6 +650,16 @@ function inboxAllowed(verdicts: Record<string, boolean>): boolean {
     ([channel]) => builderOf(channel) === 'asInboxMessage'
   )
   return inbox.length === 0 || inbox.some(([, allowed]) => allowed)
+}
+
+/** A `deliverBy` `if` that returned a Promise, or whose Promise rejected. */
+function reportIf(level: 'warn' | 'error', fields: Record<string, unknown>, text: string) {
+  void app.container
+    .make('logger')
+    .then((logger) => logger[level](fields, text))
+    .catch(() => {
+      // No logger either: nothing more to do.
+    })
 }
 
 /** A hold that failed: the channel was sent at once. Identifiers only. */
