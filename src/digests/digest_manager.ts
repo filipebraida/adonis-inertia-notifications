@@ -812,6 +812,18 @@ export class DigestManager {
       await this.#retryLater(context, all)
       return
     }
+    if (status === 'none') {
+      // A configuration mistake must never delete a mail (Task 6 review
+      // m-5): kept, and tried again later as a failure is.
+      run.failed++
+      this.#log(
+        'warn',
+        { owner: whoOf(owner), channel, items: ids },
+        `adonis-inertia-notifications: a digest went through no channel; its items wait for their next try. Check that the notifiable has a target for "${channel}" (no target), that the digest class has a deliverBy entry for it, and that Facteur's preferences do not turn it off`
+      )
+      await this.#retryLater(context, all)
+      return
+    }
     try {
       await this.#beforeForget?.()
       await this.#forget(context, all)
@@ -824,15 +836,6 @@ export class DigestManager {
       )
     }
     run.left += all.length - sending.length
-    if (status === 'none') {
-      run.left += sending.length
-      this.#log(
-        'warn',
-        { owner: whoOf(owner), channel, items: ids },
-        'adonis-inertia-notifications: a digest went through no channel (no target, or the class skipped it); its items are forgotten'
-      )
-      return
-    }
     run.sent++
     const event: InboxDigestSent = { target: owner, count: digest.count, channels: [channel] }
     try {

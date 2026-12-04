@@ -364,7 +364,10 @@ export type InboxDigestRun = {
   sent: number
   /** Held items left out by the checks at send, forgotten unsent. */
   left: number
-  /** Digests (or owners) whose send failed: their items wait for the next call. */
+  /**
+   * Digests (or owners) whose send failed, or ran no channel: their items
+   * wait for their next try (1, 2, 4… minutes after, at most 60).
+   */
   failed: number
   /** Held items moved to the end of a pause or into the hours. */
   moved: number

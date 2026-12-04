@@ -482,6 +482,45 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 1 })
   })
 
+  // Task 6 review m-5. Fails if a digest that ran no channel (here: no
+  // mail target) is forgotten, or retried every minute, or the warning
+  // does not name what to check.
+  test('a digest that ran no channel is kept and tried again later, with a warning', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: (who) => ({
+          id: Number(who.id),
+          notificationTargets: () => ({ inbox: { notifiableId: who.id } }),
+        }),
+      })
+    )
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    app.logged.length = 0
+
+    assert.deepEqual(await app.sendDue(THURSDAY_8), {
+      owners: 1,
+      sent: 0,
+      left: 0,
+      failed: 1,
+      moved: 0,
+    })
+    const [claim] = await app.claims()
+    assert.deepEqual(claim, {
+      id: claim.id,
+      claimedBy: null,
+      claimedUntil: null,
+      sendAt: '2027-01-14T08:01:00.000Z',
+    })
+    const [warning] = app.logged
+    assert.equal(warning.level, 'warn')
+    assert.match(String(warning.args[1]), /no target/)
+    assert.match(String(warning.args[1]), /deliverBy/)
+    assert.match(String(warning.args[1]), /preferences/)
+  })
+
   // Task 6 review I-2. Fails if owners that fail on every run take the
   // whole batch again and again, so the owner after them never gets its digest.
   test('100 owners that always fail do not stop the 101st', async ({ assert }) => {
