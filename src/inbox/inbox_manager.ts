@@ -85,6 +85,15 @@ import {
   PUSH_CHANNEL,
   WEEKDAYS,
 } from '../define_config.js'
+import {
+  errorIds,
+  holdDecision,
+  silencedAt,
+  whoOf,
+  type HeldItemInput,
+  type HoldDecision,
+  type QuietNow,
+} from '../digests/hold.js'
 import { normalizeDays } from '../digests/hours.js'
 import { translatorOf, type Translator } from '../i18n.js'
 import {
@@ -610,8 +619,21 @@ export class InboxManager {
   #throttleTimeout = THROTTLE_TIMEOUT_MS
   /** When the limiter last failed, on `#now`'s clock. */
   #throttleFailedAt = 0
-  /** The clock of the limiter's cool-down (tests set their own). */
+  /** The clock of the limiter's cool-down, of holding and of the quiet hours (tests set their own). */
   #now: () => number = Date.now
+  /**
+   * Whether the person was paused or outside their hours, as `holdPlan()`
+   * read it for a send's message: `store()` reuses it for that same person
+   * instead of reading the settings and asking the zone again.
+   */
+  #silenced = new WeakMap<InboxMessage, { owner: NotifiableRef; silenced: boolean }>()
+  /**
+   * The last write `store()` or `hold()` queued on a caller's transaction.
+   * They take turns there: on Postgres a statement that fails aborts the
+   * connection's transaction until its savepoint is rolled back, so a
+   * failing hold must not run alongside the inbox's own statements.
+   */
+  #turns = new WeakMap<object, Promise<unknown>>()
   /** Whether a collapsing delivery that ran out of attempts was logged: once per process (one manager). */
   #collapseExhaustedWarned = false
   /**
@@ -807,8 +829,9 @@ export class InboxManager {
    * Whatever was stored is counted against its category's `throttle` and
    * announced (`#deliver`): quietly when over the limit (then flagged
    * `throttled`), `quiet()`, or while the target paused notifications
-   * (see `pause()`; never a critical message or a locked category), then
-   * stored `quiet` as well.
+   * (see `pause()`) or is outside the notification hours they turned on
+   * (never a critical message or a locked category), then stored `quiet`
+   * as well.
    *
    * With a send id (`withInboxRules()` minted one and decided the inbox
    * for this owner, decision 4 of Stage 6), a new row takes it as its id
@@ -823,6 +846,17 @@ export class InboxManager {
    * is read or written.
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
+    // A held channel writes in the same transaction while this runs
+    // (Facteur sends the channels at once): the two take turns, see
+    // `#inTurn`. Only while digests are on.
+    const trx = message.getTransaction()
+    if (trx !== null && this.config.digests !== null) {
+      return this.#inTurn(trx, () => this.#store(target, message))
+    }
+    return this.#store(target, message)
+  }
+
+  async #store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
     const type = message.getType()
     if (!type) throw new E_INBOX_MISSING_TYPE()
     const invalid = invalidMessage(message)
@@ -857,14 +891,13 @@ export class InboxManager {
       return null
     }
 
-    // A pause stores and counts the arrival, quietly (decision 9 of Stage 4).
-    // Stage 6 hook (PAUSE_HOLDS_OTHER_CHANNELS): only the inbox reads the
-    // pause. The mail and other channels go out as usual (decision 8) until
-    // Stage 6 holds them for a digest, where `withInboxRules()` asks for
-    // their verdicts (`channelVerdicts()`).
+    // A pause, or an arrival outside the person's notification hours,
+    // stores and counts the arrival, quietly (decision 9 of Stage 4,
+    // decision 11 of Stage 6). The mail and the other channels are held by
+    // `withInboxRules()` (`holdPlan()`) while digests are on; without them
+    // they go out as usual (decision 3).
     const quiet =
-      message.isQuiet() ||
-      (await this.#quietedByPause(trx ?? this.db.connection(), target, message))
+      message.isQuiet() || (await this.#quietedByDnd(trx ?? this.db.connection(), target, message))
 
     // The same send run again (Facteur retrying the channel with the same
     // message): its id is a row already, and nothing is stored twice. Read
@@ -2284,30 +2317,77 @@ export class InboxManager {
   }
 
   /**
-   * Whether `store()` stores the message quietly because its owner paused
-   * notifications (decision 9 of Stage 4): everything but a critical
-   * message or a locked category, mentions included, with or without
-   * preferences. No query while pausing is off or for a message that is
-   * quiet, critical or locked anyway. The read runs in a savepoint of the
+   * Whether `store()` stores the message quietly because its owner is not
+   * to be disturbed: paused (decision 9 of Stage 4), or outside the
+   * notification hours they turned on, in their zone (decision 11 of Stage
+   * 6). Everything but a critical message or a locked category, mentions
+   * included, with or without preferences. No query while both pausing and
+   * hours are off, or for a message that is quiet, critical or locked
+   * anyway; otherwise one read of the person's settings row (the zone is
+   * asked only while their hours are on), or none when `holdPlan()` read it
+   * for this send and person. The read runs in a savepoint of the
    * message's transaction; one that fails delivers with sound and is
    * logged (fail open: a pause must not cost a notification to an outage).
    */
-  async #quietedByPause(
+  async #quietedByDnd(
     client: QueryClientContract,
     target: NotifiableRef,
     message: InboxMessage
   ): Promise<boolean> {
-    if (!this.config.pause || message.isQuiet()) return false
+    if ((!this.config.pause && !this.config.notificationHours) || message.isQuiet()) return false
     if (message.isCritical() || this.#isLocked(message)) return false
+    const known = this.#silenced.get(message)
+    if (known && known.owner.type === target.type && known.owner.id === target.id) {
+      return known.silenced
+    }
     try {
-      const until = await this.#inSavepoint(client, (c) => this.#readPause(c, target, Date.now()))
-      return until !== null
+      const settings = await this.#inSavepoint(client, (c) => this.#personSettings(c, target))
+      return await this.#silencedNow(target, settings)
     } catch (error) {
-      this.logger?.error(
-        { err: error, target },
-        'adonis-inertia-notifications: reading the pause failed, delivering with sound'
+      this.#logIds(
+        'error',
+        { owner: whoOf(target), err: errorIds(error) },
+        'adonis-inertia-notifications: reading the pause or the notification hours failed, delivering with sound'
       )
       return false
+    }
+  }
+
+  /** The pause running now and the hours the person turned on, from their settings. */
+  #quietOf(settings: Record<string, unknown>): QuietNow {
+    const hours = this.config.notificationHours
+      ? savedHours(settings, this.config.notificationHours.days)
+      : null
+    return {
+      pausedUntil: this.config.pause ? activePause(settings, this.#now()) : null,
+      hours: hours?.enabled ? hours.days : null,
+    }
+  }
+
+  /** The person's zone, from the app's hook or their settings: asked once per caller. */
+  async #zoneOf(owner: NotifiableRef, settings: Record<string, unknown>): Promise<string> {
+    return (await this.#hookZone(owner)) ?? savedZone(settings) ?? this.#defaultZone()
+  }
+
+  /**
+   * Whether the person is paused or outside their hours now. The zone is
+   * asked only while their hours are on; without the time math (luxon not
+   * loaded), hours do not quiet.
+   */
+  async #silencedNow(owner: NotifiableRef, settings: Record<string, unknown>) {
+    const quiet = this.#quietOf(settings)
+    if (quiet.pausedUntil !== null) return true
+    if (quiet.hours === null || this.#zoneMath === null) return false
+    const zone = await this.#zoneOf(owner, settings)
+    return silencedAt(quiet, zone, this.#zoneMath, new Date(this.#now()))
+  }
+
+  /** Logs through the app's logger, if any; a logger that throws is swallowed. */
+  #logIds(level: 'error' | 'warn', fields: object, text: string) {
+    try {
+      this.logger?.[level](fields, text)
+    } catch {
+      // Nothing more to do: the send goes on.
     }
   }
 
@@ -2806,9 +2886,6 @@ export class InboxManager {
   }
 
   /**
-   * Stage 6 hook (PAUSE_HOLDS_OTHER_CHANNELS): a pause does not hold any
-   * channel here yet (decision 8 of Stage 4); see `store()`.
-   *
    * `allows` for every Facteur channel the preferences cover, by channel
    * name, with at most one query. Empty while preferences are off. Reads
    * in a savepoint of `trx` when given (a send's transaction: on SQLite's
@@ -2836,6 +2913,158 @@ export class InboxManager {
     )
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
     return verdicts
+  }
+
+  /**
+   * `channelVerdicts()`, and which channels of the send to hold (Task 5 of
+   * Stage 6), from the same one read: the owner's rows in its tenant and
+   * the person's `('*', '*')` row of tenant `''` together. `withInboxRules()`
+   * calls it instead of `channelVerdicts()` while digests are on; while
+   * they are off it is `channelVerdicts()` and holds nothing.
+   *
+   * A Facteur channel is held (REF `HoldForDigest`) when it is on, a
+   * channel of `digests.channels` covers it, the category is one of the
+   * preferences table that offers it and is not locked, the message is not
+   * `critical`, there is an inbox message (decision 9: `message` is `null`
+   * for a class without one), and the person gets the category in a digest
+   * (a frequency other than `instant`) or is paused or outside their hours
+   * now. `digestAt` is the next digest (`null` for `instant`), `sendAt` it,
+   * or now, moved past the pause and into the hours, in the person's zone.
+   *
+   * Reads in a savepoint of `trx` when given. A read that fails throws (the
+   * mixin then sends every channel, as for `channelVerdicts()`); a time that
+   * cannot be computed holds nothing and is logged with identifiers only.
+   * For `message`, it also keeps whether the person is paused or outside
+   * their hours, which `store()` then reuses for that person.
+   */
+  async holdPlan(
+    owner: NotifiableRef,
+    category: string | null,
+    message: InboxMessage | null,
+    trx: TransactionClientContract | null = null
+  ): Promise<{ verdicts: Record<string, boolean>; hold: Record<string, HoldDecision> }> {
+    const { preferences, digests } = this.config
+    if (!preferences || !digests) {
+      return { verdicts: await this.channelVerdicts(owner, category, trx), hold: {} }
+    }
+    const entry = preferenceCategory(preferences, category)
+    const verdicts: Record<string, boolean> = {}
+    const pending: Array<[string, ResolvedPreferenceChannel]> = []
+    const holdable: string[] = []
+    for (const channel of coveredChannels(preferences)) {
+      const decides = undecided(preferences, entry, channel)
+      if (decides === true) {
+        verdicts[channel] = true
+        continue
+      }
+      pending.push([channel, decides])
+      if (digests.channels.includes(decides.key)) holdable.push(channel)
+    }
+    if (pending.length === 0) return { verdicts, hold: {} }
+    const stored = await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
+      this.#storedPreferences(client, owner, this.#features())
+    )
+    for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
+
+    const hold: Record<string, HoldDecision> = {}
+    const exempt = message === null || message.isCritical() || this.#isLocked(message)
+    const held = exempt ? [] : holdable.filter((channel) => verdicts[channel])
+    const quietens = this.config.pause !== null || this.config.notificationHours !== null
+    if (held.length === 0 && (exempt || !quietens)) return { verdicts, hold }
+    try {
+      const settings = stored.personSettings
+      const quiet = this.#quietOf(settings)
+      const math = this.#zoneMath
+      if (math === null) throw new Error('the time math is not loaded')
+      const frequency = stored.frequency(entry!, digests)
+      // The zone only when something depends on it: the app's hook runs once.
+      const zone =
+        quiet.hours !== null || (frequency !== null && frequency !== 'instant')
+          ? await this.#zoneOf(owner, settings)
+          : this.#defaultZone()
+      const now = new Date(this.#now())
+      if (message !== null && !exempt) {
+        this.#silenced.set(message, { owner, silenced: silencedAt(quiet, zone, math, now) })
+      }
+      const decision =
+        held.length === 0
+          ? null
+          : holdDecision({ frequency, quiet, zone, schedule: digests, math, now })
+      if (decision !== null) for (const channel of held) hold[channel] = decision
+    } catch (error) {
+      // Fail open: the channel goes out now.
+      this.#logIds(
+        'error',
+        { owner: whoOf(owner), err: errorIds(error) },
+        'adonis-inertia-notifications: deciding whether to hold the send failed, sending it now'
+      )
+    }
+    return { verdicts, hold }
+  }
+
+  /**
+   * Holds one channel of a send (Task 5 of Stage 6): writes the item in
+   * the digest table, for the owner and tenant, in a savepoint of `trx`
+   * when given (the send's transaction: a rollback takes the item with
+   * it, and a write that fails does not abort it on Postgres), else on the
+   * manager's connection. The same send and channel held again keeps the
+   * first item (an insert that ignores the unique key). Throws when the
+   * write fails: `withInboxRules()` then sends the channel at once.
+   */
+  async hold(
+    target: NotifiableRef,
+    item: HeldItemInput,
+    trx: TransactionClientContract | null = null
+  ): Promise<void> {
+    if (trx !== null) return this.#inTurn(trx, () => this.#hold(target, item, trx))
+    return this.#hold(target, item, null)
+  }
+
+  /**
+   * Runs `fn` once the writes queued before it on `trx` settled, whether
+   * they succeeded or not (`store()` and `hold()` of one send).
+   */
+  #inTurn<T>(trx: TransactionClientContract, fn: () => Promise<T>): Promise<T> {
+    const previous = this.#turns.get(trx) ?? Promise.resolve()
+    const run = previous.then(fn, fn)
+    this.#turns.set(
+      trx,
+      run.catch(() => {})
+    )
+    return run
+  }
+
+  async #hold(
+    target: NotifiableRef,
+    item: HeldItemInput,
+    trx: TransactionClientContract | null
+  ): Promise<void> {
+    await this.#inSavepoint(trx ?? this.db.connection(), async (client) => {
+      const stamp = sqlDateTime(client, new Date(this.#now()))
+      await client
+        .knexQuery()
+        .table(this.config.digestTable)
+        .insert({
+          ...ownerScope(target),
+          send_id: item.sendId,
+          kind: item.kind,
+          channel: item.channel,
+          category: item.category,
+          item_key: item.key,
+          item_group: item.group,
+          data: JSON.stringify(item.data ?? null),
+          unless_read: item.unlessRead,
+          in_inbox: item.inInbox,
+          digest_at: item.digestAt === null ? null : sqlDateTime(client, item.digestAt),
+          send_at: sqlDateTime(client, item.sendAt),
+          claimed_by: null,
+          claimed_until: null,
+          created_at: stamp,
+          updated_at: stamp,
+        })
+        .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'send_id', 'channel'])
+        .ignore()
+    })
   }
 
   /**
@@ -2950,15 +3179,7 @@ export class InboxManager {
       client ?? this.db.connection(undefined, { mode: 'write' }),
       owner
     )
-    const hours = this.config.notificationHours
-      ? savedHours(settings, this.config.notificationHours.days)
-      : null
-    const zone = (await this.#hookZone(owner)) ?? savedZone(settings) ?? this.#defaultZone()
-    return {
-      pausedUntil: this.config.pause ? activePause(settings, this.#now()) : null,
-      hours: hours?.enabled ? hours.days : null,
-      timezone: zone,
-    }
+    return { ...this.#quietOf(settings), timezone: await this.#zoneOf(owner, settings) }
   }
 
   /** The settings of the person's `('*', '*')` row of tenant `''`; `{}` without it. */

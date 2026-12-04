@@ -13,6 +13,7 @@ import type {
 } from '../../src/types.js'
 import type { InboxChange, InboxCounts } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
+import { closeHoldApps, HOLD, holdApp, InvoicePaid, member } from '../digests/hold_app.js'
 
 /**
  * The pause on the server, after the reference's `REF/tests/PauseTest.php`
@@ -21,7 +22,9 @@ import { setupApp, teardownApp } from '../helpers.js'
  *
  * - the pause quiets everything but locked categories and critical
  *   messages, mentions included, with or without preferences (decision 9);
- * - the mail and other channels still go out (decision 8, until Stage 6);
+ * - the mail and other channels still go out without digests (decision 8
+ *   of Stage 4, decision 3 of Stage 6); with digests, `withInboxRules()`
+ *   holds them until the pause ends (see "Pause | mail" below);
  * - a pause ends at most 366 days ahead (decision 15);
  * - the pause is the person's: it lives on the owner's `('*', '*')` row of
  *   tenant `''` and holds in every tenant (decision 2).
@@ -555,7 +558,9 @@ test.group('Pause | arrivals', (group) => {
     // read would, and is reported by the broadcast path.)
     assert.isFalse(await quietRow(ids[0]))
     assert.isFalse(await quietRow(ids[1]))
-    const reads = logged.filter((entry) => /reading the pause failed/.test(String(entry[1])))
+    const reads = logged.filter((entry) =>
+      /reading the pause or the notification hours failed/.test(String(entry[1]))
+    )
     assert.lengthOf(reads, 2)
   })
 
@@ -777,5 +782,34 @@ test.group('Pause | locked without preferences', (group) => {
     assert.isNotNull(row)
     assert.isFalse(await quietRow(row!.id))
     assert.notProperty(arrived[0], 'quiet')
+  })
+})
+
+test.group('Pause | mail', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a paused person's mail goes out while digests are on, or does
+  // not wait for the hours once the pause is over (REF PauseTest.php:67-218,
+  // Review Focus 5); or if it is held while digests are off (decision 3).
+  test('with digests the mail waits for the end of the pause and the hours; without, it goes out', async ({
+    assert,
+  }) => {
+    const on = await holdApp()
+    await on.hoursOn()
+    await on.pauseUntil('2027-01-13T22:30:00Z')
+    await on.facteur.notification(InvoicePaid).params({ category: 'product' }).to(member).send()
+    assert.lengthOf(on.mail.sent, 0)
+    const [held] = await on.items()
+    assert.include(held, { sendAt: '2027-01-14T07:00:00.000Z' })
+    const [quietRow] = await on.rows()
+    assert.isTrue(quietRow.quiet)
+
+    const off = await holdApp({ ...HOLD, digests: false })
+    await off.pauseUntil('2027-01-13T22:30:00Z')
+    await off.facteur.notification(InvoicePaid).params({ category: 'product' }).to(member).send()
+    assert.lengthOf(off.mail.sent, 1)
+    assert.lengthOf(await off.items(), 0)
+    const [sent] = await off.rows()
+    assert.isTrue(sent.quiet)
   })
 })

@@ -1084,9 +1084,16 @@ and the bell shows that notifications are paused. It is off by default.
   [pushed](#what-pushes-and-what-does-not), and the push is dropped, not
   kept for the end of the pause. Locked and `critical` ones push (unless
   `.quiet()` or the throttle made them quiet).
-- **Only the inbox is paused.** Mail and the other channels go out as
-  usual during a pause: a class that must not mail during a pause has to
-  check `inbox.pausedUntil()` itself.
+- **Mail waits for the end of the pause, with `digests` configured.** A
+  notification class with `withInboxRules()` and an inbox message keeps
+  the mail of a paused person (each channel of `digests.channels`) and
+  sends it when the pause ends, moved to the start of their notification
+  hours if it ends outside them; a category they get in a digest waits for
+  its digest, moved the same way. Locked categories, `critical`, a class
+  without the mixin and a class without an inbox message (mail only) still
+  mail at once. **Without `digests`, only the inbox is paused**: mail and
+  the other channels go out as usual, and a class that must not mail
+  during a pause has to check `inbox.pausedUntil()` itself.
 - A toast your code queues (`ctx.toast`) is not an arrival: it still shows.
 - **The pause is the person's**, in every tenant: pausing in one tenant
   pauses the others. The user's other tabs in the same tenant see it at
@@ -6250,8 +6257,10 @@ Where this package behaves differently from the reference, on purpose:
   reference keeps both for the user as a whole).
 - **The pause quiets everything** but locked categories and `critical`,
   mentions included, with or without preferences (the reference quiets
-  only configured categories). Mail and the other channels still go out
-  during a pause (the reference holds them in its digest table).
+  only configured categories). With `digests` configured, the mail of a
+  `withInboxRules()` class with an inbox message waits for the end of the
+  pause and the next notification hours, as in the reference; without
+  `digests`, mail and the other channels still go out during a pause.
 - **The end of the pause travels in the counts** (`counts.pausedUntil`),
   ordered by their `at` like everything else in them.
 - **`<NotificationPreferences>` renders nothing** while the app has no

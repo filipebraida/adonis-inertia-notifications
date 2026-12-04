@@ -4,10 +4,14 @@ import type { Notification } from '@facteurjs/core/types'
 
 import type { InboxTargets } from './inbox_channel.js'
 import { inboxTargetOf } from './inbox_channel.js'
-import { MARK_CRITICAL, MARK_INBOX_VERDICT, MARK_LOCKED } from './internal.js'
+import { v7 } from 'uuid'
+
+import { errorIds, whoOf, type HoldDecision } from '../digests/hold.js'
+import { MARK_CRITICAL, MARK_INBOX_VERDICT, MARK_LOCKED, MARK_SEND_ID } from './internal.js'
 import { isLockedCategory } from './preferences.js'
 import { PUSH_CHANNEL } from '../define_config.js'
 import type { NotifiableRef } from '../types.js'
+import type { InboxManager } from './inbox_manager.js'
 import { InboxMessage } from './inbox_message.js'
 
 /** Any Facteur notification class, abstract ones included (an app's own base). */
@@ -120,6 +124,18 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *     over: send it after the commit, not inside an open transaction (on
  *     SQLite, whose pool has one connection, the read would wait forever).
  *   - While preferences are off nothing is read.
+ * - Holding (while the config has `digests`, Stage 6): the same one read
+ *   (`manager.holdPlan()`) also says which channels to hold: a channel of
+ *   `digests.channels` that is on, for a category of the table that is not
+ *   locked, a message that is not `critical`, when the person gets the
+ *   category in a digest or is paused or outside their notification hours
+ *   now. Only with an inbox message and the notifiable's own inbox target
+ *   (a class without an inbox, or a send whose inbox comes only from
+ *   `.via()`, mails at once). The mixin then mints the send's id, marks it
+ *   on the message, and turns each held builder into one that writes the
+ *   held item (`manager.hold()`, in the message's transaction) and answers
+ *   `null`. A write that fails sends the channel at once and is logged
+ *   with identifiers only. Without `digests` nothing new is read or written.
  * - It fails open: if a check throws (database down, the builder
  *   throws), the error is logged through the app's logger and the send
  *   goes on, on every channel; the inbox channel then fails, or checks, on
@@ -246,8 +262,19 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
     target ?? (id === null ? null : inboxTargetOf(manager, { notifiableId: id }, self.tenantId))
   if (!owner) return true
   seen.target = owner
-  const verdicts = await manager.channelVerdicts(owner, category, message?.getTransaction() ?? null)
-  switchOff(notification, verdicts, message, owner)
+  const trx = message?.getTransaction() ?? null
+  if (manager.config.digests === null) {
+    const verdicts = await manager.channelVerdicts(owner, category, trx)
+    switchOff(notification, verdicts, message, owner)
+    return true
+  }
+  // Holding needs the inbox message of the owner the mixin sees (decision 9):
+  // the item links to that owner's row. A send whose inbox target comes only
+  // from `.via()` (no target here) is never held.
+  const holdable = target !== null ? message : null
+  const plan = await manager.holdPlan(owner, category, holdable, trx)
+  switchOff(notification, plan.verdicts, message, owner)
+  if (holdable !== null) holdChannels(notification, manager, plan, holdable, owner, category)
   // Never `false` on preference grounds: the mixin cannot see `.via()`
   // (another inbox, channels outside `deliverBy`), so no count of channels
   // is safe. A switched-off channel's builder answers `null` instead.
@@ -354,6 +381,95 @@ function switchOff(
       // message, for the push the inbox sends once the row is committed.
       verdicts[PUSH_CHANNEL]
     )
+  }
+}
+
+/**
+ * Holds the channels `holdPlan()` decided to hold (Task 5 of Stage 6):
+ * mints the send's id (a v7, as late as possible: the inbox row takes it,
+ * and ids sort by it) and marks it on the message, next to the inbox
+ * verdict marked for the same owner; then turns each held channel's
+ * builder into one that writes the held item, in the message's
+ * transaction, and answers `null` (Facteur skips that channel alone). A
+ * write that fails runs the class's own builder (the mail goes out at
+ * once) and is logged with identifiers only. A builder shared by several
+ * channels (`sms`, `Sms`) is held only when every channel of it that is on
+ * is held.
+ */
+function holdChannels(
+  notification: object,
+  manager: InboxManager,
+  plan: { verdicts: Record<string, boolean>; hold: Record<string, HoldDecision> },
+  message: InboxMessage,
+  owner: NotifiableRef,
+  category: string | null
+): void {
+  const byBuilder = new Map<string, string[]>()
+  for (const [channel, allowed] of Object.entries(plan.verdicts)) {
+    if (!allowed) continue
+    const name = builderOf(channel)
+    byBuilder.set(name, [...(byBuilder.get(name) ?? []), channel])
+  }
+  const held: Array<[string, string, HoldDecision]> = []
+  for (const [name, channels] of byBuilder) {
+    if (name === 'asInboxMessage' || !channels.every((channel) => plan.hold[channel])) continue
+    if (typeof (notification as Record<string, unknown>)[name] !== 'function') continue
+    held.push([name, channels[0], plan.hold[channels[0]]])
+  }
+  // An older copy of the package's message cannot carry a send id: sent as usual.
+  if (held.length === 0 || typeof message[MARK_SEND_ID] !== 'function') return
+  const sendId = v7()
+  message[MARK_SEND_ID](sendId)
+  const inInbox = inboxAllowed(plan.verdicts)
+  for (const [name, channel, decision] of held) {
+    const original = (notification as Record<string, (...args: unknown[]) => unknown>)[name]
+    replaceBuilder(notification, name, async (...args: unknown[]) => {
+      try {
+        await manager.hold(
+          owner,
+          {
+            sendId,
+            kind: decision.kind,
+            channel,
+            category,
+            data: message.toData(),
+            key: message.getKey(),
+            // linkHeld() matches a group against collapse windows only.
+            group: message.getCollapseMinutes() !== null ? message.getGroup() : null,
+            unlessRead: false,
+            inInbox,
+            digestAt: decision.digestAt,
+            sendAt: decision.sendAt,
+          },
+          message.getTransaction()
+        )
+        return null
+      } catch (error) {
+        await reportHold(owner, sendId, channel, error)
+        return original.apply(notification, args)
+      }
+    })
+  }
+}
+
+/** Whether the owner's verdict lets the inbox store this send (no verdict: it does). */
+function inboxAllowed(verdicts: Record<string, boolean>): boolean {
+  const inbox = Object.entries(verdicts).filter(
+    ([channel]) => builderOf(channel) === 'asInboxMessage'
+  )
+  return inbox.length === 0 || inbox.some(([, allowed]) => allowed)
+}
+
+/** A hold that failed: the channel was sent at once. Identifiers only. */
+async function reportHold(owner: NotifiableRef, sendId: string, channel: string, error: unknown) {
+  try {
+    const logger = await app.container.make('logger')
+    logger.error(
+      { owner: whoOf(owner), item: sendId, channel, err: errorIds(error) },
+      'adonis-inertia-notifications: withInboxRules() holding the channel failed, sending it now'
+    )
+  } catch {
+    // No logger either: the channel goes out.
   }
 }
 

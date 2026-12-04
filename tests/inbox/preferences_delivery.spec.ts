@@ -9,6 +9,12 @@ import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
+import {
+  closeHoldApps,
+  holdApp,
+  InvoicePaid as HeldInvoice,
+  member as holder,
+} from '../digests/hold_app.js'
 
 /**
  * What the per-channel preferences of `withInboxRules()` stand on: Facteur
@@ -1100,5 +1106,38 @@ test.group('Preferences | fail open in a transaction', (group) => {
     )
     // store() alone, then the mixin and the store of its send.
     assert.lengthOf(logged, 3)
+  })
+})
+
+test.group('Preferences | delivery with digests', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if digests add a read of the preferences to a send: the choices,
+  // the frequency, the pause and the hours come from one query, which
+  // store() then reuses for the quiet arrival.
+  test('one read of the preferences per send, held or not', async ({ assert }) => {
+    const { facteur, manager, mail, items, statements, hoursOn, setNow } = await holdApp()
+    await hoursOn()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    const reads = async () => {
+      const sql = await statements(() =>
+        facteur.notification(HeldInvoice).params({}).to(holder).send()
+      )
+      return sql.filter((statement) => statement.includes('inbox_preferences'))
+    }
+
+    // Held for the digest, within the hours.
+    assert.lengthOf(await reads(), 1)
+    // Held, outside the hours: the arrival is quiet, from the same read.
+    setNow('2027-01-13T23:30:00Z')
+    assert.lengthOf(await reads(), 1)
+    // Not held (instant, within the hours).
+    setNow('2027-01-14T10:00:00Z')
+    await manager.savePreferences(me, { frequencies: { billing: 'instant' } })
+    assert.lengthOf(await reads(), 1)
+
+    assert.lengthOf(await items(), 2)
+    assert.lengthOf(mail.sent, 1)
   })
 })
