@@ -490,6 +490,20 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.deepEqual(calls, ['admins'])
   })
 
+  // Fails if page() builds the scope more than once or reads an aggregate apart.
+  test('page() with an announcement live: the scope, the counts, the revision and the rows of each', async ({
+    assert: t,
+  }) => {
+    const { manager, notify, publish, sqlOf } = await setup()
+    await notify(me, 'n1')
+    await publish('a1')
+    const queries = await sqlOf(() => manager.page(makeCtx('/')))
+    t.lengthOf(queries, 5, queries.join('\n'))
+    t.match(queries[0], /distinct/i)
+    t.match(queries[1], /union all/i)
+    t.match(queries[2], /union all/i)
+  })
+
   test('page() with announcements off sends items without the announcement keys', async ({
     assert: t,
   }) => {
