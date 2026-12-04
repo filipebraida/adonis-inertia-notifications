@@ -4,11 +4,11 @@
  * as a parameter, nothing reads `Date.now()`. Luxon is passed in (the
  * optional peer the provider loaded at boot, `luxon.ts`).
  *
- * Daylight saving, as Luxon resolves a wall-clock time: a time the clock
- * skips (`02:30` in a spring gap) moves forward by the gap (`03:30`); a
- * time the clock shows twice (`01:30` as it falls back) is the second one.
- * A daily digest at a repeated time is so sent once, and a range of hours
- * starting in a gap starts once the clock passes it.
+ * Daylight saving, by one rule that never depends on the clock it runs
+ * at (`wallClock`): a time the clock skips (`02:30` in a spring gap)
+ * moves forward by the gap (`03:30`); a time the clock shows twice
+ * (`01:30` as it falls back) is the second one. A daily digest at a
+ * repeated time is so sent once.
  *
  * Adapted from inertiaui/notifications (`src/Digest.php`,
  * `src/NotificationHours.php`, `src/DoNotDisturbSchedule.php`), MIT.
@@ -82,16 +82,40 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
     return { year: date.year, month: date.month, day: date.day, weekday: date.weekday }
   }
 
-  /** A wall-clock time of a date in `zone`, as Luxon resolves gaps and repeats. */
+  /** The zone's offset at an instant, in minutes. */
+  const offsetAt = (zone: string, ms: number) => DateTime.fromMillis(ms, { zone }).offset
+
+  /**
+   * A wall-clock time of a date in `zone`, as an instant, by one rule that
+   * never reads a clock (C-1 of the Task 2 review: Luxon's `fromObject`
+   * picks a repeated time by the zone's offset at its own current time).
+   * The candidates are the time under the zone's offsets a day before and
+   * a day after; of those that show this wall clock, the later one (a
+   * repeated time is the second). None does in a spring gap: the time
+   * moves forward by the gap (`02:30` becomes `03:30`).
+   */
   function wallClock(
     zone: string,
     date: { year: number; month: number; day: number },
     minutes: number
-  ) {
-    return DateTime.fromObject(
-      { ...date, hour: Math.floor(minutes / 60), minute: minutes % 60 },
-      { zone }
-    )
+  ): number {
+    const hour = Math.floor(minutes / 60)
+    const minute = minutes % 60
+    const asUtc = Date.UTC(date.year, date.month - 1, date.day, hour, minute)
+    const offsets = [...new Set([-1, 1].map((days) => offsetAt(zone, asUtc + days * 86_400_000)))]
+    let found: number | null = null
+    for (const offset of offsets) {
+      const candidate = asUtc - offset * 60_000
+      const shown = DateTime.fromMillis(candidate, { zone })
+      const same =
+        shown.year === date.year &&
+        shown.month === date.month &&
+        shown.day === date.day &&
+        shown.hour === hour &&
+        shown.minute === minute
+      if (same && (found === null || candidate > found)) found = candidate
+    }
+    return found ?? asUtc - Math.min(...offsets) * 60_000
   }
 
   const weekdayOf = (isoWeekday: number): InboxWeekday => WEEKDAYS[isoWeekday - 1]
@@ -120,7 +144,7 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
       const date = dateAfter(clock, offset)
       if (frequency === 'weekly' && weekdayOf(date.weekday) !== schedule.weekday) continue
       const candidate = wallClock(zone, date, minutes)
-      if (candidate.toMillis() > now.getTime()) return candidate.toJSDate()
+      if (candidate > now.getTime()) return new Date(candidate)
     }
     // Unreachable: a week holds every weekday, each with the time ahead.
     throw new Error('adonis-inertia-notifications: no digest time in the next 8 days')
@@ -153,7 +177,7 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
       for (const text of days[weekdayOf(date.weekday)] ?? []) {
         const range = parseRange(text)
         if (range === null) continue
-        const start = wallClock(zone, date, range.start).toMillis()
+        const start = wallClock(zone, date, range.start)
         if (start > when.getTime() && (earliest === null || start < earliest)) earliest = start
       }
       if (earliest !== null) return new Date(earliest)

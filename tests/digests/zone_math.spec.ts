@@ -8,6 +8,30 @@ import type { InboxWeekday } from '../../src/wire.ts'
 const math = createZoneMath(luxon)
 
 const at = (iso: string) => new Date(iso)
+
+/**
+ * Luxon's own clock (`Settings.now`), which it uses to guess the offset
+ * of a wall-clock time (C-1 of the Task 2 review): the real one, one in
+ * New York's summer and one in its winter. Every table that turns a wall
+ * clock into an instant runs under each, so no result depends on the
+ * season it runs in.
+ */
+const SEASONS: Array<[string, (() => number) | null]> = [
+  ['', null],
+  [' (luxon clock in July)', () => Date.UTC(2027, 6, 1, 12)],
+  [' (luxon clock in January)', () => Date.UTC(2027, 0, 15, 12)],
+]
+
+function underLuxonClock<T>(now: (() => number) | null, fn: () => T): T {
+  if (now === null) return fn()
+  const saved = luxon.Settings.now
+  luxon.Settings.now = now
+  try {
+    return fn()
+  } finally {
+    luxon.Settings.now = saved
+  }
+}
 const iso = (date: Date | null) => (date === null ? null : date.toISOString())
 
 /** A week with no hours, for a table to fill in the days it needs. */
@@ -41,10 +65,13 @@ test.group('digests | luxon on daylight saving edges', () => {
     )
   })
 
-  test('a time of the repeated fall hour resolves to the second one', ({ assert }) => {
-    const time = local('America/New_York', 1, 30, [2026, 11, 1])
-    assert.equal(time.toISO(), '2026-11-01T01:30:00.000-05:00')
-    assert.equal(time.toUTC().toISO(), '2026-11-01T06:30:00.000Z')
+  // Why `zone_math` resolves a repeated time itself: Luxon picks the
+  // occurrence by the zone's offset at its own current time (C-1).
+  test('Luxon resolves a time of the repeated fall hour by its clock’s season', ({ assert }) => {
+    const utc = (now: () => number) =>
+      underLuxonClock(now, () => local('America/New_York', 1, 30, [2026, 11, 1]).toUTC().toISO())
+    assert.equal(utc(SEASONS[1][1]!), '2026-11-01T05:30:00.000Z')
+    assert.equal(utc(SEASONS[2][1]!), '2026-11-01T06:30:00.000Z')
   })
 
   test('the full hour of Kolkata falls at :30 UTC', ({ assert }) => {
@@ -408,15 +435,62 @@ test.group('digests | nextDigestAt', () => {
     },
   ]
 
-  for (const row of table) {
-    test(row.name, ({ assert }) => {
-      const next = math.nextDigestAt(
-        row.frequency,
-        schedule(row.time ?? '08:00', row.weekday ?? 'monday'),
-        row.zone,
-        at(row.now)
-      )
-      assert.equal(iso(next), row.next)
+  for (const [season, clock] of SEASONS) {
+    for (const row of table) {
+      test(row.name + season, ({ assert }) => {
+        const next = underLuxonClock(clock, () =>
+          math.nextDigestAt(
+            row.frequency,
+            schedule(row.time ?? '08:00', row.weekday ?? 'monday'),
+            row.zone,
+            at(row.now)
+          )
+        )
+        assert.equal(iso(next), row.next)
+      })
+    }
+  }
+
+  // Fails if a daily digest at a repeated time goes out at both of them
+  // (C-1): once the first is sent, the next is the following day.
+  for (const [season, clock] of SEASONS) {
+    test('a daily digest at a repeated time is scheduled once' + season, ({ assert }) => {
+      underLuxonClock(clock, () => {
+        const ny = 'America/New_York'
+        const first = math.nextDigestAt('daily', schedule('01:30'), ny, at('2026-10-31T12:00:00Z'))
+        assert.equal(iso(first), '2026-11-01T06:30:00.000Z')
+        // An item held between the two 01:30, and one held after the digest went.
+        for (const now of ['2026-11-01T05:45:00Z', '2026-11-01T06:30:00Z']) {
+          const after = math.nextDigestAt('daily', schedule('01:30'), ny, at(now))
+          assert.equal(
+            iso(after),
+            now.startsWith('2026-11-01T05') ? iso(first) : '2026-11-02T06:30:00.000Z'
+          )
+        }
+        // Lord Howe repeats 01:30-02:00 (+11 then +10:30); Amsterdam 02:00-03:00.
+        assert.equal(
+          iso(
+            math.nextDigestAt(
+              'daily',
+              schedule('01:45'),
+              'Australia/Lord_Howe',
+              at('2027-04-03T12:00:00Z')
+            )
+          ),
+          '2027-04-03T15:15:00.000Z'
+        )
+        assert.equal(
+          iso(
+            math.nextDigestAt(
+              'daily',
+              schedule('02:30'),
+              'Europe/Amsterdam',
+              at('2026-10-24T12:00:00Z')
+            )
+          ),
+          '2026-10-25T01:30:00.000Z'
+        )
+      })
     })
   }
 
@@ -811,17 +885,21 @@ test.group('digests | nextHoursStart', () => {
     ['no range in the week', {}, 'UTC', '2026-11-16T10:30:00Z', null],
   ]
 
-  for (const [name, days, zone, time, next] of table) {
-    test(name, ({ assert }) => {
-      const result = math.nextHoursStart({ ...NONE, ...days }, zone, at(time))
-      assert.equal(iso(result), next)
-      // A start found is within the hours half an hour later (the reference checks it too).
-      if (result !== null && name.startsWith('as ')) {
-        assert.isTrue(
-          math.withinHours({ ...NONE, ...days }, zone, new Date(result.getTime() + 30 * 60_000))
+  for (const [season, clock] of SEASONS) {
+    for (const [name, days, zone, time, next] of table) {
+      test(name + season, ({ assert }) => {
+        const result = underLuxonClock(clock, () =>
+          math.nextHoursStart({ ...NONE, ...days }, zone, at(time))
         )
-      }
-    })
+        assert.equal(iso(result), next)
+        // A start found is within the hours half an hour later (the reference checks it too).
+        if (result !== null && name.startsWith('as ')) {
+          assert.isTrue(
+            math.withinHours({ ...NONE, ...days }, zone, new Date(result.getTime() + 30 * 60_000))
+          )
+        }
+      })
+    }
   }
 
   test('the instant given is never changed', ({ assert }) => {
