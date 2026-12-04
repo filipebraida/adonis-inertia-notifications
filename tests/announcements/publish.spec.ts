@@ -1,7 +1,8 @@
 import { test } from '@japa/runner'
 import { v7, validate, version } from 'uuid'
 
-import { E_INBOX_ANNOUNCEMENTS_OFF } from '../../src/errors.js'
+import { InboxAnnouncement } from '../../src/announcements/models/inbox_announcement.js'
+import { E_INBOX_ANNOUNCEMENT_KEY_BUSY, E_INBOX_ANNOUNCEMENTS_OFF } from '../../src/errors.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -404,6 +405,33 @@ test.group('announcements | publish', (group) => {
       announced.map((entry) => entry.message),
       [{ event: 'announcement', id: announcement.id, action: 'published' }]
     )
+  })
+
+  // Task 2 review m-10. Fails if the key read that finds nothing (the key's
+  // row committed after the transaction's snapshot) throws an error an app
+  // can only match by its text: it must carry a code to retry on.
+  test('a key taken by a row the read cannot see throws E_INBOX_ANNOUNCEMENT_KEY_BUSY', async ({
+    assert,
+  }) => {
+    const { manager, announced } = await setup()
+    const query = InboxAnnouncement.query
+    InboxAnnouncement.query = function (this: typeof InboxAnnouncement, ...args: any[]) {
+      const built = (query as any).apply(this, args)
+      built.first = async () => null
+      return built
+    } as typeof query
+    let error: { code?: string; message: string }
+    try {
+      error = await thrown(() =>
+        manager.announcements.publish(InboxMessage.make('hello'), { key: 'k' })
+      )
+    } finally {
+      InboxAnnouncement.query = query
+    }
+    assert.instanceOf(error, E_INBOX_ANNOUNCEMENT_KEY_BUSY)
+    assert.equal(error.code, 'E_INBOX_ANNOUNCEMENT_KEY_BUSY')
+    assert.include(error.message, '"k"')
+    assert.lengthOf(announced, 0)
   })
 
   test('an announcer that throws does not fail the publish', async ({ assert }) => {

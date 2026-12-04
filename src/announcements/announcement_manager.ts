@@ -7,6 +7,7 @@ import type { QueryClientContract, TransactionClientContract } from '@adonisjs/l
 import { v7 } from 'uuid'
 
 import {
+  E_INBOX_ANNOUNCEMENT_KEY_BUSY,
   E_INBOX_ANNOUNCEMENTS_OFF,
   E_INBOX_FIELD_TOO_LONG,
   E_INBOX_INVALID_MESSAGE,
@@ -162,7 +163,10 @@ export class AnnouncementManager {
    * tenant (or of every tenant, or the other way round) throws
    * `E_INBOX_INVALID_MESSAGE` instead of answering that other tenant's
    * announcement. Name keys per tenant (`tos-2027:${tenant}`) to publish
-   * one per tenant.
+   * one per tenant. A key held by an announcement this publish cannot read
+   * yet (another publish of the key committed after the snapshot of the
+   * app's transaction) throws `E_INBOX_ANNOUNCEMENT_KEY_BUSY`, having
+   * written nothing: publish again, in a new transaction.
    */
   async publish(
     message: InboxMessage,
@@ -209,9 +213,7 @@ export class AnnouncementManager {
       if (trx !== null && !isSqlite(client)) byKey.forShare()
       const found = await byKey.first()
       if (found === null) {
-        throw new Error(
-          `adonis-inertia-notifications: announcements.publish: the key "${key}" is taken by an announcement this transaction cannot read; publish again`
-        )
+        throw new E_INBOX_ANNOUNCEMENT_KEY_BUSY([key])
       }
       if (found.id !== id) {
         if (found.tenantId !== tenantId) {

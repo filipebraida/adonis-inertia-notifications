@@ -174,3 +174,15 @@ export const E_INBOX_ANNOUNCEMENTS_OFF = createError(
   'E_INBOX_ANNOUNCEMENTS_OFF',
   500
 )
+
+/**
+ * `inbox.announcements.publish()` with a `key` that an announcement holds
+ * which the publish cannot read yet (committed after the snapshot of the
+ * app's transaction, MySQL's REPEATABLE READ): nothing was written by this
+ * publish. Safe to try again, in a new transaction.
+ */
+export const E_INBOX_ANNOUNCEMENT_KEY_BUSY = createError<[string]>(
+  'The announcement key "%s" is taken by an announcement this transaction cannot read yet. Publish again in a new transaction.',
+  'E_INBOX_ANNOUNCEMENT_KEY_BUSY',
+  503
+)
