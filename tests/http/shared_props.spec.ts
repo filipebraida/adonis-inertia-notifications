@@ -83,6 +83,13 @@ function makeCtx(opts: { auth?: unknown; url?: string; inertia?: boolean } = {})
 
 const withUser = (id: number | string = 1) => ({ user: { id } })
 
+/** What a logger would write of `value`: an error's message, stack and own fields too. */
+function dump(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v
+  )
+}
+
 /** Resolves the lazy value of an always prop, as Inertia does when rendering. */
 async function resolve(prop: any) {
   ensureAlways(prop)
@@ -1465,6 +1472,28 @@ test.group('shareInbox | announcements', (group) => {
       channels: ['notifications/announcements', 'notifications/tenants/acme/announcements'],
       spread: 400,
     })
+  })
+
+  // Final review A, m-13. Fails if a failed read is logged with the
+  // driver's error as it is: knex puts the statement, its bindings filled
+  // in, in the message, and the stored audiences (`team:secret-param`) are
+  // bindings of the announcements' side. Identifiers only.
+  test('a failed read logs no audience parameter', async ({ assert }) => {
+    const { manager } = await setup({
+      announcements: { audiences: { team: () => true } },
+      announcementStatesTable: 'inbox_missing_states',
+    })
+    await manager.announcements.publish(InboxMessage.make('hello'), {
+      audience: ['team', 'secret-param'],
+    })
+    const ctx = makeCtx({ auth: withUser() })
+    const logged: unknown[][] = []
+    ctx.logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof ctx.logger.error
+    assert.isNull(await resolve(shareInbox(ctx).inbox))
+    assert.lengthOf(logged, 1)
+    assert.notInclude(dump(logged), 'secret-param')
   })
 
   // Fails if a tab subscribes to channels nobody tells on (broadcast off,

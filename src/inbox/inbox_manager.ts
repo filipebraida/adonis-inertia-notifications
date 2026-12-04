@@ -5721,7 +5721,12 @@ export class InboxManager {
   }
 
   #report(error: unknown) {
-    this.logger?.error({ err: error }, 'adonis-inertia-notifications: failed to broadcast')
+    // Identifiers only: a driver's error carries the statement with its
+    // bindings, the stored audiences among them (Final review A, m-13).
+    this.logger?.error(
+      { err: errorIds(error) },
+      'adonis-inertia-notifications: failed to broadcast'
+    )
   }
 }
 

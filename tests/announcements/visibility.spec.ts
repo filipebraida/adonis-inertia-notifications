@@ -256,6 +256,30 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(warnings.slice(-2), ['third', 'third'])
   })
 
+  // Final review A, m-13. Fails if the counts of an arrival that fail to
+  // read are logged with the driver's error as it is: its message carries
+  // the statement with its bindings, the stored audiences among them.
+  test('a failed arrival count logs no audience parameter', async ({ assert }) => {
+    const { app, manager, publish } = await setup({
+      ...CONFIG,
+      announcementStatesTable: 'inbox_missing_states',
+    })
+    await publish('for the team', { audience: ['team', 'secret-param'] })
+    teams.set('1', 'secret-param')
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.setBroadcaster({ arrived() {}, changed() {} })
+    await manager.store(me, InboxMessage.make('hello').type('test'))
+    assert.isAbove(logged.length, 0)
+    const text = JSON.stringify(logged, (_key, v) =>
+      v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v
+    )
+    assert.notInclude(text, 'secret-param')
+  })
+
   // Final review A, I-1. Fails if a predicate that never answers stalls the
   // read (every page, every action, a send's counts), if a late answer is
   // taken, or if its timer outlives the read.
