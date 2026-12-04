@@ -137,8 +137,10 @@ export function authorizeInboxChannels(transmit: TransmitLike, manager: InboxMan
   // the same (Transmit lets anyone into a channel no pattern secures):
   // everyone's to any request with a resolved owner, a tenant's only to an
   // owner of that tenant. Registered whether announcements are on or not,
-  // so the names are never open.
+  // so the names are never open; while they or their broadcast are off,
+  // they are nobody's (an app's own message there would reach no one).
   const announcements = async (ctx: HttpContext, params: { tenant?: string }) => {
+    if (manager.config.announcements?.broadcast !== true) return false
     try {
       const target = await manager.targetFor(ctx)
       if (!target) return false

@@ -165,6 +165,9 @@ test.group('TransmitBroadcaster', () => {
   })
 })
 
+/** Announcements told in real time: their channels are open to whom they fit. */
+const BROADCASTING: InboxConfig = { announcements: { broadcast: true } }
+
 test.group('authorizeInboxChannels', (group) => {
   let app: Awaited<ReturnType<typeof setupApp>>['app'] | null = null
   group.each.teardown(async () => {
@@ -178,8 +181,8 @@ test.group('authorizeInboxChannels', (group) => {
    * check that runs the callback the way Transmit does: params straight from
    * the channel, still URL-encoded.
    */
-  async function setup(opts: { throwing?: boolean } = {}) {
-    ;({ app } = await setupApp())
+  async function setup(opts: { throwing?: boolean; inbox?: InboxConfig } = {}) {
+    ;({ app } = await setupApp({ inbox: opts.inbox ?? BROADCASTING }))
     const manager = await app.container.make('inbox.manager')
     if (opts.throwing) {
       manager.resolveNotifiableUsing(() => {
@@ -235,6 +238,33 @@ test.group('authorizeInboxChannels', (group) => {
     assert.isFalse(await check({ id: 7 }, null, pattern, { tenant: 'org%2F1' }))
     assert.isFalse(await check(null, 'org/1', pattern, { tenant: 'org%2F1' }))
     assert.isFalse(await check({ id: 7 }, '%E0', pattern, { tenant: '%E0' }))
+  })
+
+  // Task 4 review m-1. Fails if, with announcements or their broadcast off,
+  // the registered patterns let anyone in: off, the channels are nobody's.
+  test('announcement channels refuse everyone while announcements or broadcast are off', async ({
+    assert,
+  }) => {
+    for (const inbox of [{}, { announcements: {} }, { announcements: { broadcast: false } }]) {
+      const check = await setup({ inbox })
+      assert.isFalse(await check({ id: 7 }, null, ANNOUNCEMENT_CHANNEL_PATTERNS[0], {}))
+      assert.isFalse(
+        await check({ id: 7 }, 'acme', ANNOUNCEMENT_CHANNEL_PATTERNS[1], { tenant: 'acme' })
+      )
+      // The owner's own channel is not touched.
+      assert.isTrue(await check({ id: 7 }, null, CHANNEL_PATTERNS[0], { type: 'users', id: '7' }))
+      await teardownApp(app!)
+      app = null
+    }
+  })
+
+  // Task 4 review m-3. Fails if a resolver answering a number for the
+  // tenant is refused its own tenant's channel (or let into another).
+  test("a numeric tenant reads as its string on the tenant's channel", async ({ assert }) => {
+    const check = await setup()
+    const pattern = ANNOUNCEMENT_CHANNEL_PATTERNS[1]
+    assert.isTrue(await check({ id: 7 }, 42 as never, pattern, { tenant: '42' }))
+    assert.isFalse(await check({ id: 7 }, 42 as never, pattern, { tenant: '43' }))
   })
 
   test('announcement channels refuse when the resolver throws', async ({ assert }) => {
@@ -302,7 +332,7 @@ test.group('authorizeInboxChannels', (group) => {
   test('a real Transmit lets the owner into the channel channelName builds, nobody else', async ({
     assert,
   }) => {
-    ;({ app } = await setupApp())
+    ;({ app } = await setupApp({ inbox: BROADCASTING }))
     const manager = await app.container.make('inbox.manager')
     manager.resolveContextUsing((ctx) => (ctx as any).tenant ?? null)
     const transmit = await realTransmit()
