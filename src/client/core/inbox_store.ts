@@ -1137,6 +1137,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const resetListeners = new Set<() => void>()
   const replaceListeners = new Set<(moved: { id: string; replaces: string }) => void>()
   const snoozeListeners = new Set<(ids: string[]) => void>()
+  // Announcements gone from this person's center (withdrawn, out of their
+  // audience, ended): the browser alerts close theirs.
+  const endListeners = new Set<(ended: AnnouncementEnd) => void>()
+  function notifyEnded(ended: AnnouncementEnd) {
+    for (const fn of [...endListeners]) callListener(fn, ended)
+  }
   const notifySnoozed = (ids: string[]) => {
     for (const fn of [...snoozeListeners]) callListener(fn, ids)
   }
@@ -2364,6 +2370,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   function dropAnnouncement(id: string): boolean {
     unannounce([id])
+    notifyEnded({ ids: [id] })
     itemCache.delete(id)
     let had = false
     for (const v of views.values()) {
@@ -2617,6 +2624,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         })
       }
     }
+    // Also those of no loaded list (an alert shown from a fetch): by their end.
+    notifyEnded({ ids: [], through: now })
     const due = parseTime(get().counts.nextExpiry)
     if (due !== null && due <= now) expiredThrough = Math.max(expiredThrough, now)
     if (dropped || (due !== null && due <= now)) {
@@ -4322,6 +4331,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       resetListeners.clear()
       replaceListeners.clear()
       snoozeListeners.clear()
+      endListeners.clear()
     },
 
     // Both origins are handled the same way; the parameter lets the
@@ -4438,6 +4448,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         snoozeListeners.delete(listener)
       }
     },
+    onAnnouncementEnd(listener) {
+      endListeners.add(listener)
+      return () => {
+        endListeners.delete(listener)
+      }
+    },
     setRealtime(live) {
       realtimeLive = live
       // The messages say what arrives from now on (and the reconnect
@@ -4530,6 +4546,7 @@ interface Internals {
   onReset(listener: () => void): () => void
   onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
   onSnooze(listener: (ids: string[]) => void): () => void
+  onAnnouncementEnd(listener: (ended: AnnouncementEnd) => void): () => void
   setRealtime(live: boolean): void
   catchUp(): Promise<void>[]
   refreshAfterLoss(): Promise<void>
@@ -4592,6 +4609,28 @@ export function catchUpBeforeLive(api: InboxApi): void {
  */
 export function refreshAfterLoss(api: InboxApi): Promise<void> {
   return internals.get(api)?.refreshAfterLoss() ?? Promise.resolve()
+}
+
+/**
+ * Announcements gone from the person's center: `ids` (withdrawn, or out of
+ * their audience after an edit), and with `through` (server time) every
+ * one whose end is at or before it.
+ */
+export interface AnnouncementEnd {
+  ids: string[]
+  through?: number
+}
+
+/**
+ * Calls `listener` when announcements leave the person's center (withdrawn,
+ * out of their audience, ended): the browser alerts close theirs (Task 5
+ * review m-6). Internal: not exported from the entries.
+ */
+export function onAnnouncementEnd(
+  api: InboxApi,
+  listener: (ended: AnnouncementEnd) => void
+): () => void {
+  return internals.get(api)?.onAnnouncementEnd(listener) ?? (() => {})
 }
 
 /**

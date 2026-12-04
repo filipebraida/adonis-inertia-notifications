@@ -25,7 +25,12 @@ import type { InboxItem, InboxPushSettings, RealtimeMessage } from '../../wire.j
 import { badgeText } from '../ui/badge_text.js'
 import { trans } from '../ui/translations.js'
 import { CROSS_TAB_CHANNEL } from './cross_tab.js'
-import { onInboxReset, type InboxApi } from './inbox_store.js'
+import {
+  onAnnouncementEnd,
+  onInboxReset,
+  type AnnouncementEnd,
+  type InboxApi,
+} from './inbox_store.js'
 
 /**
  * What reaches a user who is not looking at the page. Each is off until it
@@ -443,6 +448,8 @@ export function connectBrowserAlerts(
   let offChanges: (() => void) | undefined
   // The system notifications on screen, with their item's id.
   const shown = new Map<SystemNotification, string>()
+  /** The end (ms) of each announcement shown, by its id; `null` without one. */
+  const announcementEnds = new Map<string, number | null>()
   // Closed by the alerts (the item was read, the user switched): a click
   // that still comes for one does nothing. Dismissed ones are not stale.
   const stale = new WeakSet<SystemNotification>()
@@ -660,6 +667,20 @@ export function connectBrowserAlerts(
     closeShown((id) => ids.has(id))
   }
 
+  /** Announcements gone (withdrawn, out of the audience, ended): theirs close. */
+  const followAnnouncementEnd = ({ ids, through }: AnnouncementEnd): void => {
+    if (shown.size === 0 || announcementEnds.size === 0) return
+    const gone = new Set(ids)
+    if (through !== undefined) {
+      for (const [id, end] of announcementEnds) if (end !== null && end <= through) gone.add(id)
+    }
+    const closing = [...gone].filter((id) => announcementEnds.has(id))
+    if (closing.length === 0) return
+    for (const id of closing) announcementEnds.delete(id)
+    const set = new Set(closing)
+    closeShown((id) => set.has(id))
+  }
+
   const playChime = (): void => {
     const Ctor = pick(env.AudioContext, 'AudioContext')
     if (typeof Ctor !== 'function') return
@@ -747,6 +768,14 @@ export function connectBrowserAlerts(
   const alertUser = (item: InboxItem): void => {
     // Read or archived before it arrived (in another session): no alert.
     if (!election?.elected() || item.readAt !== null || item.archivedAt !== null) return
+    if (item.announcement === true) {
+      const end = item.expiresAt ? Date.parse(item.expiresAt) : Number.NaN
+      announcementEnds.set(item.id, Number.isFinite(end) ? end : null)
+      // Bounded: the oldest are forgotten first.
+      if (announcementEnds.size > 100) {
+        announcementEnds.delete(announcementEnds.keys().next().value!)
+      }
+    }
     // The holder is a visible tab whenever one exists, so a hidden elected
     // tab means no tab of the app is visible.
     if (desktopNotifications && page.visibilityState === 'hidden') showSystemNotification(item)
@@ -798,9 +827,11 @@ export function connectBrowserAlerts(
     if (desktopNotifications && !offChanges) {
       const offLocal = inbox.onChange(followChange)
       const offRemote = inbox.onReceive(followChange)
+      const offEnded = onAnnouncementEnd(inbox, followAnnouncementEnd)
       offChanges = () => {
         offLocal()
         offRemote()
+        offEnded()
       }
     } else if (!desktopNotifications && offChanges) {
       offChanges()

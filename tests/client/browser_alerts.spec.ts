@@ -1987,3 +1987,67 @@ test.group('browser alerts | fix round 1 of Task 6', () => {
     assert.isFalse(b.shown[1].closed)
   })
 })
+
+test.group('browser alerts | announcements (Task 5 review m-6)', () => {
+  const ANN = '0192f1c0-7a3b-7c1e-9d4f-000000000005'
+  const ANN2 = '0192f1c0-7a3b-7c1e-9d4f-000000000006'
+
+  /** A hidden tab whose inbox follows the announcement channel, without a spread. */
+  async function announcing(b: ReturnType<typeof browser>) {
+    const t = b.tab({ desktopNotifications: true })
+    t.api.hydrate(
+      prop({
+        counts: counts(0, 0),
+        announcements: { channels: ['notifications/announcements'], spread: 0 },
+      })
+    )
+    await settle()
+    t.page.hide()
+    let stamp = 10
+    const publish = async (id: string, over: Partial<InboxItem> = {}, nextExpiry?: string) => {
+      t.table[`get ${BASE}/${id}`] = ok({
+        item: item(id, { type: 'announcement', announcement: true, ...over }),
+        // The server's counts name the next end of what the person sees.
+        counts: {
+          ...counts(1, 1, Date.now() + ++stamp),
+          ...(nextExpiry ? { nextExpiry } : {}),
+        },
+      })
+      await t.api.receiveAnnouncement({ event: 'announcement', id, action: 'published' })
+      await tick()
+    }
+    t.table[`get ${BASE}/counts`] = ok({ counts: counts(0, 0, 99) })
+    return { t, publish }
+  }
+
+  // Fails if the alert of an announcement withdrawn (a mistaken publish,
+  // say) stays on screen and leads to an item that is gone.
+  test('a withdrawal closes its system notification, and only its own', async ({ assert }) => {
+    const b = browser()
+    const { t, publish } = await announcing(b)
+    await publish(ANN)
+    await publish(ANN2)
+    assert.lengthOf(b.shown, 2)
+    await t.api.receiveAnnouncement({ event: 'announcement', id: ANN, action: 'withdrawn' })
+    await tick()
+    const closed = b.shown.map((shown) => shown.closed)
+    t.api.destroy()
+    t.close()
+    assert.deepEqual(closed, [true, false])
+  })
+
+  // Fails if the alert of an announcement that ended stays on screen.
+  test('its end closes its system notification', async ({ assert }) => {
+    const b = browser()
+    const { t, publish } = await announcing(b)
+    const soon = new Date(Date.now() + 60).toISOString()
+    await publish(ANN, { expiresAt: soon }, soon)
+    await publish(ANN2, { expiresAt: new Date(Date.now() + 60_000).toISOString() }, soon)
+    assert.lengthOf(b.shown, 2)
+    await tick(120)
+    const closed = b.shown.map((shown) => shown.closed)
+    t.api.destroy()
+    t.close()
+    assert.deepEqual(closed, [true, false])
+  })
+})
