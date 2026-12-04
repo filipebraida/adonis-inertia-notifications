@@ -61,6 +61,13 @@ copyright (c) Protone Media B.V.:
   in `src/client/ui/notification_hours.ts` (its `weekdayName`,
   `isOnlyDayWithHours`, `rangeForDay`, `nextRange`, `notificationHoursDays`
   and `editNotificationHours`), with their labels;
+- the digest frequency and the notification hours in the React components
+  (`src/client/react`): the frequency column of `NotificationPreferences`
+  and its menus, and the notification hours editor
+  (`NotificationHoursEditor`, `notification_hours_editor.tsx`): its switch,
+  a row per weekday with its switch, its time fields, its add and remove
+  buttons, and the ranges kept as typed while the day has the focus (the
+  reference's `NotificationPreferences.tsx`), with their classes;
 - the pause in the browser's inbox store (`src/client/core/inbox_store.ts`
   and `inbox_reducers.ts`): pausing and resuming at once, the newest
   operation shown over the server's value, the timer that clears the pause

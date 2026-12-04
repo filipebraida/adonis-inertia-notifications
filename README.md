@@ -4290,8 +4290,9 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
 | Prop                    | Description                                                                                                                                                                                                                                                                                                                                                                                             |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `initial`               | `PreferencesResponse \| null`: the table the page already has (`inbox.preferencesFor()`), shown on the server and on the first render.                                                                                                                                                                                                                                                                  |
+| `hoursLabels`           | `NotificationHoursLabels`: the texts of the notification hours editor below the table (see [`<NotificationHoursEditor>`](#notificationhourseditor-digest-frequency-and-notification-hours)).                                                                                                                                                                                                            |
 | `labels`                | `PreferencesLabels`: `title` (the caption), `category`, `locked`, `global`, `globalDescription`, `toggle` (`{category}`, `{channel}`), `toggleDisabled`, `channelOff`, `empty`, `loading`, `error`, `reloadFailed`, `retry`; and the `PushLabels` of the device control (`pushDevice`, `pushOff`, `pushOn`, `pushTurnOn`, …, one per `inbox_push_*` text below). The save toast reads the translations. |
-| `classes`               | `PreferencesClasses`: `preferences` (the root), `table`, `head`, `group`, `row`, `label`, `description`, `badge`, `switch`, `error`, `push` (the device control).                                                                                                                                                                                                                                       |
+| `classes`               | `PreferencesClasses`: `preferences` (the root), `table`, `head`, `group`, `row`, `label`, `description`, `badge`, `switch`, `error`, `push` (the device control), `select` (a frequency menu), `hours` (the hours editor), `time` (its time fields).                                                                                                                                                    |
 | `locale`                | The language of the device list's times ("Active 5 minutes ago" and its full date); the provider's by default.                                                                                                                                                                                                                                                                                          |
 | `renderCategory(row)`   | Replaces the label, badge and description of a category (`PreferencesRow`: `key`, `label`, `description`, `locked`, `cells`).                                                                                                                                                                                                                                                                           |
 | `renderGroup(group)`    | Replaces a group's heading (`{ key, label, description }`).                                                                                                                                                                                                                                                                                                                                             |
@@ -4314,6 +4315,94 @@ In tests, query the parts by `[data-inbox-preferences]` (the root, with
 and the device control's `[data-inbox-push-device]` (with `data-state`),
 `[data-inbox-push-device-button]`, `[data-inbox-push-other-device="<id>"]`
 and `[data-inbox-push-other-device-remove]`.
+
+### `<NotificationHoursEditor>`: digest frequency and notification hours
+
+With `digests` in the inbox config, `<NotificationPreferences>` adds a
+**Frequency** column after the channels: one native `<select
+data-inbox-frequency="<category>">` per category that has a frequency,
+named "Billing: frequency", with the frequencies the server offers
+("Instantly", "Hourly digest", "Daily digest", "Weekly digest"). A change
+shows at once and is saved with the browser's time zone; a refused one
+goes back with the error toast and the server's reason below the menu
+(`role="alert"`, in its `aria-describedby`, `aria-invalid`). While the
+user gets the category on no digest channel, the menu is `aria-disabled`
+(still in the tab order, a change ignored) and its reason, "Turn on Email
+to choose how often", shows below it and is its description.
+
+With `notificationHours` configured, the notification hours editor shows
+below the table (also when every category is locked), and alone as
+`<NotificationHoursEditor>`, for a page of its own:
+
+<!-- mirror: tests/types/readme/hours_editor.tsx -->
+
+```tsx
+// inertia/pages/settings/quiet_hours.tsx
+import {
+  NotificationHoursEditor,
+  type PreferencesResponse,
+} from 'adonis-inertia-notifications/react'
+
+export default function QuietHours(props: { preferences: PreferencesResponse | null }) {
+  return (
+    <section>
+      <h2>When we notify you</h2>
+      <NotificationHoursEditor
+        initial={props.preferences}
+        labels={{ title: 'Quiet hours' }}
+        classes={{ hours: 'rounded-lg border' }}
+      />
+    </section>
+  )
+}
+```
+
+| Prop      | Description                                                                                                                                                                                                                                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial` | `PreferencesResponse \| null`: the table the page already has, rendered on the server and on the first render.                                                                                                                                                        |
+| `labels`  | `NotificationHoursLabels`, in place of the `inbox_preferences_hours*` texts: `title`, `description`, `descriptionNoDigests`, `day`, `off`, `startLabel`, `endLabel`, `add`, `addLabel`, `remove`, `removeLabel`, `allDay`, `nextDay`, `lastDay`, `noRoom`, `zone`, …. |
+| `classes` | `hours` (the root), `label`, `description`, `switch`, `time`, `error`.                                                                                                                                                                                                |
+| `locale`  | The language of the weekday names; the provider's by default. Give the server render the same one, so it hydrates without a mismatch.                                                                                                                                 |
+
+- A switch (`role="switch"`, named by the editor's title) turns the hours
+  on or off. A row per weekday, Monday first and named in `locale`, has its
+  own switch ("Notification hours on Monday") and, per range, two
+  `<input type="time">` named "Monday, range 1: from" and "… until", a
+  Remove button for each of several ranges ("Remove 09:00 to 17:00 on
+  Monday") and an Add button after the last ("Add hours on Monday"). A
+  range that ends at or before its start says "02:00 the next day";
+  `00:00-00:00` says "All day". A day turned on copies the nearest earlier
+  day's first range (else 09:00-17:00); an added range starts an hour
+  after the latest.
+- Each change of a day saves that day alone, at once on screen. A range
+  being typed (an emptied field) is not saved: its day shows "Enter a
+  start and an end time for each range." (`role="alert"`, tied to the
+  fields). While a day has the focus, its ranges keep the order typed; the
+  server's order (sorted) shows when the focus leaves it. A day the server
+  refuses goes back with the error toast and its reason by the day, and
+  the table is read again.
+- A control that does nothing says why, as its description and below it:
+  the hours switch over an empty week, the last day with hours ("At least
+  one day keeps its hours."), the Add button at 4 ranges or with no room
+  before midnight. They stay in the tab order (`aria-disabled`).
+- "Times in America/Sao_Paulo" shows the zone saved for the user (none
+  before the first frequency or hours change). A browser zone the server
+  does not know is left out of the save, and the editor says so.
+- Nothing shows while the table has no `notificationHours` (hours off, or
+  an older server); with neither digests nor hours, the table is exactly
+  the one of before. Nothing the editor renders depends on the browser's
+  zone or the current time.
+
+Query the parts by `[data-inbox-hours]` (with `data-state="on|off"`),
+`[data-inbox-hours-switch]`, `[data-inbox-hours-day="<weekday>"]` (with
+`data-state`), `[data-inbox-hours-day-switch]`,
+`[data-inbox-hours-range="<weekday>-<index>"]`, `[data-inbox-hours-start]`,
+`[data-inbox-hours-end]`, `[data-inbox-hours-add]`,
+`[data-inbox-hours-remove]`, `[data-inbox-hours-day-error]`,
+`[data-inbox-hours-error]`, `[data-inbox-hours-zone]`, and the menus by
+`[data-inbox-frequency="<category>"]`,
+`[data-inbox-frequency-reason="<category>"]` and
+`[data-inbox-frequency-error="<category>"]`.
 
 ### Keyboard
 
@@ -5478,6 +5567,9 @@ function MailSwitch({ category }: { category: string }) {
 | `reloading`                            | A load runs while a table shows (a retry, the reload after mount).                                                                                                                        |
 | `setPreference(category, channel, on)` | Turns a category on or off on a channel, shown at once. One request per switch at a time, the newest value last; a failure puts the saved value back with the error toast. Never rejects. |
 | `setChannel(channel, on)`              | The same for a channel's own switch (ignored for a channel without one).                                                                                                                  |
+| `setFrequency(category, frequency)`    | The digest frequency of a category, with the browser's zone (ignored without `frequencies`, for a category without one, or a frequency not offered).                                      |
+| `setNotificationHours(change)`         | `{ enabled?, days? }`: turns the hours on or off and changes the given days, with the browser's zone; only what differs from the table is sent. Ignored without `notificationHours`.      |
+| `invalid`                              | What the server refused of the last frequency or hours saves, by control (`frequency:<category>`, `hours:<day>`, `hours`, `timezone`); absent while nothing is.                           |
 | `reload()`                             | Reads the table again (the retry of an error).                                                                                                                                            |
 
 It loads the table when it mounts, while `enabled`. Locked categories,
