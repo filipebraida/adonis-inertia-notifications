@@ -1,7 +1,70 @@
-// Adapted from inertiaui/notifications (js/preferences.ts: `createPreferencesStore`, `parsePreferences`, `receives`), MIT, © Protone Media B.V.
-import type { PreferencesResponse, PreferencesUpdate } from '../../wire.js'
-import { InboxAbortedError, InboxTimeoutError, type HttpTimers, type InboxHttp } from './http.js'
+// Adapted from inertiaui/notifications (js/preferences.ts: `createPreferencesStore`, `parsePreferences`, `receives`, `setFrequency`, `setNotificationHours`, `parseNotificationHours`, `browserTimezone`), MIT, © Protone Media B.V.
+import type {
+  InboxDigestFrequency,
+  InboxNotificationHours,
+  InboxWeekday,
+  PreferencesResponse,
+  PreferencesUpdate,
+} from '../../wire.js'
+import {
+  InboxAbortedError,
+  InboxHttpError,
+  InboxTimeoutError,
+  type HttpTimers,
+  type InboxHttp,
+} from './http.js'
 import { SECOND_REREAD_MS } from './inbox_store.js'
+
+/** The days of the notification hours, Monday first. */
+export const INBOX_WEEKDAYS: readonly InboxWeekday[] = Object.freeze([
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+])
+
+/** Every frequency, in the order a menu offers them (`'instant'` first). */
+export const INBOX_DIGEST_FREQUENCIES: readonly InboxDigestFrequency[] = Object.freeze([
+  'instant',
+  'hourly',
+  'daily',
+  'weekly',
+])
+
+/** A range of notification hours, `HH:MM-HH:MM` in 24 h: the server's rule. */
+export const HOURS_RANGE_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/
+
+/** At most this many ranges of notification hours in a day: the server's rule. */
+export const MAX_HOURS_RANGES = 4
+
+/** A busy server (503, `E_INBOX_PREFERENCES_BUSY`) is asked again after this long… */
+export const BUSY_RETRY_MS = 1_000
+/** …this many times, before the change goes back. */
+export const BUSY_RETRIES = 2
+
+/**
+ * Why the server refused a frequency or the notification hours (a 422),
+ * shown by the control it names: a frequency not offered (`frequency`), a
+ * malformed range (`range`), more than 4 ranges in a day (`tooMany`), a
+ * week left without a range while the hours are on (`emptyWeek`), anything
+ * else of the hours, such as the zone (`invalid`).
+ */
+export type PreferencesProblem = 'frequency' | 'range' | 'tooMany' | 'emptyWeek' | 'invalid'
+
+/** A refusal of the server, by the control it belongs to; `message` is the server's (English) text. */
+export interface PreferencesInvalid {
+  problem: PreferencesProblem
+  message: string
+}
+
+/**
+ * A change of the notification hours: whether they are on, and the ranges
+ * of the days that change. An empty list is a day without hours.
+ */
+export type NotificationHoursChange = NonNullable<PreferencesUpdate['notificationHours']>
 
 /**
  * The user's preferences as the store holds them: `data` is the table the
@@ -17,13 +80,21 @@ export interface PreferencesState {
   data: PreferencesResponse | null
   /** A load runs while a table is on screen (a retry after an error, among others). */
   reloading: boolean
+  /**
+   * What the server refused of the last frequency or hours saves (it went
+   * back), by control: `frequency:<category>`, `hours:<day>` for a day,
+   * `hours` for the editor as a whole. Absent while nothing is refused; an
+   * entry goes when its control changes again or saves, and on a user
+   * change.
+   */
+  invalid?: Readonly<Record<string, PreferencesInvalid>>
 }
 
 /**
  * The preferences table of the current user, shared by every component
  * that shows it. Each switch is saved on its own and shown at once; there
  * is no realtime for preferences (another tab sees a change on its next
- * `load()`).
+ * `load()`, or in the answer to its own next save).
  */
 export interface PreferencesStore {
   /** The same object until something changes. */
@@ -49,6 +120,25 @@ export interface PreferencesStore {
   setPreference(category: string, channel: string, enabled: boolean): Promise<void>
   /** Turns a channel with a switch on or off for every category; as `setPreference`. */
   setChannel(channel: string, enabled: boolean): Promise<void>
+  /**
+   * Sets how often a category's digest channels reach the user, with the
+   * browser's zone. Ignored while the table has no `frequencies` (digests
+   * off, or an older server), for a category without a frequency, a
+   * frequency not offered, or the one shown. Saves like `setPreference`.
+   */
+  setFrequency(category: string, frequency: InboxDigestFrequency): Promise<void>
+  /**
+   * Turns the notification hours on or off and changes the ranges of the
+   * given days (`{ days: { saturday: ['10:00-14:00'] } }`; an empty list
+   * turns a day off), with the browser's zone. Only what differs from the
+   * table shown is sent, so another tab's change of another day stays.
+   * Ignored while the table has no `notificationHours` (hours off, or an
+   * older server), and, as the server would refuse it, for a range that is
+   * not `HH:MM-HH:MM`, more than 4 ranges in a day, or a week left without
+   * a range while the hours are on. Unknown days are left out. Saves like
+   * `setPreference`.
+   */
+  setNotificationHours(change: NotificationHoursChange): Promise<void>
   /** Forgets the table and every answer on its way: the user changed. */
   reset(): void
 }
@@ -60,6 +150,11 @@ export interface PreferencesStoreOptions {
   onFailure?: (error: unknown) => void
   /** The timer of the second re-read after a timeout; tests pass their own. */
   timers?: HttpTimers
+  /**
+   * The browser's zone, sent with a frequency or hours save; read only
+   * then, so never on the server. Defaults to `Intl`'s; tests pass their own.
+   */
+  timeZone?: () => string | undefined
 }
 
 const realTimers: HttpTimers = {
@@ -67,14 +162,30 @@ const realTimers: HttpTimers = {
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
+/** The zone of the browser, or `undefined` where `Intl` has none. */
+function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+}
+
 type Channel = PreferencesResponse['channels'][number]
 type Category = PreferencesResponse['categories'][number]
 
-/** A switch: a channel of a category, or a channel's own switch when the category is null. */
-interface Cell {
-  category: string | null
-  channel: string
-}
+/**
+ * What a save changes: a switch (a channel of a category, or a channel's
+ * own switch when the category is null), a category's frequency, or the
+ * notification hours.
+ */
+type Cell =
+  | { kind: 'switch'; category: string | null; channel: string }
+  | { kind: 'frequency'; category: string }
+  | { kind: 'hours' }
+
+/** The value of a cell; for the hours, the change still to save (only what differs). */
+type CellValue = boolean | InboxDigestFrequency | NotificationHoursChange
 
 const IDLE: PreferencesState = Object.freeze({ status: 'idle', data: null, reloading: false })
 
@@ -86,10 +197,41 @@ const textOr = (value: unknown, fallback: string): string =>
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 
+const isFrequency = (value: unknown): value is InboxDigestFrequency =>
+  INBOX_DIGEST_FREQUENCIES.includes(value as InboxDigestFrequency)
+
+const isWeekday = (value: unknown): value is InboxWeekday =>
+  INBOX_WEEKDAYS.includes(value as InboxWeekday)
+
+/** Whether a value is a range of notification hours, `HH:MM-HH:MM`. */
+export const isHoursRange = (value: unknown): value is string =>
+  typeof value === 'string' && HOURS_RANGE_PATTERN.test(value)
+
+/** Ranges compare as their sorted text: they hold no commas. */
+const sameRanges = (a: readonly string[], b: readonly string[]): boolean => a.join() === b.join()
+
+/** The hours of an answer: every day, its valid ranges sorted by start; `undefined` for anything else. */
+function readHours(value: unknown): InboxNotificationHours | undefined {
+  if (!isRecord(value) || !isRecord(value.days)) return undefined
+  const days = value.days
+  return {
+    enabled: value.enabled === true,
+    days: Object.fromEntries(
+      INBOX_WEEKDAYS.map((day) => [
+        day,
+        (Array.isArray(days[day]) ? days[day].filter(isHoursRange) : []).sort(),
+      ])
+    ) as InboxNotificationHours['days'],
+  }
+}
+
 /**
  * The table an answer holds, or null for anything else. Entries without a
  * key are left out, and fields an older server leaves out take their
- * default (no `groups` is no groups).
+ * default (no `groups` is no groups, no `digest` is not one, no valid
+ * `frequency` is none). The Stage 6 keys (`frequencies`,
+ * `notificationHours`, `timezone`) are kept only when the answer has them:
+ * absent, the feature is off, and nothing of it is ever sent.
  */
 function normalize(value: unknown): PreferencesResponse | null {
   if (!isRecord(value) || !Array.isArray(value.channels) || !Array.isArray(value.categories)) {
@@ -103,7 +245,7 @@ function normalize(value: unknown): PreferencesResponse | null {
             label: textOr(channel.label, channel.key),
             globalSwitch: channel.globalSwitch === true,
             enabled: channel.enabled !== false,
-            digest: false,
+            digest: channel.digest === true,
             inbox: channel.inbox === true,
             push: channel.push === true,
           },
@@ -137,12 +279,22 @@ function normalize(value: unknown): PreferencesResponse | null {
                 (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
               )
             ),
-            frequency: null,
+            frequency: isFrequency(category.frequency) ? category.frequency : null,
           },
         ]
       : []
   )
-  return { channels, groups, categories }
+  const table: PreferencesResponse = { channels, groups, categories }
+  const offered = value.frequencies
+  if (Array.isArray(offered)) {
+    table.frequencies = INBOX_DIGEST_FREQUENCIES.filter((frequency) => offered.includes(frequency))
+  }
+  const hours = readHours(value.notificationHours)
+  if (hours !== undefined) table.notificationHours = hours
+  if (typeof value.timezone === 'string' || value.timezone === null) {
+    table.timezone = value.timezone
+  }
+  return table
 }
 
 /**
@@ -194,24 +346,111 @@ export function isLocked(data: PreferencesResponse, category: string): boolean {
   return data.categories.some(({ key, locked }) => key === category && locked)
 }
 
-const keyOf = ({ category, channel }: Cell): string => JSON.stringify([category, channel])
+/**
+ * Whether a category's frequency changes anything: it has one, and the
+ * user receives it on a digest channel it offers. Otherwise the frequency
+ * menu is disabled (with the reason), never a menu that does nothing.
+ */
+export function frequencyApplies(data: PreferencesResponse, category: string): boolean {
+  const entry = data.categories.find(({ key }) => key === category)
+  if (!entry || entry.frequency === null) return false
+  return data.channels.some(
+    (channel) =>
+      channel.digest &&
+      Object.hasOwn(entry.channels, channel.key) &&
+      receives(data, category, channel.key)
+  )
+}
 
-function valueIn(data: PreferencesResponse, { category, channel }: Cell): boolean | undefined {
-  if (category === null) return data.channels.find(({ key }) => key === channel)?.enabled
-  return data.categories.find(({ key }) => key === category)?.channels[channel]
+/** The week has a range on some day. */
+export const weekHasHours = (days: Readonly<Record<InboxWeekday, readonly string[]>>): boolean =>
+  INBOX_WEEKDAYS.some((day) => (days[day]?.length ?? 0) > 0)
+
+const keyOf = (cell: Cell): string =>
+  cell.kind === 'switch'
+    ? JSON.stringify([cell.category, cell.channel])
+    : cell.kind === 'frequency'
+      ? JSON.stringify(['frequency', cell.category])
+      : '"hours"'
+
+/** The server's value of a cell in a table; `undefined` when the table does not have it. */
+function valueIn(
+  data: PreferencesResponse,
+  cell: Cell
+): boolean | InboxDigestFrequency | InboxNotificationHours | undefined {
+  if (cell.kind === 'hours') return data.notificationHours
+  if (cell.kind === 'frequency') {
+    return data.categories.find(({ key }) => key === cell.category)?.frequency ?? undefined
+  }
+  if (cell.category === null) return data.channels.find(({ key }) => key === cell.channel)?.enabled
+  return data.categories.find(({ key }) => key === cell.category)?.channels[cell.channel]
+}
+
+/** The hours with a change on top. */
+const withHours = (
+  hours: InboxNotificationHours,
+  change: NotificationHoursChange
+): InboxNotificationHours => ({
+  enabled: change.enabled ?? hours.enabled,
+  days: change.days ? { ...hours.days, ...change.days } : hours.days,
+})
+
+/** What of a change of the hours a table does not have yet; null when it has it all. */
+function hoursLeft(
+  hours: InboxNotificationHours | undefined,
+  change: NotificationHoursChange
+): NotificationHoursChange | null {
+  if (hours === undefined) return change
+  const left: NotificationHoursChange = {}
+  if (change.enabled !== undefined && change.enabled !== hours.enabled)
+    left.enabled = change.enabled
+  for (const [day, ranges] of Object.entries(change.days ?? {}) as Array<
+    [InboxWeekday, string[]]
+  >) {
+    if (!sameRanges(hours.days[day], ranges)) left.days = { ...left.days, [day]: ranges }
+  }
+  return left.enabled === undefined && left.days === undefined ? null : left
+}
+
+/** Whether a table has the value of a cell (for the hours, every part of the change). */
+function applied(data: PreferencesResponse, cell: Cell, value: CellValue): boolean {
+  if (cell.kind === 'hours') {
+    return (
+      data.notificationHours !== undefined &&
+      hoursLeft(data.notificationHours, value as NotificationHoursChange) === null
+    )
+  }
+  return valueIn(data, cell) === value
 }
 
 /**
- * The table with the value in the switch. Only a switch the table has
- * takes it, so one the server stopped offering stays out; the rest keeps
- * its references.
+ * The table with the value in the cell. Only a cell the table has takes
+ * it, so one the server stopped offering stays out; the rest keeps its
+ * references.
  */
 function withValue(
   data: PreferencesResponse,
-  { category, channel }: Cell,
-  value: boolean | undefined
+  cell: Cell,
+  value: CellValue | undefined
 ): PreferencesResponse {
-  if (typeof value !== 'boolean' || valueIn(data, { category, channel }) === undefined) return data
+  if (cell.kind === 'hours') {
+    return data.notificationHours !== undefined && isRecord(value)
+      ? { ...data, notificationHours: withHours(data.notificationHours, value) }
+      : data
+  }
+  if (cell.kind === 'frequency') {
+    if (!isFrequency(value)) return data
+    return {
+      ...data,
+      categories: data.categories.map((entry) =>
+        entry.key === cell.category && entry.frequency !== null
+          ? { ...entry, frequency: value }
+          : entry
+      ),
+    }
+  }
+  const { category, channel } = cell
+  if (typeof value !== 'boolean' || valueIn(data, cell) === undefined) return data
   if (category === null) {
     return {
       ...data,
@@ -230,11 +469,76 @@ function withValue(
   }
 }
 
-/** Each save carries only its switch. */
-const bodyOf = ({ category, channel }: Cell, value: boolean): PreferencesUpdate =>
-  category === null
-    ? { channels: { [channel]: value } }
-    : { preferences: { [category]: { [channel]: value } } }
+/**
+ * The table with the server's value of the cell taken from another table
+ * (an answer, or the table before a load): only that cell, as the other
+ * table may be older than another cell's save. A frequency or hours save
+ * also takes the zone the server saved with it.
+ */
+function withCellOf(
+  to: PreferencesResponse,
+  cell: Cell,
+  from: PreferencesResponse
+): PreferencesResponse {
+  if (cell.kind === 'switch' || cell.kind === 'frequency') {
+    const next = withValue(to, cell, valueIn(from, cell) as CellValue | undefined)
+    return cell.kind === 'frequency' ? withZoneOf(next, from) : next
+  }
+  return from.notificationHours !== undefined && to.notificationHours !== undefined
+    ? withZoneOf({ ...to, notificationHours: from.notificationHours }, from)
+    : to
+}
+
+const withZoneOf = (to: PreferencesResponse, from: PreferencesResponse): PreferencesResponse =>
+  to.timezone !== undefined && from.timezone !== undefined ? { ...to, timezone: from.timezone } : to
+
+/** What a cell's control is called in `invalid`. */
+const controlsOf = (cell: Cell, value: CellValue): string[] =>
+  cell.kind === 'frequency'
+    ? [`frequency:${cell.category}`]
+    : cell.kind === 'hours'
+      ? [
+          'hours',
+          ...Object.keys((value as NotificationHoursChange).days ?? {}).map(
+            (day) => `hours:${day}`
+          ),
+        ]
+      : []
+
+/** Where the server's 422 errors belong, by the request field they name. */
+function placesOf(error: unknown, cell: Cell): Array<[string, PreferencesInvalid]> {
+  if (!(error instanceof InboxHttpError) || error.status !== 422) return []
+  const body = error.body
+  const errors = isRecord(body) && Array.isArray(body.errors) ? body.errors.filter(isRecord) : []
+  return errors.flatMap((entry): Array<[string, PreferencesInvalid]> => {
+    const field = entry.field
+    const message = textOr(entry.message, '')
+    if (typeof field !== 'string') return []
+    if (field.startsWith('frequencies.')) {
+      return [
+        [`frequency:${field.slice('frequencies.'.length)}`, { problem: 'frequency', message }],
+      ]
+    }
+    const day = /^notificationHours\.days\.([a-z]+)(\.\d+)?$/.exec(field)
+    if (day) {
+      return [[`hours:${day[1]}`, { problem: day[2] ? 'range' : 'tooMany', message }]]
+    }
+    if (field === 'notificationHours.days') return [['hours', { problem: 'emptyWeek', message }]]
+    if (field.startsWith('notificationHours') || field === 'timezone') {
+      const control = cell.kind === 'frequency' ? `frequency:${cell.category}` : 'hours'
+      return [[control, { problem: 'invalid', message }]]
+    }
+    return []
+  })
+}
+
+/** Every error of a 422 names the zone alone. */
+function onlyZoneRefused(error: unknown): boolean {
+  if (!(error instanceof InboxHttpError) || error.status !== 422) return false
+  const body = error.body
+  const errors = isRecord(body) && Array.isArray(body.errors) ? body.errors : []
+  return errors.length > 0 && errors.every((entry) => isRecord(entry) && entry.field === 'timezone')
+}
 
 export function createPreferencesStore(
   http: Pick<InboxHttp, 'preferences' | 'savePreferences'>,
@@ -253,22 +557,26 @@ export function createPreferencesStore(
   let pending = false
   // The table as the server saved it.
   let saved: PreferencesResponse | null = null
-  // The user's newest choice of each switch being saved, the saves on their
-  // way (at most one per switch), and when each switch was last saved.
-  const wanted = new Map<string, { cell: Cell; value: boolean }>()
+  // The user's newest choice of each cell being saved, the saves on their
+  // way (at most one per cell), and when each cell was last saved.
+  const wanted = new Map<string, { cell: Cell; value: CellValue }>()
   const sending = new Map<string, Promise<void>>()
   const acknowledged = new Map<string, { cell: Cell; at: number }>()
+  // The server's refusals, by control.
+  let invalid: Record<string, PreferencesInvalid> = {}
   let state: PreferencesState = IDLE
   const listeners = new Set<() => void>()
   const timers = opts.timers ?? realTimers
-  // The waits before a second re-read, which a reset ends at once.
+  const timeZone = opts.timeZone ?? browserTimeZone
+  // The waits before a second re-read or a busy retry, which a reset ends at once.
   const waits = new Set<{ handle: unknown; done: () => void }>()
   // The re-read on its way, and the one more asked for while it runs.
   let rereading: Promise<boolean> | null = null
   let queued: Promise<boolean> | null = null
 
-  const update = (next: Omit<PreferencesState, 'reloading'>) => {
-    state = { ...next, reloading: pending && next.data !== null }
+  const update = ({ status, data }: Omit<PreferencesState, 'reloading' | 'invalid'>) => {
+    state = { status, data, reloading: pending && data !== null }
+    if (Object.keys(invalid).length > 0) state.invalid = invalid
     for (const listener of [...listeners]) listener()
   }
 
@@ -280,6 +588,13 @@ export function createPreferencesStore(
         saved &&
         [...wanted.values()].reduce((data, { cell, value }) => withValue(data, cell, value), saved),
     })
+
+  const clearInvalid = (controls: string[]) => {
+    if (!controls.some((control) => Object.hasOwn(invalid, control))) return
+    invalid = Object.fromEntries(
+      Object.entries(invalid).filter(([control]) => !controls.includes(control))
+    )
+  }
 
   async function load(): Promise<void> {
     const current = generation
@@ -299,15 +614,12 @@ export function createPreferencesStore(
         if (current !== generation || id !== request) return
         if (answer === null) return fail()
         pending = false
-        // A switch saved after the request started keeps what the server
+        // A cell saved after the request started keeps what the server
         // answered to the save: this read may predate it.
         const before = saved
         saved = [...acknowledged.values()]
           .filter(({ at }) => at > startedAt)
-          .reduce(
-            (data, { cell }) => (before ? withValue(data, cell, valueIn(before, cell)) : data),
-            answer
-          )
+          .reduce((data, { cell }) => (before ? withCellOf(data, cell, before) : data), answer)
         reads++
         show('ready')
       } catch {
@@ -364,59 +676,125 @@ export function createPreferencesStore(
     })
   }
 
+  /**
+   * The body of a save: only its cell. A frequency or the hours go with the
+   * browser's zone (decision 5), read now, and only when the table has the
+   * `timezone` key (a server that knows it).
+   */
+  function bodyOf(cell: Cell, value: CellValue): PreferencesUpdate {
+    if (cell.kind === 'switch') {
+      return cell.category === null
+        ? { channels: { [cell.channel]: value as boolean } }
+        : { preferences: { [cell.category]: { [cell.channel]: value as boolean } } }
+    }
+    const zone = saved?.timezone !== undefined ? timeZone() : undefined
+    const body: PreferencesUpdate =
+      cell.kind === 'frequency'
+        ? { frequencies: { [cell.category]: value as InboxDigestFrequency } }
+        : { notificationHours: value as NotificationHoursChange }
+    if (typeof zone === 'string' && zone !== '') body.timezone = zone
+    return body
+  }
+
+  /**
+   * Posts a save. A busy server (503: nothing was written) is asked again
+   * after a moment, a few times; a refused zone alone is left out and the
+   * rest sent again, as the zone only helps.
+   */
+  async function post(cell: Cell, value: CellValue, current: number): Promise<unknown> {
+    let body = bodyOf(cell, value)
+    let busyRetries = 0
+    for (;;) {
+      try {
+        return await http.savePreferences(body)
+      } catch (error) {
+        if (current !== generation) throw error
+        if (error instanceof InboxHttpError && error.status === 503 && busyRetries < BUSY_RETRIES) {
+          busyRetries++
+          await wait(BUSY_RETRY_MS)
+          if (current !== generation) throw new InboxAbortedError()
+          continue
+        }
+        if (body.timezone !== undefined && onlyZoneRefused(error)) {
+          body = { ...body }
+          delete body.timezone
+          continue
+        }
+        throw error
+      }
+    }
+  }
+
   async function send(cell: Cell, key: string): Promise<void> {
     const current = generation
-    const enabled = wanted.get(key)!.value
+    const value = wanted.get(key)!.value
     let failure: unknown = null
     try {
-      const answer = normalize(await http.savePreferences(bodyOf(cell, enabled)))
+      const answer = normalize(await post(cell, value, current))
       if (current !== generation) return
-      const value = answer === null ? undefined : valueIn(answer, cell)
-      if (value === undefined) {
-        // The server ignored the switch (no longer offered, or not a table):
+      if (answer === null || valueIn(answer, cell) === undefined) {
+        // The server ignored the cell (no longer offered, or not a table):
         // nothing says it was saved.
         failure = new Error('The preferences answer left the switch out')
       } else {
-        // Only this switch: the answer may be older than another switch's save.
-        saved = withValue(saved!, cell, value)
+        // Only this cell: the answer may be older than another cell's save.
+        saved = withCellOf(saved!, cell, answer)
         acknowledged.set(key, { cell, at: ++tick })
         // It kept another value (a category locked meanwhile).
-        if (value !== enabled) failure = new Error('The preferences answer kept another value')
+        if (!applied(answer, cell, value)) {
+          failure = new Error('The preferences answer kept another value')
+        } else {
+          clearInvalid(controlsOf(cell, value))
+        }
       }
     } catch (error) {
       if (current !== generation) return
       if (error instanceof InboxTimeoutError) {
         // No answer in time: the server may have saved it all the same. The
-        // switch stays as the user left it (and its queue waits) while the
+        // cell stays as the user left it (and its queue waits) while the
         // table is read again. A read that says "not applied" is followed
         // by a second one a little later, as the slow request may still be
         // committed (the inbox's rule); only then, or with no read at all,
-        // the switch goes back.
+        // the cell goes back.
         let read = await reread()
         if (current !== generation) return
-        if (read && valueIn(saved!, cell) !== enabled) {
+        if (read && !applied(saved!, cell, value)) {
           await wait(SECOND_REREAD_MS)
           if (current !== generation) return
           read = await reread()
           if (current !== generation) return
         }
-        if (!read || valueIn(saved!, cell) !== enabled) failure = error
+        if (!read || !applied(saved!, cell, value)) failure = error
       } else if (!(error instanceof InboxAbortedError)) {
         failure = error
+        const places = placesOf(error, cell)
+        if (places.length > 0) invalid = { ...invalid, ...Object.fromEntries(places) }
       }
     }
     const newest = wanted.get(key)?.value
-    // A newer choice of the switch reports for itself, or is what the
-    // server has: only the newest choice's failure is told.
-    if (failure !== null && newest === enabled) opts.onFailure?.(failure)
-    // The user changed the switch again meanwhile, unless back to what the server has.
-    if (newest === enabled || newest === valueIn(saved!, cell)) wanted.delete(key)
+    // A newer choice of the cell reports for itself, or is what the server
+    // has: only the newest choice's failure is told.
+    if (failure !== null && newest === value) opts.onFailure?.(failure)
+    if (newest === value || newest === undefined) {
+      wanted.delete(key)
+    } else {
+      // The user changed the cell again meanwhile: what of it the server
+      // does not have yet is saved next (nothing, when changed back).
+      const left =
+        cell.kind === 'hours'
+          ? hoursLeft(saved!.notificationHours, newest as NotificationHoursChange)
+          : applied(saved!, cell, newest)
+            ? null
+            : newest
+      if (left === null) wanted.delete(key)
+      else wanted.set(key, { cell, value: left })
+    }
     show()
     if (wanted.has(key)) await send(cell, key)
   }
 
-  // Shows the change at once and saves it, after the save of the same switch on its way.
-  function change(cell: Cell, value: boolean): Promise<void> {
+  // Shows the change at once and saves it, after the save of the same cell on its way.
+  function change(cell: Cell, value: CellValue): Promise<void> {
     const key = keyOf(cell)
     wanted.set(key, { cell, value })
     show()
@@ -428,6 +806,38 @@ export function createPreferencesStore(
     })
     sending.set(key, saving)
     return saving
+  }
+
+  /** The part of a change of the hours that differs from those shown; null when refused or nothing. */
+  function hoursChange(
+    hours: InboxNotificationHours,
+    given: NotificationHoursChange
+  ): NotificationHoursChange | null {
+    if (!isRecord(given)) return null
+    const asked: NotificationHoursChange = {}
+    if (given.enabled !== undefined) {
+      if (typeof given.enabled !== 'boolean') return null
+      asked.enabled = given.enabled
+    }
+    if (given.days !== undefined) {
+      if (!isRecord(given.days)) return null
+      for (const [day, ranges] of Object.entries(given.days)) {
+        // Unknown days are left out, as the server does.
+        if (!isWeekday(day)) continue
+        if (
+          !Array.isArray(ranges) ||
+          ranges.length > MAX_HOURS_RANGES ||
+          !ranges.every(isHoursRange)
+        ) {
+          return null
+        }
+        asked.days = { ...asked.days, [day]: [...ranges].sort() }
+      }
+    }
+    const next = withHours(hours, asked)
+    // The server refuses a week without a range while the hours are on.
+    if (next.enabled && !weekHasHours(next.days)) return null
+    return hoursLeft(hours, asked)
   }
 
   const store: PreferencesStore = {
@@ -455,14 +865,44 @@ export function createPreferencesStore(
       if (!entry || entry.locked || typeof enabled !== 'boolean' || shown === undefined) {
         return Promise.resolve()
       }
-      return shown === enabled ? Promise.resolve() : change({ category, channel }, enabled)
+      return shown === enabled
+        ? Promise.resolve()
+        : change({ kind: 'switch', category, channel }, enabled)
     },
     setChannel(channel, enabled) {
       const entry = state.data?.channels.find(({ key }) => key === channel)
       if (!entry?.globalSwitch || typeof enabled !== 'boolean' || entry.enabled === enabled) {
         return Promise.resolve()
       }
-      return change({ category: null, channel }, enabled)
+      return change({ kind: 'switch', category: null, channel }, enabled)
+    },
+    setFrequency(category, frequency) {
+      const data = state.data
+      const entry = data?.categories.find(({ key }) => key === category)
+      if (
+        !entry ||
+        entry.frequency === null ||
+        !isFrequency(frequency) ||
+        !data!.frequencies?.includes(frequency) ||
+        entry.frequency === frequency
+      ) {
+        return Promise.resolve()
+      }
+      clearInvalid([`frequency:${category}`])
+      return change({ kind: 'frequency', category }, frequency)
+    },
+    setNotificationHours(given) {
+      const hours = state.data?.notificationHours
+      if (hours === undefined) return Promise.resolve()
+      const asked = hoursChange(hours, given)
+      if (asked === null) return Promise.resolve()
+      const cell: Cell = { kind: 'hours' }
+      clearInvalid(controlsOf(cell, asked))
+      // On top of what of the hours is still being saved.
+      const before = wanted.get(keyOf(cell))?.value as NotificationHoursChange | undefined
+      const value: NotificationHoursChange = { ...before, ...asked }
+      if (before?.days || asked.days) value.days = { ...before?.days, ...asked.days }
+      return change(cell, value)
     },
     reset() {
       generation++
@@ -480,6 +920,7 @@ export function createPreferencesStore(
       wanted.clear()
       sending.clear()
       acknowledged.clear()
+      invalid = {}
       update(IDLE)
       // A table on screen shows the new user's preferences. Later, so the
       // inbox has taken the new user's url by then.

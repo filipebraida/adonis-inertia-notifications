@@ -7,6 +7,8 @@ import { getNotificationsClient, initNotifications } from '../../src/client/core
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import {
+  BUSY_RETRIES,
+  BUSY_RETRY_MS,
   createPreferencesStore,
   isLocked,
   receives,
@@ -84,7 +86,7 @@ function response(
 }
 
 /** A store whose requests wait for the test to answer them; they time out after 1 s of the fake clock. */
-function make(url = BASE) {
+function make(url = BASE, timeZone: () => string | undefined = () => 'Europe/Lisbon') {
   const calls: Call[] = []
   const clock = fakeClock()
   const bindings = fakeBindings()
@@ -100,6 +102,7 @@ function make(url = BASE) {
     url: () => url,
     onFailure: (error) => failures.push(error),
     timers: clock,
+    timeZone,
   })
   /** The requests of a method, in the order they were made. */
   const gets = () => calls.filter(({ req }) => req.method === 'get')
@@ -1029,5 +1032,583 @@ test.group('initNotifications | preferences', (group) => {
     await tick()
     assert.lengthOf(bindings.requests, before)
     unsubscribe()
+  })
+})
+
+// ---- Stage 6: digest frequency, notification hours and the browser's zone ----
+
+const WEEK = {
+  monday: ['07:00-22:00'],
+  tuesday: ['07:00-22:00'],
+  wednesday: ['07:00-22:00'],
+  thursday: ['07:00-22:00'],
+  friday: ['07:00-22:00'],
+  saturday: ['07:00-22:00'],
+  sunday: ['07:00-22:00'],
+}
+
+type Week = typeof WEEK
+
+/**
+ * The table of a server with digests and notification hours on: mail is a
+ * digest channel, `billing` (inbox and mail) has a frequency, `comments`
+ * (inbox only) and the locked `security` have none.
+ */
+function digestResponse(
+  over: {
+    frequency?: 'instant' | 'hourly' | 'daily' | 'weekly'
+    enabled?: boolean
+    days?: Partial<Week>
+    billing?: Record<string, boolean>
+    timezone?: string | null
+  } = {}
+): PreferencesResponse {
+  const base = response(over.billing ?? { inbox: true, mail: true })
+  return {
+    ...base,
+    channels: base.channels.map((channel) =>
+      channel.key === 'mail' ? { ...channel, digest: true } : channel
+    ),
+    categories: base.categories.map((category) =>
+      category.key === 'billing'
+        ? { ...category, frequency: over.frequency ?? 'instant' }
+        : category
+    ),
+    frequencies: ['instant', 'daily', 'weekly'],
+    notificationHours: { enabled: over.enabled ?? false, days: { ...WEEK, ...over.days } },
+    timezone: over.timezone === undefined ? null : over.timezone,
+  }
+}
+
+const refused = (...errors: Array<{ field: string; message?: string }>): HttpResponseLike => ({
+  status: 422,
+  headers: {},
+  data: {
+    errors: errors.map(({ field, message }) => ({
+      field,
+      message: message ?? `The ${field} field is invalid`,
+      rule: 'x',
+    })),
+  },
+})
+
+const busy: HttpResponseLike = {
+  status: 503,
+  headers: {},
+  data: { errors: [{ message: 'busy', code: 'E_INBOX_PREFERENCES_BUSY' }] },
+}
+
+test.group('preferences store | an older server', () => {
+  // Fails if the store adds a key an older server (or this one with digests
+  // and hours off) did not send, so the table would no longer be Stage 5's
+  // (Review Focus 7).
+  test('reads a Stage 5 answer as it is: no frequencies, no hours, no zone', async ({ assert }) => {
+    const stage5 = response({ inbox: true, mail: true })
+    const { data } = await setup(stage5)
+    assert.deepEqual(data(), stage5)
+    assert.notProperty(data(), 'frequencies')
+    assert.notProperty(data(), 'notificationHours')
+    assert.notProperty(data(), 'timezone')
+  })
+
+  // Fails if a server that predates the keys `digest` and `frequency`
+  // breaks the reading, or a value of the wrong kind is kept.
+  test('a channel without `digest` is not one; a category without a valid `frequency` has none', async ({
+    assert,
+  }) => {
+    const old = response({ inbox: true, mail: true }) as unknown as {
+      channels: Array<Record<string, unknown>>
+      categories: Array<Record<string, unknown>>
+    }
+    for (const channel of old.channels) delete channel.digest
+    old.categories[0].frequency = 'monthly'
+    delete old.categories[1].frequency
+    const { data } = await setup(old)
+    assert.deepEqual(
+      data().channels.map(({ digest }) => digest),
+      [false, false]
+    )
+    assert.deepEqual(
+      data().categories.map(({ frequency }) => frequency),
+      [null, null, null]
+    )
+  })
+
+  // Fails if a frequency or an hours change reaches a server that did not
+  // offer them: it would answer 422 or drop them.
+  test('setFrequency and setNotificationHours send nothing', async ({ assert }) => {
+    const { store, calls } = await setup()
+    await store.setFrequency('billing', 'daily')
+    await store.setNotificationHours({ enabled: true })
+    await store.setNotificationHours({ days: { monday: ['09:00-17:00'] } })
+    assert.lengthOf(calls, 1)
+  })
+
+  // Fails if a switch's save gains a key (the zone) with the features on.
+  test('a switch saves exactly as in Stage 5, with digests and hours on too', async ({
+    assert,
+  }) => {
+    const { store, calls } = await setup(digestResponse())
+    const saving = store.setPreference('billing', 'mail', false)
+    assert.deepEqual(calls[1].req.data, { preferences: { billing: { mail: false } } })
+    calls[1].resolve(ok(digestResponse({ billing: { inbox: true, mail: false } })))
+    await saving
+  })
+})
+
+test.group('preferences store | frequency', () => {
+  // Fails if the new keys are not read, an unknown frequency is offered, or
+  // the order is not instant first.
+  test('reads the digest channels, the frequencies offered, the hours and the zone', async ({
+    assert,
+  }) => {
+    const answer = {
+      ...digestResponse({ timezone: 'America/Sao_Paulo' }),
+      frequencies: ['weekly', 'monthly', 'instant', 'daily'],
+      notificationHours: {
+        enabled: true,
+        days: { monday: ['13:00-17:00', '09:00-12:00', '9-17'], funday: ['01:00-02:00'] },
+      },
+    }
+    const { data } = await setup(answer)
+    assert.deepEqual(
+      data().channels.map(({ digest }) => digest),
+      [false, true]
+    )
+    assert.equal(data().categories[0].frequency, 'instant')
+    assert.deepEqual(data().frequencies, ['instant', 'daily', 'weekly'])
+    assert.deepEqual(data().notificationHours, {
+      enabled: true,
+      days: {
+        monday: ['09:00-12:00', '13:00-17:00'],
+        tuesday: [],
+        wednesday: [],
+        thursday: [],
+        friday: [],
+        saturday: [],
+        sunday: [],
+      },
+    })
+    assert.equal(data().timezone, 'America/Sao_Paulo')
+  })
+
+  // Fails if the change waits for the server, or the body lacks the zone
+  // (decision 5) or carries more than the frequency.
+  test('shows a frequency at once and sends it with the browser zone', async ({ assert }) => {
+    const { store, calls, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.deepInclude(calls[1].req, {
+      method: 'post',
+      url: `${BASE}/preferences`,
+      data: { frequencies: { billing: 'daily' }, timezone: 'Europe/Lisbon' },
+    })
+    calls[1].resolve(ok(digestResponse({ frequency: 'daily', timezone: 'Europe/Lisbon' })))
+    await saving
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.equal(data().timezone, 'Europe/Lisbon')
+    assert.lengthOf(failures, 0)
+  })
+
+  // Fails if a browser without a zone sends `timezone: undefined` or an empty one.
+  test('a browser without a zone sends the frequency alone', async ({ assert }) => {
+    const made = make(BASE, () => undefined)
+    const loading = made.store.load()
+    made.calls[0].resolve(ok(digestResponse()))
+    await loading
+    void made.store.setFrequency('billing', 'weekly')
+    assert.deepEqual(made.calls[1].req.data, { frequencies: { billing: 'weekly' } })
+    assert.notProperty(made.calls[1].req.data as object, 'timezone')
+  })
+
+  // Fails if a frequency not offered, a category without one, an unknown
+  // category or the shown value is sent.
+  test('ignores frequencies not offered, categories without one, and no change', async ({
+    assert,
+  }) => {
+    const { store, calls } = await setup(digestResponse())
+    await store.setFrequency('billing', 'hourly')
+    await store.setFrequency('comments', 'daily')
+    await store.setFrequency('security', 'daily')
+    await store.setFrequency('unknown', 'daily')
+    await store.setFrequency('billing', 'instant')
+    await store.setFrequency('billing', 'yearly' as never)
+    assert.lengthOf(calls, 1)
+  })
+
+  // Fails if a refused frequency stays on screen, or the server's error is
+  // not placed by the control it names.
+  test('a 422 puts the frequency back and places the error by its control; a new change clears it', async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    calls[1].resolve(refused({ field: 'frequencies.billing', message: 'not offered' }))
+    await saving
+    assert.equal(data().categories[0].frequency, 'instant')
+    assert.lengthOf(failures, 1)
+    assert.deepEqual(store.getState().invalid, {
+      'frequency:billing': { problem: 'frequency', message: 'not offered' },
+    })
+
+    void store.setFrequency('billing', 'weekly')
+    assert.isUndefined(store.getState().invalid)
+  })
+
+  // Fails if a browser zone the server does not know makes the frequency
+  // impossible to save: the zone is only a bonus (decision 5).
+  test('a 422 on the zone alone saves again without it', async ({ assert }) => {
+    const { store, calls, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    calls[1].resolve(refused({ field: 'timezone' }))
+    await tick()
+    assert.deepEqual(calls[2].req.data, { frequencies: { billing: 'daily' } })
+    calls[2].resolve(ok(digestResponse({ frequency: 'daily' })))
+    await saving
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.lengthOf(failures, 0)
+    assert.isUndefined(store.getState().invalid)
+  })
+
+  // Fails if a 503 E_INBOX_PREFERENCES_BUSY (nothing written, safe to try
+  // again) goes back at once instead of being tried again.
+  test('a busy server (503) is tried again after a moment, the change kept meanwhile', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    calls[1].resolve(busy)
+    await tick()
+    assert.lengthOf(calls, 2)
+    assert.equal(data().categories[0].frequency, 'daily')
+    clock.advance(BUSY_RETRY_MS)
+    await tick()
+    assert.deepEqual(calls[2].req.data, calls[1].req.data)
+    calls[2].resolve(ok(digestResponse({ frequency: 'daily' })))
+    await saving
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.lengthOf(failures, 0)
+  })
+
+  // Fails if a server that stays busy is tried forever, or the change stays.
+  test('a server still busy after the retries puts the change back, with a failure', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    for (let attempt = 0; attempt <= BUSY_RETRIES; attempt++) {
+      calls[1 + attempt].resolve(busy)
+      await tick()
+      clock.advance(BUSY_RETRY_MS)
+      await tick()
+    }
+    await saving
+    assert.lengthOf(calls, 2 + BUSY_RETRIES)
+    assert.equal(data().categories[0].frequency, 'instant')
+    assert.lengthOf(failures, 1)
+  })
+
+  // Fails if a timed-out frequency save goes back without reading the truth
+  // (the Stage 4 rule for switches).
+  test('a frequency save without an answer in time reads the preferences again', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    clock.advance(1000)
+    await tick()
+    assert.deepInclude(calls[2].req, { method: 'get' })
+    assert.equal(data().categories[0].frequency, 'daily')
+    calls[2].resolve(ok(digestResponse({ frequency: 'daily' })))
+    await saving
+    assert.equal(data().categories[0].frequency, 'daily')
+    assert.lengthOf(failures, 0)
+  })
+
+  // Fails if a load that read before the save puts the old frequency back.
+  test('keeps a frequency saved while the preferences loaded', async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse())
+    const loading = store.load()
+    const saving = store.setFrequency('billing', 'weekly')
+    calls[2].resolve(ok(digestResponse({ frequency: 'weekly' })))
+    await saving
+    calls[1].resolve(ok(digestResponse()))
+    await loading
+    assert.equal(data().categories[0].frequency, 'weekly')
+  })
+
+  // Fails if the previous user's frequency answer lands on the new user's table.
+  test("a previous user's frequency answer changes nothing after a user switch", async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    store.reset()
+    store.hydrate(digestResponse())
+    calls[1].resolve(refused({ field: 'frequencies.billing' }))
+    await saving
+    assert.equal(data().categories[0].frequency, 'instant')
+    assert.isUndefined(store.getState().invalid)
+    assert.lengthOf(failures, 0)
+  })
+
+  // Fails if two quick choices race: the newest must be saved last.
+  test('saves one frequency change at a time, the newest last', async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse())
+    const first = store.setFrequency('billing', 'daily')
+    const second = store.setFrequency('billing', 'weekly')
+    assert.lengthOf(calls, 2)
+    calls[1].resolve(ok(digestResponse({ frequency: 'daily' })))
+    await tick()
+    assert.deepEqual(calls[2].req.data, {
+      frequencies: { billing: 'weekly' },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[2].resolve(ok(digestResponse({ frequency: 'weekly' })))
+    await Promise.all([first, second])
+    assert.equal(data().categories[0].frequency, 'weekly')
+  })
+})
+
+test.group('preferences store | notification hours', () => {
+  // Fails if turning the hours on waits for the server, or the body carries
+  // the days (another tab's days would be overwritten) or lacks the zone.
+  test('turns the hours on at once, sending only `enabled` and the zone', async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse())
+    const saving = store.setNotificationHours({ enabled: true })
+    assert.isTrue(data().notificationHours!.enabled)
+    assert.deepEqual(calls[1].req.data, {
+      notificationHours: { enabled: true },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[1].resolve(ok(digestResponse({ enabled: true })))
+    await saving
+    assert.isTrue(data().notificationHours!.enabled)
+  })
+
+  // Fails if a day's change sends the whole week, or the ranges are not sorted.
+  test("changes a day at once, sending only that day's ranges, sorted", async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse({ enabled: true }))
+    const saving = store.setNotificationHours({
+      days: { monday: ['13:00-17:00', '09:00-12:00'] },
+    })
+    assert.deepEqual(data().notificationHours!.days.monday, ['09:00-12:00', '13:00-17:00'])
+    assert.deepEqual(calls[1].req.data, {
+      notificationHours: { days: { monday: ['09:00-12:00', '13:00-17:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[1].resolve(
+      ok(digestResponse({ enabled: true, days: { monday: ['09:00-12:00', '13:00-17:00'] } }))
+    )
+    await saving
+    assert.deepEqual(data().notificationHours!.days.monday, ['09:00-12:00', '13:00-17:00'])
+  })
+
+  // Fails if the store sends what the server refuses (its rules mirrored):
+  // a malformed range, a fifth range, a week left without a range while on,
+  // or an unknown day; or refuses an empty week while the hours are off.
+  test('mirrors the server: malformed ranges, a fifth range, an empty week while on are not sent', async ({
+    assert,
+  }) => {
+    const empty = {
+      monday: [],
+      tuesday: [],
+      wednesday: [],
+      thursday: [],
+      friday: [],
+      saturday: [],
+      sunday: [],
+    }
+    const on = await setup(digestResponse({ enabled: true }))
+    await on.store.setNotificationHours({ days: { monday: ['7-22'] } })
+    await on.store.setNotificationHours({ days: { monday: ['24:00-01:00'] } })
+    await on.store.setNotificationHours({
+      days: { monday: ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00', '09:00-10:00'] },
+    })
+    await on.store.setNotificationHours({ days: empty })
+    await on.store.setNotificationHours({ days: { funday: ['09:00-10:00'] } as never })
+    await on.store.setNotificationHours({ enabled: 'yes' as never })
+    assert.lengthOf(on.calls, 1)
+    assert.deepEqual(on.data().notificationHours, { enabled: true, days: WEEK })
+
+    // While off, an empty week is the server's to keep.
+    const off = await setup(digestResponse())
+    void off.store.setNotificationHours({ days: empty })
+    assert.deepEqual(off.calls[1].req.data, {
+      notificationHours: { days: empty },
+      timezone: 'Europe/Lisbon',
+    })
+    // And turning the hours on over it is refused.
+    const emptyOff = await setup(digestResponse({ days: empty }))
+    await emptyOff.store.setNotificationHours({ enabled: true })
+    assert.lengthOf(emptyOff.calls, 1)
+  })
+
+  // Fails if a range that crosses midnight or the whole day is refused.
+  test('a range past midnight and the whole day are ranges like any other', async ({ assert }) => {
+    const { store, calls } = await setup(digestResponse({ enabled: true }))
+    void store.setNotificationHours({ days: { friday: ['22:00-02:00'], sunday: ['00:00-00:00'] } })
+    assert.deepEqual(calls[1].req.data, {
+      notificationHours: { days: { friday: ['22:00-02:00'], sunday: ['00:00-00:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+  })
+
+  // Fails if a refused day stays on screen, or its error is not placed by
+  // the day (or the week) the server names.
+  test('a 422 puts the hours back and places each error by its day or the editor', async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse({ enabled: true }))
+    const saving = store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    calls[1].resolve(
+      refused(
+        { field: 'notificationHours.days.monday.0', message: 'bad range' },
+        { field: 'notificationHours.days.tuesday', message: 'too many' },
+        { field: 'notificationHours.days', message: 'empty week' },
+        { field: 'notificationHours.enabled', message: 'not a boolean' }
+      )
+    )
+    await saving
+    assert.deepEqual(data().notificationHours, { enabled: true, days: WEEK })
+    assert.lengthOf(failures, 1)
+    assert.deepEqual(store.getState().invalid, {
+      'hours:monday': { problem: 'range', message: 'bad range' },
+      'hours:tuesday': { problem: 'tooMany', message: 'too many' },
+      'hours': { problem: 'invalid', message: 'not a boolean' },
+    })
+    // The empty week was replaced by the later error of the editor; alone it is `emptyWeek`.
+    const second = store.setNotificationHours({ days: { monday: ['09:00-11:00'] } })
+    // A new change of the hours clears the editor's errors and the day's own.
+    assert.deepEqual(store.getState().invalid, {
+      'hours:tuesday': { problem: 'tooMany', message: 'too many' },
+    })
+    calls[2].resolve(refused({ field: 'notificationHours.days', message: 'empty week' }))
+    await second
+    assert.deepEqual(store.getState().invalid, {
+      'hours:tuesday': { problem: 'tooMany', message: 'too many' },
+      'hours': { problem: 'emptyWeek', message: 'empty week' },
+    })
+  })
+
+  // Fails if a queued change of the hours sends again what the first one
+  // saved (it would undo another tab's change of that day meanwhile).
+  test('a change queued behind another sends only what is still not saved', async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse({ enabled: true }))
+    const first = store.setNotificationHours({ days: { monday: ['09:00-17:00'] } })
+    const second = store.setNotificationHours({ days: { tuesday: ['10:00-18:00'] } })
+    assert.lengthOf(calls, 2)
+    assert.deepEqual(data().notificationHours!.days.tuesday, ['10:00-18:00'])
+    calls[1].resolve(ok(digestResponse({ enabled: true, days: { monday: ['09:00-17:00'] } })))
+    await tick()
+    assert.deepEqual(calls[2].req.data, {
+      notificationHours: { days: { tuesday: ['10:00-18:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[2].resolve(
+      ok(
+        digestResponse({
+          enabled: true,
+          days: { monday: ['09:00-17:00'], tuesday: ['10:00-18:00'] },
+        })
+      )
+    )
+    await Promise.all([first, second])
+    assert.deepEqual(data().notificationHours!.days.monday, ['09:00-17:00'])
+    assert.deepEqual(data().notificationHours!.days.tuesday, ['10:00-18:00'])
+    assert.lengthOf(calls, 3)
+  })
+
+  // Fails if a day changed back to what the server had while its save was
+  // on its way is not saved again (the server now has the other value).
+  test('a day changed back during its save is saved again', async ({ assert }) => {
+    const { store, calls, data } = await setup(digestResponse({ enabled: true }))
+    const first = store.setNotificationHours({ days: { monday: ['09:00-17:00'] } })
+    const second = store.setNotificationHours({ days: { monday: ['07:00-22:00'] } })
+    calls[1].resolve(ok(digestResponse({ enabled: true, days: { monday: ['09:00-17:00'] } })))
+    await tick()
+    assert.deepEqual(calls[2].req.data, {
+      notificationHours: { days: { monday: ['07:00-22:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[2].resolve(ok(digestResponse({ enabled: true })))
+    await Promise.all([first, second])
+    assert.deepEqual(data().notificationHours!.days.monday, ['07:00-22:00'])
+  })
+
+  // Fails if a 503 on the hours goes back at once.
+  test('a busy server (503) is tried again for the hours too', async ({ assert }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse())
+    const saving = store.setNotificationHours({ enabled: true })
+    calls[1].resolve(busy)
+    await tick()
+    clock.advance(BUSY_RETRY_MS)
+    await tick()
+    calls[2].resolve(ok(digestResponse({ enabled: true })))
+    await saving
+    assert.isTrue(data().notificationHours!.enabled)
+    assert.lengthOf(failures, 0)
+  })
+})
+
+test.group('preferences store | two tabs', () => {
+  // Fails if a tab with a stale table overwrites what another tab saved:
+  // each save carries only its own change, and the answer (the server's
+  // truth) shows the other tab's change without calling it a failure.
+  test("a stale tab's save carries only its change, and shows the other tab's on answer", async ({
+    assert,
+  }) => {
+    const a = await setup(digestResponse())
+    const b = await setup(digestResponse())
+
+    // Tab A turns the hours on and changes Tuesday.
+    const savingA = a.store.setNotificationHours({ enabled: true })
+    a.calls[1].resolve(ok(digestResponse({ enabled: true })))
+    await savingA
+    const tuesdayA = a.store.setNotificationHours({ days: { tuesday: ['10:00-12:00'] } })
+    a.calls[2].resolve(ok(digestResponse({ enabled: true, days: { tuesday: ['10:00-12:00'] } })))
+    await tuesdayA
+
+    // Tab B still shows the hours off with the old Tuesday, and changes Monday.
+    const savingB = b.store.setNotificationHours({ days: { monday: ['08:00-09:00'] } })
+    assert.deepEqual(b.calls[1].req.data, {
+      notificationHours: { days: { monday: ['08:00-09:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    b.calls[1].resolve(
+      ok(
+        digestResponse({
+          enabled: true,
+          days: { monday: ['08:00-09:00'], tuesday: ['10:00-12:00'] },
+        })
+      )
+    )
+    await savingB
+    assert.deepEqual(b.data().notificationHours, {
+      enabled: true,
+      days: { ...WEEK, monday: ['08:00-09:00'], tuesday: ['10:00-12:00'] },
+    })
+    assert.lengthOf(b.failures, 0)
+
+    // A frequency from tab B carries no hours.
+    void b.store.setFrequency('billing', 'daily')
+    assert.deepEqual(b.calls[2].req.data, {
+      frequencies: { billing: 'daily' },
+      timezone: 'Europe/Lisbon',
+    })
+  })
+
+  // Fails if the answer to a frequency save from a stale tab is called a
+  // failure because another tab changed something else.
+  test("another tab's frequency in the answer is shown, without a failure", async ({ assert }) => {
+    const b = await setup(digestResponse({ frequency: 'weekly' }))
+    const saving = b.store.setNotificationHours({ enabled: true })
+    b.calls[1].resolve(ok(digestResponse({ enabled: true, frequency: 'daily' })))
+    await saving
+    // Only the hours are taken from the answer (the Stage 4 rule): the
+    // frequency is read on the next load.
+    assert.equal(b.data().categories[0].frequency, 'weekly')
+    assert.isTrue(b.data().notificationHours!.enabled)
+    assert.lengthOf(b.failures, 0)
   })
 })
