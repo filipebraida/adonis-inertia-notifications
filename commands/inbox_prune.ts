@@ -10,7 +10,8 @@ export default class InboxPrune extends BaseCommand {
   static options: CommandOptions = { startApp: true }
 
   @flags.number({
-    description: 'Age in days; defaults to the pruneAfterDays config option',
+    description:
+      'Age in days; defaults to the pruneAfterDays config option. With announcements on, it also deletes every announcement published more than that many days ago, even one without an end',
     alias: 'd',
   })
   declare days?: number

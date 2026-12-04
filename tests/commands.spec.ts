@@ -35,6 +35,14 @@ test.group('commands | index', () => {
 })
 
 test.group('commands | inbox:prune', () => {
+  // Final review A, m-2 (decision 5, kept): --days also ends announcements
+  // older than that, whether or not they have an end; the help says so.
+  test('--days says in its help that it also deletes older announcements', ({ assert }) => {
+    const days = InboxPrune.flags.find((flag) => flag.name === 'days')!
+    assert.match(days.description ?? '', /announcements/i)
+    assert.match(days.description ?? '', /without an end|no end|even/i)
+  })
+
   test('--days=30 deletes read rows older than 30 days and keeps new ones', async ({ assert }) => {
     const { app, db } = await setupApp()
     const manager = await app.container.make('inbox.manager')
