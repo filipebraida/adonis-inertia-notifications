@@ -269,14 +269,20 @@ test.group('sendDue | sending', (group) => {
     cleanup(() => {
       Date.now = realNow
     })
+    // Times in the past, never ahead of the real clock: a send mints its id
+    // with `v7()`, which never goes back from the latest time it was given,
+    // so a faked time ahead would push every later id of the run into that
+    // future (found in Stage 7: order-based tests broke after this one).
+    const wednesday10 = '2025-01-15T10:00:00.000Z'
+    const thursday8 = '2025-01-16T08:00:00.000Z'
     const app = await sendApp(SEND, { realClock: true })
-    Date.now = () => Date.parse('2027-01-13T10:00:00.000Z')
+    Date.now = () => Date.parse(wednesday10)
     await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
     await app.facteur.notification(Note).params({}).to(person('1')).send()
     const [held] = await app.items()
-    assert.equal(held.digestAt, THURSDAY_8)
+    assert.equal(held.digestAt, thursday8)
 
-    Date.now = () => Date.parse(THURSDAY_8)
+    Date.now = () => Date.parse(thursday8)
     const run = await app.manager.digests.sendDue()
 
     assert.equal(run.sent, 1)
