@@ -61,6 +61,7 @@ import {
   ownerScope,
   parseSqlDateTime,
   sqlDateTime,
+  type SqlCondition,
   tabCondition,
   whereActive,
   whereDue,
@@ -130,6 +131,14 @@ import { serializeItem } from './serializer.js'
 import { PushManager } from '../push/push_manager.js'
 import { DigestManager, type HeldChange } from '../digests/digest_manager.js'
 import { AnnouncementManager } from '../announcements/announcement_manager.js'
+import { serializeAnnouncement } from '../announcements/serializer.js'
+import {
+  toAnnouncementRow,
+  visibleAnnouncements,
+  type AnnouncementQuery,
+  type AnnouncementRow,
+  type AnnouncementScope,
+} from '../announcements/visibility.js'
 import type { InboxThrottle } from './throttle.js'
 import type { ZoneMath } from '../digests/zone_math.js'
 
@@ -153,6 +162,13 @@ export type ListOptions = {
 }
 
 export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
+
+/**
+ * One item of the notification center (Stage 7): a notification of the
+ * person, or an announcement they see, with their own state of it.
+ */
+export type InboxEntry =
+  { kind: 'notification'; row: InboxNotification } | { kind: 'announcement'; row: AnnouncementRow }
 
 export type InboxPageProps = {
   filter: InboxFilter
@@ -2449,20 +2465,31 @@ export class InboxManager {
    * it (a "mark all read" that marked a due row read would bring it back
    * unread in its own response).
    */
-  async counts(target: NotifiableRef, opts: { wake?: boolean } = {}): Promise<InboxCounts> {
-    return this.#read(target, opts.wake !== false, true)
+  async counts(
+    target: NotifiableRef,
+    opts: { wake?: boolean; scope?: AnnouncementScope | null } = {}
+  ): Promise<InboxCounts> {
+    return this.#read(target, opts.wake !== false, true, opts.scope)
   }
 
   /**
    * `counts()`, with the pause read only when `pause` (and pausing is on):
    * `page()` sends the marks alone, so it never pays for the pause.
+   * `scope` is the read's announcement scope, built here when not given
+   * (no query while announcements are off).
    */
-  async #read(target: NotifiableRef, wake: boolean, pause: boolean): Promise<InboxCounts> {
+  async #read(
+    target: NotifiableRef,
+    wake: boolean,
+    pause: boolean,
+    scope?: AnnouncementScope | null
+  ): Promise<InboxCounts> {
     const client = this.db.connection()
-    const { counts, due } = await this.#summary(client, target, pause)
+    const read = scope === undefined ? await this.announcements.scopeFor(target, client) : scope
+    const { counts, due } = await this.#summary(client, target, pause, read)
     if (due === 0 || !wake) return counts
     await this.wake(target)
-    const after = await this.#summary(client, target, pause)
+    const after = await this.#summary(client, target, pause, read)
     return after.counts
   }
 
@@ -3753,6 +3780,27 @@ export class InboxManager {
     return { ...this.#quietOf(settings), timezone: await this.#zoneOf(owner, settings) }
   }
 
+  /**
+   * Whether the person is paused or outside their notification hours now
+   * (decision 6: what quiets an announcement fetched for its arrival). No
+   * query while neither feature is on. Fails open: a read that fails is
+   * logged with identifiers only and answers `false`, so the alert plays.
+   */
+  async quietNow(owner: NotifiableRef): Promise<boolean> {
+    if (!this.config.pause && !this.config.notificationHours) return false
+    try {
+      const settings = await this.#personSettings(this.db.connection(), owner)
+      return await this.#silencedNow(owner, settings)
+    } catch (error) {
+      this.#logIds(
+        'error',
+        { owner: whoOf(owner), err: errorIds(error) },
+        'adonis-inertia-notifications: reading the pause or the notification hours failed, the announcement plays its alerts'
+      )
+      return false
+    }
+  }
+
   /** The settings of the person's `('*', '*')` row of tenant `''`; `{}` without it. */
   async #personSettings(client: QueryClientContract, owner: NotifiableRef, lock = false) {
     const query = client
@@ -4034,15 +4082,73 @@ export class InboxManager {
     target: NotifiableRef,
     opts: ListOptions = {}
   ): Promise<{ rows: InboxNotification[]; nextCursor: string | null }> {
+    const { perPage, filter } = this.#listParams(opts)
+    const rows = await this.#listRows(target, opts, filter, perPage)
+    const hasMore = rows.length > perPage
+    if (hasMore) rows.pop()
+    return { rows, nextCursor: hasMore ? rows[rows.length - 1].id : null }
+  }
+
+  /**
+   * One page of the notification center (Stage 7): `list()`, merged with
+   * the announcements `target` sees, newest first. Both are read the same
+   * way, after the same cursor and with the same filter, `perPage + 1` of
+   * each, and merged by id: an announcement's id is a v7 minted from the
+   * clock when it was published, so one cursor (the last id of the page)
+   * serves both tables. Adapted from the reference's
+   * `IncludesAnnouncements::withAnnouncements`, forward only.
+   *
+   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here
+   * when not given; with `null` (announcements off, or none live for the
+   * tenant) it is `list()`, query for query.
+   */
+  async listEntries(
+    target: NotifiableRef,
+    opts: ListOptions = {},
+    scope?: AnnouncementScope | null
+  ): Promise<{ entries: InboxEntry[]; nextCursor: string | null }> {
+    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const { perPage, filter } = this.#listParams(opts)
+    const rows = await this.#listRows(target, opts, filter, perPage)
+    const entries: InboxEntry[] = rows.map((row) => ({ kind: 'notification', row }))
+    if (read !== null) {
+      const query = this.#visibleAnnouncements(target, read)
+      this.#filterAnnouncements(query, read, filter, opts)
+      const client = query.client
+      const found = await query
+        .orderBy(`${this.config.announcementsTable}.id`, 'desc')
+        .limit(perPage + 1)
+      for (const row of found) {
+        entries.push({ kind: 'announcement', row: toAnnouncementRow(client, row) })
+      }
+      entries.sort(newestEntryFirst)
+      entries.length = Math.min(entries.length, perPage + 1)
+    }
+    const hasMore = entries.length > perPage
+    if (hasMore) entries.pop()
+    return { entries, nextCursor: hasMore ? entries[entries.length - 1].row.id : null }
+  }
+
+  /** The page size (capped) and the filter of a list, by the list's rules. */
+  #listParams(opts: ListOptions): { perPage: number; filter: InboxFilter | undefined } {
     // A NaN (from a sloppy parse) would slip past min/max and break the limit.
     const requested = Number.isFinite(opts.perPage)
       ? Math.trunc(opts.perPage as number)
       : this.config.perPage
     const perPage = Math.max(1, Math.min(requested, this.config.maxPerPage))
-    const query = inboxQuery(target)
     // Without snoozing there is no Snoozed list; the reference falls back too.
     const filter = opts.filter === 'snoozed' && !this.config.actions.snooze ? 'all' : opts.filter
+    return { perPage, filter }
+  }
 
+  /** The notifications of a page, `perPage + 1` of them at most (the extra one tells there are more). */
+  async #listRows(
+    target: NotifiableRef,
+    opts: ListOptions,
+    filter: InboxFilter | undefined,
+    perPage: number
+  ): Promise<InboxNotification[]> {
+    const query = inboxQuery(target)
     if (filter === 'archived') {
       query.whereNotNull('archived_at')
     } else if (filter === 'snoozed') {
@@ -4056,10 +4162,105 @@ export class InboxManager {
     if (opts.cursor) query.where('id', '<', opts.cursor)
 
     // One extra row tells whether a next page exists without a count query.
-    const rows = await query.orderBy('id', 'desc').limit(perPage + 1)
-    const hasMore = rows.length > perPage
-    if (hasMore) rows.pop()
-    return { rows, nextCursor: hasMore ? rows[rows.length - 1].id : null }
+    return query.orderBy('id', 'desc').limit(perPage + 1)
+  }
+
+  /** The announcements `target` sees in `scope`, on the manager's read connection. */
+  #visibleAnnouncements(
+    target: NotifiableRef,
+    scope: AnnouncementScope,
+    client: QueryClientContract = this.db.connection()
+  ): AnnouncementQuery {
+    return visibleAnnouncements(
+      client,
+      {
+        announcements: this.config.announcementsTable,
+        states: this.config.announcementStatesTable,
+      },
+      target,
+      scope
+    )
+  }
+
+  /**
+   * The list's filter on the announcements, as `#listRows` writes it on
+   * the notifications: the state columns have no namesake in the
+   * announcements table, so the same unqualified fragments serve (the
+   * snooze condition, a tab's). The time is the scope's, the read's.
+   */
+  #filterAnnouncements(
+    query: AnnouncementQuery,
+    scope: AnnouncementScope,
+    filter: InboxFilter | undefined,
+    opts: ListOptions
+  ) {
+    const table = this.config.announcementsTable
+    const stamp = sqlDateTime(query.client, scope.now)
+    if (filter === 'archived') {
+      query.whereNotNull('archived_at')
+    } else if (filter === 'snoozed') {
+      query.whereNull('archived_at').where('snoozed_until', '>', stamp)
+    } else {
+      const { sql, bindings } = notSnoozedCondition(stamp)
+      query.whereNull('archived_at').whereRaw(sql, bindings as any[])
+      if (filter === 'unread') query.whereNull('read_at')
+    }
+    if (opts.tab !== undefined) {
+      const tab = this.config.tabs.find((candidate) => candidate.key === opts.tab)
+      if (!tab) throw new E_INBOX_UNKNOWN_TAB([opts.tab])
+      const { sql, bindings } = tabCondition(query.client, tab)
+      query.whereRaw(`(${sql})`, bindings as any[])
+    }
+    if (opts.category) query.where(`${table}.category`, opts.category)
+    if (opts.cursor) query.where(`${table}.id`, '<', opts.cursor)
+  }
+
+  /**
+   * The ids on top of the center, newest first, at most `limit`: the
+   * notifications and the announcements in the inbox (not archived, not
+   * snoozed past now). What the shared prop sends as `latestIds`.
+   */
+  async latestIds(
+    target: NotifiableRef,
+    limit: number,
+    scope?: AnnouncementScope | null
+  ): Promise<string[]> {
+    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const rows = await whereActive(inboxQuery(target), new Date(this.#now()))
+      .select('id')
+      .orderBy('id', 'desc')
+      .limit(limit)
+    const ids = rows.map((row) => row.id)
+    if (read === null) return ids
+    const table = this.config.announcementsTable
+    const query = this.#visibleAnnouncements(target, read)
+    this.#filterAnnouncements(query, read, 'all', {})
+    const found = await query
+      .clearSelect()
+      .select(`${table}.id`)
+      .orderBy(`${table}.id`, 'desc')
+      .limit(limit)
+    ids.push(...found.map((row: Record<string, unknown>) => String(row.id)))
+    return ids.sort(newestIdFirst).slice(0, limit)
+  }
+
+  /**
+   * The item `id` of the center as `target` sees it: its notification
+   * (`findByAnyId`, by a previous id too), else an announcement it sees
+   * (`inbox.announcements.findVisible`). `null` for anything else, an
+   * announcement outside its audience or tenant, expired or removed by it
+   * included (decision 20: not told apart from one that does not exist).
+   */
+  async findEntry(
+    target: NotifiableRef,
+    id: string,
+    scope?: AnnouncementScope | null
+  ): Promise<InboxEntry | null> {
+    const row = await this.findByAnyId(target, id)
+    if (row) return { kind: 'notification', row }
+    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const announcement = await this.announcements.findVisible(target, id, read)
+    return announcement ? { kind: 'announcement', row: announcement } : null
   }
 
   find(target: NotifiableRef, id: string): Promise<InboxNotification | null> {
@@ -4093,6 +4294,30 @@ export class InboxManager {
       .limit(PREVIOUS_ID_SCAN)
     const match = recent.find((row) => row.collapsed?.ids?.includes(id))
     return match ? owned().where('id', match.id).first() : null
+  }
+
+  /**
+   * The entries of a list as the wire's items, in the reader's locale:
+   * the mutes of the notifications' threads read at once (one query, only
+   * with a thread among them), and each item saying whether it is an
+   * announcement while announcements are on.
+   */
+  async serializeEntries(
+    target: NotifiableRef,
+    entries: InboxEntry[],
+    translator: Translator
+  ): Promise<InboxItem[]> {
+    const rows = entries.flatMap((entry) => (entry.kind === 'notification' ? [entry.row] : []))
+    const muted = await this.mutedFor(target, rows)
+    const announcements = this.config.announcements !== null
+    return entries.map((entry) =>
+      entry.kind === 'announcement'
+        ? serializeAnnouncement(entry.row, translator, this.config.tabs)
+        : serializeItem(entry.row, translator, this.config.tabs, {
+            muted: entry.row.groupKey !== null && muted.has(entry.row.groupKey),
+            announcements,
+          })
+    )
   }
 
   /**
@@ -4824,21 +5049,23 @@ export class InboxManager {
     // arrives between the two reads is newer than the marks the rows are
     // credited with, so the client reloads for it instead of missing it (the
     // shared prop is read later).
-    const { latest, visible } = await this.#read(target, true, false)
+    //
+    // The announcements' scope first, once for the whole page (decision
+    // 19): the marks, the revision and the rows read the same audiences.
+    const scope = await this.announcements.scopeFor(target)
+    const { latest, visible } = await this.#read(target, true, false, scope)
     // The revision before the rows too, for the same reason: a read or an
     // archive made elsewhere in between leaves the page with the older
     // revision, so the client reloads its rows once instead of keeping rows
     // that lack the change (the shared prop, read later, carries the newer).
-    const revision = await this.revision(target)
-    const { rows, nextCursor } = await this.list(target, {
-      filter,
-      tab,
-      category,
-      cursor,
-      perPage,
-    })
+    const revision = await this.revision(target, scope)
+    const { entries, nextCursor } = await this.listEntries(
+      target,
+      { filter, tab, category, cursor, perPage },
+      scope
+    )
     const translator = translatorOf(ctx)
-    const muted = await this.mutedFor(target, rows)
+    const items = await this.serializeEntries(target, entries, translator)
 
     // `scroll()` derives the cursor on its own only from a transformer
     // paginator with offset metadata, which a cursor page is not. So the value is a plain `{ data }`
@@ -4846,11 +5073,7 @@ export class InboxManager {
     // the list route reads.
     const notifications = inertia.scroll<InboxItem>(
       {
-        data: rows.map((row) =>
-          serializeItem(row, translator, this.config.tabs, {
-            muted: row.groupKey !== null && muted.has(row.groupKey),
-          })
-        ),
+        data: items,
       },
       () => ({
         pageName: 'cursor',
@@ -4881,9 +5104,10 @@ export class InboxManager {
    * timestamps have second precision on SQLite and MySQL. One statement,
    * with no clock in it, so two reads of an inbox nobody changed agree.
    */
-  async revision(target: NotifiableRef): Promise<string | null> {
+  async revision(target: NotifiableRef, scope?: AnnouncementScope | null): Promise<string | null> {
     const client = this.db.connection()
-    const row = await client
+    const read = scope === undefined ? await this.announcements.scopeFor(target, client) : scope
+    const query = client
       .from(this.config.table)
       .where(ownerScope(target))
       .select(
@@ -4891,14 +5115,41 @@ export class InboxManager {
         client.raw('COUNT(*) AS total'),
         client.raw('COUNT(read_at) AS n_read'),
         client.raw('COUNT(archived_at) AS n_archived'),
-        client.raw('COUNT(snoozed_until) AS n_snoozed')
+        client.raw('COUNT(snoozed_until) AS n_snoozed'),
+        // With announcements in the read only: which row is which, and the
+        // newest state change (a typed NULL for the notifications).
+        ...(read === null
+          ? []
+          : [
+              client.raw('0 AS side'),
+              client.raw('MAX(CASE WHEN 1 = 0 THEN updated_at ELSE NULL END) AS changed'),
+            ])
       )
-      .first()
-    const newest = parseSqlDateTime(client, row?.newest)
-    const count = Number(row?.total ?? 0)
-    if (!newest || count === 0) return null
-    const marks = [row.n_read, row.n_archived, row.n_snoozed].map(Number).join('.')
-    return `${newest.toISOString()}#${count}.${marks}`
+    if (read === null) {
+      const row = await query.first()
+      return revisionOf(client, row, null)
+    }
+    // The announcements the person sees (archived and snoozed included, as
+    // the notifications' rows): an edit moves `updated_at`, the person's
+    // state `state_changed_at`, and a publication, a withdrawal, an end, an
+    // audience joined or left move the count. One statement with the
+    // notifications', so both come from one snapshot.
+    const rows: Array<Record<string, any>> = await query.unionAll(
+      this.#visibleAnnouncements(target, read, client)
+        .clearSelect()
+        .select(
+          client.raw(`MAX(${this.config.announcementsTable}.updated_at) AS newest`),
+          client.raw('COUNT(*) AS total'),
+          client.raw('COUNT(read_at) AS n_read'),
+          client.raw('COUNT(archived_at) AS n_archived'),
+          client.raw('COUNT(snoozed_until) AS n_snoozed'),
+          client.raw('1 AS side'),
+          client.raw('MAX(state_changed_at) AS changed')
+        )
+    )
+    const own = rows.find((row) => Number(row.side) === 0)
+    const theirs = rows.find((row) => Number(row.side) === 1)
+    return revisionOf(client, own, theirs ?? null)
   }
 
   /**
@@ -5005,8 +5256,10 @@ export class InboxManager {
     return ids
   }
 
+  /** The counts of a write or an arrival: no wake, and the announcement scope read on `client`. */
   async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
-    const { counts } = await this.#summary(client, target)
+    const scope = await this.announcements.scopeFor(target, client)
+    const { counts } = await this.#summary(client, target, true, scope)
     return counts
   }
 
@@ -5018,7 +5271,8 @@ export class InboxManager {
   async #summary(
     client: QueryClientContract,
     target: NotifiableRef,
-    pause = true
+    pause = true,
+    scope: AnnouncementScope | null = null
   ): Promise<{ counts: InboxCounts; due: number }> {
     // Taken before the queries: the counts then describe the inbox at that
     // moment or later, never earlier, which is what lets the client order
@@ -5027,7 +5281,6 @@ export class InboxManager {
     const stamp = sqlDateTime(client, new Date(at))
     const { categories, tabs } = this.config
     const categoryKeys = Object.keys(categories)
-    const active = notSnoozedCondition(stamp)
 
     // One statement, so every number comes from the same snapshot: the
     // per-category and per-tab counts are extra sums over the same rows,
@@ -5035,39 +5288,59 @@ export class InboxManager {
     // positional (c0, t0...), so no config key is ever written into the
     // SQL. Archived rows are out (WHERE); snoozed ones only count in `due`
     // and `wake_at`, so each sum repeats the "active" condition.
-    const activeWhere = (condition: string, bindings: unknown[], alias: string) =>
-      client.raw(`SUM(CASE WHEN ${active.sql} AND (${condition}) THEN 1 ELSE 0 END) AS ${alias}`, [
-        ...active.bindings,
-        ...bindings,
-      ] as any[])
-    const unreadWhere = (condition: string, bindings: unknown[], alias: string) =>
-      activeWhere(`read_at IS NULL AND (${condition})`, bindings, alias)
-    const [row] = await client
+    const sums = (active: SqlCondition) => {
+      const activeWhere = (condition: string, bindings: unknown[], alias: string) =>
+        client.raw(
+          `SUM(CASE WHEN ${active.sql} AND (${condition}) THEN 1 ELSE 0 END) AS ${alias}`,
+          [...active.bindings, ...bindings] as any[]
+        )
+      const unreadWhere = (condition: string, bindings: unknown[], alias: string) =>
+        activeWhere(`read_at IS NULL AND (${condition})`, bindings, alias)
+      return {
+        head: [
+          activeWhere('read_at IS NULL', [], 'unread'),
+          activeWhere('seen_at IS NULL', [], 'unseen'),
+          // The newest id the list shows (ids sort by time): what tells a
+          // client without realtime that something new is on top.
+          client.raw(`MAX(CASE WHEN ${active.sql} THEN id ELSE NULL END) AS latest`, [
+            ...active.bindings,
+          ] as any[]),
+          // How many rows the list shows: an item that comes back under its
+          // old id (unarchived, unsnoozed by hand) moves this, not `latest`.
+          client.raw(`SUM(CASE WHEN ${active.sql} THEN 1 ELSE 0 END) AS visible`, [
+            ...active.bindings,
+          ] as any[]),
+        ],
+        tail: [
+          ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
+          ...tabs.map((tab, i) => {
+            const { sql, bindings } = tabCondition(client, tab)
+            return unreadWhere(sql, bindings, `t${i}`)
+          }),
+        ],
+      }
+    }
+    const notifications = sums(notSnoozedCondition(stamp))
+    const query = client
       .from(this.config.table)
       .where(ownerScope(target))
       .whereNull('archived_at')
       .select(
-        activeWhere('read_at IS NULL', [], 'unread'),
-        activeWhere('seen_at IS NULL', [], 'unseen'),
-        // The newest id the list shows (ids sort by time): what tells a
-        // client without realtime that something new is on top.
-        client.raw(`MAX(CASE WHEN ${active.sql} THEN id ELSE NULL END) AS latest`, [
-          ...active.bindings,
-        ] as any[]),
-        // How many rows the list shows: an item that comes back under its
-        // old id (unarchived, unsnoozed by hand) moves this, not `latest`.
-        client.raw(`SUM(CASE WHEN ${active.sql} THEN 1 ELSE 0 END) AS visible`, [
-          ...active.bindings,
-        ] as any[]),
+        ...notifications.head,
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
         client.raw('MIN(snoozed_until) AS wake_at'),
-        ...categoryKeys.map((key, i) => unreadWhere('category = ?', [key], `c${i}`)),
-        ...tabs.map((tab, i) => {
-          const { sql, bindings } = tabCondition(client, tab)
-          return unreadWhere(sql, bindings, `t${i}`)
-        })
+        // Only with announcements in the read: the column of their earliest
+        // end, which a notification never has (a typed NULL, not a bare one).
+        ...(scope === null
+          ? []
+          : [client.raw('MIN(CASE WHEN 1 = 0 THEN updated_at ELSE NULL END) AS next_expiry')]),
+        ...notifications.tail
       )
-
+    if (scope !== null) query.unionAll(this.#announcementSums(client, target, scope, sums))
+    const rows: Array<Record<string, any>> = await query
+    // The notifications' row and, with announcements, theirs: added up in
+    // JS, so the order the database returns them in does not matter.
+    const row = rows.length === 1 ? rows[0] : sumSummaryRows(client, rows)
     // SUM is null without rows, and Postgres returns it as a string.
     const num = (value: unknown) => Number(value ?? 0)
     const counts: InboxCounts = {
@@ -5087,6 +5360,13 @@ export class InboxManager {
     const due = num(row?.due)
     const wakeAt = parseSqlDateTime(client, row?.wake_at)
     if (wakeAt) counts.wakeAt = wakeAt.toISOString()
+    // Only while a visible announcement has an end: the client sets one
+    // timer for it, as for `wakeAt`. Read back from the column, so it is the
+    // end the database keeps (whole seconds on SQLite and MySQL), the one
+    // the expiry condition compares with: the timer never fires before the
+    // server agrees the announcement is gone.
+    const nextExpiry = parseSqlDateTime(client, row?.next_expiry)
+    if (nextExpiry) counts.nextExpiry = nextExpiry.toISOString()
     // Left out when not configured, so an app without them sends the same
     // counts as before.
     if (categoryKeys.length > 0) {
@@ -5108,6 +5388,43 @@ export class InboxManager {
       counts.pausedUntil = until ? until.toISOString() : null
     }
     return { counts, due }
+  }
+
+  /**
+   * The announcements' row of the counts (Stage 7): the same columns as the
+   * notifications', in the same order (a `UNION ALL` takes them by
+   * position), over the announcements `target` sees. Archived ones stay in
+   * the rows (each sum leaves them out) so `next_expiry` sees every end,
+   * the Archived list's too (decision 4). `due` is always 0: an
+   * announcement's snooze ends in place, with nothing to wake; `wake_at`
+   * is the next end still to come, so an ended one never holds the
+   * client's timer in the past.
+   */
+  #announcementSums(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    scope: AnnouncementScope,
+    sums: (active: SqlCondition) => { head: unknown[]; tail: unknown[] }
+  ) {
+    const stamp = sqlDateTime(client, new Date(this.#now()))
+    const snoozed = notSnoozedCondition(stamp)
+    const active = {
+      sql: `archived_at IS NULL AND ${snoozed.sql}`,
+      bindings: snoozed.bindings,
+    }
+    const { head, tail } = sums(active)
+    return this.#visibleAnnouncements(target, scope, client)
+      .clearSelect()
+      .select(
+        ...(head as any[]),
+        client.raw('SUM(CASE WHEN 1 = 0 THEN 1 ELSE 0 END) AS due'),
+        client.raw(
+          'MIN(CASE WHEN archived_at IS NULL AND snoozed_until > ? THEN snoozed_until ELSE NULL END) AS wake_at',
+          [stamp]
+        ),
+        client.raw('MIN(expires_at) AS next_expiry'),
+        ...(tail as any[])
+      )
   }
 
   /**
@@ -5198,6 +5515,76 @@ export class InboxManager {
   #report(error: unknown) {
     this.logger?.error({ err: error }, 'adonis-inertia-notifications: failed to broadcast')
   }
+}
+
+/**
+ * The two rows of the counts with announcements, as one: the sums added,
+ * the newest `latest`, the earliest `wake_at` and `next_expiry` (as
+ * `Date`s, which `parseSqlDateTime` takes as they are).
+ */
+function sumSummaryRows(
+  client: QueryClientContract,
+  rows: Array<Record<string, any>>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {}
+  const earliest = (a: unknown, b: unknown) => {
+    const left = parseSqlDateTime(client, a)
+    const right = parseSqlDateTime(client, b)
+    if (!left) return right
+    if (!right) return left
+    return left.getTime() <= right.getTime() ? left : right
+  }
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row)) {
+      const before = merged[key]
+      if (key === 'latest') {
+        merged[key] =
+          typeof value !== 'string'
+            ? (before ?? null)
+            : typeof before === 'string' && before > value
+              ? before
+              : value
+      } else if (key === 'wake_at' || key === 'next_expiry') {
+        merged[key] = earliest(before ?? null, value)
+      } else {
+        merged[key] = Number(before ?? 0) + Number(value ?? 0)
+      }
+    }
+  }
+  return merged
+}
+
+/**
+ * The revision from its aggregates: the newest stamp, the row count and the
+ * counts of read, archived and snoozed rows; with announcements, their own
+ * counts after a `~` (kept apart, so a change on one side never cancels
+ * one on the other). `null` only when neither has a row.
+ */
+function revisionOf(
+  client: QueryClientContract,
+  own: Record<string, any> | undefined,
+  theirs: Record<string, any> | null
+): string | null {
+  const marks = (row: Record<string, any> | undefined) =>
+    [row?.total, row?.n_read, row?.n_archived, row?.n_snoozed].map((v) => Number(v ?? 0))
+  const stamps = [own?.newest, theirs?.newest, theirs?.changed]
+    .map((value) => parseSqlDateTime(client, value))
+    .filter((date): date is Date => date !== null)
+  const count = Number(own?.total ?? 0) + Number(theirs?.total ?? 0)
+  if (stamps.length === 0 || count === 0) return null
+  const newest = new Date(Math.max(...stamps.map((date) => date.getTime())))
+  const [total, ...rest] = marks(own)
+  const head = `${newest.toISOString()}#${total}.${rest.join('.')}`
+  return theirs === null ? head : `${head}~${marks(theirs).join('.')}`
+}
+
+/** Ids are v7, so their string order is their time order, as SQL sorts them. */
+function newestIdFirst(a: string, b: string): number {
+  return a < b ? 1 : a > b ? -1 : 0
+}
+
+function newestEntryFirst(a: InboxEntry, b: InboxEntry): number {
+  return newestIdFirst(a.row.id, b.row.id)
 }
 
 /** A day of the week, as `notificationHours.days` names it. */

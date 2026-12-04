@@ -679,13 +679,13 @@ test.group('InboxManager.page', (group) => {
     assert.equal(props.latest, ids[1])
 
     // An arrival lands while the rows are read: the marks predate it.
-    const list = manager.list.bind(manager)
+    const list = manager.listEntries.bind(manager)
     let late: string | null = null
-    manager.list = (async (...args: Parameters<typeof list>) => {
+    manager.listEntries = (async (...args: Parameters<typeof list>) => {
       const added = await seed(me, 1)
       late = added[0]
       return list(...args)
-    }) as typeof manager.list
+    }) as typeof manager.listEntries
     const during = await manager.page(ctx)
     const page: any = await (ctx as any).inertia.render('n', during)
     assert.equal(page.props.notifications.data[0].id, late)
@@ -737,12 +737,12 @@ test.group('InboxManager.page', (group) => {
       .from('inbox_notifications')
       .update({ updated_at: sqlDateTime(db.connection(), new Date('2020-01-02T03:04:05.000Z')) })
     const before = await manager.revision(me)
-    const list = manager.list.bind(manager)
-    manager.list = (async (...args: Parameters<typeof list>) => {
+    const list = manager.listEntries.bind(manager)
+    manager.listEntries = (async (...args: Parameters<typeof list>) => {
       // Read elsewhere after the page's revision, before its rows.
       await manager.mark(me, [ids[0]], 'read')
       return list(...args)
-    }) as typeof manager.list
+    }) as typeof manager.listEntries
     const props = await manager.page(makeCtx({ auth: withUser() }))
     const after = await manager.revision(me)
     assert.notEqual(after, before)
@@ -1345,5 +1345,82 @@ test.group('shareInbox | push', (group) => {
     router.commit()
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.match(value.push.worker, /^\/app\/inbox\/push\/worker\.js\?v=[0-9a-f]{16}$/)
+  })
+})
+
+test.group('shareInbox | announcements', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  const calls: string[] = []
+  const WITH_ANNOUNCEMENTS: InboxConfig = {
+    announcements: {
+      audiences: {
+        staff: () => {
+          calls.push('staff')
+          return true
+        },
+      },
+    },
+  }
+
+  // Fails if the prop builds the scope for each read (the predicates run per read), or its
+  // latest ids leave the announcements out.
+  test('latestIds merges the announcements, the counts count them, each predicate runs once', async ({
+    assert,
+  }) => {
+    calls.length = 0
+    const { db, manager, seed } = await setup(WITH_ANNOUNCEMENTS)
+    let now = Date.now()
+    manager[INBOX_TEST_HOOKS]().setClock(() => now)
+    const ids: string[] = []
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 2))
+      ids.push(...(await seed(me, 1)))
+      await new Promise((r) => setTimeout(r, 2))
+      now = Math.max(now + 1, Date.now())
+      const message = InboxMessage.make(`Announcement ${i}`)
+      ids.push(
+        await manager.announcements.publish(message, { audience: 'staff' }).then((r) => r.id)
+      )
+    }
+    calls.length = 0
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    let value: InboxSharedProp
+    try {
+      value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    } finally {
+      knex.off('query', listener)
+    }
+    const newest = [...ids].sort().reverse()
+    assert.deepEqual(value!.latestIds, newest.slice(0, 5))
+    assert.equal(value!.counts.unread, 8)
+    assert.deepEqual(calls, ['staff'])
+    // The scope, the counts, the latest ids of each side and the revision.
+    assert.lengthOf(statements, SHARED_STATEMENTS + 2, statements.join('\n'))
+    assert.match(value!.revision!, /~\d+\.\d+\.\d+\.\d+$/)
+  })
+
+  // Fails if the prop of an app without announcements reads more than in Stage 6.
+  test('with announcements off: the Stage 6 statements, none on an announcement table', async ({
+    assert,
+  }) => {
+    const { db, seed } = await setup()
+    await seed(me, 2)
+    const statements: string[] = []
+    const listener = (query: { sql: string }) => statements.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.lengthOf(statements, SHARED_STATEMENTS)
+    assert.notInclude(statements.join('\n'), 'inbox_announcement')
   })
 })

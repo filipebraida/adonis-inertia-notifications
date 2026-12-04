@@ -48,18 +48,19 @@ function serializeAction(stored: StoredActionData, translator: Translator): Acti
 }
 
 /**
- * `tabs` is the config's: each item names the tabs it matches, so the
- * browser can place it in a tab's list without knowing the tab's meta.
- * `extras` carries what is read per page rather than per row (`muted`).
+ * The texts of an item in the reader's locale: its title and body, with
+ * `{actors}` and `{count}` filled from who is behind it, and its actions.
+ * Shared by the notifications and the announcements (Stage 7), which
+ * have no actor.
+ *
+ * @internal
  */
-export function serializeItem(
-  row: InboxNotification,
+export function translatedTexts(
+  data: InboxItemTexts,
   translator: Translator,
-  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = [],
-  extras: { muted?: boolean } = {}
-): InboxItem {
-  const data = row.data
-  const { actors, actorCount, total } = actorsOf(row)
+  actors: InboxActor[],
+  actorCount: number
+): { title: string; body: string | null; actions: ActionData[] } {
   // `{actors}` in a title or body names them ("Sophie and 2 others"), in the
   // reader's locale, unless the message set an `actors` value itself. Only
   // computed for a text that uses it. `{count}` goes with it: how many
@@ -92,6 +93,32 @@ export function serializeItem(
   const title = translate(data.title, titleValues, translator)
   const body = data.body === null ? null : translate(data.body, bodyValues, translator)
   const actions = (data.actions ?? []).map((action) => serializeAction(action, translator))
+  return { title, body, actions }
+}
+
+/** What `translatedTexts` reads of an item's data. */
+type InboxItemTexts = Pick<
+  InboxNotification['data'],
+  'title' | 'titleValues' | 'body' | 'bodyValues' | 'actions'
+>
+
+/**
+ * `tabs` is the config's: each item names the tabs it matches, so the
+ * browser can place it in a tab's list without knowing the tab's meta.
+ * `extras` carries what is read per page rather than per row (`muted`),
+ * and whether announcements are on (`announcements`): then the item says
+ * it is not one (`announcement: false`, `expiresAt: null`); while they are
+ * off the two keys are absent, as from an older server.
+ */
+export function serializeItem(
+  row: InboxNotification,
+  translator: Translator,
+  tabs: Pick<InboxTabConfig, 'key' | 'category' | 'meta'>[] = [],
+  extras: { muted?: boolean; announcements?: boolean } = {}
+): InboxItem {
+  const data = row.data
+  const { actors, actorCount, total } = actorsOf(row)
+  const { title, body, actions } = translatedTexts(data, translator, actors, actorCount)
   // A completion stored by index (what the client sends) keeps no text: its
   // message is the action's `result`, translated here like the other action
   // texts, so each reader gets it in their locale. A message given
@@ -100,7 +127,7 @@ export function serializeItem(
     row.result && row.result.message === null && row.result.action !== null
       ? { ...row.result, message: actions[row.result.action]?.result ?? null }
       : row.result
-  return {
+  const item: InboxItem = {
     id: row.id,
     type: row.type,
     category: row.category,
@@ -130,6 +157,11 @@ export function serializeItem(
     total,
     tag: pushTagOf(row),
   }
+  if (extras.announcements === true) {
+    item.announcement = false
+    item.expiresAt = null
+  }
+  return item
 }
 
 /**

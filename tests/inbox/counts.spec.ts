@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -294,5 +295,310 @@ test.group('InboxManager | counts.pausedUntil', (group) => {
     assert.lengthOf(queries, 2)
     assert.include(queries[0], 'inbox_notifications')
     assert.include(queries[1], 'inbox_preferences')
+  })
+})
+
+/**
+ * The counts and the revision with announcements (Stage 7, Task 2): one
+ * statement still, the notifications' aggregate `UNION ALL` the
+ * announcements', added up in JS. After the reference's
+ * `REF/src/Concerns/SummarizesInbox.php:119-141`.
+ */
+const announcementAdmins = new Set<string>()
+
+const WITH_ANNOUNCEMENTS: InboxConfig = {
+  categories: { product: { label: 'Product' }, billing: { label: 'Billing' } },
+  tabs: [{ key: 'urgent', label: 'Urgent', meta: { urgent: true } }],
+  announcements: {
+    audiences: { admins: (owner) => announcementAdmins.has(owner.id) },
+  },
+}
+
+async function setupAnnouncements(inbox: InboxConfig = WITH_ANNOUNCEMENTS) {
+  announcementAdmins.clear()
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+  let now = Date.now()
+  manager[INBOX_TEST_HOOKS]().setClock(() => now)
+  const step = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    now = Math.max(now + 1, Date.now())
+  }
+  const notify = async (who: NotifiableRef, build?: (m: InboxMessage) => void) => {
+    await step()
+    const message = InboxMessage.make('n').type('test')
+    build?.(message)
+    return (await manager.store(who, message))!.id
+  }
+  /** A notification imported at the clock: its id follows the clock, as an announcement's does. */
+  let source = 0
+  const imported = async (who: NotifiableRef) => {
+    now += 1
+    const row = await manager.import(who, InboxMessage.make('n').type('test'), {
+      sourceId: `s${source++}`,
+      sentAt: new Date(now),
+    })
+    return row!.id
+  }
+  const publish = async (
+    options?: Parameters<typeof manager.announcements.publish>[1],
+    build?: (m: InboxMessage) => void
+  ) => {
+    await step()
+    const message = InboxMessage.make('a')
+    build?.(message)
+    return await manager.announcements.publish(message, options).then((r) => r.id)
+  }
+  const setState = async (id: string, who: NotifiableRef, columns: Record<string, Date>) => {
+    const client = db.connection()
+    await db.table('inbox_announcement_states').insert({
+      announcement_id: id,
+      notifiable_type: who.type,
+      notifiable_id: who.id,
+      state_changed_at: sqlDateTime(client, new Date(now)),
+      ...Object.fromEntries(
+        Object.entries(columns).map(([column, date]) => [column, sqlDateTime(client, date)])
+      ),
+    })
+  }
+  const sqlOf = async (fn: () => Promise<unknown>) => {
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return queries
+  }
+  return {
+    db,
+    manager,
+    notify,
+    imported,
+    publish,
+    setState,
+    sqlOf,
+    now: () => now,
+    setNow: (time: number) => {
+      now = time
+    },
+  }
+}
+
+/** A whole second `ms` after `time`: what every database keeps of an end. */
+const secondAfter = (time: number, ms: number) => Math.ceil((time + ms) / 1000) * 1000
+
+test.group('InboxManager | counts with announcements', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('unread, unseen, categories and tabs add the announcements the person sees', async ({
+    assert,
+  }) => {
+    const { manager, notify, publish, setState, now } = await setupAnnouncements()
+    await notify(me, (m) => m.category('billing'))
+    const seen = await publish({}, (m) => m.category('product'))
+    await publish({}, (m) => m.with({ urgent: true }))
+    await publish({ audience: 'admins' }, (m) => m.category('product'))
+    await setState(seen, me, { seen_at: new Date(now()) })
+
+    const counts = await manager.counts(me)
+    assert.equal(counts.unread, 3)
+    assert.equal(counts.unseen, 2)
+    assert.equal(counts.visible, 3)
+    assert.deepEqual(counts.categories, { product: 1, billing: 1 })
+    assert.deepEqual(counts.tabs, { urgent: 1 })
+
+    announcementAdmins.add('1')
+    const admin = await manager.counts(me)
+    assert.equal(admin.unread, 4)
+    assert.deepEqual(admin.categories, { product: 2, billing: 1 })
+    // A read one counts nowhere, and someone else's state is not mine.
+    await setState(seen, other, { read_at: new Date(now()) })
+    assert.equal(await manager.counts(me).then((r) => r.unread), 4)
+  })
+
+  test('latest is the announcement when it is the newest, and the notification after it', async ({
+    assert,
+  }) => {
+    const { manager, imported, publish, setNow, now } = await setupAnnouncements()
+    // A day back: imports are never in the future.
+    setNow(now() - 24 * HOUR)
+    await imported(me)
+    const a = await publish()
+    assert.equal(await manager.counts(me).then((r) => r.latest), a)
+    const n = await imported(me)
+    assert.equal(await manager.counts(me).then((r) => r.latest), n)
+    // Only announcements.
+    assert.equal(await manager.counts(other).then((r) => r.latest), a)
+  })
+
+  test('an announcement snooze ending moves visible, not latest; wakeAt is its end, and nothing wakes', async ({
+    assert,
+  }) => {
+    const { manager, notify, publish, setState, now, setNow, sqlOf } = await setupAnnouncements()
+    const a = await publish()
+    const n = await notify(me)
+    const until = secondAfter(now(), HOUR)
+    await setState(a, me, { snoozed_until: new Date(until) })
+
+    const before = await manager.counts(me)
+    assert.equal(before.visible, 1)
+    assert.equal(before.latest, n)
+    assert.equal(before.wakeAt, new Date(until).toISOString())
+    assert.equal(before.unread, 1)
+
+    setNow(until)
+    let after: Awaited<ReturnType<typeof manager.counts>> | undefined
+    const queries = await sqlOf(async () => {
+      after = await manager.counts(me)
+    })
+    assert.equal(after!.visible, 2)
+    assert.equal(after!.latest, n)
+    assert.equal(after!.unread, 2)
+    // Ended in place: no wake to come, and no wake now (the scope and the counts).
+    assert.notProperty(after!, 'wakeAt')
+    assert.lengthOf(queries, 2, queries.join('\n'))
+  })
+
+  test('nextExpiry is the earliest end of a visible announcement, archived too, and absent without one', async ({
+    assert,
+  }) => {
+    const { manager, publish, setState, now, setNow } = await setupAnnouncements()
+    await publish()
+    assert.notProperty(await manager.counts(me), 'nextExpiry')
+    const soon = secondAfter(now(), HOUR)
+    const later = secondAfter(now(), 2 * HOUR)
+    const archived = await publish({ expiresAt: new Date(soon) })
+    await publish({ expiresAt: new Date(later) })
+    await setState(archived, me, { archived_at: new Date(now()) })
+    assert.equal(await manager.counts(me).then((r) => r.nextExpiry), new Date(soon).toISOString())
+    setNow(soon)
+    assert.equal(await manager.counts(me).then((r) => r.nextExpiry), new Date(later).toISOString())
+    setNow(later)
+    const counts = await manager.counts(me)
+    assert.notProperty(counts, 'nextExpiry')
+    assert.equal(counts.visible, 1)
+  })
+
+  // SQLite and MySQL keep whole seconds of an end: the counts say the end
+  // the database compares with, so a timer at it never fires early.
+  test('nextExpiry is the end the server hides it at, to the millisecond', async ({ assert }) => {
+    const { manager, publish, now, setNow } = await setupAnnouncements()
+    const asked = secondAfter(now(), 2 * HOUR) + 1500
+    await publish({ expiresAt: new Date(asked) })
+    const end = new Date(await manager.counts(me).then((r) => r.nextExpiry!)).getTime()
+    assert.isAtMost(end, asked)
+    setNow(end - 1)
+    assert.equal(await manager.counts(me).then((r) => r.unread), 1)
+    setNow(end)
+    const gone = await manager.counts(me)
+    assert.equal(gone.unread, 0)
+    assert.notProperty(gone, 'nextExpiry')
+  })
+
+  test('one statement for the counts, after the scope', async ({ assert }) => {
+    const { manager, notify, publish, sqlOf } = await setupAnnouncements()
+    await notify(me)
+    await publish({ audience: 'admins' })
+    const queries = await sqlOf(() => manager.counts(me))
+    assert.lengthOf(queries, 2, queries.join('\n'))
+    assert.match(queries[1], /union all/i)
+  })
+
+  test('with announcements on and none live, the counts are the Stage 6 ones, in one statement more', async ({
+    assert,
+  }) => {
+    const strip = (counts: Record<string, unknown>): Record<string, unknown> => {
+      const { at, latest, ...rest } = counts
+      return { ...rest, at: typeof at, latest: typeof latest }
+    }
+    // One app at a time: the suite's SQLite database is shared.
+    const read = async (inbox: InboxConfig) => {
+      const s = await setupAnnouncements(inbox)
+      await s.notify(me, (m) => m.category('billing'))
+      await s.notify(me, (m) => m.with({ urgent: true }))
+      let counts: Record<string, unknown> = {}
+      const queries = await s.sqlOf(async () => {
+        counts = await s.manager.counts(me)
+      })
+      for (const app of apps.splice(0)) await teardownApp(app)
+      return { counts: strip(counts), queries }
+    }
+    const off = await read({ ...WITH_ANNOUNCEMENTS, announcements: undefined })
+    const on = await read(WITH_ANNOUNCEMENTS)
+    assert.deepEqual(on.counts, off.counts)
+    assert.equal(off.counts.unread, 2)
+    const offQueries = off.queries
+    const onQueries = on.queries
+    assert.lengthOf(offQueries, 1)
+    // The scope's DISTINCT, then the very statement of Stage 6.
+    assert.lengthOf(onQueries, 2)
+    assert.equal(onQueries[1], offQueries[0])
+  })
+})
+
+test.group('InboxManager | revision with announcements', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('moves with a publication, an edit, a withdrawal, an end, an audience joined and a state change', async ({
+    assert,
+  }) => {
+    const { manager, notify, publish, setState, now, setNow } = await setupAnnouncements()
+    await notify(me)
+    const seen: Array<string | null> = [await manager.revision(me)]
+    // Each change a second after the last: stamps keep whole seconds on
+    // SQLite and MySQL, and two changes of one second that cancel out (a
+    // publication and a withdrawal) are the revision's known limit.
+    const changed = async (what: string) => {
+      setNow(now() + 1000)
+      const revision = await manager.revision(me)
+      assert.notInclude(seen as string[], revision as string, what)
+      seen.push(revision)
+      // The same read again agrees.
+      assert.equal(await manager.revision(me), revision, `${what}, read again`)
+    }
+
+    const end = secondAfter(now(), HOUR)
+    const a = await publish({ expiresAt: new Date(end) })
+    await changed('published')
+    setNow(now() + 60_000)
+    await manager.announcements.update(a, InboxMessage.make('edited'))
+    await changed('edited')
+    const b = await publish()
+    await changed('another published')
+    await setState(b, me, { read_at: new Date(now()) })
+    await changed('read')
+    await publish({ audience: 'admins' })
+    // Not for me: nothing I see moved.
+    assert.equal(await manager.revision(me), seen[seen.length - 1])
+    announcementAdmins.add('1')
+    await changed('joined the audience')
+    await manager.announcements.withdraw(b)
+    await changed('withdrawn')
+    setNow(end)
+    await changed('ended')
+  })
+
+  test('is null only when both sides are empty', async ({ assert }) => {
+    const { manager, publish } = await setupAnnouncements()
+    assert.isNull(await manager.revision(me))
+    await publish()
+    assert.isString(await manager.revision(me))
+  })
+
+  test('one statement, after the scope', async ({ assert }) => {
+    const { manager, publish, sqlOf } = await setupAnnouncements()
+    await publish()
+    const queries = await sqlOf(() => manager.revision(me))
+    assert.lengthOf(queries, 2)
+    assert.match(queries[1], /union all/i)
   })
 })

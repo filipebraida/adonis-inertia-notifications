@@ -15,7 +15,6 @@ import {
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
-import { serializeItem } from '../inbox/serializer.js'
 import type {
   ChangeResponse,
   CountsResponse,
@@ -98,22 +97,22 @@ export class InboxController {
    */
   index = this.#handle(async (ctx, target): Promise<ListResponse> => {
     const query = await this.#listValidator.validate(ctx.request.qs())
-    const counts = await this.manager.counts(target)
-    const { rows, nextCursor } = await this.manager.list(target, {
-      filter: query.filter,
-      tab: query.tab,
-      category: query.category,
-      cursor: query.cursor,
-      perPage: query.per_page,
-    })
-    const translator = translatorOf(ctx)
-    const muted = await this.manager.mutedFor(target, rows)
+    // The announcements' scope once for the counts and the rows (decision 19).
+    const scope = await this.manager.announcements.scopeFor(target)
+    const counts = await this.manager.counts(target, { scope })
+    const { entries, nextCursor } = await this.manager.listEntries(
+      target,
+      {
+        filter: query.filter,
+        tab: query.tab,
+        category: query.category,
+        cursor: query.cursor,
+        perPage: query.per_page,
+      },
+      scope
+    )
     return {
-      items: rows.map((row) =>
-        serializeItem(row, translator, this.manager.config.tabs, {
-          muted: row.groupKey !== null && muted.has(row.groupKey),
-        })
-      ),
+      items: await this.manager.serializeEntries(target, entries, translatorOf(ctx)),
       nextCursor,
       counts,
     }
@@ -127,13 +126,18 @@ export class InboxController {
     // An item that just came back has a new id, maybe given by this very
     // request's wake while the client still knows the old one: the lookup
     // also goes by previous ids, and the item answered carries the new id.
-    const counts = await this.manager.counts(target)
-    const row = await this.manager.findByAnyId(target, ctx.params.id)
-    if (!row) throw new HttpStop(404, 'Not found')
-    const muted = await this.manager.mutedFor(target, [row])
-    const item = serializeItem(row, translatorOf(ctx), this.manager.config.tabs, {
-      muted: row.groupKey !== null && muted.has(row.groupKey),
-    })
+    // An announcement is found when the person sees it (decision 20: any
+    // other id is a 404, whether it exists or not).
+    const scope = await this.manager.announcements.scopeFor(target)
+    const counts = await this.manager.counts(target, { scope })
+    const entry = await this.manager.findEntry(target, ctx.params.id, scope)
+    if (!entry) throw new HttpStop(404, 'Not found')
+    const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
+    // An announcement arrives with no quiet of its own: the person's pause
+    // and hours, now, decide whether the client plays its alerts (decision 6).
+    if (entry.kind === 'announcement' && (await this.manager.quietNow(target))) {
+      return { item, counts, quiet: true }
+    }
     return { item, counts }
   })
 

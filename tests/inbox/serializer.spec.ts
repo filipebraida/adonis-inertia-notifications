@@ -7,6 +7,8 @@ import { defineConfig as defineI18nConfig, formatters, I18nManager } from '@adon
 
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { interpolate, serializeItem, type Translator } from '../../src/inbox/serializer.js'
+import { serializeAnnouncement } from '../../src/announcements/serializer.js'
+import type { AnnouncementRow } from '../../src/announcements/visibility.js'
 import type { InboxCounts, InboxData } from '../../src/types.js'
 
 const fixture = (name: string) =>
@@ -470,5 +472,89 @@ test.group('serializeItem | collapsed actors', () => {
       serializeItem(collapsedRow(['Maria', 'Sophie'], 'comment.added'), spy(used)).title,
       'Maria and Sophie commented'
     )
+  })
+})
+
+test.group('serializeItem and serializeAnnouncement | announcements on', () => {
+  // Fails if a notification of an app with announcements does not say it is not one,
+  // or says anything else differently.
+  test('serializeItem adds announcement: false and expiresAt: null, the rest unchanged', ({
+    assert,
+  }) => {
+    const plain = serializeItem(makeRow(), null)
+    const on = serializeItem(makeRow(), null, [], { announcements: true })
+    assert.notProperty(plain, 'announcement')
+    assert.notProperty(plain, 'expiresAt')
+    assert.deepEqual(on, { ...plain, announcement: false, expiresAt: null })
+  })
+
+  test('an announcement has its fixed fields, its state and its end', ({ assert }) => {
+    const row: AnnouncementRow = {
+      id: '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f',
+      type: 'announcement',
+      category: 'billing',
+      data: { ...baseData, url: 'javascript:alert(1)', meta: { urgent: true } },
+      expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      readAt: new Date('2026-12-01T10:05:00.000Z'),
+      seenAt: null,
+      archivedAt: null,
+      snoozedUntil: null,
+    }
+    const tabs = [
+      { key: 'urgent', category: undefined, meta: { urgent: true } },
+      { key: 'other', category: 'security', meta: undefined },
+    ]
+    const item = serializeAnnouncement(row, null, tabs)
+    const plain = serializeItem(makeRow(baseData), null)
+    assert.deepEqual(item, {
+      id: row.id,
+      type: 'announcement',
+      category: 'billing',
+      group: null,
+      title: plain.title,
+      body: plain.body,
+      icon: baseData.icon,
+      image: baseData.image,
+      url: null,
+      actions: plain.actions,
+      actor: null,
+      toast: null,
+      meta: { urgent: true },
+      tabs: ['urgent'],
+      readAt: '2026-12-01T10:05:00.000Z',
+      seenAt: null,
+      archivedAt: null,
+      result: null,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      snoozedUntil: null,
+      muted: false,
+      actors: [],
+      actorCount: 0,
+      total: 1,
+      tag: row.id,
+      announcement: true,
+      expiresAt: '2027-01-01T00:00:00.000Z',
+    })
+    assert.isNull(serializeAnnouncement({ ...row, expiresAt: null }, null).expiresAt)
+  })
+
+  test('an announcement title is translated like a notification without an actor', ({ assert }) => {
+    const { translator, calls } = fakeTranslator(['announcements.welcome'])
+    const row: AnnouncementRow = {
+      id: 'x',
+      type: 'announcement',
+      category: null,
+      data: { ...baseData, title: 'announcements.welcome', titleValues: { app: 'Kit' } },
+      expiresAt: null,
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      readAt: null,
+      seenAt: null,
+      archivedAt: null,
+      snoozedUntil: null,
+    }
+    assert.equal(serializeAnnouncement(row, translator).title, 'T(announcements.welcome)')
+    // The same values as a notification without an actor.
+    assert.include(calls[0][2] as object, { app: 'Kit', count: 0 })
   })
 })
