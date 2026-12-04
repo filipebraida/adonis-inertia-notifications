@@ -11,6 +11,7 @@ import { generateVapidKeys } from '../src/push/keys.ts'
 import { defineConfig } from '../src/define_config.ts'
 import { setLuxonImporter } from '../src/digests/luxon.ts'
 import { InboxManager } from '../src/inbox/inbox_manager.js'
+import { InboxAnnouncement } from '../src/announcements/models/inbox_announcement.js'
 import type { InboxConfig } from '../src/types.ts'
 import { BASE_URL, setupApp, teardownApp } from './helpers.js'
 
@@ -29,6 +30,23 @@ test.group('NotificationsProvider', () => {
     const manager = await app.container.make('inbox.manager')
     assert.equal(manager.config.perPage, 20)
     await teardownApp(app)
+  })
+
+  // Stage 7, Task 0: the announcements model follows the configured table,
+  // as the digest items one does.
+  test('points the announcements model at the configured table', async ({ assert }) => {
+    const { app } = await setupApp({ inbox: { announcementsTable: 'notices' } })
+    try {
+      assert.equal(InboxAnnouncement.table, 'notices')
+    } finally {
+      await teardownApp(app)
+    }
+    const { app: other } = await setupApp()
+    try {
+      assert.equal(InboxAnnouncement.table, 'inbox_announcements')
+    } finally {
+      await teardownApp(other)
+    }
   })
 
   test('keys the inbox identity with app.appKey when the app has one', async ({ assert }) => {

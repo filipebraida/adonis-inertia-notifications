@@ -178,4 +178,27 @@ export default defineConfig({
   // Table of the messages held for a digest. The published migrations
   // hardcode 'inbox_digest_items': if you change it here, rename it there too.
   // digestTable: 'inbox_digest_items',
+
+  // Announcements: a message published once to everyone, a tenant or a
+  // named audience, which each person sees in the notification center with
+  // their own state (read, archived...). An audience answers whether an
+  // owner belongs to it, given the parameters it was published with
+  // (team:42 gives '42'); anything but true hides the announcement. It
+  // runs on every read, jobs included, so it loads what it needs itself.
+  // broadcast tells the open tabs at once (each waits up to spread ms).
+  // Off by default.
+  // announcements: {
+  //   audiences: {
+  //     admins: async (owner) =>
+  //       (await (await import('#models/user')).default.find(owner.id))?.role === 'admin',
+  //   },
+  //   broadcast: false,
+  //   spread: 1000,
+  // },
+
+  // Tables of the announcements and of each person's state of them. The
+  // published migrations hardcode these names: if you change them here,
+  // rename them there too.
+  // announcementsTable: 'inbox_announcements',
+  // announcementStatesTable: 'inbox_announcement_states',
 })

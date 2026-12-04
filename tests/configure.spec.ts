@@ -219,6 +219,7 @@ test.group('configure', (group) => {
       assert.lengthOf(await published('_inbox_preferences.ts'), 0)
       assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
       assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
+      assert.lengthOf(await published('_inbox_announcements.ts'), 0)
     })
   }
 
@@ -271,6 +272,7 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_preferences.ts'), 1)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 1)
     assert.lengthOf(await published('_inbox_digest_items.ts'), 1)
+    assert.lengthOf(await published('_inbox_announcements.ts'), 1)
   })
 
   // Stage 6, Task 1: an app installed before digests (its create migration
@@ -294,6 +296,31 @@ test.group('configure', (group) => {
     assert.include(await read(`database/migrations/${digests[0]}`), "'inbox_digest_items'")
   })
 
+  // Stage 7, Task 0: an app installed before announcements (its create
+  // migration has the other five tables) gets the two announcement tables
+  // from one migration, once.
+  test('publishes the announcements migration once for an app that has the other tables', async ({
+    assert,
+  }) => {
+    const lifecycle = await LIFECYCLE_CREATE
+    const create = lifecycle.replace(
+      "protected tableName = 'inbox_notifications'",
+      "protected tableName = 'inbox_notifications'\n  protected preferencesTableName = 'inbox_preferences'\n  protected pushTableName = 'inbox_push_subscriptions'\n  protected digestTableName = 'inbox_digest_items'"
+    )
+    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
+
+    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
+    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
+    const announcements = await published('_inbox_announcements.ts')
+    assert.lengthOf(announcements, 1)
+    assert.isAbove(Number.parseInt(announcements[0]), 1700000000000)
+    const contents = await read(`database/migrations/${announcements[0]}`)
+    assert.include(contents, "'inbox_announcements'")
+    assert.include(contents, "'inbox_announcement_states'")
+  })
+
   // Fails if a new app gets the preferences migration on top of a create one
   // that already makes the table (its migrate would fail).
   test('a new app gets no preferences migration, the create one has the table', async ({
@@ -304,6 +331,9 @@ test.group('configure', (group) => {
     assert.include(await read(`database/migrations/${create}`), "'inbox_preferences'")
     assert.include(await read(`database/migrations/${create}`), "'inbox_push_subscriptions'")
     assert.include(await read(`database/migrations/${create}`), "'inbox_digest_items'")
+    assert.include(await read(`database/migrations/${create}`), "'inbox_announcements'")
+    assert.include(await read(`database/migrations/${create}`), "'inbox_announcement_states'")
+    assert.lengthOf(await published('_inbox_announcements.ts'), 0)
     assert.lengthOf(await published('_inbox_preferences.ts'), 0)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
     assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
@@ -330,6 +360,8 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_push_subscriptions.ts', MODULE_DIR), 1)
     assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
     assert.lengthOf(await published('_inbox_digest_items.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_inbox_announcements.ts'), 0)
+    assert.lengthOf(await published('_inbox_announcements.ts', MODULE_DIR), 1)
   })
 
   test('a new app with module folders gets the create migration in the first one', async ({

@@ -51,6 +51,18 @@ test.group('stubs', () => {
     assert.include(output, "digestTableName = 'inbox_digest_items'")
     assert.include(output, 'createTable(this.digestTableName')
     assert.include(output, 'dropTable(this.digestTableName)')
+    // And announcements with each person's state (Stage 7).
+    assert.include(output, "announcementsTableName = 'inbox_announcements'")
+    assert.include(output, "announcementStatesTableName = 'inbox_announcement_states'")
+    assert.include(output, 'createTable(this.announcementsTableName')
+    assert.include(output, 'createTable(this.announcementStatesTableName')
+    assert.include(output, 'dropTable(this.announcementsTableName)')
+    assert.include(output, 'dropTable(this.announcementStatesTableName)')
+    // The states reference the announcements: dropped first.
+    assert.isBelow(
+      output.indexOf('dropTable(this.announcementStatesTableName)'),
+      output.indexOf('dropTable(this.announcementsTableName)')
+    )
   })
 
   // Fails if a migration stub ignores the folder configure picks: an app whose
@@ -68,6 +80,7 @@ test.group('stubs', () => {
       ['inbox_preferences', 'inbox_preferences'],
       ['inbox_push_subscriptions', 'inbox_push_subscriptions'],
       ['inbox_digest_items', 'inbox_digest_items'],
+      ['inbox_announcements', 'inbox_announcements'],
     ]) {
       const source = readFileSync(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
       const output = compile(source, { props: Object.keys(data) })(data)
@@ -106,6 +119,31 @@ test.group('stubs', () => {
     assert.include(output, 'createTable(this.tableName')
     assert.include(output, "tableName = 'inbox_digest_items'")
     assert.notInclude(output, 'inbox_notifications')
+    assert.notInclude(output, 'table.json(')
+  })
+
+  // Fails if the announcements stub stops rendering or loses a table: apps
+  // installed before announcements get both tables from it.
+  test('announcements migration stub renders its destination and creates only its tables', async ({
+    assert,
+  }) => {
+    const source = await readFile(
+      join(stubsRoot, 'make/migration/inbox_announcements.stub'),
+      'utf8'
+    )
+    assert.notInclude(source, '`')
+    const output = render(source)
+    assert.include(output, '"to":"database/migrations/1700000000000_inbox_announcements.ts"')
+    assert.include(output, "tableName = 'inbox_announcements'")
+    assert.include(output, "statesTableName = 'inbox_announcement_states'")
+    assert.include(output, 'createTable(this.tableName')
+    assert.include(output, 'createTable(this.statesTableName')
+    assert.isBelow(
+      output.indexOf('dropTable(this.statesTableName)'),
+      output.indexOf('dropTable(this.tableName)')
+    )
+    assert.notInclude(output, 'inbox_notifications')
+    assert.notInclude(output, 'inbox_digest_items')
     assert.notInclude(output, 'table.json(')
   })
 
@@ -171,6 +209,14 @@ test.group('stubs', () => {
     assert.include(output, '//   notifiableOf: async (owner)')
     assert.include(output, 'npm install luxon')
     assert.include(output, 'inbox:digests:send')
+    // Fails if the Stage 7 options are missing from the stub, or shown on.
+    assert.include(output, '// announcements: {')
+    assert.include(output, '//   audiences: {')
+    assert.include(output, '//   broadcast: false,')
+    assert.include(output, '//   spread: 1000,')
+    assert.include(output, "// announcementsTable: 'inbox_announcements'")
+    assert.include(output, "// announcementStatesTable: 'inbox_announcement_states'")
+    assert.notMatch(output, /^\s*announcements:/m)
     // Final review B, I-3: fails if a hook example leads to a model imported
     // at the top of config/inbox.ts (its imports wait for the boot, which
     // waits for this config): every hook imports the model when it runs.

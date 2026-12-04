@@ -176,8 +176,8 @@ async function migrated(app: Awaited<ReturnType<typeof initApp>>) {
     // memory gives for free.
     await db.rawQuery(
       usePg
-        ? 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, inbox_digest_items, adonis_schema, adonis_schema_versions CASCADE'
-        : 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, inbox_digest_items, adonis_schema, adonis_schema_versions'
+        ? 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, inbox_digest_items, inbox_announcement_states, inbox_announcements, adonis_schema, adonis_schema_versions CASCADE'
+        : 'DROP TABLE IF EXISTS inbox_notifications, inbox_mutes, inbox_preferences, inbox_push_subscriptions, inbox_digest_items, inbox_announcement_states, inbox_announcements, adonis_schema, adonis_schema_versions'
     )
   }
   const migrator = new MigrationRunner(db, app, { direction: 'up', connectionName: 'primary' })

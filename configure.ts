@@ -145,6 +145,32 @@ async function publishDigests(
   })
 }
 
+/**
+ * Same for the announcements tables (both in one migration): an app whose
+ * create migration predates them gets the migration that creates them, once.
+ */
+async function publishAnnouncements(
+  command: Configure,
+  codemods: Codemods,
+  folder: string,
+  create: string,
+  published: string[]
+) {
+  const action = `create ${folder}/*_inbox_announcements.ts`
+  if (published.some((file) => file.endsWith('_inbox_announcements.ts'))) {
+    command.logger.action(action).skipped('already exists')
+    return
+  }
+  if (names(create, 'inbox_announcements')) {
+    command.logger.action(action).skipped('the create migration already has it')
+    return
+  }
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_announcements.stub', {
+    folder,
+    time: Date.now(),
+  })
+}
+
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
@@ -174,6 +200,7 @@ export async function configure(command: Configure) {
     await publishPreferences(command, codemods, create.folder, contents, published)
     await publishPush(command, codemods, create.folder, contents, published)
     await publishDigests(command, codemods, create.folder, contents, published)
+    await publishAnnouncements(command, codemods, create.folder, contents, published)
   } else {
     await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
       folder: folders[0],

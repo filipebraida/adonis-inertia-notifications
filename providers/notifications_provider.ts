@@ -10,6 +10,7 @@ import { loadLuxon } from '../src/digests/luxon.js'
 import { createZoneMath } from '../src/digests/zone_math.js'
 import { missingBuilders, missingDeliverBy } from '../src/digests/digest_manager.js'
 import { InboxDigestItem } from '../src/digests/models/inbox_digest_item.js'
+import { InboxAnnouncement } from '../src/announcements/models/inbox_announcement.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
 import { InboxPreference } from '../src/inbox/models/inbox_preference.js'
@@ -52,6 +53,7 @@ export default class NotificationsProvider {
     InboxPreference.table = manager.config.preferencesTable
     PushSubscription.table = manager.config.pushTable
     InboxDigestItem.table = manager.config.digestTable
+    InboxAnnouncement.table = manager.config.announcementsTable
     await this.#checkTabMeta(manager)
     await this.#wireLuxon(manager)
     await this.#warnUnknownChannels(manager)

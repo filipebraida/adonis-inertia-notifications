@@ -9,6 +9,7 @@ import { compile } from 'tempura'
 import { stubsRoot } from '../../stubs/main.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { InboxDigestItem } from '../../src/digests/models/inbox_digest_item.js'
+import { InboxAnnouncement } from '../../src/announcements/models/inbox_announcement.js'
 import { BASE_URL, DIALECT, scratchDir, setupApp, teardownApp } from '../helpers.js'
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
@@ -19,6 +20,8 @@ const TABLES = [
   'inbox_preferences',
   'inbox_push_subscriptions',
   'inbox_digest_items',
+  'inbox_announcements',
+  'inbox_announcement_states',
 ]
 
 /** The body of a migration stub as `make` publishes it, without its export header. */
@@ -201,6 +204,15 @@ test.group('lifecycle migration', (group) => {
     assert.equal(suite, await renderStub('inbox_digest_items'))
   })
 
+  // Same, for the migration that brings announcements.
+  test('the suite runs the published announcements stub', async ({ assert }) => {
+    const suite = await readFile(
+      new URL('tests/migrations/6_inbox_announcements.ts', BASE_URL),
+      'utf8'
+    )
+    assert.equal(suite, await renderStub('inbox_announcements'))
+  })
+
   // Fails if the alter stub and the create stub disagree on any column,
   // default or index: an upgraded app would run on another schema than a
   // new one.
@@ -317,6 +329,65 @@ test.group('lifecycle migration', (group) => {
       'inbox_digest_items_claimed_by',
     ])
     assert.notInclude(digestIndexes, 'inbox_digest_items_owner')
+    // Announcements, stored once, and each person's state (Stage 7, Task 0).
+    const announcementColumns = upgraded.inbox_announcements.columns.map((c) => c.name)
+    assert.sameMembers(announcementColumns, [
+      'id',
+      'unique_key',
+      'audience',
+      'tenant_id',
+      'type',
+      'category',
+      'data',
+      'expires_at',
+      'created_at',
+      'updated_at',
+    ])
+    const stateColumns = upgraded.inbox_announcement_states.columns.map((c) => c.name)
+    assert.sameMembers(stateColumns, [
+      'announcement_id',
+      'notifiable_type',
+      'notifiable_id',
+      'read_at',
+      'seen_at',
+      'archived_at',
+      'snoozed_until',
+      'dismissed_at',
+      'state_changed_at',
+    ])
+    // Decision 18: the joined read uses the inbox's unqualified fragments
+    // (snoozed_until, category, data...), so no name may be in both tables.
+    assert.deepEqual(
+      stateColumns.filter((name) => announcementColumns.includes(name)),
+      []
+    )
+    const stateNullable = Object.fromEntries(
+      upgraded.inbox_announcement_states.columns.map((c) => [c.name, c.nullable])
+    )
+    for (const name of ['read_at', 'seen_at', 'archived_at', 'snoozed_until', 'dismissed_at']) {
+      assert.isTrue(stateNullable[name], name)
+    }
+    assert.isFalse(stateNullable.state_changed_at)
+    const announcementNullable = Object.fromEntries(
+      upgraded.inbox_announcements.columns.map((c) => [c.name, c.nullable])
+    )
+    for (const name of ['unique_key', 'audience', 'tenant_id', 'category', 'expires_at']) {
+      assert.isTrue(announcementNullable[name], name)
+    }
+    for (const name of ['type', 'data', 'created_at', 'updated_at']) {
+      assert.isFalse(announcementNullable[name], name)
+    }
+    const announcementIndexes = upgraded.inbox_announcements.indexes.map((i) => i.name)
+    assert.includeMembers(announcementIndexes, [
+      'inbox_announcements_unique_key',
+      'inbox_announcements_audience',
+      'inbox_announcements_tenant',
+      'inbox_announcements_expires_at',
+    ])
+    assert.include(
+      upgraded.inbox_announcement_states.indexes.map((i) => i.name),
+      'inbox_announcement_states_owner'
+    )
   })
 
   // Fails if the alter migrations' down() leave anything behind (or fail),
@@ -336,7 +407,7 @@ test.group('lifecycle migration', (group) => {
       const { MigrationRunner } = await import('@adonisjs/lucid/migration')
       const down = new MigrationRunner(db, app, {
         direction: 'down',
-        step: 4,
+        step: 5,
         connectionName: 'primary',
       })
       await down.run()
@@ -347,6 +418,8 @@ test.group('lifecycle migration', (group) => {
       assert.isFalse(await db.connection().schema.hasTable('inbox_preferences'))
       assert.isFalse(await db.connection().schema.hasTable('inbox_push_subscriptions'))
       assert.isFalse(await db.connection().schema.hasTable('inbox_digest_items'))
+      assert.isFalse(await db.connection().schema.hasTable('inbox_announcements'))
+      assert.isFalse(await db.connection().schema.hasTable('inbox_announcement_states'))
     } finally {
       await teardownApp(app)
     }
@@ -714,6 +787,197 @@ test.group('digest items table', (group) => {
       }
       const unique = indexes.find((index) => index.name === 'inbox_digest_items_unique')
       assert.equal(Number(unique?.bytes), (100 + 100 + 100 + 36 + 100) * 4)
+    } finally {
+      await teardownApp(app)
+    }
+  }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
+})
+
+// Stage 7, Task 0: announcements stored once, each person's state apart
+// (decisions 1, 3 and 18).
+test.group('announcements tables', (group) => {
+  group.each.timeout(30_000)
+
+  const ID = '0190a000-0000-7000-8000-000000000001'
+
+  const announcement = (client: any, overrides: Record<string, unknown> = {}) => ({
+    id: ID,
+    unique_key: null,
+    audience: null,
+    tenant_id: null,
+    type: 'announcement',
+    category: null,
+    data: JSON.stringify({ title: 'Maintenance tonight' }),
+    expires_at: null,
+    created_at: sqlDateTime(client, new Date()),
+    updated_at: sqlDateTime(client, new Date()),
+    ...overrides,
+  })
+
+  const state = (client: any, overrides: Record<string, unknown> = {}) => ({
+    announcement_id: ID,
+    notifiable_type: 'users',
+    notifiable_id: '1',
+    read_at: null,
+    seen_at: null,
+    archived_at: null,
+    snoozed_until: null,
+    dismissed_at: null,
+    state_changed_at: sqlDateTime(client, new Date()),
+    ...overrides,
+  })
+
+  const id = (n: number) => `0190a000-0000-7000-8000-00000000010${n}`
+
+  // Fails if a keyed publication could be stored twice (decision 12), or
+  // if publications without a key could not coexist.
+  test('unique_key refuses a duplicate and takes any number of nulls', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const client = db.connection()
+      await db.table('inbox_announcements').insert(announcement(client, { unique_key: 'v2' }))
+      await assert.rejects(() =>
+        db
+          .table('inbox_announcements')
+          .insert(announcement(client, { id: id(1), unique_key: 'v2' }))
+      )
+      for (const n of [2, 3, 4]) {
+        await db.table('inbox_announcements').insert(announcement(client, { id: id(n) }))
+      }
+      const count = await db.from('inbox_announcements').count('* as total')
+      assert.equal(Number(count[0].total), 4)
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Fails if one person could hold two states of one announcement; the
+  // state has no tenant (decision 3), so the pair is the owner and the id.
+  test('holds one state per announcement and owner', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const client = db.connection()
+      await db.table('inbox_announcements').insert(announcement(client))
+      await db.table('inbox_announcements').insert(announcement(client, { id: id(1) }))
+      await db.table('inbox_announcement_states').insert(state(client))
+      await assert.rejects(() => db.table('inbox_announcement_states').insert(state(client)))
+      // Another person, or another announcement, is another row.
+      await db.table('inbox_announcement_states').insert(state(client, { notifiable_id: '2' }))
+      await db.table('inbox_announcement_states').insert(state(client, { announcement_id: id(1) }))
+      const count = await db.from('inbox_announcement_states').count('* as total')
+      assert.equal(Number(count[0].total), 3)
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Fails if an end does not come back as written: DATETIME has no 2038
+  // end on MySQL and no session zone; the spring gap of a zone with
+  // daylight saving (2027-03-28 01:30Z in London) round trips too. Read
+  // raw and through the model, and written through the model.
+  test('expires_at comes back as the same instant, past 2038 and in a spring gap', async ({
+    assert,
+  }) => {
+    const { app, db } = await setupApp()
+    const zone = process.env.TZ
+    process.env.TZ = 'Europe/London'
+    try {
+      const client = db.connection()
+      const instants = ['2040-01-01T00:00:00.000Z', '2027-03-28T01:30:00.000Z']
+      for (const [index, written] of instants.entries()) {
+        await db.table('inbox_announcements').insert(
+          announcement(client, {
+            id: id(index),
+            expires_at: sqlDateTime(client, new Date(written)),
+          })
+        )
+        const stored = await db.from('inbox_announcements').where('id', id(index)).firstOrFail()
+        assert.equal(parseSqlDateTime(client, stored.expires_at)?.toISOString(), written)
+        // A comparison with a JS-computed time finds it, a second later does not.
+        const live = await db
+          .from('inbox_announcements')
+          .where('id', id(index))
+          .where('expires_at', '>', sqlDateTime(client, new Date(Date.parse(written) - 1000)))
+        assert.lengthOf(live, 1)
+        const gone = await db
+          .from('inbox_announcements')
+          .where('id', id(index))
+          .where('expires_at', '>', sqlDateTime(client, new Date(written)))
+        assert.lengthOf(gone, 0)
+        const model = await InboxAnnouncement.findOrFail(id(index))
+        assert.equal(model.expiresAt!.toUTC().toISO(), written)
+        assert.deepEqual(model.data as unknown, { title: 'Maintenance tonight' })
+      }
+      // Written through the model, from a DateTime in any zone.
+      const created = await InboxAnnouncement.create({
+        id: id(5),
+        uniqueKey: null,
+        audience: 'team:42',
+        tenantId: 'acme',
+        type: 'announcement',
+        category: 'news',
+        data: { title: 'Hello' } as never,
+        expiresAt: DateTime.fromISO('2040-01-01T00:00:00.000Z').setZone('Asia/Kolkata'),
+      })
+      const stored = await db.from('inbox_announcements').where('id', created.id).firstOrFail()
+      assert.equal(
+        parseSqlDateTime(client, stored.expires_at)?.toISOString(),
+        '2040-01-01T00:00:00.000Z'
+      )
+      const read = await InboxAnnouncement.findOrFail(id(5))
+      assert.equal(read.expiresAt!.toMillis(), Date.parse('2040-01-01T00:00:00.000Z'))
+      assert.equal(read.audience, 'team:42')
+      assert.equal(read.tenantId, 'acme')
+      assert.isNull(read.uniqueKey)
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+      await teardownApp(app)
+    }
+  })
+
+  // Hygiene only (the code deletes states itself, decision 5): a database
+  // that enforces foreign keys drops the states of a deleted announcement.
+  test('deleting an announcement deletes its states where keys are enforced', async ({
+    assert,
+  }) => {
+    const { app, db } = await setupApp()
+    try {
+      const client = db.connection()
+      await db.table('inbox_announcements').insert(announcement(client))
+      await db.table('inbox_announcement_states').insert(state(client))
+      await db.from('inbox_announcements').where('id', ID).delete()
+      const count = await db.from('inbox_announcement_states').count('* as total')
+      assert.equal(Number(count[0].total), 0)
+    } finally {
+      await teardownApp(app)
+    }
+  }).skip(DIALECT === 'sqlite', 'SQLite enforces foreign keys only with its pragma')
+
+  // Fails if an index grows past what MySQL can index (3072 bytes); the
+  // primary key of the states is 36 + 100 + 100 characters, 944 bytes.
+  test('their indexes fit in a MySQL index', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const result = await db.rawQuery(
+        `select s.table_name as tbl, s.index_name as name, sum(c.character_octet_length) as bytes
+           from information_schema.statistics s
+           join information_schema.columns c
+             on c.table_schema = s.table_schema and c.table_name = s.table_name
+            and c.column_name = s.column_name
+          where s.table_schema = database()
+            and s.table_name in ('inbox_announcements', 'inbox_announcement_states')
+          group by s.table_name, s.index_name`
+      )
+      const indexes = rowsOf(result)
+      assert.isAtLeast(indexes.length, 7)
+      for (const index of indexes) {
+        assert.isAtMost(Number(index.bytes), 3072, `${index.tbl}.${index.name}`)
+      }
+      const primary = indexes.find(
+        (index) => index.tbl === 'inbox_announcement_states' && index.name === 'PRIMARY'
+      )
+      assert.equal(Number(primary?.bytes), (36 + 100 + 100) * 4)
     } finally {
       await teardownApp(app)
     }
