@@ -588,19 +588,25 @@ function waitingChannels(notification: object, message: InboxMessage): string[] 
  * Why the entry of `digests.redeliver` under the class's name does not
  * load this very class (Task 8 review I-2), or `null` when it does:
  * `options.name` is a label a subclass inherits, so the sender would build
- * the parent with this class's params. A loader that throws counts too.
+ * the parent with this class's params. A loader that throws counts too,
+ * with its own text.
  */
 async function registeredElsewhere(
   registry: Record<string, () => Promise<{ default: unknown }>>,
   name: string,
   Class: unknown
 ): Promise<string | null> {
+  let loaded: { default: unknown } | undefined
   try {
-    const loaded = await registry[name]()
-    if (loaded?.default === Class) return null
-  } catch {
-    // Below: it cannot be found again by that name.
+    loaded = await registry[name]()
+  } catch (error) {
+    // Its own text (Task 9 review m-7): the error's name and code only,
+    // never its message (it may hold a path or the app's data).
+    const { name: errorName, code } = (error ?? {}) as { name?: unknown; code?: unknown }
+    const what = [errorName, code].filter((part) => typeof part === 'string').join(' ')
+    return `the loader of "digests.redeliver["${name}"]" failed${what ? ` (${what})` : ''}: fix that entry, so the class can be sent again after its wait`
   }
+  if (loaded?.default === Class) return null
   return `"digests.redeliver" loads another class under "${name}" (a subclass inherits its parent's "options.name"): give this class a name of its own and list it there`
 }
 

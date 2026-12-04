@@ -830,6 +830,36 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'Reply 1')
   })
 
+  // Task 9 review m-7. Fails if a loader that throws when the mail is held
+  // logs the subclass message, which sends the developer to the wrong fix.
+  test('a registry loader that throws at hold time mails at once, and the logger says the loader failed', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({
+        redeliver: {
+          reply: async () => {
+            throw Object.assign(new Error('Cannot find module /secret/path'), {
+              code: 'ERR_MODULE_NOT_FOUND',
+            })
+          },
+        },
+      })
+    )
+    await app.send({ n: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+    const warning = app.logged.find((entry) => String(entry.args[1]).includes('unlessReadWithin'))
+    assert.exists(warning)
+    const text = String(warning!.args[1])
+    assert.notMatch(text, /another class/)
+    assert.match(text, /the loader of "digests\.redeliver\["reply"\]" failed/)
+    assert.match(text, /ERR_MODULE_NOT_FOUND/)
+    // The error's name and code only, never its message.
+    assert.notInclude(app.logText(), '/secret/path')
+    assert.deepInclude(warning!.args[0] as object, { notification: 'Reply', channel: 'mail' })
+  })
+
   // Task 8 review m-5. Fails if the scope of a send again skips the rules
   // for more than the one instance it is for: another send made inside it
   // (by the class's builder, or a listener) must keep its rules.
