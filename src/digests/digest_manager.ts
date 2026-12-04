@@ -262,7 +262,7 @@ export class DigestManager {
    *    the lease ends: the digest goes again then (at least once, decision
    *    12).
    *
-   * Items waiting for `unlessReadWithin()` or a push (Task 8) are let go as
+   * Items waiting for `unlessReadWithin()` or a push (Task 8) are never
    * claimed. Errors of one owner never stop the others.
    */
   async sendDue(options: { now?: Date; limit?: number } = {}): Promise<InboxDigestRun> {
@@ -550,6 +550,9 @@ export class DigestManager {
     const until = sqlDateTime(client, new Date(now.getTime() + digests.lease * 1000))
     const due = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
       query
+        // Only what the sender delivers today: `push` and `redeliver` wait
+        // for Task 8, unclaimed (Task 6 review m-7).
+        .where('kind', 'digest')
         .where('send_at', '<=', stamp)
         .where((free: any) => free.whereNull('claimed_until').orWhere('claimed_until', '<', stamp))
     for (let attempt = 1; ; attempt++) {
@@ -628,14 +631,8 @@ export class DigestManager {
     }))
   }
 
-  async #sendOwner(context: RunContext, owner: NotifiableRef, items: HeldItem[]) {
+  async #sendOwner(context: RunContext, owner: NotifiableRef, held: HeldItem[]) {
     const { run, digests, now } = context
-    // Task 8 sends these; until then they stay held, unclaimed.
-    const later = items.filter((item) => item.kind !== 'digest')
-    if (later.length > 0) await this.#release(context, later)
-    const held = items.filter((item) => item.kind === 'digest')
-    if (held.length === 0) return
-
     const person = await this.#person(context, owner)
     const math = this.host.zoneMath()
     if (math !== null && silencedAt(person.quiet, person.zone, math, now)) {
@@ -928,19 +925,6 @@ export class DigestManager {
         'error',
         { items: items.map((item) => item.id), err: errorIds(error) },
         'adonis-inertia-notifications: putting a failed digest back failed; it ends with its lease'
-      )
-    }
-  }
-
-  /** Lets the claim of `items` go; one that fails is logged and ends with the lease. */
-  async #release(context: RunContext, items: HeldItem[]) {
-    try {
-      await this.#mine(context, items).update({ claimed_by: null, claimed_until: null })
-    } catch (error) {
-      this.#log(
-        'error',
-        { items: items.map((item) => item.id), err: errorIds(error) },
-        'adonis-inertia-notifications: letting a digest claim go failed; it ends with its lease'
       )
     }
   }

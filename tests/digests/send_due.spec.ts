@@ -587,14 +587,15 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T12:00:00Z'), { sent: 1 })
   })
 
-  // Task 8 sends these: here they are only claimed and let go, untouched.
-  test('push and redeliver items are let go as they were', async ({ assert }) => {
+  // Task 8 sends these. Task 6 review m-7: fails if they are claimed (and
+  // take batch slots) before the sender can deliver them.
+  test('push and redeliver items are never claimed', async ({ assert }) => {
     const app = await sendApp()
     await app.manager.hold(me, heldItem(v7(), { kind: 'push', channel: 'push' }), null)
     await app.manager.hold(me, heldItem(v7(), { kind: 'redeliver' }), null)
 
     assert.deepEqual(await app.sendDue(THURSDAY_8), {
-      owners: 1,
+      owners: 0,
       sent: 0,
       left: 0,
       failed: 0,
