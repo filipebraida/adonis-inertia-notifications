@@ -145,6 +145,29 @@ test.group('announcements | a person acts on an announcement', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
+  // Final review A, m-6. Fails if an action locks its announcements in an
+  // order the plan chooses (no ORDER BY) while prune and withdraw lock by
+  // id: one order everywhere keeps two lockers from waiting on each other.
+  test('an action locks its announcements ordered by id, as prune does', async ({ assert }) => {
+    const { db, manager, publish } = await setup()
+    const a = await publish('a')
+    const b = await publish('b')
+    const locks: string[] = []
+    const listener = (query: { sql: string }) => {
+      if (/for (key )?share|lock in share mode/i.test(query.sql)) locks.push(query.sql)
+    }
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await manager.mark(me, [b, a], 'read')
+    } finally {
+      knex.off('query', listener)
+    }
+    if (DIALECT === 'sqlite') return assert.lengthOf(locks, 0)
+    assert.lengthOf(locks, 1)
+    assert.match(locks[0], /order by .?id.? asc/i)
+  })
+
   // Fails if reading writes no state row, writes another person's, or stamps by the real clock.
   test('read creates my state row only, stamped by the manager clock; again is a no-op', async ({
     assert,

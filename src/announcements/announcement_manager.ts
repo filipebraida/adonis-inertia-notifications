@@ -448,9 +448,14 @@ export class AnnouncementManager {
           if (!sqlite) lock.orderBy('id').forUpdate()
           const locked = idsOf(await lock)
           if (locked.length === 0) return { left: [], gone: 0 }
-          // At most `batch` states, by their key (no range, so no gap
-          // lock); a locking read on MySQL and Postgres, which sees the
-          // state an action committed while prune waited for its lock.
+          // At most `batch` states, in the order of their key; a locking
+          // read on MySQL and Postgres, which sees the state an action
+          // committed while prune waited for its lock. Under MySQL's
+          // REPEATABLE READ this read scans a range of the key and takes
+          // next-key locks, the record after the range included (Final
+          // review A, m-6): short, and only after the announcement rows are
+          // held, so an action on them is already waiting. The delete that
+          // follows names each key.
           const keys = trx
             .from(states)
             .whereIn('announcement_id', locked)

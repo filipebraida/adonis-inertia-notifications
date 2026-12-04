@@ -5404,10 +5404,12 @@ export class InboxManager {
 
     const held: string[] = []
     for (let i = 0; i < found.length; i += CHUNK) {
+      // By id, the order prune and withdraw lock in (Final review A, m-6).
       const lock = trx
         .from(table)
         .whereIn('id', found.slice(i, i + CHUNK))
         .select('id')
+        .orderBy('id', 'asc')
       // Postgres: FOR KEY SHARE, the foreign key's own lock: it holds off a
       // withdrawal's DELETE, not an `update()` (Task 3 review m-3). MySQL
       // has no such lock: a shared one there.
