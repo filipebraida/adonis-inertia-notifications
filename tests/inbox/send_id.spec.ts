@@ -198,6 +198,34 @@ test.group('InboxManager | send id in store()', (group) => {
     })
     assert.lengthOf(await rows(), 1)
   })
+
+  // Task 4 review M-1: two sends of one key or group minted A < B but
+  // stored B then A must not move the row down to A (it would not come
+  // back on top, `latest` would go down, and the previous ids would lose
+  // their newest-first order, which linkHeld()'s fallback relies on).
+  test('a send id older than the row it moves gets a fresh id, its own kept among the previous', async ({
+    assert,
+  }) => {
+    const { manager, rows } = await setup()
+    for (const message of [keyed, () => comment('Ana')] as Array<() => InboxMessage>) {
+      const older = v7()
+      const newer = v7()
+      const first = await manager.store(me, sent(message(), newer))
+      assert.equal(first!.id, newer)
+      const moved = await manager.store(me, sent(message(), older))
+      assert.isNotNull(moved)
+      assert.isTrue(moved!.id > newer, `${moved!.id} must sort above ${newer}`)
+      const all = await rows()
+      const [row] = all.filter((r) => r.id === moved!.id)
+      const collapsed =
+        typeof row.collapsed === 'string' ? JSON.parse(row.collapsed) : row.collapsed
+      assert.deepEqual(collapsed.ids.slice(0, 2), [newer, older])
+      const sorted = [...collapsed.ids].sort().reverse()
+      assert.deepEqual(collapsed.ids, sorted)
+      const link = await linkOf(manager, me, { sendId: older, key: null, group: null })
+      assert.equal(link.state, 'row')
+    }
+  })
 })
 
 test.group('InboxManager | linkHeld', (group) => {

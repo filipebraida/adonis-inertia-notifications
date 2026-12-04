@@ -1358,13 +1358,22 @@ export class InboxManager {
     trx: TransactionClientContract,
     row: InboxNotification,
     patch: BumpPatch = {},
-    id: string = v7()
+    sendId?: string
   ): Promise<{ id: string; replaces: string }> {
+    let id = sendId ?? v7()
     const stamp = sqlDateTime(trx, new Date())
     const { collapsed, ...columns } = patch
     // The previous ids are the row's own, whatever state the patch brings.
     const state = collapsed === undefined ? row.collapsed : collapsed
-    const ids = [row.id, ...(row.collapsed?.ids ?? []).filter((old) => old !== row.id)]
+    let ids = [row.id, ...(row.collapsed?.ids ?? []).filter((old) => old !== row.id)]
+    // A send id older than the row (two sends of one key or group, stored
+    // in the other order than minted, Task 4 review M-1): the row never
+    // moves down. It takes a fresh id, and the send's joins the previous
+    // ones, kept newest first (linkHeld() relies on that order).
+    if (sendId !== undefined && sendId <= row.id) {
+      ids = [...new Set([...ids, sendId])].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+      id = v7()
+    }
     const next: CollapsedState = { ...(state ?? { v: 1 }), ids: ids.slice(0, PREVIOUS_IDS) }
 
     const updated: unknown = await trx
