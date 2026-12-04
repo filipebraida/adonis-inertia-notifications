@@ -371,8 +371,7 @@ export class DigestManager {
     const { digests, preferences } = this.config
     if (digests === null || preferences === null) return 0
     if (change.categories.length === 0 && !change.timezone && !change.quiet) return 0
-    const math = this.host.zoneMath()
-    if (math === null) return 0
+    const math = this.#zoneMath()
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.db.transaction((trx) =>
@@ -641,8 +640,8 @@ export class DigestManager {
   async #sendOwner(context: RunContext, owner: NotifiableRef, held: HeldItem[]) {
     const { run, digests, now } = context
     const person = await this.#person(context, owner)
-    const math = this.host.zoneMath()
-    if (math !== null && silencedAt(person.quiet, person.zone, math, now)) {
+    const math = this.#zoneMath()
+    if (silencedAt(person.quiet, person.zone, math, now)) {
       const until = math.quietEndsAt(person.quiet, person.zone, now)
       await this.#mine(context, held).update({
         send_at: sqlDateTime(context.client, until),
@@ -940,6 +939,18 @@ export class DigestManager {
         'adonis-inertia-notifications: putting a failed digest back failed; it ends with its lease'
       )
     }
+  }
+
+  /**
+   * The time math, which the provider loads whenever digests are on.
+   * Without it (a hand-built manager) this fails as `holdPlan()` does
+   * (Task 6 review m-8): the sender puts the owner back, a reschedule
+   * leaves the items where they are.
+   */
+  #zoneMath(): ZoneMath {
+    const math = this.host.zoneMath()
+    if (math === null) throw new Error('the time math is not loaded')
+    return math
   }
 
   #log(level: 'error' | 'warn', fields: object, text: string) {

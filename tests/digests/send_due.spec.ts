@@ -549,6 +549,20 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(app.digests(), 1)
   })
 
+  // Task 6 review m-8. Fails if, without the time math, the sender skips
+  // the pause and hours check and sends, where holdPlan() fails.
+  test('without the time math the owner fails and waits, as holdPlan does', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7(), { inInbox: false }), null)
+    const host = (app.manager.digests as unknown as { host: { zoneMath: () => unknown } }).host
+    host.zoneMath = () => null
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, failed: 1 })
+    assert.lengthOf(app.digests(), 0)
+    const [claim] = await app.claims()
+    assert.equal(claim.sendAt, '2027-01-14T08:01:00.000Z')
+  })
+
   // Task 6 review I-2. Fails if owners that fail on every run take the
   // whole batch again and again, so the owner after them never gets its digest.
   test('100 owners that always fail do not stop the 101st', async ({ assert }) => {
