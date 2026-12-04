@@ -1089,9 +1089,18 @@ and the bell shows that notifications are paused. It is off by default.
   the mail of a paused person (each channel of `digests.channels`) and
   sends it when the pause ends, moved to the start of their notification
   hours if it ends outside them; a category they get in a digest waits for
-  its digest, moved the same way. Locked categories, `critical`, a class
-  without the mixin and a class without an inbox message (mail only) still
-  mail at once. **Without `digests`, only the inbox is paused**: mail and
+  its digest, moved the same way. That is every category, a notification
+  without one or with one outside the preferences table included. Only
+  locked categories, `critical`, a class without the mixin, a class without
+  an inbox message (mail only) and a class that opts out
+  (`withInboxRules(Base, { hold: false })`, below) still mail at once.
+- **A class sent with its own mail target must opt out of holding.** A
+  target given through `.via({ mail: { to: 'billing@acme.com' } })` is
+  handed to the mail channel, never to the class, so a held mail cannot
+  keep it: it would go to the owner's own address, in their digest.
+  Declare such a class with `withInboxRules(Notification<User, Params>, {
+  hold: false })`: its mail then always goes out at once, while the mute,
+  `once()`, the preferences and the quiet arrival still apply. **Without `digests`, only the inbox is paused**: mail and
   the other channels go out as usual, and a class that must not mail
   during a pause has to check `inbox.pausedUntil()` itself.
 - A toast your code queues (`ctx.toast`) is not an arrival: it still shows.

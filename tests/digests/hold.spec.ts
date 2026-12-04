@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import { Notification } from '@facteurjs/core/types'
 import { v7 } from 'uuid'
 
 import { holdDecision, type HeldItemInput } from '../../src/digests/hold.js'
@@ -7,6 +8,7 @@ import { loadLuxon } from '../../src/digests/luxon.js'
 import { createZoneMath } from '../../src/digests/zone_math.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
+import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import {
   CardDeclined,
   closeHoldApps,
@@ -15,6 +17,7 @@ import {
   InvoicePaid,
   InvoicePaidMailFirst,
   InvoicePaidWithoutRules,
+  type HoldParams,
   MailOnly,
   me,
   member,
@@ -571,11 +574,14 @@ test.group('hold | whether the inbox row was stored (Task 4 review I-1)', (group
     await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
 
     // Another owner's inbox, named by .via(): stored without the send id.
+    // The mail keeps the notifiable's own target (`true`): a mail target
+    // given through .via() is not seen by the hold, and such a class opts
+    // out of holding (`{ hold: false }`, see below).
     await facteur
       .notification(InvoicePaid)
       .params({})
       .to(member)
-      .via({ inbox: { notifiableId: '2' }, mail: { to: 'me@x.test' } } as any)
+      .via({ inbox: { notifiableId: '2' }, mail: true } as any)
       .send()
     // The inbox channel fails after the mail was held.
     const store = manager.store
@@ -826,5 +832,68 @@ test.group('hold | the zone is asked only for a held channel (Task 5 review m-8)
 
     assert.lengthOf(await items(), 0)
     assert.equal(asked, 0)
+  })
+})
+
+test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  /** Sent with its own mail target through `.via()`: its mail must never wait. */
+  class BillingCopy extends withInboxRules(Notification<any, HoldParams>, { hold: false }) {
+    static options = {
+      name: 'BillingCopy',
+      category: 'billing',
+      deliverBy: { inbox: true, mail: true } as Record<string, boolean>,
+    }
+
+    asInboxMessage() {
+      return InboxMessage.make('Invoice {number} paid', { number: 'INV-7' })
+        .type('invoice.paid')
+        .category('billing')
+    }
+
+    asMailMessage() {
+      return { subject: 'Invoice INV-7 paid' }
+    }
+  }
+
+  // Fails if `{ hold: false }` still holds a daily category's mail, which would
+  // then go to the owner's own address instead of the `.via()` one.
+  test('{ hold: false }: a daily category mails at once, to the .via() target', async ({
+    assert,
+  }) => {
+    const { facteur, manager, items, mail, rows } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    await facteur
+      .notification(BillingCopy)
+      .params({})
+      .to(member)
+      .via({ inbox: true, mail: { to: 'billing@acme.test' } } as any)
+      .send()
+
+    assert.deepEqual(
+      mail.sent.map((sent) => sent.targets),
+      [{ to: 'billing@acme.test' }]
+    )
+    assert.lengthOf(await items(), 0)
+    assert.lengthOf(await rows(), 1)
+  })
+
+  // Fails if opting out of holding also drops the other rules: a paused
+  // person still gets the arrival quietly, a switched-off mail is still skipped.
+  test('{ hold: false } keeps the quiet arrival and the preferences', async ({ assert }) => {
+    const { facteur, manager, items, mail, rows, pauseUntil } = await holdApp()
+    await pauseUntil('2027-01-13T12:00:00Z')
+
+    await facteur.notification(BillingCopy).params({}).to(member).send()
+    assert.lengthOf(mail.sent, 1)
+    assert.lengthOf(await items(), 0)
+    const [row] = await rows()
+    assert.isTrue(row.quiet)
+
+    await manager.savePreferences(me, { preferences: { billing: { mail: false } } })
+    await facteur.notification(BillingCopy).params({}).to(member).send()
+    assert.lengthOf(mail.sent, 1)
   })
 })

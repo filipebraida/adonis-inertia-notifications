@@ -14,6 +14,19 @@ import type { NotifiableRef } from '../types.js'
 import type { InboxManager } from './inbox_manager.js'
 import { InboxMessage } from './inbox_message.js'
 
+/** The options of {@link withInboxRules}. */
+export interface InboxRulesOptions {
+  /**
+   * `false`: this class's channels are never held (Stage 6): its mail goes
+   * out at once, whatever the person's digest frequency, pause or hours.
+   * The other rules still apply (mute, `once()`, preferences, the quiet
+   * arrival). For a class sent with its own mail target through
+   * `.via({ mail: {...} })`: the hold cannot see that target, and a held
+   * mail goes to the owner's own address in their digest.
+   */
+  hold?: boolean
+}
+
 /** Any Facteur notification class, abstract ones included (an app's own base). */
 type NotificationBase = abstract new (...args: any[]) => Notification<any, any>
 
@@ -137,18 +150,26 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   held item (`manager.hold()`, in the message's transaction) and answers
  *   `null`. A write that fails sends the channel at once and is logged
  *   with identifiers only. Without `digests` nothing new is read or written.
+ *   `withInboxRules(Base, { hold: false })` never holds the class's
+ *   channels: use it for a class sent with its own mail target through
+ *   `.via({ mail: {...} })`, which the hold cannot see (a held mail goes to
+ *   the owner's own address in their digest).
  * - It fails open: if a check throws (database down, the builder
  *   throws), the error is logged through the app's logger and the send
  *   goes on, on every channel; the inbox channel then fails, or checks, on
  *   its own.
  */
-export function withInboxRules<T extends NotificationBase>(Base: T): T {
+export function withInboxRules<T extends NotificationBase>(
+  Base: T,
+  options: InboxRulesOptions = {}
+): T {
+  const holds = options.hold !== false
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
       if ((await super.shouldSend()) === false) return false
       const seen: Seen = { target: null }
       try {
-        return await applyRules(this, seen)
+        return await applyRules(this, seen, holds)
       } catch (error) {
         // Fail open (the stage's ruling): losing a critical notification to
         // a database hiccup is worse than one mail too many in a muted
@@ -202,7 +223,7 @@ type Seen = { target: NotifiableRef | null }
  * The rules for one send: `false` when the inbox would skip it whole (mute,
  * `once()`), else the preferences, which switch channels off one by one.
  */
-async function applyRules(notification: object, seen: Seen): Promise<boolean> {
+async function applyRules(notification: object, seen: Seen, holds: boolean): Promise<boolean> {
   const self = notification as unknown as SendContext
   const options = (notification.constructor as NotificationOptions).options
   const critical = options?.critical === true
@@ -272,7 +293,7 @@ async function applyRules(notification: object, seen: Seen): Promise<boolean> {
   // Holding needs the inbox message of the owner the mixin sees (decision 9):
   // the item links to that owner's row. A send whose inbox target comes only
   // from `.via()` (no target here) is never held.
-  const holdable = target !== null ? message : null
+  const holdable = target !== null && holds ? message : null
   const plan = await manager.holdPlan(owner, category, holdable, trx)
   switchOff(notification, plan.verdicts, message, owner)
   if (holdable !== null) holdChannels(notification, manager, plan, holdable, owner, category)
