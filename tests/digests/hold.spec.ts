@@ -7,6 +7,7 @@ import { DEFAULT_HOURS } from '../../src/digests/hours.js'
 import { loadLuxon } from '../../src/digests/luxon.js'
 import { createZoneMath } from '../../src/digests/zone_math.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { parseSqlDateTime } from '../../src/inbox/inbox_query.js'
 import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import {
@@ -942,6 +943,29 @@ test.group('hold | the row of a send that got a fresh id (Task 5 review m-2)', (
     assert.deepEqual(
       held.map((one) => one.rowStored),
       [true, true]
+    )
+  })
+})
+
+test.group('hold | the stamps follow the manager clock (Task 5 review m-10)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a row stored under a send id is stamped with the real clock
+  // while its held item has the manager's: the digest would show another time.
+  test('a held send: its row and its item are stamped at the same instant', async ({ assert }) => {
+    const { facteur, manager, db } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+    await facteur.notification(InvoicePaid).params({ key: 'invoice-7' }).to(member).send()
+
+    const client = db.connection()
+    const stamps = await client.from('inbox_notifications').orderBy('id').select('created_at')
+    const held = await client.from('inbox_digest_items').orderBy('id').select('created_at')
+    const iso = (value: unknown) => parseSqlDateTime(client, value)!.toISOString()
+    assert.deepEqual(
+      [...stamps, ...held].map((row) => iso(row.created_at)),
+      Array(4).fill('2027-01-13T10:00:00.000Z')
     )
   })
 })

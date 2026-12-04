@@ -491,8 +491,12 @@ function heldFallback(
 
 /**
  * How many rows a raw INSERT wrote, by driver: pg's `rowCount`, mysql2's
- * `affectedRows`, better-sqlite3's `changes`. An answer of another shape
- * counts as written, the behaviour before conflicts were ignored.
+ * `affectedRows`, better-sqlite3's `changes`: the drivers the package
+ * supports. An answer of another shape counts as written, the behaviour
+ * before conflicts were ignored: with another driver (node `sqlite3`,
+ * libsql, whose raw insert answers `[]`), a send run twice at once is
+ * counted and announced twice, though it still stores one row (Task 5
+ * review m-10).
  */
 function insertedCount(result: unknown): number {
   const pg = (result as { rowCount?: unknown } | null)?.rowCount
@@ -1002,7 +1006,7 @@ export class InboxManager {
       // at once, Task 4 review M-5): the later stores nothing, fails
       // nothing, and leaves a caller's Postgres transaction usable.
       const client = trx ?? this.db.connection(undefined, { mode: 'write' })
-      const stamp = sqlDateTime(client, new Date())
+      const stamp = sqlDateTime(client, new Date(this.#now()))
       const inserted = await this.#insertCounting(client, {
         id: sendId,
         ...scope,
@@ -1911,7 +1915,7 @@ export class InboxManager {
     // switched-off inbox, whose verdict `sendIdFor` refuses anyway.
     const sendId = hidden ? null : sendIdFor(target, message)
     const id = sendId ?? v7()
-    const stamp = sqlDateTime(client, new Date())
+    const stamp = sqlDateTime(client, new Date(this.#now()))
     const record = {
       id,
       ...ownerScope(target),
@@ -3187,6 +3191,10 @@ export class InboxManager {
    * Runs `fn` once the writes queued before it on `trx` settled, whether
    * they succeeded or not (`store()` and `hold()` of one send).
    */
+  // Never call `store()` or the public `hold()` from inside a turn on the
+  // same transaction (a held push written from `store()`, say): it would
+  // wait for its own turn forever. Call `#hold` directly there (Task 5
+  // review m-7).
   #inTurn<T>(trx: TransactionClientContract, fn: () => Promise<T>): Promise<T> {
     const previous = this.#turns.get(trx) ?? Promise.resolve()
     const run = previous.then(fn, fn)
