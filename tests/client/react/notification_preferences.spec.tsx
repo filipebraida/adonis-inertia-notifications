@@ -13,6 +13,7 @@ import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import { absoluteTime } from '../../../src/client/ui/inbox_item.ts'
 import {
+  NotificationHoursEditor,
   NotificationPreferences,
   NotificationsProvider,
   PushDevices,
@@ -139,8 +140,13 @@ async function boot(over: Partial<InboxSharedProp> = { preferences: true }) {
   return { bindings, client, calls, answer }
 }
 
-function mount(props: NotificationPreferencesProps = {}) {
-  const view = render(<NotificationPreferences {...props} />)
+function mount(props: NotificationPreferencesProps = {}, standaloneEditor = false) {
+  const view = render(
+    <>
+      <NotificationPreferences {...props} />
+      {standaloneEditor && <NotificationHoursEditor />}
+    </>
+  )
   const root = view.container
   const $ = <E extends Element = HTMLElement>(selector: string) => root.querySelector<E>(selector)
   const switchOf = (key: string) =>
@@ -1352,14 +1358,20 @@ test.group('NotificationPreferences | frequency', (group) => {
   })
 
   /** A frequency change answered by a 422 on the zone alone, then resent without it. */
-  async function zoneRefused(props: NotificationPreferencesProps, withHours: boolean) {
+  async function zoneRefused(
+    props: NotificationPreferencesProps,
+    withHours: boolean,
+    standaloneEditor = false
+  ) {
     const answered = (frequency: 'daily' | 'weekly') => ({
       ...digestTable({ frequency, ...(withHours ? {} : { notificationHours: null }) }),
       timezone: 'UTC',
     })
     const { calls, answer } = await boot()
-    const mounted = mount(props)
+    const mounted = mount(props, standaloneEditor)
     await answer(0, ok(answered('daily')))
+    // Each component on the page loads the table on mount.
+    if (standaloneEditor) await answer(1, ok(answered('daily')))
     await act(async () =>
       fireEvent.change(select(mounted.root, 'billing')!, { target: { value: 'weekly' } })
     )
@@ -1406,6 +1418,19 @@ test.group('NotificationPreferences | frequency', (group) => {
     const { $ } = await zoneRefused({ hoursEditor: false }, true)
     assert.isNull($('[data-inbox-hours]'))
     assert.isNotNull($('[data-inbox-preferences-zone-error]'))
+  })
+
+  // Task 11 review m-11: fails if a page with the table's editor left out
+  // and a standalone <NotificationHoursEditor> says a refused zone twice.
+  test('hoursEditor={false} and a standalone editor: the refused zone is said once', async ({
+    assert,
+  }) => {
+    const { root } = await zoneRefused({ hoursEditor: false }, true, true)
+    assert.lengthOf(
+      root.querySelectorAll('[data-inbox-preferences-zone-error], [data-inbox-hours-zone-error]'),
+      1
+    )
+    assert.isNotNull(root.querySelector('[data-inbox-hours-zone-error]'))
   })
 
   // Task 10 review m-9: fails if the frequency column uses a physical side

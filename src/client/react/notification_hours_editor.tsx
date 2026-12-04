@@ -1,5 +1,13 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification hours editor), MIT, © Protone Media B.V.
-import { useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FocusEvent,
+} from 'react'
 
 import type { InboxWeekday, PreferencesResponse } from '../../wire.js'
 import type { NotificationHoursChange, PreferencesInvalid } from '../core/preferences_store.js'
@@ -468,6 +476,34 @@ export function HoursEditor({
  * in the table, also from an older server), and nothing before the table
  * loaded.
  */
+/**
+ * The standalone editors showing in this browser (Task 11 review m-11): a
+ * table without its own editor leaves a refused zone to them to say.
+ */
+let standaloneEditors = 0
+const standaloneListeners = new Set<() => void>()
+
+function subscribeStandalone(listener: () => void) {
+  standaloneListeners.add(listener)
+  return () => {
+    standaloneListeners.delete(listener)
+  }
+}
+
+function countStandalone(change: number) {
+  standaloneEditors += change
+  for (const listener of standaloneListeners) listener()
+}
+
+/** Whether a standalone `<NotificationHoursEditor>` shows on the page. */
+export function useStandaloneHoursEditor(): boolean {
+  return useSyncExternalStore(
+    subscribeStandalone,
+    () => standaloneEditors > 0,
+    () => false
+  )
+}
+
 export function NotificationHoursEditor({
   initial,
   labels: labelsProp,
@@ -478,7 +514,13 @@ export function NotificationHoursEditor({
   const labels = useLabels(labelsProp, NOTIFICATION_HOURS_LABEL_KEYS)
   const locale = useLocale(localeProp)
   const data = preferences.data
-  if (!preferences.enabled || !data?.notificationHours) return null
+  const shows = preferences.enabled && Boolean(data?.notificationHours)
+  useEffect(() => {
+    if (!shows) return
+    countStandalone(1)
+    return () => countStandalone(-1)
+  }, [shows])
+  if (!shows || !data) return null
   return (
     <HoursEditor
       data={data}

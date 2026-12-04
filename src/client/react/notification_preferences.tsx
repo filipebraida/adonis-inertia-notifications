@@ -36,7 +36,7 @@ import {
 } from '../ui/notification_hours.js'
 import * as styles from './classes.js'
 import type { PreferencesClasses } from './classes.js'
-import { HoursEditor } from './notification_hours_editor.js'
+import { HoursEditor, useStandaloneHoursEditor } from './notification_hours_editor.js'
 import { resolveClientStores, type ClientStores } from './client.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
@@ -337,6 +337,7 @@ export function NotificationPreferences({
   renderEmpty,
 }: NotificationPreferencesProps) {
   const preferences = usePreferences({ initial })
+  const standaloneEditor = useStandaloneHoursEditor()
   // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, LABEL_KEYS)
   const locale = useLocale(localeProp)
@@ -438,18 +439,20 @@ export function NotificationPreferences({
       />
     ) : null
 
-  // A browser zone the server refused: the editor says it when it shows;
-  // otherwise the table does, as the digests keep the zone saved before
+  // A browser zone the server refused: the editor says it when it shows,
+  // below the table or standalone on the page; otherwise the table does, as the digests keep the zone saved before
   // (Task 10 review m-2).
-  const zoneError = hoursEditor === null && preferences.invalid?.timezone !== undefined && (
-    <p
-      role="alert"
-      data-inbox-preferences-zone-error=""
-      className={cn(styles.preferencesFieldErrorClass, classes.error)}
-    >
-      {preferencesLabel(labels, 'zoneRefused')}
-    </p>
-  )
+  const zoneError = hoursEditor === null &&
+    !standaloneEditor &&
+    preferences.invalid?.timezone !== undefined && (
+      <p
+        role="alert"
+        data-inbox-preferences-zone-error=""
+        className={cn(styles.preferencesFieldErrorClass, classes.error)}
+      >
+        {preferencesLabel(labels, 'zoneRefused')}
+      </p>
+    )
 
   // A reload that failed while a table (or the empty text) stays on screen.
   const reloadError = view.error && (

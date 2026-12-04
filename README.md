@@ -4918,8 +4918,9 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   before midnight. They stay in the tab order (`aria-disabled`).
 - "Times in America/Sao_Paulo" shows the zone saved for the user (none
   before the first frequency or hours change). A browser zone the server
-  does not know is left out of the save, and the editor says so; without
-  the editor on the page (no `notificationHours`, or `hoursEditor={false}`),
+  does not know is left out of the save, and the editor says so, below
+  the table or standalone on the page; without any editor on the page (no
+  `notificationHours`, or `hoursEditor={false}` and no standalone one),
   the table says it below itself (`[data-inbox-preferences-zone-error]`).
 - The table shows the editor below itself; to place
   `<NotificationHoursEditor>` elsewhere on the same page, pass
