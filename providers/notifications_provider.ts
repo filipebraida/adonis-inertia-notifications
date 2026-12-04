@@ -7,6 +7,7 @@ import type { ApplicationService } from '@adonisjs/core/types'
 import { defineConfig, PUSH_CHANNEL, pushWithoutKeys } from '../src/define_config.js'
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { loadLuxon } from '../src/digests/luxon.js'
+import { createZoneMath } from '../src/digests/zone_math.js'
 import { InboxDigestItem } from '../src/digests/models/inbox_digest_item.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
@@ -175,7 +176,7 @@ export default class NotificationsProvider {
    */
   async #wireLuxon(manager: InboxManager) {
     if (manager.config.digests === null && manager.config.notificationHours === null) return
-    await loadLuxon()
+    manager.setZoneMath(createZoneMath(await loadLuxon()))
   }
 
   /**

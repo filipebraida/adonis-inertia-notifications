@@ -94,6 +94,7 @@ import {
 import { serializeItem } from './serializer.js'
 import { PushManager } from '../push/push_manager.js'
 import type { InboxThrottle } from './throttle.js'
+import type { ZoneMath } from '../digests/zone_math.js'
 
 export type MarkAction = 'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete'
 
@@ -523,6 +524,7 @@ export class InboxManager {
   /** Rows whose wake failed and was logged: a row failing on every read is logged once. */
   #wakeFailures = new Set<string>()
   #throttle: InboxThrottle | null = null
+  #zoneMath: ZoneMath | null = null
   /** Whether the limiter's last failure was logged: logged once until it counts again. */
   #throttleFailing = false
   /** How long the limiter may take to count, in ms ({@link THROTTLE_TIMEOUT_MS}; tests shorten it). */
@@ -591,6 +593,25 @@ export class InboxManager {
   connectionClient(): string | undefined {
     const client = this.db.getRawConnection(this.db.primaryConnectionName)?.config.client
     return typeof client === 'string' ? client : undefined
+  }
+
+  /**
+   * The time math of digests and notification hours (Stage 6), made at
+   * boot from luxon while either is on; `null` otherwise.
+   *
+   * @internal
+   */
+  get zoneMath(): ZoneMath | null {
+    return this.#zoneMath
+  }
+
+  /**
+   * Set by the provider at boot, after it loaded luxon.
+   *
+   * @internal
+   */
+  setZoneMath(math: ZoneMath | null): void {
+    this.#zoneMath = math
   }
 
   /**

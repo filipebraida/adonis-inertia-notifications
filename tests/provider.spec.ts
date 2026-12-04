@@ -298,7 +298,11 @@ test.group('NotificationsProvider | tab meta and the database', () => {
  * provider that binds it as `limiter.manager` (as `@adonisjs/limiter`'s
  * does). `limiter` may be a factory that throws, to prove it is never made.
  */
-async function bootWithLimiter(inbox: InboxConfig, limiter?: () => unknown) {
+async function bootWithLimiter(
+  inbox: InboxConfig,
+  limiter?: () => unknown,
+  inspect?: (app: any) => Promise<void>
+) {
   const limiterProvider = class {
     constructor(protected app: any) {}
     register() {
@@ -329,6 +333,7 @@ async function bootWithLimiter(inbox: InboxConfig, limiter?: () => unknown) {
   await app.init()
   try {
     await app.boot()
+    if (inspect) await inspect(app)
   } finally {
     await app.terminate().catch(() => {})
   }
@@ -430,5 +435,21 @@ test.group('NotificationsProvider | luxon', (group) => {
 
   test('digests and hours boot with luxon installed', async ({ assert }) => {
     await assert.doesNotReject(() => bootWithLimiter({ ...digests, notificationHours: {} }))
+  })
+
+  // Stage 6, Task 2: the manager keeps the time math made at boot, only
+  // while digests or hours are on.
+  test('the manager holds the time math only while digests or hours are on', async ({ assert }) => {
+    const seen: Array<unknown> = []
+    const keep = async (app: any) => {
+      const manager = await app.container.make('inbox.manager')
+      seen.push(manager.zoneMath)
+    }
+    await bootWithLimiter({ notificationHours: {} }, undefined, keep)
+    await bootWithLimiter(digests, undefined, keep)
+    await bootWithLimiter({}, undefined, keep)
+    assert.isFunction((seen[0] as any)?.withinHours)
+    assert.isFunction((seen[1] as any)?.nextDigestAt)
+    assert.isNull(seen[2])
   })
 })

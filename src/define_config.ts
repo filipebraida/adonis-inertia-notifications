@@ -672,7 +672,7 @@ export const HOURS_RANGE = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d
 export const MAX_HOURS_RANGES = 4
 
 /** The starting ranges of a day the config leaves out. */
-const DEFAULT_HOURS_RANGES = ['07:00-22:00']
+export const DEFAULT_HOURS_RANGES: readonly string[] = ['07:00-22:00']
 
 /** The shortest claim of a digest sender, in seconds. */
 const MIN_DIGEST_LEASE = 60
@@ -726,14 +726,24 @@ function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null
   if (!isPlainObject(hours)) {
     return { notificationHours: null, problems: ['"notificationHours" must be false or { days? }'] }
   }
-  if (hours.days !== undefined && !isPlainObject(hours.days)) {
-    return {
-      notificationHours: null,
-      problems: ['"notificationHours.days" must be an object of ranges by day'],
-    }
+  const { days, problems } = hoursWeekProblems(hours.days ?? {}, DEFAULT_HOURS_RANGES)
+  return { notificationHours: days === null ? null : { days }, problems }
+}
+
+/**
+ * What is wrong with a week of notification hours (`days` by weekday), in
+ * order, and the week with every day filled in: a day left out gets
+ * `missing`. A day with a problem is empty. `days` is `null` only when the
+ * week is not an object. Shared by the config and the preferences update.
+ */
+export function hoursWeekProblems(
+  given: unknown,
+  missing: readonly string[]
+): { days: Record<InboxWeekday, string[]> | null; problems: string[] } {
+  if (!isPlainObject(given)) {
+    return { days: null, problems: ['"notificationHours.days" must be an object of ranges by day'] }
   }
   const problems: string[] = []
-  const given: Record<string, unknown> = { ...hours.days }
   for (const day of Object.keys(given)) {
     if (!WEEKDAYS.includes(day as InboxWeekday)) {
       problems.push(
@@ -743,7 +753,7 @@ function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null
   }
   const days = {} as Record<InboxWeekday, string[]>
   for (const day of WEEKDAYS) {
-    const ranges = given[day] === undefined ? DEFAULT_HOURS_RANGES : given[day]
+    const ranges = given[day] === undefined ? missing : given[day]
     const problem = hoursDayProblem(`notificationHours.days.${day}`, ranges)
     if (problem !== null) problems.push(problem)
     days[day] = problem === null ? [...(ranges as string[])] : []
@@ -751,7 +761,7 @@ function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null
   if (problems.length === 0 && WEEKDAYS.every((day) => days[day].length === 0)) {
     problems.push('"notificationHours.days" must have at least one range in the week')
   }
-  return { notificationHours: { days }, problems }
+  return { days, problems }
 }
 
 /**
