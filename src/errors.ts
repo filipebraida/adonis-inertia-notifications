@@ -154,3 +154,23 @@ export const E_INBOX_PREFERENCES_BUSY = createError(
   'E_INBOX_PREFERENCES_BUSY',
   503
 )
+
+/**
+ * An announcement published (or edited) for an audience the config does
+ * not name in `announcements.audiences`: nothing is written.
+ */
+export const E_INBOX_UNKNOWN_AUDIENCE = createError<[string]>(
+  'Unknown announcement audience "%s": it is not in the "announcements.audiences" of config/inbox.ts',
+  'E_INBOX_UNKNOWN_AUDIENCE',
+  500
+)
+
+/**
+ * An announcement published, edited or withdrawn while the config turns
+ * announcements off (no `announcements` in config/inbox.ts).
+ */
+export const E_INBOX_ANNOUNCEMENTS_OFF = createError(
+  'Announcements are off: set "announcements" in config/inbox.ts to publish, edit or withdraw one',
+  'E_INBOX_ANNOUNCEMENTS_OFF',
+  500
+)

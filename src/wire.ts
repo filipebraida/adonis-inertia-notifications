@@ -178,6 +178,19 @@ export type InboxItem = {
    * Read it with `pushTagOf(item)`; absent from a server older than it.
    */
   tag?: string
+  /**
+   * An announcement (Stage 7): published once for everyone, a tenant or an
+   * audience, with this person's own state. It cannot be completed or
+   * muted. Always sent by a server that knows announcements; absent from
+   * an older one, read as `false`.
+   */
+  announcement?: boolean
+  /**
+   * When an announcement stops showing (ISO), `null` without an end; always
+   * `null` for a notification. Absent from a server older than it, read as
+   * `null`.
+   */
+  expiresAt?: string | null
 }
 
 /**
@@ -239,6 +252,13 @@ export type InboxCounts = {
    * past time reads as not paused: no job ends a pause.
    */
   pausedUntil?: string | null
+  /**
+   * The earliest end (ISO) of an announcement the person sees, so the
+   * client can set one timer and drop it then, as for `wakeAt`. Only
+   * present while a visible announcement has an end (never with
+   * announcements off).
+   */
+  nextExpiry?: string
 }
 
 /**
@@ -404,6 +424,23 @@ export type InboxSharedProp = {
    * older than it).
    */
   push?: InboxPushSettings
+  /**
+   * Announcements, while they are on; absent otherwise (and from a server
+   * older than them).
+   */
+  announcements?: InboxAnnouncementSettings
+}
+
+/** The `announcements` key of the shared prop, while announcements are on. */
+export type InboxAnnouncementSettings = {
+  /**
+   * The realtime channels announcements are told on (everyone's, and the
+   * tenant's when there is one); `[]` while `announcements.broadcast` is
+   * off: announcements then show on the next page or counts read.
+   */
+  channels: string[]
+  /** The most a tab waits (ms, at random) before it fetches an announcement. */
+  spread: number
 }
 
 /** The `push` key of the shared prop, while web push is on. */
@@ -605,6 +642,11 @@ export interface ListResponse {
 export interface ItemResponse {
   item: InboxItem
   counts: InboxCounts
+  /**
+   * Only for an announcement fetched while the person is paused or outside
+   * their notification hours: the client then plays no alert for it.
+   */
+  quiet?: true
 }
 
 /** Every state change route: `POST /:id/<action>`, the bulk routes and `/batch`. */
@@ -749,3 +791,16 @@ export interface CountsResponse {
 export type RealtimeMessage =
   | { event: 'arrived'; id: string; counts: InboxCounts; replaces?: string; quiet?: true }
   | { event: 'changed'; change: InboxChange; counts: InboxCounts }
+
+/**
+ * What the server publishes on the announcement channels (everyone's,
+ * `notifications/announcements`, or a tenant's), never on an owner's
+ * channel, and without counts: they differ from person to person. A tab
+ * waits a random time up to the shared prop's `announcements.spread`, then
+ * fetches the item (`GET /:id`); a 404 means it is not for this person.
+ */
+export type AnnouncementMessage = {
+  event: 'announcement'
+  id: string
+  action: 'published' | 'updated' | 'withdrawn'
+}

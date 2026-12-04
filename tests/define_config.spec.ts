@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 import { canonicalTimeZone, defineConfig, pushWithoutKeys } from '../src/define_config.js'
+import * as errors from '../src/errors.js'
 import { InboxDigestNotification } from '../src/digests/inbox_digest_notification.js'
 import type { InboxConfig } from '../src/types.js'
 
@@ -41,6 +42,9 @@ test.group('defineConfig', () => {
       timezoneOf: null,
       digests: null,
       notificationHours: null,
+      announcementsTable: 'inbox_announcements',
+      announcementStatesTable: 'inbox_announcement_states',
+      announcements: null,
     })
   })
 
@@ -1521,5 +1525,139 @@ test.group('defineConfig | notificationHours', () => {
     assert.include(problemOf({ days: week([]) }), 'at least one range')
     assert.include(problemOf({ days: [] }), '"notificationHours.days"')
     assert.include(problemOf(true), '"notificationHours"')
+  })
+})
+
+// Stage 7, Task 0: announcements (decisions 2, 10, 11 and 18).
+test.group('defineConfig | announcements', () => {
+  const admins = () => true
+  const team = async (_owner: unknown, id: string) => id === '1'
+
+  /** The message of the boot error the config raises; fails when it boots. */
+  const problemOf = (config: unknown): string => {
+    try {
+      defineConfig(config as any)
+    } catch (error: any) {
+      if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
+      return error.message
+    }
+    throw new Error(`accepted ${JSON.stringify(config)}`)
+  }
+
+  // Fails if an app that never asked for announcements pays for them
+  // (decision 11): off is null, and every read checks only that.
+  test('is off without the block, or with false', ({ assert }) => {
+    assert.isNull(defineConfig({}).announcements)
+    assert.isNull(defineConfig({ announcements: false }).announcements)
+  })
+
+  test('fills in the defaults: no audience, no realtime, a spread of one second', ({ assert }) => {
+    assert.deepEqual(defineConfig({ announcements: {} }).announcements, {
+      audiences: {},
+      broadcast: false,
+      spread: 1000,
+    })
+  })
+
+  test('keeps what is given', ({ assert }) => {
+    const resolved = defineConfig({
+      announcements: { audiences: { admins, team }, broadcast: true, spread: 0 },
+    }).announcements
+    assert.deepEqual(resolved, { audiences: { admins, team }, broadcast: true, spread: 0 })
+    assert.strictEqual(resolved!.audiences.admins, admins)
+    assert.equal(defineConfig({ announcements: { spread: 60_000 } }).announcements!.spread, 60_000)
+  })
+
+  // Fails if a name the audience column cannot hold unambiguously boots:
+  // a publication stores "name:param,param".
+  test('refuses an audience name that is empty, has ":" or ",", or passes 100 characters', ({
+    assert,
+  }) => {
+    for (const name of ['', 'team:1', 'a,b', 'x'.repeat(101)]) {
+      const problem = problemOf({ announcements: { audiences: { [name]: admins } } })
+      assert.include(problem, '"announcements.audiences"', name)
+      assert.include(problem, JSON.stringify(name), name)
+    }
+    // 100 characters is the limit, not past it.
+    const longest = 'x'.repeat(100)
+    assert.property(
+      defineConfig({ announcements: { audiences: { [longest]: admins } } }).announcements!
+        .audiences,
+      longest
+    )
+  })
+
+  test('refuses an audience that is not a function, naming it', ({ assert }) => {
+    for (const audience of ['admins', true, null, { role: 'admin' }]) {
+      assert.include(
+        problemOf({ announcements: { audiences: { admins: audience } } }),
+        '"announcements.audiences.admins"',
+        JSON.stringify(audience)
+      )
+    }
+  })
+
+  test('refuses a spread that is not whole milliseconds from 0 to 60000', ({ assert }) => {
+    for (const spread of [-1, 60_001, 1.5, '1000', Number.NaN, Infinity]) {
+      assert.include(
+        problemOf({ announcements: { spread } }),
+        '"announcements.spread"',
+        String(spread)
+      )
+    }
+  })
+
+  test('refuses options of the wrong shape, naming the key', ({ assert }) => {
+    assert.include(problemOf({ announcements: true }), '"announcements"')
+    assert.include(problemOf({ announcements: [] }), '"announcements"')
+    assert.include(
+      problemOf({ announcements: { audiences: [admins] } }),
+      '"announcements.audiences"'
+    )
+    assert.include(problemOf({ announcements: { broadcast: 'yes' } }), '"announcements.broadcast"')
+  })
+
+  // Decision 18: two tables of their own, named at the top like digestTable.
+  test('names its tables, by default or as given', ({ assert }) => {
+    const defaults = defineConfig({})
+    assert.equal(defaults.announcementsTable, 'inbox_announcements')
+    assert.equal(defaults.announcementStatesTable, 'inbox_announcement_states')
+    const given = defineConfig({
+      announcements: {},
+      announcementsTable: 'notices',
+      announcementStatesTable: 'notice_states',
+    })
+    assert.equal(given.announcementsTable, 'notices')
+    assert.equal(given.announcementStatesTable, 'notice_states')
+  })
+
+  // Fails if an app of Stage 6 must change its config for Stage 7.
+  test('a Stage 6 config stays valid, with announcements off', ({ assert }) => {
+    const config = defineConfig({
+      categories: { team: { label: 'Team', digest: true }, account: { label: 'Account' } },
+      preferences: { channels: { inbox: {}, mail: { label: 'E-mail' } } },
+      pause: {},
+      notificationHours: {},
+      digests: { url: 'https://app.acme.test', notifiableOf: () => null },
+      digestTable: 'inbox_digest_items',
+    })
+    assert.isNull(config.announcements)
+    assert.isNotNull(config.digests)
+  })
+
+  test('a resolved config goes through again unchanged', ({ assert }) => {
+    const resolved = defineConfig({ announcements: { audiences: { admins } } })
+    assert.strictEqual(defineConfig(resolved), resolved)
+  })
+
+  // The two errors the publishing API raises (Tasks 1 and 3).
+  test('names an unknown audience and the feature being off', ({ assert }) => {
+    const unknown = new errors.E_INBOX_UNKNOWN_AUDIENCE(['staff'])
+    assert.equal(unknown.code, 'E_INBOX_UNKNOWN_AUDIENCE')
+    assert.include(unknown.message, '"staff"')
+    assert.include(unknown.message, 'announcements.audiences')
+    const off = new errors.E_INBOX_ANNOUNCEMENTS_OFF()
+    assert.equal(off.code, 'E_INBOX_ANNOUNCEMENTS_OFF')
+    assert.include(off.message, 'announcements')
   })
 })

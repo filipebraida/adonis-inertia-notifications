@@ -6,6 +6,7 @@ import type {
   InboxDigestFrequency,
   InboxPausePreset,
   InboxPushConfig,
+  ResolvedInboxAnnouncements,
   ResolvedInboxConfig,
   ResolvedInboxDigests,
   ResolvedInboxNotificationHours,
@@ -997,6 +998,79 @@ function resolveDigests(
   }
 }
 
+/** An audience name: it is stored as `name:param,param` in a 255-character column. */
+export const MAX_AUDIENCE_NAME = 100
+
+/** The most a tab waits before it fetches a broadcast announcement, in ms. */
+export const MAX_ANNOUNCEMENT_SPREAD = 60_000
+
+/**
+ * The announcements block with its defaults, and what is wrong with it:
+ * `null` while off (decision 11 of Stage 7).
+ */
+function resolveAnnouncements(given: InboxConfig['announcements'] | null): {
+  announcements: ResolvedInboxAnnouncements | null
+  problems: string[]
+} {
+  // `null` is "off", as a resolved config holds it.
+  if (given === undefined || given === false || given === null) {
+    return { announcements: null, problems: [] }
+  }
+  if (!isPlainObject(given)) {
+    return {
+      announcements: null,
+      problems: ['"announcements" must be false or { audiences?, broadcast?, spread? }'],
+    }
+  }
+  const problems: string[] = []
+  const audiences: ResolvedInboxAnnouncements['audiences'] = {}
+  if (given.audiences !== undefined && !isPlainObject(given.audiences)) {
+    problems.push('"announcements.audiences" must be an object of functions by name')
+  } else {
+    for (const [name, audience] of Object.entries(given.audiences ?? {}) as Array<
+      [string, unknown]
+    >) {
+      if (
+        name === '' ||
+        name.includes(':') ||
+        name.includes(',') ||
+        name.length > MAX_AUDIENCE_NAME
+      ) {
+        problems.push(
+          `"announcements.audiences" name ${JSON.stringify(name)} must be 1 to ${MAX_AUDIENCE_NAME} characters, without ":" or ","`
+        )
+        continue
+      }
+      if (typeof audience !== 'function') {
+        problems.push(
+          `"announcements.audiences.${name}" must be a function of the owner and the parameters, answering a boolean`
+        )
+        continue
+      }
+      audiences[name] = audience as ResolvedInboxAnnouncements['audiences'][string]
+    }
+  }
+  const broadcast = given.broadcast ?? false
+  if (typeof broadcast !== 'boolean') {
+    problems.push('"announcements.broadcast" must be a boolean')
+  }
+  const spread: unknown = given.spread ?? 1000
+  if (
+    typeof spread !== 'number' ||
+    !Number.isInteger(spread) ||
+    spread < 0 ||
+    spread > MAX_ANNOUNCEMENT_SPREAD
+  ) {
+    problems.push(
+      `"announcements.spread" must be whole milliseconds from 0 to ${MAX_ANNOUNCEMENT_SPREAD}`
+    )
+  }
+  return {
+    announcements: { audiences, broadcast: broadcast === true, spread: Number(spread) },
+    problems,
+  }
+}
+
 /**
  * Fills in the defaults and rejects combinations that can never work, so a
  * bad `config/inbox.ts` fails at boot instead of on the first request.
@@ -1022,6 +1096,9 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     config.notificationHours,
     preferences,
     preferenceProblems.length > 0
+  )
+  const { announcements, problems: announcementProblems } = resolveAnnouncements(
+    config.announcements
   )
   const timezoneOf = config.timezoneOf ?? null
   const timezoneOfProblems =
@@ -1082,6 +1159,9 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     timezoneOf,
     notificationHours,
     digests,
+    announcementsTable: config.announcementsTable ?? 'inbox_announcements',
+    announcementStatesTable: config.announcementStatesTable ?? 'inbox_announcement_states',
+    announcements,
   }
 
   if (resolved.perPage > resolved.maxPerPage) {
@@ -1102,6 +1182,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     ...digestProblems,
     ...hoursProblems,
     ...timezoneOfProblems,
+    ...announcementProblems,
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])
 

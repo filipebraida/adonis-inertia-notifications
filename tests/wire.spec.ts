@@ -97,6 +97,73 @@ export const preferences = {
   } satisfies wire.PreferencesUpdate,
 }
 
+/**
+ * Compile-time: announcements (Stage 7, decision 15). An item an app built
+ * by hand before them (a fixture, a story) still compiles without the new
+ * keys; an announcement message is not an owner channel's message, so
+ * code that handles `RealtimeMessage` never takes one for it.
+ */
+const stage6Item: wire.InboxItem = {
+  id: 'a',
+  type: 'invite',
+  category: null,
+  group: null,
+  title: 'Invite',
+  body: null,
+  icon: null,
+  image: null,
+  url: null,
+  actions: [],
+  actor: null,
+  toast: null,
+  meta: {},
+  tabs: [],
+  readAt: null,
+  seenAt: null,
+  archivedAt: null,
+  result: null,
+  createdAt: '2026-12-04T00:00:00.000Z',
+  snoozedUntil: null,
+  muted: false,
+  actors: [],
+  actorCount: 0,
+  total: 1,
+}
+const announcementMessage: wire.AnnouncementMessage = {
+  event: 'announcement',
+  id: 'a',
+  action: 'withdrawn',
+}
+// @ts-expect-error an announcement message is not a RealtimeMessage
+const notRealtime: wire.RealtimeMessage = announcementMessage
+export const announcements = {
+  stage6Item,
+  notRealtime,
+  item: {
+    ...stage6Item,
+    type: 'announcement',
+    announcement: true,
+    expiresAt: null,
+  } satisfies wire.InboxItem,
+  counts: {
+    unread: 1,
+    unseen: 1,
+    at: 0,
+    nextExpiry: '2027-01-01T00:00:00.000Z',
+  } satisfies wire.InboxCounts,
+  shared: {
+    announcements: { channels: [], spread: 1000 },
+  } satisfies Pick<wire.InboxSharedProp, 'announcements'>,
+  answer: {
+    item: stage6Item,
+    counts: { unread: 0, unseen: 0, at: 0 },
+    quiet: true,
+  } satisfies wire.ItemResponse,
+  actions: ['published', 'updated', 'withdrawn'] satisfies Array<
+    wire.AnnouncementMessage['action']
+  >,
+}
+
 test.group('wire module', () => {
   test('imports and augments nothing, so a browser build can use it', async ({ assert }) => {
     assert.lengthOf(checks, 6)

@@ -270,6 +270,67 @@ export interface InboxConfig {
    * turns them off.
    */
   digests?: false | InboxDigestsConfig
+  /**
+   * Announcements: a message published once to everyone, a tenant or a
+   * named audience, which each person sees in the notification center with
+   * their own state (read, archived...). `{}` turns them on; `false` (or
+   * leaving it out) keeps them off, with no query and no key of theirs in
+   * the shared prop, the counts or the items.
+   */
+  announcements?: false | InboxAnnouncementsConfig
+  /**
+   * The table of the announcements. Defaults to `inbox_announcements`. The
+   * published migrations create that name: for another one, edit them
+   * before running them.
+   */
+  announcementsTable?: string
+  /**
+   * The table of each person's state of an announcement (read, seen,
+   * archived, snoozed, removed). Defaults to `inbox_announcement_states`.
+   * The published migrations create that name: for another one, edit them
+   * before running them.
+   */
+  announcementStatesTable?: string
+}
+
+/**
+ * Whether an owner belongs to a named audience of announcements, given the
+ * parameters the announcement was published with (`team:42` gives `'42'`).
+ * Asked on every read that may show an announcement of that audience,
+ * jobs included: it loads what it needs itself. Anything but `true` (an
+ * exception included) hides the announcement.
+ */
+export type InboxAudience = (
+  owner: NotifiableRef,
+  ...params: string[]
+) => boolean | Promise<boolean>
+
+export interface InboxAnnouncementsConfig {
+  /**
+   * The audiences an announcement can be published to, by name (at most
+   * 100 characters, without `:` or `,`). Without one, an announcement goes
+   * to everyone (or everyone in a tenant).
+   */
+  audiences?: Record<string, InboxAudience>
+  /**
+   * Tell the open tabs at once (a realtime message on a channel every
+   * signed-in tab listens to). Off by default: an announcement then shows
+   * on the next page or counts read.
+   */
+  broadcast?: boolean
+  /**
+   * With `broadcast`, each tab waits a random time up to this many
+   * milliseconds (0 to 60000) before it fetches the announcement, so a
+   * crowd of tabs does not ask at once. Defaults to 1000.
+   */
+  spread?: number
+}
+
+/** `announcements` with its defaults filled in. */
+export interface ResolvedInboxAnnouncements {
+  audiences: Record<string, InboxAudience>
+  broadcast: boolean
+  spread: number
 }
 
 export interface InboxNotificationHoursConfig {
@@ -726,6 +787,7 @@ export type ResolvedInboxConfig = Required<
     | 'timezoneOf'
     | 'notificationHours'
     | 'digests'
+    | 'announcements'
   >
 > & {
   actions: Required<NonNullable<InboxConfig['actions']>>
@@ -755,6 +817,8 @@ export type ResolvedInboxConfig = Required<
   notificationHours: ResolvedInboxNotificationHours | null
   /** `null` while digests are off. */
   digests: ResolvedInboxDigests | null
+  /** `null` while announcements are off. */
+  announcements: ResolvedInboxAnnouncements | null
 }
 
 export interface NotifiableRef {
