@@ -1,5 +1,6 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
+import { E_INBOX_INVALID_MESSAGE } from '../errors.js'
 import { routeUrl, type RouteUrlBuilder } from '../registry.js'
 import { checkFieldLengths } from './inbox_query.js'
 import {
@@ -19,6 +20,9 @@ import type { ToastAction } from '../toast/toast_action.js'
  * `TIMESTAMP`, which `collapses_until` is, ends in 2038).
  */
 const MAX_COLLAPSE_MINUTES = 366 * 24 * 60
+
+/** The longest wait of `unlessReadWithin()`: a week, in minutes. */
+export const MAX_READ_WITHIN_MINUTES = 7 * 24 * 60
 
 /**
  * Who is behind a notification. `key` tells two actors apart when
@@ -49,6 +53,8 @@ export class InboxMessage {
   #sendId: string | null = null
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
+  #readWithin: number | null = null
+  #waiting: string[] = []
   #trx: TransactionClientContract | null = null
 
   private constructor(title: string, values: Record<string, unknown>) {
@@ -182,6 +188,55 @@ export class InboxMessage {
     }
     this.#collapseMinutes = minutes
     return this
+  }
+
+  /**
+   * Sends `channels` (Facteur channel names, `'push'` for the web push of
+   * `push()`) only if the recipient has not read the notification after
+   * `minutes` (1 to 10 080, a week): the inbox stores it at once, and
+   * each of those channels waits (REF `InboxMessage::unlessReadWithin`).
+   * Seeing or archiving does not count as reading for a Facteur channel;
+   * an archived row is not pushed. Needs `digests` in the config, the
+   * class's `withInboxRules()`, and its name in `digests.redeliver` (the
+   * class is sent again when the wait ends, through that channel only):
+   * without them the channel goes out at once, and the logger says why.
+   * A critical message or a locked category never waits. The inbox
+   * itself cannot wait (`E_INBOX_INVALID_MESSAGE`). A second call
+   * replaces the first.
+   */
+  unlessReadWithin(minutes: number, channels: string[]): this {
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_READ_WITHIN_MINUTES) {
+      throw new E_INBOX_INVALID_MESSAGE([
+        `unlessReadWithin: \`minutes\` must be a whole number from 1 to ${MAX_READ_WITHIN_MINUTES} (a week)`,
+      ])
+    }
+    if (
+      !Array.isArray(channels) ||
+      channels.length === 0 ||
+      !channels.every((channel) => typeof channel === 'string' && channel !== '')
+    ) {
+      throw new E_INBOX_INVALID_MESSAGE([
+        'unlessReadWithin: `channels` must be a non-empty list of channel names',
+      ])
+    }
+    if (channels.includes('inbox')) {
+      throw new E_INBOX_INVALID_MESSAGE([
+        'unlessReadWithin: the inbox channel cannot wait for the notification to be read',
+      ])
+    }
+    this.#readWithin = minutes
+    this.#waiting = [...new Set(channels)]
+    return this
+  }
+
+  /** The minutes `channel` waits for the notification to be read, `null` when it sends at once. */
+  getReadDelay(channel: string): number | null {
+    return this.#waiting.includes(channel) ? this.#readWithin : null
+  }
+
+  /** The channels that wait for the notification to be read (`unlessReadWithin()`). */
+  getWaitingChannels(): string[] {
+    return [...this.#waiting]
   }
 
   with(meta: Record<string, unknown>): this {

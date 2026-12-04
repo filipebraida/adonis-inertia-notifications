@@ -218,3 +218,60 @@ test.group('InboxMessage | toRoute without an app', () => {
     assert.throws(() => ToastAction.make('x').toRoute('invoices.show'), /toRoute/)
   })
 })
+
+// Task 8 of Stage 6 (REF InboxMessage.php:378-389, 560-563).
+test.group('InboxMessage | unlessReadWithin', () => {
+  // Fails if a waiting channel is not answered with its minutes, or another channel is.
+  test('getReadDelay answers the minutes of a waiting channel, null for the others', ({
+    assert,
+  }) => {
+    const m = InboxMessage.make('T').unlessReadWithin(30, ['mail', 'push'])
+    assert.equal(m.getReadDelay('mail'), 30)
+    assert.equal(m.getReadDelay('push'), 30)
+    assert.isNull(m.getReadDelay('sms'))
+    assert.deepEqual(m.getWaitingChannels(), ['mail', 'push'])
+    assert.isNull(InboxMessage.make('T').getReadDelay('mail'))
+    assert.deepEqual(InboxMessage.make('T').getWaitingChannels(), [])
+  })
+
+  // Fails if a second call adds to the first instead of replacing it.
+  test('a second call replaces the first', ({ assert }) => {
+    const m = InboxMessage.make('T').unlessReadWithin(30, ['mail']).unlessReadWithin(5, ['push'])
+    assert.isNull(m.getReadDelay('mail'))
+    assert.equal(m.getReadDelay('push'), 5)
+  })
+
+  // Fails if the bounds (1 to 10 080 minutes, whole) are not checked here, at build time.
+  test('minutes: a whole number from 1 to 10 080 (a week)', ({ assert }) => {
+    assert.equal(InboxMessage.make('T').unlessReadWithin(1, ['mail']).getReadDelay('mail'), 1)
+    assert.equal(
+      InboxMessage.make('T').unlessReadWithin(10_080, ['mail']).getReadDelay('mail'),
+      10_080
+    )
+    for (const minutes of [0, -1, 10_081, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => InboxMessage.make('T').unlessReadWithin(minutes, ['mail']),
+        /E_INBOX_INVALID_MESSAGE|unlessReadWithin/,
+        String(minutes)
+      )
+    }
+  })
+
+  // Fails if the inbox can wait (it stores at once), or a bad channel list passes.
+  test('the inbox cannot wait; the channels are a non-empty list of names', ({ assert }) => {
+    try {
+      InboxMessage.make('T').unlessReadWithin(30, ['mail', 'inbox'])
+      assert.fail('inbox accepted')
+    } catch (error: any) {
+      assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
+      assert.match(error.message, /inbox/)
+    }
+    for (const channels of [[], [''], [1], 'mail', null] as any[]) {
+      assert.throws(
+        () => InboxMessage.make('T').unlessReadWithin(30, channels),
+        /unlessReadWithin/,
+        JSON.stringify(channels)
+      )
+    }
+  })
+})
