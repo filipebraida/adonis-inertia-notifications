@@ -170,7 +170,12 @@ preferences answer and shared prop are those of before. See
   class sent again through `digests.redeliver[options.name]`) or the push
   goes only if the item is still unread after that many minutes; with a
   digest frequency the mail goes into the digest unless read.
-  `getReadDelay(channel)`, `getWaitingChannels()`.
+  `getReadDelay(channel)`, `getWaitingChannels()`. A later send of the
+  same `key()` takes over a waiting mail only when its own mail is held on
+  that channel; otherwise the waiting mail still goes (two mails rather
+  than none).
+- **`node ace inbox:digests:send`** prints the run's counts as one JSON
+  line after its summary; it exits 0 also when sends failed (retried).
 - **Preferences**: `PreferencesResponse` gains `frequencies`, each
   category's `frequency`, `notificationHours` and `timezone`, and each
   channel's `digest`; `PreferencesUpdate` takes `frequencies`,

@@ -71,6 +71,27 @@ test.group('commands | inbox:digests:send', (group) => {
     assert.lengthOf(app.digests(), 2)
   })
 
+  // Task 11 review m-5. Fails if a run with failed sends is not readable
+  // by a monitor: the counts as one JSON line on stdout, and exit 0 (the
+  // failed sends are retried by the next run).
+  test('a failed send: exit 0, and the counts as one JSON line for a monitor', async ({
+    assert,
+  }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    app.mail.send = () => {
+      throw new Error('refused')
+    }
+    app.setNow('2027-01-14T08:00:00Z')
+
+    const { exitCode, output } = await run(app, InboxDigestsSend)
+
+    assert.equal(exitCode, 0)
+    assert.include(output, 'Sent 0 digests to 1 owner (0 left out, 1 failed, 0 moved)')
+    assert.include(output.split('\n'), '{"owners":1,"sent":0,"left":0,"failed":1,"moved":0}')
+  })
+
   // Fails if --limit is not passed on, or a bad one is taken.
   test('--limit sends that many owners; a bad one is refused', async ({ assert }) => {
     const app = await sendApp()

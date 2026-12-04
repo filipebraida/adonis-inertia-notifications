@@ -34,5 +34,8 @@ export default class InboxDigestsSend extends BaseCommand {
     this.logger.success(
       `Sent ${plural(run.sent, 'digest')} to ${plural(run.owners, 'owner')} (${run.left} left out, ${run.failed} failed, ${run.moved} moved)`
     )
+    // Exit 0 also with failed sends (the next run tries them again): a
+    // monitor reads the counts from this line instead.
+    this.logger.log(JSON.stringify(run))
   }
 }
