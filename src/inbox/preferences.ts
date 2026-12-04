@@ -82,6 +82,7 @@ export class StoredPreferences {
   #choices = new Map<string, Map<string, boolean>>()
   #switches = new Map<string, boolean>()
   #frequencies = new Map<string, unknown>()
+  #categorySettings = new Map<string, Record<string, unknown>>()
   #person: Record<string, unknown> = {}
 
   constructor(rows: PreferenceRow[] = []) {
@@ -93,8 +94,10 @@ export class StoredPreferences {
       }
       // A category's settings row in the owner's tenant: its frequency.
       if (row.channel === ANY && row.settings !== undefined) {
-        const frequency = readSettings(row.settings).frequency
-        if (frequency !== undefined) this.#frequencies.set(row.category, frequency)
+        const settings = readSettings(row.settings)
+        this.#categorySettings.set(row.category, settings)
+        if (settings.frequency !== undefined)
+          this.#frequencies.set(row.category, settings.frequency)
       }
       if (row.enabled === null || row.enabled === undefined) continue
       // MySQL and SQLite hand booleans back as 0/1.
@@ -141,6 +144,15 @@ export class StoredPreferences {
     return (digests.frequencies as unknown[]).includes(stored)
       ? (stored as InboxDigestFrequency)
       : 'instant'
+  }
+
+  /**
+   * The settings of the category's `(category, '*')` row as stored (the
+   * frequency there whether or not the config still offers it), when they
+   * were read; `undefined` without the row.
+   */
+  categorySettings(key: string): Record<string, unknown> | undefined {
+    return this.#categorySettings.get(key)
   }
 
   /** The settings of the person's `('*', '*')` row of tenant `''`, when they were read. */
@@ -373,6 +385,36 @@ export function frequencyChangesOf(
     changes[key] = frequency
   }
   return changes
+}
+
+/**
+ * The frequencies a save writes: each one it may set whose value differs
+ * from the one stored on the row (Task 3 review m-3), not only from the
+ * effective one: `instant` over a frequency the config no longer offers
+ * is written, so offering that frequency again does not silently bring
+ * it back. Without the row, the frequency is written even when it is the
+ * default: a save running alongside may be inserting the row, and the
+ * last save must win.
+ */
+export function frequencyWritesOf(
+  preferences: ResolvedInboxPreferences,
+  stored: StoredPreferences,
+  update: PreferencesUpdate,
+  digests: ResolvedInboxDigests | null
+): Record<string, InboxDigestFrequency> {
+  const writes: Record<string, InboxDigestFrequency> = {}
+  if (!digests || typeof update.frequencies !== 'object' || update.frequencies === null) {
+    return writes
+  }
+  const offered = offeredFrequencies(digests)
+  for (const [key, frequency] of Object.entries(update.frequencies)) {
+    const category = preferenceCategory(preferences, key)
+    if (!category || !offered.includes(frequency)) continue
+    if (stored.frequency(category, digests) === null) continue
+    if (stored.categorySettings(key)?.frequency === frequency) continue
+    writes[key] = frequency
+  }
+  return writes
 }
 
 /**

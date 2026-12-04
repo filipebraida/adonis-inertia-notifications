@@ -92,6 +92,7 @@ import {
   changesOf,
   coveredChannels,
   frequencyChangesOf,
+  frequencyWritesOf,
   type PreferenceFeatures,
   INBOX_CHANNEL,
   isLockedCategory,
@@ -622,6 +623,8 @@ export class InboxManager {
   #afterLookup: ((ids: string[]) => Promise<void>) | null = null
   /** Test hook: runs in a `*All` batch's transaction each time `#lockByKey` locked a row. */
   #afterLock: ((id: string) => Promise<void>) | null = null
+  /** For the package's tests: runs in a save of preferences once the person's settings are written. */
+  #afterSettingsSaved: (() => Promise<void>) | null = null
   /** Test hook: runs before a savepoint send's push checks its row is still there. */
   #beforePushRecheck: (() => Promise<void>) | null = null
 
@@ -1350,6 +1353,9 @@ export class InboxManager {
       },
       setAfterLock: (hook: ((id: string) => Promise<void>) | null) => {
         this.#afterLock = hook
+      },
+      setAfterSettingsSaved: (hook: (() => Promise<void>) | null) => {
+        this.#afterSettingsSaved = hook
       },
     }
   }
@@ -2512,8 +2518,10 @@ export class InboxManager {
    * then is. Locked or unknown categories, channels a category does not
    * offer and channels without a switch are ignored, not refused. Only
    * what differs from the effective value (stored, else the default) is
-   * written, upserted on the unique key, so concurrent saves of one cell
-   * keep one row (the last write wins). When something changed,
+   * written (a frequency: what differs from the one stored on its row),
+   * upserted on the unique key, so concurrent saves of one cell keep one
+   * row (the last write wins). Everything is decided and written in one
+   * transaction, from a locked read on the write connection. When something changed,
    * `inbox:preferences_changed` carries just that, once it is saved. Two
    * identical saves at the same moment can both see the change and both
    * emit it, so listeners must be idempotent. The event is awaited (its
@@ -2532,9 +2540,13 @@ export class InboxManager {
     const preferences = this.#offeredPreferences()
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
     const { stored, saved } = await this.#savePreferences(preferences, target, update)
-    if (!saved) return preferencesResponse(preferences, stored, translator, this.#features())
+    const features = this.#features()
+    if (!saved) return preferencesResponse(preferences, stored, translator, features)
     // Read again: a save running alongside may have changed other cells.
-    return this.preferencesFor(target, translator)
+    // On the write connection: a replica may not have applied this save yet.
+    const write = this.db.connection(undefined, { mode: 'write' })
+    const now = await this.#storedPreferences(write, target, features)
+    return preferencesResponse(preferences, now, translator, features)
   }
 
   /**
@@ -2563,40 +2575,70 @@ export class InboxManager {
     // Checked before anything is written, so a refused save writes nothing.
     const zone = this.#zoneOfUpdate(update, features)
     const hoursChange = this.#hoursOfUpdate(update, features)
-    const client = this.db.connection()
-    const stored = await this.#storedPreferences(client, target, features)
-    const changes = changesOf(preferences, stored, update)
-    const frequencies = frequencyChangesOf(preferences, stored, update, features.digests)
-    const cells: Array<[string, string, boolean]> = [
-      ...Object.entries(changes.channels).map(([channel, enabled]): [string, string, boolean] => [
-        ANY,
-        channel,
-        enabled,
-      ]),
-      ...Object.entries(changes.categories).flatMap(([category, byChannel]) =>
-        Object.entries(byChannel).map(([channel, enabled]): [string, string, boolean] => [
-          category,
+    // One transaction for the person's settings, the cells and the
+    // frequencies (Task 3 review m-6): all or nothing, the event only once
+    // it is committed. What changed is decided from a read in it, locked
+    // outside SQLite (m-1, m-2): on the write connection, after any save
+    // running alongside, never a lagging replica. A deadlock (MySQL's
+    // upserts and their gap locks) runs the whole transaction again.
+    const write = async (trx: TransactionClientContract) => {
+      const stored = await this.#storedPreferences(trx, target, features, true)
+      const changes = changesOf(preferences, stored, update)
+      const frequencies = frequencyChangesOf(preferences, stored, update, features.digests)
+      const writes = frequencyWritesOf(preferences, stored, update, features.digests)
+      const cells: Array<[string, string, boolean]> = [
+        ...Object.entries(changes.channels).map(([channel, enabled]): [string, string, boolean] => [
+          ANY,
           channel,
           enabled,
-        ])
-      ),
-    ]
+        ]),
+        ...Object.entries(changes.categories).flatMap(([category, byChannel]) =>
+          Object.entries(byChannel).map(([channel, enabled]): [string, string, boolean] => [
+            category,
+            channel,
+            enabled,
+          ])
+        ),
+      ]
 
-    // The person's settings first: the week check needs the locked row,
-    // and a refusal there must leave the rest unwritten.
-    let hours: InboxNotificationHours | null = null
-    let savedZoneNow: string | null = null
-    if (zone !== null || hoursChange !== null) {
-      ;({ hours, zone: savedZoneNow } = await this.#saveSettings(
-        target,
-        zone,
-        hoursChange,
-        features
-      ))
+      // The person's settings first: the week check needs the locked row,
+      // and a refusal there rolls the rest back.
+      let hours: InboxNotificationHours | null = null
+      let zoneNow: string | null = null
+      if (zone !== null || hoursChange !== null) {
+        ;({ hours, zone: zoneNow } = await this.#saveSettings(
+          trx,
+          target,
+          stored,
+          zone,
+          hoursChange,
+          features
+        ))
+      }
+      await this.#afterSettingsSaved?.()
+      if (cells.length > 0) await this.#upsertPreferences(trx, target, cells)
+      if (Object.keys(writes).length > 0) {
+        await this.#upsertFrequencies(trx, target, writes, stored)
+      }
+      return { stored, changes, frequencies, hours, zoneNow }
     }
-    if (cells.length > 0) await this.#upsertPreferences(client, target, cells)
+    let outcome: Awaited<ReturnType<typeof write>>
+    for (let attempt = 1; ; attempt++) {
+      try {
+        outcome = await this.db.transaction(write)
+        break
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+      }
+    }
+    const { stored, changes, frequencies, hours, zoneNow: savedZoneNow } = outcome
     const frequencyKeys = Object.keys(frequencies)
-    if (frequencyKeys.length > 0) await this.#upsertFrequencies(client, target, frequencies)
+    const cellCount =
+      Object.keys(changes.channels).length +
+      Object.values(changes.categories).reduce(
+        (n, byChannel) => n + Object.keys(byChannel).length,
+        0
+      )
 
     const changed = {
       frequencies: frequencyKeys,
@@ -2604,7 +2646,7 @@ export class InboxManager {
       // A zone the app's hook answers outranks the one saved (decision 5).
       timezone: savedZoneNow !== null && (await this.#hookZone(target, { log: false })) === null,
     }
-    const saved = cells.length > 0 || changed.frequencies.length > 0 || hours !== null
+    const saved = cellCount > 0 || changed.frequencies.length > 0 || hours !== null
     if (!saved && savedZoneNow === null) return { stored, saved: false, changed }
 
     const event: InboxPreferencesChanged = {
@@ -2685,16 +2727,22 @@ export class InboxManager {
    * stored once the row is locked, so a save of Monday keeps a save of
    * Tuesday made at the same time. Answers the hours when they changed and
    * the zone when it changed (an alias of the saved zone is no change).
+   * In the save's transaction (`trx`). The change is first tried on the
+   * settings the save read (`stored`, locked in the same transaction): one
+   * that changes nothing writes nothing, not even the person's empty row
+   * (Task 3 review m-4), and a week without a range is refused there.
    */
   async #saveSettings(
+    trx: TransactionClientContract,
     target: NotifiableRef,
+    stored: StoredPreferences,
     zone: string | null,
     hoursChange: { enabled?: boolean; days: Partial<Record<InboxWeekdayName, string[]>> } | null,
     features: PreferenceFeatures
   ): Promise<{ hours: InboxNotificationHours | null; zone: string | null }> {
     let hours: InboxNotificationHours | null = null
     let zoneChanged: string | null = null
-    await this.#rewriteSettings(target, true, (settings) => {
+    const change = (settings: Record<string, unknown>) => {
       hours = null
       zoneChanged = null
       const next = { ...settings }
@@ -2720,7 +2768,9 @@ export class InboxManager {
         }
       }
       return hours === null && zoneChanged === null ? null : next
-    })
+    }
+    if (change(stored.personSettings) === null) return { hours: null, zone: null }
+    await this.#rewriteSettingsIn(trx, target, true, change)
     return { hours, zone: zoneChanged }
   }
 
@@ -2797,33 +2847,47 @@ export class InboxManager {
   async #storedPreferences(
     client: QueryClientContract,
     target: NotifiableRef,
-    features: PreferenceFeatures | null = null
+    features: PreferenceFeatures | null = null,
+    lock = false
   ) {
     const owner = ownerScope(target)
+    // A save reads its rows locked (outside SQLite): a save running
+    // alongside waits, and the read sees what it wrote.
+    const locked = <Q extends { forUpdate(): unknown }>(query: Q) => {
+      if (lock && !isSqlite(client)) query.forUpdate()
+      return query
+    }
     if (features === null || !readsSettings(features)) {
-      const rows = await client
-        .from(this.config.preferencesTable)
-        .where(owner)
-        .select('category', 'channel', 'enabled')
+      const rows = await locked(
+        client
+          .from(this.config.preferencesTable)
+          .where(owner)
+          .select('category', 'channel', 'enabled')
+      )
       return new StoredPreferences(rows)
     }
     const person = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
     const query = client.from(this.config.preferencesTable)
     if (owner.tenant_id === '') query.where(owner)
     else query.where((q) => q.where(owner).orWhere((p) => p.where(person)))
-    const rows = await query.select('category', 'channel', 'enabled', 'settings', 'tenant_id')
+    const rows = await locked(
+      query.select('category', 'channel', 'enabled', 'settings', 'tenant_id')
+    )
     return new StoredPreferences(rows)
   }
 
   /**
    * Writes the frequencies on the categories' `(category, '*')` rows in
    * one upsert, as `#upsertPreferences` writes the choices (sorted, run
-   * again on a deadlock). The row holds only the frequency.
+   * again on a deadlock outside a transaction). The frequency is merged
+   * into the settings the row has (`stored`, read locked in the same
+   * transaction), so other keys there are kept (Task 3 review m-7).
    */
   async #upsertFrequencies(
     client: QueryClientContract,
     target: NotifiableRef,
-    frequencies: Record<string, string>
+    frequencies: Record<string, string>,
+    stored: StoredPreferences
   ) {
     const owner = ownerScope(target)
     const sorted = Object.entries(frequencies).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -2839,7 +2903,7 @@ export class InboxManager {
               category,
               channel: ANY,
               enabled: null,
-              settings: JSON.stringify({ frequency }),
+              settings: JSON.stringify({ ...stored.categorySettings(category), frequency }),
               created_at: now,
               updated_at: now,
             }))
@@ -2848,7 +2912,10 @@ export class InboxManager {
           .merge(['settings', 'updated_at'])
         return
       } catch (error) {
-        if (!isDeadlock(error) || attempt >= RELOOKUP_ATTEMPTS - 1) throw error
+        // In a transaction the database rolled it back: its caller runs it again.
+        if (!isDeadlock(error) || client.isTransaction || attempt >= RELOOKUP_ATTEMPTS - 1) {
+          throw error
+        }
       }
     }
   }
@@ -2983,7 +3050,10 @@ export class InboxManager {
           .merge(['enabled', 'updated_at'])
         return
       } catch (error) {
-        if (!isDeadlock(error) || attempt >= RELOOKUP_ATTEMPTS - 1) throw error
+        // In a transaction the database rolled it back: its caller runs it again.
+        if (!isDeadlock(error) || client.isTransaction || attempt >= RELOOKUP_ATTEMPTS - 1) {
+          throw error
+        }
       }
     }
   }
@@ -3094,41 +3164,50 @@ export class InboxManager {
     create: boolean,
     change: (settings: Record<string, unknown>) => Record<string, unknown> | null
   ): Promise<Record<string, unknown> | null> {
-    const where = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
-    const table = this.config.preferencesTable
-    const rewrite = async (trx: TransactionClientContract) => {
-      const seen = await trx.from(table).where(where).select('id').first()
-      if (!seen) {
-        if (!create) return null
-        const stamp = sqlDateTime(trx, new Date())
-        await trx
-          .knexQuery()
-          .table(table)
-          .insert({ ...where, enabled: null, settings: null, created_at: stamp, updated_at: stamp })
-          .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
-          .ignore()
-      }
-      const query = trx.from(table).where(where).select('id', 'settings')
-      if (!isSqlite(trx)) query.forUpdate()
-      const row = await query.first()
-      if (!row) throw new Error('adonis-inertia-notifications: no settings row after insert')
-      const previous = readSettings(row.settings)
-      const next = change(previous)
-      if (next !== null) {
-        await trx
-          .from(table)
-          .where('id', row.id)
-          .update({ settings: JSON.stringify(next), updated_at: sqlDateTime(trx, new Date()) })
-      }
-      return previous
-    }
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.db.transaction(rewrite)
+        return await this.db.transaction((trx) =>
+          this.#rewriteSettingsIn(trx, target, create, change)
+        )
       } catch (error) {
         if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
       }
     }
+  }
+
+  /** `#rewriteSettings` in a transaction of the caller, which runs it again on a deadlock. */
+  async #rewriteSettingsIn(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    create: boolean,
+    change: (settings: Record<string, unknown>) => Record<string, unknown> | null
+  ): Promise<Record<string, unknown> | null> {
+    const where = { ...ownerScope(pauseOwner(target)), category: ANY, channel: ANY }
+    const table = this.config.preferencesTable
+    const seen = await trx.from(table).where(where).select('id').first()
+    if (!seen) {
+      if (!create) return null
+      const stamp = sqlDateTime(trx, new Date())
+      await trx
+        .knexQuery()
+        .table(table)
+        .insert({ ...where, enabled: null, settings: null, created_at: stamp, updated_at: stamp })
+        .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
+        .ignore()
+    }
+    const query = trx.from(table).where(where).select('id', 'settings')
+    if (!isSqlite(trx)) query.forUpdate()
+    const row = await query.first()
+    if (!row) throw new Error('adonis-inertia-notifications: no settings row after insert')
+    const previous = readSettings(row.settings)
+    const next = change(previous)
+    if (next !== null) {
+      await trx
+        .from(table)
+        .where('id', row.id)
+        .update({ settings: JSON.stringify(next), updated_at: sqlDateTime(trx, new Date()) })
+    }
+    return previous
   }
 
   /**

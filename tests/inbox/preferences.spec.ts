@@ -2,11 +2,12 @@ import { test } from '@japa/runner'
 
 import { defineConfig } from '../../src/define_config.js'
 import { InboxManager } from '../../src/inbox/inbox_manager.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
 import { fakePush } from '../../src/testing/push.js'
 import type { InboxConfig, InboxPreferencesChanged, NotifiableRef } from '../../src/types.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { blockedOrSettled, DIALECT, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * Preferences on the server, after the reference's
@@ -1400,5 +1401,189 @@ test.group('Preferences | timezoneOf and quietState', (group) => {
       hours: { ...HOURS_DAYS, monday: ['09:00-17:00'] },
       timezone: 'Asia/Kolkata',
     })
+  })
+})
+
+/** The raw settings of the owner's `(category, '*')` row, parsed, or `null`. */
+async function categorySettings(
+  db: Awaited<ReturnType<typeof setup>>['db'],
+  category: string,
+  target = me
+) {
+  const row = await db
+    .from('inbox_preferences')
+    .where({
+      notifiable_type: target.type,
+      notifiable_id: target.id,
+      tenant_id: target.tenantId ?? '',
+      category,
+      channel: '*',
+    })
+    .select('settings')
+    .first()
+  if (!row || row.settings === null) return null
+  return typeof row.settings === 'string' ? JSON.parse(row.settings) : row.settings
+}
+
+/** Stores a `(category, '*')` settings row as an older release or a direct write would. */
+async function insertCategorySettings(
+  db: Awaited<ReturnType<typeof setup>>['db'],
+  category: string,
+  settings: Record<string, unknown>
+) {
+  const now = sqlDateTime(db.connection(), new Date())
+  await db.table('inbox_preferences').insert({
+    notifiable_type: me.type,
+    notifiable_id: me.id,
+    tenant_id: '',
+    category,
+    channel: '*',
+    enabled: null,
+    settings: JSON.stringify(settings),
+    created_at: now,
+    updated_at: now,
+  })
+}
+
+test.group('Preferences | saving, Task 3 review fixes', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // m-1: fails if what changed is decided from the default connection: a
+  // replica that has not applied the last save makes a real change look
+  // like none, and nothing is written.
+  test('what a save changes is read on the write connection', async ({ assert }) => {
+    const { manager, db, rows } = await setup(DIGESTS)
+    await manager.setPreferences(me, {
+      frequencies: { billing: 'daily' },
+      preferences: { billing: { mail: false } },
+    })
+    const replica = replicaBehind(db, ['inbox_preferences'])
+    let table: Awaited<ReturnType<typeof manager.setPreferences>>
+    try {
+      table = await manager.setPreferences(me, {
+        frequencies: { billing: 'instant' },
+        preferences: { billing: { mail: true } },
+      })
+    } finally {
+      replica.restore()
+    }
+    assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'instant' })
+    assert.include(await rows(), 'billing/mail=true')
+    // The answer is read there too.
+    assert.equal(frequencies(table!).billing, 'instant')
+  })
+
+  // m-2: fails if the save decides from a read taken before its write,
+  // outside its transaction: a save that lands after another one is then
+  // taken for "no change" and lost.
+  test('a save waiting on another one decides from what that one wrote', async ({ assert }) => {
+    if (DIALECT === 'sqlite') return // one connection: nothing runs alongside
+    const { manager, db } = await setup(DIGESTS)
+    await manager.setPreferences(me, { frequencies: { billing: 'daily' } })
+    const trx = await db.transaction()
+    try {
+      await trx
+        .from('inbox_preferences')
+        .where({ notifiable_id: '1', category: 'billing', channel: '*' })
+        .update({ settings: JSON.stringify({ frequency: 'weekly' }) })
+      const pending = manager.setPreferences(me, { frequencies: { billing: 'daily' } })
+      await blockedOrSettled(db, pending)
+      await trx.commit()
+      await pending
+    } catch (error) {
+      if (!trx.isCompleted) await trx.rollback()
+      throw error
+    }
+    assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'daily' })
+  })
+
+  // m-3: fails if saving instant over a frequency the config no longer
+  // offers counts as no change: offering it again would silently put the
+  // person back on it.
+  test('instant over a frequency no longer offered is written', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    await insertCategorySettings(db, 'billing', { frequency: 'hourly' })
+    await manager.setPreferences(me, { frequencies: { billing: 'instant' } })
+    assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'instant' })
+  })
+
+  // m-4: fails if a zone or hours save that changes nothing writes the
+  // person's empty row.
+  test('a zone or hours save that changes nothing writes nothing', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    const { changed } = await manager.savePreferences(me, {
+      notificationHours: { enabled: false, days: { saturday: ['09:00-12:00'] } },
+    })
+    assert.deepEqual(changed, { frequencies: [], hours: false, timezone: false })
+    const [{ n }] = await db.from('inbox_preferences').count('* as n')
+    assert.equal(Number(n), 0)
+
+    await manager.setPreferences(me, { timezone: 'Asia/Tokyo' })
+    const before = await personSettings(db)
+    const again = await manager.savePreferences(me, { timezone: 'Asia/Tokyo' })
+    assert.isFalse(again.changed.timezone)
+    assert.deepEqual(await personSettings(db), before)
+  })
+
+  // m-6: fails if the person's settings, the cells and the frequencies of
+  // one save are not one transaction: a failure after the settings are
+  // written must leave nothing written and emit nothing.
+  test('a save is all or nothing, and emits only once it is committed', async ({ assert }) => {
+    const { manager, db, rows, events } = await setup(DIGESTS)
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    hooks.setAfterSettingsSaved(async () => {
+      throw new Error('boom')
+    })
+    try {
+      await assert.rejects(
+        () =>
+          manager.setPreferences(me, {
+            timezone: 'Asia/Tokyo',
+            notificationHours: { enabled: true },
+            frequencies: { billing: 'daily' },
+            preferences: { billing: { mail: false } },
+          }),
+        'boom'
+      )
+    } finally {
+      hooks.setAfterSettingsSaved(null)
+    }
+    assert.isNull(await personSettings(db))
+    assert.isNull(await categorySettings(db, 'billing'))
+    assert.deepEqual(await rows(), [])
+    assert.lengthOf(events, 0)
+  })
+
+  // m-7: fails if a frequency save replaces the whole settings of the
+  // category's row instead of merging into it.
+  test('a frequency save keeps the other settings of the row', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    await insertCategorySettings(db, 'billing', { frequency: 'daily', other: 'kept' })
+    await manager.setPreferences(me, { frequencies: { billing: 'weekly' } })
+    assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'weekly', other: 'kept' })
+  })
+
+  // Test gap: fails if two frequency saves of one owner at once lose one,
+  // or one fails for the caller (MySQL's upsert may deadlock: retried).
+  test('frequency saves at the same time all land', async ({ assert }) => {
+    const { manager, db } = await setup(DIGESTS)
+    const results = await Promise.allSettled([
+      manager.setPreferences(me, { frequencies: { billing: 'weekly' } }),
+      manager.setPreferences(me, { frequencies: { team: 'daily' } }),
+      manager.setPreferences(me, { frequencies: { billing: 'daily', team: 'daily' } }),
+      manager.setPreferences(me, { frequencies: { team: 'weekly' }, timezone: 'Asia/Tokyo' }),
+    ])
+    assert.deepEqual(
+      results.map((r) => r.status),
+      Array(4).fill('fulfilled')
+    )
+    const billing = await categorySettings(db, 'billing')
+    const team = await categorySettings(db, 'team')
+    const person = await personSettings(db)
+    assert.include(['weekly', 'daily'], billing.frequency)
+    assert.include(['daily', 'weekly'], team.frequency)
+    assert.equal(person.timezone, 'Asia/Tokyo')
   })
 })
