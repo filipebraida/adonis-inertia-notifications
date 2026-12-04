@@ -2474,10 +2474,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return 'failed'
     }
     if (epoch !== startEpoch || destroyed) return 'failed'
-    noteServerTime(res.counts)
-    setCounts(res.counts)
-    rearmPause()
-    lowerVisible(res.counts.visible)
+    // An answer without counts (a hand-written route) places the item only.
+    const hasCounts = typeof res.counts === 'object' && res.counts !== null
+    if (hasCounts) {
+      noteServerTime(res.counts)
+      setCounts(res.counts)
+      rearmPause()
+      lowerVisible(res.counts.visible)
+    }
     const msg: RealtimeMessage = { event: 'arrived', id, counts: res.counts }
     const known = collectKnown()
     const work: Array<Promise<void>> = []
@@ -2492,8 +2496,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     await Promise.all(work)
     if (destroyed) return 'failed'
     armWake()
-    armExpiry()
-    return 'placed'
+    return hasCounts ? 'placed' : 'failed'
   }
 
   // Whether the shared prop says announcements are on (its `announcements` key).

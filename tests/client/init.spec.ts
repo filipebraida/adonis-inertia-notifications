@@ -630,6 +630,36 @@ test.group('initNotifications | arrival toasts', (group) => {
     assert.equal(toasts()[0]?.type, 'default')
   })
 
+  // Stage 7, decision 6. Fails if an announcement shows an arrival toast in
+  // any mode, or is not told to `onArrival` (the browser alerts).
+  test('an announcement never shows an arrival toast, even with all', async ({ assert }) => {
+    for (const toast of [null, 'success'] as const) {
+      const { bindings, client, toasts } = await arrive(
+        { arrivalToasts: 'all' },
+        { toast, announcement: true, expiresAt: null }
+      )
+      const arrived: string[] = []
+      client.inbox.onArrival((i) => arrived.push(i.id))
+      bindings.emitPage({
+        inbox: prop({
+          channel: CHANNEL,
+          revision: 'r2',
+          announcements: { channels: ['notifications/announcements'], spread: 0 },
+        }),
+      })
+      await tick()
+      await client.inbox.receiveAnnouncement({
+        event: 'announcement',
+        id: ID1,
+        action: 'published',
+      })
+      await tick()
+      assert.deepEqual(arrived, [ID1])
+      assert.lengthOf(toasts(), 0)
+      client.destroy()
+    }
+  })
+
   test("'none' shows no toast, even when the item asked for one", async ({ assert }) => {
     const { send, toasts } = await arrive({ arrivalToasts: 'none' }, { toast: 'success' })
     await send()

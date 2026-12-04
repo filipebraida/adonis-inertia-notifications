@@ -62,12 +62,15 @@ export function arrivalToastContent(item: InboxItem): ToastUpdate & { title: str
  * The toast of an arriving item, or `undefined` for none. Its id is the
  * item's id, given explicitly: a toast the server flashed for the same
  * notification with that id (`ctx.toast(...).id(notification.id)`) is the
- * same toast, not a second one.
+ * same toast, not a second one. An announcement never has one, whatever the
+ * mode (decision 6 of Stage 7; the reference's `js/realtime.ts`): it is in
+ * the center, and its alerts still play.
  */
 export function arrivalToast(
   item: InboxItem,
   mode: ArrivalToastsOption
 ): { title: string; options: ToastOptions } | undefined {
+  if (item.announcement === true) return undefined
   const silent = mode === 'none' || item.readAt !== null || item.archivedAt !== null
   const type = silent ? null : (item.toast ?? (mode === 'all' ? 'default' : null))
   if (type === null) return undefined
