@@ -15,6 +15,7 @@ import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import {
   InboxHeader,
   NotificationCenter,
+  NotificationHoursEditor,
   NotificationItem,
   NotificationPreferences,
   NotificationsProvider,
@@ -26,6 +27,7 @@ import type {
   PushDevice,
 } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
+import { digestTable, hours } from './digest_fixtures.ts'
 import { browser, settings } from '../fake_push.ts'
 import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
@@ -318,6 +320,61 @@ test.group('Server render and hydration | pause and preferences', (group) => {
     assert.isNotNull(container.querySelector('table'))
     await unmount()
   })
+})
+
+// Stage 6, Task 10: the frequency column and the hours editor render on the
+// server from `initial` and hydrate without a warning, in the provider's
+// locale, also when the browser's zone differs from the server's (nothing
+// they render depends on a zone or on "now").
+test.group('Server render and hydration | frequency and notification hours', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  const table = {
+    ...digestTable({
+      notificationHours: hours({ friday: ['22:00-02:00'], saturday: ['00:00-00:00'] }, true),
+    }),
+    timezone: 'America/Sao_Paulo',
+  }
+
+  for (const [name, element, check] of [
+    [
+      'the preferences table with its frequency column and the editor',
+      <NotificationPreferences initial={table} />,
+      'data-inbox-frequency="billing"',
+    ],
+    ['the editor alone', <NotificationHoursEditor initial={table} />, 'data-inbox-hours=""'],
+  ] as const) {
+    test(`${name}: rendered on the server, hydrated without a warning`, async ({ assert }) => {
+      const zone = process.env.TZ
+      process.env.TZ = 'UTC'
+      const inbox = prop({ preferences: true })
+      await boot(inbox)
+      const tree = (
+        <NotificationsProvider page={{ url: '/settings', props: { inbox } }} locale="pt-BR">
+          {element}
+        </NotificationsProvider>
+      )
+      try {
+        const { html, errors, unmount } = await serverThenHydrate(
+          tree,
+          () => (process.env.TZ = 'Asia/Kathmandu')
+        )
+        assert.include(html, check)
+        assert.include(html, 'data-inbox-hours-day="monday"')
+        // The weekday names in the provider's locale on both sides.
+        assert.include(html, 'segunda-feira')
+        assert.notInclude(html, 'role="status"')
+        assert.deepEqual(errors, [])
+        await unmount()
+      } finally {
+        if (zone === undefined) delete process.env.TZ
+        else process.env.TZ = zone
+      }
+    })
+  }
 })
 
 test.group('Server render and hydration | an item in the user zone', (group) => {
