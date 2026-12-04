@@ -1261,6 +1261,8 @@ answer has no new key.
 ```ts
 // config/inbox.ts
 import { defineConfig } from 'adonis-inertia-notifications'
+import env from '#start/env' // APP_URL: Env.schema.string({ format: 'url', tld: false })
+import User from '#models/user'
 
 export default defineConfig({
   categories: {
@@ -1290,19 +1292,82 @@ export default defineConfig({
 
 4. Extend the classes that mail with [`withInboxRules()`](#every-channel-withinboxrules):
    only they are held. A class without it mails at once, whatever the
-   user chose.
+   user chose. A class is held when it has all of: the mixin, a category
+   with `digest: true` (in `static options` or on the message), the inbox
+   and the mail in `deliverBy`, an inbox message with `.from(this)`, a mail
+   builder, and a recipient whose `notificationTargets()` names both the
+   `inbox` and the `mail` (without the inbox target nothing is held;
+   without the mail one the digest is kept and retried until `inbox:prune`):
+
+<!-- mirror: tests/types/readme/invoice_paid.ts -->
+
+```ts
+// app/notifications/invoice_paid.ts
+import { Notification } from '@facteurjs/adonisjs/types'
+import { MailMessage } from '@facteurjs/adonisjs/channels/mail'
+import { InboxMessage, withInboxRules } from 'adonis-inertia-notifications'
+import type User from '#models/user'
+
+export default class InvoicePaid extends withInboxRules(Notification<User, { number: string }>) {
+  static options = {
+    name: 'InvoicePaid',
+    category: 'billing', // a `digest: true` category
+    deliverBy: { inbox: true, mail: true },
+  }
+
+  asInboxMessage() {
+    return InboxMessage.make('Invoice {number} paid', { number: this.params.number }).from(this)
+  }
+
+  asMailMessage() {
+    return MailMessage.create()
+      .subject(`Invoice ${this.params.number} paid`)
+      .text('Thank you for your payment.')
+  }
+}
+
+// app/models/user.ts, in the User class (composed with withInbox()):
+// notificationTargets() {
+//   return { inbox: { notifiableId: String(this.id) }, mail: { email: this.email } }
+// }
+```
+
 5. **Schedule the sender every minute.** Nothing is sent until something
    calls `inbox.digests.sendDue()`: the package runs no timer of its own.
    Either cron the command:
 
    ```sh
-   * * * * * cd /path/to/app && node ace inbox:digests:send
+   * * * * * cd /path/to/app && TZ=UTC node ace inbox:digests:send
    ```
 
-   or call `await inbox.digests.sendDue()` from your app's own scheduler
-   (a scheduled job, a durable workflow): it is the same work. Every
-   process that holds or sends must run with the same `TZ`, ideally
-   `TZ=UTC` (see [Time zones](#time-zones)).
+   It exits 0 also when some sends failed (they are tried again 1, 2, 4…
+   minutes later): a monitor reads the last line it prints, the run's
+   counts as JSON (`{"owners":1,"sent":0,"left":0,"failed":1,"moved":0}`).
+   Or call `inbox.digests.sendDue()` from your app's own scheduler, every
+   minute: it is the same work.
+
+<!-- mirror: tests/types/readme/digests_job.ts -->
+
+```ts
+// A job your scheduler runs every minute: a scheduled durable workflow
+// (one step), a queue's repeatable job, a timer in a worker process.
+import logger from '@adonisjs/core/services/logger'
+import inbox from 'adonis-inertia-notifications/services/main'
+
+export async function sendDigests() {
+  const run = await inbox.digests.sendDue() // { owners, sent, left, failed, moved }
+  // Counts only, and only for a minute that did something.
+  if (run.owners > 0 || run.moved > 0) logger.info(run, 'digests sent')
+  return run
+}
+```
+
+Skip a minute while the previous run still goes (one call sends up to
+ten batches and can take minutes: give a workflow step a timeout to
+match), or let two run: they share the work and never send one digest
+twice. Keep the scheduler's past runs short-lived, as there is one a
+minute. Every process that holds or sends must run with the same `TZ`,
+ideally `TZ=UTC` (see [Time zones](#time-zones)).
 
 6. `<NotificationPreferences>` shows a **Frequency** column with the
    frequencies offered (see
@@ -1342,7 +1407,10 @@ daily digest gets three emails a day, each with that tenant's links.
 
 **The mail.** The package's `InboxDigestNotification` sends a plain HTML
 and text email (dark mode aware, no images but the actors' avatars),
-without Edge or any new runtime dependency. Its texts are translation
+without Edge or any new runtime dependency. It sets no sender: it goes
+out from the `from` of your `config/mail.ts` (`defineConfig({ from: env.get('EMAIL_FROM'), … })`),
+so an app whose mail classes each set their own `from` adds it there, or
+the digest has no From. Its texts are translation
 keys of your `@adonisjs/i18n` messages, with English fallbacks:
 `inbox.digest_subject` ("You have {count, plural, one {# new
 notification} other {# new notifications}}"), `inbox.digest_lead` ("{count}
@@ -1416,7 +1484,9 @@ channel the user switched off since is left out, and so is a notification
 removed since (deleted, retracted), an `unlessReadWithin` item read since,
 and a thread muted since (a mention stays, as a mention passes a mute). A
 notification whose inbox row was never stored (the inbox off for that
-category) is mailed from what was held. Read, snoozed, archived and
+category) is mailed from what was held. One cost: a notification removed
+just as it was stored, before the hold marked its row as stored, is not
+told from one never stored, and appears in one digest. Read, snoozed, archived and
 throttled notifications stay in the digest. A person still paused, or
 outside their hours, gets theirs when that ends.
 
@@ -1441,10 +1511,12 @@ outside their hours, gets theirs when that ends.
   for minutes: give a workflow step a timeout to match.
 - **Linking to the inbox row.** A held item finds its row again when the
   row moved (a `key()` replacement, a collapse, a wake from a snooze).
-  Two rare limits: a Facteur retry that arrives after the collapse window
+  Three rare limits: a Facteur retry that arrives after the collapse window
   it opened was closed opens a second row; a key retracted and sent again
   21 times or more links the old item to the new row, which shows the
-  newest content.
+  newest content; a send with neither `key()` nor `group()` whose row woke
+  from a snooze and is no longer among the owner's 200 newest rows is not
+  found, so it is left out and its mail dropped.
 - **Changing the frequency or the zone** moves what is held to the next
   digest of the new choice; a pause, a resume and an hours change move it
   past the pause and into the hours (each moves only what no sender has
@@ -1466,7 +1538,11 @@ outside their hours, gets theirs when that ends.
   `inbox.push.forgetOwner()` for their devices.
 - `inbox.digests.held(target)` lists what waits for the target in its
   tenant (`InboxHeldItem`: `kind`, `channel`, `category`, `digestAt`,
-  `sendAt`, `data`…), oldest first.
+  `sendAt`, `data`…), oldest first, all of it (no limit: a busy owner on
+  a weekly digest has many). `data` is what the send is rebuilt from: the
+  stored notification, a waiting mail's notification **params** (a reset
+  token, an internal id…) or a waiting push's job. Never send it to the
+  browser as is.
 - The logs carry identifiers only (owner, item id, channel, error name
   and code), never an address, a subject, a body or params.
 - `inbox:digest_sent` (`{ target, count, channels }`) is emitted after
@@ -2364,15 +2440,15 @@ prop's `channel` carries that channel name (otherwise `null`).
 
 ### Commands
 
-| Command                                   | Description                                                                                                                                                                          |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                                                                        |
-| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept), and, with digests, held items whose send time or failed tries are older than N days.                              |
-| `node ace inbox:digests:send [--limit=N]` | Send the digests (and what waits for `unlessReadWithin`) that are due; run it every minute. `--limit` caps the owners of the run. Prints what it did; a no-op while digests are off. |
-| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)).                                                   |
-| `node ace inbox:push:vapid`               | Generate a VAPID key pair and print the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file.                                                  |
-| `node ace inbox:push:check`               | Check each part of the web push setup and say how to fix each failure; exits with 1 when one fails (warnings do not).                                                                |
-| `node ace inbox:push:test <id>`           | Send a test push to every device of that user (no inbox row) and print each push service's answer (host, status, reason).                                                            |
+| Command                                   | Description                                                                                                                                                                                                                                                                      |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node ace make:inbox-notification <name>` | Create a Facteur notification delivered by the inbox channel.                                                                                                                                                                                                                    |
+| `node ace inbox:prune [--days=N]`         | Delete read or archived items older than N days (unread are kept), and, with digests, held items whose send time or failed tries are older than N days.                                                                                                                          |
+| `node ace inbox:digests:send [--limit=N]` | Send the digests (and what waits for `unlessReadWithin`) that are due; run it every minute. `--limit` caps the owners of the run. Prints what it did, then the counts as one JSON line; exits 0 also when sends failed (retried by the next run); a no-op while digests are off. |
+| `node ace inbox:unsnooze`                 | Bring back every user's ended snoozes, as new items (optional: the reads already do it for their user; see [Snoozing](#snoozing)).                                                                                                                                               |
+| `node ace inbox:push:vapid`               | Generate a VAPID key pair and print the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file.                                                                                                                                              |
+| `node ace inbox:push:check`               | Check each part of the web push setup and say how to fix each failure; exits with 1 when one fails (warnings do not).                                                                                                                                                            |
+| `node ace inbox:push:test <id>`           | Send a test push to every device of that user (no inbox row) and print each push service's answer (host, status, reason).                                                                                                                                                        |
 
 The three push commands are described in
 [Commands (`inbox:push:*`)](#commands-inboxpush).
@@ -2388,14 +2464,14 @@ an exception handler can tell them apart (`error instanceof errors.E_INBOX_FIELD
 | `E_INBOX_MISSING_TYPE`                             | 500    | A message without `.from(this)` or `.type()` is stored (or imported).                                                                                                                                                                                                                                           |
 | `E_INBOX_MISSING_TARGET`                           | 500    | The `inbox` channel gets a send without targets.                                                                                                                                                                                                                                                                |
 | `E_INBOX_INVALID_CONFIG`                           | 500    | `config/inbox.ts` is wrong (`defineConfig`, at boot), or a `throttle` is configured without `@adonisjs/limiter`, or with a `throttleStore` that `config/limiter.ts` does not have (the provider, at boot).                                                                                                      |
-| `E_INBOX_INVALID_MESSAGE`                          | 500    | `store()` gets a message whose options cannot go together: `collapse()` without `group()`, or with `key()` or `once()`. Nothing is written.                                                                                                                                                                     |
+| `E_INBOX_INVALID_MESSAGE`                          | 500    | `store()` gets a message whose options cannot go together: `collapse()` without `group()`, or with `key()` or `once()`. Nothing is written. Also `unlessReadWithin()` while the message is built: minutes outside 1-10 080, no channel, or `'inbox'`.                                                           |
 | `E_INBOX_OWNER_TOO_LONG`                           | 500    | A notifiable type, notifiable id or tenant id is over 100 characters (any read or write of that inbox).                                                                                                                                                                                                         |
 | `E_INBOX_FIELD_TOO_LONG`                           | 500    | A key, once key, type, category or group is over 255 characters: `store()`, `import()`, `update()`, `InboxMessage.group()`, `mute()` and `unmute()`, before anything is written.                                                                                                                                |
 | `E_INBOX_IMPORT_ID_TAKEN`                          | 500    | `import()` / `importMany()` meets its id on another recipient's row.                                                                                                                                                                                                                                            |
 | `E_INBOX_INVALID_PUSH_SUBSCRIPTION`                | 422    | `inbox.push.subscribe()` gets an endpoint that is not `https`, not on `push.hosts`, too long, with a user name, a port or a fragment, keys that are not a P-256 point and 16 bytes, an expiration time out of range, or an `applicationServerKey` that is not the current VAPID public key. Nothing is written. |
 | `E_INBOX_INVALID_PAUSE`                            | 422    | `inbox.pause()` gets an end that is not a valid date, not in the future, or more than 366 days ahead. Nothing is saved.                                                                                                                                                                                         |
 | `E_INBOX_INVALID_PREFERENCES`                      | 422    | `inbox.setPreferences()` gets notification hours or a time zone it cannot keep (a bad range, over 4 a day, hours on with none in the week, an offset). Nothing is saved.                                                                                                                                        |
-| `E_INBOX_PREFERENCES_BUSY`                         | 503    | A preferences save kept conflicting with other saves of the same person (retried 20 times). Nothing is saved; try again.                                                                                                                                                                                        |
+| `E_INBOX_PREFERENCES_BUSY`                         | 503    | A preferences save kept conflicting with other saves (retried 20 times): of the same person, or on MySQL a neighbouring person's first save, as every save takes row locks, with or without digests. Nothing is saved; try again.                                                                               |
 | `E_INBOX_UNKNOWN_TAB` / `E_INBOX_UNKNOWN_CATEGORY` | 500    | The app's own code passes a tab or category the config does not have (`list()`, `page()`). Request input answers 422 instead.                                                                                                                                                                                   |
 | `E_INBOX_UNAUTHENTICATED`                          | 401    | `inbox.page(ctx)` without a logged-in notifiable.                                                                                                                                                                                                                                                               |
 | `E_INBOX_NO_ROUTER`                                | 500    | `toRoute()` before the app booted.                                                                                                                                                                                                                                                                              |
@@ -4906,9 +4982,10 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   fields). While a day has the focus, its ranges keep the order typed; the
   server's order (sorted) shows when the focus leaves it. A day the server
   refuses, or whose save fails, goes back at once, also while the focus
-  is in it, with the error toast and the reason by the day ("Your
-  notification hours could not be saved." when the server gave none); a
-  refusal reads the table again.
+  is in it, with the error toast. The day says the server's reason when it
+  gave one, and "Your notification hours could not be saved." for typed
+  ranges that went back without one (a day switch or a Remove that failed
+  says only the toast). A refusal reads the table again.
 - While the hours are off, the days stay editable, and a line under the
   title says "These hours apply once notification hours are on."
   (`[data-inbox-hours-off-note]`, the editor's description).
@@ -6934,11 +7011,13 @@ test('a daily billing digest holds the mail and sends it at 08:00; instant mails
   const target = { type: 'users', id: String(user.id), tenantId: null }
   sentMail.clear()
 
-  // Daily: the send is held for the digest, nothing is mailed yet.
+  // Daily: the send is held for the digest; no digest yet, and nothing mailed at once
+  // (assertNoDigestSent sees only digests: the channel's own list sees every mail).
   await inbox.setPreferences(target, { frequencies: { billing: 'daily' } })
   await facteur.notification(InvoicePaid).params({ number: 'INV-8' }).to(user).send()
   await assertHeldForDigest(assert, inbox, target, 'Invoice {number} paid')
   assertNoDigestSent(assert, sentMail, target)
+  assert.lengthOf(sentMail.sent, 0)
 
   // At 08:00 UTC the next day (the zone of a user who saved none), the digest goes.
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
@@ -6956,27 +7035,41 @@ test('a daily billing digest holds the mail and sends it at 08:00; instant mails
 })
 ```
 
-| Helper                                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `assertHeldForDigest(assert, inbox, target, titleOrPredicate, { channel?, times? })` | Fails unless a mail of the target, in its tenant, is held: for a digest, a pause or the hours. A title matches the title as the notification gave it (`'Invoice {number} paid'`) or formatted with its values (`'Invoice INV-8 paid'`); a predicate gets the held item (`InboxHeldItem`: `category`, `digestAt`, `sendAt`, `data`…). `channel` narrows to one channel, `times` asks for that many sends. The message lists what is held instead. |
-| `assertNothingHeldForDigest(assert, inbox, target)`                                  | Fails if anything of the target, in its tenant, is held, naming it. A mail waiting for `unlessReadWithin` is not "held for a digest".                                                                                                                                                                                                                                                                                                            |
-| `assertDigestSent(assert, channel, target, titleOrPredicate?)`                       | Fails unless the `TestChannel` received a digest for the target in its tenant: any, or one listing an item whose title (as sent, as given, or formatted) matches, or that a predicate given `(entry, digest)` accepts. A mail sent at once is not a digest; your subclass's mail is one. The message lists the digests and items sent instead.                                                                                                   |
-| `assertNoDigestSent(assert, channel, target?)`                                       | Fails if the channel received a digest for the target, or without a target for anyone.                                                                                                                                                                                                                                                                                                                                                           |
-| `sendDueDigests(inbox, at)`                                                          | Runs the sender as of `at` (`inbox.digests.sendDue({ now: at })`) and answers what it did. Throws while digests are off.                                                                                                                                                                                                                                                                                                                         |
-| `assertDigestFrequency(assert, inbox, target, category, frequency)`                  | Fails unless the target gets the category with that frequency in its tenant (`instant` until it chose one).                                                                                                                                                                                                                                                                                                                                      |
-| `assertWithinNotificationHours(assert, inbox, target, at?)`                          | Fails unless `at` (now by default) is within the person's hours, in their zone. Hours the person never turned on pass.                                                                                                                                                                                                                                                                                                                           |
-| `assertOutsideNotificationHours(assert, inbox, target, at?)`                         | Fails unless `at` is outside them; fails while the person has not turned them on. The message gives the local time and that day's hours.                                                                                                                                                                                                                                                                                                         |
+| Helper                                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assertHeldForDigest(assert, inbox, target, titleOrPredicate, { channel?, times? })` | Fails unless a mail of the target, in its tenant, is held: for a digest, a pause or the hours. A title matches the title as the notification gave it (`'Invoice {number} paid'`) or formatted with its values (`'Invoice INV-8 paid'`); a predicate gets the held item (`InboxHeldItem`: `category`, `digestAt`, `sendAt`, `data`…). `channel` narrows to one channel, `times` asks for that many sends (not digest lines). The message lists what is held instead. |
+| `assertNothingHeldForDigest(assert, inbox, target)`                                  | Fails if anything of the target, in its tenant, is held, naming it. A mail waiting for `unlessReadWithin` is not "held for a digest".                                                                                                                                                                                                                                                                                                                               |
+| `assertDigestSent(assert, channel, target, titleOrPredicate?)`                       | Fails unless the `TestChannel` received a digest for the target in its tenant: any, or one listing an item whose title (as sent, as given, or formatted) matches, or that a predicate given `(entry, digest)` accepts. A mail sent at once is not a digest; your subclass's mail is one. The message lists the digests and items sent instead.                                                                                                                      |
+| `assertNoDigestSent(assert, channel, target?)`                                       | Fails if the channel received a digest for the target, or without a target for anyone.                                                                                                                                                                                                                                                                                                                                                                              |
+| `sendDueDigests(inbox, at)`                                                          | Runs the sender as of `at` (`inbox.digests.sendDue({ now: at })`) and answers what it did. Throws while digests are off.                                                                                                                                                                                                                                                                                                                                            |
+| `assertDigestFrequency(assert, inbox, target, category, frequency)`                  | Fails unless the target gets the category with that frequency in its tenant (`instant` until it chose one).                                                                                                                                                                                                                                                                                                                                                         |
+| `assertWithinNotificationHours(assert, inbox, target, at?)`                          | Fails unless `at` (now by default) is within the person's hours, in their zone. Hours the person never turned on pass.                                                                                                                                                                                                                                                                                                                                              |
+| `assertOutsideNotificationHours(assert, inbox, target, at?)`                         | Fails unless `at` is outside them; fails while the person has not turned them on. The message gives the local time and that day's hours.                                                                                                                                                                                                                                                                                                                            |
 
 So that a misconfigured test cannot pass, they fail while the feature they
-check is off (`digests`, or `notificationHours`), and for a category that
-is not in the table or offers no digest. Two more things to know:
+check is off (`digests`, or `notificationHours`); `assertDigestFrequency`
+also fails for a category that is not in the table or offers no digest.
+More things to know:
 
 - Held times follow the real clock in an app test: hold, then call
   `sendDueDigests()` with a time past the digest (the next full hour, or
   `time` the next day in the person's zone).
 - A digest is told apart in the `TestChannel` by a mark the package's
   digest class puts on each message it builds, also through your
-  subclass's own `asMailMessage()` or `renderMail()`.
+  subclass's own `asMailMessage()` or `renderMail()`, a method or a class
+  field.
+- `times` counts held **sends**, not digest lines: two sends of one
+  `key()` (or of one collapsed thread) are 2 held sends and one line of the
+  digest.
+- A held title is matched as the notification gave it, untranslated: an
+  app whose titles are translation keys asserts the key
+  (`'users.notifications.member_invited.title'`). Its `{actors}` is the one
+  actor the send carried, where `assertDigestSent` reads the row's
+  ("Sophie and 2 others").
+- The helpers judge by the clock they are given, and the sender by the
+  process clock read at each call: an app test that fakes `Date` (sinon's
+  `useFakeTimers({ toFake: ['Date'] })`) drives its own scheduler, which
+  calls `sendDue()` without a time.
 
 ## Differences from inertiaui/notifications
 

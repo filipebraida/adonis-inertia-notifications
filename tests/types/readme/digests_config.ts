@@ -4,18 +4,11 @@
  * tagged `<!-- mirror: tests/types/readme/<this file> -->` by
  * tests/readme_mirrors.spec.ts. Never executed.
  */
-interface UserRow {
-  id: number
-  locale: string | null
-  timezone: string | null
-  notificationTargets(): Record<string, unknown>
-}
-declare const User: { find(id: string): Promise<UserRow | null> }
-declare const env: { get(key: 'APP_URL'): string }
-
 // #region readme
 // config/inbox.ts
 import { defineConfig } from 'adonis-inertia-notifications'
+import env from '#start/env' // APP_URL: Env.schema.string({ format: 'url', tld: false })
+import User from '#models/user'
 
 export default defineConfig({
   categories: {

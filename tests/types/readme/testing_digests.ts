@@ -45,11 +45,13 @@ test('a daily billing digest holds the mail and sends it at 08:00; instant mails
   const target = { type: 'users', id: String(user.id), tenantId: null }
   sentMail.clear()
 
-  // Daily: the send is held for the digest, nothing is mailed yet.
+  // Daily: the send is held for the digest; no digest yet, and nothing mailed at once
+  // (assertNoDigestSent sees only digests: the channel's own list sees every mail).
   await inbox.setPreferences(target, { frequencies: { billing: 'daily' } })
   await facteur.notification(InvoicePaid).params({ number: 'INV-8' }).to(user).send()
   await assertHeldForDigest(assert, inbox, target, 'Invoice {number} paid')
   assertNoDigestSent(assert, sentMail, target)
+  assert.lengthOf(sentMail.sent, 0)
 
   // At 08:00 UTC the next day (the zone of a user who saved none), the digest goes.
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)

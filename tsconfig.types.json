@@ -13,7 +13,9 @@
       // The testing example imports the test channel from the app's config.
       "#config/notifications": ["./tests/types/readme/test_channel.ts"],
       // The push examples read the app's environment.
-      "#start/env": ["./tests/types/start_env.ts"]
+      "#start/env": ["./tests/types/start_env.ts"],
+      // The digests examples read the app's user model.
+      "#models/user": ["./tests/types/user_model.ts"]
     }
   },
   "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
