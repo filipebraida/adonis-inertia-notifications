@@ -161,9 +161,14 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown;
  *   `null`. A write that fails sends the channel at once and is logged
  *   with identifiers only. Without `digests` nothing new is read or written.
  *   `withInboxRules(Base, { hold: false })` never holds the class's
- *   channels: use it for a class sent with its own mail target through
- *   `.via({ mail: {...} })`, which the hold cannot see (a held mail goes to
- *   the owner's own address in their digest).
+ *   channels. A send that names its own target for a held channel
+ *   (`.via({ mail: {...} })`) sends that channel at once, not held: the
+ *   held builder reads the targets from Facteur's
+ *   `facteur:notification:sending` event on the app's emitter (as
+ *   `@facteurjs/adonisjs` wires it). Where that event does not reach the
+ *   app's emitter (another emitter, or the event faked) the target is not
+ *   seen and the mail is held for the owner's own address: use
+ *   `{ hold: false }` for such a class.
  * - Waiting (`InboxMessage.unlessReadWithin(minutes, channels)`, Task 8
  *   of Stage 6, decision 8): with `digests`, a waiting channel that is on
  *   is held like the others, marked `unlessRead`: in the category's digest
@@ -524,9 +529,17 @@ async function holdChannels(
   const sendId = v7()
   message[MARK_SEND_ID](sendId)
   const inInbox = inboxAllowed(plan.verdicts)
+  await watchSending(notification)
   for (const [name, channel, decision, again] of held) {
     const original = (notification as Record<string, (...args: unknown[]) => unknown>)[name]
     replaceBuilder(notification, name, async (...args: unknown[]) => {
+      // A target of the send's own (`.via({ mail: {...} })`) is not the
+      // owner's: held, it would go to the owner's address in their digest
+      // and the address named would get nothing (final review, ruling on
+      // Task 5 I-2). Sent at once instead.
+      if (await namedOtherTarget(notification, channel)) {
+        return original.apply(notification, args)
+      }
       try {
         await manager.hold(
           owner,
@@ -559,6 +572,68 @@ async function holdChannels(
         return original.apply(notification, args)
       }
     })
+  }
+}
+
+/** Facteur's "sending" event: the channels it resolved for a send, targets included. */
+const SENDING_EVENT = 'facteur:notification:sending'
+type ResolvedChannels = Record<string, { target?: unknown } | undefined>
+/** The sends whose held builders ask for their resolved targets. */
+const watched = new WeakSet<object>()
+/** What Facteur's "sending" event said of each watched send. */
+const resolvedOf = new WeakMap<object, ResolvedChannels>()
+/** The emitters listened to, once each. */
+const listening = new WeakSet<object>()
+
+/**
+ * Watches the send for Facteur's "sending" event (final review, ruling on
+ * Task 5 I-2): `shouldSend()` runs before Facteur resolves the channels and
+ * never sees `.via()`, but the event, emitted on the app's emitter (as
+ * `@facteurjs/adonisjs` wires it) before any builder runs, carries each
+ * channel's target. Listened to once per emitter. Without the app's
+ * emitter (or with the event faked) nothing is seen and the hold is as
+ * before.
+ */
+async function watchSending(notification: object): Promise<void> {
+  watched.add(notification)
+  try {
+    const emitter = (await app.container.make('emitter')) as unknown as {
+      on(event: string, listener: (data: unknown) => void): unknown
+    }
+    if (listening.has(emitter)) return
+    listening.add(emitter)
+    emitter.on(SENDING_EVENT, (data) => {
+      const event = data as { notification?: unknown; resolvedChannels?: unknown } | undefined
+      const sent = event?.notification
+      if (typeof sent !== 'object' || sent === null || !watched.has(sent)) return
+      if (typeof event?.resolvedChannels !== 'object' || event.resolvedChannels === null) return
+      resolvedOf.set(sent, event.resolvedChannels as ResolvedChannels)
+    })
+  } catch {
+    // No emitter: the targets are not seen, the hold is as before.
+  }
+}
+
+/**
+ * Whether Facteur resolved `channel` of this send to a target other than
+ * the notifiable's own (a `.via({ [channel]: {...} })`). The builder runs
+ * before the event's listeners (they wait a tick), so one turn of the
+ * event loop is let go first. Not seen, or not comparable: `false`.
+ */
+async function namedOtherTarget(notification: object, channel: string): Promise<boolean> {
+  if (!resolvedOf.has(notification)) await new Promise((resolve) => setImmediate(resolve))
+  const resolved = resolvedOf.get(notification)
+  if (resolved === undefined) return false
+  const target = resolved[channel]?.target
+  const self = notification as unknown as {
+    notifiable?: { notificationTargets?(): Record<string, unknown> | undefined }
+  }
+  try {
+    const own = self.notifiable?.notificationTargets?.()?.[channel] ?? null
+    if (target === own) return false
+    return JSON.stringify(target ?? null) !== JSON.stringify(own)
+  } catch {
+    return false
   }
 }
 

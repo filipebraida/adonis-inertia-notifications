@@ -965,6 +965,67 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
+  // Final review, ruling on Task 5 I-2. Fails if a holding class sent with
+  // its own mail target through `.via()` holds that mail: it would go, in
+  // the owner's digest, to the owner's own address, and the address named
+  // would get nothing. Facteur's "sending" event names the target.
+  test('a holding class sent with its own .via() mail target mails it at once', async ({
+    assert,
+  }) => {
+    const { facteur, manager, items, mail, rows } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .via({ inbox: true, mail: { to: 'billing@acme.test' } } as any)
+      .send()
+    assert.deepEqual(
+      mail.sent.map((sent) => sent.targets),
+      [{ to: 'billing@acme.test' }]
+    )
+    assert.lengthOf(await items(), 0)
+    assert.lengthOf(await rows(), 1)
+
+    // The notifiable's own target, named or through `true`: held as usual.
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .via({ inbox: true, mail: true } as any)
+      .send()
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .via({ inbox: true, mail: member.notificationTargets().mail } as any)
+      .send()
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+    assert.lengthOf(mail.sent, 1)
+    assert.lengthOf(await items(), 3)
+  })
+
+  // The same through Facteur's driver batching, which resolves the
+  // channels on another path.
+  test('the .via() mail target is seen with useDriverBatching() too', async ({ assert }) => {
+    const { facteur, manager, items, mail } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .via({ inbox: true, mail: { to: 'billing@acme.test' } } as any)
+      .useDriverBatching()
+      .send()
+    assert.deepEqual(
+      mail.sent.map((sent) => sent.targets),
+      [{ to: 'billing@acme.test' }]
+    )
+    assert.lengthOf(await items(), 0)
+  })
+
   // Fails if opting out of holding also drops the other rules: a paused
   // person still gets the arrival quietly, a switched-off mail is still skipped.
   test('{ hold: false } keeps the quiet arrival and the preferences', async ({ assert }) => {

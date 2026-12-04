@@ -204,6 +204,9 @@ export async function holdApp(
   const facteur = new Facteur({
     channels: { inbox: await inboxChannel().resolver(app), mail } as any,
     discoverer: { searchDirectory: new URL('../fixtures/notifications/', import.meta.url) },
+    // The app's emitter, as @facteurjs/adonisjs gives it: the mixin reads
+    // the targets Facteur resolved from its "sending" event.
+    emitter: (await app.container.make('emitter')) as any,
   })
 
   const logged: Array<{ level: string; args: unknown[] }> = []
