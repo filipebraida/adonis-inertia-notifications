@@ -583,8 +583,10 @@ test.group('sendDue | failures', (group) => {
     }
     await app.manager.hold(owner('101'), heldItem(v7()), null)
 
-    assert.include(await app.sendDue(THURSDAY_8), { owners: 100, failed: 100, sent: 0 })
-    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 1 })
+    // The failing batch waits a minute; the next batch of the same call
+    // (Task 6 review m-2) reaches the 101st.
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 101, failed: 100, sent: 1 })
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 0 })
     assert.deepEqual(
       app.digests().map((mail) => mail.to),
       ['101@x.test']
