@@ -135,7 +135,7 @@ export class AnnouncementManager {
   /** Test hook: runs between prune's choice of the rows and their lock. */
   #afterPruneChoice: (() => Promise<void>) | null = null
   /** States deleted per transaction of prune (a test hook makes it small). */
-  #pruneStateBatch = STATE_BATCH
+  #stateBatch = STATE_BATCH
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -161,8 +161,8 @@ export class AnnouncementManager {
       setAfterPruneChoice: (hook: (() => Promise<void>) | null) => {
         this.#afterPruneChoice = hook
       },
-      setPruneStateBatch: (size: number) => {
-        this.#pruneStateBatch = size
+      setStateBatch: (size: number) => {
+        this.#stateBatch = size
       },
     }
   }
@@ -334,33 +334,55 @@ export class AnnouncementManager {
 
   /**
    * Withdraws an announcement, found by its id or its key, from everyone:
-   * each person's state, then the announcement, in one transaction (no
-   * reliance on the foreign key's cascade, which SQLite applies only with
-   * its pragma). `false` when no announcement has that id or key.
+   * each person's state, then the announcement (no reliance on the
+   * foreign key's cascade, which SQLite applies only with its pragma).
+   * `false` when no announcement has that id or key.
+   *
+   * As `prune()` does, the states go in transactions of at most
+   * `STATE_BATCH`, each locking the row first, and the row in the last one
+   * (Final review A, m-5): no lock is held through one unbounded delete.
+   * An announcement withdrawn by someone else between two batches ends
+   * gone all the same; this call then answers `false`.
    */
   async withdraw(idOrKey: string): Promise<boolean> {
     this.#settings()
     const write = this.db.connection(undefined, { mode: 'write' })
-    const removed = await write.transaction(async (trx) => {
-      // Locked before anything is deleted: a person's action holding the
-      // row (shared) is waited for, and its state removed below; one that
-      // comes later waits, then finds nothing to write. Found first without
-      // a lock, then locked by its id: on MySQL a locking read that finds
-      // nothing (an id that is a key, a key that is not there) locks the
-      // gap, which would hold every publish up meanwhile.
-      const seen = await this.#lookup(trx, idOrKey)
-      if (seen === null) return null
-      const found = isSqlite(trx)
-        ? seen
-        : await this.#query(trx).where('id', seen.id).forUpdate().first()
-      if (found === null) return null
-      await trx
-        .from(this.config.announcementStatesTable)
-        .where('announcement_id', found.id)
-        .delete()
-      await trx.from(this.config.announcementsTable).where('id', found.id).delete()
-      return found
-    })
+    // Found first without a lock, then locked by its id in each
+    // transaction: on MySQL a locking read that finds nothing (an id that
+    // is a key, a key that is not there) locks the gap, which would hold
+    // every publish up meanwhile.
+    const seen = await this.#lookup(write, idOrKey)
+    if (seen === null) return false
+    const batch = this.#stateBatch
+    let removed: InboxAnnouncement | null = null
+    for (;;) {
+      const step = await write.transaction(async (trx) => {
+        // Locked before anything is deleted: a person's action holding the
+        // row (shared) is waited for, and its state removed below; one that
+        // comes later waits, then finds nothing to write.
+        const found = isSqlite(trx)
+          ? await this.#query(trx).where('id', seen.id).first()
+          : await this.#query(trx).where('id', seen.id).forUpdate().first()
+        if (found === null) return { done: true, removed: null }
+        const keys = trx
+          .from(this.config.announcementStatesTable)
+          .where('announcement_id', found.id)
+          .select('announcement_id', 'notifiable_type', 'notifiable_id')
+          .orderBy(['notifiable_type', 'notifiable_id'])
+          .limit(batch)
+        if (!isSqlite(trx)) keys.forUpdate()
+        const rows = (await keys) as Array<Record<string, unknown>>
+        await deleteStates(trx, this.config.announcementStatesTable, rows)
+        // A full batch: more may be left, for the next transaction.
+        if (rows.length === batch) return { done: false, removed: null }
+        await trx.from(this.config.announcementsTable).where('id', found.id).delete()
+        return { done: true, removed: found }
+      })
+      if (step.done) {
+        removed = step.removed
+        break
+      }
+    }
     if (removed === null) return false
     await this.#announce({ event: 'announcement', id: removed.id, action: 'withdrawn' }, [
       removed.tenantId,
@@ -410,7 +432,7 @@ export class AnnouncementManager {
     const chosen = idsOf(await due(write.from(table).select('id') as AnnouncementQuery))
     await this.#afterPruneChoice?.()
 
-    const batch = this.#pruneStateBatch
+    const batch = this.#stateBatch
     let removed = 0
     for (let i = 0; i < chosen.length; i += CHUNK) {
       let pending = chosen.slice(i, i + CHUNK)

@@ -650,6 +650,52 @@ test.group('announcements | update, withdraw, find', (group) => {
   // Task 4's note for Task 6. Fails if withdraw locks a read by the key
   // (or by an id that is not there): on MySQL a locking read that finds
   // nothing locks the gap, and holds every publish up for the withdrawal.
+  // Final review A, m-5. Fails if withdraw deletes every state of an
+  // announcement in one statement under the row's lock (500 000 readers:
+  // one long delete holding next-key locks), as prune no longer does.
+  test('withdraw deletes the states in bounded batches, each after the lock on the row', async ({
+    assert,
+  }) => {
+    const { db, manager, rows, states, addState } = await setup()
+    const gone = await manager.announcements.publish(InboxMessage.make('gone'))
+    const kept = await manager.announcements.publish(InboxMessage.make('kept'))
+    for (const id of ['1', '2', '3', '4', '5']) {
+      await addState(gone.id, { type: 'users', id, tenantId: null }, null)
+    }
+    await addState(kept.id, me, null)
+    manager.announcements[INBOX_TEST_HOOKS]().setStateBatch(2)
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      assert.isTrue(await manager.announcements.withdraw(gone.id))
+    } finally {
+      knex.off('query', listener)
+    }
+    const left = await rows()
+    assert.deepEqual(
+      left.map((row) => row.id),
+      [kept.id]
+    )
+    const leftStates = await states()
+    assert.deepEqual(
+      leftStates.map((row) => row.announcement_id),
+      [kept.id]
+    )
+    const deletes = queries.filter((sql) => /^delete from .inbox_announcement_states. /i.test(sql))
+    assert.lengthOf(deletes, 3, queries.join('\n'))
+    if (DIALECT === 'sqlite') return
+    let locked = false
+    for (const sql of queries) {
+      if (/from .inbox_announcements. .*for update/i.test(sql)) locked = true
+      if (/^delete from .inbox_announcement_states. /i.test(sql)) {
+        assert.isTrue(locked, queries.join('\n'))
+        locked = false
+      }
+    }
+  })
+
   test('withdraw by key locks the row found, by its id only', async ({ assert }) => {
     const { db, manager } = await setup()
     const keyed = await manager.announcements.publish(InboxMessage.make('keyed'), { key: 'k' })

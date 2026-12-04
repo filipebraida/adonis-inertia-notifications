@@ -223,7 +223,7 @@ test.group('announcements | prune', (group) => {
       await addState(ended, { type: 'users', id, tenantId: null })
     }
     await addState(live, me)
-    manager.announcements[INBOX_TEST_HOOKS]().setPruneStateBatch(2)
+    manager.announcements[INBOX_TEST_HOOKS]().setStateBatch(2)
     setNow(T0 + 60 * SECOND)
 
     let pruned = -1
