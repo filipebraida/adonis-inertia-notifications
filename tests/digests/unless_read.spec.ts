@@ -7,7 +7,12 @@ import { inboxChannel } from '../../src/inbox/inbox_channel.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
-import { INBOX_TEST_HOOKS, MARK_CRITICAL } from '../../src/inbox/internal.js'
+import {
+  INBOX_TEST_HOOKS,
+  MARK_CRITICAL,
+  MARK_INBOX_VERDICT,
+  MARK_SEND_ID,
+} from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import { redeliveryScope } from '../../src/digests/redelivery.js'
@@ -214,6 +219,33 @@ test.group('unlessReadWithin | push', (group) => {
     const pushed = pushedTo(phone)
     assert.lengthOf(pushed, 1)
     assert.equal(pushed[0].notification.data.id, later!.id)
+  })
+
+  // Task 9 review m-5. Fails if two sends of one key, stored in the other
+  // order than their send ids were minted (the row then takes a third id),
+  // both push when their waits end: one push for the row, the later send's.
+  test('two sends of one key stored in the other order: exactly one push', async ({ assert }) => {
+    const { manager, device, pushedTo, sendDue } = await pushWaits()
+    const phone = await device(me)
+    const a = v7()
+    const b = v7()
+    const sent = (title: string, id: string) => {
+      const message = comment(title).key('k').unlessReadWithin(30, ['push'])
+      message[MARK_INBOX_VERDICT](me, true)
+      message[MARK_SEND_ID](id)
+      return message
+    }
+    // B (the later send) is stored first, then A.
+    await manager.store(me, sent('B', b))
+    const row = await manager.store(me, sent('A', a))
+    assert.notEqual(row!.id, a)
+    assert.notEqual(row!.id, b)
+    await manager.push.settled()
+
+    await sendDue('2027-01-13T10:31:00Z')
+    const pushed = pushedTo(phone)
+    assert.lengthOf(pushed, 1)
+    assert.equal(pushed[0].notification.data.id, row!.id)
   })
 
   // Task 8 review I-1. Fails if a row woken from snooze during the wait

@@ -1273,7 +1273,17 @@ export class InboxManager {
       // The owner's push column is off (the mixin's verdict): nothing to hold.
       if (pushVerdict === false) return
       // Written after the commit, by this same hook: `settled()` waits for it.
-      this.push.track(this.#holdPush(target, row, job, wait, dispatch, message.isMention()))
+      this.push.track(
+        this.#holdPush(
+          target,
+          row,
+          job,
+          wait,
+          dispatch,
+          message.isMention(),
+          sendIdFor(target, message)
+        )
+      )
     } catch (error) {
       this.#reportPush(error)
     }
@@ -1329,15 +1339,20 @@ export class InboxManager {
     job: PushJob,
     minutes: number,
     dispatch: () => void,
-    mention: boolean
+    mention: boolean,
+    sendId: string | null
   ): Promise<void> {
     try {
       if (!(await this.push.hasDevices(target))) return
       await this.#hold(
         target,
         {
-          // One push per row: a later send under the same key is another row.
-          sendId: row.id,
+          // One push per send, linked by the send's id when it has one (the
+          // row holds it, as its id or a previous one): of two sends of one
+          // key stored in the other order, the earlier one is then seen as
+          // superseded, and the row pushes once (Task 9 review m-5).
+          // Without one, the row's id: a later send is another row.
+          sendId: sendId ?? row.id,
           kind: 'push',
           channel: PUSH_CHANNEL,
           category: row.category,
