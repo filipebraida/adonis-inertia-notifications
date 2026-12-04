@@ -193,6 +193,21 @@ function laterSendOf(link: HeldLink, sendId: string, channel: string): string | 
   return typeof newest === 'string' && newest > sendId ? newest : null
 }
 
+/** A held item as evidence that a later send of a row waits on a channel. */
+type HeldSend = { sendId: string; channel: string; key: string | null }
+
+/**
+ * Whether `other`, held, is a later send of the row `item` was linked to,
+ * on the same channel (Task 12 review M-1): the same key, or a send id the
+ * row took (its id, or one of its earlier ids: a key replacement or a
+ * collapse). Not the group alone: two rows of one thread share it.
+ */
+function takesOver(other: HeldSend, item: HeldItem, row: InboxNotification): boolean {
+  if (other.channel !== item.channel || other.sendId <= item.sendId) return false
+  if (item.key !== null && other.key === item.key) return true
+  return other.sendId === row.id || (row.collapsed?.ids ?? []).includes(other.sendId)
+}
+
 function affected(result: unknown): number {
   return Number(Array.isArray(result) ? result[0] : result) || 0
 }
@@ -1204,23 +1219,22 @@ export class DigestManager {
     }
     // A waiting mail that a later send of its key or group took over (REF
     // `supersedes`): only a later send (Task 8 review I-1), and only on
-    // evidence (Task 11 review I-1): that send's own mail is held on the
-    // same channel, so it goes at its own time. Without it (the later send
-    // left the mail out through `.via()` or Facteur's own preferences, or
-    // mailed at once), the waiting mail goes: two mails rather than none.
-    const later = new Map<number, string>()
-    for (const item of held) {
+    // evidence (Task 11 review I-1): a later send of the same row has its
+    // own mail held on the same channel, so it goes at its own time. The
+    // evidence is the held rows themselves (Task 12 review M-1): a still
+    // later send that mailed nothing does not hide it. Without it (the
+    // later sends left the mail out through `.via()` or Facteur's own
+    // preferences, mailed at once, or their held mail already went), the
+    // waiting mail goes: two mails rather than none.
+    const later = held.filter((item) => {
       const link = item.kind === 'redeliver' && item.inInbox ? links.get(item.sendId) : undefined
-      const send = link === undefined ? null : laterSendOf(link, item.sendId, item.channel)
-      if (send !== null) later.set(item.id, send)
-    }
-    const evidence =
-      later.size === 0
-        ? new Set<string>()
-        : await this.#heldSends(client, owner, [...new Set(later.values())])
+      return link !== undefined && laterSendOf(link, item.sendId, item.channel) !== null
+    })
+    const evidence = later.length === 0 ? [] : await this.#laterHeld(client, owner, later)
     const superseded = (item: HeldItem) => {
-      const send = later.get(item.id)
-      return send !== undefined && evidence.has(`${send} ${item.channel}`)
+      if (!later.includes(item)) return false
+      const row = (links.get(item.sendId) as { row: InboxNotification }).row
+      return evidence.some((other) => takesOver(other, item, row))
     }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
@@ -1255,20 +1269,27 @@ export class DigestManager {
     return kept
   }
 
-  /** The sends among `sendIds` that still have a held item, as `"<sendId> <channel>"`. */
-  async #heldSends(
+  /** The owner's held items, on the channels of `items`, sent after the oldest of them. */
+  async #laterHeld(
     client: QueryClientContract,
     owner: NotifiableRef,
-    sendIds: string[]
-  ): Promise<Set<string>> {
+    items: HeldItem[]
+  ): Promise<HeldSend[]> {
+    const oldest = items.reduce(
+      (min, item) => (item.sendId < min ? item.sendId : min),
+      items[0].sendId
+    )
     const rows = await client
       .from(this.config.digestTable)
       .where(ownerScope(owner))
-      .whereIn('send_id', sendIds)
-      .select('send_id', 'channel')
-    return new Set(
-      rows.map((row: { send_id: string; channel: string }) => `${row.send_id} ${row.channel}`)
-    )
+      .whereIn('channel', [...new Set(items.map((item) => item.channel))])
+      .where('send_id', '>', oldest)
+      .select('send_id', 'channel', 'item_key')
+    return rows.map((row: { send_id: string; channel: string; item_key: string | null }) => ({
+      sendId: row.send_id,
+      channel: row.channel,
+      key: row.item_key ?? null,
+    }))
   }
 
   async #sendChannel(

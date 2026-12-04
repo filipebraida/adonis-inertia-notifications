@@ -883,6 +883,33 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
+  // Task 12 review M-1. Fails if a third send that mails nothing (here
+  // `.via({ inbox: true })`) hides the second send, whose mail waits: the
+  // evidence is the held rows, not the row's newest send, so S1 is dropped
+  // and only S2 goes.
+  test('a third send that mails nothing: the second send still takes over, one mail', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, key: 'k' })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.send({ n: 2, key: 'k' })
+    app.setNow('2027-01-13T10:20:00Z')
+    await app.facteur
+      .notification(Reply)
+      .params({ n: 3, key: 'k' })
+      .to(person('1'))
+      .via({ inbox: true })
+      .send()
+    assert.lengthOf(await app.rows(), 1)
+    assert.lengthOf(await app.items(), 2)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 1 })
+    assert.deepEqual(app.subjects(), [])
+    assert.include(await app.sendDue('2027-01-13T10:41:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 2'])
+  })
+
   // Task 11 review I-1, the documented cost. Fails if a later send of the
   // key that mailed at once (here `critical`, which never waits) drops the
   // waiting mail: without a held mail of that send as evidence, both go.
