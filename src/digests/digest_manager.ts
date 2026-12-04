@@ -988,8 +988,17 @@ export class DigestManager {
    */
   async #forgetSent(context: RunContext, owner: NotifiableRef, items: HeldItem[], channel: string) {
     try {
-      await this.#beforeForget?.()
-      await this.#forget(context, items)
+      // A deadlock (a reschedule's lock, say) runs the delete again (Task 7
+      // review m-7): kept, the claim would send it again after the lease.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.#beforeForget?.()
+          await this.#forget(context, items)
+          break
+        } catch (error) {
+          if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
+        }
+      }
     } catch (error) {
       this.#log(
         'error',

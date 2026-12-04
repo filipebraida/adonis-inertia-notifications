@@ -339,3 +339,30 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.include(await app.sendDue('2027-01-14T08:07:00Z'), { sent: 1 })
   })
 })
+
+// Task 7 review m-7. Fails if a deadlock on the delete after a send keeps
+// the claim (the digest would go again once the lease ends) instead of
+// running the delete again.
+test.group('sendDue | forgetting after a deadlock', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  test('a deadlock on the delete after a send runs it again', async ({ assert }) => {
+    const app = await heldFor(['1'])
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let calls = 0
+    hooks.beforeForget(async () => {
+      if (++calls === 1) {
+        throw Object.assign(new Error('deadlock detected'), { code: '40P01' })
+      }
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+    assert.equal(calls, 2)
+    assert.deepEqual(await app.items(), [])
+    assert.include(await app.sendDue('2027-01-14T08:30:00Z'), { owners: 0 })
+    assert.lengthOf(app.digests(), 1)
+  })
+})
