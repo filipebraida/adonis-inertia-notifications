@@ -1456,6 +1456,32 @@ test.group('defineConfig | notificationHours', () => {
     assert.isNull(defineConfig({ notificationHours: false }).notificationHours)
   })
 
+  // Re-review Minor 5. Fails if the message names "at least one category"
+  // when the categories exist but none offers a channel of the table, or
+  // adds the hours line on top of a preferences block that is itself wrong.
+  test('the preferences error names the real gap, and only once', ({ assert }) => {
+    const refused = (config: InboxConfig) => {
+      try {
+        defineConfig(config)
+      } catch (error: any) {
+        if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
+        return error.message as string
+      }
+      throw new Error(`accepted ${JSON.stringify(config)}`)
+    }
+    assert.include(
+      refused({
+        categories: { billing: { label: 'Billing', channels: [] } },
+        preferences: { channels: { mail: { label: 'Email' } } },
+        notificationHours: {},
+      }),
+      'with a category that offers one of its channels'
+    )
+    const wrong = refused({ preferences: { channels: 42 } as any, notificationHours: {} })
+    assert.include(wrong, '"preferences.channels" must be an object')
+    assert.notInclude(wrong, 'notificationHours')
+  })
+
   test('takes the given days over the defaults', ({ assert }) => {
     const config = defineConfig({
       ...WITH_TABLE,

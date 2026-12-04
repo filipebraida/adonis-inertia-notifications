@@ -776,7 +776,8 @@ export function hoursDayProblem(key: string, ranges: unknown): string | null {
  */
 function resolveNotificationHours(
   hours: InboxConfig['notificationHours'] | null,
-  preferences: ResolvedInboxPreferences | null
+  preferences: ResolvedInboxPreferences | null,
+  preferencesInvalid = false
 ): {
   notificationHours: ResolvedInboxNotificationHours | null
   problems: string[]
@@ -789,10 +790,12 @@ function resolveNotificationHours(
     return { notificationHours: null, problems: ['"notificationHours" must be false or { days? }'] }
   }
   if (preferences === null) {
+    // A wrong preferences block is said once, by its own problems.
+    if (preferencesInvalid) return { notificationHours: null, problems: [] }
     return {
       notificationHours: null,
       problems: [
-        '"notificationHours" needs "preferences": a person turns their hours on in the preferences table (its routes and editor), so without one nobody ever could; configure "preferences" with at least one category, or set "notificationHours" to false',
+        '"notificationHours" needs "preferences": a person turns their hours on in the preferences table (its routes and editor), so without one nobody ever could; configure "preferences" with a category that offers one of its channels, or set "notificationHours" to false',
       ],
     }
   }
@@ -1017,7 +1020,8 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   const { digests, problems: digestProblems } = resolveDigests(config, preferences)
   const { notificationHours, problems: hoursProblems } = resolveNotificationHours(
     config.notificationHours,
-    preferences
+    preferences,
+    preferenceProblems.length > 0
   )
   const timezoneOf = config.timezoneOf ?? null
   const timezoneOfProblems =
