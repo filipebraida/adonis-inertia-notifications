@@ -17,6 +17,7 @@ import {
   E_INBOX_INVALID_PAUSE,
   E_INBOX_INVALID_PREFERENCES,
   E_INBOX_MISSING_TYPE,
+  E_INBOX_PREFERENCES_BUSY,
   E_INBOX_UNAUTHENTICATED,
   E_INBOX_UNKNOWN_CATEGORY,
   E_INBOX_UNKNOWN_TAB,
@@ -566,6 +567,17 @@ const COLLAPSE_ATTEMPTS = 5
 
 /** How many attempts in all, waits included, before a delivery opens a window of its own. */
 const COLLAPSE_ATTEMPTS_MAX = 100
+
+/**
+ * How many times a save of preferences runs, in all, on a deadlock or a
+ * serialization failure (Task 5 review m-6), each after a short jittered
+ * wait ({@link SAVE_BACKOFF_MS} times the attempt, at most); past that the
+ * caller gets `E_INBOX_PREFERENCES_BUSY`.
+ */
+export const SAVE_ATTEMPTS = 20
+
+/** The longest wait before the second attempt of a save, in ms (it grows with each). */
+const SAVE_BACKOFF_MS = 10
 
 /**
  * An actor key as a collapsed row keeps it: 16 hex characters of its
@@ -2840,7 +2852,11 @@ export class InboxManager {
         break
       } catch (error) {
         const retried = isDeadlock(error) || isSerializationFailure(error)
-        if (!retried || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+        if (!retried) throw error
+        if (attempt >= SAVE_ATTEMPTS) throw new E_INBOX_PREFERENCES_BUSY([], { cause: error })
+        // Jittered: two saves that collided do not collide again in step.
+        const wait = Math.ceil(Math.random() * SAVE_BACKOFF_MS * attempt)
+        await new Promise((resolve) => setTimeout(resolve, wait))
       }
     }
     const { stored, changes, frequencies, hours, zoneNow: savedZoneNow } = outcome

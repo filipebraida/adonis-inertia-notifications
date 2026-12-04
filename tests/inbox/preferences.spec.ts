@@ -1,7 +1,7 @@
 import { test } from '@japa/runner'
 
 import { defineConfig } from '../../src/define_config.js'
-import { InboxManager } from '../../src/inbox/inbox_manager.js'
+import { InboxManager, SAVE_ATTEMPTS } from '../../src/inbox/inbox_manager.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
@@ -1653,4 +1653,34 @@ test.group('Preferences | saving, Task 5 review fixes', (group) => {
     assert.deepEqual(await rows(), ['*/mail=true', 'billing/mail=true', 'product/inbox=false'])
     assert.lengthOf(events, 0)
   })
+
+  // m-6: fails if a save that keeps conflicting retries without pause or
+  // forever, or the caller gets the database's raw 40001.
+  test('a save that keeps conflicting stops with a clear error, after a backoff', async ({
+    assert,
+  }) => {
+    const { manager, rows } = await setup()
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    let attempts = 0
+    hooks.setAfterSettingsSaved(async () => {
+      attempts++
+      throw Object.assign(new Error('could not serialize access'), { code: '40001' })
+    })
+    const started = Date.now()
+    try {
+      await assert.rejects(
+        () => manager.setPreferences(me, { preferences: { billing: { mail: false } } }),
+        /could not be saved/
+      )
+      const error = await manager
+        .setPreferences(me, { preferences: { billing: { mail: false } } })
+        .catch((e) => e)
+      assert.equal(error.code, 'E_INBOX_PREFERENCES_BUSY')
+    } finally {
+      hooks.setAfterSettingsSaved(null)
+    }
+    assert.equal(attempts, 2 * SAVE_ATTEMPTS)
+    assert.isAbove(Date.now() - started, SAVE_ATTEMPTS * 2)
+    assert.deepEqual(await rows(), [])
+  }).timeout(20_000)
 })

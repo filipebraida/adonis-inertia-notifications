@@ -140,3 +140,14 @@ export const E_INBOX_INVALID_PUSH_SUBSCRIPTION = createError<[string]>(
   'E_INBOX_INVALID_PUSH_SUBSCRIPTION',
   422
 )
+
+/**
+ * A save of preferences kept conflicting with other saves of the same
+ * owner (a deadlock or a serialization failure each time) and gave up: no
+ * change was written. Safe to try again.
+ */
+export const E_INBOX_PREFERENCES_BUSY = createError(
+  'The preferences could not be saved: other saves kept conflicting with this one. Try again.',
+  'E_INBOX_PREFERENCES_BUSY',
+  503
+)
