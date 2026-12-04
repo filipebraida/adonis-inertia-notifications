@@ -106,6 +106,22 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
 }
 
 /**
+ * The instant `days` before `now`, what every `prune(days)` deletes
+ * before. One rule for the inbox, the held digest items and the
+ * announcements (and `inbox:prune --days`): a positive, finite number of
+ * days. 0 would delete every read item and every live announcement, and
+ * NaN would fail far from its cause, so both are refused (`RangeError`).
+ */
+export function pruneCutoff(now: number, days: number): Date {
+  if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) {
+    throw new RangeError(
+      `adonis-inertia-notifications: prune days must be a positive number, not ${String(days)}`
+    )
+  }
+  return new Date(now - days * 24 * 60 * 60 * 1000)
+}
+
+/**
  * A DATETIME column written as its instant, whatever zone the `DateTime`
  * carries: Lucid alone formats the wall clock of that zone, which SQLite
  * and MySQL read back as the process's local time (a time computed in

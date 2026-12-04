@@ -178,6 +178,19 @@ test.group('digests | forgetOwner and prune', (group) => {
     )
   })
 
+  // Stage 7 Task 6 review m-4. Fails if prune takes 0 days (every held
+  // item) or a day count that is not a number.
+  test('prune refuses days that are not a positive number, deleting nothing', async ({
+    assert,
+  }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, held('2026-12-01T10:00:00Z'), null)
+    for (const days of [0, -1, Number.NaN]) {
+      await assert.rejects(() => app.manager.digests.prune(days), /positive number/)
+    }
+    assert.lengthOf(await app.items(), 1)
+  })
+
   // Task 6 review I-2. Fails if a digest that keeps failing is retried
   // forever (its send time moves ahead on every try), or one that failed
   // for less than the days given is removed.

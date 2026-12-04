@@ -632,6 +632,24 @@ test.group('InboxManager | operations', (group) => {
     assert.equal(await manager.prune(30), 1)
   })
 
+  // Task 6 review m-4. Fails if a day count that is not positive reaches
+  // the cutoff: 0 deletes every read item, NaN fails on the date.
+  test('prune refuses days that are not a positive number, deleting nothing', async ({
+    assert,
+  }) => {
+    const { db, manager, seed } = await setup()
+    const [a] = await seed(me, 1)
+    await db
+      .from('inbox_notifications')
+      .where('id', a)
+      .update({ read_at: sqlDate(1) })
+    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await assert.rejects(() => manager.prune(days), /positive number/)
+    }
+    assert.equal(await manager.prune(), 0)
+    assert.equal(await manager.prune(0.5), 1)
+  })
+
   test('prune defaults to pruneAfterDays', async ({ assert }) => {
     const { db, manager, seed } = await setup({ pruneAfterDays: 10 })
     const [a, b] = await seed(me, 2)

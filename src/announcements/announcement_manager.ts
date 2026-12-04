@@ -20,6 +20,7 @@ import {
   MAX_OWNER_LENGTH,
   ownerScope,
   isSqlite,
+  pruneCutoff,
   sqlDateTime,
 } from '../inbox/inbox_query.js'
 import {
@@ -96,6 +97,12 @@ const ANSWERS = new WeakMap<
 /** Ids per `IN (...)` list of the upkeep. */
 const CHUNK = 500
 
+/**
+ * States prune deletes per transaction: the row locks of an announcement
+ * are held through one bounded delete, never through all its states.
+ */
+const STATE_BATCH = 1000
+
 /** The type every announcement is stored with: it has no type of its own (decision 12). */
 const ANNOUNCEMENT_TYPE = 'announcement'
 
@@ -135,6 +142,8 @@ export class AnnouncementManager {
   #warned: OnceLog
   /** Test hook: runs between prune's choice of the rows and their lock. */
   #afterPruneChoice: (() => Promise<void>) | null = null
+  /** States deleted per transaction of prune (a test hook makes it small). */
+  #pruneStateBatch = STATE_BATCH
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -159,6 +168,9 @@ export class AnnouncementManager {
     return {
       setAfterPruneChoice: (hook: (() => Promise<void>) | null) => {
         this.#afterPruneChoice = hook
+      },
+      setPruneStateBatch: (size: number) => {
+        this.#pruneStateBatch = size
       },
     }
   }
@@ -358,24 +370,33 @@ export class AnnouncementManager {
 
   /**
    * Deletes the announcements that ended (`expiresAt` reached) and those
-   * published more than `days` ago (by default `pruneAfterDays`), read or
-   * not, each with every person's state (decision 5), and answers how many
-   * announcements went. `inbox:prune` calls it. The states go first, by
-   * the announcement's id, never through the foreign key's cascade (SQLite
-   * applies it only with its pragma); states whose announcement is already
-   * gone go too. The rows are chosen without a lock, then locked
-   * (`FOR UPDATE`) and checked again before anything is deleted, as
-   * `withdraw()` does: a person's action holding one is waited for (on
-   * MySQL, deleting its states first would deadlock with it), and one
-   * edited back to life meanwhile is kept. 0 without a query while
-   * announcements are off.
+   * published more than `days` ago (by default `pruneAfterDays`; a
+   * positive number, else a `RangeError`), read or not, each with every
+   * person's state (decision 5), and answers how many announcements went.
+   * `inbox:prune` calls it. The states go first, by the announcement's id,
+   * never through the foreign key's cascade (SQLite applies it only with
+   * its pragma). The rows are chosen without a lock; then each transaction
+   * reads which of them are still there, locks those by their id
+   * (`FOR UPDATE`; on MySQL a locking read of a missing id would lock the
+   * gap) and checks them again before it deletes, as `withdraw()` does: a
+   * person's action holding one is waited for (on MySQL, deleting its
+   * states first would deadlock with it), and one edited back to life
+   * meanwhile is kept. Each transaction deletes at most `STATE_BATCH`
+   * states, and the rows only once none is left, so no lock is held
+   * through one unbounded delete. An announcement edited back to life
+   * between two batches of its own states keeps the states not deleted
+   * yet. On SQLite, states whose announcement is already gone go too
+   * (left without the pragma by a delete made by hand); elsewhere the
+   * foreign key makes them impossible, and nothing looks for them. 0
+   * without a query while announcements are off.
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
+    const now = this.host.now()
+    const before = pruneCutoff(now, days)
     if (this.config.announcements === null) return 0
     const write = this.db.connection(undefined, { mode: 'write' })
-    const now = this.host.now()
     const stamp = sqlDateTime(write, new Date(now))
-    const cutoff = sqlDateTime(write, new Date(now - days * 24 * 60 * 60 * 1000))
+    const cutoff = sqlDateTime(write, before)
     const table = this.config.announcementsTable
     const states = this.config.announcementStatesTable
     const due = <Q extends AnnouncementQuery>(query: Q): Q =>
@@ -390,22 +411,48 @@ export class AnnouncementManager {
     const chosen = idsOf(await due(write.from(table).select('id') as AnnouncementQuery))
     await this.#afterPruneChoice?.()
 
+    const batch = this.#pruneStateBatch
     let removed = 0
     for (let i = 0; i < chosen.length; i += CHUNK) {
-      const ids = chosen.slice(i, i + CHUNK)
-      removed += await write.transaction(async (trx) => {
-        const lock = due(trx.from(table).whereIn('id', ids).select('id') as AnnouncementQuery)
-        if (!isSqlite(trx)) lock.orderBy('id').forUpdate()
-        const locked = idsOf(await lock)
-        if (locked.length === 0) return 0
-        await trx.from(states).whereIn('announcement_id', locked).delete()
-        await trx.from(table).whereIn('id', locked).delete()
-        return locked.length
-      })
+      let pending = chosen.slice(i, i + CHUNK)
+      while (pending.length > 0) {
+        const step = await write.transaction(async (trx) => {
+          const sqlite = isSqlite(trx)
+          // Those still there, then locked by their id alone (m-2).
+          const there = sqlite
+            ? pending
+            : idsOf(await trx.from(table).whereIn('id', pending).select('id'))
+          if (there.length === 0) return { left: [], gone: 0 }
+          const lock = due(trx.from(table).whereIn('id', there).select('id') as AnnouncementQuery)
+          if (!sqlite) lock.orderBy('id').forUpdate()
+          const locked = idsOf(await lock)
+          if (locked.length === 0) return { left: [], gone: 0 }
+          // At most `batch` states, by their key (no range, so no gap
+          // lock); a locking read on MySQL and Postgres, which sees the
+          // state an action committed while prune waited for its lock.
+          const keys = trx
+            .from(states)
+            .whereIn('announcement_id', locked)
+            .select('announcement_id', 'notifiable_type', 'notifiable_id')
+            .orderBy(['announcement_id', 'notifiable_type', 'notifiable_id'])
+            .limit(batch)
+          if (!sqlite) keys.forUpdate()
+          const found = (await keys) as Array<Record<string, unknown>>
+          await deleteStates(trx, states, found)
+          // A full batch: more may be left, for the next transaction.
+          if (found.length === batch) return { left: locked, gone: 0 }
+          await trx.from(table).whereIn('id', locked).delete()
+          return { left: [], gone: locked.length }
+        })
+        removed += step.gone
+        pending = step.left
+      }
     }
 
     // States whose announcement is gone: left on SQLite without the
-    // cascade by a delete made by hand or by an older release.
+    // cascade by a delete made by hand or by an older release. Postgres
+    // and MySQL keep the foreign key: no scan of every state there (m-3).
+    if (!isSqlite(write)) return removed
     const orphans = idsOf(
       await write
         .from(states)
@@ -758,4 +805,31 @@ function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
     ])
   }
   return expiresAt
+}
+
+/**
+ * Deletes the states `found` (announcement id, notifiable type and id), by
+ * their key: one statement per announcement and type.
+ */
+async function deleteStates(
+  trx: QueryClientContract,
+  table: string,
+  found: Array<Record<string, unknown>>
+): Promise<void> {
+  const groups = new Map<string, { announcement: string; type: string; ids: string[] }>()
+  for (const row of found) {
+    const announcement = String(row.announcement_id)
+    const type = String(row.notifiable_type)
+    const name = `${announcement}\u0000${type}`
+    const group = groups.get(name) ?? { announcement, type, ids: [] }
+    group.ids.push(String(row.notifiable_id))
+    groups.set(name, group)
+  }
+  for (const group of groups.values()) {
+    await trx
+      .from(table)
+      .where({ announcement_id: group.announcement, notifiable_type: group.type })
+      .whereIn('notifiable_id', group.ids)
+      .delete()
+  }
 }

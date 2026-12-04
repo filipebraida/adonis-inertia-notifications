@@ -1172,6 +1172,14 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     announcements,
   }
 
+  // The rule of prune(days) and `inbox:prune --days`.
+  const days = resolved.pruneAfterDays as unknown
+  if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) {
+    throw new E_INBOX_INVALID_CONFIG([
+      `"pruneAfterDays" must be a positive number of days, not ${String(days)}`,
+    ])
+  }
+
   if (resolved.perPage > resolved.maxPerPage) {
     throw new E_INBOX_INVALID_CONFIG([
       `"perPage" (${resolved.perPage}) cannot be greater than "maxPerPage" (${resolved.maxPerPage})`,

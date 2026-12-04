@@ -61,6 +61,7 @@ import {
   notSnoozedCondition,
   ownerScope,
   parseSqlDateTime,
+  pruneCutoff,
   sqlDateTime,
   type SqlCondition,
   tabCondition,
@@ -5289,8 +5290,9 @@ export class InboxManager {
    * notifiable. Unread items are kept no matter how old.
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
+    const before = pruneCutoff(this.#now(), days)
     const client = this.db.connection()
-    const cutoff = sqlDateTime(client, new Date(this.#now() - days * 24 * 60 * 60 * 1000))
+    const cutoff = sqlDateTime(client, before)
     const deleted: unknown = await client
       .from(this.config.table)
       .where((query) => query.where('read_at', '<', cutoff).orWhere('archived_at', '<', cutoff))

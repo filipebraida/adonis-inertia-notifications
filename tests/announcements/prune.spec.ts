@@ -209,6 +209,94 @@ test.group('announcements | prune', (group) => {
     assert.deepEqual(await ids(), [])
   })
 
+  // Task 6 review m-1. Fails if the states of an announcement read by many
+  // go in one unbounded statement while its row lock is held (a large undo
+  // log, and on MySQL a gap lock on the next announcement's states for as
+  // long), or if a batch deletes before its transaction locked the row.
+  test('deletes the states in bounded batches, each after the lock on the announcement', async ({
+    assert,
+  }) => {
+    const { manager, publish, ids, states, addState, sqlOf, setNow } = await setup()
+    const ended = await publish('ended', { expiresAt: new Date(T0 + 60 * SECOND) })
+    const live = await publish('live')
+    for (const id of ['1', '2', '3', '4', '5']) {
+      await addState(ended, { type: 'users', id, tenantId: null })
+    }
+    await addState(live, me)
+    manager.announcements[INBOX_TEST_HOOKS]().setPruneStateBatch(2)
+    setNow(T0 + 60 * SECOND)
+
+    let pruned = -1
+    const queries = await sqlOf(async () => {
+      pruned = await manager.announcements.prune()
+    })
+    assert.equal(pruned, 1)
+    assert.deepEqual(await ids(), [live])
+    assert.deepEqual(await states(), [`${live}:1`])
+    const deletes = queries.filter((sql) => /^delete from .inbox_announcement_states. /i.test(sql))
+    assert.lengthOf(deletes, 3, queries.join('\n'))
+    if (DIALECT === 'sqlite') return
+    // Between two deletes of states, a new lock of the announcement row.
+    let locked = false
+    for (const sql of queries) {
+      if (/from .inbox_announcements. .*for update/i.test(sql)) locked = true
+      if (/^delete from .inbox_announcement_states. /i.test(sql)) {
+        assert.isTrue(locked, queries.join('\n'))
+        locked = false
+      }
+    }
+  })
+
+  // Task 6 review m-2. Fails if the lock reads an id withdrawn after the
+  // choice: on MySQL a locking read that finds nothing locks the gap (up
+  // to the supremum for the newest id), holding every publish up.
+  test('locks only the chosen rows that are still there, by their id', async ({ assert }) => {
+    const { db, manager, publish, ids, setNow } = await setup()
+    const a = await publish('a', { expiresAt: new Date(T0 + 60 * SECOND) })
+    const b = await publish('b', { expiresAt: new Date(T0 + 60 * SECOND) })
+    setNow(T0 + 60 * SECOND)
+    const locking: unknown[][] = []
+    const listener = (query: { sql: string; bindings?: unknown[] }) => {
+      if (/for update/i.test(query.sql)) locking.push(query.bindings ?? [])
+    }
+    const knex = db.connection().getWriteClient()
+    manager.announcements[INBOX_TEST_HOOKS]().setAfterPruneChoice(async () => {
+      await manager.announcements.withdraw(b)
+      // Prune's own locks from here on.
+      knex.on('query', listener)
+    })
+    try {
+      assert.equal(await manager.announcements.prune(), 1)
+    } finally {
+      knex.off('query', listener)
+    }
+    assert.deepEqual(await ids(), [])
+    assert.isAbove(locking.length, 0)
+    for (const bindings of locking) assert.include(bindings, a)
+    for (const bindings of locking) assert.notInclude(bindings, b)
+  }).skip(DIALECT === 'sqlite', 'SQLite has no row locks')
+
+  // Task 6 review m-3. Fails if Postgres and MySQL, whose foreign key makes
+  // an orphan state impossible, pay a scan of every state on each prune.
+  test('no search for orphan states where the foreign key holds', async ({ assert }) => {
+    const { manager, publish, addState, sqlOf } = await setup()
+    await addState(await publish('live'), me)
+    const queries = await sqlOf(() => manager.announcements.prune())
+    assert.notMatch(queries.join('\n'), /left join/i)
+  }).skip(DIALECT === 'sqlite', 'SQLite without its pragma can hold orphans: it looks')
+
+  // Task 6 review m-4. Fails if a day count that is not positive reaches
+  // the cutoff: 0 (or less) deletes every live announcement, NaN an error
+  // of the date far from its cause.
+  test('refuses days that are not a positive number, deleting nothing', async ({ assert }) => {
+    const { manager, publish, ids } = await setup()
+    const a = await publish('live')
+    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await assert.rejects(() => manager.announcements.prune(days), /positive number/)
+    }
+    assert.deepEqual(await ids(), [a])
+  })
+
   // Fails if prune costs a query while announcements are off.
   test('off: 0 without a query', async ({ assert }) => {
     const { manager, sqlOf } = await setup({})

@@ -11,7 +11,13 @@ import { sanitizeUrl } from '../http/safe_url.js'
 import type { HeldLink } from '../inbox/inbox_manager.js'
 import { builderOf, RULES_CLASS } from '../inbox/internal.js'
 import { PUSH_CHANNEL } from '../define_config.js'
-import { isDeadlock, ownerScope, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
+import {
+  isDeadlock,
+  ownerScope,
+  parseSqlDateTime,
+  pruneCutoff,
+  sqlDateTime,
+} from '../inbox/inbox_query.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
 import {
   preferenceCategory,
@@ -757,9 +763,10 @@ export class DigestManager {
    * whose digest kept failing. 0 without a query while digests are off.
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
+    const before = pruneCutoff(this.host.now(), days)
     if (this.config.digests === null) return 0
     const client = this.db.connection()
-    const cutoff = sqlDateTime(client, new Date(this.host.now() - days * 24 * 60 * 60 * 1000))
+    const cutoff = sqlDateTime(client, before)
     // A digest that kept failing moves its send time ahead on every try:
     // forgotten once its tries add up to that many days.
     const deleted = await client

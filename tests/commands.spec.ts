@@ -77,6 +77,40 @@ test.group('commands | inbox:prune', () => {
     assert.equal(Number(left[0].total), 1)
     await teardownApp(app)
   })
+
+  // Stage 7 Task 6 review m-4. Fails if --days 0 runs: it would delete
+  // every read notification and, with announcements, every live one.
+  for (const days of ['0', '-1', '-0.5']) {
+    test(`--days ${days} is refused with exit 1 and nothing deleted`, async ({
+      assert,
+      cleanup,
+    }) => {
+      const { app, db } = await setupApp({ inbox: { announcements: {} } })
+      cleanup(() => teardownApp(app))
+      const manager = await app.container.make('inbox.manager')
+      const target = { type: 'users', id: '1', tenantId: null }
+      const row = await manager.store(target, InboxMessage.make('Item').type('test'))
+      await manager.mark(target, [row!.id], 'read')
+      await manager.announcements.publish(InboxMessage.make('live'))
+
+      const ace = new Kernel(app)
+      ace.ui.switchMode('raw')
+      const command = await ace.create(InboxPrune, ['--days', days])
+      await command.exec()
+
+      assert.equal(command.exitCode, 1)
+      assert.include(
+        ace.ui.logger
+          .getLogs()
+          .map((log) => log.message)
+          .join('\n'),
+        '--days must be a positive number of days'
+      )
+      const left = await db.connection().from('inbox_notifications').count('* as total')
+      assert.equal(Number(left[0].total), 1)
+      assert.lengthOf(await db.connection().from('inbox_announcements'), 1)
+    })
+  }
 })
 
 test.group('commands | make:inbox-notification', (group) => {

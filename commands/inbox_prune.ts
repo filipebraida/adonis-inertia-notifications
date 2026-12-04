@@ -14,8 +14,10 @@ export default class InboxPrune extends BaseCommand {
   declare days?: number
 
   async run() {
-    if (this.days !== undefined && (!Number.isFinite(this.days) || this.days < 0)) {
-      this.logger.error('--days must be a non-negative number.')
+    // One rule with prune(days) and pruneAfterDays: 0 would delete every
+    // read notification and every live announcement.
+    if (this.days !== undefined && (!Number.isFinite(this.days) || this.days <= 0)) {
+      this.logger.error(`--days must be a positive number of days, not ${this.days}`)
       this.exitCode = 1
       return
     }
