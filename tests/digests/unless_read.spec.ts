@@ -867,9 +867,7 @@ test.group('unlessReadWithin | mail', (group) => {
     const app = await mailWaits()
     await app.send({ n: 1 })
     await app.send({ n: 2, key: 'k' })
-    // The unkeyed row: two sends in one millisecond are in no set id order.
-    const stored = await app.rows()
-    const one = stored.find((row) => row.unique_key === null)!
+    const [one] = await app.rows()
     await app.manager.mark(mine, [one.id], 'delete')
     await app.manager.retract(mine, 'k')
 
