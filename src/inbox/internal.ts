@@ -58,6 +58,13 @@ export type InboxVerdict = {
  * message of an older copy of the package has no such mark and stores
  * under an id of its own (its held item then has no link).
  */
+/**
+ * On a `withInboxRules()` class (and its subclasses): the sender tells a
+ * class that refused a send again from one that lost the mixin (final
+ * review Minor 2).
+ */
+export const RULES_CLASS: unique symbol = Symbol.for('adonis-inertia-notifications.rulesClass')
+
 export const MARK_SEND_ID: unique symbol = Symbol.for('adonis-inertia-notifications.markSendId')
 
 /**

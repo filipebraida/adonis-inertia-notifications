@@ -561,6 +561,49 @@ export class Reply extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** The class under `reply`, without `withInboxRules()`, sending nothing. */
+export class PlainReply extends Notification<any, ReplyParams> {
+  static options = { name: 'reply', deliverBy: { mail: true } as Record<string, boolean> }
+
+  async shouldSend(): Promise<boolean> {
+    return false
+  }
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
+/** The class under `reply`, whose `shouldSend()` never calls `super`. */
+export class SkipsSuperReply extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = { name: 'reply', deliverBy: { mail: true } as Record<string, boolean> }
+
+  async shouldSend(): Promise<boolean> {
+    return true
+  }
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
+/** A `reply` mail waiting to be sent again, written directly, due at 10:30. */
+function waitingReply() {
+  return {
+    sendId: v7(),
+    kind: 'redeliver' as const,
+    channel: 'mail',
+    category: 'billing',
+    data: { notification: 'reply', params: { n: 1 }, tenantId: null },
+    key: null,
+    group: null,
+    unlessRead: true,
+    inInbox: false,
+    digestAt: null,
+    sendAt: new Date('2027-01-13T10:30:00Z'),
+  }
+}
+
 /** A class of the same key with no mail channel: the inbox only. */
 export class InboxOnlyReply extends withInboxRules(Notification<any, ReplyParams>) {
   static options = {
@@ -1211,6 +1254,51 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), [])
     assert.deepEqual(await app.items(), [])
     assert.deepEqual(app.logged, [])
+  })
+
+  // Final review Minor 2. Fails if a send again that ran no channel, by a
+  // class that is no `withInboxRules()` class any more, is forgotten without
+  // a word: nothing tells the app's refusal from a configuration slip.
+  test('a class without withInboxRules() that sends nothing again: forgotten, warned', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { reply: async () => ({ default: PlainReply }) } })
+    )
+    await app.manager.hold(me, waitingReply(), null)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 0, left: 1 })
+    assert.deepEqual(await app.items(), [])
+    const [warning] = app.logged
+    assert.equal(warning?.level, 'warn')
+    assert.deepInclude(warning.args[0] as object, { notification: 'reply', channel: 'mail' })
+    assert.match(String(warning.args[1]), /withInboxRules\(\)/)
+    assert.notInclude(app.logText(), 'x.test')
+  })
+
+  // Final review Minor 2. Fails if an override of shouldSend() that skips
+  // `super` (the mixin never runs) and a notifiable without a mail target
+  // are taken for the app's refusal: the send went through, no channel ran,
+  // so it waits and warns as any send again that ran no channel.
+  test('an override that skips super, without a mail target: kept and warned', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({
+        redeliver: { reply: async () => ({ default: SkipsSuperReply }) },
+        notifiableOf: (who) => ({
+          id: Number(who.id),
+          notificationTargets: () => ({ inbox: { notifiableId: who.id } }),
+        }),
+      })
+    )
+    await app.manager.hold(me, waitingReply(), null)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 1, left: 0 })
+    assert.lengthOf(await app.items(), 1)
+    const [warning] = app.logged
+    assert.equal(warning?.level, 'warn')
+    assert.match(String(warning.args[1]), /no channel/)
   })
 
   // Task 8 review m-8. Fails if an owner's sends again run past the lease

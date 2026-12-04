@@ -9,7 +9,7 @@ import { v7 } from 'uuid'
 import type { Translator } from '../i18n.js'
 import { sanitizeUrl } from '../http/safe_url.js'
 import type { HeldLink } from '../inbox/inbox_manager.js'
-import { builderOf } from '../inbox/internal.js'
+import { builderOf, RULES_CLASS } from '../inbox/internal.js'
 import { PUSH_CHANNEL } from '../define_config.js'
 import { isDeadlock, ownerScope, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
@@ -1122,7 +1122,13 @@ export class DigestManager {
     const again = item.data as unknown as RedeliveryData
     let status: 'sent' | 'failed' | 'none'
     let failure: unknown = null
-    const scope: { sendId: string; notification: unknown; used?: boolean; refused?: boolean } = {
+    const scope: {
+      sendId: string
+      notification: unknown
+      used?: boolean
+      refused?: boolean
+      reached?: boolean
+    } = {
       sendId: item.sendId,
       notification: null,
     }
@@ -1146,10 +1152,31 @@ export class DigestManager {
       failure = error
     }
     // The class's own shouldSend() said no, in its base (the mixin saw it)
-    // or in an override above the mixin (the mixin never ran): the app's
-    // decision, forgotten quietly (Task 8 review m-7).
-    if (scope.refused === true || (status === 'none' && scope.used !== true)) {
+    // or in an override above the mixin (the mixin never ran, nor did its
+    // afterSend()): the app's decision, forgotten quietly (Task 8 review m-7).
+    const rules = (scope.notification as Record<symbol, unknown> | null)?.[RULES_CLASS] === true
+    const refused =
+      scope.refused === true ||
+      (status === 'none' && rules && scope.used !== true && scope.reached !== true)
+    if (refused) {
       run.left++
+      await this.#forgetSent(context, owner, [item], item.channel)
+      return
+    }
+    if (status === 'none' && !rules) {
+      // No mixin to tell a refusal from a slip (final review Minor 2): the
+      // class lost withInboxRules() since the hold. Forgotten, said once.
+      run.left++
+      this.#log(
+        'warn',
+        {
+          owner: whoOf(owner),
+          channel: item.channel,
+          items: [item.id],
+          notification: again.notification,
+        },
+        `adonis-inertia-notifications: a notification sent again after its unlessReadWithin() wait ran no channel, and its class "${again.notification}" is not a withInboxRules() class, so its own refusal cannot be told from a missing target; it is forgotten`
+      )
       await this.#forgetSent(context, owner, [item], item.channel)
       return
     }

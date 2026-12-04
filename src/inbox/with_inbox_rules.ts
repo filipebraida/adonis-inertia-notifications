@@ -15,6 +15,7 @@ import {
   MARK_NO_HOLD,
   MARK_SEND_BUILDERS,
   MARK_SEND_ID,
+  RULES_CLASS,
   builderOf,
   endsTransaction,
 } from './internal.js'
@@ -194,6 +195,16 @@ export function withInboxRules<T extends NotificationBase>(
 ): T {
   const holds = options.hold !== false
   abstract class WithInboxRules extends Base {
+    static readonly [RULES_CLASS] = true
+
+    async afterSend(): Promise<void> {
+      // Facteur runs it only for a send `shouldSend()` let through: the
+      // sender then knows a send again that ran no channel was not refused.
+      const scope = redeliveryScope.getStore()
+      if (scope !== undefined && this.constructor === scope.notification) scope.reached = true
+      await super.afterSend()
+    }
+
     async shouldSend(): Promise<boolean> {
       // Sent again once its `unlessReadWithin()` wait ended: decided then.
       // Only that instance (Task 8 review m-5): the first of the class.

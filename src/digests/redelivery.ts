@@ -17,6 +17,11 @@ export const redeliveryScope = new AsyncLocalStorage<{
   used?: boolean
   /** The class's own `shouldSend()` refused the send again (Task 8 review m-7). */
   refused?: boolean
+  /**
+   * Facteur went past `shouldSend()` (the mixin's `afterSend()` ran, final
+   * review Minor 2): a send again that ran no channel was not refused.
+   */
+  reached?: boolean
 }>()
 
 /** What a `redeliver` item keeps: the class's name, its params and the send's tenant. */
