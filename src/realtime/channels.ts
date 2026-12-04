@@ -61,6 +61,6 @@ export function announcementChannel(tenantId: string | null): string | null {
 export function announcementChannelsFor(target: NotifiableRef): string[] {
   const everyone = announcementChannel(null)!
   const tenantId = target.tenantId
-  if (tenantId === null || tenantId === undefined || tenantId === '') return [everyone]
+  if (tenantId === null || tenantId === '') return [everyone]
   return [everyone, announcementChannel(tenantId)!]
 }

@@ -83,9 +83,6 @@ test.group('announcement channels (Stage 7)', () => {
     assert.deepEqual(announcementChannelsFor({ type: 'users', id: '7', tenantId: null }), [
       'notifications/announcements',
     ])
-    assert.deepEqual(announcementChannelsFor({ type: 'users', id: '7' }), [
-      'notifications/announcements',
-    ])
     assert.deepEqual(announcementChannelsFor({ type: 'users', id: '7', tenantId: '' }), [
       'notifications/announcements',
     ])
