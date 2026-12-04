@@ -266,7 +266,7 @@ const refused = (feature: string) => vine.any().use(featureOff({ feature })).opt
 
 /**
  * `POST /preferences`, built per manager (Stage 6): the choices and the
- * channels' switches as `preferencesValidator`; with digests on, the
+ * channels' switches (each a boolean, as in Stage 5); with digests on, the
  * frequencies (each one the config offers, `instant` included); with
  * notification hours on, `notificationHours` (`enabled`, and up to 4
  * `HH:MM-HH:MM` ranges per day given); with either on, the `timezone` (an

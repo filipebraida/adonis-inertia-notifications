@@ -1935,6 +1935,12 @@ or before 1970.
   are stored the same, and one of them comes back an hour off (which one
   is not guaranteed: it depends on the driver and the date). Postgres
   stores the instant and is not affected.
+- **Fixed-offset zone names.** A saved zone must be an IANA name: offsets
+  such as `+03:00` are refused. Names that `Intl` knows but that stand for
+  a fixed offset (`EST`, `MST`, `HST`, `Etc/GMT+3`, `Etc/GMT-5`...) are
+  accepted, and they have no daylight saving: a person in New York saved
+  as `EST` gets the digest an hour off in summer. A browser never reports
+  them; they come only from a `timezoneOf` hook or a hand-made request.
 - **Modular apps.** `configure` publishes the create migration to the
   first of the `migrations.paths` of the default connection in
   `config/database.ts` (`database/migrations` without them), and the
