@@ -171,7 +171,9 @@ preferences answer and shared prop are those of before. See
   `inbox.digests.reschedule(target, { category?, timezoneChanged? })`,
   `inbox.digests.forgetOwner(target)`,
   `inbox.digests.forgetOwnerIn(target)` (that tenant only),
-  `inbox.digests.held(target)`; the
+  `inbox.digests.held(target)`. A send again that the class's own
+  `shouldSend()` refuses, before or after `super`, is forgotten quietly.
+  `InboxDigestItem.id` is a number on every database; the
   event `inbox:digest_sent` (`{ target, count, channels }`); `inbox:prune`
   also prunes held items.
 - **Notification hours (`notificationHours`)**: up to 4 ranges a day per
@@ -204,7 +206,9 @@ preferences answer and shared prop are those of before. See
   way, so components mounting together send one `GET /preferences`), the
   Frequency column of
   `<NotificationPreferences>` (and its `hoursEditor` prop), the
-  `<NotificationHoursEditor>` component, the framework-free view models
+  `<NotificationHoursEditor>` component (a typed time is saved after a
+  half-second pause, when the focus leaves the day, on unmount, and when
+  the page is hidden or goes away), the framework-free view models
   (`frequencyCell`, `hoursView`…), and new `inbox_preferences_frequency_*`,
   `inbox_preferences_hours_*` and `inbox_preferences_zone_refused` texts.
 - **Testing** (`./testing`): `assertHeldForDigest`,
