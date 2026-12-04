@@ -386,6 +386,45 @@ test.group('NotificationHoursEditor', (group) => {
     assert.lengthOf(starts('monday'), 1)
   })
 
+  // Task 10 review I-2: fails if a typed range the server refused (or a
+  // save that failed) keeps showing while the focus stays in its day, is
+  // sent again with the next edit, or goes back without a word.
+  test('a typed range that is refused or fails goes back at once, said by its day', async ({
+    assert,
+  }) => {
+    const { starts, ends, posts, day } = await editor(digestTable())
+    const error = () => day('monday').querySelector('[data-inbox-hours-day-error]')
+    ends('monday')[0].focus()
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    await act(async () => {
+      posts()[0].resolve(refused('notificationHours.days.monday.0'))
+      await tick()
+    })
+    // Back, with the focus still in the day, and the server's reason by it.
+    assert.isTrue(day('monday').contains(document.activeElement))
+    assert.equal(ends('monday')[0].value, '17:00')
+    assert.equal(error()!.textContent, 'Enter a start and an end time for each range.')
+
+    // The next edit builds on what is saved, not on the refused time.
+    await act(async () => fireEvent.change(starts('monday')[0], { target: { value: '10:00' } }))
+    assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: ['10:00-17:00'] } })
+    await act(async () => {
+      posts()[1].resolve({ status: 500, headers: {}, data: {} })
+      await tick()
+    })
+    assert.isTrue(day('monday').contains(document.activeElement))
+    assert.deepEqual([starts('monday')[0].value, ends('monday')[0].value], ['09:00', '17:00'])
+    assert.equal(error()!.getAttribute('role'), 'alert')
+    assert.equal(error()!.textContent, 'Your notification hours could not be saved.')
+    assert.deepEqual(describedBy(starts('monday')[0]), [
+      'Your notification hours could not be saved.',
+    ])
+
+    // A new change of the day clears it.
+    await act(async () => fireEvent.change(starts('monday')[0], { target: { value: '08:00' } }))
+    assert.isNull(error())
+  })
+
   // Task 9 review m-1: fails if the editor does not say the zone the hours
   // run in, or a browser zone the server refused.
   test('the zone the hours run in', async ({ assert }) => {

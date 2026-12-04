@@ -9,6 +9,7 @@ import {
   addRange,
   dayProblem,
   hoursView,
+  notificationHoursLabel,
   removeRange,
   setRange,
   toggleDay,
@@ -43,6 +44,10 @@ export interface NotificationHoursEditorProps {
 
 const NO_CLASSES: NotificationHoursClasses = {}
 
+/** The same ranges, whatever their order. */
+const sameRanges = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && [...a].sort().join() === [...b].sort().join()
+
 /** Where the focus goes after a range is added or removed. */
 type Refocus = { day: InboxWeekday; kind: 'added' | 'removed'; index: number }
 
@@ -75,13 +80,38 @@ export function HoursEditor({
   // must not move under the field being typed in; a range being typed is
   // not saved, and stays with its error.
   const [drafts, setDrafts] = useState<Partial<HoursDays>>({})
+  // The days whose typed ranges went back (a refused or failed save): said
+  // by the day until it changes again (Task 10 review I-2).
+  const [reverted, setReverted] = useState<Partial<Record<InboxWeekday, true>>>({})
   const refocus = useRef<Refocus | null>(null)
 
   const hours = data.notificationHours!
-  const days: HoursDays = { ...hours.days, ...drafts }
+  // A valid draft is the store's ranges in the order typed. Once the store
+  // has other ranges for the day (its save was refused or failed, or the
+  // table was read again), the draft is stale: the store's are shown, and
+  // the next edit builds on them, not on the refused ones.
+  const stale = (Object.keys(drafts) as InboxWeekday[]).filter(
+    (day) => dayProblem(drafts[day]!) === null && !sameRanges(drafts[day]!, hours.days[day])
+  )
+  const shown: Partial<HoursDays> = { ...drafts }
+  for (const day of stale) delete shown[day]
+  const days: HoursDays = { ...hours.days, ...shown }
   const view = hoursView({ enabled: hours.enabled, days }, labels, locale, invalid, {
     timezone: data.timezone,
     digests: Array.isArray(data.frequencies),
+  })
+
+  useLayoutEffect(() => {
+    if (stale.length === 0) return
+    setDrafts((current) => {
+      const kept = { ...current }
+      for (const day of stale) delete kept[day]
+      return kept
+    })
+    setReverted((current) => ({
+      ...current,
+      ...Object.fromEntries(stale.map((day) => [day, true])),
+    }))
   })
 
   useLayoutEffect(() => {
@@ -109,6 +139,7 @@ export function HoursEditor({
    */
   const edit = (day: InboxWeekday, next: HoursDays, typed: boolean) => {
     if (next === days) return
+    if (reverted[day]) setReverted(({ [day]: _said, ...rest }) => rest)
     const ranges = next[day]
     if (typed || drafts[day] !== undefined) setDrafts((current) => ({ ...current, [day]: ranges }))
     if (dayProblem(ranges) === null) void setNotificationHours({ days: { [day]: ranges } })
@@ -122,6 +153,7 @@ export function HoursEditor({
     setDrafts(({ [day]: _gone, ...rest }) => rest)
   }
 
+  const notSaved = notificationHoursLabel(labels, 'notSaved')
   const titleId = `${idBase}-title`
   const descriptionId = `${idBase}-description`
   const enableReasonId = `${idBase}-enable-reason`
@@ -219,6 +251,7 @@ export function HoursEditor({
           const turnOffId = `${dayId}-turn-off`
           const addReasonId = `${dayId}-add-reason`
           const switchDisabled = day.on && !day.canTurnOff
+          const dayError = day.error ?? (reverted[day.day] ? notSaved : null)
           return (
             <div
               key={day.day}
@@ -269,7 +302,7 @@ export function HoursEditor({
                     const endTextId = `${dayId}-${index}-end-text`
                     const extra = range.endText !== range.end
                     const describe = (more: string | false) =>
-                      [day.error && dayErrorId, more].filter(Boolean).join(' ') || undefined
+                      [dayError && dayErrorId, more].filter(Boolean).join(' ') || undefined
                     const last = index === day.ranges.length - 1
                     return (
                       <div
@@ -282,7 +315,7 @@ export function HoursEditor({
                           required
                           value={range.start}
                           aria-label={range.startLabel}
-                          aria-invalid={day.error !== null || undefined}
+                          aria-invalid={dayError !== null || undefined}
                           aria-describedby={describe(false)}
                           data-inbox-hours-start=""
                           className={cn(styles.preferencesControlClass, classes.time)}
@@ -300,7 +333,7 @@ export function HoursEditor({
                           required
                           value={range.end}
                           aria-label={range.endLabel}
-                          aria-invalid={day.error !== null || undefined}
+                          aria-invalid={dayError !== null || undefined}
                           aria-describedby={describe(extra && endTextId)}
                           data-inbox-hours-end=""
                           className={cn(styles.preferencesControlClass, classes.time)}
@@ -367,28 +400,28 @@ export function HoursEditor({
                       {day.addReason}
                     </span>
                   )}
-                  {day.error && (
+                  {dayError && (
                     <span
                       id={dayErrorId}
                       role="alert"
                       data-inbox-hours-day-error=""
                       className={cn(styles.preferencesFieldErrorClass, classes.error)}
                     >
-                      {day.error}
+                      {dayError}
                     </span>
                   )}
                 </div>
               ) : (
                 <p data-inbox-hours-off="" className={styles.hoursOffClass}>
                   {day.off}
-                  {day.error && (
+                  {dayError && (
                     <span
                       id={dayErrorId}
                       role="alert"
                       data-inbox-hours-day-error=""
                       className={cn(styles.preferencesFieldErrorClass, classes.error)}
                     >
-                      {day.error}
+                      {dayError}
                     </span>
                   )}
                 </p>
