@@ -22,6 +22,18 @@ export interface UsePreferences extends PreferencesState {
   setPreference: PreferencesStore['setPreference']
   /** Turns a channel with its own switch on or off for every category. */
   setChannel: PreferencesStore['setChannel']
+  /**
+   * Sets how often a category's digest channels reach the user, with the
+   * browser's zone; as `setPreference`. Ignored without `frequencies`
+   * (digests off, or an older server).
+   */
+  setFrequency: PreferencesStore['setFrequency']
+  /**
+   * Turns the notification hours on or off and changes the ranges of the
+   * given days, with the browser's zone; as `setPreference`. Ignored
+   * without `notificationHours` (the hours off, or an older server).
+   */
+  setNotificationHours: PreferencesStore['setNotificationHours']
   /** Reads the table again (the retry of an error); `reloading` while a table shows. */
   reload(): Promise<void>
 }
@@ -102,6 +114,8 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
     enabled,
     setPreference: store.setPreference,
     setChannel: store.setChannel,
+    setFrequency: store.setFrequency,
+    setNotificationHours: store.setNotificationHours,
     reload: store.load,
   }
 }

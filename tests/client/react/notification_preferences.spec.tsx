@@ -40,6 +40,7 @@ import {
 } from '../fake_push.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+import { digestTable } from './digest_fixtures.ts'
 import { PIN_TABLE } from './preferences_pin.ts'
 
 const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
@@ -670,6 +671,28 @@ test.group('usePreferences', (group) => {
 
     await act(async () => void seen!.reload())
     assert.isTrue(seen!.reloading)
+  })
+
+  // Fails if the hook leaves out the Stage 6 actions, or they are not the store's.
+  test('setFrequency and setNotificationHours are the store’s, and save through it', async ({
+    assert,
+  }) => {
+    const { client, calls, answer } = await boot()
+    let seen: UsePreferences | null = null
+    function Own() {
+      seen = usePreferences()
+      return null
+    }
+    render(<Own />)
+    await answer(0, ok(digestTable()))
+    assert.strictEqual(seen!.setFrequency, client.preferences.setFrequency)
+    assert.strictEqual(seen!.setNotificationHours, client.preferences.setNotificationHours)
+
+    await act(async () => void seen!.setFrequency('billing', 'weekly'))
+    assert.deepInclude(posts(calls)[0].req, { data: { frequencies: { billing: 'weekly' } } })
+    await answer(1, ok(digestTable({ frequency: 'weekly' })))
+    await act(async () => void seen!.setNotificationHours({ enabled: true }))
+    assert.deepInclude(posts(calls)[1].req, { data: { notificationHours: { enabled: true } } })
   })
 
   test('while the app has no preferences: not enabled, idle, and no load', async ({ assert }) => {
