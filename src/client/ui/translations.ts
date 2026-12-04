@@ -192,6 +192,10 @@ export const DEFAULT_TRANSLATIONS = {
   // current frequency once it is no longer offered (`{frequency}` is its text).
   inbox_preferences_frequency_unavailable: 'No digest channel is on for this category',
   inbox_preferences_frequency_not_offered: '{frequency} (no longer offered)',
+  // A browser zone the server refused, below the table when no hours
+  // editor shows (the editor says it otherwise).
+  inbox_preferences_zone_refused:
+    'Your browser’s time zone could not be saved, so your digests keep the zone saved before.',
   // The notification hours editor (only while the server offers them):
   // its heading and description, a range's time fields, a day's switch
   // (`{day}` is the weekday's name in the locale), a day without hours, the

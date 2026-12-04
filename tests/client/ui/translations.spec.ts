@@ -152,6 +152,9 @@ test.group('translations', (group) => {
       // Task 9 review m-10: no digest channel to name, and a current value no longer offered.
       inbox_preferences_frequency_unavailable: 'No digest channel is on for this category',
       inbox_preferences_frequency_not_offered: '{frequency} (no longer offered)',
+      // Task 10 review m-2: a refused zone said by the table.
+      inbox_preferences_zone_refused:
+        'Your browser’s time zone could not be saved, so your digests keep the zone saved before.',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)

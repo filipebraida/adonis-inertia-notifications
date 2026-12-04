@@ -1351,6 +1351,63 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.equal(select(root, 'billing')!.value, 'daily')
   })
 
+  /** A frequency change answered by a 422 on the zone alone, then resent without it. */
+  async function zoneRefused(props: NotificationPreferencesProps, withHours: boolean) {
+    const answered = (frequency: 'daily' | 'weekly') => ({
+      ...digestTable({ frequency, ...(withHours ? {} : { notificationHours: null }) }),
+      timezone: 'UTC',
+    })
+    const { calls, answer } = await boot()
+    const mounted = mount(props)
+    await answer(0, ok(answered('daily')))
+    await act(async () =>
+      fireEvent.change(select(mounted.root, 'billing')!, { target: { value: 'weekly' } })
+    )
+    if (!(posts(calls)[0].req.data as { timezone?: string }).timezone) {
+      throw new Error('the save carried no zone')
+    }
+    await act(async () => {
+      posts(calls)[0].resolve({
+        status: 422,
+        headers: {},
+        data: { errors: [{ field: 'timezone', message: 'bad zone', rule: 'x' }] },
+      })
+      await tick()
+    })
+    await act(async () => {
+      posts(calls)[1].resolve(ok(answered('weekly')))
+      await tick()
+    })
+    return mounted
+  }
+
+  // Task 10 review m-2: fails if, with digests and no hours editor on the
+  // page, a browser zone the server refused is not said: the digests then
+  // keep another zone, silently.
+  test('a refused zone is said below the table when no hours editor shows', async ({ assert }) => {
+    const { $ } = await zoneRefused({}, false)
+    const said = $('[data-inbox-preferences-zone-error]')!
+    assert.equal(said.getAttribute('role'), 'alert')
+    assert.equal(
+      said.textContent,
+      'Your browser’s time zone could not be saved, so your digests keep the zone saved before.'
+    )
+    cleanup()
+    getNotificationsClient()?.destroy()
+    // With the editor below the table, the editor says it, once.
+    const withEditor = await zoneRefused({}, true)
+    assert.isNull(withEditor.$('[data-inbox-preferences-zone-error]'))
+    assert.isNotNull(withEditor.$('[data-inbox-hours-zone-error]'))
+  })
+
+  // Task 10 review m-6: fails if an app that places <NotificationHoursEditor>
+  // elsewhere cannot keep the table from showing a second one.
+  test('hoursEditor={false} leaves the hours editor out of the table', async ({ assert }) => {
+    const { $ } = await zoneRefused({ hoursEditor: false }, true)
+    assert.isNull($('[data-inbox-hours]'))
+    assert.isNotNull($('[data-inbox-preferences-zone-error]'))
+  })
+
   // Fails if the menu is not reached by Tab after the row's switches.
   test('keyboard: the menu comes after the row’s switches, a native select', async ({ assert }) => {
     const { answer } = await boot()

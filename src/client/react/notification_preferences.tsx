@@ -63,6 +63,12 @@ export interface NotificationPreferencesProps {
    * `title`).
    */
   hoursLabels?: NotificationHoursLabels
+  /**
+   * `false` leaves out the notification hours editor the table shows below
+   * it (with `notificationHours`), for a page that places
+   * `<NotificationHoursEditor>` itself. On by default.
+   */
+  hoursEditor?: boolean
   /** Class names added to the parts of the component. */
   classes?: PreferencesClasses
   /**
@@ -322,6 +328,7 @@ export function NotificationPreferences({
   initial,
   labels: labelsProp,
   hoursLabels: hoursLabelsProp,
+  hoursEditor: withHoursEditor = true,
   classes = NO_CLASSES,
   locale: localeProp,
   renderCategory,
@@ -414,22 +421,37 @@ export function NotificationPreferences({
     )
   }
 
-  // A reload that failed while a table (or the empty text) stays on screen.
   // Stage 6: the notification hours editor, below the table (or the
   // "empty" text: the hours apply also when no category can change), only
-  // while the table has `notificationHours`.
+  // while the table has `notificationHours` (and the page did not leave it
+  // out, `hoursEditor={false}`).
   const hoursData = preferences.data
-  const hoursEditor = hoursData?.notificationHours ? (
-    <HoursEditor
-      data={hoursData}
-      invalid={preferences.invalid}
-      setNotificationHours={preferences.setNotificationHours}
-      labels={hoursLabels}
-      classes={classes}
-      locale={locale}
-    />
-  ) : null
+  const hoursEditor =
+    withHoursEditor && hoursData?.notificationHours ? (
+      <HoursEditor
+        data={hoursData}
+        invalid={preferences.invalid}
+        setNotificationHours={preferences.setNotificationHours}
+        labels={hoursLabels}
+        classes={classes}
+        locale={locale}
+      />
+    ) : null
 
+  // A browser zone the server refused: the editor says it when it shows;
+  // otherwise the table does, as the digests keep the zone saved before
+  // (Task 10 review m-2).
+  const zoneError = hoursEditor === null && preferences.invalid?.timezone !== undefined && (
+    <p
+      role="alert"
+      data-inbox-preferences-zone-error=""
+      className={cn(styles.preferencesFieldErrorClass, classes.error)}
+    >
+      {preferencesLabel(labels, 'zoneRefused')}
+    </p>
+  )
+
+  // A reload that failed while a table (or the empty text) stays on screen.
   const reloadError = view.error && (
     <div
       data-inbox-preferences-reload-error=""
@@ -447,6 +469,7 @@ export function NotificationPreferences({
         <div data-inbox-preferences-empty="" className={styles.stateClass}>
           {renderEmpty ? renderEmpty() : <p>{view.text}</p>}
         </div>
+        {zoneError}
         {hoursEditor}
         <PushDeviceControl labels={labels} classes={classes} locale={locale} />
       </>
@@ -678,6 +701,7 @@ export function NotificationPreferences({
           ))}
         </table>
       </div>
+      {zoneError}
       {hoursEditor}
       <PushDeviceControl labels={labels} classes={classes} locale={locale} />
     </>

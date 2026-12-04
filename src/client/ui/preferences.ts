@@ -74,6 +74,8 @@ export interface PreferencesLabels {
   frequencyUnavailable?: TranslationValue
   /** The current frequency once the server no longer offers it: `{frequency}`, its text. */
   frequencyNotOffered?: TranslationValue
+  /** A browser zone the server refused, said below the table when no hours editor shows. */
+  zoneRefused?: TranslationValue
 }
 
 /** The translation key of each preferences label. */
@@ -103,6 +105,7 @@ export const PREFERENCES_LABEL_KEYS = {
   frequencyInvalid: 'inbox_preferences_frequency_invalid',
   frequencyUnavailable: 'inbox_preferences_frequency_unavailable',
   frequencyNotOffered: 'inbox_preferences_frequency_not_offered',
+  zoneRefused: 'inbox_preferences_zone_refused',
 } as const satisfies Record<keyof PreferencesLabels, TranslationKey>
 
 /** The text of a preferences label: the one given, else the translation. */
