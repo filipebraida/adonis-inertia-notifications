@@ -512,4 +512,37 @@ test.group('announcements | acting while it is withdrawn', (group) => {
     assert.isTrue(await withdrawal!)
     assert.lengthOf(await states(), 0)
   })
+
+  // Task 3 review m-3. Fails if the action's lock on Postgres blocks an
+  // edit of the announcement (FOR SHARE conflicts with an UPDATE; FOR KEY
+  // SHARE, the foreign key's own lock, does not, and still holds off a
+  // withdrawal's DELETE).
+  test('an edit does not wait for an action that holds the announcement (Postgres)', async ({
+    assert,
+  }) => {
+    const { manager, db, hooks, publish, states } = await setup()
+    const a = await publish('welcome')
+    let edit: Promise<unknown> | null = null
+    let settled = false
+    let doneWhileHeld = false
+    hooks.setAfterAnnouncementLock(async () => {
+      edit = manager.announcements.update(a, InboxMessage.make('welcome, edited'))
+      void edit.then(() => {
+        settled = true
+      })
+      await blockedOrSettled(db, edit)
+      await new Promise((resolve) => setImmediate(resolve))
+      doneWhileHeld = settled
+    })
+    try {
+      assert.deepEqual(await manager.mark(me, [a], 'read'), [a])
+    } finally {
+      hooks.setAfterAnnouncementLock(null)
+    }
+    await edit
+    assert.isTrue(doneWhileHeld, 'the edit waited for the action')
+    assert.lengthOf(await states(), 1)
+  })
+    .skip(DIALECT !== 'pg', 'Postgres row locks')
+    .timeout(10_000)
 })

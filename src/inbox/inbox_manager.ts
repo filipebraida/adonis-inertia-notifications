@@ -5387,7 +5387,7 @@ export class InboxManager {
    * state (`applyAnnouncementState`). Nothing without a scope.
    *
    * The ids are then read again from the announcements table, locked
-   * shared on Postgres and MySQL: one withdrawn meanwhile is left out
+   * (key share on Postgres, shared on MySQL): one withdrawn meanwhile is left out
    * (never a foreign key error, never a state row without its
    * announcement), and a withdrawal that comes now (which locks the row
    * first) waits for this write, then removes its state with the rest.
@@ -5418,7 +5418,11 @@ export class InboxManager {
         .from(table)
         .whereIn('id', found.slice(i, i + CHUNK))
         .select('id')
-      if (!isSqlite(trx)) lock.forShare()
+      // Postgres: FOR KEY SHARE, the foreign key's own lock: it holds off a
+      // withdrawal's DELETE, not an `update()` (Task 3 review m-3). MySQL
+      // has no such lock: a shared one there.
+      if (trx.dialect.name === 'postgres') lock.knexQuery.forKeyShare()
+      else if (!isSqlite(trx)) lock.forShare()
       const locked = await lock
       held.push(...locked.map((row: Record<string, unknown>) => String(row.id)))
     }
