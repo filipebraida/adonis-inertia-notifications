@@ -9,7 +9,7 @@ import type { Translator } from '../../src/i18n.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
-import type { InboxConfig } from '../../src/types.js'
+import type { InboxConfig, InboxDigestsConfig } from '../../src/types.js'
 import { initApp } from '../helpers.js'
 import { closeHoldApps } from './hold_app.js'
 import { Note, owner, person, SEND, sendApp, sendConfig } from './send_app.js'
@@ -1295,7 +1295,10 @@ test.group('sendDue | the class at boot', () => {
       () =>
         boot({
           ...SMS,
-          digests: { ...SMS.digests!, notification: async () => ({ default: WithSms }) },
+          digests: {
+            ...(SMS.digests as InboxDigestsConfig),
+            notification: async () => ({ default: WithSms }),
+          },
         }),
       /WithSms has no deliverBy entry for sms/
     )
