@@ -354,8 +354,9 @@ type ImportRecord = {
 const IMPORT_CHUNK = 200
 
 /**
- * The earliest date an import takes: a UUID v7 counts from 1970, and
- * MySQL's `TIMESTAMP` starts one second after it.
+ * The earliest date an import takes: a UUID v7 counts from 1970 (one
+ * second after it, where MySQL's `TIMESTAMP` began, for a table made by an
+ * older copy of the create migration).
  */
 const IMPORT_EARLIEST = Date.UTC(1970, 0, 1, 0, 0, 1)
 
@@ -4152,7 +4153,7 @@ export class InboxManager {
    * back as new once the time has come (`wake`). Archived items are left
    * out; a snoozed one gets the new time. Returns the ids that changed.
    * A time more than {@link MAX_SNOOZE_DAYS} days ahead throws a
-   * `RangeError` (MySQL's `TIMESTAMP` ends in 2038), as the route refuses it.
+   * `RangeError`, as the route refuses it.
    */
   async snooze(
     target: NotifiableRef,

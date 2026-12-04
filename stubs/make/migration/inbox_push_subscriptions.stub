@@ -33,8 +33,8 @@ export default class extends BaseSchema {
       table.dateTime('expires_at').nullable()
       // The VAPID key the browser subscribed with: a rotated key needs a new subscription.
       table.string('vapid_public_key', 100).notNullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       table.unique(['endpoint_hash'], { indexName: 'inbox_push_subscriptions_endpoint_hash' })
       table.index(

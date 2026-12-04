@@ -19,10 +19,7 @@ import {
 import type { InboxData, NotifiableRef, ToastType } from '../types.js'
 import type { ToastAction } from '../toast/toast_action.js'
 
-/**
- * The longest window of `collapse()`: 366 days, as the snooze (MySQL's
- * `TIMESTAMP`, which `collapses_until` is, ends in 2038).
- */
+/** The longest window of `collapse()`: 366 days, as the snooze. */
 const MAX_COLLAPSE_MINUTES = 366 * 24 * 60
 
 /** The longest wait of `unlessReadWithin()`: a week, in minutes. */

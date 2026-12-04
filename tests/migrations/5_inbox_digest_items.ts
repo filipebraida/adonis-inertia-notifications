@@ -14,7 +14,8 @@ export default class extends BaseSchema {
     // whether it is read (unlessReadWithin), a push that waits. One row per
     // send and channel, by owner and tenant ('' without one).
     this.schema.createTable(this.tableName, (table) => {
-      table.increments('id')
+      // Rows come and go all day: a 64-bit id never runs out.
+      table.bigIncrements('id')
       table.string('notifiable_type', 100).notNullable()
       table.string('notifiable_id', 100).notNullable()
       table.string('tenant_id', 100).notNullable().defaultTo('')
@@ -49,8 +50,8 @@ export default class extends BaseSchema {
       // The sender that claimed it, until when.
       table.specificType('claimed_by', 'char(36)').nullable()
       table.dateTime('claimed_until').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       // Four columns of 100 characters and one of 36: 1744 bytes on
       // MySQL's utf8mb4, under its 3072-byte cap on an index key.

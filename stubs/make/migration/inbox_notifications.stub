@@ -29,19 +29,21 @@ export default class extends BaseSchema {
       table.boolean('quiet').notNullable().defaultTo(false)
       // Stored past its category's throttle, so it arrived without a toast.
       table.boolean('throttled').notNullable().defaultTo(false)
-      table.timestamp('read_at').nullable()
-      table.timestamp('seen_at').nullable()
-      table.timestamp('archived_at').nullable()
+      // Every date is a dateTime: DATETIME on MySQL, whose TIMESTAMP ends
+      // in 2038 (timestamptz on Postgres, as before). Written and compared
+      // in JS, never against the database's clock.
+      table.dateTime('read_at').nullable()
+      table.dateTime('seen_at').nullable()
+      table.dateTime('archived_at').nullable()
       table.jsonb('result').nullable()
-      // A snoozed item comes back at this time. A TIMESTAMP on MySQL, which
-      // ends in 2038: snoozes are capped at a year ahead.
-      table.timestamp('snoozed_until').nullable()
+      // A snoozed item comes back at this time.
+      table.dateTime('snoozed_until').nullable()
       // A collapsing item takes in the next ones of its group until this
       // time; the collapsed column keeps their actors and count (JSON, read in JS).
-      table.timestamp('collapses_until').nullable()
+      table.dateTime('collapses_until').nullable()
       table.jsonb('collapsed').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'], {
         indexName: 'inbox_notifications_unique_key',
@@ -76,7 +78,7 @@ export default class extends BaseSchema {
       table.string('notifiable_id', 100).notNullable()
       table.string('tenant_id', 100).notNullable().defaultTo('')
       table.string('group_key', 255).notNullable()
-      table.timestamp('created_at').notNullable()
+      table.dateTime('created_at').notNullable()
 
       table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key'], {
         indexName: 'inbox_mutes_unique',
@@ -97,8 +99,8 @@ export default class extends BaseSchema {
       table.boolean('enabled').nullable()
       // JSON read and written in JS after a locked select, never queried.
       table.jsonb('settings').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       // Five columns of 100 characters: 2000 bytes on MySQL's utf8mb4,
       // under its 3072-byte cap on an index key.
@@ -127,8 +129,8 @@ export default class extends BaseSchema {
       table.dateTime('expires_at').nullable()
       // The VAPID key the browser subscribed with: a rotated key needs a new subscription.
       table.string('vapid_public_key', 100).notNullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       table.unique(['endpoint_hash'], { indexName: 'inbox_push_subscriptions_endpoint_hash' })
       table.index(
@@ -141,7 +143,8 @@ export default class extends BaseSchema {
     // whether it is read (unlessReadWithin), a push that waits. One row per
     // send and channel, by owner and tenant ('' without one).
     this.schema.createTable(this.digestTableName, (table) => {
-      table.increments('id')
+      // Rows come and go all day: a 64-bit id never runs out.
+      table.bigIncrements('id')
       table.string('notifiable_type', 100).notNullable()
       table.string('notifiable_id', 100).notNullable()
       table.string('tenant_id', 100).notNullable().defaultTo('')
@@ -176,8 +179,8 @@ export default class extends BaseSchema {
       // The sender that claimed it, until when.
       table.specificType('claimed_by', 'char(36)').nullable()
       table.dateTime('claimed_until').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       // Four columns of 100 characters and one of 36: 1744 bytes on
       // MySQL's utf8mb4, under its 3072-byte cap on an index key.

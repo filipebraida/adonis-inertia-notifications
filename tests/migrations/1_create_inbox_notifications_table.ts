@@ -24,16 +24,16 @@ export default class extends BaseSchema {
       table.string('unique_key').nullable()
       table.jsonb('data').notNullable()
       table.boolean('quiet').notNullable().defaultTo(false)
-      table.timestamp('read_at').nullable()
-      table.timestamp('seen_at').nullable()
-      table.timestamp('archived_at').nullable()
+      table.dateTime('read_at').nullable()
+      table.dateTime('seen_at').nullable()
+      table.dateTime('archived_at').nullable()
       table.jsonb('result').nullable()
       // Reserved for later phases; unused in v1 to avoid extra migrations.
-      table.timestamp('snoozed_until').nullable()
-      table.timestamp('collapses_until').nullable()
+      table.dateTime('snoozed_until').nullable()
+      table.dateTime('collapses_until').nullable()
       table.jsonb('collapsed').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'], {
         indexName: 'inbox_notifications_unique_key',

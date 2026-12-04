@@ -42,7 +42,7 @@ export default class extends BaseSchema {
       table.string('notifiable_id', 100).notNullable()
       table.string('tenant_id', 100).notNullable().defaultTo('')
       table.string('group_key', 255).notNullable()
-      table.timestamp('created_at').notNullable()
+      table.dateTime('created_at').notNullable()
 
       table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key'], {
         indexName: 'inbox_mutes_unique',

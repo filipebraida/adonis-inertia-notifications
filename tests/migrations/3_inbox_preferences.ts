@@ -24,8 +24,8 @@ export default class extends BaseSchema {
       table.boolean('enabled').nullable()
       // JSON read and written in JS after a locked select, never queried.
       table.jsonb('settings').nullable()
-      table.timestamp('created_at').notNullable()
-      table.timestamp('updated_at').notNullable()
+      table.dateTime('created_at').notNullable()
+      table.dateTime('updated_at').notNullable()
 
       // Five columns of 100 characters: 2000 bytes on MySQL's utf8mb4,
       // under its 3072-byte cap on an index key.
