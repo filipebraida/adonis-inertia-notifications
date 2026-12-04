@@ -103,6 +103,12 @@ export interface PreferencesStore {
   /** Reads the table from `GET {inbox url}/preferences`. Never rejects. */
   load(): Promise<void>
   /**
+   * `load()`, unless a load is already on its way for this user: then that
+   * one. For a component's mount, so a table and a standalone hours editor
+   * mounting together make one request. Never rejects.
+   */
+  loadOnce(): Promise<void>
+  /**
    * Shows a table the page already has (a page prop, for the server
    * render), without a request. Only while the store has no table (`idle`,
    * the first load still on its way, or a failed first load): once it has
@@ -901,6 +907,7 @@ export function createPreferencesStore(
       }
     },
     load,
+    loadOnce: () => loading ?? load(),
     hydrate(data) {
       // Only the first table: a load that answered is newer. A load on its
       // way answers over it.

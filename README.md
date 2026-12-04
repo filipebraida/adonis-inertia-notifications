@@ -6240,7 +6240,7 @@ Locked categories,
 channels a category does not offer and unchanged values send nothing. A
 change of user (another identity in the shared prop, a logout) forgets
 the table and drops the answers still on their way. Outside React the
-same store is `getNotificationsClient()!.preferences` (`load()`,
+same store is `getNotificationsClient()!.preferences` (`load()`, `loadOnce()`,
 `hydrate(table)`, `setPreference()`, `setChannel()`, `getState()`,
 `subscribe()`).
 

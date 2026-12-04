@@ -142,6 +142,27 @@ test.group('preferences store', () => {
     )
   })
 
+  // Task 12 review M-9: fails if two components mounting together (the
+  // table and a standalone hours editor) make two requests, or if a later
+  // mount or a new user reuses a read that is done or belongs to another.
+  test('loadOnce shares the load on its way; a finished one or a reset reads again', async ({
+    assert,
+  }) => {
+    const { store, gets } = make()
+    const first = store.loadOnce()
+    const second = store.loadOnce()
+    assert.lengthOf(gets(), 1)
+    gets()[0].resolve(ok(response({ inbox: true, mail: true })))
+    await Promise.all([first, second])
+    assert.equal(store.getState().status, 'ready')
+
+    void store.loadOnce()
+    assert.lengthOf(gets(), 2)
+    store.reset()
+    void store.loadOnce()
+    assert.lengthOf(gets(), 3)
+  })
+
   test('starts idle, and shows loading while the first load runs', async ({ assert }) => {
     const { store, calls } = make()
     assert.deepEqual(store.getState(), { status: 'idle', data: null, reloading: false })
