@@ -256,6 +256,25 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(warnings.slice(-2), ['third', 'third'])
   })
 
+  // Final review A, m-9. Fails if each snooze a read wakes builds the scope
+  // again for its arrival's counts (20 due rows: 20 rounds of predicates in
+  // one request) instead of the read's own.
+  test("the arrivals of a read's wakes use the read's scope", async ({ assert }) => {
+    const { manager, publish, setNow } = await setup()
+    await publish('for everyone in the audience', { audience: 'everyone' })
+    manager.setBroadcaster({ arrived() {}, changed() {} })
+    const ids: string[] = []
+    for (const title of ['a', 'b', 'c']) {
+      ids.push((await manager.store(me, InboxMessage.make(title).type('test')))!.id)
+    }
+    await manager.snooze(me, ids, new Date(T0 + 60_000))
+    setNow(T0 + 120_000)
+    calls.length = 0
+    const counts = await manager.counts(me)
+    assert.equal(counts.unread, 4)
+    assert.deepEqual(calls, ['everyone'])
+  })
+
   // Final review A, m-13. Fails if the counts of an arrival that fail to
   // read are logged with the driver's error as it is: its message carries
   // the statement with its bindings, the stored audiences among them.

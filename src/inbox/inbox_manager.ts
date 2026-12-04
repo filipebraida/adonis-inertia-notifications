@@ -247,7 +247,12 @@ export type HeldLink =
   { state: 'row'; row: InboxNotification; current: boolean } | { state: 'gone' }
 
 /** What `#announce` adds to an arrival. */
-type AnnounceOptions = { replaces?: string; quiet?: true }
+type AnnounceOptions = {
+  replaces?: string
+  quiet?: true
+  /** The announcement scope to count with (a sweep's), instead of one built for this arrival. */
+  scope?: () => Promise<AnnouncementScope | null>
+}
 
 /**
  * A delivery written and not yet counted nor announced (`#deliver`): the
@@ -2511,7 +2516,9 @@ export class InboxManager {
     const read = await this.#scopeOf(target, scope, client)
     const { counts, due } = await this.#summary(client, target, pause, read)
     if (due === 0 || !wake) return counts
-    await this.wake(target)
+    // The arrivals of these wakes count with this read's scope, not one
+    // each (Final review A, m-9).
+    await this.#wake(target, read)
     const after = await this.#summary(client, target, pause, read)
     return after.counts
   }
@@ -2531,11 +2538,17 @@ export class InboxManager {
    * back on the next reads.
    */
   async wake(target: NotifiableRef): Promise<number> {
+    return this.#wake(target)
+  }
+
+  /** `wake()`, the arrivals counted with `scope` (a read's) when given. */
+  #wake(target: NotifiableRef, scope?: AnnouncementScope | null): Promise<number> {
     return this.#sweep(
       () => whereDue(inboxQuery(target), new Date(this.#now())),
       () => target,
       WAKE_PER_READ,
-      false
+      false,
+      scope === undefined ? undefined : { target, scope }
     )
   }
 
@@ -2560,7 +2573,8 @@ export class InboxManager {
     due: () => InboxQuery,
     targetOf: (row: InboxNotification) => NotifiableRef,
     batch: number,
-    repeat: boolean
+    repeat: boolean,
+    known?: { target: NotifiableRef; scope: AnnouncementScope | null }
   ): Promise<number> {
     // The pause of each person, read once per sweep (not per row), and only
     // while pausing is on: what a wake during a pause arrives as.
@@ -2571,6 +2585,26 @@ export class InboxManager {
       if (!paused) pauses.set(key, (paused = this.#pausedForWake(target)))
       return paused
     }
+    // The announcement scope of each person and tenant, built once per
+    // sweep (and only when an arrival is counted), or the read's own:
+    // without it every woken row ran the predicates again (Final review A,
+    // m-9). Its clock moves to each use: an end that passes mid-sweep is
+    // an end.
+    const scopes = new Map<string, Promise<AnnouncementScope | null>>()
+    const keyOf = (target: NotifiableRef) =>
+      JSON.stringify([target.type, target.id, target.tenantId ?? null])
+    if (known) scopes.set(keyOf(known.target), Promise.resolve(known.scope))
+    const scopeOf = (target: NotifiableRef) => {
+      const key = keyOf(target)
+      let scope = scopes.get(key)
+      if (!scope) {
+        scope = this.announcements.scopeFor(target)
+        // A failed read is not kept: the next arrival tries again.
+        scope.catch(() => scopes.delete(key))
+        scopes.set(key, scope)
+      }
+      return scope
+    }
     let woken = 0
     for (;;) {
       const rows = await due()
@@ -2580,7 +2614,7 @@ export class InboxManager {
         .limit(batch)
       let moved = 0
       for (const row of rows) {
-        if (await this.#wakeRow(targetOf(row), row, undefined, pausedOf)) moved++
+        if (await this.#wakeRow(targetOf(row), row, undefined, pausedOf, scopeOf)) moved++
       }
       woken += moved
       if (!repeat || rows.length < batch || moved === 0) return woken
@@ -2615,7 +2649,8 @@ export class InboxManager {
     target: NotifiableRef,
     seen: DueRow,
     pause?: (trx: TransactionClientContract) => Promise<void>,
-    pausedOf: (target: NotifiableRef) => Promise<boolean> = (t) => this.#pausedForWake(t)
+    pausedOf: (target: NotifiableRef) => Promise<boolean> = (t) => this.#pausedForWake(t),
+    scopeOf?: (target: NotifiableRef) => Promise<AnnouncementScope | null>
   ): Promise<{ id: string; replaces: string } | null> {
     const until = seen.snoozedUntil?.toMillis()
     if (until === undefined) return null
@@ -2644,6 +2679,7 @@ export class InboxManager {
         await this.#announce(target, moved.id, trx, {
           replaces: moved.replaces,
           ...(quiet ? { quiet: true as const } : {}),
+          ...(scopeOf ? { scope: () => scopeOf(target) } : {}),
         })
         return moved
       })
@@ -5455,15 +5491,23 @@ export class InboxManager {
   }
 
   /** The counts of a write or an arrival: no wake, and the announcement scope read on `client`. */
-  async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
+  async #counts(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    given?: () => Promise<AnnouncementScope | null>
+  ): Promise<InboxCounts> {
     // In a caller's transaction (the counts of an arrival in a nested one)
     // the scope reads in a savepoint, as the pause does: a read that fails
     // (the announcements table not migrated yet) must not abort the app's
     // transaction on Postgres. Off, nothing is read and no savepoint taken.
+    // A scope `given` (a sweep's) is used with the clock of now.
+    const known = this.config.announcements === null || !given ? undefined : await given()
     const scope =
       this.config.announcements === null
         ? null
-        : await this.#inSavepoint(client, (c) => this.announcements.scopeFor(target, c))
+        : known !== undefined
+          ? known && { ...known, now: new Date(this.#now()) }
+          : await this.#inSavepoint(client, (c) => this.announcements.scopeFor(target, c))
     const { counts } = await this.#summary(client, target, true, scope)
     return counts
   }
@@ -5654,14 +5698,14 @@ export class InboxManager {
   ) {
     if (!this.#broadcaster) return
     // Only the fields that apply: an ordinary arrival reads as it always did.
-    const extra: AnnounceOptions = {}
+    const extra: { replaces?: string; quiet?: true } = {}
     if (opts.replaces !== undefined) extra.replaces = opts.replaces
     if (opts.quiet) extra.quiet = true
 
     const send = async (client: QueryClientContract) => {
       let counts: InboxCounts
       try {
-        counts = await this.#counts(client, target)
+        counts = await this.#counts(client, target, opts.scope)
       } catch (error) {
         return this.#report(error)
       }
@@ -5676,7 +5720,7 @@ export class InboxManager {
     }
     let counts: InboxCounts
     try {
-      counts = await this.#counts(trx, target)
+      counts = await this.#counts(trx, target, opts.scope)
     } catch (error) {
       return this.#report(error)
     }
