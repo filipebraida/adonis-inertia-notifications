@@ -4,6 +4,7 @@ import { DateTime } from 'luxon'
 
 import { InboxManager, type ListOptions } from '../../src/inbox/inbox_manager.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { matchingTabs } from '../../src/inbox/tab_match.js'
 import type {
   InboxBroadcaster,
@@ -615,6 +616,20 @@ test.group('InboxManager | operations', (group) => {
     assert.isNotNull(await row(ids[2]))
     assert.isNotNull(await row(fresh))
     assert.isNotNull(await row(unread))
+  })
+
+  // Task 12 review nit: fails if prune reads the process clock instead of
+  // the manager's (`setClock` would not drive it).
+  test('prune judges age by the manager clock', async ({ assert }) => {
+    const { db, manager, seed } = await setup()
+    const [a] = await seed(me, 1)
+    await db
+      .from('inbox_notifications')
+      .where('id', a)
+      .update({ read_at: sqlDate(0) })
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000
+    manager[INBOX_TEST_HOOKS]().setClock(() => later)
+    assert.equal(await manager.prune(30), 1)
   })
 
   test('prune defaults to pruneAfterDays', async ({ assert }) => {

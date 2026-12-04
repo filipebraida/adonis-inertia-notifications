@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -93,6 +94,18 @@ test.group('InboxManager | counts.latest', (group) => {
     const counts = await manager.counts(me)
     assert.equal(counts.latest, ids[0])
     assert.equal(counts.latest, await top(me))
+  })
+
+  // Task 12 review nit: fails if the counts judge a snooze by the process
+  // clock instead of the manager's (`setClock` would not drive them).
+  test('judge a running snooze by the manager clock', async ({ assert }) => {
+    const { manager, seed } = await setup()
+    const ids = await seed(me, 2)
+    await manager.snooze(me, [ids[1]], from(HOUR))
+    const later = Date.now() + 2 * HOUR
+    manager[INBOX_TEST_HOOKS]().setClock(() => later)
+    const counts = await manager.counts(me, { wake: false })
+    assert.equal(counts.latest, ids[1])
   })
 
   // Fails if the wake's new id is not what the counts say: a snooze that

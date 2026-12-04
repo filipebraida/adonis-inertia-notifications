@@ -4850,7 +4850,7 @@ export class InboxManager {
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
     const client = this.db.connection()
-    const cutoff = sqlDateTime(client, new Date(Date.now() - days * 24 * 60 * 60 * 1000))
+    const cutoff = sqlDateTime(client, new Date(this.#now() - days * 24 * 60 * 60 * 1000))
     const deleted: unknown = await client
       .from(this.config.table)
       .where((query) => query.where('read_at', '<', cutoff).orWhere('archived_at', '<', cutoff))
@@ -4946,7 +4946,7 @@ export class InboxManager {
     // Taken before the queries: the counts then describe the inbox at that
     // moment or later, never earlier, which is what lets the client order
     // them by this stamp.
-    const at = Date.now()
+    const at = this.#now()
     const stamp = sqlDateTime(client, new Date(at))
     const { categories, tabs } = this.config
     const categoryKeys = Object.keys(categories)
