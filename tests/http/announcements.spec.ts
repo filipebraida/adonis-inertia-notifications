@@ -693,4 +693,53 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
     assert.equal(modes.at(-1), 'write')
     assert.equal(res.body.counts.unread, 2)
   })
+
+  // Task 6 review m-8. Fails if the counts are read on the replica first,
+  // then thrown away for the primary's: the fetch every open tab makes
+  // within the spread of a broadcast pays one counts read, not two.
+  test('an announcement fetch reads the counts once', async ({ assert }) => {
+    const { get, manager, publish } = await setup()
+    const a = await publish('just published')
+    const original = manager.counts.bind(manager)
+    let reads = 0
+    manager.counts = (target, opts) => {
+      reads++
+      return original(target, opts)
+    }
+    const res = await get(`/${a}`)
+    assert.equal(res.status, 200)
+    assert.equal(reads, 1)
+    assert.equal(res.body.counts.unread, 1)
+  })
+
+  // Task 6 review m-7. Fails if the preferences read on a replica that has
+  // not replayed a switch-off decide what the primary's scope shows.
+  test('the preferences of an announcement fetch are read on the primary', async ({ assert }) => {
+    const { db, get, publish } = await setup({
+      categories: CONFIG.categories,
+      preferences: { channels: { inbox: { label: 'In the app' } } },
+      announcements: {},
+    })
+    const a = await publish('comments news')
+    await db.from('inbox_announcements').where('id', a).update({ category: 'comments' })
+    const stamp = sqlDateTime(db.connection(), new Date(WEDNESDAY_10))
+    await db.table('inbox_preferences').insert({
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      tenant_id: '',
+      category: 'comments',
+      channel: 'inbox',
+      enabled: false,
+      settings: null,
+      created_at: stamp,
+      updated_at: stamp,
+    })
+    const replica = replicaBehind(db, ['inbox_preferences'])
+    try {
+      const res = await get(`/${a}`)
+      assert.equal(res.status, 404)
+    } finally {
+      replica.restore()
+    }
+  })
 })

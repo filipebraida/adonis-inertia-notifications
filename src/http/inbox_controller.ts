@@ -22,6 +22,7 @@ import type {
   ChangeResponse,
   CountsResponse,
   InboxChange,
+  InboxCounts,
   ItemResponse,
   ListResponse,
   MutesResponse,
@@ -131,34 +132,39 @@ export class InboxController {
     // also goes by previous ids, and the item answered carries the new id.
     // An announcement is found when the person sees it (decision 20: any
     // other id is a 404, whether it exists or not).
-    // The counts first: their read wakes due snoozes, which may give the
-    // row asked for its new id. Then a notification (its previous ids
-    // too), on the default connection. Only an id that is none of the
-    // person's notifications is looked up as an announcement, on the
-    // primary: the fetch a realtime message triggers comes right after the
-    // publish, which a lagging replica would answer with a 404, and the tab
-    // would drop it for good.
+    //
+    // A notification first (its previous ids too), on the default
+    // connection; its counts after, on the same connection: their read
+    // wakes due snoozes, so a row asked for that was itself due is looked
+    // up again, under the new id its wake gave it. Only an id that is none
+    // of the person's notifications is looked up as an announcement, on
+    // the primary, with its counts read there once (Task 6 review m-8):
+    // the fetch a realtime message triggers comes right after the publish,
+    // which a lagging replica would answer with a 404 (the tab would drop
+    // it for good) or count one too low. Its scope is built there, with
+    // the preferences read there too (m-7).
     const announcements = this.manager.announcements
-    const scope = await announcements.scopeFor(target)
-    let counts = await this.manager.counts(target, { scope })
     let entry: InboxEntry | null = await this.manager.findEntry(target, ctx.params.id, null)
-    if (!entry) {
-      // The replica's scope seeds this one: each audience's predicate and
-      // the preferences still run once for the request (decision 19).
-      const primary = await announcements.scopeForAction(target, scope)
+    let counts: InboxCounts | null = null
+    if (entry) {
+      const scope = await announcements.scopeFor(target)
+      counts = await this.manager.counts(target, { scope })
+      if (entry.kind === 'notification' && entry.row.snoozedUntil !== null) {
+        entry = await this.manager.findEntry(target, ctx.params.id, null)
+      }
+    } else {
+      const primary = await announcements.scopeForAction(target)
       const write = primary === null ? null : announcements.writeClient()
       const row =
         primary === null || write === null
           ? null
           : await announcements.findVisible(target, ctx.params.id, primary, write)
-      entry = row ? { kind: 'announcement', row } : null
-      // Found on the primary: counted there too, or a replica that has not
-      // replayed the publish answers the bell one too low.
       if (row && write !== null) {
-        counts = await this.manager.counts(target, { scope: primary, client: write, wake: false })
+        entry = { kind: 'announcement', row }
+        counts = await this.manager.counts(target, { scope: primary, client: write })
       }
     }
-    if (!entry) throw new HttpStop(404, 'Not found')
+    if (!entry || counts === null) throw new HttpStop(404, 'Not found')
     const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
     // An announcement arrives with no quiet of its own: the person's pause
     // and hours, now, decide whether the client plays its alerts (decision 6).
