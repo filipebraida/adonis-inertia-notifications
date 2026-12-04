@@ -154,6 +154,17 @@ copyright (c) Protone Media B.V.:
   `assertDigestFrequency`, `assertWithinNotificationHours` and
   `assertOutsideNotificationHours`, the reference's
   `Testing/InteractsWithNotificationCenter.php`);
+- announcements on the server: publishing one and its guards (an audience
+  that is not defined, a parameter with a comma, an action with a result)
+  and its audiences, checked at each read and never widened by an answer
+  that is not a boolean (`src/announcements/announcement_manager.ts` and
+  `audiences.ts`, the reference's `Announcement.php`), and who sees which
+  announcement: the person's state left joined, not removed, not expired,
+  the audience, the tenant and the categories switched off
+  (`src/announcements/visibility.ts`, its `Models/InboxAnnouncement.php`);
+- the announcement testing helpers (`src/testing/announcements.ts`:
+  `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
+  reference's `docs/notification-center/testing.md`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is
