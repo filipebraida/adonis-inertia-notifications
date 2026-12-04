@@ -935,6 +935,38 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T12:00:00Z'), { sent: 1 })
   })
 
+  // Final review Minor 8. Fails if the quiet move counts items another
+  // run took over before it (it moved and dropped none of them).
+  test('a quiet move counts only the items it moved or dropped', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.manager.hold(me, {
+      sendId: v7(),
+      kind: 'push',
+      channel: 'push',
+      category: 'billing',
+      data: {},
+      key: null,
+      group: null,
+      unlessRead: false,
+      inInbox: false,
+      digestAt: null,
+      sendAt: new Date(THURSDAY_8),
+    })
+    await app.pauseUntil('2027-01-14T12:00:00Z')
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeQuietMove(async () => {
+      await app.db.from(app.manager.config.digestTable).update({ claimed_by: v7() })
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { owners: 1, moved: 0, left: 0 })
+    } finally {
+      hooks.beforeQuietMove(null)
+    }
+    assert.lengthOf(await app.claims(), 2)
+  })
+
   // Fails if sendDue reads or writes while digests are off.
   test('digests off: nothing to do, no query', async ({ assert }) => {
     const app = await sendApp({ ...SEND, digests: false })

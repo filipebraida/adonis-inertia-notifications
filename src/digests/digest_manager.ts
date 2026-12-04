@@ -999,7 +999,7 @@ export class DigestManager {
           // the row is locked (it may query on another connection).
           const zone = person.zone
           const quiet = this.host.quietOf(settings, now.getTime())
-          if (!silencedAt(quiet, zone, math, now)) return { settings }
+          if (!silencedAt(quiet, zone, math, now)) return { quietEnded: true as const, settings }
           const mine = (items: HeldItem[]) =>
             trx
               .from(this.config.digestTable)
@@ -1008,20 +1008,25 @@ export class DigestManager {
                 'id',
                 items.map((item) => item.id)
               )
-          if (pushes.length > 0) await mine(pushes).delete()
-          if (held.length > 0) {
-            await mine(held).update({
-              send_at: sqlDateTime(trx, math.quietEndsAt(quiet, zone, now)),
-              claimed_by: null,
-              claimed_until: null,
-            })
-          }
-          return null
+          // Counted from the rows touched (final review Minor 8): an item
+          // another run took over is neither dropped nor moved by this one.
+          const dropped = pushes.length > 0 ? affected(await mine(pushes).delete()) : 0
+          const moved =
+            held.length > 0
+              ? affected(
+                  await mine(held).update({
+                    send_at: sqlDateTime(trx, math.quietEndsAt(quiet, zone, now)),
+                    claimed_by: null,
+                    claimed_until: null,
+                  })
+                )
+              : 0
+          return { quietEnded: false as const, dropped, moved }
         })
-        if (outcome !== null) return { ...person, settings: outcome.settings }
+        if (outcome.quietEnded) return { ...person, settings: outcome.settings }
         for (const item of [...pushes, ...held]) context.handled.add(item.id)
-        run.left += pushes.length
-        run.moved += held.length
+        run.left += outcome.dropped
+        run.moved += outcome.moved
         return null
       } catch (error) {
         if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
