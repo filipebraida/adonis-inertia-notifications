@@ -378,6 +378,76 @@ test.group('reschedule | daylight saving', (group) => {
   })
 })
 
+// Task 7 review m-7: the fall-back, the retry and the backoff.
+test.group('reschedule | review m-7', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Review Focus 3. New York falls back on Sunday 2027-11-07 (02:00 EDT →
+  // 01:00 EST). Fails if a digest moved on the Saturday lands an hour off.
+  test('daylight saving fall-back: a daily digest set the day before lands at 08:00 EST', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      { ...SEND, timezoneOf: () => 'America/New_York' },
+      { now: Date.parse('2027-11-05T15:00:00Z') }
+    )
+    await app.manager.savePreferences(me, { frequencies: { billing: 'weekly' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    // Monday 08:00 EST.
+    assert.equal(await firstSendAt(app), '2027-11-08T13:00:00.000Z')
+
+    // Saturday 18:00 EDT: the next 08:00 is Sunday's, in EST.
+    app.setNow('2027-11-06T22:00:00Z')
+    await app.manager.setPreferences(me, { frequencies: { billing: 'daily' } })
+    assert.equal(await firstSendAt(app), '2027-11-07T13:00:00.000Z')
+
+    assert.include(await app.sendDue('2027-11-07T12:59:00Z'), { owners: 0 })
+    assert.include(await app.sendDue('2027-11-07T13:00:00Z'), { sent: 1 })
+  })
+
+  // Fails if a reschedule that a deadlock rolled back is not run again.
+  test('a deadlock runs the reschedule again', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'weekly' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let calls = 0
+    hooks.beforeMove(async () => {
+      if (++calls === 1) {
+        throw Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 })
+      }
+    })
+    try {
+      await app.manager.setPreferences(me, { frequencies: { billing: 'daily' } })
+    } finally {
+      hooks.beforeMove(null)
+    }
+    assert.equal(calls, 2)
+    assert.equal(await firstSendAt(app), THURSDAY_8)
+  })
+
+  // The rule: a reschedule does not keep a backoff. On a pause, a resume or
+  // an hours change, a failing item goes at its digest or now (past the
+  // quiet), its tries kept so prune still bounds it; on a frequency or zone
+  // change, at the next digest. Fails if the backoff survives the change.
+  test('an item in backoff goes at its new time, its tries kept', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.db.from(app.manager.config.digestTable).update({
+      attempts: 4,
+      send_at: sqlDateTime(app.db.connection(), new Date('2027-01-14T08:08:00Z')),
+    })
+    app.setNow('2027-01-14T08:01:00Z')
+    await app.manager.pause(me, new Date('2027-01-14T08:30:00Z'))
+    assert.equal(await firstSendAt(app), '2027-01-14T08:30:00.000Z')
+    await app.manager.resume(me)
+    assert.equal(await firstSendAt(app), '2027-01-14T08:01:00.000Z')
+    const [row] = await app.db.from(app.manager.config.digestTable).select('attempts')
+    assert.equal(Number(row.attempts), 4)
+  })
+})
+
 test.group('reschedule | claimed rows', (group) => {
   group.each.teardown(closeHoldApps)
 
