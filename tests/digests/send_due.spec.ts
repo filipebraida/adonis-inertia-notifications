@@ -694,6 +694,43 @@ test.group('sendDue | failures', (group) => {
     )
   })
 
+  // Task 7 review m-2. Fails if a failure late in a long call waits from
+  // the call's start (its one-minute wait already past) instead of from now.
+  test('the wait after a failure starts from the time it failed, not from the call start', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: () => {
+          app.setNow('2027-01-14T08:10:00Z')
+          throw new Error('gone')
+        },
+      })
+    )
+    await app.manager.hold(me, heldItem(v7()), null)
+    app.setNow(THURSDAY_8)
+    assert.include(await app.sendDue(THURSDAY_8), { failed: 1 })
+    const [claim] = await app.claims()
+    assert.equal(claim.sendAt, '2027-01-14T08:11:00.000Z')
+  })
+
+  // Task 7 review m-2. Fails if a later owner of a long call is judged
+  // quiet by the call's start when its pause has ended since.
+  test('a pause that ended during the call does not hold a later owner', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7(), { sendAt: new Date('2027-01-14T07:59:00Z') }), null)
+    await app.manager.hold(owner('2'), heldItem(v7()), null)
+    await app.pauseUntil('2027-01-14T08:05:00Z', owner('2'))
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeForget(async () => app.setNow('2027-01-14T08:06:00Z'))
+    app.setNow(THURSDAY_8)
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 2, moved: 0 })
+    } finally {
+      hooks.beforeForget(null)
+    }
+  })
+
   // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
   test('timezoneOf and localeOf that throw: the default zone and locale, logged', async ({
     assert,

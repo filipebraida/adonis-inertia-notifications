@@ -163,7 +163,12 @@ type HeldItem = {
 }
 
 /** What one run knows of a person: read once, whatever their tenants. */
-type PersonState = { quiet: QuietNow; zone: string; locale: string | undefined }
+/** The person's settings are read once per run; the pause and hours are judged when used. */
+type PersonState = {
+  settings: Record<string, unknown>
+  zone: string
+  locale: string | undefined
+}
 
 function affected(result: unknown): number {
   return Number(Array.isArray(result) ? result[0] : result) || 0
@@ -705,12 +710,16 @@ export class DigestManager {
   }
 
   async #sendOwner(context: RunContext, owner: NotifiableRef, items: HeldItem[]) {
-    const { run, digests, now } = context
+    const { run, digests } = context
     const person = await this.#person(context, owner)
     const math = this.#zoneMath()
     const pushes = items.filter((item) => item.kind === 'push')
     const held = items.filter((item) => item.kind !== 'push')
-    if (silencedAt(person.quiet, person.zone, math, now)) {
+    // Judged now, not at the call's start (Task 7 review m-2): a call may
+    // run for minutes, and a pause may end or the hours open meanwhile.
+    const now = this.#current(context)
+    const quiet = this.host.quietOf(person.settings, now.getTime())
+    if (silencedAt(quiet, person.zone, math, now)) {
       // A push is never held for a pause or the hours (decision 25): one
       // that comes due while the person is not to be disturbed is dropped,
       // as a quiet arrival's push is.
@@ -720,7 +729,7 @@ export class DigestManager {
         run.left += pushes.length
       }
       if (held.length === 0) return
-      const until = math.quietEndsAt(person.quiet, person.zone, now)
+      const until = math.quietEndsAt(quiet, person.zone, now)
       await this.#mine(context, held).update({
         send_at: sqlDateTime(context.client, until),
         claimed_by: null,
@@ -1106,7 +1115,7 @@ export class DigestManager {
       state = (async () => {
         const settings = await this.host.personSettings(context.client, owner)
         return {
-          quiet: this.host.quietOf(settings, context.now.getTime()),
+          settings,
           zone: await this.host.zoneOf(owner, settings),
           locale: await this.host.localeOf({ type: owner.type, id: owner.id }),
         }
@@ -1182,7 +1191,9 @@ export class DigestManager {
     // not take on a failing one's, and is not pruned with it. The wait
     // follows the most tried, so the owner's items go out together.
     const attempts = Math.max(0, ...items.map((item) => item.attempts)) + 1
-    const next = new Date(context.now.getTime() + retryDelayMs(attempts))
+    // From the time it failed (Task 7 review m-2): late in a long call, a
+    // wait from the call's start would already be over.
+    const next = new Date(this.#current(context).getTime() + retryDelayMs(attempts))
     try {
       await this.#mine(context, items).update({
         send_at: sqlDateTime(context.client, next),
