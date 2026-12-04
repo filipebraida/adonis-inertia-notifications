@@ -5,8 +5,10 @@ import {
   batchValidator,
   listValidator,
   MAX_SNOOZE_DAYS,
+  preferencesUpdateValidator,
   snoozeValidator,
 } from '../../src/http/validators.js'
+import type { InboxConfig } from '../../src/types.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const at = (offset: number) => new Date(Date.now() + offset).toISOString()
@@ -173,5 +175,97 @@ test.group('listValidator', () => {
     const { filter } = await validator.validate({ filter: 'snoozed' })
     assert.equal(filter, 'snoozed')
     assert.deepEqual(await errorsOf(() => validator.validate({ filter: 'muted' })), ['filter'])
+  })
+})
+
+test.group('preferencesUpdateValidator', () => {
+  const base: InboxConfig = {
+    categories: { billing: { label: 'Billing', digest: true } },
+    preferences: { channels: { inbox: {}, mail: {} } },
+  }
+  const digests: InboxConfig['digests'] = {
+    url: 'https://app.acme.test',
+    notifiableOf: () => null,
+    frequencies: ['daily', 'weekly'],
+  }
+  const all = preferencesUpdateValidator(defineConfig({ ...base, digests, notificationHours: {} }))
+  const plain = preferencesUpdateValidator(
+    defineConfig({ ...base, categories: { billing: { label: 'Billing' } } })
+  )
+
+  // Fails if a value the manager would refuse or ignore passes as saved:
+  // a frequency not offered, a zone that is not one (or a fixed offset), a
+  // range not `HH:MM-HH:MM`, more than 4 ranges in a day.
+  test('refuses a frequency not offered, a bad zone and bad ranges', async ({ assert }) => {
+    const fields = (body: object) => errorsOf(() => all.validate(body))
+    assert.deepEqual(await fields({ frequencies: { billing: 'hourly' } }), ['frequencies.billing'])
+    assert.deepEqual(await fields({ frequencies: { billing: 'nightly' } }), ['frequencies.billing'])
+    for (const timezone of ['Mars/Olympus', '+03:00', '-0300', 'UTC+3', '', 3]) {
+      assert.deepEqual(await fields({ timezone }), ['timezone'], String(timezone))
+    }
+    assert.deepEqual(await fields({ notificationHours: { days: { monday: ['7-22'] } } }), [
+      'notificationHours.days.monday.0',
+    ])
+    assert.deepEqual(await fields({ notificationHours: { days: { monday: ['25:00-26:00'] } } }), [
+      'notificationHours.days.monday.0',
+    ])
+    const five = ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00', '09:00-10:00']
+    assert.deepEqual(await fields({ notificationHours: { days: { monday: five } } }), [
+      'notificationHours.days.monday',
+    ])
+    assert.deepEqual(await fields({ notificationHours: { enabled: 'yes' } }), [
+      'notificationHours.enabled',
+    ])
+  })
+
+  // Fails if a valid body is refused or changed on the way (beyond the zone's spelling).
+  test('passes a valid body, with the zone in its spelling', async ({ assert }) => {
+    assert.deepEqual(
+      await all.validate({
+        frequencies: { billing: 'weekly', team: 'instant' },
+        timezone: 'america/sao_paulo',
+        notificationHours: { enabled: true, days: { monday: ['22:00-06:00'], sunday: [] } },
+      }),
+      {
+        frequencies: { billing: 'weekly', team: 'instant' },
+        timezone: 'America/Sao_Paulo',
+        notificationHours: { enabled: true, days: { monday: ['22:00-06:00'], sunday: [] } },
+      }
+    )
+    assert.deepEqual(await all.validate({ timezone: 'Asia/Kolkata' }), {
+      timezone: 'Asia/Kolkata',
+    })
+  })
+
+  // Fails if a key of a feature that is off is accepted (and silently
+  // dropped), or the body without the features changes its errors.
+  test('refuses the keys of a feature that is off', async ({ assert }) => {
+    const fields = (body: object) => errorsOf(() => plain.validate(body))
+    assert.deepEqual(await fields({ frequencies: { billing: 'daily' } }), ['frequencies'])
+    assert.deepEqual(await fields({ timezone: 'UTC' }), ['timezone'])
+    assert.deepEqual(await fields({ notificationHours: { enabled: true } }), ['notificationHours'])
+    const empty = await fields({})
+    assert.deepEqual(empty.sort(), ['channels', 'preferences'])
+    const hoursOnly = preferencesUpdateValidator(
+      defineConfig({
+        ...base,
+        categories: { billing: { label: 'Billing' } },
+        notificationHours: {},
+      })
+    )
+    assert.deepEqual(await errorsOf(() => hoursOnly.validate({ frequencies: {} })), ['frequencies'])
+    assert.deepEqual(await hoursOnly.validate({ timezone: 'UTC' }), { timezone: 'UTC' })
+  })
+
+  // Fails if an empty body passes once the features are on.
+  test('needs something to save', async ({ assert }) => {
+    const empty = await errorsOf(() => all.validate({}))
+    assert.deepEqual(empty.sort(), [
+      'channels',
+      'frequencies',
+      'notificationHours',
+      'preferences',
+      'timezone',
+    ])
   })
 })

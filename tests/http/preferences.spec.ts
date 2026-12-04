@@ -204,3 +204,169 @@ test.group('HTTP | preferences', (group) => {
     assert.equal(await count(), 0)
   })
 })
+
+/** Task 3 of Stage 6: digests, notification hours and the time zone on the routes. */
+const DIGESTS: InboxConfig = {
+  ...PREFERENCES,
+  categories: {
+    ...PREFERENCES.categories,
+    billing: { ...PREFERENCES.categories!.billing, digest: true },
+  },
+  digests: {
+    url: 'https://app.acme.test',
+    notifiableOf: () => null,
+    frequencies: ['daily', 'weekly'],
+  },
+  notificationHours: {},
+}
+
+const WEEK = Object.fromEntries(
+  ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((day) => [
+    day,
+    ['07:00-22:00'],
+  ])
+)
+
+test.group('HTTP | preferences with digests and hours', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a new key is missing from the listing or the answer to a save.
+  test('GET and POST carry the frequencies, the hours and the zone', async ({ assert }) => {
+    const { api } = await setup(DIGESTS)
+    const listed = await api.get('/preferences')
+    assert.equal(listed.status, 200)
+    assert.deepEqual(listed.body.frequencies, ['instant', 'daily', 'weekly'])
+    assert.deepEqual(listed.body.notificationHours, { enabled: false, days: WEEK })
+    assert.isNull(listed.body.timezone)
+    assert.equal(listed.body.categories[0].frequency, 'instant')
+    assert.isNull(listed.body.categories[1].frequency)
+    assert.deepEqual(
+      listed.body.channels.map((c: { digest: boolean }) => c.digest),
+      [false, true]
+    )
+
+    const saved = await api.post('/preferences').send({
+      frequencies: { billing: 'daily' },
+      notificationHours: { enabled: true, days: { sunday: [] } },
+      timezone: 'europe/amsterdam',
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.categories[0].frequency, 'daily')
+    assert.deepEqual(saved.body.notificationHours, { enabled: true, days: { ...WEEK, sunday: [] } })
+    assert.equal(saved.body.timezone, 'Europe/Amsterdam')
+  })
+
+  // Fails if a value the server cannot save answers 200 (or 500), or a
+  // refused body saves part of itself.
+  test('POST answers 422 for what it cannot save', async ({ assert }) => {
+    const { api, count } = await setup(DIGESTS)
+    const fields = async (body: object) => {
+      const res = await api.post('/preferences').send(body)
+      assert.equal(res.status, 422, JSON.stringify(body))
+      return res.body.errors.map((e: { field: string }) => e.field).sort()
+    }
+    assert.deepEqual(await fields({ frequencies: { billing: 'hourly' } }), ['frequencies.billing'])
+    assert.deepEqual(await fields({ timezone: 'Mars/Olympus' }), ['timezone'])
+    assert.deepEqual(await fields({ timezone: '+03:00' }), ['timezone'])
+    assert.deepEqual(await fields({ notificationHours: { days: { monday: ['7-22'] } } }), [
+      'notificationHours.days.monday.0',
+    ])
+    const five = ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00', '09:00-10:00']
+    assert.deepEqual(await fields({ notificationHours: { days: { monday: five } } }), [
+      'notificationHours.days.monday',
+    ])
+    const empty = Object.fromEntries(Object.keys(WEEK).map((day) => [day, []]))
+    assert.deepEqual(
+      await fields({
+        notificationHours: { enabled: true, days: empty },
+        frequencies: { billing: 'daily' },
+      }),
+      ['notificationHours.days']
+    )
+    assert.equal(await count(), 0)
+  })
+
+  // Fails if a key of a feature that is off is accepted, while the rest of
+  // the route works as in Stage 5.
+  test('POST refuses the keys of a feature that is off with 422', async ({ assert }) => {
+    const { api, count } = await setup()
+    for (const [body, field] of [
+      [{ frequencies: { billing: 'daily' } }, 'frequencies'],
+      [{ notificationHours: { enabled: true } }, 'notificationHours'],
+      [{ timezone: 'UTC' }, 'timezone'],
+    ] as const) {
+      const res = await api.post('/preferences').send(body)
+      assert.equal(res.status, 422)
+      assert.deepEqual(
+        res.body.errors.map((e: { field: string }) => e.field),
+        [field]
+      )
+    }
+    assert.equal(await count(), 0)
+  })
+
+  // Fails if an app without digests and hours sees any change in the
+  // answers (off = zero cost; Review Focus 6): the Stage 5 table exactly.
+  test('without digests and hours, the answers are those of Stage 5', async ({ assert }) => {
+    const { api } = await setup()
+    const stage5 = (mail: boolean) => ({
+      channels: [
+        {
+          key: 'inbox',
+          label: 'In the app',
+          globalSwitch: true,
+          enabled: true,
+          digest: false,
+          inbox: true,
+          push: false,
+        },
+        {
+          key: 'mail',
+          label: 'Email',
+          globalSwitch: true,
+          enabled: true,
+          digest: false,
+          inbox: false,
+          push: false,
+        },
+      ],
+      groups: [],
+      categories: [
+        {
+          key: 'billing',
+          label: 'Cobrança',
+          description: 'Invoices and payments.',
+          group: null,
+          locked: false,
+          channels: { inbox: true, mail },
+          frequency: null,
+        },
+        {
+          key: 'comments',
+          label: 'Comments',
+          description: null,
+          group: null,
+          locked: false,
+          channels: { inbox: true },
+          frequency: null,
+        },
+        {
+          key: 'security',
+          label: 'Security',
+          description: null,
+          group: null,
+          locked: true,
+          channels: { inbox: true, mail: true },
+          frequency: null,
+        },
+      ],
+    })
+    const listed = await api.get('/preferences')
+    assert.deepEqual(listed.body, stage5(true))
+    const saved = await api.post('/preferences').send({ preferences: { billing: { mail: false } } })
+    assert.deepEqual(saved.body, stage5(false))
+  })
+})

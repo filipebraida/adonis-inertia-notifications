@@ -7,7 +7,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
-import { E_INBOX_INVALID_PAUSE } from '../errors.js'
+import { E_INBOX_INVALID_PAUSE, E_INBOX_INVALID_PREFERENCES } from '../errors.js'
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
@@ -35,7 +35,7 @@ import {
   completeValidator,
   listValidator,
   pauseValidator,
-  preferencesValidator,
+  preferencesUpdateValidator,
   pushEndpointValidator,
   pushUnsubscribeValidator,
   pushSubscribeValidator,
@@ -70,6 +70,7 @@ type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
  */
 export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
+  #preferencesValidator: ReturnType<typeof preferencesUpdateValidator>
   #bulkValidator: ReturnType<typeof bulkValidator>
   /**
    * The subscribe route's validator, built for the push block it checks
@@ -82,6 +83,7 @@ export class InboxController {
 
   constructor(protected manager: InboxManager) {
     this.#listValidator = listValidator(manager.config)
+    this.#preferencesValidator = preferencesUpdateValidator(manager.config)
     this.#bulkValidator = bulkValidator(manager.config)
   }
 
@@ -226,14 +228,28 @@ export class InboxController {
   })
 
   /**
-   * Saves choices (`{ preferences?, channels? }`, at least one) and answers
-   * the table as it now is, so the client shows what was saved, not what it
-   * sent. What cannot change (locked, unknown, unoffered) is ignored.
+   * Saves choices (`{ preferences?, channels?, frequencies?,
+   * notificationHours?, timezone? }`, at least one) and answers the table
+   * as it now is, so the client shows what was saved, not what it sent.
+   * What cannot change (locked, unknown, unoffered) is ignored; a frequency
+   * not offered, a zone that is not one, a bad range, more than 4 ranges a
+   * day, hours on with no range in the week, or a key of a feature that is
+   * off is a 422, and nothing is saved.
    */
   updatePreferences = this.#handle(async (ctx, target): Promise<PreferencesResponse> => {
     this.#ensurePreferences()
-    const update = await preferencesValidator.validate(ctx.request.all())
-    return this.manager.setPreferences(target, update, translatorOf(ctx))
+    const update = await this.#preferencesValidator.validate(ctx.request.all())
+    try {
+      return await this.manager.setPreferences(target, update, translatorOf(ctx))
+    } catch (error) {
+      // The week is checked on the hours as stored, once the row is locked:
+      // the client's input, so a 422, never a 500.
+      if (!(error instanceof E_INBOX_INVALID_PREFERENCES)) throw error
+      const field = (error as { field?: string }).field ?? 'notificationHours'
+      throw new vineErrors.E_VALIDATION_ERROR([
+        { field, message: error.message, rule: 'preferences' },
+      ])
+    }
   })
 
   /**

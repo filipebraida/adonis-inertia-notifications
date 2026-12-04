@@ -1,5 +1,7 @@
 import vine from '@vinejs/vine'
 
+import { canonicalTimeZone, HOURS_RANGE, MAX_HOURS_RANGES, WEEKDAYS } from '../define_config.js'
+import { offeredFrequencies } from '../inbox/preferences.js'
 import { INBOX_FILTERS, MAX_CATEGORY } from '../inbox_scope.js'
 import { isFieldTooLong, MAX_FIELD_LENGTH } from '../inbox/inbox_query.js'
 import {
@@ -9,7 +11,7 @@ import {
   normalizedAuth,
   normalizedP256dh,
 } from '../push/endpoint.js'
-import type { ResolvedInboxConfig } from '../types.js'
+import type { PreferencesUpdate, ResolvedInboxConfig } from '../types.js'
 
 /** Mute is not here: it acts on a group, not on the selected ids. */
 export const BATCH_ACTIONS = [
@@ -241,17 +243,79 @@ export const batchValidator = vine.compile(
 /** A choice or a channel's switch: `true` or `false`, never a string or a number. */
 const choice = () => vine.boolean({ strict: true })
 
+/** An IANA zone (never a fixed offset), handed on in its spelling. */
+const timeZone = vine.createRule((value, _options, field) => {
+  const zone = canonicalTimeZone(value)
+  if (zone === null) {
+    field.report(
+      'The {{ field }} field must be an IANA time zone such as "Europe/Paris", not an offset',
+      'timezone',
+      field
+    )
+    return
+  }
+  field.mutate(zone, field)
+})
+
+/** A key of a feature the app has off: refused, rather than dropped unread. */
+const featureOff = vine.createRule((_value, options: { feature: string }, field) => {
+  field.report(`The {{ field }} field is not accepted: ${options.feature} are off`, 'off', field)
+})
+
+const refused = (feature: string) => vine.any().use(featureOff({ feature })).optional()
+
 /**
- * `POST /preferences`: the choices by category then channel, the channels'
- * own switches, or both. Keys the config does not know are kept here and
- * ignored by the manager, as in the reference.
+ * `POST /preferences`, built per manager (Stage 6): the choices and the
+ * channels' switches as `preferencesValidator`; with digests on, the
+ * frequencies (each one the config offers, `instant` included); with
+ * notification hours on, `notificationHours` (`enabled`, and up to 4
+ * `HH:MM-HH:MM` ranges per day given); with either on, the `timezone` (an
+ * IANA name, never an offset). A key of a feature that is off is a 422.
+ * At least one key. Unknown categories and days are kept or dropped as
+ * before and ignored by the manager; the week without a range is the
+ * manager's check, on the hours as stored.
  */
-export const preferencesValidator = vine.compile(
-  vine.object({
-    preferences: vine.record(vine.record(choice())).optional().requiredIfMissing('channels'),
-    channels: vine.record(choice()).optional().requiredIfMissing('preferences'),
-  })
-)
+export function preferencesUpdateValidator(
+  config: Pick<ResolvedInboxConfig, 'digests' | 'notificationHours'>
+) {
+  const { digests, notificationHours } = config
+  const zone = digests !== null || notificationHours !== null
+  // Every key counts as something to save, a refused one too, so a body
+  // with only a key of a feature that is off is refused for that key alone.
+  const keys = ['preferences', 'channels', 'frequencies', 'notificationHours', 'timezone']
+  const others = (key: string) => keys.filter((other) => other !== key)
+  const day = () =>
+    vine.array(vine.string().regex(HOURS_RANGE)).maxLength(MAX_HOURS_RANGES).optional()
+  return vine.compile(
+    vine.object({
+      preferences: vine
+        .record(vine.record(choice()))
+        .optional()
+        .requiredIfMissing(others('preferences')),
+      channels: vine.record(choice()).optional().requiredIfMissing(others('channels')),
+      frequencies: digests
+        ? vine
+            .record(vine.enum(offeredFrequencies(digests)))
+            .optional()
+            .requiredIfMissing(others('frequencies'))
+        : refused('digests'),
+      notificationHours: notificationHours
+        ? vine
+            .object({
+              enabled: vine.boolean({ strict: true }).optional(),
+              days: vine
+                .object(Object.fromEntries(WEEKDAYS.map((name) => [name, day()])))
+                .optional(),
+            })
+            .optional()
+            .requiredIfMissing(others('notificationHours'))
+        : refused('notification hours'),
+      timezone: zone
+        ? vine.string().use(timeZone()).optional().requiredIfMissing(others('timezone'))
+        : refused('digests and notification hours'),
+    })
+  ) as unknown as { validate(data: unknown): Promise<PreferencesUpdate> }
+}
 
 /** URL-safe base64 of a P-256 point, stored without whitespace or padding. */
 const p256dhKey = vine.createRule((value, _options, field) => {
