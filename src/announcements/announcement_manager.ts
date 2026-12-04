@@ -28,7 +28,12 @@ import {
 } from '../inbox/preferences.js'
 import type { NotifiableRef, ResolvedInboxAnnouncements, ResolvedInboxConfig } from '../types.js'
 import type { AnnouncementMessage } from '../wire.js'
-import { evaluateAudiences, formatAudience, type AnnouncementAudience } from './audiences.js'
+import {
+  evaluateAudiences,
+  formatAudience,
+  OnceLog,
+  type AnnouncementAudience,
+} from './audiences.js'
 import {
   scopeTenant,
   toAnnouncementRow,
@@ -108,6 +113,8 @@ function refusedBuilder(message: InboxMessage): string | null {
  */
 export class AnnouncementManager {
   #announcer: AnnouncementAnnouncer | null = null
+  /** The broken audiences already logged, by name and failure (bounded). */
+  #warned = new OnceLog()
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -328,7 +335,7 @@ export class AnnouncementManager {
     const audiences =
       stored.length === 0
         ? []
-        : await evaluateAudiences(stored, settings.audiences, target, this.logger)
+        : await evaluateAudiences(stored, settings.audiences, target, this.logger, this.#warned)
     const categories = [
       ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
     ]

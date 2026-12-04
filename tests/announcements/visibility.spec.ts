@@ -1,5 +1,6 @@
 import { test } from '@japa/runner'
 
+import { evaluateAudiences, OnceLog } from '../../src/announcements/audiences.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -44,6 +45,10 @@ const audiences: Record<string, InboxAudience> = {
   stringTrue: () => 'true' as never,
   one: () => 1 as never,
   nothing: () => undefined as never,
+  rejects: async () => {
+    throw new Error('the predicate failed with secret-param')
+  },
+  asyncTrue: async () => 'true' as never,
 }
 
 const CONFIG: InboxConfig = {
@@ -169,7 +174,7 @@ test.group('announcements | who sees what', (group) => {
   test(
     'an audience that throws, answers {$self} or left the config hides it and warns with its name and the owner only'
   )
-    .with(['throws', 'stringTrue', 'one', 'nothing', 'gone'])
+    .with(['throws', 'rejects', 'stringTrue', 'asyncTrue', 'one', 'nothing', 'gone'])
     .run(async ({ assert }, name) => {
       const { db, manager, publish, warned } = await setup()
       await publish('for everyone')
@@ -199,6 +204,50 @@ test.group('announcements | who sees what', (group) => {
       assert.isString(text)
       await assertAnnouncementVisible(assert, manager, me, 'for everyone')
     })
+
+  // A broken audience is retried on every read of every person (and of every realtime
+  // count): it is logged once per process for each way it fails, not once per read.
+  test('a broken audience warns once per process for each way it fails, whoever reads', async ({
+    assert,
+  }) => {
+    const { manager, publish, warned } = await setup()
+    await publish('thrown', { audience: ['throws', 'a'] })
+    await publish('thrown again', { audience: ['throws', 'b'] })
+    await publish('not a boolean', { audience: 'stringTrue' })
+    for (const who of [me, other, me, meInA]) await manager.announcements.scopeFor(who)
+    const logged = warned.map(([fields]) => (fields as { audience: string }).audience).sort()
+    assert.deepEqual(logged, ['stringTrue', 'throws'])
+  })
+
+  test('the once-log keys a name with the way it failed, and forgets everything once full', async ({
+    assert,
+  }) => {
+    const warnings: string[] = []
+    const logger = { warn: (fields: { audience: string }) => warnings.push(fields.audience) }
+    const once = new OnceLog(2)
+    const config: Record<string, InboxAudience> = {
+      flaky: () => {
+        throw new Error('down')
+      },
+      other: () => 'yes' as never,
+      third: () => 0 as never,
+    }
+    await evaluateAudiences(['flaky', 'flaky:x'], config, me, logger as never, once)
+    await evaluateAudiences(['flaky'], config, other, logger as never, once)
+    assert.deepEqual(warnings, ['flaky'])
+    // The same name failing another way: logged.
+    await evaluateAudiences(['flaky'], { flaky: () => 'no' as never }, me, logger as never, once)
+    assert.deepEqual(warnings, ['flaky', 'flaky'])
+    // Full (2 kept): the next new key clears it, so it never grows past its bound.
+    await evaluateAudiences(['other'], config, me, logger as never, once)
+    assert.equal(once.size, 1)
+    await evaluateAudiences(['flaky'], config, me, logger as never, once)
+    assert.deepEqual(warnings, ['flaky', 'flaky', 'other', 'flaky'])
+    // Without a once-log, every call warns (Task 1's behaviour for a direct caller).
+    await evaluateAudiences(['third'], config, me, logger as never)
+    await evaluateAudiences(['third'], config, me, logger as never)
+    assert.deepEqual(warnings.slice(-2), ['third', 'third'])
+  })
 
   test('calls each distinct audience once per scope, whatever the number of announcements', async ({
     assert,

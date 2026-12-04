@@ -68,8 +68,50 @@ export function parseAudience(stored: string): { name: string; params: string[] 
 
 type WarnLogger = Pick<Logger, 'warn'>
 
-/** Logs with identifiers only (never the parameters); a logger that throws is swallowed. */
-function warn(logger: WarnLogger | undefined, fields: object, text: string) {
+/** How many (audience, failure) pairs a manager remembers having logged. */
+export const AUDIENCE_WARNINGS_KEPT = 1000
+
+/**
+ * What was logged already, so a broken audience, which fails again on every
+ * read of every person (and on every realtime count), is logged once per
+ * process for each way it fails rather than once per read. Bounded: once
+ * `limit` keys are kept, the next new one clears them (a long-lived
+ * process never grows it; the worst is one more line per key then).
+ */
+export class OnceLog {
+  #seen = new Set<string>()
+
+  constructor(readonly limit: number = AUDIENCE_WARNINGS_KEPT) {}
+
+  /** How many keys are kept now. */
+  get size(): number {
+    return this.#seen.size
+  }
+
+  /** Whether `key` is new (then it is kept, and the caller logs it). */
+  first(key: string): boolean {
+    if (this.#seen.has(key)) return false
+    if (this.#seen.size >= this.limit) this.#seen.clear()
+    this.#seen.add(key)
+    return true
+  }
+}
+
+/** How an audience failed, part of what the once-log keys it by. */
+type AudienceFailure = 'missing' | 'threw' | 'answered'
+
+/**
+ * Logs with identifiers only (never the parameters), once per name and
+ * failure when given a once-log; a logger that throws is swallowed.
+ */
+function warn(
+  logger: WarnLogger | undefined,
+  once: OnceLog | undefined,
+  failure: AudienceFailure,
+  fields: { audience: string; owner: object },
+  text: string
+) {
+  if (once && !once.first(`${failure}\u0000${fields.audience}`)) return
   try {
     logger?.warn(fields, text)
   } catch {
@@ -83,13 +125,16 @@ function warn(logger: WarnLogger | undefined, fields: object, text: string) {
  * (decision 2): an audience whose name is no longer in the config, whose
  * predicate throws, or answers anything but `true` or `false` (`'true'`,
  * `1`, `undefined`) does not include the owner, and is logged as a `warn`
- * with the audience's name and the owner only, never its parameters.
+ * with the audience's name and the owner only, never its parameters:
+ * once per name and way of failing with `once` (the manager's), else on
+ * every call.
  */
 export async function evaluateAudiences(
   stored: string[],
   audiences: Record<string, InboxAudience>,
   owner: NotifiableRef,
-  logger?: WarnLogger
+  logger?: WarnLogger,
+  once?: OnceLog
 ): Promise<string[]> {
   const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
   const checks = [...new Set(stored)].map(async (audience) => {
@@ -97,6 +142,8 @@ export async function evaluateAudiences(
     if (!Object.hasOwn(audiences, name) || typeof audiences[name] !== 'function') {
       warn(
         logger,
+        once,
+        'missing',
         { audience: name, owner: who },
         'adonis-inertia-notifications: an announcement audience is not in "announcements.audiences" any more; its announcements are hidden'
       )
@@ -108,6 +155,8 @@ export async function evaluateAudiences(
     } catch {
       warn(
         logger,
+        once,
+        'threw',
         { audience: name, owner: who },
         'adonis-inertia-notifications: an announcement audience threw; its announcements are hidden from this owner'
       )
@@ -117,6 +166,8 @@ export async function evaluateAudiences(
     if (included !== false) {
       warn(
         logger,
+        once,
+        'answered',
         { audience: name, owner: who },
         'adonis-inertia-notifications: an announcement audience answered something else than a boolean; its announcements are hidden from this owner'
       )
