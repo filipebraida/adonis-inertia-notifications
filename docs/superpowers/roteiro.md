@@ -43,7 +43,7 @@ As estimativas são do levantamento, para uma pessoa experiente. Com agentes o t
 - Etapa 4: `docs/superpowers/plans/2026-12-02-etapa-4-preferencias-e-pausa.md` (levantamento em `docs/superpowers/notes/2026-12-02-etapa-4-levantamento.md`); as decisões marcadas com ⚠ foram confirmadas pelo autor em 2026-12-03 (a 18, e-mail do convite no kit, foi implementada na branch do kit antes da resposta do autor; ele confirmou em 2026-12-04 que o e-mail fica).
 - Etapa 5: `docs/superpowers/plans/2026-12-03-etapa-5-alertas-e-push.md` (levantamento em `docs/superpowers/notes/2026-12-03-etapa-5-levantamento.md`); as onze decisões marcadas com ⚠ foram confirmadas pelo autor em 2026-12-03.
 - Etapa 6: `docs/superpowers/plans/2026-12-03-etapa-6-digests-e-horario.md` (levantamento em `docs/superpowers/notes/2026-12-03-etapa-6-levantamento.md`); o autor confirmou em 2026-12-04 as decisões 1, 5, 6, 7, 11, 12 e 13 e deixou as outras ⚠ para o executor decidir e registrar; orientação dele: o foco é a lib, o kit serve para avaliar o uso.
-- Etapa 7: `docs/superpowers/plans/2026-12-04-etapa-7-anuncios.md` (levantamento em `docs/superpowers/notes/2026-12-04-etapa-7-levantamento.md`); dez decisões marcadas com ⚠ (1 a 10) esperam a confirmação do autor; não começar sem ele.
+- Etapa 7: `docs/superpowers/plans/2026-12-04-etapa-7-anuncios.md` (levantamento em `docs/superpowers/notes/2026-12-04-etapa-7-levantamento.md`); as dez decisões marcadas com ⚠ (1 a 10) foram confirmadas pelo autor em 2026-12-04 ("segue").
 - Etapas 7 e 8: escritos quando a anterior terminar.
 
 ## Estado
