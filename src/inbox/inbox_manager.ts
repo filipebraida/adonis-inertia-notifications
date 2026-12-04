@@ -2983,7 +2983,22 @@ export class InboxManager {
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
     const features = this.#features()
     const stored = await this.#storedPreferences(this.db.connection(), target, features)
-    return preferencesResponse(preferences, stored, translator, features)
+    return preferencesResponse(
+      preferences,
+      stored,
+      translator,
+      features,
+      await this.#listedZone(target, features)
+    )
+  }
+
+  /**
+   * The app's `timezoneOf` answer for the listing (final review B, I-1): it
+   * outranks the zone saved, so the editor names the zone the hours run
+   * in. `null` while neither digests nor hours read the settings.
+   */
+  async #listedZone(target: NotifiableRef, features: PreferenceFeatures): Promise<string | null> {
+    return readsSettings(features) ? await this.#hookZone(target, { log: false }) : null
   }
 
   /** Digests and notification hours, as the config has them (`null` each while off). */
@@ -3026,12 +3041,13 @@ export class InboxManager {
     if (!preferences) return preferencesResponse(null, new StoredPreferences(), translator)
     const { stored, saved } = await this.#savePreferences(preferences, target, update)
     const features = this.#features()
-    if (!saved) return preferencesResponse(preferences, stored, translator, features)
+    const zone = await this.#listedZone(target, features)
+    if (!saved) return preferencesResponse(preferences, stored, translator, features, zone)
     // Read again: a save running alongside may have changed other cells.
     // On the write connection: a replica may not have applied this save yet.
     const write = this.db.connection(undefined, { mode: 'write' })
     const now = await this.#storedPreferences(write, target, features)
-    return preferencesResponse(preferences, now, translator, features)
+    return preferencesResponse(preferences, now, translator, features, zone)
   }
 
   /**

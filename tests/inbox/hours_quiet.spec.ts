@@ -20,6 +20,8 @@ const HOURS: InboxConfig = {
     comments: { label: 'Comments' },
     security: { label: 'Security', locked: true },
   },
+  // Hours need preferences: nobody could turn them on otherwise (final review B, I-2).
+  preferences: { channels: { mail: { label: 'Email' } } },
   notificationHours: {},
 }
 

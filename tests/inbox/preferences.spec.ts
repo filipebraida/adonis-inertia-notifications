@@ -1241,12 +1241,34 @@ test.group('Preferences | digests and hours, saving', (group) => {
     const saved = await manager.savePreferences(me, { timezone: 'Europe/Paris' })
     assert.deepEqual(saved.changed, { frequencies: [], hours: false, timezone: false })
     const table = await manager.preferencesFor(me)
-    assert.equal(table.timezone, 'Europe/Paris')
+    // The zone the hours run in (final review B, I-1): the hook's.
+    assert.equal(table.timezone, 'Asia/Tokyo')
     assert.equal(await manager.timezoneOf(me), 'Asia/Tokyo')
     assert.deepEqual(
       events.map((e) => e.timezone),
       ['Europe/Paris']
     )
+  })
+
+  // Final review B, I-1. Fails if the listing names the zone saved while
+  // the app's timezoneOf answers another, which outranks it: the editor
+  // would say the hours run in a zone they do not run in.
+  test('the listing and the save answer the zone of the app’s hook', async ({ assert }) => {
+    const { manager } = await setup({ ...DIGESTS, timezoneOf: () => 'Asia/Tokyo' })
+    const listed = await manager.preferencesFor(me)
+    assert.equal(listed.timezone, 'Asia/Tokyo')
+    const saved = await manager.setPreferences(me, { timezone: 'Europe/Paris' })
+    assert.equal(saved.timezone, 'Asia/Tokyo')
+    const unchanged = await manager.setPreferences(me, { timezone: 'Europe/Paris' })
+    assert.equal(unchanged.timezone, 'Asia/Tokyo')
+    const again = await manager.preferencesFor(me)
+    assert.equal(again.timezone, 'Asia/Tokyo')
+
+    // A hook that answers nothing: the zone saved.
+    const none = await setup({ ...DIGESTS, timezoneOf: () => null })
+    await none.manager.setPreferences(me, { timezone: 'Europe/Paris' })
+    const saved2 = await none.manager.preferencesFor(me)
+    assert.equal(saved2.timezone, 'Europe/Paris')
   })
 
   // Fails if a key whose feature is off is stored by a direct call.
