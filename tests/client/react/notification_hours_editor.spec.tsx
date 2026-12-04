@@ -9,6 +9,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
+import { TYPED_SAVE_DELAY_MS } from '../../../src/client/react/notification_hours_editor.tsx'
 import {
   NotificationHoursEditor,
   NotificationPreferences,
@@ -232,7 +233,7 @@ test.group('NotificationHoursEditor', (group) => {
     )
     assert.equal(main().getAttribute('aria-disabled'), 'true')
     assert.isFalse(main().disabled)
-    assert.deepEqual(describedBy(main()), [
+    assert.deepEqual(describedBy(main()).slice(1), [
       'Keep hours on at least one day while notification hours are on.',
     ])
     await act(async () => fireEvent.click(main()))
@@ -353,6 +354,7 @@ test.group('NotificationHoursEditor', (group) => {
     )
     const shown = () => starts('monday').map((input) => input.value)
     await act(async () => fireEvent.change(starts('monday')[1], { target: { value: '08:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
     await act(async () => {
       posts()[0].resolve(
         ok(digestTable({ notificationHours: hours({ monday: ['08:00-17:00', '09:00-12:00'] }) }))
@@ -383,6 +385,7 @@ test.group('NotificationHoursEditor', (group) => {
       digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
     )
     await act(async () => fireEvent.change(starts('monday')[1], { target: { value: '08:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
     // Sorted in the request, as the store sends it…
     assert.deepEqual(hoursBody(posts()[0].req.data), {
       days: { monday: ['08:00-17:00', '09:00-12:00'] },
@@ -415,6 +418,7 @@ test.group('NotificationHoursEditor', (group) => {
     ])
     // Fixed: saved, and the error gone.
     await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
     assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-18:00'] } })
     assert.isNull(day('monday').querySelector('[data-inbox-hours-day-error]'))
     assert.isNull(ends('monday')[0].getAttribute('aria-invalid'))
@@ -561,6 +565,7 @@ test.group('NotificationHoursEditor', (group) => {
     const error = () => day('monday').querySelector('[data-inbox-hours-day-error]')
     ends('monday')[0].focus()
     await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
     await act(async () => {
       posts()[0].resolve(refused('notificationHours.days.monday.0'))
       await tick()
@@ -572,6 +577,7 @@ test.group('NotificationHoursEditor', (group) => {
 
     // The next edit builds on what is saved, not on the refused time.
     await act(async () => fireEvent.change(starts('monday')[0], { target: { value: '10:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
     assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: ['10:00-17:00'] } })
     await act(async () => {
       posts()[1].resolve({ status: 500, headers: {}, data: {} })
@@ -697,6 +703,151 @@ test.group('NotificationHoursEditor', (group) => {
       'Notification hours on segunda-feira'
     )
     assert.equal(add('monday').textContent, 'Add hours')
+  })
+
+  // Final review B, m-1: fails if every value a typed field passes through
+  // is saved (an end of "17" passing through 01:00, a range past midnight),
+  // instead of the value the user stops on, or if leaving the day or the
+  // page loses the last one.
+  test('a typed time is saved after a short pause, at once when the focus leaves the day', async ({
+    assert,
+  }) => {
+    const { ends, posts, daySwitch } = await editor(digestTable())
+    ends('monday')[0].focus()
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '01:00' } }))
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '17:30' } }))
+    // Shown at once, not sent yet, and not said to have failed.
+    assert.equal(ends('monday')[0].value, '17:30')
+    assert.lengthOf(posts(), 0)
+    assert.isNull(ends('monday')[0].getAttribute('aria-invalid'))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 1)
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-17:30'] } })
+    await act(async () => {
+      posts()[0].resolve(ok(digestTable({ notificationHours: hours({ monday: ['09:00-17:30'] }) })))
+      await tick()
+    })
+
+    // Leaving the day sends what waits, at once, and only once.
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    assert.lengthOf(posts(), 1)
+    await act(async () =>
+      fireEvent.focusOut(ends('monday')[0], { relatedTarget: daySwitch('friday') })
+    )
+    assert.lengthOf(posts(), 2)
+    assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: ['09:00-18:00'] } })
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 2)
+  })
+
+  // Final review B, m-1: fails if a typed time waiting for its pause is
+  // lost when the editor unmounts (the user navigates away).
+  test('a typed time still waiting is saved when the editor unmounts', async ({ assert }) => {
+    const { ends, posts, view } = await editor(digestTable())
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '16:00' } }))
+    assert.lengthOf(posts(), 0)
+    await act(async () => view.unmount())
+    assert.lengthOf(posts(), 1)
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-16:00'] } })
+  })
+
+  // Final review B, m-1: fails if a valid value typed on the way to an
+  // invalid one is saved after the pause (only the last value counts).
+  test('a typed time that ends invalid sends nothing', async ({ assert }) => {
+    const { ends, posts } = await editor(digestTable())
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '16:00' } }))
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 0)
+  })
+
+  // Final review B, m-2: fails if the switch's description (what the hours
+  // do) is tied to nothing, so a screen reader hears only its name.
+  test('the switch is described by what the hours do', async ({ assert }) => {
+    const { main } = await editor(digestTable())
+    assert.include(
+      describedBy(main()),
+      'Outside these hours, emails wait and notifications arrive without a toast or a sound. Categories that are always on still send.'
+    )
+  })
+
+  // Final review B, m-3: fails if a day says "could not be saved" because
+  // the table was read again with another device's change of that day,
+  // while nothing of this editor failed.
+  test('a day changed elsewhere and read again is shown without an error', async ({ assert }) => {
+    const { client, starts, ends, posts, calls, day } = await editor(digestTable())
+    ends('monday')[0].focus()
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '18:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    await act(async () => {
+      posts()[0].resolve(ok(digestTable({ notificationHours: hours({ monday: ['09:00-18:00'] }) })))
+      await tick()
+    })
+    // Another device saves Monday as 10:00-12:00; this table reads it.
+    await act(async () => {
+      void client.preferences.load()
+      await tick()
+    })
+    const read = calls.filter(({ req }) => req.method === 'get').at(-1)!
+    await act(async () => {
+      read.resolve(ok(digestTable({ notificationHours: hours({ monday: ['10:00-12:00'] }) })))
+      await tick()
+    })
+    assert.deepEqual([starts('monday')[0].value, ends('monday')[0].value], ['10:00', '12:00'])
+    assert.isNull(day('monday').querySelector('[data-inbox-hours-day-error]'))
+  })
+
+  // Final review B, m-12: fails if the window losing the focus (alt-tab)
+  // counts as leaving the day, re-sorting the ranges under the field the
+  // focus comes back to.
+  test('the window losing the focus keeps the typed order', async ({ assert, cleanup: after }) => {
+    const { starts, posts } = await editor(
+      digestTable({ notificationHours: hours({ monday: ['09:00-12:00', '13:00-17:00'] }) })
+    )
+    await act(async () => fireEvent.change(starts('monday')[1], { target: { value: '08:00' } }))
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    await act(async () => {
+      posts()[0].resolve(
+        ok(digestTable({ notificationHours: hours({ monday: ['08:00-17:00', '09:00-12:00'] }) }))
+      )
+      await tick()
+    })
+    const hasFocus = document.hasFocus
+    document.hasFocus = () => false
+    after(() => {
+      document.hasFocus = hasFocus
+    })
+    await act(async () => fireEvent.focusOut(starts('monday')[1], { relatedTarget: null }))
+    assert.deepEqual(
+      starts('monday').map((input) => input.value),
+      ['09:00', '08:00']
+    )
+  })
+
+  // Final review B, m-9: fails if a standalone editor whose first load
+  // failed leaves the page blank, with no word and no way to try again.
+  test('standalone, a failed first load says so, with a retry', async ({ assert }) => {
+    const booted = await boot()
+    const view = render(
+      <NotificationsProvider
+        page={{ url: '/settings', props: { inbox: prop({ preferences: true }) } }}
+      >
+        <NotificationHoursEditor />
+      </NotificationsProvider>
+    )
+    await booted.answer(0, { status: 500, headers: {}, data: {} })
+    const error = view.container.querySelector('[data-inbox-hours-load-error]')!
+    assert.equal(
+      error.querySelector('[role="alert"]')!.textContent,
+      'Your notification hours could not be loaded.'
+    )
+    const retry = error.querySelector<HTMLButtonElement>('[data-inbox-hours-retry]')!
+    assert.equal(retry.textContent, 'Try again')
+    await act(async () => fireEvent.click(retry))
+    assert.lengthOf(booted.calls, 2)
+    await booted.answer(1, ok(digestTable()))
+    assert.isNull(view.container.querySelector('[data-inbox-hours-load-error]'))
+    assert.isNotNull(view.container.querySelector('[data-inbox-hours]'))
   })
 
   // Fails if the editor needs a load to render on the server.

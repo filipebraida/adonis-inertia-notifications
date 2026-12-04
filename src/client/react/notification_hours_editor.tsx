@@ -26,6 +26,7 @@ import {
 } from '../ui/notification_hours.js'
 import * as styles from './classes.js'
 import type { PreferencesClasses } from './classes.js'
+import { resolveClientStores, type ClientStores } from './client.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { usePreferences } from './use_preferences.js'
 
@@ -51,6 +52,15 @@ export interface NotificationHoursEditorProps {
 }
 
 const NO_CLASSES: NotificationHoursClasses = {}
+
+/**
+ * How long a typed time waits before it is saved: a field passes through
+ * values on the way to the one the user stops on (an end of "17" passes
+ * through 01:00), and each would otherwise be a real save.
+ *
+ * @internal
+ */
+export const TYPED_SAVE_DELAY_MS = 500
 
 /** The same ranges, whatever their order. */
 const sameRanges = (a: readonly string[], b: readonly string[]) =>
@@ -83,6 +93,8 @@ export function HoursEditor({
 }) {
   const idBase = useId()
   const root = useRef<HTMLDivElement>(null)
+  const held = useRef<ClientStores | null>(null)
+  const store = (held.current = resolveClientStores(held.current)).preferences
   // The ranges of a day as typed, while its focus stays in it or while
   // they are not a valid day: the store sorts what it saves, and a range
   // must not move under the field being typed in; a range being typed is
@@ -92,14 +104,25 @@ export function HoursEditor({
   // by the day until it changes again (Task 10 review I-2).
   const [reverted, setReverted] = useState<Partial<Record<InboxWeekday, true>>>({})
   const refocus = useRef<Refocus | null>(null)
+  // The typed ranges of each day waiting for the user to pause (final
+  // review B, m-1), and the newest save sent for each day.
+  const waiting = useRef(
+    new Map<InboxWeekday, { ranges: string[]; timer: ReturnType<typeof setTimeout> }>()
+  )
+  const newest = useRef(new Map<InboxWeekday, number>())
+  const sent = useRef(0)
 
   const hours = data.notificationHours!
   // A valid draft is the store's ranges in the order typed. Once the store
   // has other ranges for the day (its save was refused or failed, or the
   // table was read again), the draft is stale: the store's are shown, and
-  // the next edit builds on them, not on the refused ones.
+  // the next edit builds on them, not on the refused ones. A draft still
+  // waiting to be sent is not stale: the store has not seen it yet.
   const stale = (Object.keys(drafts) as InboxWeekday[]).filter(
-    (day) => dayProblem(drafts[day]!) === null && !sameRanges(drafts[day]!, hours.days[day])
+    (day) =>
+      !waiting.current.has(day) &&
+      dayProblem(drafts[day]!) === null &&
+      !sameRanges(drafts[day]!, hours.days[day])
   )
   const shown: Partial<HoursDays> = { ...drafts }
   for (const day of stale) delete shown[day]
@@ -119,11 +142,49 @@ export function HoursEditor({
       for (const day of stale) delete kept[day]
       return kept
     })
-    setReverted((current) => ({
-      ...current,
-      ...Object.fromEntries(stale.map((day) => [day, true])),
-    }))
   })
+
+  /**
+   * Saves a day's ranges. Once the save settles, a day the store put back
+   * (its save refused or failed) says so until it changes again; a day
+   * that changed because the table was read again says nothing (final
+   * review B, m-3).
+   */
+  const save = (day: InboxWeekday, ranges: string[]) => {
+    const id = ++sent.current
+    newest.current.set(day, id)
+    void setNotificationHours({ days: { [day]: ranges } }).then(() => {
+      if (newest.current.get(day) !== id) return
+      newest.current.delete(day)
+      const now = store.getState().data?.notificationHours?.days[day]
+      if (now !== undefined && !sameRanges(now, ranges)) {
+        setReverted((current) => ({ ...current, [day]: true }))
+      }
+    })
+  }
+
+  /** Forgets the typed ranges of a day still waiting to be sent. */
+  const cancelWaiting = (day: InboxWeekday) => {
+    const entry = waiting.current.get(day)
+    if (entry === undefined) return
+    clearTimeout(entry.timer)
+    waiting.current.delete(day)
+  }
+
+  /** Sends at once the typed ranges of a day still waiting. */
+  const flush = (day: InboxWeekday) => {
+    const entry = waiting.current.get(day)
+    if (entry === undefined) return
+    cancelWaiting(day)
+    save(day, entry.ranges)
+  }
+
+  // Leaving the page sends what still waits.
+  const flushAll = useRef<() => void>(() => {})
+  flushAll.current = () => {
+    for (const day of [...waiting.current.keys()]) flush(day)
+  }
+  useEffect(() => () => flushAll.current(), [])
 
   useLayoutEffect(() => {
     const target = refocus.current
@@ -146,19 +207,33 @@ export function HoursEditor({
 
   /**
    * Shows the day's new ranges and saves them once they make a valid day.
-   * `typed`: from a time field, kept as a draft while the day has focus.
+   * `typed`: from a time field, kept as a draft while the day has focus,
+   * and saved once the user pauses ({@link TYPED_SAVE_DELAY_MS}) or the
+   * focus leaves the day; the rest is saved at once.
    */
   const edit = (day: InboxWeekday, next: HoursDays, typed: boolean) => {
     if (next === days) return
     if (reverted[day]) setReverted(({ [day]: _said, ...rest }) => rest)
     const ranges = next[day]
+    // Only the newest ranges of the day count.
+    cancelWaiting(day)
     if (typed || drafts[day] !== undefined) setDrafts((current) => ({ ...current, [day]: ranges }))
-    if (dayProblem(ranges) === null) void setNotificationHours({ days: { [day]: ranges } })
+    if (dayProblem(ranges) !== null) return
+    if (!typed) return save(day, ranges)
+    const timer = setTimeout(() => {
+      waiting.current.delete(day)
+      save(day, ranges)
+    }, TYPED_SAVE_DELAY_MS)
+    waiting.current.set(day, { ranges, timer })
   }
 
-  // The focus left a day: its draft goes, unless it is not a valid day yet.
+  // The focus left a day: what was typed is sent, and its draft goes,
+  // unless it is not a valid day yet. The window losing the focus (another
+  // app) is not leaving the day: the focus comes back to the same field.
   const leaveDay = (day: InboxWeekday) => (event: FocusEvent<HTMLDivElement>) => {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    if (event.relatedTarget === null && !document.hasFocus()) return
+    flush(day)
     const draft = drafts[day]
     if (draft === undefined || dayProblem(draft) !== null) return
     setDrafts(({ [day]: _gone, ...rest }) => rest)
@@ -192,6 +267,7 @@ export function HoursEditor({
           aria-disabled={!view.canEnable || undefined}
           aria-describedby={
             [
+              descriptionId,
               view.enableReason && enableReasonId,
               view.error && errorId,
               view.zoneError && zoneErrorId,
@@ -391,11 +467,9 @@ export function HoursEditor({
                           <button
                             type="button"
                             aria-label={range.removeLabel}
-                            aria-disabled={!range.canRemove || undefined}
                             data-inbox-hours-remove=""
                             className={styles.itemSecondaryActionClass}
                             onClick={() => {
-                              if (!range.canRemove) return
                               refocus.current = { day: day.day, kind: 'removed', index }
                               edit(day.day, removeRange(days, day.day, index), false)
                             }}
@@ -467,16 +541,6 @@ export function HoursEditor({
 }
 
 /**
- * The notification hours editor on its own: what `<NotificationPreferences>`
- * shows below its table, for an app that wants it elsewhere. A switch that
- * turns the hours on or off, and a row per weekday with its ranges, each
- * change saved at once (and put back, with the error toast and the
- * refusal by its day, when it cannot be). Renders nothing while the app
- * offers no preferences or no notification hours (no `notificationHours`
- * in the table, also from an older server), and nothing before the table
- * loaded.
- */
-/**
  * The standalone editors showing in this browser (Task 11 review m-11): a
  * table without its own editor leaves a refused zone to them to say.
  */
@@ -504,6 +568,16 @@ export function useStandaloneHoursEditor(): boolean {
   )
 }
 
+/**
+ * The notification hours editor on its own: what `<NotificationPreferences>`
+ * shows below its table, for an app that wants it elsewhere. A switch that
+ * turns the hours on or off, and a row per weekday with its ranges, each
+ * change saved at once (and put back, with the error toast and the
+ * refusal by its day, when it cannot be). Renders nothing while the app
+ * offers no preferences or no notification hours (no `notificationHours`
+ * in the table, also from an older server), nothing while the table loads,
+ * and a message with a retry when it could not be loaded.
+ */
 export function NotificationHoursEditor({
   initial,
   labels: labelsProp,
@@ -520,6 +594,32 @@ export function NotificationHoursEditor({
     countStandalone(1)
     return () => countStandalone(-1)
   }, [shows])
+  const [retrying, setRetrying] = useState(false)
+  if (preferences.enabled && !data && preferences.status === 'error') {
+    const reload = () => {
+      if (retrying) return
+      setRetrying(true)
+      void preferences.reload().finally(() => setRetrying(false))
+    }
+    return (
+      <div
+        data-inbox-hours-load-error=""
+        aria-busy={retrying || undefined}
+        className={cn(styles.stateClass, classes.error)}
+      >
+        <p role="alert">{notificationHoursLabel(labels, 'loadFailed')}</p>
+        <button
+          type="button"
+          data-inbox-hours-retry=""
+          aria-disabled={retrying || undefined}
+          className={styles.itemSecondaryActionClass}
+          onClick={reload}
+        >
+          {notificationHoursLabel(labels, 'retry')}
+        </button>
+      </div>
+    )
+  }
   if (!shows || !data) return null
   return (
     <HoursEditor

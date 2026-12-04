@@ -72,6 +72,10 @@ export interface NotificationHoursLabels {
   descriptionNoDigests?: TranslationValue
   /** While the hours are off: the days below apply only once they are on. */
   offNote?: TranslationValue
+  /** The standalone editor's table could not be loaded. */
+  loadFailed?: TranslationValue
+  /** Its button that loads it again. */
+  retry?: TranslationValue
 }
 
 /** The translation key of each notification hours label. */
@@ -100,6 +104,8 @@ export const NOTIFICATION_HOURS_LABEL_KEYS = {
   zoneRefused: 'inbox_preferences_hours_zone_refused',
   descriptionNoDigests: 'inbox_preferences_hours_description_no_digests',
   offNote: 'inbox_preferences_hours_off_note',
+  loadFailed: 'inbox_preferences_hours_load_failed',
+  retry: 'inbox_preferences_retry',
 } as const satisfies Record<keyof NotificationHoursLabels, TranslationKey>
 
 /** The text of a notification hours label: the one given, else the translation. */
