@@ -38,6 +38,7 @@ function manualClock(start = START) {
   const timers = new Map<number, { at: number; fn: () => void }>()
   const clock: InboxClock & {
     advance(ms: number): void
+    sleep(ms: number): void
     pending(): number
     delays: number[]
   } = {
@@ -62,6 +63,11 @@ function manualClock(start = START) {
         due[1].fn()
       }
       time = target
+    },
+    // A laptop asleep: the clock moves, the timers' waits do not count it.
+    sleep(ms) {
+      time += ms
+      for (const t of timers.values()) t.at += ms
     },
     pending: () => timers.size,
   }
@@ -552,6 +558,43 @@ test.group('Inbox store | announcements end', () => {
     clock.advance(DAY)
     assert.deepEqual(ids(state().items), [A])
     assert.isTrue(clock.delays.every((d) => d <= 2 ** 31 - 1))
+  })
+
+  // Final review B, I-3. Fails if a timer that slept through the end (a
+  // laptop asleep, no realtime) is kept as it is: the ended row would stay
+  // listed for the rest of the old wait.
+  test('a timer that slept through the end is armed again on the next read', async ({ assert }) => {
+    const end = START + 3_600_000
+    const { api, state, clock } = await loaded(
+      { [`get ${BASE}/counts`]: () => ok({ counts: at(counts(1, 1), clock.now()) }) },
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) }), item(A)],
+        counts: at({ ...counts(2, 2), nextExpiry: iso(end) }, START),
+      }
+    )
+    clock.sleep(8 * 3_600_000)
+    await api.refresh({ list: false })
+    clock.advance(0)
+    assert.deepEqual(ids(state().items), [A])
+  })
+
+  // Final review B, I-3 (m-14). Fails if the page coming back to the front
+  // keeps a timer that slept through the end.
+  test('the page coming back to the front arms a timer that slept through the end', async ({
+    assert,
+  }) => {
+    const end = START + 3_600_000
+    const { state, clock } = await loaded(
+      {},
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) }), item(A)],
+        counts: at({ ...counts(2, 2), nextExpiry: iso(end) }, START),
+      }
+    )
+    clock.sleep(8 * 3_600_000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    clock.advance(0)
+    assert.deepEqual(ids(state().items), [A])
   })
 
   // Fails if a timer outlives the store (a destroyed or unmounted client).

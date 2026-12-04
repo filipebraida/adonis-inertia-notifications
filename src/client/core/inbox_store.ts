@@ -2576,7 +2576,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
     const target = expiryTarget()
     if (target === null) return disarmExpiry()
-    if (expiryTimer !== null && expiryFireAt === target) return
+    // A timer can sleep through its time (a laptop asleep): one whose time
+    // is gone by is armed again (Final review B, I-3), as `armWake` does.
+    if (expiryTimer !== null && expiryFireAt === target && target > serverNow()) return
     disarmExpiry()
     expiryFireAt = target
     const wait = Math.max(0, target - serverNow())
