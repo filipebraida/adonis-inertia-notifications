@@ -1587,6 +1587,26 @@ test.group('defineConfig | announcements', () => {
     )
   })
 
+  // Fails if `__proto__` vanishes into the object's prototype without a
+  // word, or a name of Object.prototype (`constructor`) is taken for an
+  // audience the app defined (Task 0 review M-5).
+  test('refuses an audience named after Object.prototype, such as __proto__ or constructor', ({
+    assert,
+  }) => {
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      const audiences = Object.defineProperty({}, name, {
+        value: admins,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+      const problem = problemOf({ announcements: { audiences } })
+      assert.include(problem, '"announcements.audiences"', name)
+      assert.include(problem, JSON.stringify(name), name)
+      assert.include(problem, 'reserved', name)
+    }
+  })
+
   test('refuses an audience that is not a function, naming it', ({ assert }) => {
     for (const audience of ['admins', true, null, { role: 'admin' }]) {
       assert.include(

@@ -1041,6 +1041,14 @@ function resolveAnnouncements(given: InboxConfig['announcements'] | null): {
         )
         continue
       }
+      // `__proto__` would set the object's prototype and vanish, and a name
+      // such as `constructor` would read as defined on any plain object.
+      if (name in Object.prototype) {
+        problems.push(
+          `"announcements.audiences" name ${JSON.stringify(name)} is reserved (a name of Object.prototype)`
+        )
+        continue
+      }
       if (typeof audience !== 'function') {
         problems.push(
           `"announcements.audiences.${name}" must be a function of the owner and the parameters, answering a boolean`
