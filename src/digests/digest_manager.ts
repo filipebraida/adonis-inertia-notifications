@@ -208,6 +208,7 @@ export class DigestManager {
   #beforeMove: ((trx: TransactionClientContract) => Promise<void>) | null = null
   #beforeQuietMove: (() => Promise<void>) | null = null
   #beforeRenew: (() => Promise<void>) | null = null
+  #afterRenewCount: (() => Promise<void>) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -273,6 +274,9 @@ export class DigestManager {
       },
       beforeRenew: (hook: (() => Promise<void>) | null) => {
         this.#beforeRenew = hook
+      },
+      afterRenewCount: (hook: (() => Promise<void>) | null) => {
+        this.#afterRenewCount = hook
       },
     }
   }
@@ -348,6 +352,7 @@ export class DigestManager {
       handled: new Set(),
       startedAt,
       leasedFrom: startedAt,
+      renewed: new Map(),
       run,
     }
     let remaining = limit
@@ -788,7 +793,9 @@ export class DigestManager {
       if (fresh === null) return
       context.people.set(JSON.stringify([owner.type, owner.id]), Promise.resolve(fresh))
     }
-    for (const item of pushes) await this.#sendPush(context, owner, item)
+    for (const item of pushes) {
+      if (await this.#stillMine(context, owner, item)) await this.#sendPush(context, owner, item)
+    }
     if (held.length === 0) return
 
     let notifiable: unknown
@@ -817,7 +824,9 @@ export class DigestManager {
     const kept = await this.#recheck(context, owner, held)
     for (const item of held.filter((one) => one.kind === 'redeliver')) {
       if (kept.has(item.id)) {
-        await this.#redeliver(context, owner, notifiable, item)
+        if (await this.#stillMine(context, owner, item)) {
+          await this.#redeliver(context, owner, notifiable, item)
+        }
         continue
       }
       context.handled.add(item.id)
@@ -926,6 +935,23 @@ export class DigestManager {
     }
     run.sent++
     await this.#forgetSent(context, owner, [item], item.channel)
+  }
+
+  /**
+   * Renews the lease of one item before its own send (Task 8 review m-8):
+   * each send again is a full Facteur send with its retries, and each push
+   * a network call per device, so an owner's turn can outlive the lease.
+   * `false` (logged) when another run took it over: left to that run.
+   */
+  async #stillMine(context: RunContext, owner: NotifiableRef, item: HeldItem): Promise<boolean> {
+    if (await this.#renew(context, [item])) return true
+    context.handled.add(item.id)
+    this.#log(
+      'warn',
+      { owner: whoOf(owner), channel: item.channel, items: [item.id] },
+      'adonis-inertia-notifications: the claim of a held item ended before its turn and another run has it; left to that run'
+    )
+    return false
   }
 
   /**
@@ -1354,15 +1380,27 @@ export class DigestManager {
   async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
     const current = this.#current(context).getTime()
     const lease = context.digests.lease * 1000
-    // Within the first half of the batch's lease nobody can have taken an
-    // owner over: no statement (Task 7 review m-5).
-    if (current - context.leasedFrom < lease / 2) return true
+    // Within the first half of an item's lease (from the batch's claim, or
+    // its last renewal) nobody can have taken it over: no statement (Task 7
+    // review m-5). Past it, the new end differs from the stored one by half
+    // a lease at least, so MySQL's affected rows count every row of ours.
+    const due = items.filter(
+      (item) => current - (context.renewed.get(item.id) ?? context.leasedFrom) >= lease / 2
+    )
+    if (due.length === 0) return true
     await this.#beforeRenew?.()
-    // Counted first, so a takeover extends none of this run's rows.
-    const mine = await this.#mine(context, items).count('* as total')
-    if (Number(mine[0]?.total) !== items.length) return false
+    // Counted first, so a takeover seen then extends none of this run's rows.
+    const mine = await this.#mine(context, due).count('* as total')
+    if (Number(mine[0]?.total) !== due.length) return false
+    await this.#afterRenewCount?.()
     const until = new Date(current + lease)
-    await this.#mine(context, items).update({ claimed_until: sqlDateTime(context.client, until) })
+    // Decided from the UPDATE too (Task 8 review m-4): a takeover between
+    // the count and here leaves a row out.
+    const updated = await this.#mine(context, due).update({
+      claimed_until: sqlDateTime(context.client, until),
+    })
+    if (affected(updated) !== due.length) return false
+    for (const item of due) context.renewed.set(item.id, current)
     return true
   }
 
@@ -1450,6 +1488,8 @@ type RunContext = {
   startedAt: number
   /** The run's clock when this batch was claimed: its lease runs from then. */
   leasedFrom: number
+  /** When an item's lease was last renewed (run clock), when after the claim. */
+  renewed: Map<number, number>
   run: InboxDigestRun
 }
 

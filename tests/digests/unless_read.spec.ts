@@ -501,7 +501,11 @@ export class Reply extends withInboxRules(Notification<any, ReplyParams>) {
     return message
   }
 
-  asMailMessage() {
+  /** Runs while a mail is built, for the tests of a slow send. */
+  static whileBuilding: (() => Promise<void>) | null = null
+
+  async asMailMessage() {
+    await Reply.whileBuilding?.()
     Reply.built++
     if (this.params.fail) throw new Error(`SMTP refused for 1@x.test: Reply ${this.params.n}`)
     return { subject: `Reply ${this.params.n}` }
@@ -848,6 +852,38 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), [])
     assert.deepEqual(await app.items(), [])
     assert.deepEqual(app.logged, [])
+  })
+
+  // Task 8 review m-8. Fails if an owner's sends again run past the lease
+  // without renewing it before each: an item another run took over
+  // meanwhile would be sent by both.
+  test('each send again renews the lease first; an item taken over meanwhile is left', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    await app.send({ n: 2 })
+    const other = v7()
+    let first = true
+    Reply.whileBuilding = async () => {
+      if (!first) return
+      first = false
+      // The first send takes past the lease, and another run takes the second.
+      app.setNow('2027-01-13T10:42:00Z')
+      const [, second] = await app.claims()
+      await app.db
+        .from(app.manager.config.digestTable)
+        .where('id', second.id)
+        .update({ claimed_by: other })
+    }
+    try {
+      await app.sendDue('2027-01-13T10:31:00Z')
+    } finally {
+      Reply.whileBuilding = null
+    }
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    const [left] = await app.claims()
+    assert.equal(left.claimedBy, other)
   })
 
   // Decision 8: fails if params that JSON changes are held (the class

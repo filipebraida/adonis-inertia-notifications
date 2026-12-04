@@ -310,6 +310,41 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.equal(mine?.claimedUntil, '2027-01-14T08:10:00.000Z')
   })
 
+  // Task 8 review m-4. Fails if a takeover between the renewal's count and
+  // its update is reported as renewed: both runs would send the owner.
+  test('a takeover right after the renewal counted: not renewed, left to the other run', async ({
+    assert,
+  }) => {
+    const app = await heldFor(['1', '2'])
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    const other = v7()
+    app.setNow(THURSDAY_8)
+    hooks.beforeForget(async () => {
+      hooks.beforeForget(null)
+      // Past the lease when owner 2's turn comes.
+      app.setNow('2027-01-14T08:11:00Z')
+    })
+    hooks.afterRenewCount(async () => {
+      hooks.afterRenewCount(null)
+      await app.db
+        .from(app.manager.config.digestTable)
+        .where('notifiable_id', '2')
+        .update({ claimed_by: other })
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { owners: 2, sent: 1 })
+    } finally {
+      hooks.beforeForget(null)
+      hooks.afterRenewCount(null)
+    }
+    assert.deepEqual(
+      app.digests().map((mail) => mail.to),
+      ['1@x.test']
+    )
+    const [left] = await app.claims()
+    assert.equal(left.claimedBy, other)
+  })
+
   // Fails if a database error while renewing counts as a failed try (the
   // owner then waits, and its tries add up towards prune).
   test('a renewal that fails is no failed try', async ({ assert }) => {
