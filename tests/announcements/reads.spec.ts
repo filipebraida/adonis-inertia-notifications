@@ -619,3 +619,54 @@ test.group('announcements | the counts of an arrival in a transaction', (group) 
     t.lengthOf(sent, 0)
   })
 })
+
+test.group('announcements | a scope is its owner’s (Task 2 review m-7)', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if a scope built for one person (an admin, a tenant) opens what
+  // it sees to another read: the reads must fail closed, as if nothing
+  // were visible.
+  test("a read given someone else's scope sees no announcement", async ({ assert: t }) => {
+    const { manager, notify, publish } = await setup()
+    admins.add('1')
+    const note = await notify(other, 'a note of mine')
+    const forAdmins = await publish('admins', { audience: 'admins' })
+    const inA = await publish('in a', { tenant: 'org-a' })
+
+    const mine = await manager.announcements.scopeFor(me)
+    const mineInA = await manager.announcements.scopeFor(meInA)
+    t.isNotNull(mine)
+    t.isNotNull(mineInA)
+
+    // Another person, with my scope.
+    const listed = await manager.listEntries(other, {}, mine)
+    t.deepEqual(
+      listed.entries.map((entry) => entry.row.id),
+      [note]
+    )
+    t.isNull(await manager.findEntry(other, forAdmins, mine))
+    t.deepEqual(await manager.latestIds(other, 5, mine), [note])
+    t.equal(await manager.revision(other, mine), await manager.revision(other, null))
+    const counts = await manager.counts(other, { scope: mine })
+    t.equal(counts.unread, 1)
+
+    // Myself outside the tenant, with my scope of tenant org-a.
+    const outside = await manager.listEntries(me, {}, mineInA)
+    t.deepEqual(outside.entries, [])
+    t.isNull(await manager.findEntry(me, inA, mineInA))
+    t.isNull(await manager.findEntry(me, forAdmins, mineInA))
+    const outsideCounts = await manager.counts(me, { scope: mineInA })
+    t.equal(outsideCounts.unread, 0)
+
+    // And the scope still works for its own owner.
+    const own = await manager.listEntries(meInA, {}, mineInA)
+    t.include(
+      own.entries.map((entry) => entry.row.id),
+      inA
+    )
+    t.isNotNull(await manager.announcements.findVisible(meInA, inA, mineInA))
+    t.isNull(await manager.announcements.findVisible(me, inA, mineInA))
+  })
+})

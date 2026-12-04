@@ -10,15 +10,31 @@ import type { InboxData, NotifiableRef } from '../types.js'
 /**
  * What one read of a person needs to tell which announcements they see,
  * built once per read entry point by `inbox.announcements.scopeFor()`
- * (decision 19): the time of the read, the tenant read, the stored
- * audiences that include the person and the categories they switched off
- * for the inbox among the live announcements'.
+ * (decision 19): the person it was built for (`owner`), the time of the
+ * read, the tenant read, the stored audiences that include the person and
+ * the categories they switched off for the inbox among the live
+ * announcements'. A read given a scope built for someone else, or for
+ * another tenant, sees no announcement (`scopeFits`, fail closed).
  */
 export type AnnouncementScope = {
+  owner: { type: string; id: string }
   now: Date
   tenantId: string | null
   audiences: string[]
   switchedOff: string[]
+}
+
+/**
+ * Whether `scope` was built for `target`: the same owner (type and id) in
+ * the same tenant read. Anything else answers `false`, and the read then
+ * sees no announcement (Task 2 review m-7).
+ */
+export function scopeFits(scope: AnnouncementScope, target: NotifiableRef): boolean {
+  return (
+    scope.owner?.type === target.type &&
+    scope.owner?.id === target.id &&
+    scope.tenantId === scopeTenant(target)
+  )
 }
 
 /** The tables of the announcements and of each person's state of them. */

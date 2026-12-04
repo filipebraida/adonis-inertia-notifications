@@ -37,6 +37,7 @@ import {
   type AnnouncementAudience,
 } from './audiences.js'
 import {
+  scopeFits,
   scopeTenant,
   toAnnouncementRow,
   visibleAnnouncements,
@@ -363,7 +364,7 @@ export class AnnouncementManager {
       ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
     ]
     const switchedOff = await this.#switchedOff(reader, target, categories)
-    return { now, tenantId, audiences, switchedOff }
+    return { owner: { type: target.type, id: target.id }, now, tenantId, audiences, switchedOff }
   }
 
   /**
@@ -379,6 +380,8 @@ export class AnnouncementManager {
     client?: QueryClientContract
   ): Promise<AnnouncementRow | null> {
     if (scope === null || this.config.announcements === null) return null
+    // A scope built for someone else sees nothing (fail closed).
+    if (!scopeFits(scope, target)) return null
     const reader = client ?? this.db.connection()
     const row = await visibleAnnouncements(reader, this.#tables(), target, scope)
       .where(`${this.config.announcementsTable}.id`, id)

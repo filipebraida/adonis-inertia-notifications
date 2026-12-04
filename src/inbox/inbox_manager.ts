@@ -136,6 +136,7 @@ import { serializeAnnouncement } from '../announcements/serializer.js'
 import {
   applyAnnouncementState,
   pendingAnnouncements,
+  scopeFits,
   toAnnouncementRow,
   visibleAnnouncements,
   type AnnouncementQuery,
@@ -2498,7 +2499,7 @@ export class InboxManager {
     scope?: AnnouncementScope | null
   ): Promise<InboxCounts> {
     const client = this.db.connection()
-    const read = scope === undefined ? await this.announcements.scopeFor(target, client) : scope
+    const read = await this.#scopeOf(target, scope, client)
     const { counts, due } = await this.#summary(client, target, pause, read)
     if (due === 0 || !wake) return counts
     await this.wake(target)
@@ -4148,7 +4149,7 @@ export class InboxManager {
     opts: ListOptions = {},
     scope?: AnnouncementScope | null
   ): Promise<{ entries: InboxEntry[]; nextCursor: string | null }> {
-    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const read = await this.#scopeOf(target, scope)
     const { perPage, filter } = this.#listParams(opts)
     const rows = await this.#listRows(target, opts, filter, perPage)
     const entries: InboxEntry[] = rows.map((row) => ({ kind: 'notification', row }))
@@ -4266,7 +4267,7 @@ export class InboxManager {
     limit: number,
     scope?: AnnouncementScope | null
   ): Promise<string[]> {
-    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const read = await this.#scopeOf(target, scope)
     const rows = await whereActive(inboxQuery(target), new Date(this.#now()))
       .select('id')
       .orderBy('id', 'desc')
@@ -4302,7 +4303,7 @@ export class InboxManager {
     // "a notification first" holds without paying the scan for it.
     const current = await this.find(target, id)
     if (current) return { kind: 'notification', row: current }
-    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const read = await this.#scopeOf(target, scope)
     const announcement = await this.announcements.findVisible(target, id, read)
     if (announcement) return { kind: 'announcement', row: announcement }
     const row = await this.#findByPreviousId(target, id)
@@ -4537,7 +4538,7 @@ export class InboxManager {
     if (ids.length === 0) return []
     // Read before the transaction: the audiences are the app's code, which
     // may query on a connection of its own.
-    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const read = await this.#scopeOf(target, scope)
 
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereIn('id', ids), action)
@@ -4586,7 +4587,7 @@ export class InboxManager {
     exceptUid?: string,
     scope?: AnnouncementScope | null
   ): Promise<string[]> {
-    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
+    const read = await this.#scopeOf(target, scope)
     const affected = await this.db.transaction(async (trx) => {
       // The inbox on screen: snoozed items are out of it, and stay as they are.
       const query = this.#pending(
@@ -5201,7 +5202,7 @@ export class InboxManager {
    */
   async revision(target: NotifiableRef, scope?: AnnouncementScope | null): Promise<string | null> {
     const client = this.db.connection()
-    const read = scope === undefined ? await this.announcements.scopeFor(target, client) : scope
+    const read = await this.#scopeOf(target, scope, client)
     const query = client
       .from(this.config.table)
       .where(ownerScope(target))
@@ -5409,6 +5410,22 @@ export class InboxManager {
       stamp,
       until ? sqlDateTime(trx, until) : undefined
     )
+  }
+
+  /**
+   * The announcement scope of a read: built here when not given (on
+   * `client` when given), `null` stays `null`, and a scope built for
+   * someone else or another tenant reads as `null`: no announcement
+   * visible (Task 2 review m-7, fail closed).
+   */
+  async #scopeOf(
+    target: NotifiableRef,
+    scope: AnnouncementScope | null | undefined,
+    client?: QueryClientContract
+  ): Promise<AnnouncementScope | null> {
+    if (scope === undefined) return this.announcements.scopeFor(target, client)
+    if (scope === null || !scopeFits(scope, target)) return null
+    return scope
   }
 
   /** The counts of a write or an arrival: no wake, and the announcement scope read on `client`. */
