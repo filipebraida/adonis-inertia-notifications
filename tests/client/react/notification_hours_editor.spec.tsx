@@ -590,6 +590,24 @@ test.group('NotificationHoursEditor', (group) => {
     assert.isNull(error())
   })
 
+  // Task 12 review M-8: fails if a day switch whose save fails is told
+  // twice (the store's onFailure once, one error toast under its stable id).
+  // GREEN from the start: the real kit page also shows one toast (Task 13,
+  // X6a), and the story that showed two passes with exactly one.
+  test('a day switch whose save fails: back, one error toast', async ({ assert }) => {
+    const { client, daySwitch, posts } = await editor(digestTable())
+    await act(async () => fireEvent.click(daySwitch('saturday')))
+    await act(async () => {
+      posts()[0].resolve({ status: 500, headers: {}, data: {} })
+      await tick()
+    })
+    assert.equal(daySwitch('saturday').getAttribute('aria-checked'), 'false')
+    assert.deepEqual(
+      client.toast.store.getSnapshot().toasts.map(({ type, title }) => [type, title]),
+      [['error', 'Your preferences could not be saved.']]
+    )
+  })
+
   // Task 9 review m-1: fails if the editor does not say the zone the hours
   // run in, or a browser zone the server refused.
   test('the zone the hours run in', async ({ assert }) => {
