@@ -8,7 +8,7 @@ import { defineConfig, PUSH_CHANNEL, pushWithoutKeys } from '../src/define_confi
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { loadLuxon } from '../src/digests/luxon.js'
 import { createZoneMath } from '../src/digests/zone_math.js'
-import { missingBuilders } from '../src/digests/digest_manager.js'
+import { missingBuilders, missingDeliverBy } from '../src/digests/digest_manager.js'
 import { InboxDigestItem } from '../src/digests/models/inbox_digest_item.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
@@ -184,8 +184,8 @@ export default class NotificationsProvider {
   /**
    * Digests, only when configured: the class that sends them is loaded
    * now (`digests.notification`, else the package's), so a bad import or a
-   * class without the builder of a digest channel stops the boot rather
-   * than every digest. Facteur is the container's `notifications.manager`
+   * class without the builder or the `deliverBy` entry of a digest channel
+   * stops the boot rather than every digest. Facteur is the container's `notifications.manager`
    * (`@facteurjs/adonisjs`), resolved on the first `sendDue()`. Digests are
    * translated with `@adonisjs/i18n` when the app has it, as pushes are.
    */
@@ -211,6 +211,12 @@ export default class NotificationsProvider {
         `the digest class ${notification.name || '(anonymous)'} has no ${missing
           .map((channel) => `as${channel.charAt(0).toUpperCase()}${channel.slice(1)}Message()`)
           .join(', ')}, which "digests.channels" needs`,
+      ])
+    }
+    const undelivered = missingDeliverBy(notification, manager.config)
+    if (undelivered.length > 0) {
+      throw new E_INBOX_INVALID_CONFIG([
+        `the digest class ${notification.name || '(anonymous)'} has no deliverBy entry for ${undelivered.join(', ')}, which "digests.channels" needs (Facteur would never run it)`,
       ])
     }
     if (this.app.container.hasBinding('notifications.manager' as any)) {

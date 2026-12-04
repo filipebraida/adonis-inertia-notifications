@@ -1282,6 +1282,22 @@ test.group('sendDue | the class at boot', () => {
     )
   })
 
+  // Final review Minor 3, at boot. Fails if a digest class that builds a
+  // digest channel but has no `deliverBy` entry for it boots: Facteur would
+  // never run that channel. The package's own class (mail) still boots.
+  test('a digest channel without a deliverBy entry stops the boot', async ({ assert }) => {
+    class WithSms extends InboxDigestNotification {
+      asSmsMessage() {
+        return { text: 'digest' }
+      }
+    }
+    await assert.rejects(
+      () => boot({ ...SMS, digests: { ...SMS.digests!, notification: async () => ({ default: WithSms }) } }),
+      /WithSms has no deliverBy entry for sms/
+    )
+    await boot(sendConfig())
+  })
+
   // Fails if a broken import of the app's class is found only at the first send.
   test('a digests.notification that fails to import stops the boot', async ({ assert }) => {
     await assert.rejects(
