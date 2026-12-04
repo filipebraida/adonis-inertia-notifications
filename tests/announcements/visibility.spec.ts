@@ -27,6 +27,8 @@ const T0 = new Date('2027-03-01T10:00:00.000Z').getTime()
 
 /** The roles of each user id, for the `role` audience. */
 const roles = new Map<string, string[]>()
+/** The team slug of each user id, for the `team` audience (slugs are case and accent exact). */
+const teams = new Map<string, string>()
 /** Each call of an audience predicate, by audience name. */
 const calls: string[] = []
 
@@ -49,6 +51,7 @@ const audiences: Record<string, InboxAudience> = {
     throw new Error('the predicate failed with secret-param')
   },
   asyncTrue: async () => 'true' as never,
+  team: (owner, slug) => teams.get(owner.id) === slug,
 }
 
 const CONFIG: InboxConfig = {
@@ -64,6 +67,7 @@ const CONFIG: InboxConfig = {
 
 async function setup(inbox: InboxConfig = CONFIG) {
   roles.clear()
+  teams.clear()
   calls.length = 0
   const { app, db } = await setupApp({ inbox })
   apps.push(app)
@@ -395,5 +399,52 @@ test.group('announcements | who sees what', (group) => {
       assert.isNull(await manager.announcements.findVisible(me, 'x', null))
     })
     assert.lengthOf(queries, 0)
+  })
+})
+
+// Task 1 review I-2: MySQL's default collation ignores case, accents (and
+// trailing spaces with PAD SPACE): the audience, the tenant and the key are
+// compared exactly there too, so an announcement never reaches a look-alike.
+test.group('announcements | exact strings on every database', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('an audience parameter differing by case, accent or a trailing space is another audience', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    const slugs = ['abc', 'AbC', 'cafe', 'café', 'x', 'x ']
+    slugs.forEach((slug, i) => teams.set(String(i + 1), slug))
+    for (const slug of slugs) await publish(`for ${slug}`, { audience: ['team', slug] })
+    for (const [i, slug] of slugs.entries()) {
+      const who: NotifiableRef = { type: 'users', id: String(i + 1), tenantId: null }
+      const rows = await manager.announcements.visibleTo(who)
+      const seen = rows.map((row) => row.data.title)
+      assert.deepEqual(seen, [`for ${slug}`], `team "${slug}"`)
+    }
+  })
+
+  test('a tenant differing by case or accent is another tenant', async ({ assert }) => {
+    const { manager, publish } = await setup()
+    await publish('for acme', { tenant: 'acme' })
+    await publish('for orgé', { tenant: 'orgé' })
+    for (const tenantId of ['Acme', 'ACME', 'orge', 'Orgé']) {
+      const seen = await manager.announcements.visibleTo({ type: 'users', id: '1', tenantId })
+      assert.deepEqual(seen, [], tenantId)
+    }
+    const own = await manager.announcements.visibleTo({ type: 'users', id: '1', tenantId: 'acme' })
+    assert.deepEqual(
+      own.map((row) => row.data.title),
+      ['for acme']
+    )
+  })
+
+  test('a key differing by case is another key', async ({ assert }) => {
+    const { manager, publish } = await setup()
+    const lower = await publish('lower', { key: 'promo' })
+    const upper = await publish('upper', { key: 'Promo' })
+    assert.notEqual(upper.id, lower.id)
+    assert.equal(upper.data.title, 'upper')
   })
 })
