@@ -489,6 +489,7 @@ test.group('preferences frequency', (group) => {
       ],
       disabled: false,
       reason: null,
+      name: 'Billing: frequency',
       label: 'Billing: frequency',
       error: null,
     })
@@ -513,6 +514,8 @@ test.group('preferences frequency', (group) => {
     assert.isTrue(cell.disabled)
     assert.equal(cell.reason, 'Turn on Email to choose how often')
     assert.equal(cell.label, 'Billing: frequency, Turn on Email to choose how often')
+    // The name alone, for a menu that gives the reason as its description.
+    assert.equal(cell.name, 'Billing: frequency')
 
     // The channel off at its own switch disables it too.
     const channelOff = digests({

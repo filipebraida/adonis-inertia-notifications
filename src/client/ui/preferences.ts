@@ -401,6 +401,8 @@ export interface FrequencyCell {
   disabled: boolean
   /** Why it is disabled (`inbox_preferences_frequency_needs_digest_channel`); `null` while it is not. */
   reason: string | null
+  /** The menu's name alone, such as "Billing: frequency": for a menu that gives `reason` as its description. */
+  name: string
   /** The accessible name, such as "Billing: frequency"; a disabled menu adds `reason`, as a switch does. */
   label: string
   /** What the server refused of the last change (it went back), from the store's `invalid`; else `null`. */
@@ -438,6 +440,7 @@ export function frequencyCell(
     })),
     disabled,
     reason,
+    name,
     label:
       reason === null ? name : preferencesLabel(labels, 'toggleDisabled', { label: name, reason }),
     error:

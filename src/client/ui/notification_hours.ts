@@ -236,6 +236,8 @@ export interface HoursDayView {
   label: string
   /** Not the last day with hours (that one's switch is disabled). */
   canTurnOff: boolean
+  /** Why its switch does nothing (the last day with hours: `emptyWeek`); `null` while it can turn off or on. */
+  turnOffReason: string | null
   ranges: HoursRangeView[]
   /** A range can be added: fewer than 4, and room before midnight. */
   canAdd: boolean
@@ -312,6 +314,7 @@ export function hoursView(
         on: ranges.length > 0,
         label: t('day', { day: name }),
         canTurnOff: !only,
+        turnOffReason: only ? t('emptyWeek') : null,
         ranges: ranges.map((range): HoursRangeView => {
           const [start, end] = rangeTimes(range)
           const valid = isHoursRange(range)

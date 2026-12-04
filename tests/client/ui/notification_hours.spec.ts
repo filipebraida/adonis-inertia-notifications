@@ -204,6 +204,16 @@ test.group('notification hours | view', (group) => {
     assert.isFalse(view.days[0].canTurnOff)
     assert.isFalse(view.days[0].ranges[0].canRemove)
     assert.isTrue(view.days[1].canTurnOff)
+    // Its switch says why it does nothing; the others have no reason.
+    assert.equal(
+      view.days[0].turnOffReason,
+      'Keep hours on at least one day while notification hours are on.'
+    )
+    assert.isNull(view.days[1].turnOffReason)
+    assert.isNull(
+      hoursView(hours({ monday: ['09:00-17:00'], friday: ['09:00-17:00'] }), undefined, 'en')
+        .days[0].turnOffReason
+    )
   })
 
   // Fails if a day at 4 ranges still offers to add one.
