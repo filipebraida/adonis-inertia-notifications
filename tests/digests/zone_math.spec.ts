@@ -834,18 +834,40 @@ test.group('digests | nextHoursStart', () => {
       '2027-01-01T09:00:00.000Z',
     ],
     [
-      'a start inside the spring gap moves forward',
+      'a start inside the spring gap: the hours open as the clock jumps into them',
       { sunday: ['02:30-04:00'] },
       'Europe/Amsterdam',
       '2026-03-28T20:00:00Z',
-      '2026-03-29T01:30:00.000Z',
+      '2026-03-29T01:00:00.000Z',
     ],
     [
-      'a start in the repeated hour is the second one',
+      'a start in the repeated hour: the hours open at its first occurrence',
       { sunday: ['01:30-03:00'] },
       NY,
       '2026-11-01T04:00:00Z',
-      '2026-11-01T06:30:00.000Z',
+      '2026-11-01T05:30:00.000Z',
+    ],
+    // Task 2 review I-1: never a start outside the hours, never past one.
+    [
+      'a range that starts in the gap and ends just after it',
+      { sunday: ['02:30-03:15'] },
+      'Europe/Amsterdam',
+      '2026-03-28T12:00:00Z',
+      '2026-03-29T01:00:00.000Z',
+    ],
+    [
+      'a range wholly inside the gap holds the week after',
+      { sunday: ['02:10-02:40'] },
+      NY,
+      '2026-03-07T12:00:00Z',
+      '2026-03-15T06:10:00.000Z',
+    ],
+    [
+      'an overnight tail that reopens as the clock falls back',
+      { saturday: ['22:00-01:30'] },
+      NY,
+      '2026-11-01T05:40:00Z',
+      '2026-11-01T06:00:00.000Z',
     ],
     [
       'Kathmandu',
@@ -892,6 +914,17 @@ test.group('digests | nextHoursStart', () => {
           math.nextHoursStart({ ...NONE, ...days }, zone, at(time))
         )
         assert.equal(iso(result), next)
+        // The property (I-1): the result is within the hours, and no earlier
+        // instant after `time` is (by the minute for a day, then by 5).
+        if (result !== null) {
+          const week = { ...NONE, ...days }
+          assert.isTrue(math.withinHours(week, zone, result), 'within')
+          const from = at(time).getTime()
+          for (let t = from; t < result.getTime();) {
+            assert.isFalse(math.withinHours(week, zone, new Date(t)), new Date(t).toISOString())
+            t += t - from < 86_400_000 ? 60_000 : 5 * 60_000
+          }
+        }
         // A start found is within the hours half an hour later (the reference checks it too).
         if (result !== null && name.startsWith('as ')) {
           assert.isTrue(
