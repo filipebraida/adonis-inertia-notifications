@@ -441,7 +441,7 @@ test.group('announcements | exact strings on every database', (group) => {
   })
 
   test('a key differing by case is another key', async ({ assert }) => {
-    const { manager, publish } = await setup()
+    const { publish } = await setup()
     const lower = await publish('lower', { key: 'promo' })
     const upper = await publish('upper', { key: 'Promo' })
     assert.notEqual(upper.id, lower.id)
