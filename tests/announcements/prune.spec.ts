@@ -291,7 +291,8 @@ test.group('announcements | prune', (group) => {
   test('refuses days that are not a positive number, deleting nothing', async ({ assert }) => {
     const { manager, publish, ids } = await setup()
     const a = await publish('live')
-    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    // Final review A, m-3: a count that overflows a Date (SQLite deleted every row).
+    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 100_000_001]) {
       await assert.rejects(() => manager.announcements.prune(days), /positive number/)
     }
     assert.deepEqual(await ids(), [a])

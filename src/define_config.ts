@@ -1,6 +1,7 @@
 import { E_INBOX_INVALID_CONFIG } from './errors.js'
 import { decodeBase64Url } from './push/keys.js'
 import { DEFAULT_AUDIENCE_TIMEOUT } from './announcements/audiences.js'
+import { isPruneDays, MAX_PRUNE_DAYS } from './prune_days.js'
 import type {
   InboxCategoryFilterEntry,
   InboxConfig,
@@ -1196,9 +1197,9 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
 
   // The rule of prune(days) and `inbox:prune --days`.
   const days = resolved.pruneAfterDays as unknown
-  if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) {
+  if (!isPruneDays(days)) {
     throw new E_INBOX_INVALID_CONFIG([
-      `"pruneAfterDays" must be a positive number of days, not ${String(days)}`,
+      `"pruneAfterDays" must be a positive number of days up to ${MAX_PRUNE_DAYS}, not ${String(days)}`,
     ])
   }
 

@@ -3,6 +3,7 @@ import type { LucidModel, LucidRow, ModelQueryBuilderContract } from '@adonisjs/
 import type { DateTime } from 'luxon'
 
 import { E_INBOX_FIELD_TOO_LONG, E_INBOX_OWNER_TOO_LONG } from '../errors.js'
+import { isPruneDays, MAX_PRUNE_DAYS } from '../prune_days.js'
 import type { InboxTabConfig, NotifiableRef } from '../types.js'
 import { InboxNotification } from './models/inbox_notification.js'
 
@@ -109,16 +110,18 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
  * The instant `days` before `now`, what every `prune(days)` deletes
  * before. One rule for the inbox, the held digest items and the
  * announcements (and `inbox:prune --days`): a positive, finite number of
- * days. 0 would delete every read item and every live announcement, and
- * NaN would fail far from its cause, so both are refused (`RangeError`).
+ * days, at most `MAX_PRUNE_DAYS`. 0 would delete every read item and every
+ * live announcement, NaN would fail far from its cause, and a count past
+ * the bound gives an invalid date, so all are refused (`RangeError`).
  */
 export function pruneCutoff(now: number, days: number): Date {
-  if (typeof days !== 'number' || !Number.isFinite(days) || days <= 0) {
+  const cutoff = new Date(now - days * 24 * 60 * 60 * 1000)
+  if (!isPruneDays(days) || Number.isNaN(cutoff.getTime())) {
     throw new RangeError(
-      `adonis-inertia-notifications: prune days must be a positive number, not ${String(days)}`
+      `adonis-inertia-notifications: prune days must be a positive number up to ${MAX_PRUNE_DAYS}, not ${String(days)}`
     )
   }
-  return new Date(now - days * 24 * 60 * 60 * 1000)
+  return cutoff
 }
 
 /**

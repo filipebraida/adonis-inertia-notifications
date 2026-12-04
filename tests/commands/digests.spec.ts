@@ -185,7 +185,8 @@ test.group('digests | forgetOwner and prune', (group) => {
   }) => {
     const app = await sendApp()
     await app.manager.hold(me, held('2026-12-01T10:00:00Z'), null)
-    for (const days of [0, -1, Number.NaN]) {
+    // Final review A, m-3: a count that overflows a Date.
+    for (const days of [0, -1, Number.NaN, 100_000_001]) {
       await assert.rejects(() => app.manager.digests.prune(days), /positive number/)
     }
     assert.lengthOf(await app.items(), 1)

@@ -1,6 +1,8 @@
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 
+import { isPruneDays, MAX_PRUNE_DAYS } from '../src/prune_days.js'
+
 export default class InboxPrune extends BaseCommand {
   static commandName = 'inbox:prune'
   static description =
@@ -16,8 +18,10 @@ export default class InboxPrune extends BaseCommand {
   async run() {
     // One rule with prune(days) and pruneAfterDays: 0 would delete every
     // read notification and every live announcement.
-    if (this.days !== undefined && (!Number.isFinite(this.days) || this.days <= 0)) {
-      this.logger.error(`--days must be a positive number of days, not ${this.days}`)
+    if (this.days !== undefined && !isPruneDays(this.days)) {
+      this.logger.error(
+        `--days must be a positive number of days up to ${MAX_PRUNE_DAYS}, not ${this.days}`
+      )
       this.exitCode = 1
       return
     }

@@ -143,7 +143,8 @@ test.group('defineConfig', () => {
 
   // Stage 7 Task 6 review m-4: the rule of prune(days) and --days.
   test('throws when pruneAfterDays is not a positive number', ({ assert }) => {
-    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '30']) {
+    // Final review A, m-3: 100000001 days overflows a Date.
+    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '30', 100_000_001]) {
       assert.throws(
         () => defineConfig({ pruneAfterDays: days as number }),
         /"pruneAfterDays" must be a positive number/

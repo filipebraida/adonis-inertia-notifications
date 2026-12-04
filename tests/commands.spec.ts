@@ -80,7 +80,8 @@ test.group('commands | inbox:prune', () => {
 
   // Stage 7 Task 6 review m-4. Fails if --days 0 runs: it would delete
   // every read notification and, with announcements, every live one.
-  for (const days of ['0', '-1', '-0.5']) {
+  // Final review A, m-3: a count that overflows a Date is refused too.
+  for (const days of ['0', '-1', '-0.5', '100000001']) {
     test(`--days ${days} is refused with exit 1 and nothing deleted`, async ({
       assert,
       cleanup,
