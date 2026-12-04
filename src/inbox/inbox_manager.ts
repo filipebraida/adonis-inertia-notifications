@@ -1263,7 +1263,7 @@ export class InboxManager {
       // The owner's push column is off (the mixin's verdict): nothing to hold.
       if (pushVerdict === false) return
       // Written after the commit, by this same hook: `settled()` waits for it.
-      this.push.track(this.#holdPush(target, row, job, wait, dispatch))
+      this.push.track(this.#holdPush(target, row, job, wait, dispatch, message.isMention()))
     } catch (error) {
       this.#reportPush(error)
     }
@@ -1315,7 +1315,8 @@ export class InboxManager {
     row: InboxNotification,
     job: PushJob,
     minutes: number,
-    dispatch: () => void
+    dispatch: () => void,
+    mention: boolean
   ): Promise<void> {
     try {
       if (!(await this.push.hasDevices(target))) return
@@ -1332,6 +1333,8 @@ export class InboxManager {
           group: null,
           unlessRead: true,
           inInbox: false,
+          // A mention passes a mute set during the wait (Task 8 review m-1).
+          mention,
           digestAt: null,
           sendAt: new Date(this.#now() + minutes * 60_000),
         },
@@ -1550,12 +1553,15 @@ export class InboxManager {
    *
    * The UPDATE is keyed by the row's owner and tenant as well as its id, so
    * a row of someone else is never moved, whatever the caller hands in.
+   *
+   * `sendId` is the send that moves the row: its send id, `null` for a
+   * send without one, `undefined` for no send (a wake).
    */
   async #bump(
     trx: TransactionClientContract,
     row: InboxNotification,
     patch: BumpPatch = {},
-    sendId?: string
+    sendId?: string | null
   ): Promise<{ id: string; replaces: string }> {
     let id = sendId ?? v7()
     const stamp = sqlDateTime(trx, new Date())
@@ -1567,14 +1573,17 @@ export class InboxManager {
     // in the other order than minted, Task 4 review M-1): the row never
     // moves down. It takes a fresh id, and the send's joins the previous
     // ones, kept newest first (linkHeld() relies on that order).
-    if (sendId !== undefined && sendId <= row.id) {
+    if (typeof sendId === 'string' && sendId <= row.id) {
       ids = [...new Set([...ids, sendId])].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
       id = v7()
     }
     const next: CollapsedState = { ...(state ?? { v: 1 }), ids: ids.slice(0, PREVIOUS_IDS) }
-    // The newest send that took the row (Task 8 review I-1): a send moves
-    // it to the newer of the two; a wake (no send) keeps it.
-    const sent = [row.collapsed?.send, sendId].filter((one): one is string => one !== undefined)
+    // The newest send that took the row (Task 8 review I-1): a send (its
+    // send id, or the id it gave the row without one) moves it to the newer
+    // of the two; a wake (`sendId` undefined) keeps it.
+    const sent = [row.collapsed?.send, sendId === undefined ? undefined : (sendId ?? id)].filter(
+      (one): one is string => typeof one === 'string'
+    )
     if (sent.length > 0) next.send = sent.sort().at(-1)
     else delete next.send
 
@@ -1609,7 +1618,7 @@ export class InboxManager {
         trx: TransactionClientContract,
         row: InboxNotification,
         patch?: BumpPatch,
-        sendId?: string
+        sendId?: string | null
       ) => this.#bump(trx, row, patch, sendId),
       announce: (
         target: NotifiableRef,
@@ -1791,7 +1800,7 @@ export class InboxManager {
           once: once === null ? sent : [...sent, once].slice(-MAX_ONCE_KEYS),
         },
       },
-      sendId ?? undefined
+      sendId
     )
     const replaced = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: replaced, replaces: moved.replaces }
@@ -1978,7 +1987,7 @@ export class InboxManager {
         snoozed_until: null,
         collapsed: collapsedState(row.collapsed, message),
       },
-      sendId ?? undefined
+      sendId
     )
     const joined = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: joined, replaces: moved.replaces }
@@ -2006,10 +2015,7 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet,
-      collapsed: JSON.stringify({
-        ...collapsedState(null, message),
-        ...(sendId === null ? {} : { send: sendId }),
-      }),
+      collapsed: JSON.stringify({ ...collapsedState(null, message), send: id }),
       collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
       created_at: stamp,
       updated_at: stamp,
@@ -2070,9 +2076,9 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet: hidden || quiet,
-      // The send that stored the row (Task 8 review I-1).
+      // The send that stored the row (Task 8 review I-1); a hidden row is none.
       collapsed: JSON.stringify(
-        sendId !== null && collapsed !== null ? { ...collapsed, send: sendId } : collapsed
+        !hidden && collapsed !== null ? { ...collapsed, send: id } : collapsed
       ),
       // A row that only holds a `once()` key: read, seen and archived.
       ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),

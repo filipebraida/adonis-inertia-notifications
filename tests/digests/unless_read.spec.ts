@@ -213,6 +213,79 @@ test.group('unlessReadWithin | push', (group) => {
     assert.equal(pushed[0].notification.data.id, later!.id)
   })
 
+  // Task 8 review I-1. Fails if a row woken from snooze during the wait
+  // (a new id, no later send) loses its held push.
+  test('snoozed and woken before the wait ends: the push goes, for the woken row', async ({
+    assert,
+  }) => {
+    const { manager, db, device, pushedTo, items, sendDue } = await pushWaits()
+    const phone = await device(me)
+    const row = await manager.store(me, comment().unlessReadWithin(30, ['push']))
+    await manager.push.settled()
+    await manager.snooze(me, [row!.id], new Date('2027-01-13T10:10:00Z'))
+    // The wake picks due rows by the real clock: the snooze is made due now.
+    await db
+      .from('inbox_notifications')
+      .where('id', row!.id)
+      .update({ snoozed_until: sqlDateTime(db.connection(), new Date('2020-01-01T00:00:00Z')) })
+    assert.equal(await manager.wake(me), 1)
+    const woken = await db.from('inbox_notifications').select('id').first()
+    assert.notEqual(woken.id, row!.id)
+
+    assert.include(await sendDue('2027-01-13T10:31:00Z'), { sent: 1 })
+    const pushed = pushedTo(phone)
+    assert.lengthOf(pushed, 1)
+    assert.equal(pushed[0].notification.data.id, woken.id)
+    assert.deepEqual(await items(), [])
+  })
+
+  // Task 8 review m-1 (ruling). Fails if a held push goes for a row still
+  // snoozed when the wait ends.
+  test('still snoozed when the wait ends: nothing pushed, the item gone', async ({ assert }) => {
+    const { manager, device, service, items, sendDue } = await pushWaits()
+    await device(me)
+    const row = await manager.store(me, comment().unlessReadWithin(30, ['push']))
+    await manager.push.settled()
+    await manager.snooze(me, [row!.id], new Date('2027-01-13T12:00:00Z'))
+
+    assert.include(await sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 1 })
+    assert.lengthOf(service.received, 0)
+    assert.deepEqual(await items(), [])
+  })
+
+  // Task 8 review m-1 (ruling). Fails if a held push goes in a thread
+  // muted during the wait, or a mention there is held back.
+  test('a thread muted meanwhile: nothing pushed, but a mention still goes', async ({ assert }) => {
+    const { manager, device, pushedTo, items, sendDue } = await pushWaits()
+    const phone = await device(me)
+    await manager.store(me, comment('plain').group('thread-1').unlessReadWithin(30, ['push']))
+    const mention = await manager.store(
+      me,
+      comment('mention').group('thread-1').mention().unlessReadWithin(30, ['push'])
+    )
+    await manager.push.settled()
+    await manager.mute(me, 'thread-1')
+
+    assert.include(await sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 1 })
+    const pushed = pushedTo(phone)
+    assert.lengthOf(pushed, 1)
+    assert.equal(pushed[0].notification.data.id, mention!.id)
+    assert.deepEqual(await items(), [])
+  })
+
+  // Task 8 review m-1 (ruling). Fails if a held push goes once the
+  // category's push is switched off.
+  test("the category's push switched off meanwhile: nothing pushed", async ({ assert }) => {
+    const { manager, device, service, sendDue } = await pushWaits()
+    await device(me)
+    await manager.store(me, comment().unlessReadWithin(30, ['push']))
+    await manager.push.settled()
+    await manager.savePreferences(me, { preferences: { comments: { push: false } } })
+
+    await sendDue('2027-01-13T10:31:00Z')
+    assert.lengthOf(service.received, 0)
+  })
+
   // Decision 25: fails if a quiet arrival (outside the hours) keeps a push for later.
   test('a quiet arrival holds no push', async ({ assert }) => {
     const { manager, device, service, items, setNow, sendDue } = await pushWaits()

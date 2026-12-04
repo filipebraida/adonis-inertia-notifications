@@ -173,6 +173,17 @@ type PersonState = {
   locale: string | undefined
 }
 
+/**
+ * Whether a later send of its key or group took over the row of a send
+ * (Task 8 review I-1): the row's newest send is newer. A row that changed
+ * id without a send (a wake) is still the send's.
+ */
+function supersededBy(link: HeldLink, sendId: string): boolean {
+  if (link.state !== 'row' || link.current) return false
+  const newest = link.row.collapsed?.send
+  return typeof newest === 'string' && newest > sendId
+}
+
 function affected(result: unknown): number {
   return Number(Array.isArray(result) ? result[0] : result) || 0
 }
@@ -884,8 +895,10 @@ export class DigestManager {
   async #sendPush(context: RunContext, owner: NotifiableRef, item: HeldItem) {
     const { run } = context
     context.handled.add(item.id)
+    let job: PushJob | null
     try {
-      await this.host.deliverPush(item.data as unknown as PushJob)
+      job = await this.#heldPushJob(context, owner, item)
+      if (job !== null) await this.host.deliverPush(job)
     } catch (error) {
       run.failed++
       this.#log(
@@ -896,8 +909,45 @@ export class DigestManager {
       await this.#retryLater(context, [item])
       return
     }
+    if (job === null) {
+      run.left++
+      await this.#forgetSent(context, owner, [item], item.channel)
+      return
+    }
     run.sent++
     await this.#forgetSent(context, owner, [item], item.channel)
+  }
+
+  /**
+   * The job of a held push as it goes now, or `null` when it must not go
+   * (Task 8 review I-1 and m-1): its row found again by the send (a wake
+   * from snooze gave it a new id, which the job then takes), and nothing
+   * when the row is gone, a later send of its key took it over (that one
+   * pushes on its own), it is still snoozed, or its thread was muted
+   * (unless a mention). The runner checks the rest (read, archived, quiet,
+   * the push preference).
+   */
+  async #heldPushJob(
+    context: RunContext,
+    owner: NotifiableRef,
+    item: HeldItem
+  ): Promise<PushJob | null> {
+    const job = item.data as unknown as PushJob
+    const links = await this.host.linkHeld(
+      owner,
+      [{ sendId: item.sendId, key: null, group: null }],
+      context.client
+    )
+    const link = links.get(item.sendId)
+    if (link === undefined || link.state === 'gone' || supersededBy(link, item.sendId)) return null
+    const row = link.row
+    const until = row.snoozedUntil?.toMillis()
+    if (until !== undefined && until > this.#current(context).getTime()) return null
+    if (row.groupKey !== null && !item.mention && this.config.actions.mute) {
+      const muted = await this.host.mutedGroups(context.client, owner, [row.groupKey])
+      if (muted.has(row.groupKey)) return null
+    }
+    return { ...job, id: row.id }
   }
 
   /**
@@ -1042,9 +1092,7 @@ export class DigestManager {
     // still this send's.
     const superseded = (item: HeldItem) => {
       const link = item.inInbox ? links.get(item.sendId) : undefined
-      if (link?.state !== 'row' || link.current) return false
-      const newest = link.row.collapsed?.send
-      return typeof newest === 'string' && newest > item.sendId
+      return link !== undefined && supersededBy(link, item.sendId)
     }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
