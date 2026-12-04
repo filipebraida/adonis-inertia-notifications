@@ -731,6 +731,28 @@ test.group('sendDue | failures', (group) => {
     }
   })
 
+  // Task 7 review m-1. Fails if the sender moves the items to the end of
+  // a pause the person ended after the run read their state (the resume's
+  // reschedule skips claimed rows): they would wait for the old end.
+  test('a resume after the run read the person: sent, not moved to the old pause end', async ({
+    assert,
+  }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7()), null)
+    await app.pauseUntil('2027-01-20T12:00:00Z')
+    app.setNow(THURSDAY_8)
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    hooks.beforeQuietMove(async () => {
+      assert.isTrue(await app.manager.resume(me))
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 1, moved: 0 })
+    } finally {
+      hooks.beforeQuietMove(null)
+    }
+    assert.lengthOf(await app.items(), 0)
+  })
+
   // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
   test('timezoneOf and localeOf that throw: the default zone and locale, logged', async ({
     assert,

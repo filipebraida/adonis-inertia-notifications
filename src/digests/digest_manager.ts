@@ -192,6 +192,7 @@ export class DigestManager {
   #beforeClaim: ((attempt: number) => Promise<void>) | null = null
   #beforeForget: (() => Promise<void>) | null = null
   #beforeMove: ((trx: TransactionClientContract) => Promise<void>) | null = null
+  #beforeQuietMove: (() => Promise<void>) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -251,6 +252,9 @@ export class DigestManager {
       },
       beforeMove: (hook: ((trx: TransactionClientContract) => Promise<void>) | null) => {
         this.#beforeMove = hook
+      },
+      beforeQuietMove: (hook: (() => Promise<void>) | null) => {
+        this.#beforeQuietMove = hook
       },
     }
   }
@@ -720,24 +724,14 @@ export class DigestManager {
     const now = this.#current(context)
     const quiet = this.host.quietOf(person.settings, now.getTime())
     if (silencedAt(quiet, person.zone, math, now)) {
-      // A push is never held for a pause or the hours (decision 25): one
-      // that comes due while the person is not to be disturbed is dropped,
-      // as a quiet arrival's push is.
-      if (pushes.length > 0) {
-        for (const item of pushes) context.handled.add(item.id)
-        await this.#forget(context, pushes)
-        run.left += pushes.length
-      }
-      if (held.length === 0) return
-      const until = math.quietEndsAt(quiet, person.zone, now)
-      await this.#mine(context, held).update({
-        send_at: sqlDateTime(context.client, until),
-        claimed_by: null,
-        claimed_until: null,
-      })
-      for (const item of held) context.handled.add(item.id)
-      run.moved += held.length
-      return
+      await this.#beforeQuietMove?.()
+      // Checked again under the person's row lock, from the row as it is
+      // (Task 7 review m-1): a resume or an hours change since the run
+      // read it would otherwise park the items at the old end, and its
+      // reschedule skips claimed rows. The reschedule locks the same row.
+      const fresh = await this.#moveIfQuiet(context, owner, pushes, held, now, math)
+      if (fresh === null) return
+      context.people.set(JSON.stringify([owner.type, owner.id]), Promise.resolve(fresh))
     }
     for (const item of pushes) await this.#sendPush(context, owner, item)
     if (held.length === 0) return
@@ -786,6 +780,61 @@ export class DigestManager {
         continue
       }
       await this.#sendChannel(context, owner, notifiable, channel, all, sending, kept, person)
+    }
+  }
+
+  /**
+   * The person is quiet at `now` by the run's read of them: reads their
+   * row again, locked (outside SQLite), in a short transaction, and if
+   * they are still quiet drops the due pushes (decision 25) and moves the
+   * other items to when that ends, answering `null`. Otherwise answers the
+   * person as they are now, to send with. A deadlock runs it again.
+   */
+  async #moveIfQuiet(
+    context: RunContext,
+    owner: NotifiableRef,
+    pushes: HeldItem[],
+    held: HeldItem[],
+    now: Date,
+    math: ZoneMath
+  ): Promise<PersonState | null> {
+    const { run } = context
+    const person = await this.#person(context, owner)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const outcome = await this.db.transaction(async (trx) => {
+          const settings = await this.host.personSettings(trx, owner, true)
+          // The zone as the run read it: the app's hook is not run while
+          // the row is locked (it may query on another connection).
+          const zone = person.zone
+          const quiet = this.host.quietOf(settings, now.getTime())
+          if (!silencedAt(quiet, zone, math, now)) return { settings }
+          const mine = (items: HeldItem[]) =>
+            trx
+              .from(this.config.digestTable)
+              .where('claimed_by', context.token)
+              .whereIn(
+                'id',
+                items.map((item) => item.id)
+              )
+          if (pushes.length > 0) await mine(pushes).delete()
+          if (held.length > 0) {
+            await mine(held).update({
+              send_at: sqlDateTime(trx, math.quietEndsAt(quiet, zone, now)),
+              claimed_by: null,
+              claimed_until: null,
+            })
+          }
+          return null
+        })
+        if (outcome !== null) return { ...person, settings: outcome.settings }
+        for (const item of [...pushes, ...held]) context.handled.add(item.id)
+        run.left += pushes.length
+        run.moved += held.length
+        return null
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
+      }
     }
   }
 
