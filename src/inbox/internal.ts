@@ -61,6 +61,25 @@ export type InboxVerdict = {
 export const MARK_SEND_ID: unique symbol = Symbol.for('adonis-inertia-notifications.markSendId')
 
 /**
+ * `withInboxRules()` marks, for its owner, the builders of the channels
+ * other than the inbox that the send runs, held or at once
+ * (`asMailMessage`, …). `store()` records the send as the newest one of
+ * each (`collapsed.sends`): a held item of an earlier send is superseded
+ * only by a later send of its own channel (Task 9 review m-4), never by a
+ * store that mails nothing. Read with {@link SEND_BUILDERS}.
+ */
+export const MARK_SEND_BUILDERS: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.markSendBuilders'
+)
+/** Reads what {@link MARK_SEND_BUILDERS} recorded, or `null`. */
+export const SEND_BUILDERS: unique symbol = Symbol.for('adonis-inertia-notifications.sendBuilders')
+
+/** Facteur's builder of a channel: `as<Channel>Message` (its own `capitalizeFirstLetter`). */
+export function builderOf(channel: string): string {
+  return `as${channel.charAt(0).toUpperCase()}${channel.slice(1)}Message`
+}
+
+/**
  * `withInboxRules()` resolved a category the config marks `locked` (from
  * `notificationCategory()`, the message or Facteur's options): the message
  * then goes through a mute and the preferences even when it carries no

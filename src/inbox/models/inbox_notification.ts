@@ -52,6 +52,14 @@ export type CollapsedState = {
    * superseded by it. A wake does not change it.
    */
   send?: string
+  /**
+   * The newest send of each channel other than the inbox, by its builder
+   * (`asMailMessage`): a held item of that channel from an older send was
+   * superseded by it. Only a send that runs that channel (held or at once)
+   * writes it, so a later store that mails nothing keeps a waiting mail
+   * (Task 9 review m-4). A wake does not change it.
+   */
+  sends?: Record<string, string>
 } | null
 
 export class InboxNotification extends BaseModel {

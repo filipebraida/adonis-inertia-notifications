@@ -11,7 +11,9 @@ import {
   MARK_INBOX_VERDICT,
   MARK_LOCKED,
   MARK_NO_HOLD,
+  MARK_SEND_BUILDERS,
   MARK_SEND_ID,
+  SEND_BUILDERS,
   type InboxVerdict,
 } from './internal.js'
 import type { InboxData, NotifiableRef, ToastType } from '../types.js'
@@ -54,6 +56,7 @@ export class InboxMessage {
   #locked = false
   #noHold = false
   #sendId: string | null = null
+  #sendBuilders: { target: NotifiableRef; builders: string[] } | null = null
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
   #readWithin: number | null = null
@@ -416,6 +419,17 @@ export class InboxMessage {
   [MARK_SEND_ID](id: string): this {
     this.#sendId = id
     return this
+  }
+
+  /** @internal `withInboxRules()` named the builders this send runs for `target` (see {@link MARK_SEND_BUILDERS}). */
+  [MARK_SEND_BUILDERS](target: NotifiableRef, builders: readonly string[]): this {
+    this.#sendBuilders = { target: { ...target }, builders: [...builders] }
+    return this
+  }
+
+  /** @internal What {@link MARK_SEND_BUILDERS} recorded, or `null`. */
+  [SEND_BUILDERS](): { target: NotifiableRef; builders: readonly string[] } | null {
+    return this.#sendBuilders
   }
 
   /** @internal The id {@link MARK_SEND_ID} recorded, or `null`. */

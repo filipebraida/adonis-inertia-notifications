@@ -544,6 +544,23 @@ export class Reply extends withInboxRules(Notification<any, ReplyParams>) {
   }
 }
 
+/** A class of the same key with no mail channel: the inbox only. */
+export class InboxOnlyReply extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'inbox-only-reply',
+    category: 'billing',
+    deliverBy: { inbox: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Reply {n}', { n: this.params.n })
+      .type('reply')
+      .category('billing')
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+}
+
 /** The same, under a name `digests.redeliver` does not list. */
 export class Unlisted extends Reply {
   static options = { ...Reply.options, name: 'unlisted' }
@@ -719,6 +736,25 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), [])
     assert.include(await app.sendDue('2027-01-13T10:41:00Z'), { sent: 1 })
     assert.deepEqual(app.subjects(), ['Reply 2'])
+  })
+
+  // Task 9 review m-4. Fails if a later store of the same key that mails
+  // nothing (a direct `store()`, or a class without a mail channel) counts
+  // as "a later send took over": nobody else mails, and the mail is lost.
+  test('a later store of its key that mails nothing keeps the waiting mail', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, key: 'k' })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.manager.store(
+      mine,
+      InboxMessage.make('Direct').type('reply').category('billing').key('k')
+    )
+    app.setNow('2027-01-13T10:20:00Z')
+    await app.facteur.notification(InboxOnlyReply).params({ n: 3, key: 'k' }).to(person('1')).send()
+    assert.lengthOf(await app.rows(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
   // Task 8 review I-1. Fails if a row that changed id without a later

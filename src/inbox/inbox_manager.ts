@@ -73,6 +73,7 @@ import {
   IS_MARKED_LOCKED,
   IS_MARKED_NO_HOLD,
   InboxRowGoneError,
+  SEND_BUILDERS,
   type InboxVerdict,
 } from './internal.js'
 import {
@@ -461,6 +462,33 @@ function sendIdFor(target: NotifiableRef, message: InboxMessage): string | null 
     typeof message[INBOX_VERDICT] === 'function' ? message[INBOX_VERDICT]() : null
   return decided !== null && decided.allowed && sameOwner(decided.target, target) ? id : null
 }
+
+/**
+ * The builders of the channels other than the inbox that `withInboxRules()`
+ * said this send runs for `target` (Task 9 review m-4); none for a direct
+ * `store()`, a class without the mixin, or another target.
+ */
+function sendBuildersFor(target: NotifiableRef, message: InboxMessage): readonly string[] {
+  const marked = typeof message[SEND_BUILDERS] === 'function' ? message[SEND_BUILDERS]() : null
+  return marked !== null && sameOwner(marked.target, target) ? marked.builders : []
+}
+
+/** `sends` with `id` as the newest send of each builder (the newer of the two). */
+function withSends(
+  sends: Record<string, string> | undefined,
+  builders: readonly string[],
+  id: string
+): Record<string, string> | undefined {
+  if (builders.length === 0) return sends
+  const next = { ...sends }
+  for (const name of builders) {
+    const old = next[name]
+    next[name] = old !== undefined && old > id ? old : id
+  }
+  return next
+}
+
+const sendsOf = (sends: Record<string, string> | undefined) => (sends ? { sends } : {})
 
 /** Whether `row` holds the send `id`, as its id or a previous one. */
 function holdsSend(row: Pick<InboxNotification, 'id' | 'collapsed'>, id: string | null): boolean {
@@ -1583,13 +1611,15 @@ export class InboxManager {
    * a row of someone else is never moved, whatever the caller hands in.
    *
    * `sendId` is the send that moves the row: its send id, `null` for a
-   * send without one, `undefined` for no send (a wake).
+   * send without one, `undefined` for no send (a wake). `builders` are the
+   * channels that send runs besides the inbox (`sendBuildersFor`).
    */
   async #bump(
     trx: TransactionClientContract,
     row: InboxNotification,
     patch: BumpPatch = {},
-    sendId?: string | null
+    sendId?: string | null,
+    builders: readonly string[] = []
   ): Promise<{ id: string; replaces: string }> {
     let id = sendId ?? v7()
     const stamp = sqlDateTime(trx, new Date())
@@ -1614,6 +1644,13 @@ export class InboxManager {
     )
     if (sent.length > 0) next.send = sent.sort().at(-1)
     else delete next.send
+    // The newest send of each channel it runs (Task 9 review m-4).
+    const sends =
+      sendId === undefined
+        ? row.collapsed?.sends
+        : withSends(row.collapsed?.sends, builders, sendId ?? id)
+    if (sends !== undefined) next.sends = sends
+    else delete next.sends
 
     const updated: unknown = await trx
       .from(this.config.table)
@@ -1646,8 +1683,9 @@ export class InboxManager {
         trx: TransactionClientContract,
         row: InboxNotification,
         patch?: BumpPatch,
-        sendId?: string | null
-      ) => this.#bump(trx, row, patch, sendId),
+        sendId?: string | null,
+        builders?: readonly string[]
+      ) => this.#bump(trx, row, patch, sendId, builders),
       announce: (
         target: NotifiableRef,
         id: string,
@@ -1828,7 +1866,8 @@ export class InboxManager {
           once: once === null ? sent : [...sent, once].slice(-MAX_ONCE_KEYS),
         },
       },
-      sendId
+      sendId,
+      sendBuildersFor(target, message)
     )
     const replaced = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: replaced, replaces: moved.replaces }
@@ -2015,7 +2054,8 @@ export class InboxManager {
         snoozed_until: null,
         collapsed: collapsedState(row.collapsed, message),
       },
-      sendId
+      sendId,
+      sendBuildersFor(target, message)
     )
     const joined = await inboxQuery(target, trx).where('id', moved.id).firstOrFail()
     return { row: joined, replaces: moved.replaces }
@@ -2043,7 +2083,11 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet,
-      collapsed: JSON.stringify({ ...collapsedState(null, message), send: id }),
+      collapsed: JSON.stringify({
+        ...collapsedState(null, message),
+        send: id,
+        ...sendsOf(withSends(undefined, sendBuildersFor(target, message), id)),
+      }),
       collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
       created_at: stamp,
       updated_at: stamp,
@@ -2106,7 +2150,13 @@ export class InboxManager {
       quiet: hidden || quiet,
       // The send that stored the row (Task 8 review I-1); a hidden row is none.
       collapsed: JSON.stringify(
-        !hidden && collapsed !== null ? { ...collapsed, send: id } : collapsed
+        !hidden && collapsed !== null
+          ? {
+              ...collapsed,
+              send: id,
+              ...sendsOf(withSends(undefined, sendBuildersFor(target, message), id)),
+            }
+          : collapsed
       ),
       // A row that only holds a `once()` key: read, seen and archived.
       ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),

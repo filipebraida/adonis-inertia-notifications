@@ -13,7 +13,9 @@ import {
   MARK_INBOX_VERDICT,
   MARK_LOCKED,
   MARK_NO_HOLD,
+  MARK_SEND_BUILDERS,
   MARK_SEND_ID,
+  builderOf,
 } from './internal.js'
 import { isLockedCategory } from './preferences.js'
 import { PUSH_CHANNEL } from '../define_config.js'
@@ -310,6 +312,8 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   if (target && message) {
     seen.target = target
     if (!(await manager.wouldStore(target, message))) return false
+    // Every builder of the class runs, until a switched-off one is known.
+    markBuilders(message, target, otherBuilders(notification))
   }
   // A wait asked for that cannot be kept: the channel goes at once, said so.
   const unkept = message === null ? null : unkeptWait(manager, message, target, holds, locked)
@@ -406,11 +410,6 @@ function replaceBuilder(notification: object, name: string, value: () => unknown
   Object.defineProperty(notification, name, { value, configurable: true, writable: true })
 }
 
-/** Facteur's own `capitalizeFirstLetter`: a channel's builder is `as<Channel>Message`. */
-function builderOf(channel: string): string {
-  return `as${channel.charAt(0).toUpperCase()}${channel.slice(1)}Message`
-}
-
 /**
  * Turns each builder whose channels are all off into one answering `null`
  * (Facteur then skips that channel alone), except the inbox builder: the
@@ -434,6 +433,13 @@ function switchOff(
     if (allowed || name === 'asInboxMessage') continue
     if (typeof (notification as Record<string, unknown>)[name] !== 'function') continue
     replaceBuilder(notification, name, () => null)
+  }
+  if (message) {
+    markBuilders(
+      message,
+      owner,
+      otherBuilders(notification).filter((name) => on.get(name) !== false)
+    )
   }
   // An older copy of the package's message has no such mark: its inbox
   // channel then reads on its own.
@@ -658,6 +664,28 @@ async function reportHold(owner: NotifiableRef, sendId: string, channel: string,
  * then does a `once()` key protect another channel from a repeat, so only
  * then does `store()` keep it in a hidden row when the inbox is off.
  */
+/** The builders of the class's channels other than the inbox (`asMailMessage`, …). */
+function otherBuilders(notification: object): string[] {
+  const names = new Set<string>()
+  for (
+    let proto: object | null = notification;
+    proto !== null && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'asInboxMessage' || !/^as[A-Z]\w*Message$/.test(name)) continue
+      if (typeof (notification as Record<string, unknown>)[name] === 'function') names.add(name)
+    }
+  }
+  return [...names]
+}
+
+/** An older copy of the package's message has no such mark: its store records no channel. */
+function markBuilders(message: InboxMessage, owner: NotifiableRef, builders: string[]): void {
+  if (typeof message[MARK_SEND_BUILDERS] === 'function')
+    message[MARK_SEND_BUILDERS](owner, builders)
+}
+
 function hasOtherBuilder(notification: object): boolean {
   for (
     let proto: object | null = notification;

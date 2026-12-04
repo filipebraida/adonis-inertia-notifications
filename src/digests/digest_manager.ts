@@ -9,6 +9,8 @@ import { v7 } from 'uuid'
 import type { Translator } from '../i18n.js'
 import { sanitizeUrl } from '../http/safe_url.js'
 import type { HeldLink } from '../inbox/inbox_manager.js'
+import { builderOf } from '../inbox/internal.js'
+import { PUSH_CHANNEL } from '../define_config.js'
 import { isDeadlock, ownerScope, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
 import type { InboxNotification } from '../inbox/models/inbox_notification.js'
 import {
@@ -178,9 +180,15 @@ type PersonState = {
  * (Task 8 review I-1): the row's newest send is newer. A row that changed
  * id without a send (a wake) is still the send's.
  */
-function supersededBy(link: HeldLink, sendId: string): boolean {
+function supersededBy(link: HeldLink, sendId: string, channel: string): boolean {
   if (link.state !== 'row' || link.current) return false
-  const newest = link.row.collapsed?.send
+  // A push: any later store of the row pushes on its own. Another channel:
+  // only a later send that runs that channel (Task 9 review m-4), so a
+  // store that mails nothing keeps a waiting mail.
+  const newest =
+    channel === PUSH_CHANNEL
+      ? link.row.collapsed?.send
+      : link.row.collapsed?.sends?.[builderOf(channel)]
   return typeof newest === 'string' && newest > sendId
 }
 
@@ -980,7 +988,13 @@ export class DigestManager {
       context.client
     )
     const link = links.get(item.sendId)
-    if (link === undefined || link.state === 'gone' || supersededBy(link, item.sendId)) return null
+    if (
+      link === undefined ||
+      link.state === 'gone' ||
+      supersededBy(link, item.sendId, PUSH_CHANNEL)
+    ) {
+      return null
+    }
     const row = link.row
     const until = row.snoozedUntil?.toMillis()
     if (until !== undefined && until > this.#current(context).getTime()) return null
@@ -1163,7 +1177,7 @@ export class DigestManager {
     // still this send's.
     const superseded = (item: HeldItem) => {
       const link = item.inInbox ? links.get(item.sendId) : undefined
-      return link !== undefined && supersededBy(link, item.sendId)
+      return link !== undefined && supersededBy(link, item.sendId, item.channel)
     }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
