@@ -2458,7 +2458,7 @@ export class InboxManager {
   async #pausedForWake(target: NotifiableRef): Promise<boolean> {
     if (!this.config.pause) return false
     try {
-      return (await this.#readPause(this.db.connection(), target, Date.now())) !== null
+      return (await this.#readPause(this.db.connection(), target, this.#now())) !== null
     } catch (error) {
       this.logger?.error(
         { err: error, target },
@@ -3692,7 +3692,7 @@ export class InboxManager {
   async pause(target: NotifiableRef, until: Date, exceptUid?: string): Promise<void> {
     const time = until instanceof Date ? until.getTime() : Number.NaN
     if (Number.isNaN(time)) throw new E_INBOX_INVALID_PAUSE(['the end is not a valid date'])
-    const now = Date.now()
+    const now = this.#now()
     const end = new Date(time).toISOString()
     if (time <= now) throw new E_INBOX_INVALID_PAUSE([`the end ${end} must be in the future`])
     if (time > now + MAX_PAUSE_DAYS * 24 * 60 * 60 * 1000) {
@@ -3721,7 +3721,7 @@ export class InboxManager {
    * @param exceptUid @internal As for `pause()`. Not part of the API.
    */
   async resume(target: NotifiableRef, exceptUid?: string): Promise<boolean> {
-    const now = Date.now()
+    const now = this.#now()
     const previous = await this.#rewriteSettings(target, false, (settings) =>
       settings.paused_until === null || settings.paused_until === undefined
         ? null
@@ -3744,7 +3744,7 @@ export class InboxManager {
    */
   async pausedUntil(target: NotifiableRef): Promise<Date | null> {
     if (!this.config.pause) return null
-    return this.#readPause(this.db.connection(), target, Date.now())
+    return this.#readPause(this.db.connection(), target, this.#now())
   }
 
   /** The end of the owner's pause running at `now`, or `null`: one small query. */
@@ -4021,10 +4021,12 @@ export class InboxManager {
   ): Promise<string[]> {
     if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
     // The route's rule: a time gone by is refused, within the clock skew it allows.
-    if (until.getTime() < Date.now() - SNOOZE_CLOCK_SKEW_MS) {
+    // The manager's clock (`testing.setClock`), as the pause's (Task 7 review I-1).
+    const now = this.#now()
+    if (until.getTime() < now - SNOOZE_CLOCK_SKEW_MS) {
       throw new RangeError('snooze: `until` is in the past')
     }
-    if (until.getTime() > Date.now() + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
+    if (until.getTime() > now + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
       throw new RangeError(`snooze: \`until\` must be at most ${MAX_SNOOZE_DAYS} days ahead`)
     }
     return this.#mark(target, ids, 'snooze', wholeSeconds(until), exceptUid)

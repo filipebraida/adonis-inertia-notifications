@@ -813,3 +813,55 @@ test.group('Pause | mail', (group) => {
     assert.isTrue(sent.quiet)
   })
 })
+
+// Task 7 review I-1: the pause follows the manager's clock (`testing.setClock`),
+// as the held items and the reschedule do. Fails if pause(), resume() or
+// pausedUntil() read the real clock: here the real clock is moved a year
+// past the manager's.
+test.group('Pause | the manager clock', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  test('pause, pausedUntil and resume judge "now" by the manager clock', async ({ assert }) => {
+    const app = await holdApp(HOLD)
+    const realNow = Date.now
+    // The manager's clock stays at 2027-01-13 10:00 (the hold app's).
+    Date.now = () => Date.parse('2028-06-01T00:00:00Z')
+    try {
+      await app.manager.pause(me, new Date('2027-01-13T12:00:00Z'))
+      assert.deepEqual(await app.manager.pausedUntil(me), new Date('2027-01-13T12:00:00Z'))
+      assert.isTrue(await app.manager.resume(me))
+      await assert.rejects(
+        () => app.manager.pause(me, new Date('2027-01-13T09:00:00Z')),
+        /must be in the future/
+      )
+      app.setNow('2027-01-13T13:00:00Z')
+      await app.manager.pause(me, new Date('2027-01-13T13:30:00Z'))
+      app.setNow('2027-01-13T14:00:00Z')
+      // The pause ended on the manager's clock: nothing was running.
+      assert.isNull(await app.manager.pausedUntil(me))
+      assert.isFalse(await app.manager.resume(me))
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  // The same for a snooze's bounds (a test snoozing to a fixed date of the
+  // manager's clock must not expire with the real date).
+  test('snooze judges its bounds by the manager clock', async ({ assert }) => {
+    const app = await holdApp(HOLD)
+    const row = await app.manager.store(me, InboxMessage.make('Snoozed').type('note'))
+    const realNow = Date.now
+    Date.now = () => Date.parse('2028-06-01T00:00:00Z')
+    try {
+      assert.deepEqual(await app.manager.snooze(me, [row!.id], new Date('2027-01-20T08:00:00Z')), [
+        row!.id,
+      ])
+      await assert.rejects(
+        () => app.manager.snooze(me, [row!.id], new Date('2027-01-13T09:00:00Z')),
+        /in the past/
+      )
+    } finally {
+      Date.now = realNow
+    }
+  })
+})

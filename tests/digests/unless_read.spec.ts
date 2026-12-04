@@ -497,7 +497,7 @@ test.group('unlessReadWithin | mail', (group) => {
     const [one, two, three] = await app.rows()
     await app.manager.mark(mine, [one.id], 'archive')
     await app.manager.mark(mine, [two.id], 'seen')
-    await app.manager.snooze(mine, [three.id], new Date(Date.now() + 3600_000))
+    await app.manager.snooze(mine, [three.id], new Date('2027-01-13T12:00:00Z'))
 
     assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 3 })
     assert.sameMembers(app.subjects(), ['Reply 1', 'Reply 2', 'Reply 3'])
