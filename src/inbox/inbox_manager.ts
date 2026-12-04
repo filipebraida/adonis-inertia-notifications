@@ -71,6 +71,7 @@ import {
   INBOX_TEST_HOOKS,
   INBOX_VERDICT,
   IS_MARKED_LOCKED,
+  IS_MARKED_NO_HOLD,
   InboxRowGoneError,
   type InboxVerdict,
 } from './internal.js'
@@ -1287,11 +1288,14 @@ export class InboxManager {
     const minutes =
       typeof message.getReadDelay === 'function' ? message.getReadDelay(PUSH_CHANNEL) : null
     if (minutes === null) return null
+    const noHold = typeof message[IS_MARKED_NO_HOLD] === 'function' && message[IS_MARKED_NO_HOLD]()
     const fix = exempt
       ? 'a critical message or a locked category never waits'
-      : this.config.digests === null
-        ? 'waiting needs "digests" in the inbox config and its sender (inbox.digests.sendDue())'
-        : null
+      : noHold
+        ? 'the class is never held (withInboxRules(Base, { hold: false }))'
+        : this.config.digests === null
+          ? 'waiting needs "digests" in the inbox config and its sender (inbox.digests.sendDue())'
+          : null
     if (fix === null) return minutes
     this.#logIds(
       'warn',

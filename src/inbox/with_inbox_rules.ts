@@ -8,7 +8,13 @@ import { v7 } from 'uuid'
 
 import { errorIds, whoOf, type HoldDecision } from '../digests/hold.js'
 import { redeliveryProblem, redeliveryScope, type RedeliveryData } from '../digests/redelivery.js'
-import { MARK_CRITICAL, MARK_INBOX_VERDICT, MARK_LOCKED, MARK_SEND_ID } from './internal.js'
+import {
+  MARK_CRITICAL,
+  MARK_INBOX_VERDICT,
+  MARK_LOCKED,
+  MARK_NO_HOLD,
+  MARK_SEND_ID,
+} from './internal.js'
 import { isLockedCategory } from './preferences.js'
 import { PUSH_CHANNEL } from '../define_config.js'
 import type { NotifiableRef } from '../types.js'
@@ -294,6 +300,8 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   // Like critical: the inbox channel gets a message that passes the mute,
   // whether or not the category is on the message itself.
   if (message && locked && typeof message[MARK_LOCKED] === 'function') message[MARK_LOCKED]()
+  // `{ hold: false }`: the inbox's push does not wait either (Task 8 review m-6).
+  if (message && !holds && typeof message[MARK_NO_HOLD] === 'function') message[MARK_NO_HOLD]()
 
   if (target && message) {
     seen.target = target

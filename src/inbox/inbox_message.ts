@@ -6,9 +6,11 @@ import { checkFieldLengths } from './inbox_query.js'
 import {
   INBOX_VERDICT,
   IS_MARKED_LOCKED,
+  IS_MARKED_NO_HOLD,
   MARK_CRITICAL,
   MARK_INBOX_VERDICT,
   MARK_LOCKED,
+  MARK_NO_HOLD,
   MARK_SEND_ID,
   type InboxVerdict,
 } from './internal.js'
@@ -50,6 +52,7 @@ export class InboxMessage {
   #push = false
   #inboxVerdict: InboxVerdict | null = null
   #locked = false
+  #noHold = false
   #sendId: string | null = null
   #actorKey: string | null = null
   #collapseMinutes: number | null = null
@@ -396,6 +399,17 @@ export class InboxMessage {
   /** @internal Whether {@link MARK_LOCKED} was set. */
   [IS_MARKED_LOCKED](): boolean {
     return this.#locked
+  }
+
+  /** @internal Sent by a `withInboxRules(Base, { hold: false })` class: nothing waits. */
+  [MARK_NO_HOLD](): this {
+    this.#noHold = true
+    return this
+  }
+
+  /** @internal Whether {@link MARK_NO_HOLD} was set. */
+  [IS_MARKED_NO_HOLD](): boolean {
+    return this.#noHold
   }
 
   /** @internal `withInboxRules()` minted this send's id (see {@link MARK_SEND_ID}). */

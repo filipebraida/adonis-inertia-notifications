@@ -1,7 +1,9 @@
 import { test } from '@japa/runner'
+import { Facteur } from '@facteurjs/core'
 import { v7 } from 'uuid'
 import { Notification } from '@facteurjs/core/types'
 
+import { inboxChannel } from '../../src/inbox/inbox_channel.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { InboxNotification } from '../../src/inbox/models/inbox_notification.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -285,6 +287,38 @@ test.group('unlessReadWithin | push', (group) => {
 
     await sendDue('2027-01-13T10:31:00Z')
     assert.lengthOf(service.received, 0)
+  })
+
+  // Task 8 review m-6 (ruling). Fails if a `{ hold: false }` class still
+  // holds its push: none of its channels wait, push included, said so.
+  test('{ hold: false }: the push goes at once, and the logger says why', async ({ assert }) => {
+    const { app, manager, device, pushedTo, items, logged } = await pushWaits()
+    const phone = await device(me)
+    class NoHold extends withInboxRules(Notification<any, Record<string, never>>, {
+      hold: false,
+    }) {
+      static options = {
+        name: 'no-hold',
+        category: 'comments',
+        deliverBy: { inbox: true } as Record<string, boolean>,
+      }
+      asInboxMessage() {
+        return comment().unlessReadWithin(30, ['push'])
+      }
+    }
+    const facteur = new Facteur({
+      channels: { inbox: await inboxChannel().resolver(app) } as any,
+      discoverer: { searchDirectory: new URL('../fixtures/notifications/', import.meta.url) },
+    })
+    await facteur.notification(NoHold).params({}).to(person('1')).send()
+    await manager.push.settled()
+
+    assert.lengthOf(pushedTo(phone), 1)
+    assert.deepEqual(await items(), [])
+    const warning = logged.find((entry) => String(entry.args[1]).includes('unlessReadWithin'))
+    assert.exists(warning)
+    assert.match(String(warning!.args[1]), /hold: false/)
+    assert.deepInclude(warning!.args[0] as object, { channel: 'push' })
   })
 
   // Decision 25: fails if a quiet arrival (outside the hours) keeps a push for later.

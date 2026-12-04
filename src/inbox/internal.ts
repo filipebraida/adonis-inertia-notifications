@@ -73,6 +73,16 @@ export const IS_MARKED_LOCKED: unique symbol = Symbol.for(
 )
 
 /**
+ * `withInboxRules(Base, { hold: false })` sent this message: none of the
+ * class's channels wait, the inbox's push included (Task 8 review m-6).
+ */
+export const MARK_NO_HOLD: unique symbol = Symbol.for('adonis-inertia-notifications.markNoHold')
+/** Reads whether {@link MARK_NO_HOLD} was set. */
+export const IS_MARKED_NO_HOLD: unique symbol = Symbol.for(
+  'adonis-inertia-notifications.isMarkedNoHold'
+)
+
+/**
  * A row the manager was about to change is no longer there (deleted, or
  * moved by someone else, between reading it and writing it). Internal: the
  * callers treat it as "gone" and skip the row; it never reaches an app.
