@@ -207,6 +207,7 @@ export class DigestManager {
   #beforeForget: (() => Promise<void>) | null = null
   #beforeMove: ((trx: TransactionClientContract) => Promise<void>) | null = null
   #beforeQuietMove: (() => Promise<void>) | null = null
+  #inQuietMove: (() => Promise<void>) | null = null
   #beforeRenew: (() => Promise<void>) | null = null
   #afterRenewCount: (() => Promise<void>) | null = null
 
@@ -271,6 +272,9 @@ export class DigestManager {
       },
       beforeQuietMove: (hook: (() => Promise<void>) | null) => {
         this.#beforeQuietMove = hook
+      },
+      inQuietMove: (hook: (() => Promise<void>) | null) => {
+        this.#inQuietMove = hook
       },
       beforeRenew: (hook: (() => Promise<void>) | null) => {
         this.#beforeRenew = hook
@@ -868,6 +872,7 @@ export class DigestManager {
       try {
         const outcome = await this.db.transaction(async (trx) => {
           const settings = await this.host.personSettings(trx, owner, true)
+          await this.#inQuietMove?.()
           // The zone as the run read it: the app's hook is not run while
           // the row is locked (it may query on another connection).
           const zone = person.zone

@@ -587,6 +587,38 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
+  // Task 8 review m-10. Fails if the send again stores or announces
+  // anything in the inbox: no second row, no arrival, no `inbox:*` event.
+  test('the send again stores no row, announces no arrival and emits no inbox event', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    const arrived: unknown[] = []
+    app.manager.setBroadcaster({
+      arrived: (...args) => {
+        arrived.push(args)
+      },
+      changed: () => {},
+    })
+    const emitter = await app.app.container.make('emitter')
+    const events: string[] = []
+    const listener = (name: unknown) => {
+      if (String(name).startsWith('inbox:')) events.push(String(name))
+    }
+    emitter.onAny(listener)
+    try {
+      assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1 })
+    } finally {
+      emitter.offAny(listener)
+      app.manager.setBroadcaster(null)
+    }
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.lengthOf(await app.rows(), 1)
+    assert.deepEqual(arrived, [])
+    assert.deepEqual(events, [])
+  })
+
   // Decision 8: fails if the re-sent class is held again (here the person
   // switched the category to a daily digest during the wait).
   test('the class sent again is not held again', async ({ assert }) => {

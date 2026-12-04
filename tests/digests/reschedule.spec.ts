@@ -651,6 +651,25 @@ const BEFORE_TASK_7: Record<typeof DIALECT, [number, number, number]> = {
   mysql: [9, 5, 5],
 }
 
+/**
+ * Resolves once another session of the test database waits on a row lock
+ * (Postgres `pg_stat_activity`, MySQL `information_schema.innodb_trx`);
+ * rejects after 1.5 s (below the test's timeout, so the reason shows).
+ */
+async function lockWaiter(db: Awaited<ReturnType<typeof sendApp>>['db']) {
+  const sql =
+    DIALECT === 'pg'
+      ? "select count(*) as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+      : "select count(*) as waiting from information_schema.innodb_trx where trx_state = 'LOCK WAIT'"
+  for (let tries = 0; tries < 150; tries++) {
+    const result = await db.rawQuery(sql)
+    const rows = DIALECT === 'pg' ? result.rows : result[0]
+    if (Number(rows[0].waiting) > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('no session waited on a lock within 1.5 s')
+}
+
 // Task 7 review m-4 and m-7: the reschedule's own serialisation and retry.
 test.group('reschedule | serialised', (group) => {
   group.each.teardown(closeHoldApps)
@@ -699,7 +718,10 @@ test.group('reschedule | serialised', (group) => {
       // The second save commits, and reschedules, while the first one's
       // reschedule has read the items and not written them yet.
       second = app.manager.setPreferences(me, { frequencies: { billing: 'hourly' } })
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      // A barrier, not a sleep (Task 8 review m-10): go on once the second
+      // reschedule waits on this one's lock. Without the serialisation it
+      // never waits, and the barrier fails the test.
+      await lockWaiter(app.db)
     })
     try {
       await app.manager.setPreferences(me, { frequencies: { billing: 'daily' } })

@@ -779,6 +779,34 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
+  // Task 8 review m-10. Fails if a deadlock while moving a quiet person's
+  // items (under the person's row lock) is not run again: the items would
+  // keep their claim until the lease ends.
+  test('a deadlock in the quiet move runs it again', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7()), null)
+    await app.pauseUntil('2027-01-20T12:00:00Z')
+    app.setNow(THURSDAY_8)
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let calls = 0
+    hooks.inQuietMove(async () => {
+      if (++calls === 1) {
+        throw Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 })
+      }
+    })
+    try {
+      assert.include(await app.sendDue(THURSDAY_8), { sent: 0, moved: 1, failed: 0 })
+    } finally {
+      hooks.inQuietMove(null)
+    }
+    assert.equal(calls, 2)
+    const [claim] = await app.claims()
+    assert.deepEqual(
+      { by: claim.claimedBy, at: claim.sendAt },
+      { by: null, at: '2027-01-20T12:00:00.000Z' }
+    )
+  })
+
   // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
   test('timezoneOf and localeOf that throw: the default zone and locale, logged', async ({
     assert,
