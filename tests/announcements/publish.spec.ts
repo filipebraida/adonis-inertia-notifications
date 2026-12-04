@@ -570,10 +570,14 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.lengthOf(announced, 1)
   })
 
+  // Fails if withdraw leaves the states to the foreign key's cascade: on
+  // SQLite the pragma is turned off here, as an app on the `sqlite3` driver
+  // runs (better-sqlite3, this suite's driver, turns it on).
   test('withdraw deletes the states, then the announcement, by id and by key', async ({
     assert,
   }) => {
-    const { manager, rows, states, addState, announced } = await setup()
+    const { db, manager, rows, states, addState, announced } = await setup()
+    if (DIALECT === 'sqlite') await db.rawQuery('PRAGMA foreign_keys = OFF')
     const one = await manager.announcements.publish(InboxMessage.make('one'), { tenant: 'org-9' })
     const two = await manager.announcements.publish(InboxMessage.make('two'), { key: 'two' })
     await addState(one.id, me, new Date(T0))
