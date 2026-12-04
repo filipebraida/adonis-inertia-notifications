@@ -139,6 +139,21 @@ copyright (c) Protone Media B.V.:
   `createPushSubscription`, `assertPushed`, `assertNotPushed` and
   `assertNothingPushed`, the reference's `Testing/PushFake.php`,
   `Push::fake()` and `Testing/InteractsWithNotificationCenter.php`);
+- digests and notification hours on the server: holding a mail for a
+  digest, a pause or the hours (`src/digests/hold.ts`, the reference's
+  `Listeners/HoldForDigest.php` and `Digest.php`), the sender and its checks
+  (`src/digests/digest_manager.ts`, its `Digest.php`), the digest's content
+  and mail (`src/digests/render.ts` and `inbox_digest_notification.ts`, its
+  `Notifications/NotificationDigest.php` and `resources/views/mail/digest*.blade.php`),
+  `unlessReadWithin` (`src/digests/redelivery.ts` and `InboxMessage`, its
+  `InboxMessage.php`) and the `inbox:digests:send` command
+  (`commands/inbox_digests_send.ts`, its `Console/SendDigestsCommand.php`);
+- the digest and notification hours testing helpers
+  (`src/testing/digests.ts`: `assertHeldForDigest`,
+  `assertNothingHeldForDigest`, `assertDigestSent`, `assertNoDigestSent`,
+  `assertDigestFrequency`, `assertWithinNotificationHours` and
+  `assertOutsideNotificationHours`, the reference's
+  `Testing/InteractsWithNotificationCenter.php`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

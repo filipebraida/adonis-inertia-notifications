@@ -38,5 +38,10 @@ export default defineConfig({
   pause: false,
   // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
   // localeOf: async (owner) => locale, each person's language (see "What a push carries")
+  // timezoneOf: async (owner) => zone, each person's time zone (see "Time zones")
+  // notificationHours: {} turns notification hours on (see "Notification hours")
+  // digests: { url, notifiableOf } turns digests on (see "Digests"); needs preferences
+  // the table of the held mail (see "Digests")
+  digestTable: 'inbox_digest_items',
 })
 // #endregion

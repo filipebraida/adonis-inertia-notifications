@@ -123,6 +123,74 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 
 ### Digests and notification hours
 
+All optional and off by default: an app without `digests` and
+`notificationHours` reads nothing more on a send or a save, and its
+preferences answer and shared prop are those of before. See
+[Digests](README.md#digests), [Notification hours](README.md#notification-hours),
+[`unlessReadWithin`](README.md#waiting-for-a-read-unlessreadwithin) and
+[Time zones](README.md#time-zones).
+
+#### Added
+
+- **Digests (`digests` in `config/inbox.ts`)**: per category
+  (`digest: true`) and tenant, a user picks "Instantly", hourly, daily or
+  weekly; the mail of a `withInboxRules()` class with an inbox message is
+  held in the new table `inbox_digest_items` (`digestTable`) and sent as
+  one `InboxDigestNotification` (HTML and text, translated with the
+  `inbox.digest_*` keys) at the next full hour, at `time`, or at `time` on
+  `weekday`, in the person's zone. Options: `url`, `notifiableOf`
+  (required), `channels`, `frequencies`, `time`, `weekday`, `timezone`,
+  `inboxUrl` and `preferencesUrl` (a string or a function of the owner),
+  `notification` (a subclass of the app's), `redeliver`, `lease`, `batch`.
+  `digests` needs `preferences`; `digests: false` is off.
+- **During a pause and outside the notification hours, the mail waits**
+  (with `digests`): every category but locked ones and `critical`, until
+  the pause ends or the hours start, then its digest if it has one.
+- **`withInboxRules(Base, { hold: false })`**: a class that is never held
+  and never waits (a class sent with its own `.via({ mail })` target must
+  use it).
+- **The sender**: `inbox.digests.sendDue({ now?, limit? })` answers
+  `{ owners, sent, left, failed, moved }`; `node ace inbox:digests:send
+[--limit=N]` runs it (every minute, by cron or the app's scheduler).
+  Claims with a token and a lease (portable, concurrent senders are safe),
+  checks again (preferences, removed rows, mutes but for mentions, reads
+  of `unlessReadWithin` items), sends at least once, backs off 1, 2, 4…
+  minutes (at most 60) on failure, keeps a digest that ran no channel.
+  `inbox.digests.reschedule(target, { category?, timezoneChanged? })`,
+  `inbox.digests.forgetOwner(target)`, `inbox.digests.held(target)`; the
+  event `inbox:digest_sent` (`{ target, count, channels }`); `inbox:prune`
+  also prunes held items.
+- **Notification hours (`notificationHours`)**: up to 4 ranges a day per
+  person, off until they turn them on; outside them arrivals are quiet
+  (no toast, sound or push). **`timezoneOf(owner)`** at the top of the
+  config; else the browser's zone, saved with each frequency or hours
+  change; else `digests.timezone`. Luxon is an optional peer dependency,
+  imported only with digests or hours on.
+- **`InboxMessage.unlessReadWithin(minutes, channels)`**: the mail (the
+  class sent again through `digests.redeliver[options.name]`) or the push
+  goes only if the item is still unread after that many minutes; with a
+  digest frequency the mail goes into the digest unless read.
+  `getReadDelay(channel)`, `getWaitingChannels()`.
+- **Preferences**: `PreferencesResponse` gains `frequencies`, each
+  category's `frequency`, `notificationHours` and `timezone`, and each
+  channel's `digest`; `PreferencesUpdate` takes `frequencies`,
+  `notificationHours` and `timezone`. A save is one transaction:
+  `E_INBOX_INVALID_PREFERENCES` (422, with the field) and
+  `E_INBOX_PREFERENCES_BUSY` (503). `inbox:preferences_changed` carries
+  `frequencies`, `notificationHours` and `timezone` when they changed.
+- **Client**: the store's `setFrequency()` and `setNotificationHours()`
+  (also on `usePreferences()`), the Frequency column of
+  `<NotificationPreferences>` (and its `hoursEditor` prop), the
+  `<NotificationHoursEditor>` component, the framework-free view models
+  (`frequencyCell`, `hoursView`…), and new `inbox_preferences_frequency_*`,
+  `inbox_preferences_hours_*` and `inbox_preferences_zone_refused` texts.
+- **Testing** (`./testing`): `assertHeldForDigest`,
+  `assertNothingHeldForDigest`, `assertDigestSent`, `assertNoDigestSent`,
+  `assertDigestFrequency`, `assertWithinNotificationHours`,
+  `assertOutsideNotificationHours` and `sendDueDigests`.
+- **Migration**: the create migration makes `inbox_digest_items`; an older
+  install gets `inbox_digest_items` from `node ace configure`.
+
 #### Changed
 
 - **`localeOf(owner)` moves to the top of the config**: the language of a
