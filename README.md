@@ -1167,7 +1167,9 @@ and the bell shows that notifications are paused. It is off by default.
   the mail of a paused person (each channel of `digests.channels`) and
   sends it when the pause ends, moved to the start of their notification
   hours if it ends outside them; a category they get in a digest waits for
-  its digest, moved the same way. That is every category, a notification
+  its digest, moved the same way. It comes out as the package's **digest mail**, not as the class's own
+  mail: one mail listing what waited ("You have N new notifications"),
+  which you can brand through `digests.notification`. That is every category, a notification
   without one or with one outside the preferences table included. Only
   locked categories, `critical`, a class without the mixin, a class without
   an inbox message (mail only) and a class that opts out
@@ -1266,7 +1268,13 @@ answer has no new key.
 // config/inbox.ts
 import { defineConfig } from 'adonis-inertia-notifications'
 import env from '#start/env' // APP_URL: Env.schema.string({ format: 'url', tld: false })
-import User from '#models/user'
+
+// The model is imported when a hook runs, not at the top: this config is
+// read during the boot, and a model's imports must not hold it up.
+async function userOf(owner: { id: string }) {
+  const { default: User } = await import('#models/user')
+  return User.find(owner.id)
+}
 
 export default defineConfig({
   categories: {
@@ -1283,14 +1291,14 @@ export default defineConfig({
   digests: {
     url: env.get('APP_URL'), // the absolute base of the links in a digest
     // Who Facteur sends an owner's digest to; null forgets their held mail.
-    notifiableOf: (owner) => User.find(owner.id),
+    notifiableOf: userOf,
     inboxUrl: '/notifications',
     preferencesUrl: '/settings/notifications',
     // time: '08:00', weekday: 'monday', timezone: 'UTC', channels: ['mail'],
   },
   // Optional: each person's zone and language, from your own users table.
-  timezoneOf: (owner) => User.find(owner.id).then((user) => user?.timezone),
-  localeOf: (owner) => User.find(owner.id).then((user) => user?.locale),
+  timezoneOf: (owner) => userOf(owner).then((user) => user?.timezone),
+  localeOf: (owner) => userOf(owner).then((user) => user?.locale),
 })
 ```
 
@@ -1457,7 +1465,9 @@ message is held:
   [notification hours](#notification-hours)**, the mail of **every**
   category (also none, or one outside the preferences table) waits for
   the end of the pause or the start of the hours, then for its digest if
-  it has one.
+  it has one. Whatever held it, a held mail comes out as the package's **digest
+  mail** (one mail listing what waited, "You have N new notifications"),
+  never as the class's own mail; brand it through `digests.notification`.
 
 Never held, always mailed at once:
 
@@ -1568,7 +1578,8 @@ Each user may set the hours they accept notifications in, per weekday.
 Outside them, new inbox notifications **arrive quietly** (stored and
 counted, no toast, no sound, not pushed, as during a [pause](#pausing)),
 and with `digests` configured the mail of a `withInboxRules()` class waits
-for the hours to start. Locked categories and `critical` still arrive with
+for the hours to start, then comes out as the digest mail (one mail
+listing what waited), not as the class's own. Locked categories and `critical` still arrive with
 sound and mail at once. There is no "outside your hours" line in the bell.
 
 - Turn it on with `notificationHours: {}` (or `{ days }`) in
