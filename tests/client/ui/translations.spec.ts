@@ -149,6 +149,9 @@ test.group('translations', (group) => {
       // Not in the reference: why the menu is disabled, and a refused frequency.
       inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
       inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
+      // Task 9 review m-10: no digest channel to name, and a current value no longer offered.
+      inbox_preferences_frequency_unavailable: 'No digest channel is on for this category',
+      inbox_preferences_frequency_not_offered: '{frequency} (no longer offered)',
     }
     for (const [key, text] of Object.entries(texts)) {
       assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)

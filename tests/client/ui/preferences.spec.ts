@@ -527,6 +527,36 @@ test.group('preferences frequency', (group) => {
     assert.isTrue(frequencyCell('billing', channelOff)!.disabled)
   })
 
+  // Task 9 review m-10: fails if the reason names an empty channel ("Turn on  to…").
+  test('disabled with no digest channel among its channels: a reason without a channel name', ({
+    assert,
+  }) => {
+    const none = digests({
+      channels: [
+        channel('inbox', 'In-app', { inbox: true }),
+        channel('mail', 'Email', { globalSwitch: true }),
+      ],
+    })
+    const cell = frequencyCell('billing', none)!
+    assert.isTrue(cell.disabled)
+    assert.equal(cell.reason, 'No digest channel is on for this category')
+    assert.notInclude(cell.label, '  ')
+  })
+
+  // Task 9 review m-10: fails if a frequency the server no longer offers
+  // leaves the menu without its current value.
+  test('a current frequency no longer offered stays shown, marked, after the offered ones', ({
+    assert,
+  }) => {
+    const cell = frequencyCell('billing', digests({ frequencies: ['instant', 'weekly'] }))!
+    assert.equal(cell.value, 'daily')
+    assert.deepEqual(cell.options, [
+      { value: 'instant', label: 'Instantly' },
+      { value: 'weekly', label: 'Weekly digest' },
+      { value: 'daily', label: 'Daily digest (no longer offered)' },
+    ])
+  })
+
   // Fails if a refusal of the server is not shown by its own menu.
   test('the error the server gave for the category', ({ assert }) => {
     const invalid = { 'frequency:billing': { problem: 'frequency' as const, message: 'x' } }

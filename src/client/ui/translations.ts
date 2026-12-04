@@ -188,6 +188,10 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_frequency_weekly: 'Weekly digest',
   inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
   inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
+  // Why a menu is disabled when no digest channel can be named, and the
+  // current frequency once it is no longer offered (`{frequency}` is its text).
+  inbox_preferences_frequency_unavailable: 'No digest channel is on for this category',
+  inbox_preferences_frequency_not_offered: '{frequency} (no longer offered)',
   // The notification hours editor (only while the server offers them):
   // its heading and description, a range's time fields, a day's switch
   // (`{day}` is the weekday's name in the locale), a day without hours, the

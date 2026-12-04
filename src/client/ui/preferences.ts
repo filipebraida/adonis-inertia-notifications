@@ -70,6 +70,10 @@ export interface PreferencesLabels {
   frequencyNeedsDigestChannel?: TranslationValue
   /** A frequency the server refused (it went back). */
   frequencyInvalid?: TranslationValue
+  /** Why a frequency menu is disabled when no digest channel of the category can be named. */
+  frequencyUnavailable?: TranslationValue
+  /** The current frequency once the server no longer offers it: `{frequency}`, its text. */
+  frequencyNotOffered?: TranslationValue
 }
 
 /** The translation key of each preferences label. */
@@ -97,6 +101,8 @@ export const PREFERENCES_LABEL_KEYS = {
   frequencyWeekly: 'inbox_preferences_frequency_weekly',
   frequencyNeedsDigestChannel: 'inbox_preferences_frequency_needs_digest_channel',
   frequencyInvalid: 'inbox_preferences_frequency_invalid',
+  frequencyUnavailable: 'inbox_preferences_frequency_unavailable',
+  frequencyNotOffered: 'inbox_preferences_frequency_not_offered',
 } as const satisfies Record<keyof PreferencesLabels, TranslationKey>
 
 /** The text of a preferences label: the one given, else the translation. */
@@ -391,7 +397,10 @@ export function frequencyColumn(data: PreferencesResponse): boolean {
 export interface FrequencyCell {
   /** The frequency chosen. */
   value: InboxDigestFrequency
-  /** The frequencies offered, `instant` first, with their texts. */
+  /**
+   * The frequencies offered, `instant` first, with their texts; then the
+   * current one when the server no longer offers it, marked as such.
+   */
   options: Array<{ value: InboxDigestFrequency; label: string }>
   /**
    * The menu changes nothing: the user gets the category on no digest
@@ -428,16 +437,28 @@ export function frequencyCell(
   const digest = data.channels.find(
     (channel) => channel.digest && Object.hasOwn(entry.channels, channel.key)
   )
-  const reason = disabled
-    ? preferencesLabel(labels, 'frequencyNeedsDigestChannel', { channel: digest?.label ?? '' })
-    : null
+  const reason = !disabled
+    ? null
+    : digest?.label
+      ? preferencesLabel(labels, 'frequencyNeedsDigestChannel', { channel: digest.label })
+      : preferencesLabel(labels, 'frequencyUnavailable')
+  const frequencyText = (value: InboxDigestFrequency) =>
+    preferencesLabel(labels, FREQUENCY_LABELS[value])
+  // A value the server no longer offers stays shown, marked, so the menu
+  // never has no value.
+  const options = data.frequencies.map((value) => ({ value, label: frequencyText(value) }))
+  if (!data.frequencies.includes(entry.frequency)) {
+    options.push({
+      value: entry.frequency,
+      label: preferencesLabel(labels, 'frequencyNotOffered', {
+        frequency: frequencyText(entry.frequency),
+      }),
+    })
+  }
   const refused = invalid?.[`frequency:${category}`]
   return {
     value: entry.frequency,
-    options: data.frequencies.map((value) => ({
-      value,
-      label: preferencesLabel(labels, FREQUENCY_LABELS[value]),
-    })),
+    options,
     disabled,
     reason,
     name,
