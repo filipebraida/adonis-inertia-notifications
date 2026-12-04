@@ -1,3 +1,6 @@
+// The announcement channels adapted from inertiaui/notifications
+// (src/Events/AnnouncementPublished.php: `broadcastOn`; the channel authorization of
+// src/NotificationsServiceProvider.php), MIT, © Protone Media B.V.
 import type { NotifiableRef } from '../types.js'
 
 /**

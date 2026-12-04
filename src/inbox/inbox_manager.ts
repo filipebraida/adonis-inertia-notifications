@@ -846,6 +846,27 @@ export class InboxManager {
    */
   setBroadcaster(broadcaster: InboxBroadcaster | null): void {
     this.#broadcaster = broadcaster
+    // Announcements are told (Stage 7, decision 10) only while
+    // `announcements.broadcast` is on and the broadcaster can: then, once
+    // committed, with the id, the action and the tenant only.
+    const announced = broadcaster?.announced
+    this.announcements.useAnnouncer(
+      this.config.announcements?.broadcast && announced
+        ? (message, tenantId) =>
+            announced.call(broadcaster, { id: message.id, action: message.action, tenantId })
+        : null
+    )
+  }
+
+  /**
+   * The announcement channels of a person, for the shared prop: `[]` while
+   * `announcements.broadcast` is off, or without a broadcaster that tells
+   * and names them.
+   */
+  announcementChannelsFor(target: NotifiableRef): string[] {
+    const broadcaster = this.#broadcaster
+    if (!this.config.announcements?.broadcast || !broadcaster?.announced) return []
+    return broadcaster.announcementChannelsFor?.(target) ?? []
   }
 
   /**

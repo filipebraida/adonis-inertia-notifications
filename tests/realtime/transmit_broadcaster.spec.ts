@@ -389,8 +389,28 @@ test.group('provider wiring', (group) => {
     ;(ctx as any).auth = { user: { id: 1 } }
     const prop: any = shareInbox(ctx).inbox
     const value = typeof prop.value === 'function' ? await prop.value() : prop.value
-    return { manager, channel: value.channel }
+    return { manager, channel: value.channel, announcements: value.announcements }
   }
+
+  // Stage 7 Task 4. Fails if the provider's broadcaster does not tell
+  // announcements while broadcast is on, or the prop does not name the channels.
+  test('with announcements.broadcast, the provider tells announcements and the prop names their channels', async ({
+    assert,
+  }) => {
+    const transmit = new FakeTransmit()
+    const { manager, announcements } = await boot({
+      transmit,
+      inbox: { announcements: { broadcast: true, audiences: {} } },
+    })
+    assert.deepEqual(announcements, { channels: ['notifications/announcements'], spread: 1000 })
+    const published = await manager.announcements.publish(InboxMessage.make('Hello all'))
+    assert.deepEqual(transmit.broadcasts, [
+      {
+        channel: 'notifications/announcements',
+        payload: { event: 'announcement', id: published.id, action: 'published' },
+      },
+    ])
+  })
 
   test('plugs the Transmit broadcaster in when transmit is bound', async ({ assert }) => {
     const transmit = new FakeTransmit()

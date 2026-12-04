@@ -176,6 +176,12 @@ copyright (c) Protone Media B.V.:
   `src/inbox/inbox_manager.ts`, the reference's
   `Models/InboxAnnouncementState.php`, `Concerns/RunsBatchActions.php` and
   `Concerns/UpdatesNotificationsInBulk.php`);
+- telling the open pages about an announcement: one message with its id,
+  on everyone's channel or its tenant's, and those channels authorized
+  (`announcementChannel` in `src/realtime/channels.ts` and `announced` in
+  `src/realtime/transmit_broadcaster.ts`, the reference's
+  `Events/AnnouncementPublished.php` and the channel authorization of
+  `NotificationsServiceProvider.php`);
 - the announcement testing helpers (`src/testing/announcements.ts`:
   `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
   reference's `docs/notification-center/testing.md`);

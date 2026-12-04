@@ -88,6 +88,17 @@ async function build(
     // Only while on, so an app without preferences sees no new key.
     ...(manager.config.preferences ? { preferences: true } : {}),
     ...push,
+    // Only while announcements are on (Stage 7), so an app without them
+    // sees no new key. `channels` is `[]` unless `broadcast` is on and the
+    // transport tells announcements: the client then subscribes to none.
+    ...(manager.config.announcements
+      ? {
+          announcements: {
+            channels: manager.announcementChannelsFor(target),
+            spread: manager.config.announcements.spread,
+          },
+        }
+      : {}),
   }
 }
 

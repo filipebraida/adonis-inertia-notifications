@@ -1,3 +1,6 @@
+// `announced` and the announcement channels' authorization adapted from
+// inertiaui/notifications (src/Events/AnnouncementPublished.php,
+// src/NotificationsServiceProvider.php), MIT, © Protone Media B.V.
 import type { HttpContext } from '@adonisjs/core/http'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'

@@ -14,7 +14,7 @@ import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
 import { endpointHash, PUSH_DEVICE_COOKIE } from '../../src/push/push_manager.js'
-import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
 import type { InboxSharedProp } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
@@ -1415,12 +1415,72 @@ test.group('shareInbox | announcements', (group) => {
     const listener = (query: { sql: string }) => statements.push(query.sql)
     const knex = db.connection().getWriteClient()
     knex.on('query', listener)
+    let value: InboxSharedProp
     try {
-      await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+      value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     } finally {
       knex.off('query', listener)
     }
     assert.lengthOf(statements, SHARED_STATEMENTS)
     assert.notInclude(statements.join('\n'), 'inbox_announcement')
+    // Off: the key is absent, not null.
+    assert.notProperty(value!, 'announcements')
+  })
+
+  /** A broadcaster that tells announcements, as the Transmit one does. */
+  function telling(): InboxBroadcaster {
+    return {
+      arrived() {},
+      changed() {},
+      announced() {},
+      announcementChannelsFor: (target) => [
+        'notifications/announcements',
+        ...(target.tenantId === null
+          ? []
+          : [`notifications/tenants/${target.tenantId}/announcements`]),
+      ],
+    }
+  }
+
+  // Stage 7 Task 4. Fails if the prop does not hand the client the
+  // announcement channels and the spread while broadcast is on.
+  test('broadcast on: the announcement channels of the person and the spread', async ({
+    assert,
+  }) => {
+    const { manager } = await setup({
+      announcements: { broadcast: true, spread: 400, audiences: {} },
+    })
+    manager.setBroadcaster(telling())
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.announcements, {
+      channels: ['notifications/announcements'],
+      spread: 400,
+    })
+
+    manager.resolveContextUsing(() => 'acme')
+    const inTenant = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(inTenant.announcements, {
+      channels: ['notifications/announcements', 'notifications/tenants/acme/announcements'],
+      spread: 400,
+    })
+  })
+
+  // Fails if a tab subscribes to channels nobody tells on (broadcast off,
+  // no transport, or a broadcaster that cannot tell announcements).
+  test('broadcast off, or no transport that tells: no channels, the spread still', async ({
+    assert,
+  }) => {
+    const off = await setup({ announcements: { audiences: {} } })
+    off.manager.setBroadcaster(telling())
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.announcements, { channels: [], spread: 1000 })
+
+    const bare = await setup({ announcements: { broadcast: true, audiences: {} } })
+    const without = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(without.announcements, { channels: [], spread: 1000 })
+
+    bare.manager.setBroadcaster({ arrived() {}, changed() {} })
+    const plain = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(plain.announcements, { channels: [], spread: 1000 })
   })
 })
