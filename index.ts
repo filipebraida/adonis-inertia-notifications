@@ -19,6 +19,13 @@ export { PushSubscription } from './src/push/models/push_subscription.js'
 export { InboxDigestItem } from './src/digests/models/inbox_digest_item.js'
 export type { InboxDigestItemKind } from './src/digests/models/inbox_digest_item.js'
 export { InboxAnnouncement } from './src/announcements/models/inbox_announcement.js'
+export { AnnouncementManager } from './src/announcements/announcement_manager.js'
+export type {
+  AnnouncementOptions,
+  AnnouncementAnnouncer,
+} from './src/announcements/announcement_manager.js'
+export type { AnnouncementAudience } from './src/announcements/audiences.js'
+export type { AnnouncementScope, AnnouncementRow } from './src/announcements/visibility.js'
 export { InboxDigestNotification } from './src/digests/inbox_digest_notification.js'
 export { DigestManager } from './src/digests/digest_manager.js'
 export { buildPayload, pushTopic, PUSH_GENERIC_TITLE } from './src/push/payload.js'

@@ -1,0 +1,350 @@
+import { test } from '@japa/runner'
+
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { sqlDateTime } from '../../src/inbox/inbox_query.js'
+import { assertAnnouncementHidden, assertAnnouncementVisible } from '../../src/testing/main.js'
+import type { InboxAudience, InboxConfig, NotifiableRef } from '../../src/types.js'
+import { setupApp, teardownApp } from '../helpers.js'
+
+/**
+ * Who sees which announcement (Stage 7, Task 1), after the reference's
+ * `REF/src/Models/InboxAnnouncement.php:107-191,438-470` and the tests of
+ * audiences, expiry, context and preferences of
+ * `REF/tests/AnnouncementTest.php`. Read through the testing helpers,
+ * which read the same visibility query.
+ */
+
+const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
+
+const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
+const other: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+const meInA: NotifiableRef = { type: 'users', id: '1', tenantId: 'org-a' }
+const meInB: NotifiableRef = { type: 'users', id: '1', tenantId: 'org-b' }
+
+const T0 = new Date('2027-03-01T10:00:00.000Z').getTime()
+
+/** The roles of each user id, for the `role` audience. */
+const roles = new Map<string, string[]>()
+/** Each call of an audience predicate, by audience name. */
+const calls: string[] = []
+
+const audiences: Record<string, InboxAudience> = {
+  role: (owner, ...wanted) => {
+    calls.push('role')
+    return wanted.some((role) => roles.get(owner.id)?.includes(role) ?? false)
+  },
+  everyone: () => {
+    calls.push('everyone')
+    return true
+  },
+  throws: () => {
+    throw new Error('the predicate failed with secret-param')
+  },
+  stringTrue: () => 'true' as never,
+  one: () => 1 as never,
+  nothing: () => undefined as never,
+}
+
+const CONFIG: InboxConfig = {
+  categories: {
+    product: { label: 'Product updates' },
+    security: { label: 'Security', locked: true },
+  },
+  preferences: {
+    channels: { inbox: { label: 'In the app' } },
+  },
+  announcements: { audiences },
+}
+
+async function setup(inbox: InboxConfig = CONFIG) {
+  roles.clear()
+  calls.length = 0
+  const { app, db } = await setupApp({ inbox })
+  apps.push(app)
+  const manager = await app.container.make('inbox.manager')
+  let now = T0
+  manager[INBOX_TEST_HOOKS]().setClock(() => now)
+
+  const warned: unknown[][] = []
+  const logger = await app.container.make('logger')
+  logger.warn = ((...args: unknown[]) => {
+    warned.push(args)
+  }) as typeof logger.warn
+
+  /** The SQL of the queries `fn` runs on the default connection. */
+  async function sqlOf(fn: () => Promise<unknown>) {
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return queries
+  }
+
+  async function setState(id: string, who: NotifiableRef, columns: Record<string, Date>) {
+    const client = db.connection()
+    const values = Object.fromEntries(
+      Object.entries(columns).map(([column, date]) => [column, sqlDateTime(client, date)])
+    )
+    await db.table('inbox_announcement_states').insert({
+      announcement_id: id,
+      notifiable_type: who.type,
+      notifiable_id: who.id,
+      state_changed_at: sqlDateTime(client, new Date(now)),
+      ...values,
+    })
+  }
+
+  const publish = (title: string, options?: Parameters<typeof manager.announcements.publish>[1]) =>
+    manager.announcements.publish(InboxMessage.make(title), options)
+
+  return {
+    app,
+    db,
+    manager,
+    warned,
+    sqlOf,
+    setState,
+    publish,
+    setNow: (time: number) => {
+      now = time
+    },
+  }
+}
+
+test.group('announcements | who sees what', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('without an audience, every owner sees it, one that did not exist when it was published too', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    await publish('for everyone')
+    for (const who of [me, other, meInA, { type: 'users', id: '999', tenantId: null }]) {
+      await assertAnnouncementVisible(assert, manager, who, 'for everyone')
+    }
+    // Another notifiable type too.
+    await assertAnnouncementVisible(
+      assert,
+      manager,
+      { type: 'teams', id: '1', tenantId: null },
+      'for everyone'
+    )
+  })
+
+  test('an audience with parameters includes its members and leaves the others out', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    roles.set('1', ['admin'])
+    roles.set('2', ['viewer'])
+    await publish('for admins', { audience: ['role', 'admin', 'owner'] })
+    await assertAnnouncementVisible(assert, manager, me, 'for admins')
+    await assertAnnouncementHidden(assert, manager, other, 'for admins')
+    // Joining the audience later shows it: it is checked at each read.
+    roles.set('2', ['owner'])
+    await assertAnnouncementVisible(assert, manager, other, 'for admins')
+  })
+
+  test('leaving the audience hides it, read or not', async ({ assert }) => {
+    const { manager, publish, setState } = await setup()
+    roles.set('1', ['admin'])
+    roles.set('2', ['admin'])
+    const announcement = await publish('for admins', { audience: ['role', 'admin'] })
+    await setState(announcement.id, me, { read_at: new Date(T0) })
+    await assertAnnouncementVisible(assert, manager, me, (row) => row.readAt !== null)
+    roles.set('1', [])
+    roles.set('2', [])
+    await assertAnnouncementHidden(assert, manager, me, 'for admins')
+    await assertAnnouncementHidden(assert, manager, other, 'for admins')
+  })
+
+  test(
+    'an audience that throws, answers {$self} or left the config hides it and warns with its name and the owner only'
+  )
+    .with(['throws', 'stringTrue', 'one', 'nothing', 'gone'])
+    .run(async ({ assert }, name) => {
+      const { db, manager, publish, warned } = await setup()
+      await publish('for everyone')
+      if (name === 'gone') {
+        // Published while the config had it; the app removed it since.
+        const client = db.connection()
+        await db.table('inbox_announcements').insert({
+          id: '01900000-0000-7000-8000-000000000001',
+          audience: 'gone:secret-param',
+          type: 'announcement',
+          data: JSON.stringify(InboxMessage.make('for the audience').toData()),
+          created_at: sqlDateTime(client, new Date(T0)),
+          updated_at: sqlDateTime(client, new Date(T0)),
+        })
+      } else {
+        await publish('for the audience', { audience: [name, 'secret-param'] })
+      }
+      // One read: one warn.
+      await assertAnnouncementHidden(assert, manager, me, 'for the audience')
+      assert.lengthOf(warned, 1)
+      const [fields, text] = warned[0] as [Record<string, unknown>, string]
+      assert.deepEqual(fields, {
+        audience: name,
+        owner: { type: 'users', id: '1', tenantId: null },
+      })
+      assert.notInclude(JSON.stringify(warned), 'secret-param')
+      assert.isString(text)
+      await assertAnnouncementVisible(assert, manager, me, 'for everyone')
+    })
+
+  test('calls each distinct audience once per scope, whatever the number of announcements', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    roles.set('1', ['admin'])
+    for (let n = 0; n < 10; n++) {
+      await publish(`admins ${n}`, { audience: ['role', 'admin'] })
+    }
+    await publish('everyone 1', { audience: 'everyone' })
+    await publish('everyone 2', { audience: 'everyone' })
+    calls.length = 0
+    const scope = await manager.announcements.scopeFor(me)
+    assert.deepEqual([...calls].sort(), ['everyone', 'role'])
+    assert.sameMembers(scope!.audiences, ['role:admin', 'everyone'])
+  })
+
+  test('an announcement stops showing when its end is now, strictly', async ({ assert }) => {
+    const { manager, publish, setNow } = await setup()
+    const end = T0 + 60_000
+    await publish('ends', { expiresAt: new Date(end) })
+    await publish('far', { expiresAt: new Date('2040-01-01T00:00:00.000Z') })
+    setNow(end - 1)
+    await assertAnnouncementVisible(assert, manager, me, 'ends')
+    setNow(end)
+    await assertAnnouncementHidden(assert, manager, me, 'ends')
+    await assertAnnouncementVisible(assert, manager, me, 'far')
+    setNow(Date.parse('2039-12-31T23:59:59.000Z'))
+    await assertAnnouncementVisible(assert, manager, me, 'far')
+    setNow(Date.parse('2040-01-01T00:00:00.000Z'))
+    await assertAnnouncementHidden(assert, manager, me, 'far')
+  })
+
+  test('a tenant announcement shows in that tenant only; one without a tenant in every one', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    await publish('in A', { tenant: 'org-a' })
+    await publish('everywhere')
+    await assertAnnouncementVisible(assert, manager, meInA, 'in A')
+    await assertAnnouncementHidden(assert, manager, meInB, 'in A')
+    await assertAnnouncementHidden(assert, manager, me, 'in A')
+    await assertAnnouncementHidden(assert, manager, { ...me, tenantId: '' }, 'in A')
+    for (const who of [meInA, meInB, me]) {
+      await assertAnnouncementVisible(assert, manager, who, 'everywhere')
+    }
+  })
+
+  test('the state is per person, not per tenant', async ({ assert }) => {
+    const { manager, publish, setState } = await setup()
+    const announcement = await publish('everywhere')
+    await setState(announcement.id, me, { read_at: new Date(T0) })
+    for (const who of [me, meInA, meInB]) {
+      await assertAnnouncementVisible(assert, manager, who, (row) => row.readAt !== null)
+    }
+    await assertAnnouncementVisible(assert, manager, other, (row) => row.readAt === null)
+  })
+
+  test('a category switched off for the inbox hides it until switched back on; a locked one always shows', async ({
+    assert,
+  }) => {
+    const { manager, publish } = await setup()
+    await publish('product news', { audience: null })
+    await manager.announcements.publish(InboxMessage.make('product').category('product'))
+    await manager.announcements.publish(InboxMessage.make('security').category('security'))
+    await assertAnnouncementVisible(assert, manager, me, 'product')
+
+    await manager.setPreferences(me, { preferences: { product: { inbox: false } } })
+    await assertAnnouncementHidden(assert, manager, me, 'product')
+    await assertAnnouncementVisible(assert, manager, me, 'security')
+    await assertAnnouncementVisible(assert, manager, me, 'product news')
+    // The choice is the owner's in its tenant, as every preference.
+    await assertAnnouncementVisible(assert, manager, meInA, 'product')
+    await assertAnnouncementVisible(assert, manager, other, 'product')
+
+    await manager.setPreferences(me, { preferences: { product: { inbox: true } } })
+    await assertAnnouncementVisible(assert, manager, me, 'product')
+  })
+
+  test('reads the preferences once per scope, and not at all without a category', async ({
+    assert,
+  }) => {
+    const { manager, publish, sqlOf } = await setup()
+    await publish('plain')
+    const plain = await sqlOf(() => manager.announcements.scopeFor(me))
+    assert.lengthOf(plain, 1)
+    await manager.announcements.publish(InboxMessage.make('a').category('product'))
+    await manager.announcements.publish(InboxMessage.make('b').category('product'))
+    await manager.announcements.publish(InboxMessage.make('c').category('security'))
+    const withCategories = await sqlOf(() => manager.announcements.scopeFor(me))
+    assert.lengthOf(withCategories, 2)
+    assert.include(withCategories[1], 'inbox_preferences')
+  })
+
+  test('removed for the person (dismissed_at) hides it for them only', async ({ assert }) => {
+    const { manager, publish, setState } = await setup()
+    const announcement = await publish('removed')
+    await setState(announcement.id, me, { dismissed_at: new Date(T0) })
+    await assertAnnouncementHidden(assert, manager, me, 'removed')
+    await assertAnnouncementVisible(assert, manager, other, 'removed')
+  })
+
+  test('without a live announcement, scopeFor reads once and answers null', async ({ assert }) => {
+    const { manager, publish, sqlOf, setNow } = await setup()
+    const none = await sqlOf(async () => {
+      assert.isNull(await manager.announcements.scopeFor(me))
+    })
+    assert.lengthOf(none, 1)
+    await publish('ends', { expiresAt: new Date(T0 + 1000) })
+    await publish('in A', { tenant: 'org-a' })
+    setNow(T0 + 1000)
+    const expired = await sqlOf(async () => {
+      assert.isNull(await manager.announcements.scopeFor(me))
+    })
+    assert.lengthOf(expired, 1)
+    assert.isNotNull(await manager.announcements.scopeFor(meInA))
+  })
+
+  test('findVisible answers an announcement the person sees, with their state, else null', async ({
+    assert,
+  }) => {
+    const { manager, publish, setState } = await setup()
+    roles.set('1', ['admin'])
+    const visible = await publish('visible')
+    const admins = await publish('admins', { audience: ['role', 'admin'] })
+    await setState(visible.id, me, { seen_at: new Date(T0) })
+    const scope = await manager.announcements.scopeFor(me)
+    const found = await manager.announcements.findVisible(me, visible.id, scope)
+    assert.equal(found!.id, visible.id)
+    assert.equal(found!.type, 'announcement')
+    assert.equal(found!.data.title, 'visible')
+    assert.equal(found!.seenAt!.getTime(), T0)
+    assert.isNull(found!.readAt)
+    assert.equal(found!.createdAt.getTime(), T0)
+    assert.isNull(await manager.announcements.findVisible(me, 'missing', scope))
+    const otherScope = await manager.announcements.scopeFor(other)
+    assert.isNull(await manager.announcements.findVisible(other, admins.id, otherScope))
+    assert.isNull(await manager.announcements.findVisible(me, visible.id, null))
+  })
+
+  test('with announcements off, scopeFor answers null without a query', async ({ assert }) => {
+    const { manager, sqlOf } = await setup({})
+    const queries = await sqlOf(async () => {
+      assert.isNull(await manager.announcements.scopeFor(me))
+      assert.isNull(await manager.announcements.findVisible(me, 'x', null))
+    })
+    assert.lengthOf(queries, 0)
+  })
+})

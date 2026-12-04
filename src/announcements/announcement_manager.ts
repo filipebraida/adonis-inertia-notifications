@@ -12,10 +12,32 @@ import {
   E_INBOX_INVALID_MESSAGE,
 } from '../errors.js'
 import type { InboxMessage } from '../inbox/inbox_message.js'
-import { checkFieldLengths, MAX_OWNER_LENGTH, sqlDateTime } from '../inbox/inbox_query.js'
-import type { ResolvedInboxAnnouncements, ResolvedInboxConfig } from '../types.js'
+import {
+  checkFieldLengths,
+  MAX_OWNER_LENGTH,
+  ownerScope,
+  sqlDateTime,
+} from '../inbox/inbox_query.js'
+import {
+  INBOX_CHANNEL,
+  isLockedCategory,
+  preferenceCategory,
+  undecided,
+  verdict,
+  type StoredPreferences,
+} from '../inbox/preferences.js'
+import type { NotifiableRef, ResolvedInboxAnnouncements, ResolvedInboxConfig } from '../types.js'
 import type { AnnouncementMessage } from '../wire.js'
-import { formatAudience, type AnnouncementAudience } from './audiences.js'
+import { evaluateAudiences, formatAudience, type AnnouncementAudience } from './audiences.js'
+import {
+  scopeTenant,
+  toAnnouncementRow,
+  visibleAnnouncements,
+  whereLive,
+  type AnnouncementQuery,
+  type AnnouncementRow,
+  type AnnouncementScope,
+} from './visibility.js'
 import { InboxAnnouncement } from './models/inbox_announcement.js'
 
 /** How `publish()` reaches people: who, where and until when; and its idempotency key. */
@@ -44,6 +66,11 @@ export type AnnouncementAnnouncer = (
 export type AnnouncementHost = {
   /** The manager's clock (`testing.setClock`). */
   now(): number
+  /**
+   * The owner's preference rows in its tenant, read in a savepoint of
+   * `client` when it is a transaction (the inbox manager's one read).
+   */
+  storedPreferences(client: QueryClientContract, owner: NotifiableRef): Promise<StoredPreferences>
 }
 
 /** The type every announcement is stored with: it has no type of its own (decision 12). */
@@ -262,6 +289,135 @@ export class AnnouncementManager {
   async find(idOrKey: string): Promise<InboxAnnouncement | null> {
     if (this.config.announcements === null) return null
     return this.#lookup(this.db.connection(), idOrKey)
+  }
+
+  /**
+   * What one read of `target` needs to tell which announcements it sees
+   * (decision 19), built once per read entry point and passed on to the
+   * list, the counts and the revision of that read. One query: the
+   * distinct audiences and categories of the live announcements of the
+   * tenant read (`whereLive`). None: `null`, and no announcement branch in
+   * the reads that follow. Otherwise each distinct audience's predicate is
+   * called once (`evaluateAudiences`, which fails closed), and the
+   * preferences are read once when a live announcement has a category the
+   * person could switch off for the inbox (a read that fails is logged and
+   * hides nothing, as preferences fail open). `null` without a query while
+   * announcements are off. `client` is the read's (a transaction, say).
+   */
+  async scopeFor(
+    target: NotifiableRef,
+    client?: QueryClientContract
+  ): Promise<AnnouncementScope | null> {
+    const settings = this.config.announcements
+    if (settings === null) return null
+    ownerScope(target)
+    const reader = client ?? this.db.connection()
+    const now = new Date(this.host.now())
+    const tenantId = scopeTenant(target)
+    const table = this.config.announcementsTable
+    const live = (await whereLive(
+      reader.from(table).distinct(`${table}.audience`, `${table}.category`) as AnnouncementQuery,
+      reader,
+      table,
+      now,
+      tenantId
+    )) as Array<{ audience: string | null; category: string | null }>
+    if (live.length === 0) return null
+
+    const stored = live.flatMap((row) => (row.audience === null ? [] : [row.audience]))
+    const audiences =
+      stored.length === 0
+        ? []
+        : await evaluateAudiences(stored, settings.audiences, target, this.logger)
+    const categories = [
+      ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
+    ]
+    const switchedOff = await this.#switchedOff(reader, target, categories)
+    return { now, tenantId, audiences, switchedOff }
+  }
+
+  /**
+   * The announcement `id` as `target` sees it, with its state; `null` when
+   * it does not see it (not there, expired, another tenant, outside its
+   * audience, a category switched off, removed for it), and without a
+   * query when `scope` is `null` (nothing live, or announcements off).
+   */
+  async findVisible(
+    target: NotifiableRef,
+    id: string,
+    scope: AnnouncementScope | null,
+    client?: QueryClientContract
+  ): Promise<AnnouncementRow | null> {
+    if (scope === null || this.config.announcements === null) return null
+    const reader = client ?? this.db.connection()
+    const row = await visibleAnnouncements(reader, this.#tables(), target, scope)
+      .where(`${this.config.announcementsTable}.id`, id)
+      .first()
+    return row ? toAnnouncementRow(reader, row) : null
+  }
+
+  /**
+   * Every announcement `target` sees now, newest first, with its state:
+   * what the testing helpers read. Empty while announcements are off.
+   */
+  async visibleTo(target: NotifiableRef): Promise<AnnouncementRow[]> {
+    const scope = await this.scopeFor(target)
+    if (scope === null) return []
+    const reader = this.db.connection()
+    const rows = await visibleAnnouncements(reader, this.#tables(), target, scope).orderBy(
+      `${this.config.announcementsTable}.id`,
+      'desc'
+    )
+    return rows.map((row: Record<string, unknown>) => toAnnouncementRow(reader, row))
+  }
+
+  #tables() {
+    return {
+      announcements: this.config.announcementsTable,
+      states: this.config.announcementStatesTable,
+    }
+  }
+
+  /**
+   * The categories among `categories` that `target` switched off for the
+   * inbox in its tenant (decision 7): none without preferences, or for a
+   * category that is locked, not in the table or does not offer the
+   * inbox; one read of the preferences otherwise.
+   */
+  async #switchedOff(
+    client: QueryClientContract,
+    target: NotifiableRef,
+    categories: string[]
+  ): Promise<string[]> {
+    const { preferences } = this.config
+    if (!preferences || categories.length === 0) return []
+    const decided = categories.flatMap((category) => {
+      if (isLockedCategory(this.config.categories, category)) return []
+      const entry = preferenceCategory(preferences, category)
+      const channel = undecided(preferences, entry, INBOX_CHANNEL)
+      return channel === true ? [] : [{ category, entry: entry!, channel }]
+    })
+    if (decided.length === 0) return []
+    let stored: StoredPreferences
+    try {
+      stored = await this.host.storedPreferences(client, target)
+    } catch (error) {
+      try {
+        this.logger?.error(
+          {
+            owner: { type: target.type, id: target.id, tenantId: target.tenantId ?? null },
+            code: (error as { code?: unknown })?.code,
+          },
+          'adonis-inertia-notifications: reading preferences for the announcements failed, hiding none'
+        )
+      } catch {
+        // A logger that throws: nothing more to do.
+      }
+      return []
+    }
+    return decided
+      .filter(({ entry, channel }) => !verdict(stored, entry, channel))
+      .map(({ category }) => category)
   }
 
   /** The config's block, or `E_INBOX_ANNOUNCEMENTS_OFF` while announcements are off. */

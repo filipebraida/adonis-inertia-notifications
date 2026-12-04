@@ -19,6 +19,13 @@ export {
   type InboxAssertManager,
   type InboxPreferencesAssertManager,
 } from './inbox.js'
+export {
+  assertAnnouncementHidden,
+  assertAnnouncementVisible,
+  type AnnouncementAssertManager,
+  type AnnouncementMatcher,
+} from './announcements.js'
+export type { AnnouncementRow } from '../announcements/visibility.js'
 export { TestChannel, type TestChannelSend } from './channel.js'
 export {
   assertNothingPushed,

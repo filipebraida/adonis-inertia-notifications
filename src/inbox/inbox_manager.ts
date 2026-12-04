@@ -761,7 +761,16 @@ export class InboxManager {
     this.push.usePersonKey((target) => this.personKeyOf(target))
     this.push.useJobRunner((job) => this.#deliverJob(job))
     this.push.useLocaleOf((owner) => this.localeOf(owner))
-    this.announcements = new AnnouncementManager(config, db, { now: () => this.#now() }, logger)
+    this.announcements = new AnnouncementManager(
+      config,
+      db,
+      {
+        now: () => this.#now(),
+        storedPreferences: (client, owner) =>
+          this.#inSavepoint(client, (c) => this.#storedPreferences(c, owner)),
+      },
+      logger
+    )
     this.digests = new DigestManager(config, db, emitter, logger, {
       now: () => this.#now(),
       zoneMath: () => this.#zoneMath,
