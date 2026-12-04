@@ -71,6 +71,7 @@ export type {
   InboxDigestSection,
   InboxDigestSent,
   InboxDigestRun,
+  InboxHeldItem,
   ResolvedInboxDigests,
   ResolvedInboxNotificationHours,
   InboxPreferencesChanged,

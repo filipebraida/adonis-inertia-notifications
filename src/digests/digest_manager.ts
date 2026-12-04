@@ -24,6 +24,7 @@ import type {
   InboxDigestNotificationClass,
   InboxDigestRun,
   InboxDigestSent,
+  InboxHeldItem,
   NotifiableRef,
   PushJob,
   ResolvedInboxConfig,
@@ -640,6 +641,40 @@ export class DigestManager {
       }
     }
     return moved
+  }
+
+  /**
+   * What waits in the held table for the target, in its tenant, oldest
+   * first: mails kept for a digest, a pause or the hours, and sends
+   * waiting for `unlessReadWithin()`. Read on the write connection (a
+   * read right after a send must see it). `[]` without a query while
+   * digests are off.
+   */
+  async held(target: NotifiableRef): Promise<InboxHeldItem[]> {
+    if (this.config.digests === null) return []
+    const client = this.db.connection(undefined, { mode: 'write' })
+    const rows = await client
+      .from(this.config.digestTable)
+      .where(ownerScope(target))
+      .orderBy('id')
+      .select('*')
+    return rows.map((row: Record<string, unknown>) => ({
+      id: Number(row.id),
+      sendId: String(row.send_id),
+      kind: String(row.kind) as InboxHeldItem['kind'],
+      channel: String(row.channel),
+      category: (row.category as string | null) ?? null,
+      key: (row.item_key as string | null) ?? null,
+      group: (row.item_group as string | null) ?? null,
+      data: json(row.data),
+      unlessRead: Boolean(row.unless_read),
+      mention: Boolean(row.mention),
+      digestAt: parseSqlDateTime(client, row.digest_at),
+      sendAt: parseSqlDateTime(client, row.send_at)!,
+      waitUntil: parseSqlDateTime(client, row.wait_until),
+      attempts: Number(row.attempts) || 0,
+      createdAt: parseSqlDateTime(client, row.created_at)!,
+    }))
   }
 
   /**

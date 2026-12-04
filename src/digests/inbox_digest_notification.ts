@@ -3,7 +3,11 @@ import { Notification } from '@facteurjs/core/types'
 import type { DeliverByOptions, NotificationOptions } from '@facteurjs/core/types'
 
 import type { InboxDigest } from '../types.js'
+import { markDigest } from './digest_mark.js'
 import { renderDigestMail } from './render.js'
+
+/** A channel builder's name: `asMailMessage`, `asSmsMessage`... */
+const BUILDER = /^as[A-Z]\w*Message$/
 
 /**
  * The digest of one owner in one tenant, sent by `inbox.digests.sendDue()`
@@ -22,6 +26,31 @@ export class InboxDigestNotification extends Notification<any, InboxDigest> {
     deliverBy: {
       mail: { if: ({ params }) => (params as InboxDigest).channels.includes('mail') },
     } as Record<string, DeliverByOptions<any>>,
+  }
+
+  constructor(...args: ConstructorParameters<typeof Notification<any, InboxDigest>>) {
+    super(...args)
+    // Every channel builder, the subclass's own included, hands back its
+    // message marked with the digest, so the testing helpers can tell a
+    // digest and its owner among a `TestChannel`'s sends.
+    const names = new Set<string>()
+    for (
+      let proto = Object.getPrototypeOf(this);
+      proto !== null;
+      proto = Object.getPrototypeOf(proto)
+    ) {
+      for (const name of Object.getOwnPropertyNames(proto)) if (BUILDER.test(name)) names.add(name)
+    }
+    for (const name of names) {
+      const build = (this as unknown as Record<string, unknown>)[name]
+      if (typeof build !== 'function') continue
+      Object.defineProperty(this, name, {
+        configurable: true,
+        writable: true,
+        value: async (...input: unknown[]) =>
+          markDigest(await build.apply(this, input), this.params),
+      })
+    }
   }
 
   /** The digest, as `sendDue()` built it. */

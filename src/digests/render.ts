@@ -147,11 +147,17 @@ export function buildDigest(input: {
   const order = Object.keys(input.categories)
   const byCategory = new Map<string | null, Array<{ entry: InboxDigestEntry; at: number }>>()
   for (const source of input.entries) {
-    const item = serializeItem(source.row ?? heldRow(source), translator)
+    const row = source.row ?? heldRow(source)
+    const item = serializeItem(row, translator)
     const actor = item.actors[0] ?? null
     const entry: InboxDigestEntry = {
       id: source.id,
       title: item.title,
+      source: {
+        title: row.data.title,
+        titleValues: row.data.titleValues ?? {},
+        untranslatedTitle: translator === null ? item.title : serializeItem(row, null).title,
+      },
       body: item.body,
       url: absoluteUrl(item.url, links.url),
       actors:

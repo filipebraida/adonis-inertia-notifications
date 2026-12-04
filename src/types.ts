@@ -296,6 +296,12 @@ export type InboxDigestEntry = {
   /** The inbox row's id (the send's id when the row was never stored). */
   id: string
   title: string
+  /**
+   * The title as the notification gave it, before the translation: its
+   * key (or literal) and values, and the two formatted together, untranslated
+   * (what `assertDigestSent` of `./testing` matches besides `title`).
+   */
+  source: { title: string; titleValues: Record<string, unknown>; untranslatedTitle: string }
   body: string | null
   url: string | null
   /** Who is behind it ("Sophie and 2 others"); `null` without an actor. */
@@ -376,6 +382,43 @@ export type InboxDigestRun = {
   failed: number
   /** Held items moved to the end of a pause or into the hours. */
   moved: number
+}
+
+/**
+ * One held item, as `inbox.digests.held(target)` reads it: a mail (or
+ * another digest channel) kept for a digest, a pause or the notification
+ * hours (`digest`), or a send waiting for `unlessReadWithin()`
+ * (`redeliver`, `push`).
+ */
+export type InboxHeldItem = {
+  id: number
+  /** The send it was held from (the id the send gave its inbox row). */
+  sendId: string
+  kind: 'digest' | 'redeliver' | 'push'
+  /** The Facteur channel it waits on (`push` for a web push). */
+  channel: string
+  category: string | null
+  key: string | null
+  group: string | null
+  /**
+   * What it is sent from: the inbox message's data (`InboxData`) for a
+   * `digest` item; the notification's name, params and tenant for a
+   * `redeliver` item; the push job for a `push` item.
+   */
+  data: unknown
+  /** Left out (or not sent again) once the person read its inbox row. */
+  unlessRead: boolean
+  /** A mention: it stays in a digest of a thread muted since. */
+  mention: boolean
+  /** The digest it belongs to, `null` for a mail that waits only for a pause or the hours. */
+  digestAt: Date | null
+  /** When the sender takes it: the digest, moved past a pause and into the hours. */
+  sendAt: Date
+  /** The end of an `unlessReadWithin()` wait, `null` for an item that does not wait. */
+  waitUntil: Date | null
+  /** Failed tries so far (each one waits 1, 2, 4… minutes, at most 60). */
+  attempts: number
+  createdAt: Date
 }
 
 /** The owner of held messages: a notifiable in a tenant (`null` without one). */
