@@ -135,8 +135,7 @@ test.group('notification hours | view', (group) => {
   test('Monday first, named in the locale, each day with its ranges and controls', ({ assert }) => {
     const view = hoursView(
       hours({ monday: ['09:00-17:00'], friday: ['22:00-02:00'], sunday: ['00:00-00:00'] }),
-      undefined,
-      'en-US'
+      { locale: 'en-US' }
     )
     assert.isTrue(view.enabled)
     assert.equal(view.title, 'Notification hours')
@@ -195,7 +194,7 @@ test.group('notification hours | view', (group) => {
     assert.equal(weekdayName('monday', 'pt-BR'), 'segunda-feira')
     assert.equal(weekdayName('sunday', 'pt-BR'), 'domingo')
     assert.equal(
-      hoursView(hours({ monday: ['09:00-17:00'] }), undefined, 'pt-BR').days[0].name,
+      hoursView(hours({ monday: ['09:00-17:00'] }), { locale: 'pt-BR' }).days[0].name,
       'segunda-feira'
     )
   })
@@ -203,7 +202,7 @@ test.group('notification hours | view', (group) => {
   // Fails if the last day with hours shows a switch that turns it off, or
   // the week's last range a remove button.
   test('the last day with hours cannot be turned off, nor its last range removed', ({ assert }) => {
-    const view = hoursView(hours({ monday: ['09:00-17:00'] }), undefined, 'en')
+    const view = hoursView(hours({ monday: ['09:00-17:00'] }), { locale: 'en' })
     assert.isFalse(view.days[0].canTurnOff)
     assert.isFalse(view.days[0].ranges[0].canRemove)
     assert.isTrue(view.days[1].canTurnOff)
@@ -214,7 +213,7 @@ test.group('notification hours | view', (group) => {
     assert.notProperty(view.days[0].ranges[0], 'removeReason')
     assert.isNull(view.days[1].turnOffReason)
     assert.isNull(
-      hoursView(hours({ monday: ['09:00-17:00'], friday: ['09:00-17:00'] }), undefined, 'en')
+      hoursView(hours({ monday: ['09:00-17:00'], friday: ['09:00-17:00'] }), { locale: 'en' })
         .days[0].turnOffReason
     )
   })
@@ -224,12 +223,12 @@ test.group('notification hours | view', (group) => {
   test('while the hours are off, a note says the days apply once they are on', ({ assert }) => {
     const monday = { monday: ['09:00-17:00'] }
     assert.equal(
-      hoursView(hours(monday, false), undefined, 'en').offNote,
+      hoursView(hours(monday, false), { locale: 'en' }).offNote,
       'These hours apply once notification hours are on.'
     )
-    assert.isNull(hoursView(hours(monday, true), undefined, 'en').offNote)
+    assert.isNull(hoursView(hours(monday, true), { locale: 'en' }).offNote)
     assert.equal(
-      hoursView(hours(monday, false), { offNote: 'Off for now' }, 'en').offNote,
+      hoursView(hours(monday, false), { labels: { offNote: 'Off for now' }, locale: 'en' }).offNote,
       'Off for now'
     )
   })
@@ -241,20 +240,18 @@ test.group('notification hours | view', (group) => {
     // Shown: Tuesday has a range being typed. Saved: Monday alone.
     const shown = hours({ monday: ['09:00-17:00'], tuesday: ['09:00-'] })
     const saved = week({ monday: ['09:00-17:00'] })
-    const view = hoursView(shown, undefined, 'en', undefined, { saved })
+    const view = hoursView(shown, { locale: 'en', saved })
     assert.isFalse(view.days[0].canTurnOff)
     assert.equal(view.days[0].turnOffReason, 'At least one day keeps its hours.')
     // And the hours switch over a saved week without hours.
-    const off = hoursView(hours({ tuesday: ['09:00-'] }, false), undefined, 'en', undefined, {
-      saved: EMPTY,
-    })
+    const off = hoursView(hours({ tuesday: ['09:00-'] }, false), { locale: 'en', saved: EMPTY })
     assert.isFalse(off.canEnable)
   })
 
   // Fails if a day at 4 ranges still offers to add one.
   test('a day with 4 ranges cannot add a fifth', ({ assert }) => {
     const four = ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00']
-    assert.isFalse(hoursView(hours({ monday: four }), undefined, 'en').days[0].canAdd)
+    assert.isFalse(hoursView(hours({ monday: four }), { locale: 'en' }).days[0].canAdd)
   })
 
   // Task 9 review I-1: fails if a control that does nothing has no reason
@@ -270,8 +267,7 @@ test.group('notification hours | view', (group) => {
         thursday: ['09:00-'],
         friday: ['09:00-17:00'],
       }),
-      undefined,
-      'en'
+      { locale: 'en' }
     )
     const reasons = view.days.map(({ canAdd, addReason }) => [canAdd, addReason])
     assert.deepEqual(reasons, [
@@ -290,7 +286,7 @@ test.group('notification hours | view', (group) => {
   // Task 9 review m-2: fails if a time field is named only "From" (heard
   // 56 times in a full week), or a range has no id that a component can key on.
   test('each time field is named by its day and range; each range has an id', ({ assert }) => {
-    const view = hoursView(hours({ monday: ['09:00-12:00', '13:00-17:00'] }), undefined, 'en')
+    const view = hoursView(hours({ monday: ['09:00-12:00', '13:00-17:00'] }), { locale: 'en' })
     assert.deepInclude(view.days[0].ranges[1], {
       id: 'monday-1',
       startLabel: 'Monday, range 2: from',
@@ -304,15 +300,18 @@ test.group('notification hours | view', (group) => {
   test('the zone the hours run in, and a browser zone the server refused', ({ assert }) => {
     const monday = hours({ monday: ['09:00-17:00'] })
     assert.equal(
-      hoursView(monday, undefined, 'en', undefined, { timezone: 'America/Sao_Paulo' }).zone,
+      hoursView(monday, { locale: 'en', timezone: 'America/Sao_Paulo' }).zone,
       'Times in America/Sao_Paulo'
     )
     // No zone saved yet (or an older server): nothing to say.
-    assert.isNull(hoursView(monday, undefined, 'en', undefined, { timezone: null }).zone)
-    assert.isNull(hoursView(monday, undefined, 'en').zone)
-    assert.isNull(hoursView(monday, undefined, 'en').zoneError)
-    const refused = hoursView(monday, undefined, 'en', {
-      timezone: { problem: 'invalid', message: 'x' },
+    assert.isNull(hoursView(monday, { locale: 'en', timezone: null }).zone)
+    assert.isNull(hoursView(monday, { locale: 'en' }).zone)
+    assert.isNull(hoursView(monday, { locale: 'en' }).zoneError)
+    const refused = hoursView(monday, {
+      locale: 'en',
+      invalid: {
+        timezone: { problem: 'invalid', message: 'x' },
+      },
     })
     assert.equal(
       refused.zoneError,
@@ -327,16 +326,13 @@ test.group('notification hours | view', (group) => {
   test('the description says emails wait only while the app has digests', ({ assert }) => {
     const monday = hours({ monday: ['09:00-17:00'] })
     assert.equal(
-      hoursView(monday, undefined, 'en', undefined, { digests: true }).description,
+      hoursView(monday, { locale: 'en', digests: true }).description,
       'Outside these hours, emails wait and notifications arrive without a toast or a sound. Categories that are always on still send.'
     )
     const without =
       'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.'
-    assert.equal(
-      hoursView(monday, undefined, 'en', undefined, { digests: false }).description,
-      without
-    )
-    assert.equal(hoursView(monday, undefined, 'en').description, without)
+    assert.equal(hoursView(monday, { locale: 'en', digests: false }).description, without)
+    assert.equal(hoursView(monday, { locale: 'en' }).description, without)
   })
 
   // Fails if an empty monday is refused while the hours are off (the server
@@ -344,19 +340,19 @@ test.group('notification hours | view', (group) => {
   test('an empty monday: fine while off, but the hours cannot be turned on, with the reason', ({
     assert,
   }) => {
-    const off = hoursView(hours({}, false), undefined, 'en')
+    const off = hoursView(hours({}, false), { locale: 'en' })
     assert.isNull(off.error)
     assert.isFalse(off.canEnable)
     assert.equal(
       off.enableReason,
       'Keep hours on at least one day while notification hours are on.'
     )
-    const on = hoursView(hours({ monday: ['09:00-17:00'] }, false), undefined, 'en')
+    const on = hoursView(hours({ monday: ['09:00-17:00'] }, false), { locale: 'en' })
     assert.isTrue(on.canEnable)
     assert.isNull(on.enableReason)
     // While on, the empty monday is the editor's error.
     assert.equal(
-      hoursView(hours({}, true), undefined, 'en').error,
+      hoursView(hours({}, true), { locale: 'en' }).error,
       'Keep hours on at least one day while notification hours are on.'
     )
   })
@@ -365,10 +361,13 @@ test.group('notification hours | view', (group) => {
   // not shown by that day, or the editor's by the editor.
   test("a day's problem and the server's refusals by the day or the editor", ({ assert }) => {
     const draft = hours({ monday: ['09:00-'], tuesday: ['09:00-17:00'] })
-    const view = hoursView(draft, undefined, 'en', {
-      'hours:tuesday': { problem: 'tooMany', message: 'x' },
-      'hours': { problem: 'invalid', message: 'y' },
-      'frequency:billing': { problem: 'frequency', message: 'z' },
+    const view = hoursView(draft, {
+      locale: 'en',
+      invalid: {
+        'hours:tuesday': { problem: 'tooMany', message: 'x' },
+        'hours': { problem: 'invalid', message: 'y' },
+        'frequency:billing': { problem: 'frequency', message: 'z' },
+      },
     })
     assert.equal(view.days[0].error, 'Enter a start and an end time for each range.')
     assert.equal(view.days[1].error, 'A day can have at most 4 ranges.')
@@ -378,7 +377,10 @@ test.group('notification hours | view', (group) => {
 
   // Fails if labels or the translations do not reach the view.
   test('labels in place of the translations', ({ assert }) => {
-    const view = hoursView(hours({ monday: ['09:00-17:00'] }), { day: 'Horário de {day}' }, 'pt-BR')
+    const view = hoursView(hours({ monday: ['09:00-17:00'] }), {
+      labels: { day: 'Horário de {day}' },
+      locale: 'pt-BR',
+    })
     assert.equal(view.days[0].label, 'Horário de segunda-feira')
     setTranslations({ inbox_preferences_hours: 'Horário de notificação' })
     assert.equal(hoursView(hours({ monday: ['09:00-17:00'] })).title, 'Horário de notificação')

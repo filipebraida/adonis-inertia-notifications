@@ -320,8 +320,20 @@ export interface HoursView {
   days: HoursDayView[]
 }
 
-/** What of the preferences answer the editor's texts depend on. */
-export interface HoursContext {
+/**
+ * What the editor's texts depend on: its labels and locale, the store's
+ * refusals, and what of the preferences answer matters.
+ */
+export interface HoursViewOptions {
+  /** Texts, in place of the `inbox_preferences_hours*` translations. */
+  labels?: NotificationHoursLabels
+  /** The language of the weekday names. */
+  locale?: string
+  /**
+   * The store state's `invalid`: the server's refusals, by day or for the
+   * editor, and of the browser's zone (`timezone`).
+   */
+  invalid?: Readonly<Record<string, PreferencesInvalid>>
   /** The answer's `timezone`: the zone the hours run in, `null` while none is known. */
   timezone?: string | null
   /** The app has digests (the answer has `frequencies`): emails wait outside the hours. */
@@ -336,17 +348,14 @@ export interface HoursContext {
 
 /**
  * What the notification hours editor shows, for the hours (the store's,
- * or a draft being typed), with the weekday names in `locale`. `invalid`
- * is the store state's: the server's refusals, by day or for the editor,
- * and of the browser's zone (`timezone`). `context` comes from the answer.
+ * or a draft being typed); see {@link HoursViewOptions}.
  */
 export function hoursView(
   hours: InboxNotificationHours,
-  labels?: NotificationHoursLabels,
-  locale?: string,
-  invalid?: Readonly<Record<string, PreferencesInvalid>>,
-  context: HoursContext = {}
+  options: HoursViewOptions = {}
 ): HoursView {
+  const { labels, locale, invalid } = options
+  const context = options
   const t = (name: keyof NotificationHoursLabels, params?: TranslationParams) =>
     notificationHoursLabel(labels, name, params)
   const problemText = (problem: PreferencesProblem): string =>

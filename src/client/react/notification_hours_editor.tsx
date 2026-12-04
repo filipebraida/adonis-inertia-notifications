@@ -127,13 +127,19 @@ export function HoursEditor({
   const shown: Partial<HoursDays> = { ...drafts }
   for (const day of stale) delete shown[day]
   const days: HoursDays = { ...hours.days, ...shown }
-  const view = hoursView({ enabled: hours.enabled, days }, labels, locale, invalid, {
-    timezone: data.timezone,
-    digests: Array.isArray(data.frequencies),
-    // What the store judges a change by (Task 10 review m-8): a range being
-    // typed never makes the last saved day look free to turn off.
-    saved: hours.days,
-  })
+  const view = hoursView(
+    { enabled: hours.enabled, days },
+    {
+      labels,
+      locale,
+      invalid,
+      timezone: data.timezone,
+      digests: Array.isArray(data.frequencies),
+      // What the store judges a change by (Task 10 review m-8): a range being
+      // typed never makes the last saved day look free to turn off.
+      saved: hours.days,
+    }
+  )
 
   useLayoutEffect(() => {
     if (stale.length === 0) return

@@ -189,7 +189,7 @@ export type {
 } from './notification_hours_editor.js'
 export type {
   FrequencyCell,
-  HoursContext,
+  HoursViewOptions,
   HoursDayView,
   HoursRangeView,
   HoursView,
