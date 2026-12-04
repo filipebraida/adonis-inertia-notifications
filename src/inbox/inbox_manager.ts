@@ -645,7 +645,8 @@ export class InboxManager {
    * The person's language, as the config's `localeOf` (or its alias
    * `push.localeOf`) answers it for the owner: a locale, or `undefined`
    * for the app's default locale (no hook, an empty answer, or a hook that
-   * throws or rejects, which is logged with the owner only).
+   * throws or rejects, which is logged with the owner and the error's
+   * name, never its message).
    */
   async localeOf(owner: { type: string; id: string }): Promise<string | undefined> {
     const hook = this.config.localeOf

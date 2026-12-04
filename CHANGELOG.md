@@ -133,8 +133,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   naming its key. The resolved config carries it as `localeOf` (`null`
   without a hook); `ResolvedInboxPush` no longer has `localeOf`.
 - **`inbox.localeOf(owner)`** answers the person's language as the hook
-  says; a hook that throws or rejects is logged with the owner only
-  (never its error message) and the default locale is used.
+  says; a hook that throws or rejects is logged with the owner and the
+  error's name (never its message) and the default locale is used.
 
 ### Browser alerts and web push
 

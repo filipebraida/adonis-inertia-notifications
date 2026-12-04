@@ -1118,7 +1118,7 @@ test.group('web push | delivery with withInboxRules()', (group) => {
   })
 
   // Stage 6, Task 0: the language is the config's `localeOf` (the digest's
-  // too); `push.localeOf` is its alias. A hook that throws logs the owner only.
+  // too); `push.localeOf` is its alias. A hook that throws logs the owner and the error's name.
   test('the top-level localeOf and its push.localeOf alias pick the language of a push', async ({
     assert,
   }) => {
@@ -1136,13 +1136,13 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     }
   })
 
-  test('manager.localeOf: a hook that throws is the default locale, logged with the owner only', async ({
+  test('manager.localeOf: a hook that throws is the default locale, logged with the owner and the error name', async ({
     assert,
   }) => {
     const { manager, device, pushedTo, logged } = await open({
       inbox: {
         localeOf: (owner) => {
-          if (owner.id === '2') throw new Error('no locale for ada@acme.test')
+          if (owner.id === '2') throw new TypeError('no locale for ada@acme.test')
           return owner.id === '1' ? '' : null
         },
       },
@@ -1157,7 +1157,8 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     const errors = logged.filter((entry) => entry.level === 'error')
     assert.lengthOf(errors, 1)
     const [fields, message] = errors[0].args as [Record<string, unknown>, string]
-    assert.deepEqual(fields.owner, { type: 'users', id: '2' })
+    // Exactly the owner and the error's name: no message, no stack.
+    assert.deepEqual(fields, { owner: { type: 'users', id: '2' }, err: { name: 'TypeError' } })
     assert.include(message, 'localeOf')
     assert.notInclude(JSON.stringify(errors[0].args), 'ada@acme.test')
   })
