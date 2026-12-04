@@ -169,6 +169,13 @@ copyright (c) Protone Media B.V.:
   `src/inbox/inbox_manager.ts`, the reference's
   `Concerns/IncludesAnnouncements.php` and `Concerns/SummarizesInbox.php`;
   `src/announcements/serializer.ts`, its `Models/InboxAnnouncement.php`);
+- what a person does to an announcement: each action written into their
+  own state of it, `delete` removing it from their center only, in the
+  single, batch and "mark all" actions (`applyAnnouncementState` in
+  `src/announcements/visibility.ts` and `#applyAnnouncements` in
+  `src/inbox/inbox_manager.ts`, the reference's
+  `Models/InboxAnnouncementState.php`, `Concerns/RunsBatchActions.php` and
+  `Concerns/UpdatesNotificationsInBulk.php`);
 - the announcement testing helpers (`src/testing/announcements.ts`:
   `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
   reference's `docs/notification-center/testing.md`);

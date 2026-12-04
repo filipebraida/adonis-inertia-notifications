@@ -3,7 +3,9 @@
 // `refresh` rule, `unsubscribe`, the device list, removing a device, and the
 // worker served uncached) and the `open` route (`InboxController::open`:
 // found in any tenant of its owner, marked read, an Inertia visit to another
-// origin answered with Inertia's location).
+// origin answered with Inertia's location), and the announcement half of
+// the actions (`RunsBatchActions.php`: an announcement acted on for the
+// person alone, `delete` removing it from their center).
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
@@ -12,6 +14,7 @@ import {
   E_INBOX_INVALID_PREFERENCES,
   E_INBOX_PREFERENCES_BUSY,
 } from '../errors.js'
+import type { AnnouncementScope } from '../announcements/visibility.js'
 import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
@@ -146,14 +149,21 @@ export class InboxController {
    * is the user's but already in the requested state answers 200 with no
    * ids, while a foreign one answers 404. So does one that moved to the top
    * under a new id between the lookup and the write (`#stillThere`).
+   *
+   * An announcement the person sees is acted on for them alone (`delete`
+   * removes it from their center); one they do not see, or that went
+   * between the lookup and the write (withdrawn, expired), is a 404 too.
+   * The announcements' scope is read once for the lookup, the write and
+   * the counts of the answer.
    */
   mark(action: Exclude<MarkAction, 'seen'>) {
     return this.#handle(async (ctx, target) => {
       this.#ensureEnabled(action)
-      const row = await this.#find(ctx, target)
-      const ids = await this.manager.mark(target, [row.id], action, this.#exceptUid(ctx))
-      if (ids.length === 0) await this.#stillThere(target, row.id)
-      return this.#changed(target, { action, ids })
+      const scope = await this.#scope(target)
+      const id = await this.#findEntry(ctx, target, scope)
+      const ids = await this.manager.mark(target, [id], action, this.#exceptUid(ctx), scope)
+      if (ids.length === 0) await this.#stillThere(target, id, scope)
+      return this.#changed(target, { action, ids }, scope)
     })
   }
 
@@ -164,19 +174,21 @@ export class InboxController {
    */
   snooze = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('snooze')
-    const row = await this.#find(ctx, target)
+    const scope = await this.#scope(target)
+    const id = await this.#findEntry(ctx, target, scope)
     const { until } = await snoozeValidator.validate(ctx.request.all())
-    const answer = await this.#snooze(ctx, target, [row.id], until)
-    if (answer.change.ids.length === 0) await this.#stillThere(target, row.id)
+    const answer = await this.#snooze(ctx, target, [id], until, scope)
+    if (answer.change.ids.length === 0) await this.#stillThere(target, id, scope)
     return answer
   })
 
   unsnooze = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('unsnooze')
-    const row = await this.#find(ctx, target)
-    const ids = await this.manager.unsnooze(target, [row.id], this.#exceptUid(ctx))
-    if (ids.length === 0) await this.#stillThere(target, row.id)
-    return this.#changed(target, { action: 'unsnooze', ids })
+    const scope = await this.#scope(target)
+    const id = await this.#findEntry(ctx, target, scope)
+    const ids = await this.manager.unsnooze(target, [id], this.#exceptUid(ctx), scope)
+    if (ids.length === 0) await this.#stillThere(target, id, scope)
+    return this.#changed(target, { action: 'unsnooze', ids }, scope)
   })
 
   /**
@@ -454,11 +466,17 @@ export class InboxController {
     if (!this.manager.config.preferences) throw new HttpStop(404, 'Not found')
   }
 
-  async #snooze(ctx: HttpContext, target: NotifiableRef, ids: string[], until: Date) {
+  async #snooze(
+    ctx: HttpContext,
+    target: NotifiableRef,
+    ids: string[],
+    until: Date,
+    scope: AnnouncementScope | null
+  ) {
     const stored = wholeSeconds(until)
     let changed: string[]
     try {
-      changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx))
+      changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx), scope)
     } catch (error) {
       // The validator applies the manager's bounds to the same value, but
       // reads the clock a moment earlier: a time at the very edge can pass
@@ -468,11 +486,11 @@ export class InboxController {
         { field: 'until', message: error.message, rule: 'after' },
       ])
     }
-    return this.#changed(target, {
-      action: 'snooze',
-      ids: changed,
-      until: stored.toISOString(),
-    })
+    return this.#changed(
+      target,
+      { action: 'snooze', ids: changed, until: stored.toISOString() },
+      scope
+    )
   }
 
   complete = this.#handle(async (ctx, target) => {
@@ -512,6 +530,7 @@ export class InboxController {
     return this.#handle(async (ctx, target) => {
       this.#ensureEnabled(action)
       const payload = await this.#bulkValidator.validate(ctx.request.all())
+      const scope = await this.#scope(target)
       const ids = await this.manager.markAll(
         target,
         action,
@@ -521,9 +540,10 @@ export class InboxController {
           tab: payload.tab,
           onlyRead: action === 'archive' && payload.onlyRead === true,
         },
-        this.#exceptUid(ctx)
+        this.#exceptUid(ctx),
+        scope
       )
-      return this.#changed(target, { action, ids })
+      return this.#changed(target, { action, ids }, scope)
     })
   }
 
@@ -538,14 +558,16 @@ export class InboxController {
     const payload: BatchPayload = await batchValidator.validate(ctx.request.all())
     const { action } = payload
     this.#ensureEnabled(action)
+    // Announcements among the ids are acted on for the person (the ones they see).
+    const scope = await this.#scope(target)
     // The validator keeps `until` only for snooze, where it is required.
-    if (action === 'snooze') return this.#snooze(ctx, target, payload.ids, payload.until!)
+    if (action === 'snooze') return this.#snooze(ctx, target, payload.ids, payload.until!, scope)
     if (action === 'unsnooze') {
-      const ids = await this.manager.unsnooze(target, payload.ids, this.#exceptUid(ctx))
-      return this.#changed(target, { action, ids })
+      const ids = await this.manager.unsnooze(target, payload.ids, this.#exceptUid(ctx), scope)
+      return this.#changed(target, { action, ids }, scope)
     }
-    const ids = await this.manager.mark(target, payload.ids, action, this.#exceptUid(ctx))
-    return this.#changed(target, { action, ids })
+    const ids = await this.manager.mark(target, payload.ids, action, this.#exceptUid(ctx), scope)
+    return this.#changed(target, { action, ids }, scope)
   })
 
   /**
@@ -557,8 +579,9 @@ export class InboxController {
   seenItems = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('seen')
     const payload = await seenItemsValidator.validate(ctx.request.all())
-    const ids = await this.manager.mark(target, payload.ids, 'seen', this.#exceptUid(ctx))
-    return this.#changed(target, { action: 'seen', ids })
+    const scope = await this.#scope(target)
+    const ids = await this.manager.mark(target, payload.ids, 'seen', this.#exceptUid(ctx), scope)
+    return this.#changed(target, { action: 'seen', ids }, scope)
   })
 
   /**
@@ -598,7 +621,7 @@ export class InboxController {
     let row =
       (await this.manager.findByAnyId(target, ctx.params.id)) ??
       (await this.manager.findByAnyId(target, ctx.params.id, { anyTenant: true }))
-    if (!row) throw new HttpStop(404, 'Not found')
+    if (!row) return this.#openAnnouncement(ctx, target)
     let owner = target
     const tenantId = row.tenantId === '' ? null : row.tenantId
     if (tenantId !== (target.tenantId ?? null)) {
@@ -608,7 +631,24 @@ export class InboxController {
       if (!row) throw new HttpStop(404, 'Not found')
     }
     await this.manager.mark(owner, [row.id], 'read', this.#exceptUid(ctx))
-    const url = safeUrl(row.data.url)
+    return this.#redirect(ctx, row.data.url)
+  })
+
+  /**
+   * `open` for an announcement the person sees in the current tenant
+   * (read for them, in every tenant: decision 3), else a 404.
+   */
+  async #openAnnouncement(ctx: HttpContext, target: NotifiableRef) {
+    const scope = await this.#scope(target)
+    const row = await this.manager.announcements.findVisible(target, ctx.params.id, scope)
+    if (!row) throw new HttpStop(404, 'Not found')
+    await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx), scope)
+    return this.#redirect(ctx, row.data.url)
+  }
+
+  /** The redirect of `open` to the item's url, `/` when it is unsafe. */
+  #redirect(ctx: HttpContext, target: string | null) {
+    const url = safeUrl(target)
     // An Inertia visit (the page opening a push's item it has not loaded)
     // is an XHR, which cannot follow a redirect to another origin: Inertia's
     // external location makes the client navigate the whole window.
@@ -623,7 +663,7 @@ export class InboxController {
       return
     }
     ctx.response.redirect().toPath(url)
-  })
+  }
 
   /**
    * Shared plumbing: resolves the notifiable (401 without one) and turns
@@ -665,20 +705,43 @@ export class InboxController {
     return this.manager.targetFor(ctx)
   }
 
+  /** A notification of the person by its id; never an announcement (complete, mute, unmute). */
   async #find(ctx: HttpContext, target: NotifiableRef) {
     const row = await this.manager.find(target, ctx.params.id)
     if (!row) throw new HttpStop(404, 'Not found')
     return row
   }
 
+  /** The id of a notification of the person, or of an announcement they see; else a 404. */
+  async #findEntry(
+    ctx: HttpContext,
+    target: NotifiableRef,
+    scope: AnnouncementScope | null
+  ): Promise<string> {
+    const id: string = ctx.params.id
+    if (await this.#exists(target, id, scope)) return id
+    throw new HttpStop(404, 'Not found')
+  }
+
+  async #exists(target: NotifiableRef, id: string, scope: AnnouncementScope | null) {
+    if (await this.manager.find(target, id)) return true
+    return (await this.manager.announcements.findVisible(target, id, scope)) !== null
+  }
+
+  /** The announcements' scope of an action, once per request (`null` while off, without a query). */
+  #scope(target: NotifiableRef): Promise<AnnouncementScope | null> {
+    return this.manager.announcements.scopeFor(target)
+  }
+
   /**
    * After a single-item change that changed nothing: a 404 when the item
    * no longer has the id the route found it by (it moved to the top under
-   * a new one meanwhile, or was deleted), as if the lookup had missed it.
-   * An item still there was already in the requested state: a no-op, 200.
+   * a new one meanwhile, or was deleted; an announcement withdrawn,
+   * expired or removed), as if the lookup had missed it. An item still
+   * there was already in the requested state: a no-op, 200.
    */
-  async #stillThere(target: NotifiableRef, id: string) {
-    if (!(await this.manager.find(target, id))) throw new HttpStop(404, 'Not found')
+  async #stillThere(target: NotifiableRef, id: string, scope: AnnouncementScope | null) {
+    if (!(await this.#exists(target, id, scope))) throw new HttpStop(404, 'Not found')
   }
 
   /**
@@ -712,8 +775,12 @@ export class InboxController {
    * it just changed (and with realtime off the client would count a row it
    * never received).
    */
-  async #changed(target: NotifiableRef, change: InboxChange): Promise<ChangeResponse> {
-    return { change, counts: await this.manager.counts(target, { wake: false }) }
+  async #changed(
+    target: NotifiableRef,
+    change: InboxChange,
+    scope?: AnnouncementScope | null
+  ): Promise<ChangeResponse> {
+    return { change, counts: await this.manager.counts(target, { wake: false, scope }) }
   }
 }
 

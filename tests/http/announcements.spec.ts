@@ -8,7 +8,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
-import { setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The routes that read announcements (Stage 7, Task 2): the list and
@@ -101,10 +101,22 @@ async function setup(inbox: InboxConfig = CONFIG, opts: { realClock?: boolean } 
       : await manager.store(me, message)
     return row!.id
   }
+  const post = (url: string, body: object = {}, tenant?: string) => {
+    const r = request
+      .post(PREFIX + url)
+      .set('x-user-id', '1')
+      .send(body)
+    return tenant ? r.set('x-tenant', tenant) : r
+  }
+  /** My state rows. */
+  const states = () =>
+    db.from('inbox_announcement_states').where('notifiable_id', '1').orderBy('announcement_id')
   return {
     db,
     manager,
     get,
+    post,
+    states,
     publish,
     notify,
     hoursOn,
@@ -226,4 +238,171 @@ test.group('HTTP | announcements', (group) => {
     assert.notProperty(one.body.item, 'announcement')
     assert.notProperty(one.body, 'quiet')
   })
+})
+
+/**
+ * The routes that act on an announcement (Stage 7, Task 3): each action
+ * route takes an announcement id the person sees, writes their state and
+ * answers the change like a notification's; complete, mute and unmute
+ * answer 404 (decision 8), and so does every route for an announcement
+ * they do not see (decision 20). After the reference's
+ * `REF/src/Concerns/RunsBatchActions.php:76,123-127`.
+ */
+test.group('HTTP | acting on announcements', (group) => {
+  group.each.teardown(async () => {
+    for (const s of servers.splice(0)) s.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  test('each action route changes the announcement for me and answers its id', async ({
+    assert,
+  }) => {
+    const { post, publish, states, manager } = await setup()
+    const a = await publish('welcome')
+    for (const action of ['read', 'unread', 'archive', 'unarchive', 'delete']) {
+      const res = await post(`/${a}/${action}`)
+      assert.equal(res.status, 200, action)
+      assert.deepEqual(res.body.change, { action, ids: [a] }, action)
+      assert.property(res.body.counts, 'unread')
+    }
+    const [row] = await states()
+    assert.isNotNull(row.dismissed_at)
+    // Removed for me: any later route is a 404.
+    assert.equal(await post(`/${a}/read`).then((r) => r.status), 404)
+    // Another person still has it.
+    const theirs = await manager.counts({ type: 'users', id: '2', tenantId: null })
+    assert.equal(theirs.unread, 1)
+  })
+
+  test('an action already in effect answers 200 with no ids', async ({ assert }) => {
+    const { post, publish } = await setup()
+    const a = await publish('welcome')
+    await post(`/${a}/read`)
+    const again = await post(`/${a}/read`)
+    assert.equal(again.status, 200)
+    assert.deepEqual(again.body.change.ids, [])
+  })
+
+  test('snooze and unsnooze an announcement', async ({ assert }) => {
+    const { post, publish } = await setup(CONFIG, { realClock: true })
+    const a = await publish('welcome')
+    const until = new Date(Math.floor((Date.now() + HOUR) / 1000) * 1000)
+    const res = await post(`/${a}/snooze`, { until: until.toISOString() })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.change, { action: 'snooze', ids: [a], until: until.toISOString() })
+    assert.equal(res.body.counts.visible, 0)
+    const back = await post(`/${a}/unsnooze`)
+    assert.deepEqual(back.body.change, { action: 'unsnooze', ids: [a] })
+    assert.equal(back.body.counts.visible, 1)
+  })
+
+  test('complete, mute and unmute answer 404 for an announcement', async ({ assert }) => {
+    const { post, publish, states } = await setup()
+    const a = await publish('welcome', undefined)
+    assert.equal(await post(`/${a}/complete`, { action: 0 }).then((r) => r.status), 404)
+    assert.equal(await post(`/${a}/mute`).then((r) => r.status), 404)
+    assert.equal(await post(`/${a}/unmute`).then((r) => r.status), 404)
+    assert.lengthOf(await states(), 0)
+  })
+
+  test('a mixed batch and /seen/items change both, in one change', async ({ assert }) => {
+    const { post, publish, notify, states } = await setup(CONFIG, { realClock: true })
+    const n = await notify('n')
+    const a = await publish('a')
+    // Imported notifications are seen already.
+    const seen = await post('/seen/items', { ids: [n, a] })
+    assert.equal(seen.status, 200)
+    assert.deepEqual(seen.body.change.ids, [a])
+    const read = await post('/batch', { action: 'read', ids: [n, a] })
+    assert.sameMembers(read.body.change.ids, [n, a])
+    const batch = await post('/batch', { action: 'archive', ids: [n, a] })
+    assert.equal(batch.status, 200)
+    assert.sameMembers(batch.body.change.ids, [n, a])
+    assert.equal(batch.body.counts.visible, 0)
+    const [row] = await states()
+    assert.isNotNull(row.seen_at)
+    assert.isNotNull(row.archived_at)
+    const removed = await post('/batch', { action: 'unarchive', ids: [n, a] })
+    assert.sameMembers(removed.body.change.ids, [n, a])
+  })
+
+  test('mark all reads the announcements too', async ({ assert }) => {
+    const { post, publish, notify } = await setup(CONFIG, { realClock: true })
+    const n = await notify('n')
+    const a = await publish('a')
+    const later = await publish('later')
+    const res = await post('/read', { before: a })
+    assert.equal(res.status, 200)
+    assert.sameMembers(res.body.change.ids, [n, a])
+    assert.equal(res.body.counts.unread, 1)
+    assert.deepEqual(await post('/read').then((r) => r.body.change.ids), [later])
+  })
+
+  test('open marks an announcement read for me and redirects to its safe url', async ({
+    assert,
+  }) => {
+    const { get, publish, states, manager } = await setup()
+    const a = await manager.announcements
+      .publish(InboxMessage.make('welcome').url('/news/1'))
+      .then((r) => r.id)
+    const opened = await get(`/${a}/open`).redirects(0)
+    assert.equal(opened.status, 302)
+    assert.equal(opened.headers.location, '/news/1')
+    const [row] = await states()
+    assert.isNotNull(row.read_at)
+    const unsafe = await manager.announcements
+      .publish(InboxMessage.make('unsafe').url('javascript:alert(1)'))
+      .then((r) => r.id)
+    const res = await get(`/${unsafe}/open`).redirects(0)
+    assert.equal(res.headers.location, '/')
+    const forAdmins = await publish('admins', { audience: 'admins' })
+    assert.equal(
+      await get(`/${forAdmins}/open`)
+        .redirects(0)
+        .then((r) => r.status),
+      404
+    )
+  })
+
+  test('an announcement I do not see is a 404 on every route, and nothing is written', async ({
+    assert,
+  }) => {
+    const { post, get, publish, states, manager, setNow } = await setup()
+    const forAdmins = await publish('admins', { audience: 'admins' })
+    const inA = await publish('in a', { tenant: 'org-a' })
+    const expiring = await publish('expiring', { expiresAt: new Date(WEDNESDAY_10 + HOUR) })
+    const withdrawn = await publish('withdrawn')
+    await manager.announcements.withdraw(withdrawn)
+    setNow(WEDNESDAY_10 + HOUR)
+    for (const id of [forAdmins, inA, expiring, withdrawn]) {
+      for (const action of ['read', 'unread', 'archive', 'unarchive', 'delete', 'unsnooze']) {
+        assert.equal(await post(`/${id}/${action}`).then((r) => r.status), 404, action)
+      }
+      assert.equal(
+        await get(`/${id}/open`)
+          .redirects(0)
+          .then((r) => r.status),
+        404
+      )
+    }
+    assert.equal(await post(`/${inA}/read`, {}, 'org-b').then((r) => r.status), 404)
+    const batch = await post('/batch', { action: 'read', ids: [forAdmins, inA, expiring] })
+    assert.deepEqual(batch.body.change.ids, [])
+    assert.lengthOf(await states(), 0)
+  })
+
+  // Carried item (a), through the route: fails with a 500 (foreign key) or a 200 if the write does not see the withdrawal.
+  test('an action on an announcement withdrawn after the lookup answers 404', async ({
+    assert,
+  }) => {
+    const { post, publish, states, manager } = await setup()
+    const a = await publish('welcome')
+    manager[INBOX_TEST_HOOKS]().setAfterLookup(async (ids) => {
+      if (ids.includes(a)) await manager.announcements.withdraw(a)
+    })
+    const res = await post(`/${a}/read`)
+    manager[INBOX_TEST_HOOKS]().setAfterLookup(null)
+    assert.equal(res.status, 404)
+    assert.lengthOf(await states(), 0)
+  }).skip(DIALECT === 'sqlite', 'SQLite runs one writer: the withdrawal would wait for the action')
 })
