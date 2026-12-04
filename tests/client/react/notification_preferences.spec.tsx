@@ -660,12 +660,11 @@ test.group('usePreferences', (group) => {
     }
     const { switchOf } = mount()
     render(<Own />)
-    // Each loads on mount.
-    assert.lengthOf(calls, 2)
+    // Mounted together, they share one load (Task 13 (b)).
+    assert.lengthOf(calls, 1)
     assert.equal(seen!.status, 'loading')
     assert.isTrue(seen!.enabled)
     await answer(0, ok(table()))
-    await answer(1, ok(table()))
     assert.equal(seen!.status, 'ready')
     assert.isFalse(seen!.reloading)
     assert.deepEqual(seen!.data!.categories[0].channels, { inbox: true, mail: true })
@@ -1370,8 +1369,6 @@ test.group('NotificationPreferences | frequency', (group) => {
     const { calls, answer } = await boot()
     const mounted = mount(props, standaloneEditor)
     await answer(0, ok(answered('daily')))
-    // Each component on the page loads the table on mount.
-    if (standaloneEditor) await answer(1, ok(answered('daily')))
     await act(async () =>
       fireEvent.change(select(mounted.root, 'billing')!, { target: { value: 'weekly' } })
     )
@@ -1431,6 +1428,21 @@ test.group('NotificationPreferences | frequency', (group) => {
       1
     )
     assert.isNotNull(root.querySelector('[data-inbox-hours-zone-error]'))
+  })
+
+  // Task 13 (b): fails if a table and a standalone editor on one page each
+  // read the table on mount (two GETs for one page).
+  test('a table and a standalone editor share one load on mount', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const { root } = mount({ hoursEditor: false }, true)
+    await tick()
+    assert.lengthOf(
+      calls.filter(({ req }) => req.method === 'get'),
+      1
+    )
+    await answer(0, ok(digestTable()))
+    assert.isNotNull(root.querySelector('table'))
+    assert.isNotNull(root.querySelector('[data-inbox-hours]'))
   })
 
   // Task 10 review m-9: fails if the frequency column uses a physical side

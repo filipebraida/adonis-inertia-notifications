@@ -6230,7 +6230,9 @@ function MailSwitch({ category }: { category: string }) {
 | `invalid`                              | What the server refused of the last frequency or hours saves, by control (`frequency:<category>`, `hours:<day>`, `hours`, `timezone`); absent while nothing is.                           |
 | `reload()`                             | Reads the table again (the retry of an error).                                                                                                                                            |
 
-It loads the table when it mounts, while `enabled`. Locked categories,
+It loads the table when it mounts, while `enabled`; components that mount
+together (the table and a standalone hours editor) share that one load.
+Locked categories,
 channels a category does not offer and unchanged values send nothing. A
 change of user (another identity in the shared prop, a logout) forgets
 the table and drops the answers still on their way. Outside React the

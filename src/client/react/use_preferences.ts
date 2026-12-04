@@ -56,6 +56,26 @@ const SERVER_STATE: PreferencesState = Object.freeze({
 })
 const serverState = () => SERVER_STATE
 
+/** The load each store was asked for by the effects running now. */
+const sharedLoads = new WeakMap<PreferencesStore, Promise<void>>()
+
+/**
+ * Loads the table once for every component whose effects ask in the same
+ * commit (a table and a standalone hours editor mount together): one GET,
+ * not one each. Only that commit shares it, so a later mount, a reset or a
+ * reload still reads again.
+ */
+function loadShared(store: PreferencesStore): Promise<void> {
+  const shared = sharedLoads.get(store)
+  if (shared) return shared
+  const running = store.load()
+  sharedLoads.set(store, running)
+  queueMicrotask(() => {
+    if (sharedLoads.get(store) === running) sharedLoads.delete(store)
+  })
+  return running
+}
+
 /**
  * The notification preferences of the signed-in user and the actions that
  * change them, for building your own preferences screen. Every component
@@ -84,7 +104,7 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
   }, [enabled, store, given, initial])
   // After the hydration above (declared first, so it runs first on mount).
   useEffect(() => {
-    if (enabled) void store.load()
+    if (enabled) void loadShared(store)
   }, [enabled, store])
   // The labels are the server's, in the language of the request: when the
   // app's language changes (the provider's `locale`), the table is read
@@ -94,7 +114,7 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
   useEffect(() => {
     if (localeSeen.current === locale) return
     localeSeen.current = locale
-    if (enabled) void store.load()
+    if (enabled) void loadShared(store)
   }, [locale, enabled, store])
 
   const shown = useMemo<PreferencesState>(
