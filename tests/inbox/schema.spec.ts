@@ -6,6 +6,8 @@ import { test } from '@japa/runner'
 import { compile } from 'tempura'
 
 import { stubsRoot } from '../../stubs/main.js'
+import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
+import { InboxDigestItem } from '../../src/digests/models/inbox_digest_item.js'
 import { BASE_URL, DIALECT, scratchDir, setupApp, teardownApp } from '../helpers.js'
 
 type Db = Awaited<ReturnType<typeof setupApp>>['db']
@@ -15,6 +17,7 @@ const TABLES = [
   'inbox_mutes',
   'inbox_preferences',
   'inbox_push_subscriptions',
+  'inbox_digest_items',
 ]
 
 /** The body of a migration stub as `make` publishes it, without its export header. */
@@ -188,6 +191,15 @@ test.group('lifecycle migration', (group) => {
     assert.equal(suite, await renderStub('inbox_push_subscriptions'))
   })
 
+  // Same, for the migration that brings the held items of digests.
+  test('the suite runs the published digest items stub', async ({ assert }) => {
+    const suite = await readFile(
+      new URL('tests/migrations/5_inbox_digest_items.ts', BASE_URL),
+      'utf8'
+    )
+    assert.equal(suite, await renderStub('inbox_digest_items'))
+  })
+
   // Fails if the alter stub and the create stub disagree on any column,
   // default or index: an upgraded app would run on another schema than a
   // new one.
@@ -266,6 +278,35 @@ test.group('lifecycle migration', (group) => {
       upgraded.inbox_push_subscriptions.indexes.map((i) => i.name),
       ['inbox_push_subscriptions_endpoint_hash', 'inbox_push_subscriptions_owner']
     )
+    // Held items, by owner and tenant (Stage 6, Task 1).
+    assert.sameMembers(
+      upgraded.inbox_digest_items.columns.map((c) => c.name),
+      [
+        'id',
+        'notifiable_type',
+        'notifiable_id',
+        'tenant_id',
+        'send_id',
+        'kind',
+        'channel',
+        'category',
+        'item_key',
+        'item_group',
+        'data',
+        'unless_read',
+        'in_inbox',
+        'digest_at',
+        'send_at',
+        'claimed_by',
+        'claimed_until',
+        'created_at',
+        'updated_at',
+      ]
+    )
+    assert.includeMembers(
+      upgraded.inbox_digest_items.indexes.map((i) => i.name),
+      ['inbox_digest_items_unique', 'inbox_digest_items_send_at', 'inbox_digest_items_owner']
+    )
   })
 
   // Fails if the alter migrations' down() leave anything behind (or fail),
@@ -285,7 +326,7 @@ test.group('lifecycle migration', (group) => {
       const { MigrationRunner } = await import('@adonisjs/lucid/migration')
       const down = new MigrationRunner(db, app, {
         direction: 'down',
-        step: 3,
+        step: 4,
         connectionName: 'primary',
       })
       await down.run()
@@ -295,6 +336,7 @@ test.group('lifecycle migration', (group) => {
       assert.isFalse(await db.connection().schema.hasTable('inbox_mutes'))
       assert.isFalse(await db.connection().schema.hasTable('inbox_preferences'))
       assert.isFalse(await db.connection().schema.hasTable('inbox_push_subscriptions'))
+      assert.isFalse(await db.connection().schema.hasTable('inbox_digest_items'))
     } finally {
       await teardownApp(app)
     }
@@ -389,6 +431,134 @@ test.group('push subscriptions table', (group) => {
       for (const index of rowsOf(result)) {
         assert.isAtMost(Number(index.bytes), 3072, index.name)
       }
+    } finally {
+      await teardownApp(app)
+    }
+  }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
+})
+
+// Stage 6, Task 1: the held items of digests (decisions 4 and 19).
+test.group('digest items table', (group) => {
+  group.each.timeout(30_000)
+
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    notifiable_type: 'users',
+    notifiable_id: '1',
+    tenant_id: '',
+    send_id: '0190a000-0000-7000-8000-000000000001',
+    kind: 'digest',
+    channel: 'mail',
+    category: 'team',
+    item_key: null,
+    item_group: null,
+    data: JSON.stringify({ title: 'Invite' }),
+    unless_read: false,
+    in_inbox: true,
+    digest_at: null,
+    send_at: new Date(),
+    claimed_by: null,
+    claimed_until: null,
+    created_at: new Date(),
+    updated_at: new Date(),
+    ...overrides,
+  })
+
+  // Fails if one send could be held twice on a channel (a retried job), in
+  // particular without a tenant, stored as '' so the key applies.
+  test('holds one row per owner, tenant, send and channel', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      await db.table('inbox_digest_items').insert(row())
+      await assert.rejects(() => db.table('inbox_digest_items').insert(row()))
+      // Another channel, tenant or send is another row.
+      await db.table('inbox_digest_items').insert(row({ channel: 'sms' }))
+      await db.table('inbox_digest_items').insert(row({ tenant_id: 'acme' }))
+      await db
+        .table('inbox_digest_items')
+        .insert(row({ send_id: '0190a000-0000-7000-8000-000000000002' }))
+      const count = await db.from('inbox_digest_items').count('* as total')
+      assert.equal(Number(count[0].total), 4)
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Fails if a time does not come back as written (decision 19): DATETIME
+  // has no session zone on MySQL and no 2038 end; the write and the read
+  // go through sqlDateTime and parseSqlDateTime, and through the model.
+  test('send_at comes back as the same instant, to the second', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const client = db.connection()
+      const instants = [
+        new Date(Date.UTC(2027, 2, 28, 1, 30)),
+        new Date(Date.UTC(2040, 0, 1)),
+        new Date(Date.UTC(2026, 11, 4, 17, 42, 59)),
+      ]
+      for (const [index, at] of instants.entries()) {
+        const sendId = `0190a000-0000-7000-8000-00000000010${index}`
+        await db.table('inbox_digest_items').insert(
+          row({
+            send_id: sendId,
+            send_at: sqlDateTime(client, at),
+            digest_at: sqlDateTime(client, at),
+            claimed_until: sqlDateTime(client, at),
+            // TIMESTAMP columns, like every table's: they end in 2038 on MySQL.
+            created_at: sqlDateTime(client, new Date()),
+            updated_at: sqlDateTime(client, new Date()),
+          })
+        )
+        const stored = await db.from('inbox_digest_items').where('send_id', sendId).firstOrFail()
+        for (const column of ['send_at', 'digest_at', 'claimed_until']) {
+          assert.equal(
+            parseSqlDateTime(client, stored[column])?.getTime(),
+            at.getTime(),
+            `${column} ${at.toISOString()}`
+          )
+        }
+        // A comparison with a JS-computed time finds it, a second later does not.
+        const due = await db
+          .from('inbox_digest_items')
+          .where('send_id', sendId)
+          .where('send_at', '<=', sqlDateTime(client, at))
+        assert.lengthOf(due, 1)
+        const early = await db
+          .from('inbox_digest_items')
+          .where('send_id', sendId)
+          .where('send_at', '<=', sqlDateTime(client, new Date(at.getTime() - 1000)))
+        assert.lengthOf(early, 0)
+        const item = await InboxDigestItem.findByOrFail('sendId', sendId)
+        assert.equal(item.sendAt.toMillis(), at.getTime())
+        assert.equal(item.digestAt!.toMillis(), at.getTime())
+        assert.deepEqual(item.data, { title: 'Invite' })
+        assert.strictEqual(item.unlessRead, false)
+        assert.strictEqual(item.inInbox, true)
+      }
+    } finally {
+      await teardownApp(app)
+    }
+  })
+
+  // Fails if an index of the table grows past what MySQL can index (3072
+  // bytes); the unique key is five columns, 436 characters, 1744 bytes.
+  test('its indexes fit in a MySQL index', async ({ assert }) => {
+    const { app, db } = await setupApp()
+    try {
+      const result = await db.rawQuery(
+        `select s.index_name as name, sum(c.character_octet_length) as bytes
+           from information_schema.statistics s
+           join information_schema.columns c
+             on c.table_schema = s.table_schema and c.table_name = s.table_name
+            and c.column_name = s.column_name
+          where s.table_schema = database() and s.table_name = 'inbox_digest_items'
+          group by s.index_name`
+      )
+      const indexes = rowsOf(result)
+      for (const index of indexes) {
+        assert.isAtMost(Number(index.bytes), 3072, index.name)
+      }
+      const unique = indexes.find((index) => index.name === 'inbox_digest_items_unique')
+      assert.equal(Number(unique?.bytes), (100 + 100 + 100 + 36 + 100) * 4)
     } finally {
       await teardownApp(app)
     }

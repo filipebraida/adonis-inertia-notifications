@@ -8,6 +8,7 @@ export default class extends BaseSchema {
   protected mutesTableName = 'inbox_mutes'
   protected preferencesTableName = 'inbox_preferences'
   protected pushTableName = 'inbox_push_subscriptions'
+  protected digestTableName = 'inbox_digest_items'
 
   async up() {
     this.schema.createTable(this.tableName, (table) => {
@@ -135,9 +136,50 @@ export default class extends BaseSchema {
         'inbox_push_subscriptions_owner'
       )
     })
+
+    // Messages held for a later send: a digest, a send that waits to see
+    // whether it is read (unlessReadWithin), a push that waits. One row per
+    // send and channel, by owner and tenant ('' without one).
+    this.schema.createTable(this.digestTableName, (table) => {
+      table.increments('id')
+      table.string('notifiable_type', 100).notNullable()
+      table.string('notifiable_id', 100).notNullable()
+      table.string('tenant_id', 100).notNullable().defaultTo('')
+      // The id the send stored its inbox row under (a v7 uuid).
+      table.specificType('send_id', 'char(36)').notNullable()
+      // digest, redeliver or push.
+      table.string('kind', 16).notNullable()
+      table.string('channel', 100).notNullable()
+      table.string('category', 100).nullable()
+      // The send's key and group, as long as the inbox table's columns.
+      table.string('item_key', 255).nullable()
+      table.string('item_group', 255).nullable()
+      // JSON read and written in JS, never queried.
+      table.jsonb('data').notNullable()
+      table.boolean('unless_read').notNullable().defaultTo(false)
+      table.boolean('in_inbox').notNullable().defaultTo(false)
+      // DATETIME on MySQL: no session zone, no 2038 end. Always compared
+      // with a time computed in JS, never the database's clock.
+      table.dateTime('digest_at').nullable()
+      table.dateTime('send_at').notNullable()
+      // The sender that claimed it, until when.
+      table.specificType('claimed_by', 'char(36)').nullable()
+      table.dateTime('claimed_until').nullable()
+      table.timestamp('created_at').notNullable()
+      table.timestamp('updated_at').notNullable()
+
+      // Four columns of 100 characters and one of 36: 1744 bytes on
+      // MySQL's utf8mb4, under its 3072-byte cap on an index key.
+      table.unique(['notifiable_type', 'notifiable_id', 'tenant_id', 'send_id', 'channel'], {
+        indexName: 'inbox_digest_items_unique',
+      })
+      table.index(['send_at'], 'inbox_digest_items_send_at')
+      table.index(['notifiable_type', 'notifiable_id', 'tenant_id'], 'inbox_digest_items_owner')
+    })
   }
 
   async down() {
+    this.schema.dropTable(this.digestTableName)
     this.schema.dropTable(this.pushTableName)
     this.schema.dropTable(this.preferencesTableName)
     this.schema.dropTable(this.mutesTableName)

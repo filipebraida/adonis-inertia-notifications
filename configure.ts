@@ -119,6 +119,32 @@ async function publishPush(
   })
 }
 
+/**
+ * Same for the table of held messages (digests): an app whose create
+ * migration predates it gets the migration that creates it, once.
+ */
+async function publishDigests(
+  command: Configure,
+  codemods: Codemods,
+  folder: string,
+  create: string,
+  published: string[]
+) {
+  const action = `create ${folder}/*_inbox_digest_items.ts`
+  if (published.some((file) => file.endsWith('_inbox_digest_items.ts'))) {
+    command.logger.action(action).skipped('already exists')
+    return
+  }
+  if (names(create, 'inbox_digest_items')) {
+    command.logger.action(action).skipped('the create migration already has it')
+    return
+  }
+  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_digest_items.stub', {
+    folder,
+    time: Date.now(),
+  })
+}
+
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
@@ -147,6 +173,7 @@ export async function configure(command: Configure) {
     await publishLifecycle(command, codemods, create.folder, contents, published)
     await publishPreferences(command, codemods, create.folder, contents, published)
     await publishPush(command, codemods, create.folder, contents, published)
+    await publishDigests(command, codemods, create.folder, contents, published)
   } else {
     await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
       folder: folders[0],

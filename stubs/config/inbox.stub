@@ -43,7 +43,8 @@ export default defineConfig({
   // literal texts), in display order. Each gets an unread count.
   // With preferences on, a category also takes a description, the
   // channels it offers (all by default), a group, locked (always sent, no
-  // switch) and optIn (off until the user turns it on). Without a
+  // switch), optIn (off until the user turns it on) and digest (with
+  // digests on, the user picks how often its mail arrives). Without a
   // preferences block, description and optIn are ignored, a channel or
   // group named here is a boot error, and locked still lets the category
   // through a mute and a pause.
@@ -138,4 +139,39 @@ export default defineConfig({
   // migrations hardcode 'inbox_push_subscriptions': if you change it here,
   // rename it there too.
   // pushTable: 'inbox_push_subscriptions',
+
+  // Each person's time zone, for digests and notification hours; else the
+  // zone their browser saved, else digests.timezone:
+  // timezoneOf: async (owner) => (await User.find(owner.id))?.timezone,
+
+  // Let users choose the hours they accept notifications in (each user
+  // turns them on): outside them new items arrive quietly and held mail
+  // waits. Ranges are 'HH:MM-HH:MM' in 24 h, at most 4 a day; a day left
+  // out starts at '07:00-22:00'. Needs luxon (npm install luxon). Off by default.
+  // notificationHours: {
+  //   days: { saturday: [], sunday: [] },
+  // },
+
+  // Digests: a category with digest: true sends its mail every hour, day or
+  // week in one message, as each user picks in the preferences table (which
+  // digests need). Run inbox.digests.sendDue() every minute: node ace
+  // inbox:digests:send from cron, or a scheduled job. Needs luxon (npm
+  // install luxon). url is the absolute base of the digest's links;
+  // notifiableOf gives the notifiable Facteur sends an owner's digest to
+  // (null forgets their held messages). Off by default.
+  // digests: {
+  //   url: env.get('APP_URL'),
+  //   notifiableOf: (owner) => User.find(owner.id),
+  //   channels: ['mail'],
+  //   frequencies: ['hourly', 'daily', 'weekly'],
+  //   time: '08:00',
+  //   weekday: 'monday',
+  //   timezone: 'UTC',
+  //   inboxUrl: null,
+  //   preferencesUrl: null,
+  // },
+
+  // Table of the messages held for a digest. The published migrations
+  // hardcode 'inbox_digest_items': if you change it here, rename it there too.
+  // digestTable: 'inbox_digest_items',
 })

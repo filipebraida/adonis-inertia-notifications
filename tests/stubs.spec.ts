@@ -47,6 +47,10 @@ test.group('stubs', () => {
     assert.include(output, "preferencesTableName = 'inbox_preferences'")
     assert.include(output, 'createTable(this.preferencesTableName')
     assert.include(output, 'dropTable(this.preferencesTableName)')
+    // And the held items of digests (Stage 6).
+    assert.include(output, "digestTableName = 'inbox_digest_items'")
+    assert.include(output, 'createTable(this.digestTableName')
+    assert.include(output, 'dropTable(this.digestTableName)')
   })
 
   // Fails if a migration stub ignores the folder configure picks: an app whose
@@ -62,6 +66,8 @@ test.group('stubs', () => {
       ['inbox_notifications', 'create_inbox_notifications_table'],
       ['inbox_lifecycle', 'inbox_lifecycle'],
       ['inbox_preferences', 'inbox_preferences'],
+      ['inbox_push_subscriptions', 'inbox_push_subscriptions'],
+      ['inbox_digest_items', 'inbox_digest_items'],
     ]) {
       const source = readFileSync(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
       const output = compile(source, { props: Object.keys(data) })(data)
@@ -84,6 +90,21 @@ test.group('stubs', () => {
     assert.include(output, '"to":"database/migrations/1700000000000_inbox_preferences.ts"')
     assert.include(output, 'createTable(this.tableName')
     assert.include(output, "tableName = 'inbox_preferences'")
+    assert.notInclude(output, 'inbox_notifications')
+    assert.notInclude(output, 'table.json(')
+  })
+
+  // Fails if the digest items stub stops rendering or loses its table: apps
+  // installed before digests get the table from it.
+  test('digest items migration stub renders its destination and creates only its table', async ({
+    assert,
+  }) => {
+    const source = await readFile(join(stubsRoot, 'make/migration/inbox_digest_items.stub'), 'utf8')
+    assert.notInclude(source, '`')
+    const output = render(source)
+    assert.include(output, '"to":"database/migrations/1700000000000_inbox_digest_items.ts"')
+    assert.include(output, 'createTable(this.tableName')
+    assert.include(output, "tableName = 'inbox_digest_items'")
     assert.notInclude(output, 'inbox_notifications')
     assert.notInclude(output, 'table.json(')
   })
@@ -140,6 +161,16 @@ test.group('stubs', () => {
     assert.include(output, "//     inbox: { label: 'In the app' },")
     assert.include(output, "account: { label: 'Account', locked: true }")
     assert.include(output, "// pause: { presets: [30, 60, 120, 'tomorrow'] },")
+    // Fails if the Stage 6 options are missing from the stub, or shown on.
+    assert.include(output, "// digestTable: 'inbox_digest_items'")
+    assert.include(output, '// timezoneOf: async (owner)')
+    assert.include(output, '// notificationHours: {')
+    assert.include(output, '// digests: {')
+    assert.include(output, "//   channels: ['mail'],")
+    assert.include(output, "//   time: '08:00',")
+    assert.include(output, '//   notifiableOf: (owner)')
+    assert.include(output, 'npm install luxon')
+    assert.include(output, 'inbox:digests:send')
     // Regression: tempura 0.4.1 (the engine Adonis uses) failed to compile this
     // stub while a comment in it contained backticks.
     assert.include(output, 'inbox:prune')

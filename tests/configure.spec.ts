@@ -218,6 +218,7 @@ test.group('configure', (group) => {
       assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
       assert.lengthOf(await published('_inbox_preferences.ts'), 0)
       assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
+      assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
     })
   }
 
@@ -269,6 +270,28 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_lifecycle.ts'), 1)
     assert.lengthOf(await published('_inbox_preferences.ts'), 1)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 1)
+    assert.lengthOf(await published('_inbox_digest_items.ts'), 1)
+  })
+
+  // Stage 6, Task 1: an app installed before digests (its create migration
+  // has every other table) gets the held items table, once.
+  test('publishes the digest items migration once for an app that has the other tables', async ({
+    assert,
+  }) => {
+    const lifecycle = await LIFECYCLE_CREATE
+    const create = lifecycle.replace(
+      "protected tableName = 'inbox_notifications'",
+      "protected tableName = 'inbox_notifications'\n  protected preferencesTableName = 'inbox_preferences'\n  protected pushTableName = 'inbox_push_subscriptions'"
+    )
+    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
+
+    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
+    const digests = await published('_inbox_digest_items.ts')
+    assert.lengthOf(digests, 1)
+    assert.isAbove(Number.parseInt(digests[0]), 1700000000000)
+    assert.include(await read(`database/migrations/${digests[0]}`), "'inbox_digest_items'")
   })
 
   // Fails if a new app gets the preferences migration on top of a create one
@@ -280,8 +303,10 @@ test.group('configure', (group) => {
     const [create] = await published('_create_inbox_notifications_table.ts')
     assert.include(await read(`database/migrations/${create}`), "'inbox_preferences'")
     assert.include(await read(`database/migrations/${create}`), "'inbox_push_subscriptions'")
+    assert.include(await read(`database/migrations/${create}`), "'inbox_digest_items'")
     assert.lengthOf(await published('_inbox_preferences.ts'), 0)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
+    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
   })
 
   // Fails if configure only looks in database/migrations: an app whose
@@ -303,6 +328,8 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
     assert.lengthOf(await published('_inbox_push_subscriptions.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
+    assert.lengthOf(await published('_inbox_digest_items.ts', MODULE_DIR), 1)
   })
 
   test('a new app with module folders gets the create migration in the first one', async ({
