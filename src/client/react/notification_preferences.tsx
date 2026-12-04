@@ -486,8 +486,10 @@ export function NotificationPreferences({
   const frequencyMenu = (category: string) => {
     const cell = frequencyCell(category, answer, labels, preferences.invalid)
     if (cell === null) return null
-    const reasonId = `${idBase}-frequency-${category}-reason`
-    const errorId = `${idBase}-frequency-${category}-error`
+    // An id part safe in an IDREF list, whatever the key holds (a space).
+    const part = category.replace(/[^\w-]/g, (c) => `_${c.codePointAt(0)!.toString(16)}_`)
+    const reasonId = `${idBase}-frequency-${part}-reason`
+    const errorId = `${idBase}-frequency-${part}-error`
     const described = [cell.reason && reasonId, cell.error && errorId].filter(Boolean).join(' ')
     return (
       <>

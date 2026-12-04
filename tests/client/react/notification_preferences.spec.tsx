@@ -1448,6 +1448,21 @@ test.group('NotificationPreferences | frequency', (group) => {
     )
   })
 
+  // Task 10 review m-10: fails if a category key with a space (or another
+  // character an IDREF list cannot hold) breaks the menu's description.
+  test('a category key with a space still ties the reason to its menu', async ({ assert }) => {
+    const { answer } = await boot()
+    const { root } = mount()
+    const spaced = digestTable({ mail: false, notificationHours: null })
+    spaced.categories[0] = { ...spaced.categories[0], key: 'billing plan' }
+    await answer(0, ok(spaced))
+    const menu = select(root, 'billing plan')!
+    const ids = menu.getAttribute('aria-describedby')!.split(' ')
+    assert.lengthOf(ids, 1)
+    assert.notMatch(ids[0], /\s/)
+    assert.deepEqual(describedBy(menu), ['Turn on Email to choose how often'])
+  })
+
   // Fails if the menu is not reached by Tab after the row's switches.
   test('keyboard: the menu comes after the row’s switches, a native select', async ({ assert }) => {
     const { answer } = await boot()

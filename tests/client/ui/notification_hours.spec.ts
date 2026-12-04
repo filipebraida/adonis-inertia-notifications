@@ -170,7 +170,6 @@ test.group('notification hours | view', (group) => {
         wholeDay: false,
         endText: '17:00',
         canRemove: true,
-        removeReason: null,
         removeLabel: 'Remove 09:00 to 17:00 on Monday',
         id: 'monday-0',
         startLabel: 'Monday, range 1: from',
@@ -210,8 +209,9 @@ test.group('notification hours | view', (group) => {
     assert.isTrue(view.days[1].canTurnOff)
     // Its switch says why it does nothing; the others have no reason.
     assert.equal(view.days[0].turnOffReason, 'At least one day keeps its hours.')
-    // Task 9 review I-1: the week's last range says why it has no remove.
-    assert.equal(view.days[0].ranges[0].removeReason, 'At least one day keeps its hours.')
+    // Task 10 review m-10: a lone range is turned off by its day's switch,
+    // which says why; the range itself carries no reason of its own.
+    assert.notProperty(view.days[0].ranges[0], 'removeReason')
     assert.isNull(view.days[1].turnOffReason)
     assert.isNull(
       hoursView(hours({ monday: ['09:00-17:00'], friday: ['09:00-17:00'] }), undefined, 'en')
@@ -284,7 +284,6 @@ test.group('notification hours | view', (group) => {
       [false, null],
       [false, null],
     ])
-    assert.isNull(view.days[4].ranges[0].removeReason)
     assert.isNull(view.days[4].turnOffReason)
   })
 

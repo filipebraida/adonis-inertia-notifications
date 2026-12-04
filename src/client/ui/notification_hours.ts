@@ -247,8 +247,6 @@ export interface HoursRangeView {
   endText: string
   /** Not the week's last range. */
   canRemove: boolean
-  /** Why it cannot be removed (`lastDay`); `null` while it can. */
-  removeReason: string | null
   /** Such as "Remove 09:00 to 17:00 on Monday". */
   removeLabel: string
   /**
@@ -399,7 +397,6 @@ export function hoursView(
             wholeDay,
             endText: wholeDay ? t('allDay') : overnight ? t('nextDay', { time: end }) : end,
             canRemove,
-            removeReason: canRemove ? null : t('lastDay'),
             removeLabel: t('removeLabel', { start, end, day: name }),
             id: `${day}-${index}`,
             startLabel: t('startLabel', { day: name, number: index + 1 }),
