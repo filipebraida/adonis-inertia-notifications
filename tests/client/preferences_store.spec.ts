@@ -1267,6 +1267,12 @@ test.group('preferences store | frequency', () => {
     await saving
     assert.equal(data().categories[0].frequency, 'daily')
     assert.lengthOf(failures, 0)
+    // Task 9 review m-1: not silent. The refusal is kept, by the zone, for
+    // the editor to say; the next frequency or hours change clears it.
+    assert.deepEqual(store.getState().invalid, {
+      timezone: { problem: 'invalid', message: 'The timezone field is invalid' },
+    })
+    void store.setNotificationHours({ enabled: true })
     assert.isUndefined(store.getState().invalid)
   })
 
@@ -1477,13 +1483,17 @@ test.group('preferences store | notification hours', () => {
       'hours:tuesday': { problem: 'tooMany', message: 'too many' },
       'hours': { problem: 'invalid', message: 'not a boolean' },
     })
+    // The table is read again (Task 9 review m-3).
+    assert.deepInclude(calls[2].req, { method: 'get' })
+    calls[2].resolve(ok(digestResponse({ enabled: true })))
+    await tick()
     // The empty week was replaced by the later error of the editor; alone it is `emptyWeek`.
     const second = store.setNotificationHours({ days: { monday: ['09:00-11:00'] } })
     // A new change of the hours clears the editor's errors and the day's own.
     assert.deepEqual(store.getState().invalid, {
       'hours:tuesday': { problem: 'tooMany', message: 'too many' },
     })
-    calls[2].resolve(refused({ field: 'notificationHours.days', message: 'empty week' }))
+    calls[3].resolve(refused({ field: 'notificationHours.days', message: 'empty week' }))
     await second
     assert.deepEqual(store.getState().invalid, {
       'hours:tuesday': { problem: 'tooMany', message: 'too many' },
@@ -1612,3 +1622,203 @@ test.group('preferences store | two tabs', () => {
     assert.lengthOf(b.failures, 0)
   })
 })
+
+// Task 9 review: m-3, m-6 and the missing tests of m-9.
+test.group('preferences store | hours, Task 9 review', () => {
+  // m-3: fails if a stale tab keeps its stale week after the server
+  // refused a change made on it (the error would contradict the screen).
+  test('a 422 on the hours reads the table again, so a stale week is replaced', async ({
+    assert,
+  }) => {
+    const { store, calls, data } = await setup(
+      digestResponse({
+        enabled: true,
+        days: { ...EMPTY_DAYS, monday: ['09:00-17:00'], tuesday: ['09:00-17:00'] },
+      })
+    )
+    // Another tab turned Tuesday off; this one turns Monday off.
+    const saving = store.setNotificationHours({ days: { monday: [] } })
+    calls[1].resolve(refused({ field: 'notificationHours.days', message: 'empty week' }))
+    await saving
+    assert.deepInclude(calls[2].req, { method: 'get', url: `${BASE}/preferences` })
+    calls[2].resolve(
+      ok(digestResponse({ enabled: true, days: { ...EMPTY_DAYS, monday: ['09:00-17:00'] } }))
+    )
+    await tick()
+    assert.deepEqual(data().notificationHours!.days, { ...EMPTY_DAYS, monday: ['09:00-17:00'] })
+    // The error stays until the next change: it explains why Monday is back.
+    assert.equal(store.getState().invalid?.hours?.problem, 'emptyWeek')
+  })
+
+  // m-3: fails if any refused save makes a read (a switch's 422 does not).
+  test('a refused frequency reads nothing again', async ({ assert }) => {
+    const { store, calls } = await setup(digestResponse())
+    const saving = store.setFrequency('billing', 'daily')
+    calls[1].resolve(refused({ field: 'frequencies.billing' }))
+    await saving
+    await tick()
+    assert.lengthOf(calls, 2)
+  })
+
+  // m-6: fails if the part of the hours the server refused is merged into a
+  // later valid change and sent again (both would go back).
+  test('a refused part is not sent again with a later change; one changed since is', async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse({ enabled: true }))
+    const first = store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    const second = store.setNotificationHours({ days: { tuesday: ['10:00-18:00'] } })
+    calls[1].resolve(refused({ field: 'notificationHours.days.monday.0', message: 'bad' }))
+    await tick()
+    const posts = () => calls.filter(({ req }) => req.method === 'post')
+    assert.deepEqual(posts()[1].req.data, {
+      notificationHours: { days: { tuesday: ['10:00-18:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    posts()[1].resolve(ok(digestResponse({ enabled: true, days: { tuesday: ['10:00-18:00'] } })))
+    await Promise.all([first, second])
+    assert.deepEqual(data().notificationHours!.days.monday, WEEK.monday)
+    assert.deepEqual(data().notificationHours!.days.tuesday, ['10:00-18:00'])
+    // The refused Monday is told (nothing newer of it), with its place.
+    assert.lengthOf(failures, 1)
+    assert.equal(store.getState().invalid?.['hours:monday']?.problem, 'range')
+
+    // A day changed again after the refused save is the user's new choice: sent.
+    const third = store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    const fourth = store.setNotificationHours({ days: { monday: ['11:00-12:00'] } })
+    posts()[2].resolve(refused({ field: 'notificationHours.days.monday.0' }))
+    await tick()
+    assert.deepEqual(posts()[3].req.data, {
+      notificationHours: { days: { monday: ['11:00-12:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    posts()[3].resolve(
+      ok(
+        digestResponse({
+          enabled: true,
+          days: { monday: ['11:00-12:00'], tuesday: ['10:00-18:00'] },
+        })
+      )
+    )
+    await Promise.all([third, fourth])
+    assert.deepEqual(data().notificationHours!.days.monday, ['11:00-12:00'])
+  })
+
+  // m-9: fails if an hours save that fails (not a 422) with a newer change
+  // queued tells the failure, or drops the queued change.
+  test('an hours save that fails with a newer change queued: the newer one is saved', async ({
+    assert,
+  }) => {
+    const { store, calls, data, failures } = await setup(digestResponse({ enabled: true }))
+    const first = store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    const second = store.setNotificationHours({ days: { tuesday: ['10:00-18:00'] } })
+    calls[1].resolve(failed)
+    await tick()
+    // The merged change (a 500 wrote nothing, and the user still wants Monday).
+    assert.deepEqual(calls[2].req.data, {
+      notificationHours: { days: { monday: ['09:00-10:00'], tuesday: ['10:00-18:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[2].resolve(
+      ok(
+        digestResponse({
+          enabled: true,
+          days: { monday: ['09:00-10:00'], tuesday: ['10:00-18:00'] },
+        })
+      )
+    )
+    await Promise.all([first, second])
+    assert.deepEqual(data().notificationHours!.days.monday, ['09:00-10:00'])
+    assert.lengthOf(failures, 0)
+  })
+
+  // m-9: fails if a 503 retry sends the newer edit early (two saves at once
+  // for one cell) or drops it.
+  test('a 503 retry with a newer edit queued: the retry, then the newer edit', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse({ enabled: true }))
+    const first = store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    calls[1].resolve(busy)
+    await tick()
+    const second = store.setNotificationHours({ days: { tuesday: ['10:00-18:00'] } })
+    assert.lengthOf(calls, 2)
+    clock.advance(BUSY_RETRY_MS)
+    await tick()
+    assert.deepEqual(calls[2].req.data, calls[1].req.data)
+    calls[2].resolve(ok(digestResponse({ enabled: true, days: { monday: ['09:00-10:00'] } })))
+    await tick()
+    assert.deepEqual(calls[3].req.data, {
+      notificationHours: { days: { tuesday: ['10:00-18:00'] } },
+      timezone: 'Europe/Lisbon',
+    })
+    calls[3].resolve(
+      ok(
+        digestResponse({
+          enabled: true,
+          days: { monday: ['09:00-10:00'], tuesday: ['10:00-18:00'] },
+        })
+      )
+    )
+    await Promise.all([first, second])
+    assert.deepEqual(data().notificationHours!.days.tuesday, ['10:00-18:00'])
+    assert.lengthOf(failures, 0)
+  })
+
+  // m-9: fails if a previous user's hours answer, or a busy wait, outlives a reset.
+  test('a reset during an hours save, and during a busy wait with a change queued', async ({
+    assert,
+  }) => {
+    const one = await setup(digestResponse())
+    const saving = one.store.setNotificationHours({ enabled: true })
+    one.store.reset()
+    one.store.hydrate(digestResponse())
+    one.calls[1].resolve(refused({ field: 'notificationHours.days', message: 'empty week' }))
+    await saving
+    assert.isFalse(one.data().notificationHours!.enabled)
+    assert.isUndefined(one.store.getState().invalid)
+    assert.lengthOf(one.failures, 0)
+
+    const two = await setup(digestResponse({ enabled: true }))
+    const first = two.store.setNotificationHours({ days: { monday: ['09:00-10:00'] } })
+    two.calls[1].resolve(busy)
+    await tick()
+    const second = two.store.setNotificationHours({ days: { tuesday: ['10:00-18:00'] } })
+    two.store.reset()
+    await Promise.all([first, second])
+    two.clock.advance(BUSY_RETRY_MS * 4)
+    await tick()
+    assert.lengthOf(
+      two.calls.filter(({ req }) => req.method === 'post'),
+      1
+    )
+    assert.lengthOf(two.failures, 0)
+  })
+
+  // m-9: fails if an hours save without an answer in time goes back without
+  // reading the truth, or a read with every part of the change is not "applied".
+  test('an hours save without an answer in time reads the preferences again', async ({
+    assert,
+  }) => {
+    const { store, calls, clock, data, failures } = await setup(digestResponse())
+    const saving = store.setNotificationHours({ enabled: true, days: { monday: ['09:00-10:00'] } })
+    clock.advance(1000)
+    await tick()
+    assert.deepInclude(calls[2].req, { method: 'get' })
+    assert.isTrue(data().notificationHours!.enabled)
+    calls[2].resolve(ok(digestResponse({ enabled: true, days: { monday: ['09:00-10:00'] } })))
+    await saving
+    assert.deepEqual(data().notificationHours!.days.monday, ['09:00-10:00'])
+    assert.lengthOf(failures, 0)
+  })
+})
+
+const EMPTY_DAYS = {
+  monday: [] as string[],
+  tuesday: [] as string[],
+  wednesday: [] as string[],
+  thursday: [] as string[],
+  friday: [] as string[],
+  saturday: [] as string[],
+  sunday: [] as string[],
+}

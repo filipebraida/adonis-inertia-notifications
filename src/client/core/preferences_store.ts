@@ -532,6 +532,38 @@ function placesOf(error: unknown, cell: Cell): Array<[string, PreferencesInvalid
   })
 }
 
+/** The server's text of a refused zone. */
+function zoneMessage(error: unknown): string {
+  const body = error instanceof InboxHttpError ? error.body : undefined
+  const [first] = isRecord(body) && Array.isArray(body.errors) ? body.errors : []
+  return isRecord(first) ? textOr(first.message, '') : ''
+}
+
+/**
+ * A queued change of the hours without the parts the server just refused
+ * (`refused`, unchanged since): they are not sent again. A part the user
+ * changed after the refused save is a new choice, and stays.
+ */
+function withoutRefused(
+  newest: NotificationHoursChange,
+  refused: NotificationHoursChange
+): { kept: NotificationHoursChange; dropped: boolean } {
+  const kept: NotificationHoursChange = {}
+  let dropped = false
+  if (newest.enabled !== undefined) {
+    if (newest.enabled === refused.enabled) dropped = true
+    else kept.enabled = newest.enabled
+  }
+  for (const [day, ranges] of Object.entries(newest.days ?? {}) as Array<
+    [InboxWeekday, string[]]
+  >) {
+    const sent = refused.days?.[day]
+    if (sent !== undefined && sameRanges(sent, ranges)) dropped = true
+    else kept.days = { ...kept.days, [day]: ranges }
+  }
+  return { kept, dropped }
+}
+
 /** Every error of a 422 names the zone alone. */
 function onlyZoneRefused(error: unknown): boolean {
   if (!(error instanceof InboxHttpError) || error.status !== 422) return false
@@ -718,6 +750,9 @@ export function createPreferencesStore(
         if (body.timezone !== undefined && onlyZoneRefused(error)) {
           body = { ...body }
           delete body.timezone
+          // Not silent: the hours and digests keep the zone saved before,
+          // which the editor says until the next frequency or hours change.
+          invalid = { ...invalid, timezone: { problem: 'invalid', message: zoneMessage(error) } }
           continue
         }
         throw error
@@ -729,6 +764,9 @@ export function createPreferencesStore(
     const current = generation
     const value = wanted.get(key)!.value
     let failure: unknown = null
+    // A 422 on the hours: the week shown may be stale (another tab), so the
+    // table is read again, and what was refused is not sent again.
+    let refusedHours = false
     try {
       const answer = normalize(await post(cell, value, current))
       if (current !== generation) return
@@ -769,12 +807,25 @@ export function createPreferencesStore(
         failure = error
         const places = placesOf(error, cell)
         if (places.length > 0) invalid = { ...invalid, ...Object.fromEntries(places) }
+        refusedHours =
+          cell.kind === 'hours' && error instanceof InboxHttpError && error.status === 422
       }
     }
-    const newest = wanted.get(key)?.value
+    let newest = wanted.get(key)?.value
+    // The refused parts of the hours leave the queued change; when some
+    // did, the refusal is the user's to hear (nothing newer replaced them).
+    let refusedDropped = false
+    if (refusedHours && newest !== undefined && newest !== value) {
+      const { kept, dropped } = withoutRefused(
+        newest as NotificationHoursChange,
+        value as NotificationHoursChange
+      )
+      newest = kept
+      refusedDropped = dropped
+    }
     // A newer choice of the cell reports for itself, or is what the server
     // has: only the newest choice's failure is told.
-    if (failure !== null && newest === value) opts.onFailure?.(failure)
+    if (failure !== null && (newest === value || refusedDropped)) opts.onFailure?.(failure)
     if (newest === value || newest === undefined) {
       wanted.delete(key)
     } else {
@@ -790,6 +841,7 @@ export function createPreferencesStore(
       else wanted.set(key, { cell, value: left })
     }
     show()
+    if (refusedHours) void load()
     if (wanted.has(key)) await send(cell, key)
   }
 
@@ -888,7 +940,7 @@ export function createPreferencesStore(
       ) {
         return Promise.resolve()
       }
-      clearInvalid([`frequency:${category}`])
+      clearInvalid([`frequency:${category}`, 'timezone'])
       return change({ kind: 'frequency', category }, frequency)
     },
     setNotificationHours(given) {
@@ -897,7 +949,7 @@ export function createPreferencesStore(
       const asked = hoursChange(hours, given)
       if (asked === null) return Promise.resolve()
       const cell: Cell = { kind: 'hours' }
-      clearInvalid(controlsOf(cell, asked))
+      clearInvalid([...controlsOf(cell, asked), 'timezone'])
       // On top of what of the hours is still being saved.
       const before = wanted.get(keyOf(cell))?.value as NotificationHoursChange | undefined
       const value: NotificationHoursChange = { ...before, ...asked }
