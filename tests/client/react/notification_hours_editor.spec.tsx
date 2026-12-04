@@ -386,6 +386,63 @@ test.group('NotificationHoursEditor', (group) => {
     assert.lengthOf(starts('monday'), 1)
   })
 
+  // Task 10 review m-1, m-9: fails if the refusal of a day that is off is
+  // shown but tied to no control (its switch is the only one there).
+  test('a refused day left off: its error is its switch’s description', async ({ assert }) => {
+    const { daySwitch, posts, day } = await editor(digestTable())
+    await act(async () => fireEvent.click(daySwitch('saturday')))
+    await act(async () => {
+      posts()[0].resolve(refused('notificationHours.days.saturday'))
+      await tick()
+    })
+    assert.equal(daySwitch('saturday').getAttribute('aria-checked'), 'false')
+    const error = day('saturday').querySelector('[data-inbox-hours-day-error]')!
+    assert.equal(error.getAttribute('role'), 'alert')
+    assert.include(describedBy(daySwitch('saturday')), error.textContent)
+  })
+
+  // Task 10 review m-1, m-9: fails if the editor's own error (hours on over
+  // an empty week) or a refused browser zone is not rendered, announced and
+  // tied to the hours switch.
+  test('the editor error and a refused zone: shown, announced, the switch’s description', async ({
+    assert,
+  }) => {
+    const empty = await editor(
+      digestTable({ notificationHours: { enabled: true, days: EMPTY_WEEK } })
+    )
+    const error = empty.$('[data-inbox-hours-error]')!
+    assert.equal(error.getAttribute('role'), 'alert')
+    assert.equal(
+      error.textContent,
+      'Keep hours on at least one day while notification hours are on.'
+    )
+    assert.include(describedBy(empty.main()), error.textContent)
+    cleanup()
+    getNotificationsClient()?.destroy()
+
+    const { daySwitch, posts, $, main } = await editor({ ...digestTable(), timezone: 'UTC' })
+    await act(async () => fireEvent.click(daySwitch('saturday')))
+    assert.property(posts()[0].req.data as object, 'timezone')
+    await act(async () => {
+      posts()[0].resolve(refused('timezone'))
+      await tick()
+    })
+    // Sent again without the zone, and the editor says the zone was kept.
+    assert.notProperty(posts()[1].req.data as object, 'timezone')
+    await act(async () => {
+      posts()[1].resolve(
+        ok({
+          ...digestTable({ notificationHours: hours({ saturday: ['09:00-17:00'] }) }),
+          timezone: 'UTC',
+        })
+      )
+      await tick()
+    })
+    const zone = $('[data-inbox-hours-zone-error]')!
+    assert.equal(zone.getAttribute('role'), 'alert')
+    assert.include(describedBy(main()), zone.textContent)
+  })
+
   // Task 10 review I-2: fails if a typed range the server refused (or a
   // save that failed) keeps showing while the focus stays in its day, is
   // sent again with the next edit, or goes back without a word.

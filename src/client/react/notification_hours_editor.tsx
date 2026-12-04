@@ -178,7 +178,11 @@ export function HoursEditor({
           // Not `disabled`: in the tab order, so its reason is heard.
           aria-disabled={!view.canEnable || undefined}
           aria-describedby={
-            [view.enableReason && enableReasonId, view.error && errorId]
+            [
+              view.enableReason && enableReasonId,
+              view.error && errorId,
+              view.zoneError && zoneErrorId,
+            ]
               .filter(Boolean)
               .join(' ') || undefined
           }
@@ -269,7 +273,13 @@ export function HoursEditor({
                   aria-checked={day.on}
                   aria-label={day.label}
                   aria-disabled={switchDisabled || undefined}
-                  aria-describedby={day.turnOffReason ? turnOffId : undefined}
+                  // A day that is off has no other control: its refusal is
+                  // the switch's to say (Task 10 review m-1).
+                  aria-describedby={
+                    [day.turnOffReason && turnOffId, !day.on && dayError && dayErrorId]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
                   data-inbox-hours-day-switch=""
                   className={cn(styles.switchClass, classes.switch)}
                   onClick={() => {
