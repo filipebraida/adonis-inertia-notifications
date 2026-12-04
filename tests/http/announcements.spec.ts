@@ -543,3 +543,84 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.isNotNull(row.read_at)
   })
 })
+
+test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (group) => {
+  group.each.teardown(async () => {
+    for (const server of servers.splice(0)) server.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // m-2. Fails if the fetch a realtime message triggers reads the scope or
+  // the announcement on a replica that has not replayed the publish yet: the
+  // tab would take the 404 as "not for me" and drop it for good.
+  test('an announcement is read on the primary', async ({ assert }) => {
+    const { db, get, publish } = await setup()
+    const a = await publish('just published')
+    const replica = replicaBehind(db, ['inbox_announcements'])
+    try {
+      const res = await get(`/${a}`)
+      assert.equal(res.status, 200)
+      assert.equal(res.body.item.id, a)
+    } finally {
+      replica.restore()
+    }
+  })
+
+  // m-2. Fails if the plain notification path pays a read on the primary.
+  test('a notification asks for no write connection', async ({ assert }) => {
+    const { db, get, notify, publish } = await setup()
+    await publish('live')
+    const n = await notify('mine')
+    const original = db.connection
+    let writes = 0
+    ;(db as any).connection = function (name?: string, options?: { mode?: string }) {
+      if (options?.mode === 'write') writes++
+      return original.call(db, name, options as never)
+    }
+    try {
+      const res = await get(`/${n}`)
+      assert.equal(res.status, 200)
+      assert.equal(writes, 0)
+    } finally {
+      delete (db as any).connection
+    }
+  })
+
+  // m-4. Fails if `open` of an unknown id builds a write client while
+  // announcements are off (nothing to read there).
+  test('open of an unknown id with announcements off asks for no write connection', async ({
+    assert,
+  }) => {
+    const { db, get } = await setup({ ...CONFIG, announcements: false })
+    const original = db.connection
+    let writes = 0
+    ;(db as any).connection = function (name?: string, options?: { mode?: string }) {
+      if (options?.mode === 'write') writes++
+      return original.call(db, name, options as never)
+    }
+    try {
+      const res = await get('/0192f1c0-7a3b-7c1e-9d4f-000000000077/open')
+      assert.equal(res.status, 404)
+      assert.equal(writes, 0)
+    } finally {
+      delete (db as any).connection
+    }
+  })
+
+  // m-3. Fails if an edit that moves an announcement to another tenant
+  // still answers the old tenant's people (who are told on their channel
+  // exactly so they fetch it and drop it).
+  test('moved to another tenant: a 404 to the old one, found in the new one', async ({
+    assert,
+  }) => {
+    const { get, manager, publish } = await setup()
+    const a = await publish('tenant news', { tenant: 'acme' })
+    const before = await get(`/${a}`, 'acme')
+    assert.equal(before.status, 200)
+    await manager.announcements.update(a, null, { tenant: 'beta' })
+    const old = await get(`/${a}`, 'acme')
+    assert.equal(old.status, 404)
+    const moved = await get(`/${a}`, 'beta')
+    assert.equal(moved.status, 200)
+  })
+})

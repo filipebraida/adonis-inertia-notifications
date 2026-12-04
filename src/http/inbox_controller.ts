@@ -15,7 +15,7 @@ import {
   E_INBOX_PREFERENCES_BUSY,
 } from '../errors.js'
 import type { AnnouncementScope } from '../announcements/visibility.js'
-import type { InboxManager, MarkAction } from '../inbox/inbox_manager.js'
+import type { InboxEntry, InboxManager, MarkAction } from '../inbox/inbox_manager.js'
 import { translatorOf } from '../i18n.js'
 import { isFieldTooLong, wholeSeconds } from '../inbox/inbox_query.js'
 import type {
@@ -131,10 +131,31 @@ export class InboxController {
     // also goes by previous ids, and the item answered carries the new id.
     // An announcement is found when the person sees it (decision 20: any
     // other id is a 404, whether it exists or not).
-    const scope = await this.manager.announcements.scopeFor(target)
-    const counts = await this.manager.counts(target, { scope })
-    const entry = await this.manager.findEntry(target, ctx.params.id, scope)
+    // A notification first (its previous ids too), on the default
+    // connection. Only an id that is none of the person's notifications is
+    // looked up as an announcement, on the primary: the fetch a realtime
+    // message triggers comes right after the publish, which a lagging
+    // replica would answer with a 404, and the tab would drop it for good.
+    const announcements = this.manager.announcements
+    let entry: InboxEntry | null = await this.manager.findEntry(target, ctx.params.id, null)
+    let scope: AnnouncementScope | null
+    if (entry) {
+      scope = await announcements.scopeFor(target)
+    } else {
+      scope = await announcements.scopeForAction(target)
+      const row =
+        scope === null
+          ? null
+          : await announcements.findVisible(
+              target,
+              ctx.params.id,
+              scope,
+              announcements.writeClient()
+            )
+      entry = row ? { kind: 'announcement', row } : null
+    }
     if (!entry) throw new HttpStop(404, 'Not found')
+    const counts = await this.manager.counts(target, { scope })
     const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
     // An announcement arrives with no quiet of its own: the person's pause
     // and hours, now, decide whether the client plays its alerts (decision 6).
@@ -641,12 +662,16 @@ export class InboxController {
    */
   async #openAnnouncement(ctx: HttpContext, target: NotifiableRef) {
     const scope = await this.#scope(target)
-    const row = await this.manager.announcements.findVisible(
-      target,
-      ctx.params.id,
-      scope,
-      this.manager.announcements.writeClient()
-    )
+    // The write client only when there is something to read (announcements on).
+    const row =
+      scope === null
+        ? null
+        : await this.manager.announcements.findVisible(
+            target,
+            ctx.params.id,
+            scope,
+            this.manager.announcements.writeClient()
+          )
     if (!row) throw new HttpStop(404, 'Not found')
     await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx), scope)
     return this.#redirect(ctx, row.data.url)
