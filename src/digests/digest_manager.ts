@@ -3,7 +3,7 @@
 import type { Logger } from '@adonisjs/core/logger'
 import type { EmitterService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
-import type { QueryClientContract } from '@adonisjs/lucid/types/database'
+import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import { v7 } from 'uuid'
 
 import type { Translator } from '../i18n.js'
@@ -25,7 +25,15 @@ import type {
   ResolvedInboxDigests,
 } from '../types.js'
 import type { InboxData } from '../wire.js'
-import { errorIds, silencedAt, whoOf, type QuietNow } from './hold.js'
+import {
+  digestAtOf,
+  errorIds,
+  heldFrequency,
+  sendAtOf,
+  silencedAt,
+  whoOf,
+  type QuietNow,
+} from './hold.js'
 import { InboxDigestNotification } from './inbox_digest_notification.js'
 import { buildDigest, type DigestSource } from './render.js'
 import type { ZoneMath } from './zone_math.js'
@@ -33,17 +41,28 @@ import type { ZoneMath } from './zone_math.js'
 /** For the package's tests: the seams of one `sendDue()` run. */
 export const DIGEST_TEST_HOOKS: unique symbol = Symbol('digestTestHooks')
 
-/** How many times the claim runs again after a deadlock (MySQL's range update). */
+/** How many times the claim (or a reschedule) runs again after a deadlock (MySQL's range update). */
 const CLAIM_ATTEMPTS = 5
+
+/** Ids per `UPDATE … WHERE id IN (…)` of a reschedule. */
+const MOVE_CHUNK = 500
+
+/**
+ * What changed that held items depend on (`reschedule()`): the
+ * categories whose frequency changed in the target's tenant, the person's
+ * zone, and their pause or hours. @internal
+ */
+export type HeldChange = { categories: string[]; timezone: boolean; quiet: boolean }
 
 /** What the sender needs of the inbox manager: its reads, its clock and its hooks. @internal */
 export type DigestHost = {
   now(): number
   zoneMath(): ZoneMath | null
-  /** The settings of the person's `('*', '*')` row of tenant `''`. */
+  /** The settings of the person's `('*', '*')` row of tenant `''`, read locked when `lock` (outside SQLite). */
   personSettings(
     client: QueryClientContract,
-    owner: NotifiableRef
+    owner: NotifiableRef,
+    lock?: boolean
   ): Promise<Record<string, unknown>>
   /** The pause running at `now` and the hours the person turned on. */
   quietOf(settings: Record<string, unknown>, now: number): QuietNow
@@ -123,6 +142,7 @@ export class DigestManager {
   #afterOwnersRead: (() => Promise<void>) | null = null
   #beforeClaim: ((attempt: number) => Promise<void>) | null = null
   #beforeForget: (() => Promise<void>) | null = null
+  #beforeMove: ((trx: TransactionClientContract) => Promise<void>) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -179,6 +199,9 @@ export class DigestManager {
       },
       beforeForget: (hook: (() => Promise<void>) | null) => {
         this.#beforeForget = hook
+      },
+      beforeMove: (hook: ((trx: TransactionClientContract) => Promise<void>) | null) => {
+        this.#beforeMove = hook
       },
     }
   }
@@ -269,6 +292,179 @@ export class DigestManager {
       }
     }
     return run
+  }
+
+  /**
+   * Moves the `send_at` of the target's held items after a change they
+   * depend on (REF `Digest::reschedule`), and answers how many moved. The
+   * package calls it once a preferences save, a pause or a resume is
+   * committed; an app calls it with `timezoneChanged` when its
+   * `timezoneOf` hook starts answering another zone (decision 5).
+   *
+   * - `{ category }`: that category's items in the target's tenant move to
+   *   the next digest of its frequency now (`instant`: out with the next
+   *   `sendDue()`), past a pause and into the hours.
+   * - `{ timezoneChanged: true }`: every item of the person, in every
+   *   tenant, moves to the next digest of its frequency in the zone now.
+   * - neither (a pause, a resume, a change of the hours): every item of
+   *   the person keeps its digest and goes at that digest, or now when it
+   *   came due already, past the pause and into the hours as they are now.
+   *
+   * Only `digest` items move, and never a row a sender claimed
+   * (`claimed_until` not past): its send is already decided. One `UPDATE`
+   * per new time, computed in JS, whose `WHERE` checks the claim again, so
+   * a claim made after the items were read wins over the move. Runs in a
+   * transaction that holds the person's settings row locked (outside
+   * SQLite), so two reschedules of one person, and a save of their pause,
+   * hours or zone, run one after the other, each from the state then
+   * saved. 0 without a query while digests are off.
+   */
+  async reschedule(
+    target: NotifiableRef,
+    options: { category?: string; timezoneChanged?: boolean } = {}
+  ): Promise<number> {
+    const timezone = options.timezoneChanged === true
+    return this.rescheduleChanges(target, {
+      categories: options.category === undefined ? [] : [options.category],
+      timezone,
+      quiet: options.category === undefined && !timezone,
+    })
+  }
+
+  /**
+   * `reschedule()` for several changes at once (a save may change
+   * frequencies and the hours together). @internal
+   */
+  async rescheduleChanges(target: NotifiableRef, change: HeldChange): Promise<number> {
+    const { digests, preferences } = this.config
+    if (digests === null || preferences === null) return 0
+    if (change.categories.length === 0 && !change.timezone && !change.quiet) return 0
+    const math = this.host.zoneMath()
+    if (math === null) return 0
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.db.transaction((trx) =>
+          this.#reschedule(trx, target, change, { digests, preferences, math })
+        )
+      } catch (error) {
+        if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
+      }
+    }
+  }
+
+  async #reschedule(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    change: HeldChange,
+    rules: {
+      digests: ResolvedInboxDigests
+      preferences: NonNullable<ResolvedInboxConfig['preferences']>
+      math: ZoneMath
+    }
+  ): Promise<number> {
+    const { digests, preferences, math } = rules
+    const table = this.config.digestTable
+    const now = new Date(this.host.now())
+    const stamp = sqlDateTime(trx, now)
+    const tenant = target.tenantId ?? ''
+    // The lock first: a save of this person's pause, hours or zone waits.
+    const settings = await this.host.personSettings(trx, target, true)
+    // Free of a live claim, as the sender's claim reads it.
+    const free = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
+      query.where((q: any) => q.whereNull('claimed_until').orWhere('claimed_until', '<', stamp))
+    const read = free(
+      trx
+        .from(table)
+        .where({ notifiable_type: target.type, notifiable_id: target.id, kind: 'digest' })
+    )
+    if (!change.timezone && !change.quiet) {
+      read.where('tenant_id', tenant).whereIn('category', change.categories)
+    }
+    const rows: Array<Record<string, unknown>> = await read
+      .orderBy('id')
+      .select('id', 'tenant_id', 'category', 'channel', 'digest_at', 'send_at')
+    if (rows.length === 0) return 0
+
+    const quiet = this.host.quietOf(settings, now.getTime())
+    let zone: Promise<string> | null = null
+    const zoneOf = () => (zone ??= this.host.zoneOf(target, settings))
+    const stored = new Map<string, Promise<StoredPreferences>>()
+    const storedOf = (tenantId: string) => {
+      let found = stored.get(tenantId)
+      if (found === undefined) {
+        const owner = {
+          type: target.type,
+          id: target.id,
+          tenantId: tenantId === '' ? null : tenantId,
+        }
+        found = this.host.storedPreferences(trx, owner)
+        stored.set(tenantId, found)
+      }
+      return found
+    }
+
+    const groups = new Map<string, { digestAt: string | null; sendAt: string; ids: number[] }>()
+    for (const row of rows) {
+      const category = (row.category as string | null) ?? null
+      const toNextDigest =
+        change.timezone ||
+        (row.tenant_id === tenant && category !== null && change.categories.includes(category))
+      let digestAt: Date | null
+      if (toNextDigest) {
+        const frequency = heldFrequency(
+          preferences,
+          digests,
+          await storedOf(String(row.tenant_id)),
+          category,
+          String(row.channel)
+        )
+        digestAt =
+          frequency === null || frequency === 'instant'
+            ? null
+            : digestAtOf(frequency, digests, await zoneOf(), math, now)
+      } else {
+        digestAt = parseSqlDateTime(trx, row.digest_at)
+      }
+      // The zone matters to the hours only.
+      const sendAt = sendAtOf(
+        quiet,
+        quiet.hours === null ? 'UTC' : await zoneOf(),
+        math,
+        digestAt,
+        now
+      )
+      const next = {
+        digestAt: digestAt === null ? null : sqlDateTime(trx, digestAt),
+        sendAt: sqlDateTime(trx, sendAt),
+      }
+      const was = parseSqlDateTime(trx, row.digest_at)
+      const before = {
+        digestAt: was === null ? null : sqlDateTime(trx, was),
+        sendAt: sqlDateTime(trx, parseSqlDateTime(trx, row.send_at)!),
+      }
+      if (next.digestAt === before.digestAt && next.sendAt === before.sendAt) continue
+      const key = JSON.stringify([next.digestAt, next.sendAt])
+      const group = groups.get(key) ?? { ...next, ids: [] }
+      group.ids.push(Number(row.id))
+      groups.set(key, group)
+    }
+    if (groups.size === 0) return 0
+
+    await this.#beforeMove?.(trx)
+    let moved = 0
+    for (const group of groups.values()) {
+      for (let start = 0; start < group.ids.length; start += MOVE_CHUNK) {
+        const ids = group.ids.slice(start, start + MOVE_CHUNK)
+        // The claim checked again here: one made since the read is left alone.
+        const updated = await free(trx.from(table).whereIn('id', ids)).update({
+          digest_at: group.digestAt,
+          send_at: group.sendAt,
+          updated_at: stamp,
+        })
+        moved += affected(updated)
+      }
+    }
+    return moved
   }
 
   /**

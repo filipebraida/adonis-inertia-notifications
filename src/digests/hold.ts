@@ -1,5 +1,6 @@
 // Adapted from inertiaui/notifications (src/Listeners/HoldForDigest.php, src/Digest.php), MIT, © Protone Media B.V.
-import type { NotifiableRef } from '../types.js'
+import { preferenceCategory, undecided, type StoredPreferences } from '../inbox/preferences.js'
+import type { NotifiableRef, ResolvedInboxDigests, ResolvedInboxPreferences } from '../types.js'
 import type { InboxDigestFrequency, InboxWeekday } from '../wire.js'
 import type { HoursDays } from './hours.js'
 import type { ZoneMath } from './zone_math.js'
@@ -64,9 +65,55 @@ export function holdDecision(input: {
   const { quiet, zone, schedule, math, now } = input
   const frequency = input.frequency ?? 'instant'
   if (frequency === 'instant' && !silencedAt(quiet, zone, math, now)) return null
-  const digestAt =
-    frequency === 'instant' ? null : math.nextDigestAt(frequency, schedule, zone, now)
-  return { kind: 'digest', digestAt, sendAt: math.quietEndsAt(quiet, zone, digestAt ?? now) }
+  const digestAt = digestAtOf(frequency, schedule, zone, math, now)
+  return { kind: 'digest', digestAt, sendAt: sendAtOf(quiet, zone, math, digestAt, now) }
+}
+
+/**
+ * The frequency a held channel of a category follows: the category's
+ * digest frequency where it offers that channel's column, else `null`
+ * (held only by a pause or the hours, as `instant`). The rule of
+ * `holdPlan()` at hold time and of `reschedule()` after a change.
+ */
+export function heldFrequency(
+  preferences: ResolvedInboxPreferences,
+  digests: ResolvedInboxDigests,
+  stored: StoredPreferences,
+  category: string | null,
+  channel: string
+): InboxDigestFrequency | null {
+  const entry = preferenceCategory(preferences, category)
+  if (entry === undefined || undecided(preferences, entry, channel) === true) return null
+  return stored.frequency(entry, digests)
+}
+
+/** The next digest of `frequency` after `now`; `null` for `instant` (or `null`). */
+export function digestAtOf(
+  frequency: InboxDigestFrequency | null,
+  schedule: { time: string; weekday: InboxWeekday },
+  zone: string,
+  math: ZoneMath,
+  now: Date
+): Date | null {
+  if (frequency === null || frequency === 'instant') return null
+  return math.nextDigestAt(frequency, schedule, zone, now)
+}
+
+/**
+ * When a held item may go out: its digest (`now` once that came, or
+ * without one), moved past the pause and into the hours (REF
+ * `DoNotDisturbSchedule::endsAt`). A digest that came due during a pause
+ * goes when the pause ends, not at the next digest.
+ */
+export function sendAtOf(
+  quiet: QuietNow,
+  zone: string,
+  math: ZoneMath,
+  digestAt: Date | null,
+  now: Date
+): Date {
+  const from = digestAt !== null && digestAt.getTime() > now.getTime() ? digestAt : now
+  return math.quietEndsAt(quiet, zone, from)
 }
 
 /** The owner as a log names it: identifiers only. */

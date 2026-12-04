@@ -88,6 +88,7 @@ import {
 } from '../define_config.js'
 import {
   errorIds,
+  heldFrequency,
   holdDecision,
   silencedAt,
   whoOf,
@@ -123,7 +124,7 @@ import {
 } from './preferences.js'
 import { serializeItem } from './serializer.js'
 import { PushManager } from '../push/push_manager.js'
-import { DigestManager } from '../digests/digest_manager.js'
+import { DigestManager, type HeldChange } from '../digests/digest_manager.js'
 import type { InboxThrottle } from './throttle.js'
 import type { ZoneMath } from '../digests/zone_math.js'
 
@@ -717,7 +718,7 @@ export class InboxManager {
     this.digests = new DigestManager(config, db, emitter, logger, {
       now: () => this.#now(),
       zoneMath: () => this.#zoneMath,
-      personSettings: (client, owner) => this.#personSettings(client, owner),
+      personSettings: (client, owner, lock) => this.#personSettings(client, owner, lock),
       quietOf: (settings, now) => this.#quietOf(settings, now),
       zoneOf: (owner, settings) => this.#zoneOf(owner, settings),
       storedPreferences: (client, owner) =>
@@ -2546,6 +2547,26 @@ export class InboxManager {
     return silencedAt(quiet, zone, this.#zoneMath, new Date(this.#now()))
   }
 
+  /**
+   * Moves the held items after a committed change (Task 7 of Stage 6).
+   * Fails open: an error is logged with identifiers only and never fails
+   * the save, pause or resume that is already saved; the items keep their
+   * time, and the sender checks the pause and the hours again when they
+   * come due. Without digests, nothing at all (no query).
+   */
+  async #rescheduleAfter(target: NotifiableRef, change: HeldChange) {
+    if (this.config.digests === null) return
+    try {
+      await this.digests.rescheduleChanges(target, change)
+    } catch (error) {
+      this.#logIds(
+        'error',
+        { owner: whoOf(target), err: errorIds(error) },
+        'adonis-inertia-notifications: moving the held digest items failed; they keep their send time'
+      )
+    }
+  }
+
   /** Logs through the app's logger, if any; a logger that throws is swallowed. */
   #logIds(level: 'error' | 'warn', fields: object, text: string) {
     try {
@@ -2905,6 +2926,13 @@ export class InboxManager {
       // A zone the app's hook answers outranks the one saved (decision 5).
       timezone: savedZoneNow !== null && (await this.#hookZone(target, { log: false })) === null,
     }
+    // Committed: the held items follow (Task 7), before the event, so its
+    // listeners see them moved. A failure is logged and never fails the save.
+    await this.#rescheduleAfter(target, {
+      categories: changed.frequencies,
+      timezone: changed.timezone,
+      quiet: changed.hours,
+    })
     const saved = cellCount > 0 || changed.frequencies.length > 0 || hours !== null
     if (!saved && savedZoneNow === null) return { stored, saved: false, changed }
 
@@ -3133,16 +3161,16 @@ export class InboxManager {
     const exempt = message === null || message.isCritical() || this.#isLocked(message)
     const verdicts: Record<string, boolean> = {}
     const pending: Array<[string, ResolvedPreferenceChannel]> = []
-    // Held channels, and whether the category's digest frequency applies to
-    // each: a pause and the hours hold every category but a locked one
-    // (decision 11), with no category, one outside the table or one that
-    // does not offer the column too; those wait as `instant` ones do.
-    const holdable = new Map<string, boolean>()
+    // Held channels: a pause and the hours hold every category but a locked
+    // one (decision 11), with no category, one outside the table or one
+    // that does not offer the column too; those wait as `instant` ones do
+    // (`heldFrequency()` says which frequency each follows).
+    const holdable = new Set<string>()
     for (const channel of coveredChannels(preferences)) {
       const decides = undecided(preferences, entry, channel)
       const column = coveringChannel(preferences, channel)
       if (!exempt && column !== undefined && digests.channels.includes(column.key)) {
-        holdable.set(channel, decides !== true)
+        holdable.add(channel)
       }
       if (decides === true) verdicts[channel] = true
       else pending.push([channel, decides])
@@ -3162,12 +3190,17 @@ export class InboxManager {
       const quiet = this.#quietOf(settings)
       const math = this.#zoneMath
       if (math === null) throw new Error('the time math is not loaded')
-      const frequency = entry === undefined ? null : stored.frequency(entry, digests)
-      const digestHeld = held.some((channel) => holdable.get(channel))
+      const frequencies = new Map(
+        held.map((channel) => [
+          channel,
+          heldFrequency(preferences, digests, stored, category, channel),
+        ])
+      )
       // The zone only when something depends on it: the app's hook runs
       // once, and not at all when no channel is held (Task 5 review m-8).
       const zone =
-        quiet.hours !== null || (digestHeld && frequency !== null && frequency !== 'instant')
+        quiet.hours !== null ||
+        [...frequencies.values()].some((frequency) => frequency !== null && frequency !== 'instant')
           ? await this.#zoneOf(owner, settings)
           : this.#defaultZone()
       const now = new Date(this.#now())
@@ -3176,7 +3209,7 @@ export class InboxManager {
       }
       for (const channel of held) {
         const decision = holdDecision({
-          frequency: holdable.get(channel) ? frequency : null,
+          frequency: frequencies.get(channel) ?? null,
           quiet,
           zone,
           schedule: digests,
@@ -3414,12 +3447,13 @@ export class InboxManager {
   }
 
   /** The settings of the person's `('*', '*')` row of tenant `''`; `{}` without it. */
-  async #personSettings(client: QueryClientContract, owner: NotifiableRef) {
-    const row = await client
+  async #personSettings(client: QueryClientContract, owner: NotifiableRef, lock = false) {
+    const query = client
       .from(this.config.preferencesTable)
       .where({ ...ownerScope(pauseOwner(owner)), category: ANY, channel: ANY })
       .select('settings')
-      .first()
+    if (lock && !isSqlite(client)) query.forUpdate()
+    const row = await query.first()
     return row ? readSettings(row.settings) : {}
   }
 
@@ -3551,6 +3585,8 @@ export class InboxManager {
       paused_until: end,
     }))
     if (previous !== null && activePause(previous, now)?.getTime() === time) return
+    if (this.config.pause)
+      await this.#rescheduleAfter(target, { categories: [], timezone: false, quiet: true })
     await this.#emit('inbox:paused', { target, until: new Date(time) })
     if (this.config.pause) await this.#changed(target, { action: 'pause', ids: [] }, exceptUid)
   }
@@ -3571,6 +3607,10 @@ export class InboxManager {
         ? null
         : { ...settings, paused_until: null }
     )
+    // Any end that was saved: the held items wait for no pause now.
+    if (this.config.pause && typeof previous?.paused_until === 'string') {
+      await this.#rescheduleAfter(target, { categories: [], timezone: false, quiet: true })
+    }
     if (previous === null || activePause(previous, now) === null) return false
     await this.#emit('inbox:resumed', { target })
     if (this.config.pause) await this.#changed(target, { action: 'resume', ids: [] }, exceptUid)
