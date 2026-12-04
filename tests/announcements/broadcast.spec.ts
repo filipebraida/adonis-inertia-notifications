@@ -171,6 +171,39 @@ test.group('announcements | told on the announcement channels', (group) => {
     assert.lengthOf(announcements(), before)
   })
 
+  // Task 5 review m-2. Fails if each nested write adds its own listener on
+  // the root (past 10, Node warns MaxListenersExceededWarning), or if one is
+  // left behind once the root settles.
+  for (const end of ['commit', 'rollback'] as const) {
+    test(`twelve nested publishes under one root share one listener (${end})`, async ({
+      assert,
+    }) => {
+      const { db, manager, announcements } = await setup()
+      const outer = await db.transaction()
+      const root = outer.knexClient as unknown as { listenerCount(event: string): number }
+      const start = root.listenerCount('query')
+      let during: number
+      try {
+        for (let i = 0; i < 12; i++) {
+          const inner = await outer.transaction()
+          await manager.announcements.publish(
+            InboxMessage.make(`Nested ${i}`).useTransaction(inner)
+          )
+          await inner.commit()
+        }
+        during = root.listenerCount('query')
+      } catch (error) {
+        await outer.rollback()
+        throw error
+      }
+      await outer[end]()
+      await new Promise((r) => setTimeout(r, 0))
+      assert.equal(during - start, 1)
+      assert.equal(root.listenerCount('query'), start)
+      assert.lengthOf(announcements(), end === 'commit' ? 12 : 0)
+    })
+  }
+
   test('a key published again sends nothing more', async ({ assert }) => {
     const { manager, announcements } = await setup()
     await manager.announcements.publish(InboxMessage.make('Once'), { key: 'k' })
