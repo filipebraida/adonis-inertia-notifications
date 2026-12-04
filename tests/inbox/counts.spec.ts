@@ -587,6 +587,40 @@ test.group('InboxManager | revision with announcements', (group) => {
     await changed('ended')
   })
 
+  // Task 2 review I-1: fails if an announcement I cannot see changes my
+  // revision (every client would reload, and learn that it exists).
+  test('an announcement for others going live or ending leaves my revision as it was', async ({
+    assert,
+  }) => {
+    const { manager, notify, publish, now, setNow } = await setupAnnouncements()
+    await notify(me)
+    const before = await manager.revision(me)
+    setNow(now() + 1000)
+    const end = secondAfter(now(), HOUR)
+    const forAdmins = await publish({ audience: 'admins', expiresAt: new Date(end) })
+    setNow(now() + 1000)
+    assert.equal(await manager.revision(me), before)
+    await manager.announcements.withdraw(forAdmins)
+    assert.equal(await manager.revision(me), before)
+  })
+
+  // Task 2 review m-1: fails if one announcement ending while another
+  // (published earlier) comes into my audience leaves the same revision.
+  test('one announcement ending while another joins moves it', async ({ assert }) => {
+    const { manager, notify, publish, now, setNow } = await setupAnnouncements()
+    const end = secondAfter(now(), HOUR)
+    await publish({ expiresAt: new Date(end) })
+    await publish({ audience: 'admins' })
+    // The newest stamp is the notification's, before and after.
+    await notify(me)
+    const before = await manager.revision(me)
+    setNow(end)
+    announcementAdmins.add('1')
+    const after = await manager.revision(me)
+    assert.isString(after)
+    assert.notEqual(after, before)
+  })
+
   test('is null only when both sides are empty', async ({ assert }) => {
     const { manager, publish } = await setupAnnouncements()
     assert.isNull(await manager.revision(me))

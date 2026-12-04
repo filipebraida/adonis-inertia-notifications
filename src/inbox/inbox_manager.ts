@@ -5170,6 +5170,8 @@ export class InboxManager {
           : [
               client.raw('0 AS side'),
               client.raw('MAX(CASE WHEN 1 = 0 THEN updated_at ELSE NULL END) AS changed'),
+              client.raw('MIN(CASE WHEN 1 = 0 THEN id ELSE NULL END) AS lowest'),
+              client.raw('MAX(CASE WHEN 1 = 0 THEN id ELSE NULL END) AS highest'),
             ])
       )
     if (read === null) {
@@ -5191,7 +5193,11 @@ export class InboxManager {
           client.raw('COUNT(archived_at) AS n_archived'),
           client.raw('COUNT(snoozed_until) AS n_snoozed'),
           client.raw('1 AS side'),
-          client.raw('MAX(state_changed_at) AS changed')
+          client.raw('MAX(state_changed_at) AS changed'),
+          // The two ends: an announcement ending while an older one comes
+          // into the audience leaves the counts and stamps as they were.
+          client.raw(`MIN(${this.config.announcementsTable}.id) AS lowest`),
+          client.raw(`MAX(${this.config.announcementsTable}.id) AS highest`)
         )
     )
     const own = rows.find((row) => Number(row.side) === 0)
@@ -5685,7 +5691,10 @@ function revisionOf(
   const newest = new Date(Math.max(...stamps.map((date) => date.getTime())))
   const [total, ...rest] = marks(own)
   const head = `${newest.toISOString()}#${total}.${rest.join('.')}`
-  return theirs === null ? head : `${head}~${marks(theirs).join('.')}`
+  // None seen: the Stage 6 string, whether or not announcements for others
+  // are live (they must not move it, nor tell that they exist).
+  if (theirs === null || Number(theirs.total ?? 0) === 0) return head
+  return `${head}~${marks(theirs).join('.')}.${theirs.lowest}.${theirs.highest}`
 }
 
 /** Ids are v7, so their string order is their time order, as SQL sorts them. */

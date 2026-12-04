@@ -1402,7 +1402,7 @@ test.group('shareInbox | announcements', (group) => {
     assert.deepEqual(calls, ['staff'])
     // The scope, the counts, the latest ids of each side and the revision.
     assert.lengthOf(statements, SHARED_STATEMENTS + 2, statements.join('\n'))
-    assert.match(value!.revision!, /~\d+\.\d+\.\d+\.\d+$/)
+    assert.match(value!.revision!, /~\d+\.\d+\.\d+\.\d+\.[\da-f-]{36}\.[\da-f-]{36}$/)
   })
 
   // Fails if the prop of an app without announcements reads more than in Stage 6.
