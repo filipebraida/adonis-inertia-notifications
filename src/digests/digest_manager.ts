@@ -877,13 +877,31 @@ export class DigestManager {
       await this.#retryLater(context, held)
       return
     }
-    if (notifiable === null || notifiable === undefined) {
-      // No one to send to any more (decision 21): the owner's items go.
+    if (notifiable === null) {
+      // No one to send to any more (decision 21): the owner's items go,
+      // said at warn so a mass forget is seen (final review I-1).
       const deleted = await context.client
         .from(this.config.digestTable)
         .where(ownerScope(owner))
         .delete()
       run.left += affected(deleted)
+      this.#log(
+        'warn',
+        { owner: whoOf(owner), forgotten: affected(deleted) },
+        'adonis-inertia-notifications: the "notifiableOf" hook answered null; the held items of that owner in that tenant are forgotten'
+      )
+      return
+    }
+    if (typeof notifiable !== 'object' && typeof notifiable !== 'function') {
+      // Only a strict null forgets (final review I-1): undefined is what a
+      // missing `return` gives, so it is a hook failure, tried again.
+      run.failed++
+      this.#log(
+        'error',
+        { owner: whoOf(owner), items: held.map((item) => item.id) },
+        `adonis-inertia-notifications: the "notifiableOf" hook answered ${notifiable === undefined ? 'undefined' : `a ${typeof notifiable}`}, neither a notifiable nor null; the digest waits for its next try. Answer null to forget the owner's held items`
+      )
+      await this.#retryLater(context, held)
       return
     }
 

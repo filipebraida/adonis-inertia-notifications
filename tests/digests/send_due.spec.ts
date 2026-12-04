@@ -541,6 +541,62 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, left: 3 })
     assert.lengthOf(await app.items(), 0)
     assert.lengthOf(app.mail.sent, 0)
+    // Final review I-1: a mass forget is seen, by identifiers only.
+    const forgot = app.logged.find((entry) => /forgotten/.test(String(entry.args[1])))
+    assert.equal(forgot?.level, 'warn')
+    assert.include(String(forgot?.args[1]), '"notifiableOf"')
+    assert.include(JSON.stringify(forgot?.args[0]), '"id":"1"')
+    assert.notInclude(JSON.stringify(app.logged), 'x.test')
+  })
+
+  // Final review I-1. Fails if a notifiableOf that answers undefined (a
+  // missing `return`) forgets the held mail as `null` does, or does it
+  // quietly: only a strict null forgets.
+  test('notifiableOf answering undefined keeps the items, logged, retried', async ({ assert }) => {
+    let slip = true
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: (who) => (slip ? (undefined as never) : person(who.id)),
+      })
+    )
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    app.logged.length = 0
+
+    assert.deepEqual(await app.sendDue(THURSDAY_8), {
+      owners: 1,
+      sent: 0,
+      left: 0,
+      failed: 1,
+      moved: 0,
+    })
+    const [claim] = await app.claims()
+    assert.deepEqual(claim, {
+      id: claim.id,
+      claimedBy: null,
+      claimedUntil: null,
+      sendAt: '2027-01-14T08:01:00.000Z',
+    })
+    const [error] = app.logged
+    assert.equal(error.level, 'error')
+    assert.include(String(error.args[1]), '"notifiableOf"')
+    assert.include(String(error.args[1]), 'undefined')
+
+    slip = false
+    assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 1 })
+    assert.lengthOf(await app.items(), 0)
+  })
+
+  // Final review I-1. Fails if an answer that is neither a notifiable nor
+  // null (a number, say) is sent to, or forgets the items.
+  test('notifiableOf answering a non-object keeps the items, logged', async ({ assert }) => {
+    const app = await sendApp(sendConfig({ notifiableOf: () => 0 as never }))
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 0, left: 0, failed: 1 })
+    assert.lengthOf(await app.items(), 1)
+    assert.lengthOf(app.mail.sent, 0)
   })
 
   // Fails if a throwing notifiableOf loses the items, keeps them claimed,
