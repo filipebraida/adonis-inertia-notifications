@@ -1317,6 +1317,18 @@ test.group('defineConfig | digests', () => {
       ['Asia/Kolkata', 'Asia/Kolkata'],
       // A valid IANA name (UTC-3, no daylight saving): accepted, a ruling.
       ['Etc/GMT+3', 'Etc/GMT+3'],
+      // Task 2 review M-1: every segment in its case, an alias included.
+      ['asia/kolkata', 'Asia/Kolkata'],
+      ['ASIA/CALCUTTA', 'Asia/Calcutta'],
+      ['Asia/Calcutta', 'Asia/Calcutta'],
+      ['america/port-au-prince', 'America/Port-au-Prince'],
+      ['antarctica/mcmurdo', 'Antarctica/McMurdo'],
+      ['africa/dar_es_salaam', 'Africa/Dar_es_Salaam'],
+      ['etc/gmt+3', 'Etc/GMT+3'],
+      ['etc/utc', 'Etc/UTC'],
+      ['gmt', 'GMT'],
+      ['us/eastern', 'US/Eastern'],
+      ['europe/kyiv', 'Europe/Kyiv'],
     ]) {
       assert.equal(canonicalTimeZone(given), canonical, given)
       assert.equal(

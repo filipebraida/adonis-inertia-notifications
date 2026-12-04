@@ -677,16 +677,59 @@ export const DEFAULT_HOURS_RANGES: readonly string[] = ['07:00-22:00']
 /** The shortest claim of a digest sender, in seconds. */
 const MIN_DIGEST_LEASE = 60
 
+/** The zones `Intl` lists and the names it accepts besides, by their lowercase spelling. */
+let zoneSpellings: Map<string, string> | null = null
+
+function knownSpelling(value: string): string | undefined {
+  if (zoneSpellings === null) {
+    zoneSpellings = new Map()
+    const listed =
+      typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+    for (const zone of [...listed, 'UTC', 'GMT', 'UCT', 'Etc/UTC', 'Etc/GMT', 'Etc/UCT']) {
+      zoneSpellings.set(zone.toLowerCase(), zone)
+    }
+  }
+  return zoneSpellings.get(value.toLowerCase())
+}
+
+/** Words that IANA writes in lowercase inside a name (`Port-au-Prince`, `Dar_es_Salaam`). */
+const LOWERCASE_WORDS = new Set(['au', 'es', 'of'])
+
 /**
- * A time zone as the runtime's `Intl` spells it (`utc` → `UTC`,
- * `america/sao_paulo` → `America/Sao_Paulo`; a name `Intl` maps to
- * another one, such as `Asia/Kolkata`, is kept), or `null` unless it is one
- * a person can live in: an IANA name the runtime knows, `UTC` included,
- * never a fixed offset such as `+03:00` (decision 5). The `Etc/GMT±N`
- * names are valid IANA names and stay accepted, though they have no
- * daylight saving (and their sign is inverted: `Etc/GMT+3` is UTC−3).
- * Store and compare the canonical spelling, so the same zone written two
- * ways is not seen as a change.
+ * The IANA case of a name `Intl` accepts but neither lists nor spells
+ * back (an alias it maps to another name): `Etc` and each word
+ * capitalised, a segment of up to 3 letters (`US`, `GMT`) in capitals, the
+ * `GMT±N` of `Etc` in capitals. Only for an input in one case; one in
+ * mixed case is kept as written.
+ */
+function aliasCase(value: string): string {
+  if (value !== value.toLowerCase() && value !== value.toUpperCase()) return value
+  return value
+    .split('/')
+    .map((segment) => {
+      const lower = segment.toLowerCase()
+      if (lower === 'etc') return 'Etc'
+      if (/^(gmt|utc)([+-]\d+)?$/.test(lower) || /^[a-z]{1,3}$/.test(lower)) {
+        return lower.toUpperCase()
+      }
+      return lower.replace(/[a-z]+/g, (word, index: number) =>
+        index > 0 && LOWERCASE_WORDS.has(word) ? word : word[0].toUpperCase() + word.slice(1)
+      )
+    })
+    .join('/')
+}
+
+/**
+ * A time zone in its IANA spelling (`utc` → `UTC`, `america/sao_paulo` →
+ * `America/Sao_Paulo`, `asia/kolkata` → `Asia/Kolkata`; a name `Intl` maps
+ * to another one, such as `Asia/Kolkata`, is kept as that name), or `null`
+ * unless it is one a person can live in: an IANA name the runtime knows,
+ * `UTC` included, never a fixed offset such as `+03:00` (decision 5). The
+ * `Etc/GMT±N` names are valid IANA names and stay accepted, though they
+ * have no daylight saving (and their sign is inverted: `Etc/GMT+3` is
+ * UTC−3). Two spellings of one zone through an alias (`Asia/Kolkata`,
+ * `Asia/Calcutta`) stay two strings: compare zones by what `Intl`
+ * resolves them to.
  */
 export function canonicalTimeZone(value: unknown): string | null {
   if (typeof value !== 'string' || value === '' || /^[+\-−\d]/.test(value)) return null
@@ -696,9 +739,10 @@ export function canonicalTimeZone(value: unknown): string | null {
   } catch {
     return null
   }
-  // Only the spelling: Node's ICU resolves some current names to older
-  // ones (`Asia/Kolkata` → `Asia/Calcutta`), and those stay as written.
-  return resolved.toLowerCase() === value.toLowerCase() ? resolved : value
+  // Node's ICU resolves some current names to older ones (`Asia/Kolkata`
+  // → `Asia/Calcutta`): the name given stays, only its case is fixed.
+  if (resolved.toLowerCase() === value.toLowerCase()) return resolved
+  return knownSpelling(value) ?? aliasCase(value)
 }
 
 /** Whether a value is a time zone a person can live in (see `canonicalTimeZone`). */
