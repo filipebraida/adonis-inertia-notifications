@@ -1,7 +1,11 @@
 import { test } from '@japa/runner'
 
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { setInboxRealtime, type InboxClock } from '../../src/client/core/inbox_store.ts'
+import {
+  fetchInboxItem,
+  setInboxRealtime,
+  type InboxClock,
+} from '../../src/client/core/inbox_store.ts'
 import type { AnnouncementMessage, InboxCounts, InboxItem } from '../../src/wire.ts'
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
@@ -214,6 +218,33 @@ test.group('Inbox store | announcements told in real time', () => {
     // Another edit brings me back: nothing of the 404 keeps it out.
     answer = ok({ item: announcement(B), counts: at(counts(2, 2), START + 20) })
     done = api.receiveAnnouncement(told(B, 'updated'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(state().items), [A, B, C])
+  })
+
+  // Task 5 review m-8. Fails if a 404 seen through an action's re-read (the
+  // generic item fetch) leaves a tombstone that keeps the announcement out
+  // when a later edit brings the person back into its audience.
+  test('a 404 on a generic fetch leaves nothing that hides it after a later edit', async ({
+    assert,
+  }) => {
+    let answer: HttpResponseLike = notFound
+    const { api, state, clock } = await loaded(
+      {
+        [`get ${BASE}/${B}`]: () => answer,
+        [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), START + 9) }),
+      },
+      { items: [item(A), announcement(B), item(C)] }
+    )
+    // An edit took me out of the audience; a reader of the item (an
+    // arrival listener, an action's re-read) fetched it then.
+    assert.isNull(await fetchInboxItem(api, B))
+    assert.notInclude(ids(state().items), B)
+
+    // Another edit brings me back.
+    answer = ok({ item: announcement(B), counts: at(counts(2, 2), START + 20) })
+    const done = api.receiveAnnouncement(told(B, 'updated'))
     clock.advance(SECOND)
     await done
     assert.deepEqual(ids(state().items), [A, B, C])

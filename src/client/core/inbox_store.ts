@@ -2474,6 +2474,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return 'failed'
     }
     if (epoch !== startEpoch || destroyed) return 'failed'
+    // A 404 an earlier reader got (the generic fetch tombstones it) is
+    // over: an edit brought the person back into its audience, and the
+    // server says so now (Task 5 review m-8).
+    if (notFound.has(id)) {
+      notFound.delete(id)
+      for (const v of views.values()) v.tombstones.delete(id)
+    }
     // An answer without counts (a hand-written route) places the item only.
     const hasCounts = typeof res.counts === 'object' && res.counts !== null
     if (hasCounts) {
