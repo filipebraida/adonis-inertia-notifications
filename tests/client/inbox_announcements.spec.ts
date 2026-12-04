@@ -477,6 +477,58 @@ test.group('Inbox store | announcements without their broadcast', () => {
   })
 })
 
+test.group('Inbox store | an action on an announcement no longer shown', () => {
+  // Final review B, I-2. Fails if an action on an announcement the server
+  // no longer shows the person (withdrawn, out of the audience, category
+  // off: all a 404) puts the row back with an error instead of letting it
+  // go quietly and reading the counts, as a `withdrawn` message does.
+  for (const [name, act, url] of [
+    ['read', 'read', 'read'],
+    ['remove', 'remove', 'delete'],
+  ] as const) {
+    test(`${name}: a 404 whose re-read is a 404 drops the row, no error`, async ({ assert }) => {
+      const { api, state, urls } = await loaded(
+        {
+          [`post ${BASE}/${ANN}/${url}`]: notFound,
+          [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), START + 9) }),
+        },
+        { items: [announcement(ANN), item(A)], counts: at(counts(2, 2), START) }
+      )
+      await api[act](ANN)
+      assert.deepEqual(ids(state().items), [A])
+      assert.equal(state().counts.unread, 1)
+      assert.isNull(state().actionError)
+      assert.includeMembers(urls(), [`get ${BASE}/${ANN}`, `get ${BASE}/counts`])
+    })
+  }
+
+  // Fails if a 404 of an action the server refuses on a shown announcement
+  // (complete, mute: decision 8) drops the row or hides the error.
+  test('a 404 whose re-read finds it: put back, the error kept', async ({ assert }) => {
+    const { api, state } = await loaded(
+      {
+        [`post ${BASE}/${ANN}/read`]: notFound,
+        [`get ${BASE}/${ANN}`]: ok({ item: announcement(ANN) }),
+        [`get ${BASE}/counts`]: ok({ counts: at(counts(2, 2), START + 9) }),
+      },
+      { items: [announcement(ANN), item(A)], counts: at(counts(2, 2), START) }
+    )
+    await api.read(ANN)
+    assert.deepEqual(ids(state().items), [ANN, A])
+    assert.isNull(state().items[0].readAt)
+    assert.isNotNull(state().actionError)
+  })
+
+  // Fails if a 404 on a notification's action changes from what it was.
+  test('a 404 on a notification: put back with the error, as before', async ({ assert }) => {
+    const { api, state, urls } = await loaded({ [`post ${BASE}/${A}/read`]: notFound })
+    await api.read(A)
+    assert.deepEqual(ids(state().items), [A, B])
+    assert.isNotNull(state().actionError)
+    assert.notInclude(urls(), `get ${BASE}/counts`)
+  })
+})
+
 test.group('Inbox store | announcements end', () => {
   // Fails if an ended announcement stays in a list (the archive and the
   // snoozed list too) or in the counts, or if its end reloads a list.

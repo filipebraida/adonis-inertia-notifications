@@ -2862,6 +2862,42 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         return false
       }
+      // A 404 on announcements: the server may no longer show them to this
+      // person (withdrawn, out of the audience, category off; decision 20),
+      // which nothing told this tab. Each is read again: gone everywhere,
+      // they leave the lists quietly and the counts are read, as for a
+      // `withdrawn` message (a removal then did what was asked). One the
+      // server still shows refused the action itself: the error stands.
+      // Final review B, I-2.
+      if (
+        !unknown &&
+        typeof error === 'object' &&
+        error !== null &&
+        isNotFound(error) &&
+        steps.size > 0 &&
+        [...steps.keys()].every((id) => originals.some((o) => o.id === id && isAnnouncement(o)))
+      ) {
+        const asked = [...steps.keys()]
+        supersede(asked)
+        const copies = await Promise.all(asked.map((id) => fetchItem(id)))
+        if (
+          epoch === startEpoch &&
+          !destroyed &&
+          asked.every((id, i) => copies[i] === null && notFound.has(id))
+        ) {
+          close(true)
+          for (const id of asked) dropAnnouncement(id)
+          try {
+            const fresh = await http.counts()
+            if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
+          } catch {
+            // Counts stay as they are until the next server answer.
+          }
+          armWake()
+          // Nothing is left to try again (the seen tracker, a batch).
+          return true
+        }
+      }
       // No copy takes the failed steps from here on. The rows put back
       // below are the ones from before the action, which is not enough for
       // an item something else touched meanwhile: a copy fetched and placed
