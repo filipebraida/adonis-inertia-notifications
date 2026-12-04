@@ -1,10 +1,14 @@
 import { test } from '@japa/runner'
+import { Notification } from '@facteurjs/core/types'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { parseSqlDateTime, sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { INBOX_TEST_HOOKS, MARK_CRITICAL } from '../../src/inbox/internal.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
+import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import { pushApp, type PushApp } from '../push/push_app.js'
+import { closeHoldApps } from './hold_app.js'
+import { Note, person, SEND, sendApp, sendConfig } from './send_app.js'
 
 /**
  * `unlessReadWithin(minutes, channels)` (Task 8 of Stage 6, decision 8),
@@ -349,5 +353,377 @@ test.group('unlessReadWithin | push', (group) => {
       []
     )
     assert.deepEqual(await items(), [])
+  })
+})
+
+export interface ReplyParams {
+  n: number
+  wait?: number
+  key?: string
+  category?: string
+  at?: unknown
+  fail?: boolean
+}
+
+/** The app's own class: the inbox at once, the mail only if still unread after `wait` minutes. */
+export class Reply extends withInboxRules(Notification<any, ReplyParams>) {
+  static options = {
+    name: 'reply',
+    category: 'billing',
+    deliverBy: { inbox: true, mail: true } as Record<string, boolean>,
+  }
+
+  static built = 0
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Reply {n}', { n: this.params.n })
+      .type('reply')
+      .category(this.params.category ?? 'billing')
+      .unlessReadWithin(this.params.wait ?? 30, ['mail'])
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+
+  asMailMessage() {
+    Reply.built++
+    if (this.params.fail) throw new Error(`SMTP refused for 1@x.test: Reply ${this.params.n}`)
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
+/** The same, under a name `digests.redeliver` does not list. */
+export class Unlisted extends Reply {
+  static options = { ...Reply.options, name: 'unlisted' }
+}
+
+/** Facteur's `critical`: never waits. */
+export class UrgentReply extends Reply {
+  static options = { ...Reply.options, name: 'urgent-reply', critical: true }
+}
+
+const REDELIVER = sendConfig({ redeliver: { reply: async () => ({ default: Reply }) } })
+const mine = { type: 'users', id: '1', tenantId: null }
+
+async function mailWaits(config = REDELIVER) {
+  const app = await sendApp(config, { now: TEN })
+  const send = (params: ReplyParams, Class: typeof Reply = Reply) =>
+    app.facteur.notification(Class).params(params).to(person('1')).send()
+  const subjects = () => app.mail.sent.map((sent) => (sent.message as { subject: string }).subject)
+  const logText = () => app.logged.map((entry) => JSON.stringify(entry.args)).join('\n')
+  return { ...app, send, subjects, logText }
+}
+
+test.group('unlessReadWithin | mail', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if the mail goes at once, or waits as anything but a `redeliver`
+  // item naming the class, its params and tenant, due when the wait ends.
+  test('a waiting mail is held as a redeliver item, due when the wait ends', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    assert.deepEqual(app.subjects(), [])
+    const [row] = await app.rows()
+    const items = await app.items()
+    assert.lengthOf(items, 1)
+    assert.deepInclude(items[0], {
+      sendId: row.id,
+      kind: 'redeliver',
+      channel: 'mail',
+      category: 'billing',
+      unlessRead: true,
+      inInbox: true,
+      rowStored: true,
+      data: { notification: 'reply', params: { n: 1 }, tenantId: null },
+      sendAt: '2027-01-13T10:30:00.000Z',
+    })
+  })
+
+  // The clock test of the plan. Fails if the mail goes before the wait
+  // ends; if it is not the app's own class, sent once, through mail only;
+  // or if the inbox gets it again or it is held again.
+  test('still unread: nothing at 29 minutes; at 31 the class goes once, by mail only', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    Reply.built = 0
+
+    assert.include(await app.sendDue('2027-01-13T10:29:00Z'), { owners: 0 })
+    assert.deepEqual(app.subjects(), [])
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { owners: 1, sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.equal(Reply.built, 1)
+    assert.deepEqual((app.mail.sent[0].targets as { to: string }).to, '1@x.test')
+    assert.lengthOf(await app.rows(), 1)
+    assert.deepEqual(await app.items(), [])
+    assert.deepEqual(app.digests(), [])
+
+    assert.include(await app.sendDue('2027-01-13T11:00:00Z'), { owners: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Decision 8: fails if the re-sent class is held again (here the person
+  // switched the category to a daily digest during the wait).
+  test('the class sent again is not held again', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    await app.manager.savePreferences(mine, { frequencies: { billing: 'daily' } })
+
+    await app.sendDue('2027-01-13T10:31:00Z')
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+  })
+
+  // REF DeliveryTest: fails if the mail of a row read during the wait goes.
+  test('read before the wait ends: nothing sent, the item gone', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    const [row] = await app.rows()
+    await app.manager.mark(mine, [row.id], 'read')
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 1 })
+    assert.deepEqual(app.subjects(), [])
+    assert.deepEqual(await app.items(), [])
+  })
+
+  // REF sending-notifications.md:114: seeing or archiving is no reading.
+  // Fails if an archived, seen or snoozed row stops its mail.
+  test('archived, seen or snoozed meanwhile: the mail still goes', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    await app.send({ n: 2 })
+    await app.send({ n: 3 })
+    const [one, two, three] = await app.rows()
+    await app.manager.mark(mine, [one.id], 'archive')
+    await app.manager.mark(mine, [two.id], 'seen')
+    await app.manager.snooze(mine, [three.id], new Date(Date.now() + 3600_000))
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 3 })
+    assert.sameMembers(app.subjects(), ['Reply 1', 'Reply 2', 'Reply 3'])
+  })
+
+  // REF ApplyDeliveryRules:80-87: fails if the mail of a removed row goes.
+  test('removed or retracted meanwhile: nothing sent', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    await app.send({ n: 2, key: 'k' })
+    const [one] = await app.rows()
+    await app.manager.mark(mine, [one.id], 'delete')
+    await app.manager.retract(mine, 'k')
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 2 })
+    assert.deepEqual(app.subjects(), [])
+  })
+
+  // REF ApplyDeliveryRules: a later send with the key supersedes. Fails if
+  // the first mail goes, or the later one does not go at its own time.
+  test('replaced by its key meanwhile: only the later mail goes, at its time', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, key: 'k' })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.send({ n: 2, key: 'k' })
+    assert.lengthOf(await app.rows(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, left: 1 })
+    assert.deepEqual(app.subjects(), [])
+    assert.include(await app.sendDue('2027-01-13T10:41:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 2'])
+  })
+
+  // Review Focus 5: fails if a mail due during a pause goes, or does not
+  // go when the pause ends.
+  test('a pause during the wait pushes the mail to its end', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    await app.pauseUntil('2027-01-13T12:00:00Z')
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, moved: 1 })
+    assert.include(await app.sendDue('2027-01-13T11:59:00Z'), { owners: 0 })
+    assert.include(await app.sendDue('2027-01-13T12:00:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Fails if a mail sent during a pause waits only for its minutes, not
+  // also for the end of the pause.
+  test('sent during a pause: the item waits for the later of the wait and the pause', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.pauseUntil('2027-01-13T12:00:00Z')
+    await app.send({ n: 1 })
+    const [item] = await app.items()
+    assert.equal(item.kind, 'redeliver')
+    assert.equal(item.sendAt, '2027-01-13T12:00:00.000Z')
+  })
+
+  // Review Focus 5, Task 7's reschedule: fails if a resume during the wait
+  // leaves the mail at the old pause end instead of the end of its wait,
+  // or if a frequency change sends it into a digest.
+  test('a resume during the wait brings the mail back to the end of its wait', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.pauseUntil('2027-01-13T12:00:00Z')
+    await app.send({ n: 1 })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.manager.resume(mine)
+    await app.manager.setPreferences(mine, { frequencies: { billing: 'daily' } })
+    const [item] = await app.items()
+    assert.deepInclude(item, {
+      kind: 'redeliver',
+      digestAt: '2027-01-13T10:30:00.000Z',
+      sendAt: '2027-01-13T10:30:00.000Z',
+    })
+    assert.include(await app.sendDue('2027-01-13T10:30:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Decision 8: fails if an unregistered class waits (it could never be
+  // sent again) or goes silently; the log names the class and the channel only.
+  test('a class missing from digests.redeliver mails at once, and the logger says how to fix it', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 }, Unlisted)
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+    const warning = app.logged.find((entry) => String(entry.args[1]).includes('unlessReadWithin'))
+    assert.exists(warning)
+    assert.match(String(warning!.args[1]), /digests\.redeliver/)
+    assert.match(String(warning!.args[1]), /"unlisted"/)
+    assert.deepInclude(warning!.args[0] as object, { notification: 'Unlisted', channel: 'mail' })
+    assert.notInclude(app.logText(), 'Reply 1')
+  })
+
+  // Decision 8: fails if params that JSON changes are held (the class
+  // would be sent again with other params) or logged.
+  test('params that do not survive JSON mail at once, and the logger says why', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, at: new Date('2027-01-13T09:00:00Z') })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+    const warning = app.logged.find((entry) => String(entry.args[1]).includes('JSON'))
+    assert.exists(warning)
+    assert.notInclude(app.logText(), '2027-01-13T09')
+  })
+
+  // Decision 8 and decision 3: fails if, without digests, the mail is held
+  // or goes silently.
+  test('without digests the mail goes at once, and the logger says why', async ({ assert }) => {
+    const app = await mailWaits({ ...SEND, digests: false })
+    await app.send({ n: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    const warning = app.logged.find((entry) => String(entry.args[1]).includes('unlessReadWithin'))
+    assert.exists(warning)
+    assert.match(String(warning!.args[1]), /"digests"/, String(warning!.args[1]))
+  })
+
+  // Review Focus 4: fails if a critical class waits.
+  test('a critical class never waits', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 }, UrgentReply)
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+    assert.deepEqual(await app.items(), [])
+  })
+
+  // Fails if a category's daily digest does not take the waiting mail,
+  // marked unless_read, at the first digest after the wait; or keeps it once read.
+  test('a daily digest takes the waiting mail, and leaves it out once read', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.manager.savePreferences(mine, { frequencies: { billing: 'daily' } })
+    await app.send({ n: 1 })
+    await app.send({ n: 2 })
+    const items = await app.items()
+    assert.deepEqual(
+      items.map((item) => [item.kind, item.unlessRead, item.digestAt]),
+      [
+        ['digest', true, '2027-01-14T08:00:00.000Z'],
+        ['digest', true, '2027-01-14T08:00:00.000Z'],
+      ]
+    )
+    const [one] = await app.rows()
+    await app.manager.mark(mine, [one.id], 'read')
+
+    assert.include(await app.sendDue('2027-01-14T08:00:00Z'), { sent: 1, left: 1 })
+    const [digest] = app.digests()
+    assert.equal(digest.digest.count, 1)
+  })
+
+  // Fails if a wait longer than the time to the next digest lets the digest
+  // take the mail before the wait ends.
+  test('a wait past the next digest takes the digest after it', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.manager.savePreferences(mine, { frequencies: { billing: 'hourly' } })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.send({ n: 1, wait: 60 })
+    const [item] = await app.items()
+    assert.equal(item.digestAt, '2027-01-13T12:00:00.000Z')
+  })
+
+  // Fails if two senders at once send the mail twice.
+  test('two senders at once send it once', async ({ assert }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1 })
+    const at = new Date('2027-01-13T10:31:00Z')
+    await Promise.all([
+      app.manager.digests.sendDue({ now: at }),
+      app.manager.digests.sendDue({ now: at }),
+    ])
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Fails if a class that throws when sent again loses the mail, or keeps
+  // it claimed; the log carries identifiers only.
+  test('the class throwing when sent again: kept, tried again 1 minute later', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, fail: true })
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 0, failed: 1 })
+    const [claim] = await app.claims()
+    assert.deepEqual(
+      { by: claim.claimedBy, at: claim.sendAt },
+      { by: null, at: '2027-01-13T10:32:00.000Z' }
+    )
+    assert.notInclude(app.logText(), '1@x.test')
+    assert.notInclude(app.logText(), 'Reply 1')
+  })
+
+  // Fails if a registry entry that cannot be loaded loses the mail.
+  test('a registry entry that fails to load: kept and tried again', async ({ assert }) => {
+    let broken = true
+    const app = await mailWaits(
+      sendConfig({
+        redeliver: {
+          reply: async () => {
+            if (broken) throw new Error('cannot find module')
+            return { default: Reply }
+          },
+        },
+      })
+    )
+    await app.send({ n: 1 })
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { failed: 1 })
+    broken = false
+    assert.include(await app.sendDue('2027-01-13T10:32:00Z'), { sent: 1 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Off = zero cost: fails if a send that does not wait touches the held items.
+  test('a mail that does not wait reads and writes nothing new', async ({ assert }) => {
+    const app = await mailWaits()
+    const sql = await app.statements(() =>
+      app.facteur.notification(Note).params({}).to(person('1')).send()
+    )
+    assert.deepEqual(app.subjects(), ['A note, sent at once'])
+    assert.deepEqual(
+      sql.filter((query) => query.includes(app.manager.config.digestTable)),
+      []
+    )
   })
 })

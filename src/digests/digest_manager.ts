@@ -37,6 +37,7 @@ import {
   type QuietNow,
 } from './hold.js'
 import { InboxDigestNotification } from './inbox_digest_notification.js'
+import { redeliveryScope, type RedeliveryData } from './redelivery.js'
 import { buildDigest, type DigestSource } from './render.js'
 import type { ZoneMath } from './zone_math.js'
 
@@ -283,8 +284,13 @@ export class DigestManager {
    *    a failed delete) after the send leaves the claim until the lease
    *    ends: the digest goes again then (at least once, decision 12).
    *
-   * Items waiting for `unlessReadWithin()` or a push (Task 8) are never
-   * claimed. Errors of one owner never stop the others.
+   * What waits for `unlessReadWithin()` (Task 8) is claimed the same way:
+   * a `push` item goes to the runner of `inbox.push.deliver(job)` (dropped
+   * while the person is paused or outside their hours, decision 25); a
+   * `redeliver` item, checked as a digest item is (and left out when its
+   * row moved on to a later send of its key), sends the app's class again
+   * through its channel (`#redeliver`). Errors of one owner never stop the
+   * others.
    */
   async sendDue(options: { now?: Date; limit?: number } = {}): Promise<InboxDigestRun> {
     const run: InboxDigestRun = { owners: 0, sent: 0, left: 0, failed: 0, moved: 0 }
@@ -311,6 +317,7 @@ export class DigestManager {
       notification,
       people: new Map(),
       translations: new Map(),
+      classes: new Map(),
       handled: new Set(),
       startedAt,
       run,
@@ -391,7 +398,9 @@ export class DigestManager {
    *   the person keeps its digest and goes at that digest, or now when it
    *   came due already, past the pause and into the hours as they are now.
    *
-   * Only `digest` items move, and never a row a sender claimed
+   * Only `digest` items move, and the mails waiting for `unlessReadWithin()`
+   * (`redeliver`, Task 8), which keep the end of their wait and move with
+   * the pause and the hours only; never a held push (decision 25), and never a row a sender claimed
    * (`claimed_until` not past): its send is already decided. One `UPDATE`
    * per new time, computed in JS, whose `WHERE` checks the claim again, so
    * a claim made after the items were read wins over the move. Runs in a
@@ -455,14 +464,16 @@ export class DigestManager {
     const read = free(
       trx
         .from(table)
-        .where({ notifiable_type: target.type, notifiable_id: target.id, kind: 'digest' })
+        .where({ notifiable_type: target.type, notifiable_id: target.id })
+        // A push never waits past a pause or into the hours (decision 25).
+        .whereIn('kind', ['digest', 'redeliver'])
     )
     if (!change.timezone && !change.quiet) {
       read.where('tenant_id', tenant).whereIn('category', change.categories)
     }
     const rows: Array<Record<string, unknown>> = await read
       .orderBy('id')
-      .select('id', 'tenant_id', 'category', 'channel', 'digest_at', 'send_at')
+      .select('id', 'tenant_id', 'kind', 'category', 'channel', 'digest_at', 'send_at')
     if (rows.length === 0) return 0
 
     const quiet = this.host.quietOf(settings, now.getTime())
@@ -486,9 +497,12 @@ export class DigestManager {
     const groups = new Map<string, { digestAt: string | null; sendAt: string; ids: number[] }>()
     for (const row of rows) {
       const category = (row.category as string | null) ?? null
+      // A mail waiting to be sent again keeps the end of its wait
+      // (`digest_at`): only the pause and the hours move it.
       const toNextDigest =
-        change.timezone ||
-        (row.tenant_id === tenant && category !== null && change.categories.includes(category))
+        row.kind !== 'redeliver' &&
+        (change.timezone ||
+          (row.tenant_id === tenant && category !== null && change.categories.includes(category)))
       let digestAt: Date | null
       if (toNextDigest) {
         const frequency = heldFrequency(
@@ -605,13 +619,10 @@ export class DigestManager {
     const stamp = sqlDateTime(client, now)
     const live = sqlDateTime(client, current)
     const until = sqlDateTime(client, new Date(current.getTime() + digests.lease * 1000))
-    // Digests and pushes waiting for `unlessReadWithin()` (`push`); mails
-    // waiting for it (`redeliver`) stay unclaimed until the sender sends them.
-    const due = <Q extends { where(...args: any[]): Q; whereNot(...args: any[]): Q }>(
-      query: Q
-    ): Q =>
+    // Every kind: digests, and what waits for `unlessReadWithin()` (Task
+    // 8): a mail to send again (`redeliver`) and a push (`push`).
+    const due = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
       query
-        .whereNot('kind', 'redeliver')
         .where('send_at', '<=', stamp)
         .where((free: any) => free.whereNull('claimed_until').orWhere('claimed_until', '<', live))
     let raced = 0
@@ -746,8 +757,18 @@ export class DigestManager {
     }
 
     const kept = await this.#recheck(context, owner, held)
-    for (const channel of [...new Set(held.map((item) => item.channel))]) {
-      const all = held.filter((item) => item.channel === channel)
+    for (const item of held.filter((one) => one.kind === 'redeliver')) {
+      if (kept.has(item.id)) {
+        await this.#redeliver(context, owner, notifiable, item)
+        continue
+      }
+      context.handled.add(item.id)
+      await this.#forget(context, [item])
+      run.left++
+    }
+    const inDigest = held.filter((item) => item.kind === 'digest')
+    for (const channel of [...new Set(inDigest.map((item) => item.channel))]) {
+      const all = inDigest.filter((item) => item.channel === channel)
       const sending = all.filter((item) => kept.has(item.id))
       if (sending.length === 0) {
         for (const item of all) context.handled.add(item.id)
@@ -785,6 +806,87 @@ export class DigestManager {
     }
     run.sent++
     await this.#forgetSent(context, owner, [item], item.channel)
+  }
+
+  /**
+   * A mail that waited for `unlessReadWithin()` and is still unread (Task
+   * 8, decision 8): the app's own class, found again in
+   * `digests.redeliver` by its name, is sent again with its params to the
+   * owner's notifiable, in its tenant, through that one channel
+   * (`.via({ [channel]: true })`: the inbox is not stored again), inside
+   * `redeliveryScope`, where `withInboxRules()` applies no rule and holds
+   * nothing. Sent → forgotten; failed, ran no channel, or the class could
+   * not be loaded → tried again later, as a digest is.
+   */
+  async #redeliver(context: RunContext, owner: NotifiableRef, notifiable: unknown, item: HeldItem) {
+    const { run } = context
+    context.handled.add(item.id)
+    const again = item.data as unknown as RedeliveryData
+    let status: 'sent' | 'failed' | 'none'
+    let failure: unknown = null
+    try {
+      const notification = await this.#redeliveryClass(context, again.notification)
+      const result: SendResult = await redeliveryScope.run({ sendId: item.sendId }, () =>
+        context.facteur
+          .notification(notification)
+          .params(again.params ?? undefined)
+          .to(notifiable)
+          .tenant(again.tenantId ?? undefined)
+          .via({ [item.channel]: true })
+          .retries(3)
+          .throwOnError(false)
+          .send()
+      )
+      ;({ status, failure } = statusOf(result, item.channel))
+    } catch (error) {
+      status = 'failed'
+      failure = error
+    }
+    if (status !== 'sent') {
+      run.failed++
+      this.#log(
+        status === 'failed' ? 'error' : 'warn',
+        {
+          owner: whoOf(owner),
+          channel: item.channel,
+          items: [item.id],
+          notification: again.notification,
+          err: errorIds(failure),
+        },
+        status === 'failed'
+          ? 'adonis-inertia-notifications: sending a notification again after its unlessReadWithin() wait failed; it waits for its next try'
+          : `adonis-inertia-notifications: a notification sent again after its unlessReadWithin() wait went through no channel; it waits for its next try. Check that the notifiable has a target for "${item.channel}"`
+      )
+      await this.#retryLater(context, [item])
+      return
+    }
+    run.sent++
+    await this.#forgetSent(context, owner, [item], item.channel)
+  }
+
+  /** The class `digests.redeliver[name]` loads, once per run; throws when it cannot. */
+  #redeliveryClass(context: RunContext, name: string): Promise<unknown> {
+    let found = context.classes.get(name)
+    if (found === undefined) {
+      found = (async () => {
+        const registry = context.digests.redeliver
+        if (typeof name !== 'string' || !Object.hasOwn(registry, name)) {
+          throw Object.assign(new Error('the class is not listed in "digests.redeliver"'), {
+            code: 'E_INBOX_REDELIVER_UNKNOWN',
+          })
+        }
+        const loaded = await registry[name]()
+        if (typeof loaded?.default !== 'function') {
+          throw Object.assign(new Error('the "digests.redeliver" entry has no default export'), {
+            code: 'E_INBOX_REDELIVER_UNKNOWN',
+          })
+        }
+        return loaded.default
+      })()
+      // A failed load is tried again by the next run, not this one.
+      context.classes.set(name, found)
+    }
+    return found
   }
 
   /**
@@ -832,6 +934,12 @@ export class DigestManager {
       if (link === undefined || link.state === 'gone') return 'gone'
       return link.row
     }
+    // A row that moved on to a later send of its key or group (REF
+    // `supersedes`): that send waits, or was sent, on its own.
+    const superseded = (item: HeldItem) => {
+      const link = item.inInbox ? links.get(item.sendId) : undefined
+      return link?.state === 'row' && !link.current
+    }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
       const row = rowOf(item)
@@ -855,6 +963,7 @@ export class DigestManager {
       if (row === 'gone' && item.rowStored) continue
       const shown = row === 'gone' ? null : row
       if (item.unlessRead && shown !== null && shown.readAt !== null) continue
+      if (item.kind === 'redeliver' && superseded(item)) continue
       const group = shown !== null ? shown.groupKey : item.group
       // A mention passed the mute when it was sent (REF `threadIsMuted`):
       // a mute, before the hold or since, leaves it in.
@@ -1117,6 +1226,8 @@ type RunContext = {
   notification: InboxDigestNotificationClass
   people: Map<string, Promise<PersonState>>
   translations: Map<string, Promise<Translation>>
+  /** The classes of `digests.redeliver`, loaded once per run. */
+  classes: Map<string, Promise<unknown>>
   /** Items a channel already sent, put back or forgot: an owner's later error leaves them. */
   handled: Set<number>
   /** The manager's clock when the run started: the run's `now` plus what went by since renews a lease. */

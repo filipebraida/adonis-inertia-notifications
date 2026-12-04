@@ -91,6 +91,7 @@ import {
   heldFrequency,
   holdDecision,
   silencedAt,
+  waitDecision,
   whoOf,
   type HeldItemInput,
   type HoldDecision,
@@ -3269,25 +3270,38 @@ export class InboxManager {
       if (decides === true) verdicts[channel] = true
       else pending.push([channel, decides])
     }
+    // The Facteur channels that wait for `unlessReadWithin()` (Task 8):
+    // never for an exempt message, never the inbox or the push (the inbox
+    // holds the push itself).
+    const waits = exempt ? new Map<string, number>() : readDelays(message)
     const quietens = this.config.pause !== null || this.config.notificationHours !== null
-    if (pending.length === 0 && (holdable.size === 0 || !quietens)) return { verdicts, hold: {} }
+    if (pending.length === 0 && (holdable.size === 0 || !quietens) && waits.size === 0) {
+      return { verdicts, hold: {} }
+    }
     const stored = await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
       this.#storedPreferences(client, owner, this.#features())
     )
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
 
     const hold: Record<string, HoldDecision> = {}
-    const held = [...holdable.keys()].filter((channel) => verdicts[channel])
-    if (held.length === 0 && (exempt || !quietens)) return { verdicts, hold }
+    const held = [...holdable.keys()].filter((channel) => verdicts[channel] && !waits.has(channel))
+    // A channel switched off is not sent at all: it does not wait either.
+    const waiting = [...waits.keys()].filter((channel) => verdicts[channel] !== false)
+    if (held.length === 0 && waiting.length === 0 && (exempt || !quietens)) {
+      return { verdicts, hold }
+    }
     try {
       const settings = stored.personSettings
       const quiet = this.#quietOf(settings)
       const math = this.#zoneMath
       if (math === null) throw new Error('the time math is not loaded')
       const frequencies = new Map(
-        held.map((channel) => [
+        [...held, ...waiting].map((channel) => [
           channel,
-          heldFrequency(preferences, digests, stored, category, channel),
+          // Only a digest channel waits in a digest; any other waits alone.
+          holdable.has(channel)
+            ? heldFrequency(preferences, digests, stored, category, channel)
+            : null,
         ])
       )
       // The zone only when something depends on it: the app's hook runs
@@ -3311,6 +3325,17 @@ export class InboxManager {
           now,
         })
         if (decision !== null) hold[channel] = decision
+      }
+      for (const channel of waiting) {
+        hold[channel] = waitDecision({
+          frequency: frequencies.get(channel) ?? null,
+          minutes: waits.get(channel)!,
+          quiet,
+          zone,
+          schedule: digests,
+          math,
+          now,
+        })
       }
     } catch (error) {
       // Fail open: the channel goes out now.
@@ -4986,4 +5011,22 @@ type InboxWeekdayName = (typeof WEEKDAYS)[number]
 /** `E_INBOX_INVALID_PREFERENCES`, with the input it is about (`field`) for the route's 422. */
 function invalidPreferences(field: string, message: string) {
   return Object.assign(new E_INBOX_INVALID_PREFERENCES([message]), { field })
+}
+
+/**
+ * The Facteur channels of `message` that wait for `unlessReadWithin()`
+ * and their minutes: neither the inbox nor the push, which waits on its
+ * own (`#pushWait`). None for `null`, or a message of an older copy of
+ * the package.
+ */
+function readDelays(message: InboxMessage | null): Map<string, number> {
+  const waits = new Map<string, number>()
+  if (message === null || typeof message.getWaitingChannels !== 'function') return waits
+  for (const channel of message.getWaitingChannels()) {
+    const minutes = message.getReadDelay(channel)
+    if (channel !== PUSH_CHANNEL && channel !== 'inbox' && minutes !== null) {
+      waits.set(channel, minutes)
+    }
+  }
+  return waits
 }

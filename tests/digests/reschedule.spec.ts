@@ -330,8 +330,10 @@ test.group('reschedule | pause and hours', (group) => {
     ])
   })
 
-  // Fails if a pause moves what waits for unlessReadWithin() or a push (Task 8's kinds).
-  test('only digest items move', async ({ assert }) => {
+  // Decision 25: fails if a pause moves a held push (it is dropped when
+  // due during a pause, never kept for its end). A `redeliver` item moves:
+  // tests/digests/unless_read.spec.ts.
+  test('a held push does not move', async ({ assert }) => {
     const app = await sendApp()
     await app.manager.hold(me, {
       sendId: v7(),

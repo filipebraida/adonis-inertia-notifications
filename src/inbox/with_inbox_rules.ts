@@ -7,6 +7,7 @@ import { inboxTargetOf } from './inbox_channel.js'
 import { v7 } from 'uuid'
 
 import { errorIds, whoOf, type HoldDecision } from '../digests/hold.js'
+import { redeliveryProblem, redeliveryScope, type RedeliveryData } from '../digests/redelivery.js'
 import { MARK_CRITICAL, MARK_INBOX_VERDICT, MARK_LOCKED, MARK_SEND_ID } from './internal.js'
 import { isLockedCategory } from './preferences.js'
 import { PUSH_CHANNEL } from '../define_config.js'
@@ -41,7 +42,7 @@ interface SendContext {
 }
 
 /** Facteur's static options the mixin reads. */
-type NotificationOptions = { options?: { critical?: unknown; category?: unknown } }
+type NotificationOptions = { options?: { critical?: unknown; category?: unknown; name?: unknown } }
 
 /**
  * Makes a Facteur notification follow the inbox's rules on every channel:
@@ -154,6 +155,20 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   channels: use it for a class sent with its own mail target through
  *   `.via({ mail: {...} })`, which the hold cannot see (a held mail goes to
  *   the owner's own address in their digest).
+ * - Waiting (`InboxMessage.unlessReadWithin(minutes, channels)`, Task 8
+ *   of Stage 6, decision 8): with `digests`, a waiting channel that is on
+ *   is held like the others, marked `unlessRead`: in the category's digest
+ *   (the first one after the wait ends) when the person gets it in one,
+ *   else as a `redeliver` item due at the end of the wait (past a pause
+ *   and into the hours), when `inbox.digests.sendDue()` sends this class
+ *   again, by its `options.name` in `digests.redeliver` and with its params,
+ *   through that channel only, unless the row was read, removed or replaced
+ *   by a later send of its key. Inside that send (`redeliveryScope`) the
+ *   mixin applies no rule. The channel goes out at once, logged with the
+ *   class's and the channel's names, without `digests`, for a class not
+ *   listed there or whose params JSON changes, for a critical message or a
+ *   locked category, for `{ hold: false }`, and without an inbox target of
+ *   the notifiable's own. A push waits on its own (`InboxManager.store()`).
  * - It fails open: if a check throws (database down, the builder
  *   throws), the error is logged through the app's logger and the send
  *   goes on, on every channel; the inbox channel then fails, or checks, on
@@ -167,6 +182,8 @@ export function withInboxRules<T extends NotificationBase>(
   abstract class WithInboxRules extends Base {
     async shouldSend(): Promise<boolean> {
       if ((await super.shouldSend()) === false) return false
+      // Sent again once its `unlessReadWithin()` wait ended: decided then.
+      if (redeliveryScope.getStore() !== undefined) return true
       const seen: Seen = { target: null }
       try {
         return await applyRules(this, seen, holds)
@@ -277,6 +294,13 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
     seen.target = target
     if (!(await manager.wouldStore(target, message))) return false
   }
+  // A wait asked for that cannot be kept: the channel goes at once, said so.
+  const unkept = message === null ? null : unkeptWait(manager, message, target, holds, locked)
+  if (unkept !== null) {
+    for (const channel of waitingChannels(notification, message!)) {
+      await reportWait(notification, target, channel, unkept)
+    }
+  }
   if (!checksPreferences || locked || message?.isCritical()) return true
 
   const id = idOf(self)
@@ -296,7 +320,9 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   const holdable = target !== null && holds ? message : null
   const plan = await manager.holdPlan(owner, category, holdable, trx)
   switchOff(notification, plan.verdicts, message, owner)
-  if (holdable !== null) holdChannels(notification, manager, plan, holdable, owner, category)
+  if (holdable !== null) {
+    await holdChannels(notification, manager, plan, holdable, owner, category)
+  }
   // Never `false` on preference grounds: the mixin cannot see `.via()`
   // (another inbox, channels outside `deliverBy`), so no count of channels
   // is safe. A switched-off channel's builder answers `null` instead.
@@ -418,32 +444,60 @@ function switchOff(
  * channels (`sms`, `Sms`) is held only when every channel of it that is on
  * is held.
  */
-function holdChannels(
+async function holdChannels(
   notification: object,
   manager: InboxManager,
   plan: { verdicts: Record<string, boolean>; hold: Record<string, HoldDecision> },
   message: InboxMessage,
   owner: NotifiableRef,
   category: string | null
-): void {
+): Promise<void> {
   const byBuilder = new Map<string, string[]>()
+  // The channels that are on, and those only a wait names (outside the preferences).
+  const on = new Set(Object.keys(plan.hold))
   for (const [channel, allowed] of Object.entries(plan.verdicts)) {
-    if (!allowed) continue
+    if (allowed) on.add(channel)
+    else on.delete(channel)
+  }
+  for (const channel of on) {
     const name = builderOf(channel)
     byBuilder.set(name, [...(byBuilder.get(name) ?? []), channel])
   }
-  const held: Array<[string, string, HoldDecision]> = []
+  const self = notification as unknown as SendContext
+  const options = (notification.constructor as NotificationOptions).options
+  const held: Array<[string, string, HoldDecision, RedeliveryData | null]> = []
   for (const [name, channels] of byBuilder) {
     if (name === 'asInboxMessage' || !channels.every((channel) => plan.hold[channel])) continue
     if (typeof (notification as Record<string, unknown>)[name] !== 'function') continue
-    held.push([name, channels[0], plan.hold[channels[0]]])
+    const decision = plan.hold[channels[0]]
+    let again: RedeliveryData | null = null
+    if (decision.kind === 'redeliver') {
+      // Sent again by its name and params once the wait ends (decision 8):
+      // a class that cannot be found again, or params JSON would change,
+      // goes out at once, and the logger says how to fix it.
+      const problem = redeliveryProblem(
+        options?.name,
+        self.params,
+        manager.config.digests?.redeliver ?? {}
+      )
+      if (problem !== null) {
+        await reportWait(notification, owner, channels[0], problem)
+        continue
+      }
+      again = {
+        notification: options!.name as string,
+        params: self.params === undefined ? null : self.params,
+        tenantId: self.tenantId ?? null,
+      }
+    }
+    held.push([name, channels[0], decision, again])
   }
   // An older copy of the package's message cannot carry a send id: sent as usual.
   if (held.length === 0 || typeof message[MARK_SEND_ID] !== 'function') return
   const sendId = v7()
   message[MARK_SEND_ID](sendId)
   const inInbox = inboxAllowed(plan.verdicts)
-  for (const [name, channel, decision] of held) {
+  for (const [name, channel, decision, again] of held) {
     const original = (notification as Record<string, (...args: unknown[]) => unknown>)[name]
     replaceBuilder(notification, name, async (...args: unknown[]) => {
       try {
@@ -454,11 +508,11 @@ function holdChannels(
             kind: decision.kind,
             channel,
             category,
-            data: message.toData(),
+            data: again ?? message.toData(),
             key: message.getKey(),
             // linkHeld() matches a group against collapse windows only.
             group: message.getCollapseMinutes() !== null ? message.getGroup() : null,
-            unlessRead: false,
+            unlessRead: decision.kind === 'redeliver' || decision.unlessRead === true,
             inInbox,
             mention: message.isMention(),
             digestAt: decision.digestAt,
@@ -472,6 +526,65 @@ function holdChannels(
         return original.apply(notification, args)
       }
     })
+  }
+}
+
+/**
+ * Why a wait the message asks for (`unlessReadWithin()` on a Facteur
+ * channel) cannot be kept, or `null`: no `digests` (decision 8), a
+ * critical message or a locked category (never held), a class with
+ * `{ hold: false }`, or no inbox target of the notifiable's own (the item
+ * could not find its row).
+ */
+function unkeptWait(
+  manager: InboxManager,
+  message: InboxMessage,
+  target: NotifiableRef | null,
+  holds: boolean,
+  locked: boolean
+): string | null {
+  if (typeof message.getWaitingChannels !== 'function') return null
+  if (message.getWaitingChannels().every((channel) => channel === PUSH_CHANNEL)) return null
+  if (manager.config.digests === null) {
+    return 'waiting needs "digests" in the inbox config and its sender (inbox.digests.sendDue())'
+  }
+  if (locked || message.isCritical()) return 'a critical message or a locked category never waits'
+  if (!holds) return 'the class is never held (withInboxRules(Base, { hold: false }))'
+  if (target === null)
+    return "waiting needs the notifiable's own inbox target (notificationTargets().inbox)"
+  return null
+}
+
+/** The Facteur channels of `message` that wait and that the class builds. */
+function waitingChannels(notification: object, message: InboxMessage): string[] {
+  return message
+    .getWaitingChannels()
+    .filter(
+      (channel) =>
+        channel !== PUSH_CHANNEL &&
+        typeof (notification as Record<string, unknown>)[builderOf(channel)] === 'function'
+    )
+}
+
+/** A wait that is not kept: the channel goes out now. Identifiers only, never the params. */
+async function reportWait(
+  notification: object,
+  owner: NotifiableRef | null,
+  channel: string,
+  fix: string
+) {
+  try {
+    const logger = await app.container.make('logger')
+    logger.warn(
+      {
+        notification: notification.constructor.name,
+        channel,
+        owner: owner === null ? null : whoOf(owner),
+      },
+      `adonis-inertia-notifications: unlessReadWithin() on "${channel}" cannot wait: ${fix}; sending it now`
+    )
+  } catch {
+    // No logger either: the channel goes out.
   }
 }
 

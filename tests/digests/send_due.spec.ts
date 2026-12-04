@@ -706,31 +706,6 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T12:00:00Z'), { sent: 1 })
   })
 
-  // Task 6 review m-7: fails if they are claimed (and take batch slots)
-  // before the sender can deliver them.
-  test('redeliver items are never claimed', async ({ assert }) => {
-    const app = await sendApp()
-    await app.manager.hold(me, heldItem(v7(), { kind: 'redeliver' }), null)
-    await app.manager.hold(me, heldItem(v7(), { kind: 'redeliver', channel: 'sms' }), null)
-
-    assert.deepEqual(await app.sendDue(THURSDAY_8), {
-      owners: 0,
-      sent: 0,
-      left: 0,
-      failed: 0,
-      moved: 0,
-    })
-    const claims = await app.claims()
-    assert.deepEqual(
-      claims.map((claim) => [claim.claimedBy, claim.sendAt]),
-      [
-        [null, THURSDAY_8],
-        [null, THURSDAY_8],
-      ]
-    )
-    assert.lengthOf(app.mail.sent, 0)
-  })
-
   // Fails if sendDue reads or writes while digests are off.
   test('digests off: nothing to do, no query', async ({ assert }) => {
     const app = await sendApp({ ...SEND, digests: false })

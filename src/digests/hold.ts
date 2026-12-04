@@ -10,8 +10,18 @@ import type { ZoneMath } from './zone_math.js'
  * the next digest of the category's frequency (`null` for `instant`, held
  * only because the person is paused or outside their hours), and the
  * instant it may go out, past the pause and into the hours.
+ *
+ * A channel that waits for `unlessReadWithin()` (Task 8): in a digest
+ * (`kind: 'digest'`, `unlessRead: true`, the first digest after the wait
+ * ends), else sent again on its own (`kind: 'redeliver'`, `digestAt` =
+ * the end of the wait, `sendAt` that, past the pause and into the hours).
  */
-export type HoldDecision = { kind: 'digest'; digestAt: Date | null; sendAt: Date }
+export type HoldDecision = {
+  kind: 'digest' | 'redeliver'
+  digestAt: Date | null
+  sendAt: Date
+  unlessRead?: true
+}
 
 /** One held message, as `manager.hold()` writes it (one row per send and channel). */
 export type HeldItemInput = {
@@ -87,6 +97,36 @@ export function heldFrequency(
   const entry = preferenceCategory(preferences, category)
   if (entry === undefined || undecided(preferences, entry, channel) === true) return null
   return stored.frequency(entry, digests)
+}
+
+/**
+ * How a channel that waits `minutes` for `unlessReadWithin()` is held
+ * (Task 8, decision 8): with a digest frequency, in the first digest after
+ * the wait ends, left out if read by then; otherwise (`instant`, or no
+ * digest for the category) on its own, at the end of the wait, past the
+ * pause and into the hours.
+ */
+export function waitDecision(input: {
+  frequency: InboxDigestFrequency | null
+  minutes: number
+  quiet: QuietNow
+  zone: string
+  schedule: { time: string; weekday: InboxWeekday }
+  math: ZoneMath
+  now: Date
+}): HoldDecision {
+  const { quiet, zone, schedule, math, now } = input
+  const ends = new Date(now.getTime() + input.minutes * 60_000)
+  const digestAt = digestAtOf(input.frequency, schedule, zone, math, ends)
+  if (digestAt === null) {
+    return { kind: 'redeliver', digestAt: ends, sendAt: sendAtOf(quiet, zone, math, ends, now) }
+  }
+  return {
+    kind: 'digest',
+    digestAt,
+    sendAt: sendAtOf(quiet, zone, math, digestAt, now),
+    unlessRead: true,
+  }
 }
 
 /** The next digest of `frequency` after `now`; `null` for `instant` (or `null`). */

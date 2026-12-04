@@ -360,7 +360,12 @@ export interface InboxDigestSent {
 export type InboxDigestRun = {
   /** Owners (an owner in a tenant) whose due items this call claimed. */
   owners: number
-  /** Digests sent (one per owner, tenant and channel). */
+  /**
+   * Digests sent (one per owner, tenant and channel), plus what waited for
+   * `unlessReadWithin()`: each notification sent again, and each push
+   * handed to `inbox.push.deliver(job)`'s runner (which still pushes
+   * nothing for a row read, archived or gone).
+   */
   sent: number
   /** Held items left out by the checks at send, forgotten unsent. */
   left: number
