@@ -3206,8 +3206,7 @@ export class InboxManager {
       // The inbox may have stored the row first (Facteur sends the channels
       // at once): then the item is born marked. Otherwise `store()` marks it.
       const rowStored =
-        item.inInbox &&
-        (await inboxQuery(target, client).where('id', item.sendId).select('id').first()) !== null
+        item.inInbox && (await this.#holdsStoredRow(target, item, trx === null ? null : client))
       const stamp = sqlDateTime(client, new Date(this.#now()))
       await client
         .knexQuery()
@@ -3234,6 +3233,34 @@ export class InboxManager {
         .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'send_id', 'channel'])
         .ignore()
     })
+  }
+
+  /**
+   * Whether the send of a held item has its inbox row already (Task 5
+   * review m-2): a row under the send id, or, for a `key()` or collapse
+   * send, a row of that key or group listing the send among its previous
+   * ids (a send older than the row it moved gave the row a fresh id). In
+   * the caller's transaction when there is one (a savepoint of it), else on
+   * the write connection: it decides right after `store()` wrote.
+   */
+  async #holdsStoredRow(
+    target: NotifiableRef,
+    item: HeldItemInput,
+    trx: QueryClientContract | null
+  ): Promise<boolean> {
+    const read = async (client: QueryClientContract) => {
+      const own = await inboxQuery(target, client).where('id', item.sendId).select('id').first()
+      if (own !== null) return true
+      if (item.key === null && item.group === null) return false
+      const rows = await inboxQuery(target, client)
+        .where((query) => {
+          if (item.key !== null) query.where('unique_key', item.key)
+          if (item.group !== null) query.orWhere('group_key', item.group)
+        })
+        .select('id', 'collapsed')
+      return rows.some((row) => holdsSend(row, item.sendId))
+    }
+    return read(trx ?? this.db.connection(undefined, { mode: 'write' }))
   }
 
   /**

@@ -897,3 +897,51 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
     assert.lengthOf(mail.sent, 1)
   })
 })
+
+test.group('hold | the row of a send that got a fresh id (Task 5 review m-2)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  const marked = (id: string, build: (m: InboxMessage) => InboxMessage) =>
+    build(InboxMessage.make('Paid').type('paid'))[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](id)
+  const item = (sendId: string, key: string | null, groupKey: string | null) => ({
+    sendId,
+    kind: 'digest' as const,
+    channel: 'mail',
+    category: 'billing',
+    data: {},
+    key,
+    group: groupKey,
+    unlessRead: false,
+    inInbox: true,
+    digestAt: null,
+    sendAt: at('2027-01-14T09:00:00Z'),
+  })
+
+  // Fails if the hold looks for the send id as a row id only: a send whose
+  // id was older than the row it moved left the row under a fresh id, its
+  // own among the previous ids, and the item would read as never stored.
+  test('the hold finds the send among the previous ids of a keyed or collapsed row', async ({
+    assert,
+  }) => {
+    const { manager, items, db } = await holdApp()
+    const shapes: Array<[(m: InboxMessage) => InboxMessage, string | null, string | null]> = [
+      [(m) => m.key('invoice-7'), 'invoice-7', null],
+      [(m) => m.group('invoices').collapse(10), null, 'invoices'],
+    ]
+    for (const [build, key, groupKey] of shapes) {
+      const older = v7()
+      const newer = v7()
+      await manager.store(me, marked(newer, build))
+      // Inside a caller's transaction, as a send in one: store() first.
+      await db.transaction(async (trx) => {
+        await manager.store(me, marked(older, build).useTransaction(trx))
+        await manager.hold(me, item(older, key, groupKey), trx)
+      })
+    }
+    const held = await items()
+    assert.deepEqual(
+      held.map((one) => one.rowStored),
+      [true, true]
+    )
+  })
+})
