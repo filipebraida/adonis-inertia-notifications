@@ -12,6 +12,11 @@ const commands: Array<{
   { commandName: 'inbox:prune', importer: () => import('./inbox_prune.js') },
   { commandName: 'inbox:unsnooze', importer: () => import('./inbox_unsnooze.js') },
   { commandName: 'inbox:digests:send', importer: () => import('./inbox_digests_send.js') },
+  { commandName: 'inbox:announce', importer: () => import('./inbox_announce.js') },
+  {
+    commandName: 'inbox:announcements:withdraw',
+    importer: () => import('./inbox_announcements_withdraw.js'),
+  },
   { commandName: 'inbox:push:vapid', importer: () => import('./push_vapid.js') },
   { commandName: 'inbox:push:check', importer: () => import('./push_check.js') },
   { commandName: 'inbox:push:test', importer: () => import('./push_test.js') },

@@ -154,6 +154,15 @@ export class AnnouncementManager {
     }
   }
 
+  /**
+   * The manager's clock (`testing.setClock`), for `inbox:announce --expires 7d`.
+   *
+   * @internal
+   */
+  now(): Date {
+    return new Date(this.host.now())
+  }
+
   /** Whether announcements are on (`announcements` in the config). */
   get enabled(): boolean {
     return this.config.announcements !== null

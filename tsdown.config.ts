@@ -17,6 +17,8 @@ export default defineConfig({
     './commands/inbox_prune.ts',
     './commands/inbox_unsnooze.ts',
     './commands/inbox_digests_send.ts',
+    './commands/inbox_announce.ts',
+    './commands/inbox_announcements_withdraw.ts',
     './commands/push_vapid.ts',
     './commands/push_check.ts',
     './commands/push_test.ts',
