@@ -229,6 +229,30 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(ids(state().items), [A, B, C])
   })
 
+  // Final review B, m-12. Fails if an edit that brings back someone who had
+  // archived the announcement leaves a loaded Archived list without it (a
+  // new arrival is never archived; an announcement's state is the person's).
+  test('updated: an archived copy enters a loaded Archived list, not the inbox', async ({
+    assert,
+  }) => {
+    const archivedAt = iso(START - DAY)
+    const c = at(counts(2, 2), START)
+    const { api, state, clock } = await loaded({
+      [`get ${BASE}?filter=archived`]: list([item(C, { archivedAt })], c),
+      [`get ${BASE}/${ANN}`]: ok({
+        item: announcement(ANN, { archivedAt }),
+        counts: at(counts(2, 2), START + 1),
+      }),
+    })
+    const archived = api.view('archived')
+    await archived.load({ filter: 'archived' })
+    const done = api.receiveAnnouncement(told(ANN, 'updated'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(archived.store.getSnapshot().items), [ANN, C])
+    assert.deepEqual(ids(state().items), [A, B])
+  })
+
   // Task 5 review m-8. Fails if a 404 seen through an action's re-read (the
   // generic item fetch) leaves a tombstone that keeps the announcement out
   // when a later edit brings the person back into its audience.

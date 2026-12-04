@@ -2239,7 +2239,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     )
   }
 
-  async function arrivedInView(v: ViewCtl, id: string, replaces?: string) {
+  async function arrivedInView(
+    v: ViewCtl,
+    id: string,
+    replaces?: string,
+    opts: { archivable?: boolean } = {}
+  ) {
     const s = vget(v)
     // The row moved to the top under `id`: its old id leaves this view the
     // way a retracted item does, and stays out (a late fetch, a restore).
@@ -2264,7 +2269,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // category or meta) may have to leave an archived list, and a row this
     // list held under its old id is asked for under the new one.
     const listed = held || s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
-    if (!listed && s.filter === 'archived') return
+    // An announcement told in real time is the exception (`archivable`):
+    // an edit may bring it back to someone who had archived it (Final
+    // review B, m-12); `placeItem` decides where its copy belongs.
+    if (!listed && s.filter === 'archived' && !opts.archivable) return
     const mine = v.seq
     const startEpoch = epoch
     const item = await fetchToPlace(id)
@@ -2519,7 +2527,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const work: Array<Promise<void>> = []
     for (const v of liveViews()) {
       if (v.buffered !== null) hold(v, { msg, known })
-      else work.push(arrivedInView(v, id))
+      else work.push(arrivedInView(v, id, undefined, { archivable: true }))
     }
     // Alerts, never a toast (`arrivalToast` gives none for an
     // announcement); not for an edit, nor while paused or outside the
