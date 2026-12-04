@@ -32,8 +32,8 @@ export type BatchAction = (typeof BATCH_ACTIONS)[number]
 export const MAX_BATCH = 100
 
 /**
- * The furthest a snooze may reach. MySQL's `TIMESTAMP` columns end in
- * 2038, and nobody snoozes a notification for years; the UI offers a week.
+ * The furthest a snooze may reach. Nobody snoozes a notification for
+ * years; the UI offers a week.
  */
 export const MAX_SNOOZE_DAYS = 366
 

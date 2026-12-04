@@ -457,8 +457,11 @@ export interface InboxDigestsConfig {
   notification?: () => Promise<{ default: InboxDigestNotificationClass }>
   /**
    * The notifiable Facteur sends an owner's digest to (the user model),
-   * or `null` when there is none any more: its held messages are then
-   * forgotten.
+   * or `null` (strictly) when there is none any more: its held messages
+   * are then forgotten, logged at warn. `undefined` (a missing `return`)
+   * or any other value that is not an object (a string, a number) is
+   * taken as a failure: the items wait for their next try, logged with
+   * the hook's name.
    */
   notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>
   /**
