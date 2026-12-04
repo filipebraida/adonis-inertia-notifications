@@ -393,6 +393,12 @@ test.group('NotificationsProvider | luxon', (group) => {
     preferences: { channels: { inbox: {}, mail: {} } },
     digests: { url: 'https://app.acme.test', notifiableOf: () => null },
   }
+  // The hours alone: they need the preferences table, as digests do.
+  const hours: InboxConfig = {
+    categories: { team: { label: 'Team' } },
+    preferences: { channels: { mail: {} } },
+    notificationHours: {},
+  }
 
   test('digests or hours without luxon fail at boot, saying how to install it', async ({
     assert,
@@ -402,7 +408,7 @@ test.group('NotificationsProvider | luxon', (group) => {
         code: 'ERR_MODULE_NOT_FOUND',
       })
     })
-    for (const inbox of [digests, { notificationHours: {} }] as InboxConfig[]) {
+    for (const inbox of [digests, hours] as InboxConfig[]) {
       const error = await bootWithLimiter(inbox).then(
         () => null,
         (reason) => reason
@@ -445,7 +451,7 @@ test.group('NotificationsProvider | luxon', (group) => {
       const manager = await app.container.make('inbox.manager')
       seen.push(manager.zoneMath)
     }
-    await bootWithLimiter({ notificationHours: {} }, undefined, keep)
+    await bootWithLimiter(hours, undefined, keep)
     await bootWithLimiter(digests, undefined, keep)
     await bootWithLimiter({}, undefined, keep)
     assert.isFunction((seen[0] as any)?.withinHours)

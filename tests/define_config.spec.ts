@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import { canonicalTimeZone, defineConfig, pushWithoutKeys } from '../src/define_config.js'
 import { InboxDigestNotification } from '../src/digests/inbox_digest_notification.js'
+import type { InboxConfig } from '../src/types.js'
 
 test.group('defineConfig', () => {
   test('returns the defaults', ({ assert }) => {
@@ -1406,9 +1407,14 @@ test.group('defineConfig | notificationHours', () => {
     sunday: ranges,
   })
 
+  const WITH_TABLE: InboxConfig = {
+    categories: { comments: { label: 'Comments' } },
+    preferences: { channels: { mail: { label: 'Email' } } },
+  }
+
   const problemOf = (notificationHours: unknown): string => {
     try {
-      defineConfig({ notificationHours: notificationHours as any })
+      defineConfig({ ...WITH_TABLE, notificationHours: notificationHours as any })
     } catch (error: any) {
       if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
       return error.message
@@ -1421,14 +1427,38 @@ test.group('defineConfig | notificationHours', () => {
     assert.isNull(defineConfig({ notificationHours: false }).notificationHours)
   })
 
-  test('defaults to 07:00-22:00 every day, and needs no preferences', ({ assert }) => {
-    assert.deepEqual(defineConfig({ notificationHours: {} }).notificationHours, {
+  test('defaults to 07:00-22:00 every day', ({ assert }) => {
+    assert.deepEqual(defineConfig({ ...WITH_TABLE, notificationHours: {} }).notificationHours, {
       days: week(EVERY_DAY),
     })
   })
 
+  // Final review B, I-2: fails if the hours boot without the preferences
+  // table, where nobody can ever turn them on (the routes answer 404, the
+  // editor renders nothing), and nothing says so.
+  test('needs preferences, as digests do', ({ assert }) => {
+    const refused = (config: InboxConfig) => {
+      try {
+        defineConfig(config)
+      } catch (error: any) {
+        if (error.code !== 'E_INBOX_INVALID_CONFIG') throw error
+        return error.message as string
+      }
+      throw new Error(`accepted ${JSON.stringify(config)}`)
+    }
+    assert.include(refused({ notificationHours: {} }), '"notificationHours" needs "preferences"')
+    // A table nobody is offered is no table either.
+    assert.include(
+      refused({ preferences: { channels: { mail: { label: 'Email' } } }, notificationHours: {} }),
+      '"notificationHours" needs "preferences"'
+    )
+    // Off needs nothing.
+    assert.isNull(defineConfig({ notificationHours: false }).notificationHours)
+  })
+
   test('takes the given days over the defaults', ({ assert }) => {
     const config = defineConfig({
+      ...WITH_TABLE,
       notificationHours: {
         days: { saturday: [], sunday: [], monday: ['09:00-12:00', '22:00-02:00', '00:00-00:00'] },
       },

@@ -770,9 +770,14 @@ export function hoursDayProblem(key: string, ranges: unknown): string | null {
 
 /**
  * The notification hours with every day filled in (`07:00-22:00` for a
- * day left out), or `null` while they are off (decision 18).
+ * day left out), or `null` while they are off (decision 18). They need the
+ * preferences table, as digests do: a person turns their hours on there
+ * (its routes and editor), so without it nobody ever could.
  */
-function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null): {
+function resolveNotificationHours(
+  hours: InboxConfig['notificationHours'] | null,
+  preferences: ResolvedInboxPreferences | null
+): {
   notificationHours: ResolvedInboxNotificationHours | null
   problems: string[]
 } {
@@ -782,6 +787,14 @@ function resolveNotificationHours(hours: InboxConfig['notificationHours'] | null
   }
   if (!isPlainObject(hours)) {
     return { notificationHours: null, problems: ['"notificationHours" must be false or { days? }'] }
+  }
+  if (preferences === null) {
+    return {
+      notificationHours: null,
+      problems: [
+        '"notificationHours" needs "preferences": a person turns their hours on in the preferences table (its routes and editor), so without one nobody ever could; configure "preferences" with at least one category, or set "notificationHours" to false',
+      ],
+    }
   }
   const { days, problems } = hoursWeekProblems(hours.days ?? {}, DEFAULT_HOURS_RANGES)
   return { notificationHours: days === null ? null : { days }, problems }
@@ -1003,7 +1016,8 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
   const { localeOf, problems: localeProblems } = resolveLocaleOf(config)
   const { digests, problems: digestProblems } = resolveDigests(config, preferences)
   const { notificationHours, problems: hoursProblems } = resolveNotificationHours(
-    config.notificationHours
+    config.notificationHours,
+    preferences
   )
   const timezoneOf = config.timezoneOf ?? null
   const timezoneOfProblems =
