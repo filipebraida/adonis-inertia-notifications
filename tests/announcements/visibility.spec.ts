@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 
-import { evaluateAudiences, OnceLog } from '../../src/announcements/audiences.js'
+import { evaluateAudiences, ONCE_LOG_TTL, OnceLog } from '../../src/announcements/audiences.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -210,10 +210,8 @@ test.group('announcements | who sees what', (group) => {
     })
 
   // A broken audience is retried on every read of every person (and of every realtime
-  // count): it is logged once per process for each way it fails, not once per read.
-  test('a broken audience warns once per process for each way it fails, whoever reads', async ({
-    assert,
-  }) => {
+  // count): it is logged once (an hour) for each way it fails, not once per read.
+  test('a broken audience warns once for each way it fails, whoever reads', async ({ assert }) => {
     const { manager, publish, warned } = await setup()
     await publish('thrown', { audience: ['throws', 'a'] })
     await publish('thrown again', { audience: ['throws', 'b'] })
@@ -251,6 +249,44 @@ test.group('announcements | who sees what', (group) => {
     await evaluateAudiences(['third'], config, me, logger as never)
     await evaluateAudiences(['third'], config, me, logger as never)
     assert.deepEqual(warnings.slice(-2), ['third', 'third'])
+  })
+
+  // Task 2 review m-8: a predicate broken for good is logged again after an
+  // hour, by the manager's clock. Fails if it is logged once per process
+  // only, or again before the hour.
+  test('a broken audience is logged again once an hour passed on the manager clock', async ({
+    assert,
+  }) => {
+    const { manager, publish, warned, setNow } = await setup()
+    await publish('thrown', { audience: ['throws', 'a'] })
+    await manager.announcements.scopeFor(me)
+    setNow(T0 + 60 * 60_000 - 1)
+    await manager.announcements.scopeFor(other)
+    assert.lengthOf(warned, 1)
+    setNow(T0 + 60 * 60_000)
+    await manager.announcements.scopeFor(me)
+    assert.lengthOf(warned, 2)
+    // And the hour starts again from that second line.
+    setNow(T0 + 2 * 60 * 60_000 - 1)
+    await manager.announcements.scopeFor(me)
+    assert.lengthOf(warned, 2)
+  })
+
+  test('the once-log forgets a key an hour after it logged it, still bounded', ({ assert }) => {
+    let now = 0
+    const once = new OnceLog(2, () => now)
+    assert.isTrue(once.first('a'))
+    assert.isFalse(once.first('a'))
+    now = ONCE_LOG_TTL - 1
+    assert.isFalse(once.first('a'))
+    now = ONCE_LOG_TTL
+    assert.isTrue(once.first('a'))
+    assert.isFalse(once.first('a'))
+    assert.isTrue(once.first('b'))
+    assert.equal(once.size, 2)
+    // Full: a new key clears it, as before.
+    assert.isTrue(once.first('c'))
+    assert.equal(once.size, 1)
   })
 
   test('calls each distinct audience once per scope, whatever the number of announcements', async ({

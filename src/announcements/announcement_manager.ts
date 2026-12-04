@@ -32,6 +32,7 @@ import type { AnnouncementMessage } from '../wire.js'
 import {
   evaluateAudiences,
   formatAudience,
+  AUDIENCE_WARNINGS_KEPT,
   OnceLog,
   type AnnouncementAudience,
 } from './audiences.js'
@@ -114,15 +115,17 @@ function refusedBuilder(message: InboxMessage): string | null {
  */
 export class AnnouncementManager {
   #announcer: AnnouncementAnnouncer | null = null
-  /** The broken audiences already logged, by name and failure (bounded). */
-  #warned = new OnceLog()
+  /** The broken audiences already logged, by name and failure (bounded; forgotten after an hour). */
+  #warned: OnceLog
 
   constructor(
     protected config: ResolvedInboxConfig,
     protected db: Database,
     protected host: AnnouncementHost,
     protected logger?: Logger
-  ) {}
+  ) {
+    this.#warned = new OnceLog(AUDIENCE_WARNINGS_KEPT, () => host.now())
+  }
 
   /**
    * Plugs in what tells the open pages (`null` takes it out).
