@@ -5048,7 +5048,9 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
   after the latest.
 - Each change of a day saves that day alone, at once on screen. A time
   typed in a field is saved once the user pauses (half a second) or the
-  focus leaves the day (or the editor unmounts), so the values a field
+  focus leaves the day (or the editor unmounts, the page is hidden or
+  the page goes away: a request sent as a tab closes may still be cut
+  off), so the values a field
   passes through on the way (an end of "17" passes through 01:00) are not
   saved; a switch, Add or Remove saves at once. A range
   being typed (an emptied field) is not saved: its day shows "Enter a

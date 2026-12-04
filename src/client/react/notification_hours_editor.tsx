@@ -185,12 +185,27 @@ export function HoursEditor({
     save(day, entry.ranges)
   }
 
-  // Leaving the page sends what still waits.
+  // Leaving the page sends what still waits: on unmount, and when the
+  // page goes away without one (a closed tab, a reload, a plain link) or is
+  // hidden (re-review Minor 6). A request sent as the page closes may still
+  // be cut off by the browser.
   const flushAll = useRef<() => void>(() => {})
   flushAll.current = () => {
     for (const day of [...waiting.current.keys()]) flush(day)
   }
-  useEffect(() => () => flushAll.current(), [])
+  useEffect(() => {
+    const leave = () => flushAll.current()
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') flushAll.current()
+    }
+    window.addEventListener('pagehide', leave)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      document.removeEventListener('visibilitychange', hidden)
+      flushAll.current()
+    }
+  }, [])
 
   useLayoutEffect(() => {
     const target = refocus.current

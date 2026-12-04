@@ -751,6 +751,41 @@ test.group('NotificationHoursEditor', (group) => {
     assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-16:00'] } })
   })
 
+  // Re-review Minor 6: fails if a typed time waiting for its pause is lost
+  // when the page goes away without a React unmount (a closed tab, a
+  // reload, a plain link): sent on `pagehide`, and when the page is hidden.
+  test('a typed time still waiting is saved when the page is hidden or left', async ({
+    assert,
+  }) => {
+    const { ends, posts } = await editor(digestTable())
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '16:00' } }))
+    assert.lengthOf(posts(), 0)
+    await act(async () => {
+      window.dispatchEvent(new window.Event('pagehide'))
+    })
+    assert.lengthOf(posts(), 1)
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-16:00'] } })
+    await act(async () => {
+      posts()[0].resolve(ok(digestTable({ notificationHours: hours({ monday: ['09:00-16:00'] }) })))
+      await tick()
+    })
+
+    await act(async () => fireEvent.change(ends('monday')[0], { target: { value: '15:00' } }))
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    try {
+      await act(async () => {
+        document.dispatchEvent(new window.Event('visibilitychange'))
+      })
+    } finally {
+      delete (document as any).visibilityState
+    }
+    assert.lengthOf(posts(), 2)
+    assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: ['09:00-15:00'] } })
+    // Nothing waits any more: the pause sends nothing.
+    await act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 2)
+  })
+
   // Final review B, m-1: fails if a valid value typed on the way to an
   // invalid one is saved after the pause (only the last value counts).
   test('a typed time that ends invalid sends nothing', async ({ assert }) => {
