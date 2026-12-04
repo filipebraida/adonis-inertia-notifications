@@ -45,7 +45,7 @@ export const config = defineConfig({
     preferencesUrl: null,
     notification: async () => ({ default: class Digest {} }),
     notifiableOf: (owner) => User.find(owner.id),
-    redeliver: { InviteNotification: async () => ({ default: class Invite {} }) },
+    redeliver: { invite: async () => ({ default: class Invite {} }) },
     lease: 600,
     batch: 100,
   },

@@ -259,9 +259,10 @@ export interface InboxConfig {
    * Digests: a category with `digest: true` can send its mail (or another
    * digest channel) every hour, day or week in one message, as each user
    * picks. Needs `preferences` and `luxon`, and an app that runs
-   * `inbox.digests.sendDue()` every minute.
+   * `inbox.digests.sendDue()` every minute. `false` (or leaving it out)
+   * turns them off.
    */
-  digests?: InboxDigestsConfig
+  digests?: false | InboxDigestsConfig
 }
 
 export interface InboxNotificationHoursConfig {
@@ -313,7 +314,8 @@ export interface InboxDigestsConfig {
   notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>
   /**
    * The notification classes `unlessReadWithin()` may send again later,
-   * by class name.
+   * keyed by the notification's name (its `options.name`, which the held
+   * item records), not by the class name: `{ invite: () => import(...) }`.
    */
   redeliver?: Record<string, () => Promise<{ default: unknown }>>
   /** Seconds a sender holds the messages it claimed. At least 60; defaults to 600. */

@@ -678,19 +678,32 @@ export const DEFAULT_HOURS_RANGES: readonly string[] = ['07:00-22:00']
 const MIN_DIGEST_LEASE = 60
 
 /**
- * Whether a value is a time zone a person can live in: an IANA name the
- * runtime knows (`UTC` included), never a fixed offset such as `+03:00`,
- * which has no daylight saving and so drifts from the person's clock
- * (decision 5).
+ * A time zone as the runtime's `Intl` spells it (`utc` → `UTC`,
+ * `america/sao_paulo` → `America/Sao_Paulo`; a name `Intl` maps to
+ * another one, such as `Asia/Kolkata`, is kept), or `null` unless it is one
+ * a person can live in: an IANA name the runtime knows, `UTC` included,
+ * never a fixed offset such as `+03:00` (decision 5). The `Etc/GMT±N`
+ * names are valid IANA names and stay accepted, though they have no
+ * daylight saving (and their sign is inverted: `Etc/GMT+3` is UTC−3).
+ * Store and compare the canonical spelling, so the same zone written two
+ * ways is not seen as a change.
  */
-export function isTimeZone(value: unknown): value is string {
-  if (typeof value !== 'string' || value === '' || /^[+\-−\d]/.test(value)) return false
+export function canonicalTimeZone(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '' || /^[+\-−\d]/.test(value)) return null
+  let resolved: string
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value })
-    return true
+    resolved = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
   } catch {
-    return false
+    return null
   }
+  // Only the spelling: Node's ICU resolves some current names to older
+  // ones (`Asia/Kolkata` → `Asia/Calcutta`), and those stay as written.
+  return resolved.toLowerCase() === value.toLowerCase() ? resolved : value
+}
+
+/** Whether a value is a time zone a person can live in (see `canonicalTimeZone`). */
+export function isTimeZone(value: unknown): value is string {
+  return canonicalTimeZone(value) !== null
 }
 
 /**
@@ -776,7 +789,8 @@ function resolveDigests(
   preferences: ResolvedInboxPreferences | null
 ): { digests: ResolvedInboxDigests | null; problems: string[] } {
   const given = config.digests ?? null
-  if (given === null) return { digests: null, problems: [] }
+  // `false` is "off", as for `notificationHours` and `push`.
+  if (given === null || given === false) return { digests: null, problems: [] }
   if (!isPlainObject(given)) {
     return { digests: null, problems: ['"digests" must be { url, notifiableOf, ... }'] }
   }
@@ -790,6 +804,8 @@ function resolveDigests(
   }
   const problems: string[] = []
 
+  // The default names a column the app may not have: say it is the default.
+  const defaulted = given.channels === undefined
   const channels = given.channels ?? ['mail']
   if (!isStringList(channels) || channels.length === 0) {
     problems.push('"digests.channels" must list at least one preference channel')
@@ -797,7 +813,11 @@ function resolveDigests(
     for (const key of channels) {
       const channel = preferences.channels.find((c) => c.key === key)
       if (channel === undefined) {
-        problems.push(`"digests.channels" names "${key}", which is not in "preferences.channels"`)
+        problems.push(
+          defaulted
+            ? `"digests.channels" defaults to ['mail'], which is not in "preferences.channels": set it to your e-mail column's key`
+            : `"digests.channels" names "${key}", which is not in "preferences.channels"`
+        )
       } else if (channel.via.includes('inbox') || channel.via.includes(PUSH_CHANNEL)) {
         problems.push(
           `"digests.channels" names "${key}", which covers the inbox or web push: only a channel such as mail can wait for a digest`
@@ -826,8 +846,8 @@ function resolveDigests(
   if (!WEEKDAYS.includes(weekday)) {
     problems.push(`"digests.weekday" must be one of ${WEEKDAYS.join(', ')}`)
   }
-  const timezone = given.timezone ?? 'UTC'
-  if (!isTimeZone(timezone)) {
+  const timezone = canonicalTimeZone(given.timezone ?? 'UTC')
+  if (timezone === null) {
     problems.push(
       '"digests.timezone" must be a time zone name such as "UTC" or "America/Sao_Paulo", not an offset'
     )
@@ -853,7 +873,9 @@ function resolveDigests(
   }
   const redeliver = given.redeliver ?? {}
   if (!isPlainObject(redeliver)) {
-    problems.push('"digests.redeliver" must be an object of imports by class name')
+    problems.push(
+      `"digests.redeliver" must be an object of imports by the notification's name (its options.name)`
+    )
   } else {
     for (const [name, load] of Object.entries(redeliver)) {
       if (typeof load !== 'function') {
@@ -882,7 +904,7 @@ function resolveDigests(
       )
     } else if (!resolved || !resolved.channels.some((c) => digestChannels.includes(c))) {
       problems.push(
-        `category "${key}" asks for a digest but offers none of "digests.channels" (${digestChannels.join(', ')})`
+        `category "${key}" asks for a digest but offers none of "digests.channels" (${digestChannels.join(', ')}${defaulted ? `, the default: set "digests.channels" to your e-mail column's key` : ''})`
       )
     } else {
       resolved.digest = true

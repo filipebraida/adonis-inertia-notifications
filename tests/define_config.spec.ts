@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { defineConfig, pushWithoutKeys } from '../src/define_config.js'
+import { canonicalTimeZone, defineConfig, pushWithoutKeys } from '../src/define_config.js'
 
 test.group('defineConfig', () => {
   test('returns the defaults', ({ assert }) => {
@@ -1102,6 +1102,19 @@ test.group('defineConfig | digests', () => {
     assert.equal(config.digestTable, 'inbox_digest_items')
   })
 
+  // Task 1 review, M-8: false is off, as for notificationHours and push.
+  test('is off with digests: false, and digest is then ignored', ({ assert }) => {
+    const config = defineConfig({
+      categories,
+      preferences: { channels: columns },
+      digests: false,
+    })
+    assert.isNull(config.digests)
+    assert.isFalse(config.preferences!.categories.find((c) => c.key === 'team')!.digest)
+    // Off needs no preferences either.
+    assert.isNull(defineConfig({ digests: false }).digests)
+  })
+
   test('fills in the defaults (decision 17)', ({ assert }) => {
     const config = defineConfig(base)
     assert.deepEqual(config.digests, {
@@ -1127,7 +1140,8 @@ test.group('defineConfig | digests', () => {
 
   test('keeps what is given', ({ assert }) => {
     const notification = async () => ({ default: class {} })
-    const redeliver = { InviteNotification: async () => ({ default: class {} }) }
+    // Keyed by the notification's `options.name` (Task 1 review, M-6).
+    const redeliver = { invite: async () => ({ default: class {} }) }
     const config = defineConfig({
       ...base,
       categories: { team: { label: 'Team', digest: true, channels: ['inbox', 'sms'] } },
@@ -1210,10 +1224,24 @@ test.group('defineConfig | digests', () => {
       problemOf({ ...base, digests: { ...DIGESTS, channels: [] } }),
       '"digests.channels"'
     )
-    // The default `['mail']` with no mail column.
+    // The default `['mail']` with no mail column (Task 1 review, M-7):
+    // says it is the default, for a key the app never wrote.
     assert.include(
       problemOf({ ...base, preferences: { channels: { inbox: {}, sms: {} } } }),
-      '"digests.channels"'
+      `"digests.channels" defaults to ['mail'], which is not in "preferences.channels": set it to your e-mail column's key`
+    )
+  })
+
+  // Task 1 review, M-7: a category without the default mail channel says so.
+  test('a category without the default digest channel says the default', ({ assert }) => {
+    const message = problemOf({
+      ...base,
+      preferences: { channels: { ...columns, email: {} } },
+      categories: { team: { label: 'Team', channels: ['inbox', 'email'], digest: true } },
+    })
+    assert.include(
+      message,
+      `category "team" asks for a digest but offers none of "digests.channels" (mail, the default: set "digests.channels" to your e-mail column's key)`
     )
   })
 
@@ -1272,7 +1300,33 @@ test.group('defineConfig | digests', () => {
       )
     }
     assert.include(problemOf({ ...base, digests: true }), '"digests"')
+    assert.include(
+      problemOf({ ...base, digests: { ...DIGESTS, redeliver: [] } }),
+      `"digests.redeliver" must be an object of imports by the notification's name (its options.name)`
+    )
     assert.include(problemOf({ ...base, timezoneOf: 'UTC' }), '"timezoneOf"')
+  })
+
+  // Task 1 review, M-1: the zone is kept as Intl spells it, so a stored
+  // zone compares equal to the same zone written another way.
+  test('keeps the canonical spelling of the zone', ({ assert }) => {
+    for (const [given, canonical] of [
+      ['utc', 'UTC'],
+      ['america/sao_paulo', 'America/Sao_Paulo'],
+      ['UTC', 'UTC'],
+      ['Asia/Kolkata', 'Asia/Kolkata'],
+      // A valid IANA name (UTC-3, no daylight saving): accepted, a ruling.
+      ['Etc/GMT+3', 'Etc/GMT+3'],
+    ]) {
+      assert.equal(canonicalTimeZone(given), canonical, given)
+      assert.equal(
+        defineConfig({ ...base, digests: { ...DIGESTS, timezone: given } }).digests!.timezone,
+        canonical
+      )
+    }
+    for (const value of ['+03:00', '-0530', 'Foo/Bar', '', 3, null]) {
+      assert.isNull(canonicalTimeZone(value), String(value))
+    }
   })
 
   test('accepts UTC and named zones, whatever the offset', ({ assert }) => {

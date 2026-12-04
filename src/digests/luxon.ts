@@ -11,16 +11,24 @@ let loaded: LuxonModule | null = null
 /**
  * Imports luxon, an optional peer (decision 10 of Stage 6), once: the
  * provider calls it at boot while digests or notification hours are on,
- * and never otherwise. Without it the boot fails, saying what to install.
+ * and never otherwise. Without it the boot fails, saying what to install;
+ * any other import failure is rethrown with the original as its cause.
  */
 export async function loadLuxon(): Promise<LuxonModule> {
   if (loaded !== null) return loaded
   try {
     loaded = await importer()
-  } catch {
-    throw new E_INBOX_INVALID_CONFIG([
-      '"digests" and "notificationHours" need luxon: install luxon ("npm install luxon")',
-    ])
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+      throw new E_INBOX_INVALID_CONFIG([
+        '"digests" and "notificationHours" need luxon: install luxon ("npm install luxon")',
+      ])
+    }
+    // Installed but broken (a bad version, an ESM error): say so, keep the cause.
+    throw new Error('adonis-inertia-notifications: luxon is installed but failed to load', {
+      cause: error,
+    })
   }
   return loaded
 }
