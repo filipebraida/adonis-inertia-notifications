@@ -530,3 +530,40 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.isTrue(sent[1].latest! > a)
   })
 })
+
+test.group('announcements | the counts of an arrival in a transaction', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Fails if the scope of the counts read in a nested transaction aborts the app's
+  // transaction when it fails (Postgres aborts a transaction on any failed statement).
+  test('a scope read that fails leaves the app transaction usable', async ({ assert: t }) => {
+    const { db, manager } = await setup()
+    const sent: InboxCounts[] = []
+    manager.setBroadcaster({
+      arrived: (_t, payload) => {
+        sent.push(payload.counts)
+      },
+      changed: () => {},
+    })
+    const logger = await apps[0].container.make('logger')
+    logger.error = (() => {}) as typeof logger.error
+    // Announcements on in the config, their tables not migrated.
+    await db.rawQuery('DROP TABLE inbox_announcement_states')
+    await db.rawQuery('DROP TABLE inbox_announcements')
+    const trx = await db.transaction()
+    try {
+      const nested = await trx.transaction()
+      await manager.store(me, InboxMessage.make('in a job').type('test').useTransaction(nested))
+      await nested.commit()
+      // Still usable.
+      const rows = await trx.from('inbox_notifications').select('id')
+      t.lengthOf(rows, 1)
+      await trx.commit()
+    } finally {
+      if (!trx.isCompleted) await trx.rollback()
+    }
+    t.lengthOf(sent, 0)
+  })
+})

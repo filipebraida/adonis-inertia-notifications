@@ -5259,7 +5259,14 @@ export class InboxManager {
 
   /** The counts of a write or an arrival: no wake, and the announcement scope read on `client`. */
   async #counts(client: QueryClientContract, target: NotifiableRef): Promise<InboxCounts> {
-    const scope = await this.announcements.scopeFor(target, client)
+    // In a caller's transaction (the counts of an arrival in a nested one)
+    // the scope reads in a savepoint, as the pause does: a read that fails
+    // (the announcements table not migrated yet) must not abort the app's
+    // transaction on Postgres. Off, nothing is read and no savepoint taken.
+    const scope =
+      this.config.announcements === null
+        ? null
+        : await this.#inSavepoint(client, (c) => this.announcements.scopeFor(target, c))
     const { counts } = await this.#summary(client, target, true, scope)
     return counts
   }
