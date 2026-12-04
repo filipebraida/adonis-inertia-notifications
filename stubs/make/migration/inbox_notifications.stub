@@ -158,6 +158,10 @@ export default class extends BaseSchema {
       table.jsonb('data').notNullable()
       table.boolean('unless_read').notNullable().defaultTo(false)
       table.boolean('in_inbox').notNullable().defaultTo(false)
+      // Whether the send's inbox row was stored: set by the inbox, or by the
+      // hold when the row was there first. A row never stored is not a row
+      // removed: the sender sends such an item rather than drop it.
+      table.boolean('row_stored').notNullable().defaultTo(false)
       // DATETIME on MySQL: no session zone, no 2038 end. Always compared
       // with a time computed in JS, never the database's clock.
       table.dateTime('digest_at').nullable()

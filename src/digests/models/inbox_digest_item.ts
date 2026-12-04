@@ -105,9 +105,16 @@ export class InboxDigestItem extends BaseModel {
   @column(bool)
   declare unlessRead: boolean
 
-  /** The send stored an inbox row too. */
+  /** The inbox stores this send for the owner (its verdict allowed it). */
   @column(bool)
   declare inInbox: boolean
+
+  /**
+   * The send's inbox row was seen stored. Without it, a row the sender
+   * cannot find was never stored (not removed), and the item is sent.
+   */
+  @column(bool)
+  declare rowStored: boolean
 
   /** When its digest is due; `null` for a held instant send. */
   @column.dateTime(instant)

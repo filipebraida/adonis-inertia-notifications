@@ -851,9 +851,44 @@ export class InboxManager {
     // `#inTurn`. Only while digests are on.
     const trx = message.getTransaction()
     if (trx !== null && this.config.digests !== null) {
-      return this.#inTurn(trx, () => this.#store(target, message))
+      return this.#inTurn(trx, () => this.#storeAndMark(target, message))
     }
-    return this.#store(target, message)
+    return this.#storeAndMark(target, message)
+  }
+
+  /**
+   * `#store()`, then, when it stored this send under its send id (digests
+   * on, a channel held), marks the send's held items `row_stored` (Task 4
+   * review I-1): in the caller's transaction, else once the manager's own
+   * committed. A mark that fails is logged and leaves them unmarked, the
+   * safe side (the sender then sends rather than drops them).
+   */
+  async #storeAndMark(
+    target: NotifiableRef,
+    message: InboxMessage
+  ): Promise<InboxNotification | null> {
+    const row = await this.#store(target, message)
+    if (row === null || this.config.digests === null) return row
+    const sendId = sendIdFor(target, message)
+    if (sendId === null) return row
+    const trx = message.getTransaction()
+    try {
+      await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
+        client
+          .knexQuery()
+          .table(this.config.digestTable)
+          .where(ownerScope(target))
+          .where('send_id', sendId)
+          .update({ row_stored: true })
+      )
+    } catch (error) {
+      this.#logIds(
+        'error',
+        { owner: whoOf(target), item: sendId, err: errorIds(error) },
+        'adonis-inertia-notifications: marking the held items of a stored send failed; they will be sent as never stored'
+      )
+    }
+    return row
   }
 
   async #store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
@@ -3040,6 +3075,11 @@ export class InboxManager {
     trx: TransactionClientContract | null
   ): Promise<void> {
     await this.#inSavepoint(trx ?? this.db.connection(), async (client) => {
+      // The inbox may have stored the row first (Facteur sends the channels
+      // at once): then the item is born marked. Otherwise `store()` marks it.
+      const rowStored =
+        item.inInbox &&
+        (await inboxQuery(target, client).where('id', item.sendId).select('id').first()) !== null
       const stamp = sqlDateTime(client, new Date(this.#now()))
       await client
         .knexQuery()
@@ -3055,6 +3095,7 @@ export class InboxManager {
           data: JSON.stringify(item.data ?? null),
           unless_read: item.unlessRead,
           in_inbox: item.inInbox,
+          row_stored: rowStored,
           digest_at: item.digestAt === null ? null : sqlDateTime(client, item.digestAt),
           send_at: sqlDateTime(client, item.sendAt),
           claimed_by: null,

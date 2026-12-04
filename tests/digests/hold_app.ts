@@ -156,6 +156,7 @@ export type HeldRow = {
   itemGroup: string | null
   data: Record<string, unknown>
   unlessRead: boolean
+  rowStored: boolean
   inInbox: boolean
   digestAt: string | null
   sendAt: string
@@ -203,6 +204,7 @@ export async function holdApp(inbox: InboxConfig = HOLD, options: { now?: number
       itemGroup: row.item_group,
       data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
       unlessRead: Boolean(row.unless_read),
+      rowStored: Boolean(row.row_stored),
       inInbox: Boolean(row.in_inbox),
       digestAt: iso(row.digest_at),
       sendAt: iso(row.send_at)!,

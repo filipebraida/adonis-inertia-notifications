@@ -6,6 +6,7 @@ import { DEFAULT_HOURS } from '../../src/digests/hours.js'
 import { loadLuxon } from '../../src/digests/luxon.js'
 import { createZoneMath } from '../../src/digests/zone_math.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
 import {
   CardDeclined,
   closeHoldApps,
@@ -208,6 +209,7 @@ test.group('hold | manager.hold()', (group) => {
       itemGroup: 'invoices',
       data: held.data as Record<string, unknown>,
       unlessRead: false,
+      rowStored: false,
       inInbox: true,
       digestAt: '2027-01-14T08:00:00.000Z',
       sendAt: '2027-01-14T09:00:00.000Z',
@@ -293,6 +295,7 @@ test.group('hold | on send', (group) => {
         .type('invoice.paid')
         .toData() as unknown as Record<string, unknown>,
       unlessRead: false,
+      rowStored: true,
       inInbox: true,
       digestAt: '2027-01-14T08:00:00.000Z',
       sendAt: '2027-01-14T08:00:00.000Z',
@@ -500,6 +503,108 @@ test.group('hold | on send', (group) => {
     assert.notInclude(JSON.stringify(failures), 'INV-7')
     assert.notInclude(JSON.stringify(failures), 'me@x.test')
     assert.notInclude(text, 'INV-7')
+  })
+})
+
+test.group('hold | whether the inbox row was stored (Task 4 review I-1)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if an item whose row was stored is not marked, whichever channel
+  // Facteur runs first (the hold or the inbox may see the other).
+  test('an item is marked once its row is stored, in either order', async ({ assert }) => {
+    const { facteur, manager, items } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+    await facteur.notification(InvoicePaidMailFirst).params({}).to(member).send()
+
+    const held = await items()
+    assert.deepEqual(
+      held.map((item) => item.rowStored),
+      [true, true]
+    )
+  })
+
+  // Each side on its own: the hold sees a row stored first; store() marks an item held first.
+  test('the hold marks an item whose row is there; store() marks one held before', async ({
+    assert,
+  }) => {
+    const { manager, items } = await holdApp()
+    const marked = (id: string) =>
+      InboxMessage.make('Paid').type('paid')[MARK_INBOX_VERDICT](me, true)[MARK_SEND_ID](id)
+    const item = (sendId: string) => ({
+      sendId,
+      kind: 'digest' as const,
+      channel: 'mail',
+      category: 'billing',
+      data: {},
+      key: null,
+      group: null,
+      unlessRead: false,
+      inInbox: true,
+      digestAt: null,
+      sendAt: at('2027-01-14T09:00:00Z'),
+    })
+
+    const first = v7()
+    await manager.store(me, marked(first))
+    await manager.hold(me, item(first), null)
+    const second = v7()
+    await manager.hold(me, item(second), null)
+    await manager.store(me, marked(second))
+    // An item of another send of the same owner stays as it was.
+    await manager.hold(me, item(v7()), null)
+
+    const found = await items()
+    assert.deepEqual(
+      found.map((held) => held.rowStored),
+      [true, true, false]
+    )
+  })
+
+  // Fails if an item whose row was never written (the inbox channel failed,
+  // the send went to another inbox through .via()) reads as stored: the
+  // sender would take it for a removed row and drop the mail.
+  test('an item whose row was never stored stays unmarked', async ({ assert }) => {
+    const { facteur, manager, items, rows } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+
+    // Another owner's inbox, named by .via(): stored without the send id.
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .via({ inbox: { notifiableId: '2' }, mail: { to: 'me@x.test' } } as any)
+      .send()
+    // The inbox channel fails after the mail was held.
+    const store = manager.store
+    manager.store = async () => {
+      throw new Error('inbox down')
+    }
+    await facteur
+      .notification(InvoicePaid)
+      .params({})
+      .to(member)
+      .send()
+      .catch(() => {})
+    manager.store = store
+
+    const held = await items()
+    assert.lengthOf(held, 2)
+    assert.deepEqual(
+      held.map((item) => item.rowStored),
+      [false, false]
+    )
+    assert.lengthOf(await rows(), 1)
+  })
+
+  // Fails if marking costs a query to a send that holds nothing (no send id).
+  test('a send that holds nothing touches no held item', async ({ assert }) => {
+    const { facteur, statements } = await holdApp()
+    const sql = await statements(() =>
+      facteur.notification(InvoicePaid).params({}).to(member).send()
+    )
+    assert.isFalse(sql.some((statement) => statement.includes('inbox_digest_items')))
   })
 })
 
