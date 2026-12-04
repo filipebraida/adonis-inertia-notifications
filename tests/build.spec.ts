@@ -225,11 +225,19 @@ test.group('build output', (group) => {
       'assertPushed',
       'assertNotPushed',
       'assertNothingPushed',
+      'assertHeldForDigest',
+      'assertNothingHeldForDigest',
+      'assertDigestSent',
+      'assertNoDigestSent',
+      'assertDigestFrequency',
+      'assertWithinNotificationHours',
+      'assertOutsideNotificationHours',
+      'sendDueDigests',
     ]) {
       assert.isFunction(built[name], name)
     }
     // Nothing else: a new helper is added to this list on purpose.
-    assert.equal(Object.keys(built).length, 17, Object.keys(built).join(', '))
+    assert.equal(Object.keys(built).length, 25, Object.keys(built).join(', '))
     // The types are re-exported (declarations come from the sources).
     const main = await readFile(new URL('src/testing/main.ts', BASE_URL), 'utf8')
     assert.match(main, /export type \{[^}]*\bToastData\b[^}]*\}\s*from/)
@@ -238,7 +246,14 @@ test.group('build output', (group) => {
     for (const [file] of files) assert.notMatch(file, /src\/(client|inbox|http)\//, file)
     // The push helpers reach the manager through what the app passes in:
     // the sender, the model and Lucid stay out of the entry.
+    // So do the digest helpers: the sender, the held items' model and the
+    // digest's mail stay out (only the mark a digest's message carries).
     for (const [file, source] of files) {
+      assert.notMatch(
+        file,
+        /digest_manager|inbox_digest_item|inbox_digest_notification|render/,
+        file
+      )
       assert.notMatch(file, /push_manager|sender|push_subscription/, file)
       assert.notMatch(source, /\bPushSender\b/, file)
     }

@@ -34,4 +34,20 @@ export {
   type PushTestManager,
   type RecordedPush,
 } from './push.js'
+export {
+  assertDigestFrequency,
+  assertDigestSent,
+  assertHeldForDigest,
+  assertNoDigestSent,
+  assertNothingHeldForDigest,
+  assertOutsideNotificationHours,
+  assertWithinNotificationHours,
+  sendDueDigests,
+  type DigestAssertManager,
+  type DigestFrequencyAssertManager,
+  type DigestMatcher,
+  type HeldMatcher,
+  type NotificationHoursAssertManager,
+} from './digests.js'
 export type { ActionData, PushPayload, ToastData } from '../wire.js'
+export type { InboxDigest, InboxDigestEntry, InboxDigestRun, InboxHeldItem } from '../types.js'
