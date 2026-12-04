@@ -5522,7 +5522,9 @@ export class InboxManager {
     scope: AnnouncementScope,
     sums: (active: SqlCondition) => { head: unknown[]; tail: unknown[] }
   ) {
-    const stamp = sqlDateTime(client, new Date(this.#now()))
+    // The scope's time, as the list of the same read and the expiry (Task 2
+    // review m-6): one clock for the announcements' side of the statement.
+    const stamp = sqlDateTime(client, scope.now)
     const snoozed = notSnoozedCondition(stamp)
     const active = {
       sql: `archived_at IS NULL AND ${snoozed.sql}`,

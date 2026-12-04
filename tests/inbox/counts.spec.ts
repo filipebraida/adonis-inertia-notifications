@@ -543,6 +543,31 @@ test.group('InboxManager | counts with announcements', (group) => {
   })
 })
 
+test.group('InboxManager | counts with announcements, one clock', (group) => {
+  group.each.teardown(async () => {
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  // Task 2 review m-6: fails if the counts judge an announcement's snooze
+  // by another clock read than the scope's, which the list of the same
+  // read uses (the count and the list then disagree across a second).
+  test('a snooze ending between the scope and the counts is judged at the scope time', async ({
+    assert,
+  }) => {
+    const { manager, publish, now, setNow } = await setupAnnouncements()
+    const a = await publish()
+    const until = secondAfter(now(), HOUR)
+    await manager.snooze(me, [a], new Date(until))
+    setNow(until - 1000)
+    const scope = await manager.announcements.scopeFor(me)
+    setNow(until)
+    const counts = await manager.counts(me, { scope })
+    const { entries } = await manager.listEntries(me, {}, scope)
+    assert.lengthOf(entries, 0)
+    assert.equal(counts.visible, 0)
+  })
+})
+
 test.group('InboxManager | revision with announcements', (group) => {
   group.each.teardown(async () => {
     for (const app of apps.splice(0)) await teardownApp(app)
