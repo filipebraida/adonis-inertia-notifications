@@ -2509,7 +2509,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * How many came back.
    */
   function endAnnouncementSnoozes(): number {
-    const now = clock.now()
+    // The server's clock, as the end of an announcement (`expire`): by the
+    // browser's, one an hour ahead would show it while the server still
+    // holds it snoozed (Task 5 review m-5).
+    const now = serverNow()
     const back = new Map<string, InboxItem>()
     for (const v of views.values()) {
       const s = vget(v)

@@ -21,6 +21,7 @@ const ANN2 = '0192f1c0-7a3b-7c1e-9d4f-000000000006'
 const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
 
 const SECOND = 1000
+const MINUTE = 60 * SECOND
 const DAY = 24 * 3_600_000
 // A day back, never ahead of the real clock (ids are not minted here, but
 // nothing in a spec should run in the future).
@@ -504,6 +505,44 @@ test.group('Inbox store | an announcement snooze ends', () => {
     clock.advance(DAY)
     await tick()
     assert.lengthOf(urls(), before + 1)
+  })
+
+  // Task 5 review m-5. Fails if the snooze ends by the browser's clock: a
+  // browser an hour ahead would put it back in the inbox while the server
+  // still holds it snoozed (shown, and not counted).
+  test("the snooze ends by the server's clock, as the end of an announcement", async ({
+    assert,
+  }) => {
+    const server = START - 3_600_000
+    const until = server + 10 * SECOND
+    const snoozedAnn = announcement(C, { snoozedUntil: iso(until) })
+    const c = at({ ...counts(2, 2), wakeAt: iso(until), visible: 2 }, server)
+    let answered = c
+    const { api, clock } = await loaded(
+      {
+        [`get ${BASE}?filter=snoozed`]: list([snoozedAnn], c),
+        [`get ${BASE}/counts`]: () => ok({ counts: answered }),
+      },
+      { counts: c }
+    )
+    setInboxRealtime(api, true)
+    const snoozed = api.view('snoozed')
+    await snoozed.load({ filter: 'snoozed' })
+    clock.advance(SECOND)
+    await tick()
+    await tick()
+    assert.deepEqual(ids(snoozed.store.getSnapshot().items), [C])
+    assert.notInclude(ids(api.view().store.getSnapshot().items), C)
+
+    // The server's clock gets there.
+    answered = at({ ...counts(3, 3), visible: 3 }, until + 1)
+    clock.advance(10 * SECOND)
+    await tick()
+    await tick()
+    clock.advance(10 * MINUTE)
+    await tick()
+    await tick()
+    assert.include(ids(api.view().store.getSnapshot().items), C)
   })
 
   // Fails if, with realtime live, a list that never held the snoozed
