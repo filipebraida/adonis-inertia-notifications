@@ -593,33 +593,44 @@ type ResolvedChannels = Record<string, { target?: unknown } | undefined>
 const watched = new WeakSet<object>()
 /** What Facteur's "sending" event said of each watched send. */
 const resolvedOf = new WeakMap<object, ResolvedChannels>()
-/** The emitters listened to, once each. */
+/** The emitters listened to, for an emitter that cannot say whether it still has the listener. */
 const listening = new WeakSet<object>()
+
+/** Records what Facteur's "sending" event said of a watched send. */
+function onSending(data: unknown): void {
+  const event = data as { notification?: unknown; resolvedChannels?: unknown } | undefined
+  const sent = event?.notification
+  if (typeof sent !== 'object' || sent === null || !watched.has(sent)) return
+  if (typeof event?.resolvedChannels !== 'object' || event.resolvedChannels === null) return
+  resolvedOf.set(sent, event.resolvedChannels as ResolvedChannels)
+}
 
 /**
  * Watches the send for Facteur's "sending" event (final review, ruling on
  * Task 5 I-2): `shouldSend()` runs before Facteur resolves the channels and
  * never sees `.via()`, but the event, emitted on the app's emitter (as
  * `@facteurjs/adonisjs` wires it) before any builder runs, carries each
- * channel's target. Listened to once per emitter. Without the app's
- * emitter (or with the event faked) nothing is seen and the hold is as
- * before.
+ * channel's target. The listener is added again whenever the emitter no
+ * longer has it (an app or a test that cleared its listeners, re-review
+ * Minor 2): AdonisJS's emitter lists its listeners (`eventsListeners`).
+ * Without the app's emitter (or with the event faked) nothing is seen and
+ * the hold is as before.
  */
 async function watchSending(notification: object): Promise<void> {
   watched.add(notification)
   try {
     const emitter = (await app.container.make('emitter')) as unknown as {
       on(event: string, listener: (data: unknown) => void): unknown
+      eventsListeners?: Map<unknown, Map<unknown, unknown>>
     }
-    if (listening.has(emitter)) return
-    listening.add(emitter)
-    emitter.on(SENDING_EVENT, (data) => {
-      const event = data as { notification?: unknown; resolvedChannels?: unknown } | undefined
-      const sent = event?.notification
-      if (typeof sent !== 'object' || sent === null || !watched.has(sent)) return
-      if (typeof event?.resolvedChannels !== 'object' || event.resolvedChannels === null) return
-      resolvedOf.set(sent, event.resolvedChannels as ResolvedChannels)
-    })
+    const listed = emitter.eventsListeners
+    if (listed instanceof Map) {
+      if (listed.get(SENDING_EVENT)?.has(onSending)) return
+    } else {
+      if (listening.has(emitter)) return
+      listening.add(emitter)
+    }
+    emitter.on(SENDING_EVENT, onSending)
   } catch {
     // No emitter: the targets are not seen, the hold is as before.
   }

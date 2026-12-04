@@ -1043,6 +1043,30 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
     assert.lengthOf(await items(), 3)
   })
 
+  // Re-review Minor 2. Fails if clearing the emitter's listeners (a test
+  // teardown, say) turns the `.via()` detection off for good: the next
+  // send with its own mail target would be held for the owner's address.
+  test('the .via() mail target is still seen after the emitter is cleared', async ({ assert }) => {
+    const { app, facteur, manager, items, mail } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    const emitter = await app.container.make('emitter')
+    const send = () =>
+      facteur
+        .notification(InvoicePaid)
+        .params({})
+        .to(member)
+        .via({ inbox: true, mail: { to: 'billing@acme.test' } } as any)
+        .send()
+
+    await send()
+    emitter.clearAllListeners()
+    await send()
+    emitter.clearListeners('facteur:notification:sending' as any)
+    await send()
+    assert.lengthOf(mail.sent, 3)
+    assert.lengthOf(await items(), 0)
+  })
+
   // The same through Facteur's driver batching, which resolves the
   // channels on another path.
   test('the .via() mail target is seen with useDriverBatching() too', async ({ assert }) => {
