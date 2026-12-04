@@ -304,7 +304,7 @@ export interface HoursView {
   enableReason: string | null
   /** The editor's error: an empty week while on, else the server's refusal of the hours. */
   error: string | null
-  /** "Times in America/Sao_Paulo": the zone saved for the user; `null` while none is (or an older server). */
+  /** "Times in America/Sao_Paulo": the zone the hours run in (the app's hook, else the one saved); `null` while none is (or an older server). */
   zone: string | null
   /** The server refused the browser's zone, and saved the hours without it; else `null`. */
   zoneError: string | null
@@ -316,7 +316,7 @@ export interface HoursView {
 
 /** What of the preferences answer the editor's texts depend on. */
 export interface HoursContext {
-  /** The answer's `timezone`: the zone saved for the user, `null` while none is. */
+  /** The answer's `timezone`: the zone the hours run in, `null` while none is known. */
   timezone?: string | null
   /** The app has digests (the answer has `frequencies`): emails wait outside the hours. */
   digests?: boolean

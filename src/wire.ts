@@ -705,8 +705,10 @@ export type PreferencesResponse = {
   /** The user's notification hours. Absent while the hours are off. */
   notificationHours?: InboxNotificationHours
   /**
-   * The user's saved time zone (an IANA name), `null` when none was saved.
-   * Absent while digests and notification hours are both off.
+   * The time zone the user's hours and digests run in (an IANA name): what
+   * the app's `timezoneOf` answers, else the zone saved for the user;
+   * `null` when neither gives one (the config's default applies). Absent
+   * while digests and notification hours are both off.
    */
   timezone?: string | null
 }

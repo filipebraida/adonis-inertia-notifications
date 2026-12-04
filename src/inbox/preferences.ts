@@ -320,12 +320,18 @@ export function verdict(
   return stored.channelEnabled(channel) && stored.choice(category, channel.key)
 }
 
-/** The listing of the table, for one owner, with its texts translated. */
+/**
+ * The listing of the table, for one owner, with its texts translated.
+ * `hookZone` is what the app's `timezoneOf` answers for the owner (`null`
+ * without a hook or an answer): it outranks the zone saved, so `timezone`
+ * names the zone the hours and digests really run in (final review B, I-1).
+ */
 export function preferencesResponse(
   preferences: ResolvedInboxPreferences | null,
   stored: StoredPreferences,
   translator: Translator,
-  features: PreferenceFeatures = NO_FEATURES
+  features: PreferenceFeatures = NO_FEATURES,
+  hookZone: string | null = null
 ): PreferencesResponse {
   if (!preferences) return { channels: [], groups: [], categories: [] }
   const text = (value: string) => translate(value, {}, translator)
@@ -365,7 +371,7 @@ export function preferencesResponse(
     // Each key only while its feature is on (off = absent, not null).
     ...(digests ? { frequencies: offeredFrequencies(digests) } : {}),
     ...(hours ? { notificationHours: savedHours(person, hours.days) } : {}),
-    ...(readsSettings(features) ? { timezone: savedZone(person) } : {}),
+    ...(readsSettings(features) ? { timezone: hookZone ?? savedZone(person) } : {}),
   }
 }
 
