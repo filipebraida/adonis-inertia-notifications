@@ -370,6 +370,48 @@ export class AnnouncementManager {
   }
 
   /**
+   * `scopeFor()` for an action that then writes (the routes, `mark`,
+   * `markAll`): read on the primary, so an announcement published a moment
+   * ago is not a 404 behind a replica that has not caught up (Task 3
+   * review m-9). A read that fails (the tables not migrated, an outage) is
+   * logged, once an hour, with the owner and the error code, and answers
+   * `null`: the action goes on for the notifications, and an announcement
+   * id is then not found (fail closed), never a failed action on a
+   * notification (m-8). `null` without a query while announcements are off.
+   */
+  async scopeForAction(target: NotifiableRef): Promise<AnnouncementScope | null> {
+    if (this.config.announcements === null) return null
+    try {
+      return await this.scopeFor(target, this.writeClient())
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code
+      if (this.#warned.first(`scope\u0000${String(code)}`)) {
+        try {
+          this.logger?.error(
+            {
+              owner: { type: target.type, id: target.id, tenantId: target.tenantId ?? null },
+              code,
+            },
+            'adonis-inertia-notifications: reading the announcement scope of an action failed; the action goes on without announcements'
+          )
+        } catch {
+          // A logger that throws: nothing more to do.
+        }
+      }
+      return null
+    }
+  }
+
+  /**
+   * The primary's client, for the lookups of an action.
+   *
+   * @internal
+   */
+  writeClient(): QueryClientContract {
+    return this.db.connection(undefined, { mode: 'write' })
+  }
+
+  /**
    * The announcement `id` as `target` sees it, with its state; `null` when
    * it does not see it (not there, expired, another tenant, outside its
    * audience, a category switched off, removed for it), and without a

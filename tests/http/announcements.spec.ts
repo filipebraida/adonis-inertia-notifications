@@ -8,7 +8,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
-import { DIALECT, setupApp, teardownApp } from '../helpers.js'
+import { DIALECT, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The routes that read announcements (Stage 7, Task 2): the list and
@@ -112,6 +112,7 @@ async function setup(inbox: InboxConfig = CONFIG, opts: { realClock?: boolean } 
   const states = () =>
     db.from('inbox_announcement_states').where('notifiable_id', '1').orderBy('announcement_id')
   return {
+    app,
     db,
     manager,
     get,
@@ -406,4 +407,117 @@ test.group('HTTP | acting on announcements', (group) => {
     assert.equal(res.status, 404)
     assert.lengthOf(await states(), 0)
   }).skip(DIALECT === 'sqlite', 'SQLite runs one writer: the withdrawal would wait for the action')
+})
+
+test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
+  group.each.teardown(async () => {
+    for (const server of servers.splice(0)) server.close()
+    for (const app of apps.splice(0)) await teardownApp(app)
+  })
+
+  /** The SQL `fn` runs on the database, by any client. */
+  async function sqlOf(db: Awaited<ReturnType<typeof setup>>['db'], fn: () => Promise<unknown>) {
+    const queries: string[] = []
+    const listener = (query: { sql: string }) => queries.push(query.sql)
+    const knex = db.connection().getWriteClient()
+    knex.on('query', listener)
+    try {
+      await fn()
+    } finally {
+      knex.off('query', listener)
+    }
+    return queries
+  }
+
+  // m-5. Fails if opening a notification reads the announcements' scope for nothing.
+  test('open of a notification reads nothing of the announcements', async ({ assert }) => {
+    const { db, get, publish, notify } = await setup()
+    await publish('live')
+    const n = await notify('n')
+    const sql = await sqlOf(db, () => get(`/${n}/open`).redirects(0))
+    assert.isAbove(sql.length, 0)
+    assert.notInclude(sql.join('\n'), 'inbox_announcement')
+  })
+
+  // m-7. Fails if snooze or /seen/items reach an announcement the person does not see.
+  test('snooze and /seen/items leave an announcement I do not see alone', async ({ assert }) => {
+    const { post, publish, states } = await setup()
+    const forAdmins = await publish('admins', { audience: 'admins' })
+    const inA = await publish('in a', { tenant: 'org-a' })
+    const until = new Date(WEDNESDAY_10 + HOUR).toISOString()
+    for (const id of [forAdmins, inA]) {
+      assert.equal(await post(`/${id}/snooze`, { until }).then((r) => r.status), 404)
+    }
+    const seen = await post('/seen/items', { ids: [forAdmins, inA] })
+    assert.equal(seen.status, 200)
+    assert.deepEqual(seen.body.change.ids, [])
+    assert.lengthOf(await states(), 0)
+  })
+
+  // m-7. Fails if two actions at once on the same announcements error out
+  // (a duplicate key, a deadlock) or leave more than one state row each.
+  test('actions at once on the same announcements: one state row each, no error', async ({
+    assert,
+  }) => {
+    const { manager, publish, states } = await setup()
+    const ids = [await publish('a'), await publish('b'), await publish('c')]
+    await Promise.all([
+      manager.markAll(me, 'read', {}),
+      manager.mark(me, ids, 'read'),
+      manager.mark(me, ids, 'seen'),
+      manager.markAll(me, 'seen', {}),
+      manager.mark(me, [ids[1]], 'read'),
+    ])
+    const rows = await states()
+    assert.deepEqual(
+      rows.map((row: { announcement_id: string }) => row.announcement_id),
+      ids
+    )
+    for (const row of rows) assert.isNotNull(row.read_at)
+  })
+
+  // m-8. Fails if a failing scope read fails an action on a notification.
+  test('a scope read that fails: a notification is still acted on, an announcement is a 404, logged once', async ({
+    assert,
+  }) => {
+    const { app, post, publish, notify, manager } = await setup()
+    const a = await publish('live')
+    const n = await notify('n')
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.announcements.scopeFor = async () => {
+      throw Object.assign(new Error('no such table'), { code: 'ER_NO_SUCH_TABLE' })
+    }
+    const read = await post(`/${n}/read`)
+    assert.equal(read.status, 200)
+    assert.deepEqual(read.body.change.ids, [n])
+    assert.equal(await post(`/${n}/unread`).then((r) => r.status), 200)
+    assert.equal(await post('/seen/items', { ids: [n] }).then((r) => r.status), 200)
+    assert.equal(await post(`/${a}/read`).then((r) => r.status), 404)
+    const failures = logged.filter(([, text]) => String(text).includes('scope'))
+    assert.lengthOf(failures, 1)
+    assert.notInclude(JSON.stringify(failures), 'live')
+  })
+
+  // m-9. Fails if an action looks the announcement up on a replica that
+  // has not seen it yet: published a moment ago, it would answer 404.
+  test('an action reads the scope and the announcement on the primary', async ({ assert }) => {
+    const { db, post, publish, states } = await setup()
+    const a = await publish('just now')
+    const replica = replicaBehind(db, ['inbox_announcements'])
+    try {
+      const res = await post(`/${a}/read`)
+      assert.equal(res.status, 200)
+      assert.deepEqual(res.body.change.ids, [a])
+      const seen = await post('/seen/items', { ids: [a] })
+      assert.equal(seen.status, 200)
+    } finally {
+      replica.restore()
+    }
+    const [row] = await states()
+    assert.isNotNull(row.read_at)
+  })
 })

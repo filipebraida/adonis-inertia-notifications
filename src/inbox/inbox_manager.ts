@@ -4561,7 +4561,7 @@ export class InboxManager {
     if (ids.length === 0) return []
     // Read before the transaction: the audiences are the app's code, which
     // may query on a connection of its own.
-    const read = await this.#scopeOf(target, scope)
+    const read = await this.#scopeOf(target, scope, undefined, true)
 
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereIn('id', ids), action)
@@ -4610,7 +4610,7 @@ export class InboxManager {
     exceptUid?: string,
     scope?: AnnouncementScope | null
   ): Promise<string[]> {
-    const read = await this.#scopeOf(target, scope)
+    const read = await this.#scopeOf(target, scope, undefined, true)
     const affected = await this.db.transaction(async (trx) => {
       // The inbox on screen: snoozed items are out of it, and stay as they are.
       const query = this.#pending(
@@ -5441,15 +5441,20 @@ export class InboxManager {
 
   /**
    * The announcement scope of a read: built here when not given (on
-   * `client` when given), `null` stays `null`, and a scope built for
+   * `client` when given; for an `action`, as `scopeForAction()` builds
+   * it), `null` stays `null`, and a scope built for
    * someone else or another tenant reads as `null`: no announcement
    * visible (Task 2 review m-7, fail closed).
    */
   async #scopeOf(
     target: NotifiableRef,
     scope: AnnouncementScope | null | undefined,
-    client?: QueryClientContract
+    client?: QueryClientContract,
+    action = false
   ): Promise<AnnouncementScope | null> {
+    // An action reads it as `scopeForAction()` does: on the primary, and a
+    // read that fails is no announcement (logged), never a failed action.
+    if (scope === undefined && action) return this.announcements.scopeForAction(target)
     if (scope === undefined) return this.announcements.scopeFor(target, client)
     if (scope === null || !scopeFits(scope, target)) return null
     return scope

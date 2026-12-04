@@ -630,7 +630,8 @@ export class InboxController {
       row = await this.manager.findByAnyId(owner, ctx.params.id)
       if (!row) throw new HttpStop(404, 'Not found')
     }
-    await this.manager.mark(owner, [row.id], 'read', this.#exceptUid(ctx))
+    // A notification: no announcement scope to read (`null`).
+    await this.manager.mark(owner, [row.id], 'read', this.#exceptUid(ctx), null)
     return this.#redirect(ctx, row.data.url)
   })
 
@@ -640,7 +641,12 @@ export class InboxController {
    */
   async #openAnnouncement(ctx: HttpContext, target: NotifiableRef) {
     const scope = await this.#scope(target)
-    const row = await this.manager.announcements.findVisible(target, ctx.params.id, scope)
+    const row = await this.manager.announcements.findVisible(
+      target,
+      ctx.params.id,
+      scope,
+      this.manager.announcements.writeClient()
+    )
     if (!row) throw new HttpStop(404, 'Not found')
     await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx), scope)
     return this.#redirect(ctx, row.data.url)
@@ -725,12 +731,19 @@ export class InboxController {
 
   async #exists(target: NotifiableRef, id: string, scope: AnnouncementScope | null) {
     if (await this.manager.find(target, id)) return true
-    return (await this.manager.announcements.findVisible(target, id, scope)) !== null
+    if (scope === null) return false
+    // On the primary, as the scope (an announcement published a moment ago).
+    const client = this.manager.announcements.writeClient()
+    return (await this.manager.announcements.findVisible(target, id, scope, client)) !== null
   }
 
-  /** The announcements' scope of an action, once per request (`null` while off, without a query). */
+  /**
+   * The announcements' scope of an action, once per request, on the
+   * primary; `null` while off (without a query) and when the read fails
+   * (logged: the action goes on for the notifications).
+   */
   #scope(target: NotifiableRef): Promise<AnnouncementScope | null> {
-    return this.manager.announcements.scopeFor(target)
+    return this.manager.announcements.scopeForAction(target)
   }
 
   /**
