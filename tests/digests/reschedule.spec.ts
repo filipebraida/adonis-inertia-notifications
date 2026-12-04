@@ -580,3 +580,53 @@ const BEFORE_TASK_7: Record<typeof DIALECT, [number, number, number]> = {
   pg: [9, 5, 5],
   mysql: [9, 5, 5],
 }
+
+// Task 7 review m-4 and m-7: the reschedule's own serialisation and retry.
+test.group('reschedule | serialised', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // m-4. Fails on Postgres and MySQL if two quick frequency saves of a
+  // person who has no settings row leave the items at the first save's
+  // time: its reschedule, slower, wrote last. SQLite has one writer.
+  test('two quick frequency saves without a person row end at the last one', async ({ assert }) => {
+    if (DIALECT === 'sqlite') return
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'weekly' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    const personRow = () =>
+      app.db
+        .from('inbox_preferences')
+        .where({ notifiable_id: '1', tenant_id: '', category: '*', channel: '*' })
+        .first()
+    // As before this fix: a person who never paused nor saved a zone or hours.
+    await app.db
+      .from('inbox_preferences')
+      .where({ notifiable_id: '1', tenant_id: '', category: '*', channel: '*' })
+      .delete()
+    assert.notExists(await personRow())
+
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let second: Promise<unknown> | null = null
+    hooks.beforeMove(async () => {
+      if (second !== null) return
+      // The second save commits, and reschedules, while the first one's
+      // reschedule has read the items and not written them yet.
+      second = app.manager.setPreferences(me, { frequencies: { billing: 'hourly' } })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    })
+    try {
+      await app.manager.setPreferences(me, { frequencies: { billing: 'daily' } })
+      await second
+    } finally {
+      hooks.beforeMove(null)
+    }
+    assert.deepEqual(await times(app), [
+      {
+        tenant: '',
+        category: 'billing',
+        digestAt: '2027-01-13T11:00:00.000Z',
+        sendAt: '2027-01-13T11:00:00.000Z',
+      },
+    ])
+  })
+})

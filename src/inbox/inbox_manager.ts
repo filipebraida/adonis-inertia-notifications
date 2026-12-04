@@ -720,6 +720,16 @@ export class InboxManager {
       now: () => this.#now(),
       zoneMath: () => this.#zoneMath,
       personSettings: (client, owner, lock) => this.#personSettings(client, owner, lock),
+      ensurePersonRow: async (client, owner) => {
+        const where = { ...ownerScope(pauseOwner(owner)), category: ANY, channel: ANY }
+        const stamp = sqlDateTime(client, new Date(this.#now()))
+        await client
+          .knexQuery()
+          .table(this.config.preferencesTable)
+          .insert({ ...where, enabled: null, settings: null, created_at: stamp, updated_at: stamp })
+          .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'category', 'channel'])
+          .ignore()
+      },
       quietOf: (settings, now) => this.#quietOf(settings, now),
       zoneOf: (owner, settings) => this.#zoneOf(owner, settings),
       storedPreferences: (client, owner) =>

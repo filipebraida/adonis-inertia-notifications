@@ -100,6 +100,8 @@ export type DigestHost = {
     owner: NotifiableRef,
     lock?: boolean
   ): Promise<Record<string, unknown>>
+  /** Inserts the person's `('*', '*')` row of tenant `''` when missing (no choice, no settings). */
+  ensurePersonRow(client: QueryClientContract, owner: NotifiableRef): Promise<void>
   /** The pause running at `now` and the hours the person turned on. */
   quietOf(settings: Record<string, unknown>, now: number): QuietNow
   /** The person's zone (the app's hook, logged when it throws, else saved, else the default). */
@@ -466,6 +468,11 @@ export class DigestManager {
     const stamp = sqlDateTime(trx, now)
     const tenant = target.tenantId ?? ''
     // The lock first: a save of this person's pause, hours or zone waits.
+    // The row is made when missing (Task 7 review m-4): a lock on a row
+    // that is not there locks nothing on Postgres, and MySQL's gap locks do
+    // not exclude each other, so two reschedules could interleave. A second
+    // insert of the same row waits for the first one's transaction.
+    await this.host.ensurePersonRow(trx, target)
     const settings = await this.host.personSettings(trx, target, true)
     // Free of a live claim, as the sender's claim reads it.
     const free = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
