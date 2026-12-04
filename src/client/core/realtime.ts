@@ -1,4 +1,4 @@
-import type { RealtimeMessage } from '../../wire.js'
+import type { AnnouncementMessage, RealtimeMessage } from '../../wire.js'
 import { isAppliedAction } from './inbox_reducers.js'
 import {
   catchUpBeforeLive,
@@ -119,6 +119,25 @@ export function isRealtimeMessage(value: unknown): value is RealtimeMessage {
     return isTime(change.until)
   }
   return true
+}
+
+const ANNOUNCEMENT_ACTIONS = new Set(['published', 'updated', 'withdrawn'])
+
+/**
+ * What the announcement channels carry (Stage 7): an id and what happened
+ * to it, nothing else. Carrying no counts, it is never a message of the
+ * inbox (`isRealtimeMessage` refuses it, so an older client drops it).
+ */
+export function isAnnouncementMessage(value: unknown): value is AnnouncementMessage {
+  if (typeof value !== 'object' || value === null) return false
+  const m = value as Record<string, unknown>
+  return (
+    m.event === 'announcement' &&
+    typeof m.id === 'string' &&
+    m.id !== '' &&
+    typeof m.action === 'string' &&
+    ANNOUNCEMENT_ACTIONS.has(m.action)
+  )
 }
 
 interface ChannelEntry {
@@ -442,7 +461,11 @@ export interface ConnectRealtimeOptions {
 
 /**
  * Keeps the inbox subscribed to its channel, which comes from the shared
- * prop and changes with the user (login, logout, tenant switch).
+ * prop and changes with the user (login, logout, tenant switch), and to
+ * the announcement channels the prop names (`announcements.channels`):
+ * their messages go to `inbox.receiveAnnouncement`. Messages missed while
+ * disconnected are not asked for again: the reconnect's counts and the
+ * next page's revision catch up.
  */
 export function connectRealtime(
   inbox: InboxApi,
@@ -452,6 +475,37 @@ export function connectRealtime(
   let channel: string | null = null
   let unsubscribe: (() => void) | null = null
   let disposed = false
+  // The announcement channels (Stage 7), each with its unsubscribe. Only
+  // the ones the shared prop names: a client never builds a channel name.
+  const shared = new Map<string, () => void>()
+
+  function syncAnnouncements() {
+    const wanted = new Set(disposed ? [] : inbox.store.getSnapshot().announcementChannels)
+    for (const [name, off] of [...shared]) {
+      if (wanted.has(name)) continue
+      shared.delete(name)
+      off()
+    }
+    for (const name of wanted) {
+      if (shared.has(name)) continue
+      // In flight from a subscription already let go of: not delivered.
+      let live = true
+      try {
+        const off = adapter.subscribe(name, (msg: unknown) => {
+          if (live && isAnnouncementMessage(msg)) void inbox.receiveAnnouncement(msg)
+        })
+        shared.set(name, () => {
+          live = false
+          off()
+        })
+      } catch (error) {
+        // Recorded as subscribed, so a failure is not retried on every
+        // store update; a change of the list tries again.
+        shared.set(name, () => {})
+        console.error(`${LOG_PREFIX} could not subscribe to "${name}"`, error)
+      }
+    }
+  }
 
   function drop() {
     const off = unsubscribe
@@ -461,6 +515,11 @@ export function connectRealtime(
   }
 
   function sync() {
+    syncOwner()
+    syncAnnouncements()
+  }
+
+  function syncOwner() {
     const next = inbox.store.getSnapshot().channel
     if (next === channel) return
     drop()
@@ -512,6 +571,7 @@ export function connectRealtime(
     offReconnect?.()
     offStatus?.()
     drop()
+    syncAnnouncements()
     channel = null
   }
 }

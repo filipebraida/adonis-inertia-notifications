@@ -55,7 +55,7 @@ type Route = (req: RecordedRequest) => HttpResponseLike | Promise<HttpResponseLi
 /** An inbox over fake bindings; routes keyed by `method url`, unknown ones 404. */
 export function inboxWith(
   routes: Record<string, Route | HttpResponseLike> = {},
-  options: Pick<InboxApiOptions, 'defer' | 'clock'> = {}
+  options: Pick<InboxApiOptions, 'defer' | 'clock' | 'random'> = {}
 ) {
   const bindings = fakeBindings()
   const table = { ...routes }

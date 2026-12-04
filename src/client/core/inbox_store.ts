@@ -1,5 +1,6 @@
 import type {
   ActionData,
+  AnnouncementMessage,
   ChangeResponse,
   InboxCategory,
   InboxCounts,
@@ -8,6 +9,7 @@ import type {
   InboxResult,
   InboxSharedProp,
   InboxTab,
+  ItemResponse,
   RealtimeMessage,
 } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
@@ -128,6 +130,17 @@ export interface InboxSharedState {
    * off, or an older server).
    */
   preferences: boolean
+  /**
+   * The realtime channels announcements are told on (the shared prop's
+   * `announcements.channels`): `[]` while announcements or their broadcast
+   * are off, and with a server older than them.
+   */
+  announcementChannels: string[]
+  /**
+   * The most this tab waits (ms, at random) before it fetches an
+   * announcement told in real time (`announcements.spread`); `0` without.
+   */
+  announcementSpread: number
 }
 
 /** The pause menu's presets: minutes, or `'tomorrow'` (see `pauseEnd`). */
@@ -442,6 +455,20 @@ export interface InboxApi {
   destroy(): void
   /** Applies a change that happened elsewhere (realtime channel or another tab). */
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
+  /**
+   * Takes a message of an announcement channel (Stage 7), which names an
+   * announcement and carries no counts. `published` and `updated` wait a
+   * random time up to `announcementSpread` (every open tab of everyone
+   * fetches, so they spread), then fetch the item (`GET /:id`): a 404 means
+   * it is not for this person, and changes nothing (an `updated` one that
+   * was listed leaves the lists); a 200 takes its counts and puts it in the
+   * lists where it sorts, like an arrival, and a `published` one is told to
+   * `onArrival` unless the server answered `quiet`. `withdrawn` takes the
+   * item out of the lists at once, and the counts are read again after the
+   * same wait. Messages within one wait share it: one fetch per id, one
+   * read of the counts. Resolves once the wait and its requests are over.
+   */
+  receiveAnnouncement(msg: AnnouncementMessage): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
   onChange(listener: (msg: RealtimeMessage) => void): () => void
   /**
@@ -483,6 +510,11 @@ export interface InboxApiOptions {
    * `setTimeout` by default). Tests pass their own.
    */
   clock?: InboxClock
+  /**
+   * The draw of the wait before an announcement is fetched, in `[0, 1)`
+   * (`Math.random` by default). Tests pass their own.
+   */
+  random?: () => number
 }
 
 /** What the wake timer runs on. */
@@ -523,6 +555,25 @@ const MAX_MUTES = 500
 
 export const DEFAULT_VIEW = 'default'
 
+const NO_CHANNELS: string[] = []
+
+/**
+ * The prop's announcement channels and spread: none and `0` while the key
+ * is absent (announcements off, an older server) or malformed.
+ */
+function announcementsOf(prop: InboxSharedProp): { channels: string[]; spread: number } {
+  const raw = prop.announcements as unknown
+  if (typeof raw !== 'object' || raw === null) return { channels: NO_CHANNELS, spread: 0 }
+  const { channels, spread } = raw as { channels?: unknown; spread?: unknown }
+  const names = Array.isArray(channels)
+    ? channels.filter((c): c is string => typeof c === 'string' && c !== '')
+    : []
+  return {
+    channels: names.length === 0 ? NO_CHANNELS : names,
+    spread: typeof spread === 'number' && Number.isFinite(spread) && spread > 0 ? spread : 0,
+  }
+}
+
 function initialShared(): InboxSharedState {
   return {
     ready: false,
@@ -545,6 +596,8 @@ function initialShared(): InboxSharedState {
     pauseOptions: null,
     pausedUntil: null,
     preferences: false,
+    announcementChannels: NO_CHANNELS,
+    announcementSpread: 0,
   }
 }
 
@@ -607,6 +660,8 @@ export function serverSharedState(prop: InboxSharedProp | null | undefined): Inb
       typeof prop.counts.at === 'number' ? prop.counts.at : -Infinity
     ),
     preferences: prop.preferences === true,
+    announcementChannels: announcementsOf(prop).channels,
+    announcementSpread: announcementsOf(prop).spread,
   }
 }
 
@@ -2283,6 +2338,255 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const fn of [...arrivalListeners]) callListener(fn, item)
   }
 
+  // ---- announcements (Stage 7) -------------------------------------------
+  // Adapted from inertiaui/notifications (js/realtime.ts: the announcement
+  // spread; js/inbox.ts: `loadArrival` and `isExpired`), MIT, © Protone Media B.V.
+
+  const random = options.random ?? Math.random
+
+  // What the announcement messages of the current wait asked for, by id:
+  // the latest action, a `published` kept over a later `updated` (it is
+  // still an arrival). One wait for every message within it.
+  const announcementQueue = new Map<string, AnnouncementMessage['action']>()
+  let announcementTimer: unknown = null
+  let announcementWait: { promise: Promise<void>; resolve: () => void } | null = null
+  // The counts are to be read again at the end of the wait (a withdrawal,
+  // an expiry), unless a fetch in it brought fresher ones.
+  let announcementCounts = false
+
+  const isAnnouncement = (item: InboxItem) => item.announcement === true
+
+  /**
+   * Takes an announcement out of every list (withdrawn, gone for this
+   * person, or ended), without a tombstone: an edit may bring it back to
+   * this person, and its fetch must be able to place it. Whether any list
+   * had it.
+   */
+  function dropAnnouncement(id: string): boolean {
+    unannounce([id])
+    itemCache.delete(id)
+    let had = false
+    for (const v of views.values()) {
+      const s = vget(v)
+      if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
+        had = true
+        vpatch(v, {
+          items: s.items.filter((i) => i.id !== id),
+          pending: s.pending.filter((i) => i.id !== id),
+        })
+      }
+    }
+    return had
+  }
+
+  /** Starts the wait of the announcement messages, unless one runs. */
+  function awaitAnnouncements(): Promise<void> {
+    if (announcementWait !== null) return announcementWait.promise
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => (resolve = r))
+    announcementWait = { promise, resolve }
+    const spread = get().announcementSpread
+    const draw = random()
+    const delay = Math.floor((Number.isFinite(draw) ? Math.min(Math.max(draw, 0), 1) : 0) * spread)
+    announcementTimer = clock.setTimer(() => {
+      announcementTimer = null
+      void flushAnnouncements()
+    }, delay)
+    return promise
+  }
+
+  /** Ends the wait without its requests (another inbox, destroy). */
+  function cancelAnnouncements() {
+    if (announcementTimer !== null) clock.clearTimer(announcementTimer)
+    announcementTimer = null
+    announcementQueue.clear()
+    announcementCounts = false
+    const wait = announcementWait
+    announcementWait = null
+    wait?.resolve()
+  }
+
+  async function flushAnnouncements() {
+    const wait = announcementWait
+    announcementWait = null
+    const asked = [...announcementQueue]
+    announcementQueue.clear()
+    let countsDue = announcementCounts
+    announcementCounts = false
+    const startEpoch = epoch
+    try {
+      const fetched = await Promise.all(
+        asked
+          .filter(([, action]) => action !== 'withdrawn')
+          .map(([id, action]) => fetchAnnouncement(id, action as 'published' | 'updated'))
+      )
+      if (fetched.includes('gone')) countsDue = true
+      // A fetch that answered carries counts read after everything told
+      // in this wait: no other read is needed.
+      if (countsDue && !fetched.includes('placed') && epoch === startEpoch && !destroyed) {
+        await refreshLists({ list: false }, false)
+      }
+    } finally {
+      wait?.resolve()
+    }
+  }
+
+  /**
+   * Fetches an announcement told in real time and places it in every view
+   * as an arrival places a notification (in place when listed, where it
+   * sorts when it enters). `'gone'`: the server answered 404 (not for this
+   * person, or no longer), and an `updated` one it may have counted leaves.
+   * Nothing is remembered of a 404: a later edit may bring the person into
+   * its audience. Any other failure is silent; the next read catches up.
+   */
+  async function fetchAnnouncement(
+    id: string,
+    action: 'published' | 'updated'
+  ): Promise<'placed' | 'gone' | 'failed'> {
+    const startEpoch = epoch
+    // A fetch of it in flight is the older one, and asks again (this one).
+    supersede([id])
+    const response = http.item(id)
+    // Shared with whatever asks for the item meanwhile (a placing fetch, an
+    // arrival listener), like any item fetch.
+    const fetched: Promise<InboxItem | null> = response.then(
+      (res) => (epoch !== startEpoch || destroyed ? null : normalizeItem(res.item)),
+      () => {
+        if (itemCache.get(id) === fetched) itemCache.delete(id)
+        return null
+      }
+    )
+    fetchStarts.set(fetched, muteSeq)
+    itemCache.set(id, fetched)
+    if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
+    let res: ItemResponse
+    try {
+      res = await response
+    } catch (error) {
+      if (epoch !== startEpoch || destroyed) return 'failed'
+      if (typeof error === 'object' && error !== null && isNotFound(error)) {
+        // Not for me: nothing to undo for a new one; an edit took a listed
+        // (or counted) one away from me.
+        if (action === 'published') return dropAnnouncement(id) ? 'gone' : 'failed'
+        dropAnnouncement(id)
+        return 'gone'
+      }
+      return 'failed'
+    }
+    if (epoch !== startEpoch || destroyed) return 'failed'
+    noteServerTime(res.counts)
+    setCounts(res.counts)
+    rearmPause()
+    lowerVisible(res.counts.visible)
+    const msg: RealtimeMessage = { event: 'arrived', id, counts: res.counts }
+    const known = collectKnown()
+    const work: Array<Promise<void>> = []
+    for (const v of liveViews()) {
+      if (v.buffered !== null) hold(v, { msg, known })
+      else work.push(arrivedInView(v, id))
+    }
+    // Alerts, never a toast (`arrivalToast` gives none for an
+    // announcement); not for an edit, nor while paused or outside the
+    // person's hours.
+    if (action === 'published' && res.quiet !== true) work.push(announce(id))
+    await Promise.all(work)
+    if (destroyed) return 'failed'
+    armWake()
+    armExpiry()
+    return 'placed'
+  }
+
+  // ---- the expiry timer (Stage 7) -----------------------------------------
+
+  let expiryTimer: unknown = null
+  let expiryFireAt: number | null = null
+  // The server time up to which ended announcements were dealt with: counts
+  // that still name an end at or before it (read before it) arm nothing.
+  let expiredThrough = -Infinity
+
+  /** When the next announcement ends: the counts' `nextExpiry` and the loaded ones' ends. */
+  function expiryTarget(): number | null {
+    if (!get().ready) return null
+    let target = parseTime(get().counts.nextExpiry)
+    if (target !== null && target <= expiredThrough) target = null
+    for (const v of views.values()) {
+      const s = vget(v)
+      for (const item of [...s.items, ...s.pending]) {
+        if (isAnnouncement(item)) target = earliest(target, parseTime(item.expiresAt))
+      }
+    }
+    return target
+  }
+
+  /**
+   * Arms the timer for the next end of an announcement, by the store's
+   * estimate of the server's clock (the server hides it at that instant).
+   * Every change of the counts and of the rows loaded calls it; it keeps a
+   * timer armed for the same time. Past the longest timeout, it wakes up to
+   * arm again, closer. Never armed while nothing ends (announcements off,
+   * an older server).
+   */
+  function armExpiry() {
+    if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
+    const target = expiryTarget()
+    if (target === null) return disarmExpiry()
+    if (expiryTimer !== null && expiryFireAt === target) return
+    disarmExpiry()
+    expiryFireAt = target
+    const wait = Math.max(0, target - serverNow())
+    const clamped = wait > MAX_TIMER_MS
+    expiryTimer = clock.setTimer(
+      () => {
+        expiryTimer = null
+        expiryFireAt = null
+        if (clamped) armExpiry()
+        else expire()
+      },
+      Math.min(wait, MAX_TIMER_MS)
+    )
+  }
+
+  function disarmExpiry() {
+    if (expiryTimer !== null) clock.clearTimer(expiryTimer)
+    expiryTimer = null
+    expiryFireAt = null
+  }
+
+  /**
+   * Announcements ended: out of every list (the archive and the snoozed one
+   * too) at once, and the counts read again after a random wait, as for a
+   * withdrawal (every tab of everyone reaches the end at the same instant).
+   * No list is read: what remains is right.
+   */
+  function expire() {
+    if (destroyed) return
+    const now = serverNow()
+    const ended = (item: InboxItem) => {
+      if (!isAnnouncement(item)) return false
+      const end = parseTime(item.expiresAt)
+      return end !== null && end <= now
+    }
+    let dropped = false
+    for (const v of views.values()) {
+      const s = vget(v)
+      if (s.items.some(ended) || s.pending.some(ended)) {
+        dropped = true
+        for (const item of [...s.items, ...s.pending]) if (ended(item)) unannounce([item.id])
+        vpatch(v, {
+          items: s.items.filter((i) => !ended(i)),
+          pending: s.pending.filter((i) => !ended(i)),
+        })
+      }
+    }
+    const due = parseTime(get().counts.nextExpiry)
+    if (due !== null && due <= now) expiredThrough = Math.max(expiredThrough, now)
+    if (dropped || (due !== null && due <= now)) {
+      announcementCounts = true
+      void awaitAnnouncements()
+    }
+    armExpiry()
+  }
+
   // ---- actions ----------------------------------------------------------
 
   function emit(msg: RealtimeMessage) {
@@ -2874,6 +3178,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     pauseOps.length = 0
     serverAnchor = null
     resetWake()
+    cancelAnnouncements()
+    disarmExpiry()
+    expiredThrough = -Infinity
     for (const fn of [...resetListeners]) callListener(fn, undefined)
   }
 
@@ -3227,6 +3534,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * have slept through its time); it keeps a timer armed for the same time.
    */
   function armWake() {
+    // The end of an announcement is watched on the same occasions.
+    armExpiry()
     // A server render has no use for it, and a timer would hold its process.
     if (destroyed || waking || (options.clock === undefined && typeof window === 'undefined')) {
       return
@@ -3695,6 +4004,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (!samePause(pauseOptions, s.pauseOptions)) next.pauseOptions = pauseOptions
       const preferences = prop.preferences === true
       if (preferences !== s.preferences) next.preferences = preferences
+      const announcements = announcementsOf(prop)
+      if (!sameList(announcements.channels, s.announcementChannels)) {
+        next.announcementChannels = announcements.channels
+      }
+      if (announcements.spread !== s.announcementSpread) {
+        next.announcementSpread = announcements.spread
+      }
       // Another inbox starts from its own counts; the same one only moves
       // forward in time.
       const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
@@ -4016,6 +4332,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
 
     refresh,
+
+    receiveAnnouncement(msg) {
+      if (destroyed || !get().ready) return Promise.resolve()
+      const { id, action } = msg
+      if (action === 'withdrawn') {
+        dropAnnouncement(id)
+        announcementQueue.set(id, action)
+        announcementCounts = true
+      } else if (announcementQueue.get(id) !== 'published') {
+        announcementQueue.set(id, action)
+      }
+      return awaitAnnouncements()
+    },
 
     onChange(listener) {
       listeners.add(listener)

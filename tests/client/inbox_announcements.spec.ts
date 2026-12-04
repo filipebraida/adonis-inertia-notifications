@@ -1,0 +1,474 @@
+import { test } from '@japa/runner'
+
+import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
+import { setInboxRealtime, type InboxClock } from '../../src/client/core/inbox_store.ts'
+import type { AnnouncementMessage, InboxCounts, InboxItem } from '../../src/wire.ts'
+import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
+
+/**
+ * Announcements in the client store (Stage 7): the message of a shared
+ * channel names one; each tab waits a random part of the spread, fetches
+ * it (`GET /:id`, a 404 meaning "not for me") and lists it like an
+ * arrival; it leaves every list at its end, by a timer.
+ */
+
+// UUID v7-like ids that sort as strings: C < B < A < ANN < NEW.
+const C = '0192f1c0-7a3b-7c1e-9d4f-000000000001'
+const B = '0192f1c0-7a3b-7c1e-9d4f-000000000002'
+const A = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
+const ANN = '0192f1c0-7a3b-7c1e-9d4f-000000000005'
+const ANN2 = '0192f1c0-7a3b-7c1e-9d4f-000000000006'
+const NEW = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+
+const SECOND = 1000
+const DAY = 24 * 3_600_000
+// A day back, never ahead of the real clock (ids are not minted here, but
+// nothing in a spec should run in the future).
+const START = Date.now() - DAY
+
+/** A clock whose timers fire only when the test moves it. */
+function manualClock(start = START) {
+  let time = start
+  let next = 1
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  const clock: InboxClock & {
+    advance(ms: number): void
+    pending(): number
+    delays: number[]
+  } = {
+    now: () => time,
+    delays: [],
+    setTimer(fn, ms) {
+      clock.delays.push(ms)
+      const id = next++
+      timers.set(id, { at: time + ms, fn })
+      return id
+    },
+    clearTimer: (h) => void timers.delete(h as number),
+    advance(ms) {
+      const target = time + ms
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, t]) => t.at <= target)
+          .sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0]
+        if (!due) break
+        timers.delete(due[0])
+        time = due[1].at
+        due[1].fn()
+      }
+      time = target
+    },
+    pending: () => timers.size,
+  }
+  return clock
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
+const at = (c: InboxCounts, stamp: number): InboxCounts => ({ ...c, at: stamp })
+const list = (items: InboxItem[], c: InboxCounts) => ok({ items, nextCursor: null, counts: c })
+const notFound: HttpResponseLike = { status: 404, headers: {}, data: {} }
+const ids = (items: InboxItem[]) => items.map((i) => i.id)
+const announcement = (id: string, over: Partial<InboxItem> = {}): InboxItem =>
+  item(id, {
+    type: 'announcement',
+    group: null,
+    toast: null,
+    actor: null,
+    actors: [],
+    actorCount: 0,
+    announcement: true,
+    expiresAt: null,
+    title: 'Maintenance tonight',
+    ...over,
+  })
+const told = (id: string, action: AnnouncementMessage['action']): AnnouncementMessage => ({
+  event: 'announcement',
+  id,
+  action,
+})
+
+/** A store with the default list loaded (`A`, `B`), announcements on with a 1 s spread. */
+async function loaded(
+  routes: Parameters<typeof inboxWith>[0] = {},
+  opts: { items?: InboxItem[]; counts?: InboxCounts; random?: number; announcements?: boolean } = {}
+) {
+  const clock = manualClock()
+  const c = opts.counts ?? at(counts(2, 2), clock.now())
+  const ctx = inboxWith(
+    { [`get ${BASE}`]: list(opts.items ?? [item(A), item(B)], c), ...routes },
+    { clock, random: () => opts.random ?? 0.5 }
+  )
+  ctx.api.hydrate(
+    prop({
+      counts: c,
+      ...(opts.announcements === false
+        ? {}
+        : { announcements: { channels: ['notifications/announcements'], spread: SECOND } }),
+    })
+  )
+  await ctx.api.view().load()
+  ctx.bindings.requests.length = 0
+  const arrivals: InboxItem[] = []
+  ctx.api.onArrival((i) => arrivals.push(i))
+  return { ...ctx, clock, arrivals }
+}
+
+test.group('Inbox store | announcements told in real time', () => {
+  // Fails if the fetch goes out before its random wait (every tab of
+  // everyone would fetch at once), or never.
+  test('published: fetched after random() * spread, not before', async ({ assert }) => {
+    const c = at({ ...counts(3, 3), latest: ANN }, START + 1)
+    const { api, state, urls, clock, arrivals } = await loaded({
+      [`get ${BASE}/${ANN}`]: ok({ item: announcement(ANN), counts: c }),
+    })
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    assert.deepEqual(clock.delays.slice(-1), [500])
+    clock.advance(499)
+    await tick()
+    assert.deepEqual(urls(), [])
+    clock.advance(1)
+    await done
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+    assert.deepEqual(ids(state().items), [ANN, A, B])
+    assert.equal(state().counts.unread, 3)
+    assert.deepEqual(ids(arrivals), [ANN])
+  })
+
+  // Fails if "not for me" shows as an error, retries, or is remembered so
+  // that an edit bringing the person into the audience is not fetched.
+  test('a 404 is silent, and nothing of it blocks a later fetch', async ({ assert }) => {
+    let answer: HttpResponseLike = notFound
+    const { api, state, urls, clock, arrivals } = await loaded({
+      [`get ${BASE}/${ANN}`]: () => answer,
+    })
+    const before = state()
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(SECOND)
+    await done
+    clock.advance(DAY)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+    assert.strictEqual(state(), before)
+    assert.isNull(state().actionError)
+    assert.isNull(state().error)
+    assert.deepEqual(arrivals, [])
+
+    // The edit brought me in: it is fetched and listed.
+    answer = ok({ item: announcement(ANN), counts: at(counts(3, 3), START + 5) })
+    const again = api.receiveAnnouncement(told(ANN, 'updated'))
+    clock.advance(SECOND)
+    await again
+    assert.deepEqual(ids(state().items), [ANN, A, B])
+    // An edit is no arrival.
+    assert.deepEqual(arrivals, [])
+  })
+
+  // Fails if a quiet answer (paused, outside the hours) still alerts.
+  test('quiet: listed and counted, onArrival not called', async ({ assert }) => {
+    const { api, state, clock, arrivals } = await loaded({
+      [`get ${BASE}/${ANN}`]: ok({
+        item: announcement(ANN),
+        counts: at(counts(3, 3), START + 1),
+        quiet: true,
+      }),
+    })
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(state().items), [ANN, A, B])
+    assert.deepEqual(arrivals, [])
+  })
+
+  // Fails if an edit moves the row, adds a second one, or misses the new text.
+  test('updated: replaced in place; a 404 takes it out and reads the counts', async ({
+    assert,
+  }) => {
+    let answer: HttpResponseLike = ok({
+      item: announcement(B, { title: 'Corrected' }),
+      counts: at(counts(2, 2), START + 1),
+    })
+    const { api, state, urls, clock } = await loaded(
+      {
+        [`get ${BASE}/${B}`]: () => answer,
+        [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), START + 9) }),
+      },
+      { items: [item(A), announcement(B), item(C)] }
+    )
+    let done = api.receiveAnnouncement(told(B, 'updated'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(state().items), [A, B, C])
+    assert.equal(state().items[1].title, 'Corrected')
+
+    // The edit took it out of my audience (or tenant).
+    answer = notFound
+    done = api.receiveAnnouncement(told(B, 'updated'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(state().items), [A, C])
+    assert.include(urls(), `get ${BASE}/counts`)
+    assert.equal(state().counts.unread, 1)
+    assert.isNull(state().actionError)
+
+    // Another edit brings me back: nothing of the 404 keeps it out.
+    answer = ok({ item: announcement(B), counts: at(counts(2, 2), START + 20) })
+    done = api.receiveAnnouncement(told(B, 'updated'))
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(ids(state().items), [A, B, C])
+  })
+
+  // Fails if a withdrawal waits for a request to leave the lists, or
+  // leaves the counts as they were.
+  test('withdrawn: out at once, the counts read after the wait', async ({ assert }) => {
+    const { api, state, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), START + 9) }) },
+      { items: [announcement(ANN), item(A)], counts: at(counts(2, 2), START) }
+    )
+    const done = api.receiveAnnouncement(told(ANN, 'withdrawn'))
+    assert.deepEqual(ids(state().items), [A])
+    assert.deepEqual(urls(), [])
+    clock.advance(SECOND)
+    await done
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+    assert.equal(state().counts.unread, 1)
+  })
+
+  // Fails if messages within one wait each start their own wait, fetch the
+  // same id twice, or read the counts when a fetch already brought them.
+  test('messages within one wait: one fetch per id, no extra counts read', async ({ assert }) => {
+    const { api, state, urls, clock, arrivals } = await loaded(
+      {
+        [`get ${BASE}/${ANN}`]: ok({
+          item: announcement(ANN),
+          counts: at(counts(3, 3), START + 1),
+        }),
+        [`get ${BASE}/${ANN2}`]: ok({
+          item: announcement(ANN2),
+          counts: at(counts(3, 3), START + 2),
+        }),
+      },
+      { items: [announcement(C), item(A)] }
+    )
+    const waits = [
+      api.receiveAnnouncement(told(ANN, 'published')),
+      api.receiveAnnouncement(told(ANN, 'updated')),
+      api.receiveAnnouncement(told(ANN2, 'published')),
+      api.receiveAnnouncement(told(C, 'withdrawn')),
+    ]
+    assert.lengthOf(
+      clock.delays.filter((d) => d === 500),
+      1
+    )
+    clock.advance(SECOND)
+    await Promise.all(waits)
+    assert.sameMembers(urls(), [`get ${BASE}/${ANN}`, `get ${BASE}/${ANN2}`])
+    assert.deepEqual(ids(state().items), [ANN2, ANN, A])
+    // `published` then `updated` within the wait is still one arrival.
+    assert.sameMembers(ids(arrivals), [ANN, ANN2])
+  })
+
+  // Fails if a wait of the previous user's inbox fetches (or places) into
+  // the next one.
+  test('another user cancels the wait and drops an answer in flight', async ({ assert }) => {
+    let release!: (res: HttpResponseLike) => void
+    const { api, state, urls, clock, arrivals } = await loaded({
+      [`get ${BASE}/${ANN}`]: () => new Promise<HttpResponseLike>((r) => (release = r)),
+    })
+    const waiting = api.receiveAnnouncement(told(ANN, 'published'))
+    api.hydrate(prop({ channel: 'notifications/users/2', identity: 'u2', revision: 'x' }))
+    await waiting
+    clock.advance(SECOND)
+    await tick()
+    assert.deepEqual(urls(), [])
+
+    // The second user is told, then the user changes while it is fetched.
+    api.hydrate(
+      prop({
+        channel: 'notifications/users/2',
+        identity: 'u2',
+        announcements: { channels: ['notifications/announcements'], spread: SECOND },
+      })
+    )
+    const inFlight = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(SECOND)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+    api.hydrate(prop({ channel: 'notifications/users/3', identity: 'u3', revision: 'y' }))
+    release(ok({ item: announcement(ANN), counts: at(counts(9, 9), START + 50) }))
+    await inFlight
+    await tick()
+    assert.notInclude(ids(state().items), ANN)
+    assert.notEqual(state().counts.unread, 9)
+    assert.deepEqual(arrivals, [])
+  })
+})
+
+test.group('Inbox store | announcements end', () => {
+  // Fails if an ended announcement stays in a list (the archive and the
+  // snoozed list too) or in the counts, or if its end reloads a list.
+  test('at its end it leaves every list; the counts are read, no list', async ({ assert }) => {
+    const end = START + 10 * SECOND
+    const ending = (over: Partial<InboxItem> = {}) =>
+      announcement(ANN, { expiresAt: iso(end), ...over })
+    const c = at({ ...counts(2, 2), nextExpiry: iso(end) }, START)
+    const { api, state, urls, clock } = await loaded(
+      {
+        [`get ${BASE}?filter=archived`]: list([ending({ archivedAt: iso(START) }), item(C)], c),
+        [`get ${BASE}?filter=snoozed`]: list([ending({ snoozedUntil: iso(end + DAY) })], c),
+        [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), end + 600) }),
+      },
+      { items: [ending(), item(A)], counts: c }
+    )
+    const archived = api.view('archived')
+    await archived.load({ filter: 'archived' })
+    const snoozed = api.view('snoozed')
+    await snoozed.load({ filter: 'snoozed' })
+    clock.advance(10 * SECOND - 1)
+    assert.deepEqual(ids(state().items), [ANN, A])
+    const before = urls().length
+    clock.advance(1)
+    assert.deepEqual(ids(state().items), [A])
+    assert.deepEqual(ids(archived.store.getSnapshot().items), [C])
+    assert.deepEqual(ids(snoozed.store.getSnapshot().items), [])
+    // The counts after the same random wait as a withdrawal (every tab
+    // reaches the end at the same instant).
+    assert.lengthOf(urls(), before)
+    clock.advance(SECOND)
+    await tick()
+    assert.deepEqual(urls().slice(before), [`get ${BASE}/counts`])
+    assert.equal(state().counts.unread, 1)
+    // Nothing more: the counts no longer name an end.
+    clock.advance(DAY)
+    await tick()
+    assert.lengthOf(urls(), before + 1)
+  })
+
+  // Fails if `nextExpiry` arms nothing while no announcement is loaded (the
+  // bell alone would keep counting it).
+  test('nextExpiry alone arms the timer', async ({ assert }) => {
+    const end = START + 5 * SECOND
+    const { state, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at(counts(2, 2), end + 1) }) },
+      { counts: at({ ...counts(3, 3), nextExpiry: iso(end) }, START) }
+    )
+    clock.advance(5 * SECOND)
+    clock.advance(SECOND)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+    assert.equal(state().counts.unread, 2)
+  })
+
+  // Fails if counts read before the end (an old page, a stale answer) that
+  // still name it make the timer fire again and again.
+  test('stale counts naming an end already dealt with arm nothing', async ({ assert }) => {
+    const end = START + 5 * SECOND
+    const stale = at({ ...counts(3, 3), nextExpiry: iso(end) }, START)
+    const { urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: { ...stale, at: end + 10 } }) },
+      { counts: stale }
+    )
+    clock.advance(6 * SECOND)
+    await tick()
+    clock.advance(DAY)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+  })
+
+  // Fails if the end is judged by the browser's clock: a server an hour
+  // ahead hides it an hour before the browser's clock gets there.
+  test("the end is judged by the server's clock", async ({ assert }) => {
+    const server = START + 3_600_000
+    const end = server + 10 * SECOND
+    const { state, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), end + 1) }) },
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) }), item(A)],
+        counts: at({ ...counts(2, 2), nextExpiry: iso(end) }, server),
+      }
+    )
+    clock.advance(10 * SECOND)
+    assert.deepEqual(ids(state().items), [A])
+  })
+
+  // Fails if a far end overflows `setTimeout` (fires at once past ~24.8
+  // days) instead of arming in steps.
+  test('a far end arms in steps, never past the longest timeout', async ({ assert }) => {
+    const end = START + 60 * DAY
+    const { state, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at(counts(1, 1), end + 1) }) },
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) }), item(A)],
+        counts: at({ ...counts(2, 2), nextExpiry: iso(end) }, START),
+      }
+    )
+    assert.isTrue(clock.delays.every((d) => d <= 2 ** 31 - 1))
+    clock.advance(59 * DAY)
+    assert.deepEqual(ids(state().items), [ANN, A])
+    clock.advance(DAY)
+    assert.deepEqual(ids(state().items), [A])
+    assert.isTrue(clock.delays.every((d) => d <= 2 ** 31 - 1))
+  })
+
+  // Fails if a timer outlives the store (a destroyed or unmounted client).
+  test('destroy clears the timers', async ({ assert }) => {
+    const end = START + 5 * SECOND
+    const { api, clock } = await loaded(
+      {},
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) })],
+        counts: at({ ...counts(1, 1), nextExpiry: iso(end) }, START),
+      }
+    )
+    void api.receiveAnnouncement(told(ANN2, 'published'))
+    assert.isAbove(clock.pending(), 0)
+    api.destroy()
+    assert.equal(clock.pending(), 0)
+  })
+
+  // Fails if an older server (or announcements off) arms a timer or reads
+  // anything: the store must behave as before announcements.
+  test('an older server: no timer, no request, items as they came', async ({ assert }) => {
+    const plain = item(A)
+    delete (plain as Partial<InboxItem>).announcement
+    delete (plain as Partial<InboxItem>).expiresAt
+    const { state, urls, clock } = await loaded(
+      {},
+      { items: [plain], counts: at(counts(1, 1), START), announcements: false }
+    )
+    assert.equal(clock.pending(), 0)
+    assert.deepEqual(state().announcementChannels, [])
+    assert.equal(state().announcementSpread, 0)
+    assert.notProperty(state().items[0], 'announcement')
+    assert.notProperty(state().items[0], 'expiresAt')
+    clock.advance(DAY)
+    await tick()
+    assert.deepEqual(urls(), [])
+  })
+
+  // Fails if `latest` moving back (the newest entry was an announcement
+  // that ended) reloads a list, or makes the store miss an arrival after it.
+  test('latest moving back is no arrival, and a later one still is', async ({ assert }) => {
+    const end = START + 5 * SECOND
+    const items = [announcement(ANN, { expiresAt: iso(end) }), item(A)]
+    let c: InboxCounts = at({ ...counts(1, 1), latest: A, visible: 1 }, end + 1)
+    const { api, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: () => ok({ counts: c }) },
+      {
+        items,
+        counts: at({ ...counts(2, 2), latest: ANN, visible: 2, nextExpiry: iso(end) }, START),
+      }
+    )
+    setInboxRealtime(api, false)
+    clock.advance(6 * SECOND)
+    await tick()
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/counts`])
+
+    // Something arrived that nothing told: the poll's newer mark reloads.
+    c = at({ ...counts(2, 2), latest: NEW, visible: 2 }, end + 2)
+    await api.refresh({ list: false })
+    await tick()
+    assert.include(urls(), `get ${BASE}`)
+  })
+})

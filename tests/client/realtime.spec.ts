@@ -3,6 +3,7 @@ import type { Transmit } from '@adonisjs/transmit-client'
 
 import {
   connectRealtime,
+  isAnnouncementMessage,
   isRealtimeMessage,
   startPolling,
   transmitAdapter,
@@ -1038,5 +1039,139 @@ test.group('startPolling', (group) => {
       state().items.map((i) => i.id),
       [NEW, ID1, ID2]
     )
+  })
+})
+
+// Stage 7: announcements are told on shared channels the prop names, with
+// only an id; the client subscribes to them next to the owner's channel.
+const GENERAL = 'notifications/announcements'
+const TENANT = 'notifications/tenants/org-1/announcements'
+const announcing = (channels: string[], over: object = {}) =>
+  prop({ channel: 'notifications/users/1', announcements: { channels, spread: 1000 }, ...over })
+
+test.group('connectRealtime | announcements', () => {
+  // Fails if the announcement channels are not subscribed, or their messages
+  // do not reach `receiveAnnouncement` (or reach `receive`).
+  test('subscribes the owner channel and every announcement channel', async ({ assert }) => {
+    const { api } = inboxWith()
+    const told: unknown[] = []
+    api.receiveAnnouncement = async (msg) => void told.push(msg)
+    const received: unknown[] = []
+    const receive = api.receive
+    api.receive = async (msg, origin) => {
+      received.push(msg)
+      return receive(msg, origin)
+    }
+    api.hydrate(announcing([GENERAL, TENANT]))
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    assert.sameMembers(adapter.log, ['+notifications/users/1', `+${GENERAL}`, `+${TENANT}`])
+
+    const msg = { event: 'announcement', id: ID1, action: 'published' }
+    adapter.emit(GENERAL, msg)
+    adapter.emit(TENANT, { ...msg, action: 'withdrawn' })
+    // Anything else on an announcement channel is dropped, and an
+    // announcement on the owner's channel is not a message of the inbox.
+    for (const junk of [
+      null,
+      { event: 'announcement', id: ID1, action: 'pinned' },
+      { event: 'arrived', id: ID1, counts: counts(1, 1) },
+    ]) {
+      adapter.emit(GENERAL, junk)
+    }
+    adapter.emit('notifications/users/1', msg)
+    await tick()
+    assert.deepEqual(told, [msg, { ...msg, action: 'withdrawn' }])
+    assert.deepEqual(received, [])
+    dispose()
+    assert.equal(adapter.live.size, 0)
+  })
+
+  // Fails if a switch of owner keeps the previous owner's announcement
+  // channels, or a logout keeps any.
+  test('another owner swaps every subscription; a logout drops them all', ({ assert }) => {
+    const { api } = inboxWith()
+    api.receiveAnnouncement = async () => {}
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    api.hydrate(announcing([GENERAL, TENANT]))
+    adapter.log.length = 0
+    const other = 'notifications/tenants/org-2/announcements'
+    api.hydrate(announcing([GENERAL, other], { channel: 'notifications/users/2', revision: 'r2' }))
+    assert.sameMembers([...adapter.live.keys()], ['notifications/users/2', GENERAL, other])
+    assert.include(adapter.log, `-${TENANT}`)
+    assert.include(adapter.log, '-notifications/users/1')
+
+    api.hydrate(null)
+    assert.equal(adapter.live.size, 0)
+    dispose()
+  })
+
+  // Fails if the announcement subscriptions follow every page instead of
+  // their list, or come and go with an unrelated change.
+  test('the same channels on the next page keep their subscriptions', ({ assert }) => {
+    const { api } = inboxWith()
+    api.receiveAnnouncement = async () => {}
+    const adapter = fakeAdapter()
+    const dispose = connectRealtime(api, adapter)
+    api.hydrate(announcing([GENERAL]))
+    api.hydrate(announcing([GENERAL], { revision: 'r2' }))
+    assert.deepEqual(adapter.log, ['+notifications/users/1', `+${GENERAL}`])
+    // Broadcast turned on for a tenant later: only the new channel joins.
+    api.hydrate(announcing([GENERAL, TENANT], { revision: 'r3' }))
+    assert.deepEqual(adapter.log, ['+notifications/users/1', `+${GENERAL}`, `+${TENANT}`])
+    dispose()
+  })
+
+  // Fails if broadcast off (`channels: []`) or an older server (no key)
+  // subscribes to anything but the owner's channel.
+  test('no announcement channel: only the owner channel, as before', ({ assert }) => {
+    for (const p of [announcing([]), prop({ channel: 'notifications/users/1' })]) {
+      const { api } = inboxWith()
+      const adapter = fakeAdapter()
+      const dispose = connectRealtime(api, adapter)
+      api.hydrate(p)
+      assert.deepEqual(adapter.log, ['+notifications/users/1'])
+      assert.deepEqual(api.store.getSnapshot().announcementChannels, [])
+      dispose()
+    }
+  })
+
+  // Fails if the announcement channels need an owner channel to be followed
+  // (they do not: the server names both) or are taken from a malformed prop.
+  test('the prop: channels and spread read defensively', ({ assert }) => {
+    const { api } = inboxWith()
+    api.hydrate(prop({ announcements: { channels: [GENERAL, 7, ''] as never, spread: -5 } }))
+    assert.deepEqual(api.store.getSnapshot().announcementChannels, [GENERAL])
+    assert.equal(api.store.getSnapshot().announcementSpread, 0)
+    api.hydrate(prop({ announcements: { channels: [GENERAL], spread: 250 }, revision: 'x' }))
+    assert.equal(api.store.getSnapshot().announcementSpread, 250)
+    api.hydrate(prop({ revision: 'y' }))
+    assert.deepEqual(api.store.getSnapshot().announcementChannels, [])
+    assert.equal(api.store.getSnapshot().announcementSpread, 0)
+  })
+})
+
+test.group('isAnnouncementMessage', () => {
+  // Fails if an announcement message passes as a message of the inbox (an
+  // old client must drop it), or a malformed one reaches the store.
+  test('accepts the three actions; isRealtimeMessage refuses them', ({ assert }) => {
+    for (const action of ['published', 'updated', 'withdrawn']) {
+      const msg = { event: 'announcement', id: ID1, action }
+      assert.isTrue(isAnnouncementMessage(msg))
+      assert.isFalse(isRealtimeMessage(msg))
+    }
+    for (const junk of [
+      null,
+      'x',
+      { event: 'announcement', id: ID1 },
+      { event: 'announcement', id: '', action: 'published' },
+      { event: 'announcement', id: 7, action: 'published' },
+      { event: 'announcement', id: ID1, action: 'deleted' },
+      { event: 'arrived', id: ID1, action: 'published' },
+      { event: 'arrived', id: ID1, counts: counts(1, 1) },
+    ]) {
+      assert.isFalse(isAnnouncementMessage(junk), JSON.stringify(junk))
+    }
   })
 })
