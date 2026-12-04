@@ -742,4 +742,31 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
       replica.restore()
     }
   })
+
+  // Final review A, m-8. Fails if `GET /:id` of a notification whose snooze
+  // is still running looks it up twice (only a due snooze can be woken by
+  // the counts read): with announcements off, it costs what it did before
+  // them, the same statements as a notification without a snooze.
+  test('a notification snoozed ahead costs no second lookup, announcements off', async ({
+    assert,
+  }) => {
+    const { db, get, manager, notify } = await setup({ ...CONFIG, announcements: false })
+    const plain = await notify('plain')
+    const snoozed = await notify('snoozed')
+    await manager.snooze(me, [snoozed], new Date(WEDNESDAY_10 + HOUR))
+    const statements = async (id: string) => {
+      const queries: string[] = []
+      const listener = (query: { sql: string }) => queries.push(query.sql)
+      const knex = db.connection().getWriteClient()
+      knex.on('query', listener)
+      try {
+        const res = await get(`/${id}`)
+        assert.equal(res.status, 200)
+      } finally {
+        knex.off('query', listener)
+      }
+      return queries.length
+    }
+    assert.equal(await statements(snoozed), await statements(plain))
+  })
 })

@@ -149,7 +149,13 @@ export class InboxController {
     if (entry) {
       const scope = await announcements.scopeFor(target)
       counts = await this.manager.counts(target, { scope })
-      if (entry.kind === 'notification' && entry.row.snoozedUntil !== null) {
+      // Only a snooze that was due can have been woken by that read: one
+      // still running costs no second lookup (Final review A, m-8).
+      if (
+        entry.kind === 'notification' &&
+        entry.row.snoozedUntil !== null &&
+        entry.row.snoozedUntil.toMillis() <= counts.at
+      ) {
         entry = await this.manager.findEntry(target, ctx.params.id, null)
       }
     } else {
