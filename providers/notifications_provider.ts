@@ -8,6 +8,7 @@ import { defineConfig, PUSH_CHANNEL, pushWithoutKeys } from '../src/define_confi
 import { E_INBOX_INVALID_CONFIG } from '../src/errors.js'
 import { loadLuxon } from '../src/digests/luxon.js'
 import { createZoneMath } from '../src/digests/zone_math.js'
+import { missingBuilders } from '../src/digests/digest_manager.js'
 import { InboxDigestItem } from '../src/digests/models/inbox_digest_item.js'
 import { InboxNotification } from '../src/inbox/models/inbox_notification.js'
 import { InboxMute } from '../src/inbox/models/inbox_mute.js'
@@ -56,6 +57,7 @@ export default class NotificationsProvider {
     await this.#warnUnknownChannels(manager)
     await this.#wireThrottle(manager)
     await this.#wirePush(manager)
+    await this.#wireDigests(manager)
     setActiveManager(manager)
     // A previous app in the same process (tests) may have registered its
     // routes; until this one does, the url falls back to the config.
@@ -177,6 +179,54 @@ export default class NotificationsProvider {
   async #wireLuxon(manager: InboxManager) {
     if (manager.config.digests === null && manager.config.notificationHours === null) return
     manager.setZoneMath(createZoneMath(await loadLuxon()))
+  }
+
+  /**
+   * Digests, only when configured: the class that sends them is loaded
+   * now (`digests.notification`, else the package's), so a bad import or a
+   * class without the builder of a digest channel stops the boot rather
+   * than every digest. Facteur is the container's `notifications.manager`
+   * (`@facteurjs/adonisjs`), resolved on the first `sendDue()`. Digests are
+   * translated with `@adonisjs/i18n` when the app has it, as pushes are.
+   */
+  async #wireDigests(manager: InboxManager) {
+    if (manager.config.digests === null) return
+    let notification
+    try {
+      notification = await manager.digests.notificationClass()
+    } catch (error) {
+      throw new E_INBOX_INVALID_CONFIG(
+        [`"digests.notification" could not be imported: ${(error as Error)?.message}`],
+        { cause: error }
+      )
+    }
+    if (typeof notification !== 'function') {
+      throw new E_INBOX_INVALID_CONFIG([
+        '"digests.notification" must import a class (a subclass of InboxDigestNotification) as its default export',
+      ])
+    }
+    const missing = missingBuilders(notification, manager.config)
+    if (missing.length > 0) {
+      throw new E_INBOX_INVALID_CONFIG([
+        `the digest class ${notification.name || '(anonymous)'} has no ${missing
+          .map((channel) => `as${channel.charAt(0).toUpperCase()}${channel.slice(1)}Message()`)
+          .join(', ')}, which "digests.channels" needs`,
+      ])
+    }
+    if (this.app.container.hasBinding('notifications.manager' as any)) {
+      manager.digests.useFacteur(() => this.app.container.make('notifications.manager' as any))
+    }
+    if (this.app.container.hasBinding('i18n')) {
+      manager.digests.useTranslator(async (locale) => {
+        const i18n = (await this.app.container.make('i18n' as any)) as {
+          locale(locale?: string): Translator & { locale: string }
+          getSupportedLocaleFor(language: string): string | null
+        }
+        const supported = locale === undefined ? null : i18n.getSupportedLocaleFor(locale)
+        const translator = supported === null ? i18n.locale() : i18n.locale(supported)
+        return { translator, lang: translator.locale }
+      })
+    }
   }
 
   /**

@@ -18,6 +18,8 @@ export type { PushSubscribeContext } from './src/push/push_manager.js'
 export { PushSubscription } from './src/push/models/push_subscription.js'
 export { InboxDigestItem } from './src/digests/models/inbox_digest_item.js'
 export type { InboxDigestItemKind } from './src/digests/models/inbox_digest_item.js'
+export { InboxDigestNotification } from './src/digests/inbox_digest_notification.js'
+export { DigestManager } from './src/digests/digest_manager.js'
 export { buildPayload, pushTopic, PUSH_GENERIC_TITLE } from './src/push/payload.js'
 export type { PayloadOptions } from './src/push/payload.js'
 export { PushSender, PUSH_TIMEOUT_MS } from './src/push/sender.js'
@@ -63,6 +65,11 @@ export type {
   InboxDigestsConfig,
   InboxDigestNotificationClass,
   InboxDigestOwner,
+  InboxDigest,
+  InboxDigestEntry,
+  InboxDigestSection,
+  InboxDigestSent,
+  InboxDigestRun,
   ResolvedInboxDigests,
   ResolvedInboxNotificationHours,
   InboxPreferencesChanged,

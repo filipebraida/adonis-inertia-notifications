@@ -1,0 +1,569 @@
+import { test } from '@japa/runner'
+import { MailMessage } from '@facteurjs/adonisjs/channels/mail'
+import { v7 } from 'uuid'
+
+import type { Translator } from '../../src/i18n.js'
+import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
+import type { InboxConfig } from '../../src/types.js'
+import { initApp } from '../helpers.js'
+import { closeHoldApps } from './hold_app.js'
+import { Note, owner, person, SEND, sendApp, sendConfig } from './send_app.js'
+
+/**
+ * The sender (Task 6 of Stage 6), after the reference's
+ * `REF/src/Digest.php:261-467` and `REF/tests/DigestTest.php` (sending,
+ * grouping, failures, `:467`): `inbox.digests.sendDue()` claims the due
+ * items, checks them again, and sends one digest per owner, tenant and
+ * channel through Facteur, at the digest time in the person's zone.
+ */
+
+const me = owner('1')
+/** Wednesday 2027-01-13 10:00 UTC: the hold app's clock. */
+const THURSDAY_8 = '2027-01-14T08:00:00.000Z'
+
+/** A held item written directly, due at once (Thursday 08:00 UTC). */
+function heldItem(sendId: string, over: Record<string, unknown> = {}) {
+  return {
+    sendId,
+    kind: 'digest' as const,
+    channel: 'mail',
+    category: 'billing',
+    data: InboxMessage.make('Held {n}', { n: 1 }).type('note').toData(),
+    key: null,
+    group: null,
+    unlessRead: false,
+    inInbox: true,
+    digestAt: new Date(THURSDAY_8),
+    sendAt: new Date(THURSDAY_8),
+    ...over,
+  }
+}
+
+/** A message marked as `withInboxRules()` marks a held send, for `store()`. */
+const marked = (id: string, title = 'Stored') =>
+  InboxMessage.make(title)
+    .type('note')
+    .category('billing')
+    [MARK_INBOX_VERDICT](me, true)
+    [MARK_SEND_ID](id)
+
+test.group('sendDue | sending', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a daily digest goes out before 08:00 in the person's zone, or
+  // not then; or if its items, its event or its time are wrong.
+  test('a daily held at 15:00 goes out the next day at 08:00 in the person zone', async ({
+    assert,
+  }) => {
+    const app = await sendApp({ ...SEND, timezoneOf: () => 'America/Sao_Paulo' })
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    // 15:00 in São Paulo.
+    app.setNow('2027-01-13T18:00:00Z')
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    assert.lengthOf(app.mail.sent, 0)
+
+    // 07:59:59 there: not yet.
+    assert.deepEqual(await app.sendDue('2027-01-14T10:59:59Z'), {
+      owners: 0,
+      sent: 0,
+      left: 0,
+      failed: 0,
+      moved: 0,
+    })
+    assert.lengthOf(app.digests(), 0)
+
+    assert.deepEqual(await app.sendDue('2027-01-14T11:00:00Z'), {
+      owners: 1,
+      sent: 1,
+      left: 0,
+      failed: 0,
+      moved: 0,
+    })
+    const [mail] = app.digests()
+    assert.equal(mail.to, '1@x.test')
+    assert.equal(mail.subject, 'You have 1 new notification')
+    assert.equal(mail.digest.timezone, 'America/Sao_Paulo')
+    assert.deepEqual(mail.digest.owner, { type: 'users', id: '1', tenantId: null })
+    const [item] = mail.digest.sections[0].items
+    assert.equal(item.title, 'Invoice INV-7 paid')
+    assert.equal(item.at, '2027-01-13T18:00:00.000Z')
+    assert.equal(item.time, 'Wed 3:00 PM')
+    assert.equal(mail.digest.inboxUrl, 'https://app.acme.test/notifications')
+    assert.lengthOf(await app.items(), 0)
+    assert.deepEqual(app.events, [{ target: me, count: 1, channels: ['mail'] }])
+    // Nothing more to send.
+    const again = await app.sendDue('2027-01-14T11:01:00Z')
+    assert.equal(again.owners, 0)
+  })
+
+  // Fails if hourly, daily and weekly items due together go in more than one digest.
+  test('hourly, daily and weekly items due together go out in one digest', async ({ assert }) => {
+    const app = await sendApp()
+    app.setNow('2027-01-17T10:00:00Z')
+    await app.manager.savePreferences(me, {
+      frequencies: { billing: 'hourly', team: 'daily', product: 'weekly' },
+    })
+    for (const category of ['product', 'team', 'billing']) {
+      await app.facteur
+        .notification(Note)
+        .params({ category, title: `In ${category}` })
+        .to(person('1'))
+        .send()
+    }
+
+    const run = await app.sendDue('2027-01-18T08:00:00Z')
+    assert.include(run, { owners: 1, sent: 1 })
+    const [mail] = app.digests()
+    assert.equal(mail.digest.count, 3)
+    assert.deepEqual(
+      mail.digest.sections.map((section) => section.label),
+      ['Billing', 'Team', 'Product updates']
+    )
+    assert.equal(mail.digest.lead, '1 in Billing, 1 in Team, and 1 in Product updates')
+    assert.equal(mail.subject, 'You have 3 new notifications')
+  })
+
+  // Fails if two tenants of one person share a digest, or one gets the other's links.
+  test('two tenants: two digests, each with its own links', async ({ assert }) => {
+    const app = await sendApp()
+    for (const tenant of ['org-1', 'org-2']) {
+      await app.manager.savePreferences(owner('1', tenant), { frequencies: { billing: 'daily' } })
+      await app.facteur
+        .notification(Note)
+        .params({ url: `/${tenant}/invoices/7` })
+        .to(person('1'))
+        .tenant(tenant)
+        .send()
+    }
+
+    const run = await app.sendDue(THURSDAY_8)
+    assert.include(run, { owners: 2, sent: 2 })
+    const sent = app
+      .digests()
+      .map((mail) => [
+        mail.tenantId,
+        mail.digest.owner.tenantId,
+        mail.digest.sections[0].items[0].url,
+      ])
+      .sort()
+    assert.deepEqual(sent, [
+      ['org-1', 'org-1', 'https://app.acme.test/org-1/invoices/7'],
+      ['org-2', 'org-2', 'https://app.acme.test/org-2/invoices/7'],
+    ])
+    assert.sameDeepMembers(app.events, [
+      { target: owner('1', 'org-1'), count: 1, channels: ['mail'] },
+      { target: owner('1', 'org-2'), count: 1, channels: ['mail'] },
+    ])
+  })
+
+  // Fails if the digest is not written in the person's locale (`localeOf`).
+  test("the digest is in the person's locale", async ({ assert }) => {
+    const asked: string[] = []
+    const app = await sendApp({
+      ...SEND,
+      localeOf: (who) => {
+        asked.push(who.id)
+        return 'pt-BR'
+      },
+    })
+    const pt: Translator = {
+      hasMessage: (key) => key === 'inbox.digest_subject',
+      formatMessage: (_key, values) => `Você tem ${(values as { count: number }).count} novas`,
+      formatRawMessage: (text) => text,
+    }
+    const locales: Array<string | undefined> = []
+    app.manager.digests.useTranslator(async (locale) => {
+      locales.push(locale)
+      return { translator: pt, lang: locale ?? 'en' }
+    })
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.facteur.notification(Note).params({ category: 'team' }).to(person('1')).send()
+    asked.length = 0
+
+    await app.sendDue(THURSDAY_8)
+
+    const [mail] = app.digests()
+    assert.equal(mail.subject, 'Você tem 1 novas')
+    assert.equal(mail.digest.locale, 'pt-BR')
+    // 10:00 UTC, the day before: the weekday and a 24 h clock in pt-BR.
+    assert.equal(mail.digest.sections[0].items[0].time, 'qua., 10:00')
+    assert.deepEqual(asked, ['1'])
+    assert.deepEqual(locales, ['pt-BR'])
+  })
+
+  // Decision 24: fails if the package's class does not build Facteur's
+  // MailMessage with the subject, the HTML and the text.
+  test("the package's class sends Facteur's MailMessage", async ({ assert }) => {
+    const app = await sendApp(sendConfig({ notification: undefined }))
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+
+    await app.sendDue(THURSDAY_8)
+
+    const [sent] = app.mail.sent
+    assert.instanceOf(sent.message, MailMessage)
+    const { message } = (sent.message as unknown as MailMessage).toObject()
+    assert.equal(message.subject, 'You have 1 new notification')
+    assert.include(String(message.html), 'Invoice INV-7 paid')
+    assert.include(String(message.text), 'Invoice INV-7 paid')
+  })
+})
+
+test.group('sendDue | the checks at send (decision 16)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  async function daily() {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    return app
+  }
+
+  // Fails if a category switched off on the mail since the hold is still sent.
+  test('a category switched off on the mail: left out, forgotten, nothing sent', async ({
+    assert,
+  }) => {
+    const app = await daily()
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.manager.savePreferences(me, { preferences: { billing: { mail: false } } })
+
+    assert.deepEqual(await app.sendDue(THURSDAY_8), {
+      owners: 1,
+      sent: 0,
+      left: 1,
+      failed: 0,
+      moved: 0,
+    })
+    assert.lengthOf(app.mail.sent, 0)
+    assert.lengthOf(await app.items(), 0)
+    assert.lengthOf(app.events, 0)
+  })
+
+  // Fails if the mail column's own switch turned off since is ignored.
+  test('the mail switched off whole: left out', async ({ assert }) => {
+    const app = await daily()
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.manager.savePreferences(me, { channels: { mail: false } })
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 0, left: 1 })
+    assert.lengthOf(app.mail.sent, 0)
+  })
+
+  // Fails if a retracted or deleted notification is still in the digest.
+  test('a notification retracted or deleted since: left out', async ({ assert }) => {
+    const app = await daily()
+    await app.facteur.notification(Note).params({ key: 'k1', title: 'One' }).to(person('1')).send()
+    await app.facteur.notification(Note).params({ title: 'Two' }).to(person('1')).send()
+    await app.facteur.notification(Note).params({ title: 'Three' }).to(person('1')).send()
+    await app.manager.retract(me, 'k1')
+    const stored = await app.rows()
+    const [two] = stored.filter((row: any) => row.unique_key === null)
+    await app.manager.mark(me, [two.id], 'delete')
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 2 })
+    const [mail] = app.digests()
+    assert.deepEqual(
+      mail.digest.sections[0].items.map((item) => item.title),
+      ['Three']
+    )
+    assert.lengthOf(await app.items(), 0)
+  })
+
+  // Fails if an item whose row was never stored is dropped as removed (Task 4 review I-1).
+  test('an item whose row was never stored is sent with its held data', async ({ assert }) => {
+    const app = await sendApp()
+    const sendId = v7()
+    await app.manager.hold(me, heldItem(sendId), null)
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 0 })
+    const [item] = app.digests()[0].digest.sections[0].items
+    assert.equal(item.title, 'Held 1')
+    assert.equal(item.id, sendId)
+  })
+
+  // Fails if a read item waiting with unlessRead is sent, or a read one without it is dropped.
+  test('read: left out with unlessRead, kept without it', async ({ assert }) => {
+    const app = await sendApp()
+    const waiting = v7()
+    const plain = v7()
+    await app.manager.store(me, marked(waiting, 'Waiting'))
+    await app.manager.store(me, marked(plain, 'Plain'))
+    await app.manager.hold(me, heldItem(waiting, { unlessRead: true }), null)
+    await app.manager.hold(me, heldItem(plain), null)
+    await app.manager.mark(me, [waiting, plain], 'read')
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 1 })
+    assert.deepEqual(
+      app.digests()[0].digest.sections[0].items.map((item) => item.title),
+      ['Plain']
+    )
+  })
+
+  // Fails if a thread muted after the hold is still in the digest.
+  test('a thread muted since: left out', async ({ assert }) => {
+    const app = await daily()
+    await app.facteur.notification(Note).params({ group: 'thread-9' }).to(person('1')).send()
+    await app.facteur.notification(Note).params({ title: 'Other' }).to(person('1')).send()
+    await app.manager.mute(me, 'thread-9')
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 1 })
+    assert.deepEqual(
+      app.digests()[0].digest.sections[0].items.map((item) => item.title),
+      ['Other']
+    )
+  })
+
+  // Fails if items of one row show more than once, or not with the row's
+  // current data and the actors line.
+  test('items of one row show once, with its current data and actors', async ({ assert }) => {
+    const app = await daily()
+    for (const actor of ['Ana', 'Bia', 'Caio']) {
+      await app.facteur
+        .notification(Note)
+        .params({ title: '{actors} commented', actor, group: 'issue:1', collapse: 10 })
+        .to(person('1'))
+        .send()
+    }
+    await app.facteur
+      .notification(Note)
+      .params({ key: 'export', title: 'Export started' })
+      .to(person('1'))
+      .send()
+    await app.facteur
+      .notification(Note)
+      .params({ key: 'export', title: 'Export ready' })
+      .to(person('1'))
+      .send()
+    assert.lengthOf(await app.items(), 5)
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1, left: 0 })
+    const [mail] = app.digests()
+    assert.equal(mail.digest.count, 2)
+    const items = mail.digest.sections[0].items
+    assert.sameDeepMembers(
+      items.map((item) => [item.title, item.actors, item.initials]),
+      [
+        ['Caio and 2 others commented', 'Caio and 2 others', 'C'],
+        ['Export ready', null, null],
+      ]
+    )
+    assert.lengthOf(await app.items(), 0)
+  })
+})
+
+test.group('sendDue | failures', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a mail that fails loses its items, or they wait claimed.
+  test('a mail that fails keeps its items; the next call sends them', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    const send = app.mail.send.bind(app.mail)
+    app.mail.send = () => {
+      throw Object.assign(new Error('SMTP 550 for 1@x.test: Invoice INV-7 paid'), {
+        code: 'EENVELOPE',
+      })
+    }
+
+    assert.deepEqual(await app.sendDue(THURSDAY_8), {
+      owners: 1,
+      sent: 0,
+      left: 0,
+      failed: 1,
+      moved: 0,
+    })
+    const [claim] = await app.claims()
+    assert.deepEqual(claim, {
+      id: claim.id,
+      claimedBy: null,
+      claimedUntil: null,
+      sendAt: THURSDAY_8,
+    })
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, 'EENVELOPE')
+    for (const secret of ['x.test', 'INV-7', 'Invoice', 'SMTP']) assert.notInclude(logs, secret)
+
+    app.mail.send = send
+    assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 1, failed: 0 })
+    assert.lengthOf(app.digests(), 1)
+    assert.lengthOf(await app.items(), 0)
+  })
+
+  // Fails if one owner's failure stops the digests of the others.
+  test("one owner's failing mail does not stop the next owner", async ({ assert }) => {
+    const app = await sendApp()
+    for (const id of ['1', '2']) {
+      await app.manager.savePreferences(owner(id), { frequencies: { billing: 'daily' } })
+      await app.facteur.notification(Note).params({}).to(person(id)).send()
+    }
+    const send = app.mail.send.bind(app.mail)
+    app.mail.send = (params) => {
+      if ((params.targets as { to: string }).to === '1@x.test') throw new Error('refused')
+      return send(params)
+    }
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 2, sent: 1, failed: 1 })
+    assert.deepEqual(
+      app.digests().map((mail) => mail.to),
+      ['2@x.test']
+    )
+    assert.lengthOf(await app.items(), 1)
+  })
+
+  // Decision 21: fails if the items of an owner who is gone are kept.
+  test('notifiableOf answering null forgets the owner items', async ({ assert }) => {
+    const app = await sendApp(sendConfig({ notifiableOf: () => null }))
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily', team: 'weekly' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    // Not due yet (Monday), forgotten too: the owner is gone.
+    await app.facteur.notification(Note).params({ category: 'team' }).to(person('1')).send()
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, left: 3 })
+    assert.lengthOf(await app.items(), 0)
+    assert.lengthOf(app.mail.sent, 0)
+  })
+
+  // Fails if a throwing notifiableOf loses the items, keeps them claimed,
+  // or is logged without naming the hook (or with more than identifiers).
+  test('notifiableOf that throws lets the claim go, logged by name', async ({ assert }) => {
+    let broken = true
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: (who) => {
+          if (broken) throw new Error('lookup failed for 1@x.test')
+          return person(who.id)
+        },
+      })
+    )
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, failed: 1 })
+    const [claim] = await app.claims()
+    assert.isNull(claim.claimedBy)
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, '\\"notifiableOf\\"')
+    assert.notInclude(logs, 'x.test')
+
+    broken = false
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+  })
+
+  // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
+  test('timezoneOf and localeOf that throw: the default zone and locale, logged', async ({
+    assert,
+  }) => {
+    const app = await sendApp({
+      ...SEND,
+      timezoneOf: () => {
+        throw new Error('zone down')
+      },
+      localeOf: () => {
+        throw new Error('locale down')
+      },
+    })
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    app.logged.length = 0
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    const [mail] = app.digests()
+    assert.equal(mail.digest.timezone, 'UTC')
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, '\\"timezoneOf\\"')
+    assert.include(logs, '\\"localeOf\\"')
+    assert.notInclude(logs, 'down')
+  })
+
+  // Review Focus 5: fails if a digest due during a pause goes out, or is not moved to its end.
+  test('a pause running at send moves the items to its end', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.pauseUntil('2027-01-14T12:00:00Z')
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, moved: 1 })
+    const [claim] = await app.claims()
+    assert.deepEqual(claim, {
+      id: claim.id,
+      claimedBy: null,
+      claimedUntil: null,
+      sendAt: '2027-01-14T12:00:00.000Z',
+    })
+    assert.include(await app.sendDue('2027-01-14T11:59:00Z'), { owners: 0 })
+    assert.include(await app.sendDue('2027-01-14T12:00:00Z'), { sent: 1 })
+  })
+
+  // Task 8 sends these: here they are only claimed and let go, untouched.
+  test('push and redeliver items are let go as they were', async ({ assert }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, heldItem(v7(), { kind: 'push', channel: 'push' }), null)
+    await app.manager.hold(me, heldItem(v7(), { kind: 'redeliver' }), null)
+
+    assert.deepEqual(await app.sendDue(THURSDAY_8), {
+      owners: 1,
+      sent: 0,
+      left: 0,
+      failed: 0,
+      moved: 0,
+    })
+    const claims = await app.claims()
+    assert.deepEqual(
+      claims.map((claim) => [claim.claimedBy, claim.sendAt]),
+      [
+        [null, THURSDAY_8],
+        [null, THURSDAY_8],
+      ]
+    )
+    assert.lengthOf(app.mail.sent, 0)
+  })
+
+  // Fails if sendDue reads or writes while digests are off.
+  test('digests off: nothing to do, no query', async ({ assert }) => {
+    const app = await sendApp({ ...SEND, digests: false })
+    const sql = await app.statements(() => app.manager.digests.sendDue())
+    assert.deepEqual(sql, [])
+    assert.equal(await app.manager.digests.forgetOwner(me), 0)
+    assert.equal(await app.manager.digests.prune(1), 0)
+  })
+})
+
+test.group('sendDue | the class at boot', () => {
+  async function boot(inbox: InboxConfig) {
+    const app = await initApp({ inbox })
+    try {
+      await app.boot()
+    } finally {
+      await app.terminate()
+    }
+  }
+
+  const SMS: InboxConfig = {
+    categories: { billing: { label: 'Billing', digest: true } },
+    preferences: { channels: { inbox: { label: 'In the app' }, sms: { label: 'SMS' } } },
+    digests: { channels: ['sms'], url: 'https://app.acme.test', notifiableOf: () => null },
+  }
+
+  // Fails if a digest channel the class cannot build is found only at the first send.
+  test('a class without the builder of a digest channel stops the boot', async ({ assert }) => {
+    await assert.rejects(() => boot(SMS), /asSmsMessage\(\)/)
+  })
+
+  // Fails if a broken import of the app's class is found only at the first send.
+  test('a digests.notification that fails to import stops the boot', async ({ assert }) => {
+    await assert.rejects(
+      () =>
+        boot(
+          sendConfig({
+            notification: async () => {
+              throw new Error('no such file')
+            },
+          })
+        ),
+      /"digests\.notification" could not be imported/
+    )
+  })
+})

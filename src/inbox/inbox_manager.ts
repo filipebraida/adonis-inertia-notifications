@@ -123,6 +123,7 @@ import {
 } from './preferences.js'
 import { serializeItem } from './serializer.js'
 import { PushManager } from '../push/push_manager.js'
+import { DigestManager } from '../digests/digest_manager.js'
 import type { InboxThrottle } from './throttle.js'
 import type { ZoneMath } from '../digests/zone_math.js'
 
@@ -696,6 +697,13 @@ export class InboxManager {
    */
   readonly push: PushManager
 
+  /**
+   * Digests (Stage 6): `sendDue()`, which the app runs every minute, and
+   * the upkeep of held items (`forgetOwner()`, `prune()`). Each answers
+   * without a query while digests are off.
+   */
+  readonly digests: DigestManager
+
   constructor(
     readonly config: ResolvedInboxConfig,
     protected db: Database,
@@ -706,6 +714,25 @@ export class InboxManager {
     this.push.usePersonKey((target) => this.personKeyOf(target))
     this.push.useJobRunner((job) => this.#deliverJob(job))
     this.push.useLocaleOf((owner) => this.localeOf(owner))
+    this.digests = new DigestManager(config, db, emitter, logger, {
+      now: () => this.#now(),
+      zoneMath: () => this.#zoneMath,
+      personSettings: (client, owner) => this.#personSettings(client, owner),
+      quietOf: (settings, now) => this.#quietOf(settings, now),
+      zoneOf: (owner, settings) => this.#zoneOf(owner, settings),
+      storedPreferences: (client, owner) =>
+        this.#storedPreferences(client, owner, this.#features()),
+      linkHeld: (owner, links, client) => this.linkHeld(owner, links, client),
+      mutedGroups: async (client, owner, groups) => {
+        const unique = [...new Set(groups)].filter((group) => !isFieldTooLong(group))
+        if (unique.length === 0) return new Set<string>()
+        const rows: Array<{ group_key: string }> = await this.#mutes(client, owner)
+          .whereIn('group_key', unique)
+          .select('group_key')
+        return new Set(rows.map((row) => row.group_key))
+      },
+      localeOf: (owner) => this.localeOf(owner),
+    })
   }
 
   /**
@@ -2491,12 +2518,12 @@ export class InboxManager {
   }
 
   /** The pause running now and the hours the person turned on, from their settings. */
-  #quietOf(settings: Record<string, unknown>): QuietNow {
+  #quietOf(settings: Record<string, unknown>, now: number = this.#now()): QuietNow {
     const hours = this.config.notificationHours
       ? savedHours(settings, this.config.notificationHours.days)
       : null
     return {
-      pausedUntil: this.config.pause ? activePause(settings, this.#now()) : null,
+      pausedUntil: this.config.pause ? activePause(settings, now) : null,
       hours: hours?.enabled ? hours.days : null,
     }
   }
