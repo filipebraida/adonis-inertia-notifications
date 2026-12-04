@@ -1184,6 +1184,19 @@ test.group('defineConfig | digests', () => {
     assert.isTrue(config.preferences!.categories[0].digest)
   })
 
+  // Task 6 review m-4. Fails if the links cannot be a function of the
+  // owner, which a multi-tenant app needs (decision 1).
+  test('digests: inboxUrl and preferencesUrl may be functions of the owner', ({ assert }) => {
+    const inboxUrl = (owner: { tenantId: string | null }) => `/${owner.tenantId}/inbox`
+    const preferencesUrl = async () => null
+    const config = defineConfig({
+      ...base,
+      digests: { ...DIGESTS, inboxUrl, preferencesUrl },
+    })
+    assert.strictEqual(config.digests!.inboxUrl, inboxUrl)
+    assert.strictEqual(config.digests!.preferencesUrl, preferencesUrl)
+  })
+
   test('needs preferences (decision 3)', ({ assert }) => {
     assert.include(problemOf({ categories, digests: DIGESTS }), '"digests" needs "preferences"')
     // A table nobody is offered is no table either.

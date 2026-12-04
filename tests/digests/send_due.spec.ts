@@ -98,6 +98,41 @@ test.group('sendDue | sending', (group) => {
     assert.equal(again.owners, 0)
   })
 
+  // Task 6 review m-4, decision 1. Fails if a tenant's digest cannot carry
+  // that tenant's links, or a link function that throws stops the digest
+  // (it fails open: no button), or is logged without its name.
+  test("links from functions of the owner: each tenant's own; one that throws hides its link", async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        inboxUrl: async (who) => `/${who.tenantId}/inbox`,
+        preferencesUrl: (who) => {
+          if (who.tenantId === 'org-2') throw new Error('no settings for 1@x.test')
+          return `/${who.tenantId}/settings`
+        },
+      })
+    )
+    for (const tenant of ['org-1', 'org-2']) {
+      await app.manager.savePreferences(owner('1', tenant), { frequencies: { billing: 'daily' } })
+      await app.facteur.notification(Note).params({}).to(person('1')).tenant(tenant).send()
+    }
+    app.logged.length = 0
+
+    assert.include(await app.sendDue(THURSDAY_8), { sent: 2 })
+    const links = app
+      .digests()
+      .map((mail) => [mail.tenantId, mail.digest.inboxUrl, mail.digest.preferencesUrl])
+      .sort()
+    assert.deepEqual(links, [
+      ['org-1', 'https://app.acme.test/org-1/inbox', 'https://app.acme.test/org-1/settings'],
+      ['org-2', 'https://app.acme.test/org-2/inbox', null],
+    ])
+    const logs = JSON.stringify(app.logged)
+    assert.include(logs, '\\"preferencesUrl\\"')
+    assert.notInclude(logs, 'x.test')
+  })
+
   // Fails if hourly, daily and weekly items due together go in more than one digest.
   test('hourly, daily and weekly items due together go out in one digest', async ({ assert }) => {
     const app = await sendApp()

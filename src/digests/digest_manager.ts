@@ -17,6 +17,7 @@ import {
   type StoredPreferences,
 } from '../inbox/preferences.js'
 import type {
+  InboxDigestLink,
   InboxDigestNotificationClass,
   InboxDigestRun,
   InboxDigestSent,
@@ -829,8 +830,8 @@ export class DigestManager {
       categories: this.config.categories,
       links: {
         url: digests.url,
-        inboxUrl: digests.inboxUrl,
-        preferencesUrl: digests.preferencesUrl,
+        inboxUrl: await this.#link('inboxUrl', digests.inboxUrl, owner),
+        preferencesUrl: await this.#link('preferencesUrl', digests.preferencesUrl, owner),
       },
       translator: translation.translator,
       locale: translation.lang ?? person.locale ?? null,
@@ -900,6 +901,31 @@ export class DigestManager {
         { owner: whoOf(owner), channel, err: errorIds(error) },
         'adonis-inertia-notifications: an "inbox:digest_sent" listener failed'
       )
+    }
+  }
+
+  /**
+   * A link of the digest for `owner`: the config's, or what its function
+   * answers (Task 6 review m-4). A function that throws, or answers
+   * anything but a non-empty string, leaves the link out (logged by name
+   * when it throws).
+   */
+  async #link(
+    name: 'inboxUrl' | 'preferencesUrl',
+    link: InboxDigestLink,
+    owner: NotifiableRef
+  ): Promise<string | null> {
+    if (typeof link !== 'function') return link
+    try {
+      const value = await link(whoOf(owner))
+      return typeof value === 'string' && value.trim() !== '' ? value : null
+    } catch (error) {
+      this.#log(
+        'error',
+        { owner: whoOf(owner), err: errorIds(error) },
+        `adonis-inertia-notifications: the "${name}" hook threw or rejected; the digest goes without that link`
+      )
+      return null
     }
   }
 

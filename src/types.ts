@@ -376,6 +376,10 @@ export type InboxDigestRun = {
 /** The owner of held messages: a notifiable in a tenant (`null` without one). */
 export type InboxDigestOwner = { type: string; id: string; tenantId: string | null }
 
+/** A link of the digest: a URL or path, `null` to leave it out, or one per owner. */
+export type InboxDigestLink =
+  string | null | ((owner: InboxDigestOwner) => string | null | Promise<string | null>)
+
 export interface InboxDigestsConfig {
   /**
    * The preference channels (keys of `preferences.channels`) whose messages
@@ -393,10 +397,14 @@ export interface InboxDigestsConfig {
   timezone?: string
   /** The absolute `http(s)` base of the links in a digest (`https://app.acme.com`). */
   url: string
-  /** The inbox page the digest links to, absolute or from `url`; `null` (the default) hides the button. */
-  inboxUrl?: string | null
-  /** The preferences page the digest links to, absolute or from `url`; `null` (the default) hides the link. */
-  preferencesUrl?: string | null
+  /**
+   * The inbox page the digest links to, absolute or from `url`; `null` (the
+   * default) hides the button. A function of the owner gives each tenant
+   * its own page (decision 1); one that throws hides the button (logged).
+   */
+  inboxUrl?: InboxDigestLink
+  /** The preferences page the digest links to, as `inboxUrl`; `null` (the default) hides the link. */
+  preferencesUrl?: InboxDigestLink
   /** The class that sends the digest, to send it with the app's own layout. */
   notification?: () => Promise<{ default: InboxDigestNotificationClass }>
   /**
@@ -426,8 +434,8 @@ export interface ResolvedInboxDigests {
   weekday: InboxWeekday
   timezone: string
   url: string
-  inboxUrl: string | null
-  preferencesUrl: string | null
+  inboxUrl: InboxDigestLink
+  preferencesUrl: InboxDigestLink
   /** `null` for the package's `InboxDigestNotification`. */
   notification: (() => Promise<{ default: InboxDigestNotificationClass }>) | null
   notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>

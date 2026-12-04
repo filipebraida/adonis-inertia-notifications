@@ -64,6 +64,7 @@ export type {
   InboxNotificationHoursConfig,
   InboxDigestsConfig,
   InboxDigestNotificationClass,
+  InboxDigestLink,
   InboxDigestOwner,
   InboxDigest,
   InboxDigestEntry,

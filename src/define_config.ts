@@ -902,8 +902,14 @@ function resolveDigests(
   }
   for (const key of ['inboxUrl', 'preferencesUrl'] as const) {
     const value = given[key] ?? null
-    if (value !== null && !(typeof value === 'string' && value.trim() !== '')) {
-      problems.push(`"digests.${key}" must be a URL or a path, or null to leave it out`)
+    const valid =
+      value === null ||
+      typeof value === 'function' ||
+      (typeof value === 'string' && value.trim() !== '')
+    if (!valid) {
+      problems.push(
+        `"digests.${key}" must be a URL or a path, a function of the owner giving one, or null to leave it out`
+      )
     }
   }
   const notification = given.notification ?? null
