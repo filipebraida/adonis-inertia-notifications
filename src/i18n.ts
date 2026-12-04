@@ -2,7 +2,10 @@
 // (its doc comment cites the source).
 import type { HttpContext } from '@adonisjs/core/http'
 
+import { interpolate } from './interpolate.js'
 import { activeConfig } from './registry.js'
+
+export { interpolate }
 
 /**
  * Translation helpers shared by inbox items and toasts. Both store or keep
@@ -35,16 +38,6 @@ export type Translator = {
 export function translatorOf(ctx: HttpContext): Translator {
   if (activeConfig().translate === false) return null
   return (ctx as { i18n?: Translator }).i18n ?? null
-}
-
-/**
- * Replaces `{name}` with the matching value. Only own keys count, so
- * placeholders without a value (or names like `toString`) stay intact.
- */
-export function interpolate(text: string, values: Record<string, unknown>): string {
-  return text.replace(/\{(\w+)\}/g, (match, name: string) =>
-    Object.hasOwn(values, name) ? String(values[name]) : match
-  )
 }
 
 /**

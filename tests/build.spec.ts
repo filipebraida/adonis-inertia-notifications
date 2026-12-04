@@ -263,6 +263,16 @@ test.group('build output', (group) => {
     )
   })
 
+  // Task 13 (d), Task 11 review m-7: fails if the testing entry keeps its
+  // own copy of the inbox's `{name}` formatting instead of sharing it.
+  test('the digest helpers format titles with the inbox’s own interpolate', async ({ assert }) => {
+    const helpers = await readFile(new URL('src/testing/digests.ts', BASE_URL), 'utf8')
+    const i18n = await readFile(new URL('src/i18n.ts', BASE_URL), 'utf8')
+    assert.notMatch(helpers, /function interpolate\(/)
+    assert.notMatch(i18n, /function interpolate\(/)
+    assert.include(helpers, "import { interpolate } from '../interpolate.js'")
+  })
+
   /**
    * The CSS ships from the package root, outside build/, so `files` and
    * `exports` must name it, and the UI foundation must not leak into the
