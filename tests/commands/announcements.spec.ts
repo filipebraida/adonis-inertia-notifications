@@ -156,6 +156,44 @@ test.group('commands | inbox:announce', (group) => {
     })
   }
 
+  // Task 6 review m-10. Fails if a relative end past the year 9999 reaches
+  // the database (a raw driver error and a stack trace).
+  test('--expires 3000000d (past the year 9999) is refused with exit 1 and nothing published', async ({
+    assert,
+  }) => {
+    const { run, rows } = await setup()
+    const { exitCode, output } = await run(InboxAnnounce, ['Hello', '--expires', '3000000d'])
+    assert.equal(exitCode, 1)
+    assert.include(output, 'year 9999')
+    assert.lengthOf(await rows(), 0)
+  })
+
+  // The form the README uses: a space between the flag and its value.
+  test('takes its flags with a space, as the README writes them', async ({ assert }) => {
+    const { run, rows, manager } = await setup()
+    const { exitCode, output } = await run(InboxAnnounce, [
+      'announcements.welcome',
+      '--body',
+      'announcements.welcome_body',
+      '--audience',
+      'role:admin',
+      '--tenant',
+      '42',
+      '--expires',
+      '7d',
+      '--key',
+      'terms-2027:42',
+    ])
+    assert.equal(exitCode, 0, output)
+    const [row] = await rows()
+    assert.equal(dataOf(row).body, 'announcements.welcome_body')
+    assert.equal(row.audience, 'role:admin')
+    assert.equal(row.tenant_id, '42')
+    assert.equal(row.unique_key, 'terms-2027:42')
+    const found = await manager.announcements.find(String(row.id))
+    assert.equal(found!.expiresAt!.toMillis(), T0 + 7 * DAY)
+  })
+
   test('an audience not in the config: exit 1 with the error, nothing published', async ({
     assert,
   }) => {

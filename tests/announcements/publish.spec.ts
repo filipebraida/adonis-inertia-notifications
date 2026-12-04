@@ -224,6 +224,28 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
+  // Task 6 review m-10. Fails if an end past the year 9999 reaches the
+  // database: a DATETIME refuses it there with a raw driver error.
+  test('refuses an end after the year 9999, on publish and update', async ({ assert }) => {
+    const { manager, rows } = await setup()
+    const far = new Date(Date.UTC(10_000, 0, 2))
+    const error = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello'), { expiresAt: far })
+    )
+    assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
+    assert.include(error.message, 'year 9999')
+    assert.lengthOf(await rows(), 0)
+    const published = await manager.announcements.publish(InboxMessage.make('hello'))
+    const edit = await thrown(() =>
+      manager.announcements.update(published.id, null, { expiresAt: far })
+    )
+    assert.equal(edit.code, 'E_INBOX_INVALID_MESSAGE')
+    // The last day of 9999 (in UTC) is kept, as written.
+    const last = new Date(Date.UTC(9999, 11, 30))
+    const edited = await manager.announcements.update(published.id, null, { expiresAt: last })
+    assert.equal(edited!.expiresAt!.toMillis(), last.getTime())
+  })
+
   test('refuses an unknown audience, a parameter with a comma and an audience over 255', async ({
     assert,
   }) => {

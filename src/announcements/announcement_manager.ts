@@ -197,8 +197,9 @@ export class AnnouncementManager {
    * The message takes `body`, `icon`, `image`, `url`, `toRoute`, actions
    * without a result, `category` and `with`; any other builder throws
    * `E_INBOX_INVALID_MESSAGE` naming it. So does an `expiresAt` that is not
-   * a valid `Date` strictly after now (the manager's clock), an audience
-   * parameter with a `,` or an audience longer than 255 characters; an
+   * a valid `Date` strictly after now (the manager's clock) and within the
+   * year 9999, an audience parameter with a `,` or an audience longer
+   * than 255 characters; an
    * audience that is not in `announcements.audiences` throws
    * `E_INBOX_UNKNOWN_AUDIENCE`; a key or category over 255 characters or a
    * tenant over 100, `E_INBOX_FIELD_TOO_LONG`.
@@ -802,6 +803,13 @@ function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
   if (expiresAt.getTime() <= now.getTime()) {
     throw new E_INBOX_INVALID_MESSAGE([
       'announcement expiresAt: must be after now (an end that is now is already gone)',
+    ])
+  }
+  // A DATETIME holds no later year; SQLite and MySQL store the local wall
+  // clock, Postgres the instant, so both must fit (m-10).
+  if (expiresAt.getFullYear() > 9999 || expiresAt.getUTCFullYear() > 9999) {
+    throw new E_INBOX_INVALID_MESSAGE([
+      'announcement expiresAt: must be within the year 9999 (no end at all: leave it out)',
     ])
   }
   return expiresAt
