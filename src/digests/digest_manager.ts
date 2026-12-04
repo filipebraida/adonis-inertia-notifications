@@ -177,20 +177,20 @@ type PersonState = {
 }
 
 /**
- * Whether a later send of its key or group took over the row of a send
- * (Task 8 review I-1): the row's newest send is newer. A row that changed
- * id without a send (a wake) is still the send's.
+ * The later send of its key or group that took over the row of a send
+ * (Task 8 review I-1), `null` for none: the row's newest send, when newer.
+ * A row that changed id without a send (a wake) is still the send's.
  */
-function supersededBy(link: HeldLink, sendId: string, channel: string): boolean {
-  if (link.state !== 'row' || link.current) return false
+function laterSendOf(link: HeldLink, sendId: string, channel: string): string | null {
+  if (link.state !== 'row' || link.current) return null
   // A push: any later store of the row pushes on its own. Another channel:
-  // only a later send that runs that channel (Task 9 review m-4), so a
+  // only a later send meant to run that channel (Task 9 review m-4), so a
   // store that mails nothing keeps a waiting mail.
   const newest =
     channel === PUSH_CHANNEL
       ? link.row.collapsed?.send
       : link.row.collapsed?.sends?.[builderOf(channel)]
-  return typeof newest === 'string' && newest > sendId
+  return typeof newest === 'string' && newest > sendId ? newest : null
 }
 
 function affected(result: unknown): number {
@@ -1026,7 +1026,7 @@ export class DigestManager {
     if (
       link === undefined ||
       link.state === 'gone' ||
-      supersededBy(link, item.sendId, PUSH_CHANNEL)
+      laterSendOf(link, item.sendId, PUSH_CHANNEL) !== null
     ) {
       return null
     }
@@ -1205,14 +1205,25 @@ export class DigestManager {
       if (link === undefined || link.state === 'gone') return 'gone'
       return link.row
     }
-    // A row that a later send of its key or group took over (REF
-    // `supersedes`): that send waits, or was sent, on its own. Only a later
-    // send (Task 8 review I-1): a row that changed id without one (a wake
-    // from snooze, the fresh id of two sends stored in the other order) is
-    // still this send's.
+    // A waiting mail that a later send of its key or group took over (REF
+    // `supersedes`): only a later send (Task 8 review I-1), and only on
+    // evidence (Task 11 review I-1): that send's own mail is held on the
+    // same channel, so it goes at its own time. Without it (the later send
+    // left the mail out through `.via()` or Facteur's own preferences, or
+    // mailed at once), the waiting mail goes: two mails rather than none.
+    const later = new Map<number, string>()
+    for (const item of held) {
+      const link = item.kind === 'redeliver' && item.inInbox ? links.get(item.sendId) : undefined
+      const send = link === undefined ? null : laterSendOf(link, item.sendId, item.channel)
+      if (send !== null) later.set(item.id, send)
+    }
+    const evidence =
+      later.size === 0
+        ? new Set<string>()
+        : await this.#heldSends(client, owner, [...new Set(later.values())])
     const superseded = (item: HeldItem) => {
-      const link = item.inInbox ? links.get(item.sendId) : undefined
-      return link !== undefined && supersededBy(link, item.sendId, item.channel)
+      const send = later.get(item.id)
+      return send !== undefined && evidence.has(`${send} ${item.channel}`)
     }
     const groups = held.flatMap((item) => {
       if (item.mention) return []
@@ -1245,6 +1256,22 @@ export class DigestManager {
       kept.set(item.id, shown)
     }
     return kept
+  }
+
+  /** The sends among `sendIds` that still have a held item, as `"<sendId> <channel>"`. */
+  async #heldSends(
+    client: QueryClientContract,
+    owner: NotifiableRef,
+    sendIds: string[]
+  ): Promise<Set<string>> {
+    const rows = await client
+      .from(this.config.digestTable)
+      .where(ownerScope(owner))
+      .whereIn('send_id', sendIds)
+      .select('send_id', 'channel')
+    return new Set(
+      rows.map((row: { send_id: string; channel: string }) => `${row.send_id} ${row.channel}`)
+    )
   }
 
   async #sendChannel(

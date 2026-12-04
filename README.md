@@ -1577,9 +1577,9 @@ and Facteur channel names, plus `'push'` for the message's web push
 **When the wait ends**: reading the item (in the app, by any read) cancels
 the mail and the push. Seeing it in the list, archiving or snoozing it is
 not reading: the mail still goes (an archived row, or one still snoozed, is not pushed). A
-notification removed since, or replaced by a later send of its `key()`
-that sends that channel itself, sends nothing for the first one (the later
-send goes at its own time). A category or channel switched off since, or a
+notification removed since sends nothing. One replaced by a later send of
+its `key()` sends nothing for the first one only when that later send's
+own mail is waiting on the same channel (it goes at its own time). A category or channel switched off since, or a
 thread muted since, leaves it out. A pause or the hours at that moment
 move the mail to their end. If your class's `shouldSend()` answers `false`
 when it is sent again, the mail is dropped quietly. A failure is tried
@@ -1596,11 +1596,13 @@ params JSON would change; a send whose inbox target comes only from
 
 - A class **without** `withInboxRules()` that sends the same `key()` while
   a mail waits mails at once, and the waiting mail still goes: two mails.
-- "A later send that mails" is judged by `deliverBy` (a `true` entry, or
-  an `if` that answers true for that send). A later send whose `.via()`
-  leaves the mail out still counts as mailing: the waiting mail is
-  dropped and that send mails nothing. Send such classes without
-  `.via()`, or declare them `{ hold: false }`.
+- A later send of the same `key()` takes over only on evidence: its own
+  mail waiting on that channel. A later send that mailed **at once** (a
+  locked category, `critical`, `{ hold: false }`, a wait it could not
+  keep) leaves the first mail waiting, and it still goes if the item is
+  unread: two mails rather than none. A later send that mailed nothing
+  (`.via()` without the mail, Facteur's own preferences turning it off)
+  keeps the first mail too.
 
 ### Time zones
 

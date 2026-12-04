@@ -588,6 +588,60 @@ export class MaybeMailReply extends withInboxRules(
   }
 }
 
+/** Mail decided by an `if` that throws for a send that is not urgent, counting its calls. */
+export class ThrowingIfReply extends withInboxRules(
+  Notification<any, ReplyParams & { urgent?: boolean }>
+) {
+  static options = {
+    name: 'throwing-if-reply',
+    category: 'billing',
+    deliverBy: {
+      inbox: true,
+      mail: {
+        if: ({ params }: { params: { urgent?: boolean } }) => {
+          ThrowingIfReply.asked++
+          if (params.urgent !== true) throw new Error('preferences unreadable')
+          return true
+        },
+      },
+    },
+  }
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Reply {n}', { n: this.params.n })
+      .type('reply')
+      .category('billing')
+      .unlessReadWithin(30, ['mail'])
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+
+  static asked = 0
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
+/** No `deliverBy`: the channels come from `.via()` alone. */
+export class ViaOnlyReply extends withInboxRules(Notification<any, ReplyParams>) {
+  // Typed as Facteur's options, which require a `deliverBy` the class leaves out.
+  static options = { name: 'via-only-reply', category: 'billing' } as never
+
+  asInboxMessage() {
+    const message = InboxMessage.make('Reply {n}', { n: this.params.n })
+      .type('reply')
+      .category('billing')
+      .unlessReadWithin(30, ['mail'])
+    if (this.params.key) message.key(this.params.key)
+    return message
+  }
+
+  asMailMessage() {
+    return { subject: `Reply ${this.params.n}` }
+  }
+}
+
 /** The same, under a name `digests.redeliver` does not list. */
 export class Unlisted extends Reply {
   static options = { ...Reply.options, name: 'unlisted' }
@@ -801,6 +855,88 @@ test.group('unlessReadWithin | mail', (group) => {
     await send({ n: 2, key: 'k' })
     assert.deepEqual(app.subjects(), [])
     assert.lengthOf(await app.rows(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Task 11 review I-1. Fails if a later send of the key whose mail never
+  // ran (`.via()` left it out, or Facteur's own preferences did) counts
+  // as "a later mail took over": nothing would mail. Superseded needs the
+  // later send's own held mail as evidence.
+  test('a later send of its key through .via({ inbox: true }) keeps the waiting mail', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, key: 'k' })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.facteur
+      .notification(Reply)
+      .params({ n: 2, key: 'k' })
+      .to(person('1'))
+      .via({ inbox: true })
+      .send()
+    assert.lengthOf(await app.rows(), 1)
+    assert.lengthOf(await app.items(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Task 11 review I-1, the documented cost. Fails if a later send of the
+  // key that mailed at once (here `critical`, which never waits) drops the
+  // waiting mail: without a held mail of that send as evidence, both go.
+  test('a later send of its key that mailed at once: the waiting mail still goes, two mails', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.send({ n: 1, key: 'k' })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.send({ n: 2, key: 'k' }, UrgentReply)
+    assert.deepEqual(app.subjects(), ['Reply 2'])
+    assert.lengthOf(await app.rows(), 1)
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 2', 'Reply 1'])
+  })
+
+  // Task 10 review m-3 (nit of Task 11's review). Fails if the mixin asks
+  // `deliverBy.mail.if` again (Facteur asks it, without awaiting), or if a
+  // later send whose `if` throws, which fails in Facteur, loses the
+  // waiting mail.
+  test('a later send whose deliverBy if throws fails; the waiting mail still goes', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { 'throwing-if-reply': async () => ({ default: ThrowingIfReply }) } })
+    )
+    const send = (params: ReplyParams & { urgent?: boolean }) =>
+      app.facteur.notification(ThrowingIfReply).params(params).to(person('1')).send()
+    ThrowingIfReply.asked = 0
+    await send({ n: 1, key: 'k', urgent: true })
+    assert.equal(ThrowingIfReply.asked, 1)
+    app.setNow('2027-01-13T10:10:00Z')
+    await assert.rejects(() => send({ n: 2, key: 'k' }), 'preferences unreadable')
+
+    assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
+    assert.deepEqual(app.subjects(), ['Reply 1'])
+  })
+
+  // Task 10 review m-3 (nit of Task 11's review). Fails if a class without
+  // `deliverBy` (its channels from `.via()`) loses a waiting mail to a later
+  // send of its key that mails nothing.
+  test('no deliverBy: a later .via({ inbox: true }) send keeps the waiting mail', async ({
+    assert,
+  }) => {
+    const app = await mailWaits(
+      sendConfig({ redeliver: { 'via-only-reply': async () => ({ default: ViaOnlyReply }) } })
+    )
+    const send = (params: ReplyParams, via: Record<string, boolean>) =>
+      app.facteur.notification(ViaOnlyReply).params(params).to(person('1')).via(via).send()
+    await send({ n: 1, key: 'k' }, { inbox: true, mail: true })
+    assert.lengthOf(await app.items(), 1)
+    app.setNow('2027-01-13T10:10:00Z')
+    await send({ n: 2, key: 'k' }, { inbox: true })
 
     assert.include(await app.sendDue('2027-01-13T10:31:00Z'), { sent: 1, left: 0 })
     assert.deepEqual(app.subjects(), ['Reply 1'])

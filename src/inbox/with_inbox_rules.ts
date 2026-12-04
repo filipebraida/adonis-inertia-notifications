@@ -313,10 +313,9 @@ async function applyRules(notification: object, seen: Seen, holds: boolean): Pro
   if (target && message) {
     seen.target = target
     if (!(await manager.wouldStore(target, message))) return false
-    // The builders this send runs, as far as the mixin sees: those of
-    // `deliverBy` (an `if` answered for this send), until a switched-off
-    // one is known (Task 10 review m-3). `.via()` is not seen.
-    builders = await sendBuilders(notification, self)
+    // The builders this send may run: candidates to take over a waiting
+    // mail of its key, on evidence only (Task 11 review I-1).
+    builders = await sendBuilders(notification)
     markBuilders(message, target, builders)
   }
   // A wait asked for that cannot be kept: the channel goes at once, said so.
@@ -686,35 +685,22 @@ function markBuilders(message: InboxMessage, owner: NotifiableRef, builders: str
 }
 
 /**
- * The builders this send runs, as far as the mixin sees (Task 10 review
- * m-3): of the class's builders other than the inbox's, those of a channel
- * `deliverBy` sends to, `true` or an `if` answering true for this send's
- * notifiable and params (Facteur asks the same). An `if` that throws counts
- * as not sending: a later send then never takes over a waiting mail it
- * might not send. Without `deliverBy` (channels given by `.via()` only)
- * every builder counts. `.via()` itself is never seen: a send whose
- * `.via()` leaves the mail out still counts as mailing.
+ * The builders this send may run (Task 10 review m-3): of the class's
+ * builders other than the inbox's, those of a channel `deliverBy` does not
+ * turn off outright (`true`, or an `if`, never evaluated here: Facteur
+ * asks it, without awaiting it). Without `deliverBy` (channels given by
+ * `.via()` only) every builder counts. It only names candidates: a later
+ * send takes over a waiting mail only when its own mail is held too
+ * (Task 11 review I-1), so a candidate that never mailed costs nothing.
  */
-async function sendBuilders(notification: object, self: SendContext): Promise<string[]> {
+async function sendBuilders(notification: object): Promise<string[]> {
   const all = otherBuilders(notification)
   const deliverBy = (notification.constructor as { options?: { deliverBy?: unknown } }).options
     ?.deliverBy
   if (deliverBy === null || typeof deliverBy !== 'object') return all
   const sends = new Set<string>()
   for (const [channel, rule] of Object.entries(deliverBy as Record<string, unknown>)) {
-    let runs = rule === true
-    if (rule !== null && typeof rule === 'object') {
-      const condition = (rule as { if?: unknown }).if
-      if (typeof condition !== 'function' || self.notifiable === undefined) runs = true
-      else {
-        try {
-          runs = (await condition({ to: self.notifiable, params: self.params })) === true
-        } catch {
-          runs = false
-        }
-      }
-    }
-    if (runs) sends.add(builderOf(channel))
+    if (rule === true || (rule !== null && typeof rule === 'object')) sends.add(builderOf(channel))
   }
   return all.filter((name) => sends.has(name))
 }
