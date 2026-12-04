@@ -446,6 +446,27 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.equal(byId!.expiresAt!.toMillis(), T0 + 7200_000)
   })
 
+  // Task 1 review I-1: an option passed as `undefined` (an optional form field) keeps the
+  // stored value; only `null` clears it, so an edit never widens who sees it by accident.
+  test('update keeps {$self} when it is passed as undefined')
+    .with(['audience', 'tenant', 'expiresAt'] as const)
+    .run(async ({ assert }, option) => {
+      const { manager, setNow } = await setup()
+      const published = await manager.announcements.publish(InboxMessage.make('first'), {
+        audience: ['role', 'admin'],
+        tenant: 'org-9',
+        expiresAt: new Date(T0 + 86_400_000),
+      })
+      setNow(T0 + 1000)
+      const edited = await manager.announcements.update(published.id, InboxMessage.make('text'), {
+        [option]: undefined,
+      })
+      assert.equal(edited!.data.title, 'text')
+      assert.equal(edited!.audience, 'role:admin')
+      assert.equal(edited!.tenantId, 'org-9')
+      assert.equal(edited!.expiresAt!.toMillis(), T0 + 86_400_000)
+    })
+
   test('update validates as publish does and answers null when nothing is found', async ({
     assert,
   }) => {

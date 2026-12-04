@@ -214,9 +214,10 @@ export class AnnouncementManager {
    * Edits an announcement, found by its id or its key: with a message, its
    * content and category; each option given replaces the announcement's
    * (`audience`, `tenant`, `expiresAt`; `null` clears one), and an option
-   * left out keeps it. The id and each person's state are kept (an edit
-   * does not come back unread, decision 9); `updated_at` moves. Checked as
-   * `publish()` checks. `null` when no announcement has that id or key.
+   * left out or `undefined` keeps it. The id and each person's state are
+   * kept (an edit does not come back unread, decision 9); `updated_at`
+   * moves. Checked as `publish()` checks. `null` when no announcement has
+   * that id or key.
    * The open pages are told once committed, in the tenant it showed in and
    * the one it shows in now.
    */
@@ -231,14 +232,16 @@ export class AnnouncementManager {
       this.#checkMessage('update', message)
       checkFieldLengths({ category: message.getCategory() })
     }
-    if (Object.hasOwn(options, 'audience')) {
+    // `undefined` keeps the stored value, as a key left out does: an
+    // optional form field passed through must never clear the audience,
+    // tenant or end, which would show the announcement to more people or
+    // for longer. Only `null` clears one.
+    if (options.audience !== undefined) {
       patch.audience = formatAudience(options.audience, settings.audiences)
     }
-    if (Object.hasOwn(options, 'tenant')) patch.tenant_id = tenantOf(options.tenant)
+    if (options.tenant !== undefined) patch.tenant_id = tenantOf(options.tenant)
     const now = new Date(this.host.now())
-    const expiresAt = Object.hasOwn(options, 'expiresAt')
-      ? expiryOf(options.expiresAt, now)
-      : undefined
+    const expiresAt = options.expiresAt !== undefined ? expiryOf(options.expiresAt, now) : undefined
 
     const trx = message?.getTransaction() ?? null
     const client = trx ?? this.db.connection(undefined, { mode: 'write' })
