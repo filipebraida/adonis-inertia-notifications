@@ -2436,6 +2436,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (countsDue && !fetched.includes('placed') && epoch === startEpoch && !destroyed) {
         await refreshLists({ list: false }, false)
       }
+    } catch {
+      // Nothing of a fetch is worth an unhandled rejection: the next read
+      // catches up (Final review B, m-13).
     } finally {
       wait?.resolve()
     }
@@ -2459,8 +2462,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const response = http.item(id)
     // Shared with whatever asks for the item meanwhile (a placing fetch, an
     // arrival listener), like any item fetch.
+    // A malformed answer (no `item`) reads as no copy, never a rejection
+    // (Final review B, m-13).
     const fetched: Promise<InboxItem | null> = response.then(
-      (res) => (epoch !== startEpoch || destroyed ? null : normalizeItem(res.item)),
+      (res) =>
+        epoch !== startEpoch || destroyed || !isItem(res?.item) ? null : normalizeItem(res.item),
       () => {
         if (itemCache.get(id) === fetched) itemCache.delete(id)
         return null
@@ -2484,6 +2490,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return 'failed'
     }
     if (epoch !== startEpoch || destroyed) return 'failed'
+    if (!isItem(res?.item)) {
+      if (itemCache.get(id) === fetched) itemCache.delete(id)
+      return 'failed'
+    }
     // A 404 an earlier reader got (the generic fetch tombstones it) is
     // over: an edit brought the person back into its audience, and the
     // server says so now (Task 5 review m-8).
@@ -4580,6 +4590,11 @@ const failedIds = new WeakMap<object, string[]>()
 
 /** The `actionError`s cleared because every item they named moved to the top under a new id. */
 const retiredFailures = new WeakSet<object>()
+
+/** Whether an answer's `item` is an item at all (a hand-written route may send none). */
+function isItem(value: unknown): value is InboxItem {
+  return typeof value === 'object' && value !== null && typeof (value as InboxItem).id === 'string'
+}
 
 function isNotFound(error: object): boolean {
   return 'status' in error && (error as { status: unknown }).status === 404

@@ -371,6 +371,29 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(arrivals, [])
   })
 
+  // Final review B, m-13. Fails if a malformed 200 (no `item`) rejects the
+  // shared fetch and surfaces as an unhandled rejection, or places anything.
+  test('a 200 without an item: nothing placed, no unhandled rejection', async ({ assert }) => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const { api, state, clock, arrivals } = await loaded({
+        [`get ${BASE}/${ANN}`]: ok({ counts: at(counts(3, 3), START + 1) }),
+      })
+      const before = ids(state().items)
+      const done = api.receiveAnnouncement(told(ANN, 'published'))
+      clock.advance(SECOND)
+      await done
+      await tick(5)
+      assert.deepEqual(ids(state().items), before)
+      assert.deepEqual(arrivals, [])
+      assert.deepEqual(unhandled, [])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
   // Fails if a wait of the previous user's inbox fetches (or places) into
   // the next one.
   test('another user cancels the wait and drops an answer in flight', async ({ assert }) => {
