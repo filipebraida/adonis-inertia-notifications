@@ -4,6 +4,7 @@
 // `assertNoDigestSent`, `assertWithinNotificationHours`,
 // `assertOutsideNotificationHours` in `src/Testing/InteractsWithNotificationCenter.php`).
 import { digestOf } from '../digests/digest_mark.js'
+import { interpolate } from '../interpolate.js'
 import type { DigestManager } from '../digests/digest_manager.js'
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type {
@@ -41,14 +42,16 @@ export type NotificationHoursAssertManager = Pick<InboxManager, 'quietState' | '
 /**
  * A title, or a test of a held item. A title matches the title as the
  * notification gave it (a translation key or a literal) or that title
- * formatted with its values, untranslated.
+ * formatted with its values, untranslated. A test matches only when it
+ * returns `true` itself: a truthy value or a Promise is no match.
  */
 export type HeldMatcher = string | ((item: InboxHeldItem) => boolean)
 
 /**
  * A title, or a test of one entry of a digest (and the whole digest). A
  * title matches the entry's title as sent (translated), as the
- * notification gave it, or formatted with its values, untranslated.
+ * notification gave it, or formatted with its values, untranslated. A test
+ * matches only when it returns `true` itself, as {@link HeldMatcher}'s.
  */
 export type DigestMatcher = string | ((entry: InboxDigestEntry, digest: InboxDigest) => boolean)
 
@@ -71,13 +74,6 @@ function owner(target: { type: string; id: string | number; tenantId?: unknown }
 
 const tenantOf = (tenantId: unknown) =>
   tenantId === null || tenantId === undefined ? '' : String(tenantId)
-
-/** The inbox's own formatting without a translator: `{name}` filled from the values. */
-function interpolate(text: string, values: Record<string, unknown>): string {
-  return text.replace(/\{(\w+)\}/g, (match, name: string) =>
-    Object.hasOwn(values, name) ? String(values[name]) : match
-  )
-}
 
 /** The title of a held item, as given, and formatted with its values. */
 function titlesOf(item: InboxHeldItem): { given: string; formatted: string } | null {

@@ -7082,6 +7082,10 @@ More things to know:
   process clock read at each call: an app test that fakes `Date` (sinon's
   `useFakeTimers({ toFake: ['Date'] })`) drives its own scheduler, which
   calls `sendDue()` without a time.
+- A predicate matches only when it returns `true` itself, as
+  `assertPushed`'s does: a truthy value (a string, an object) or a Promise
+  is no match, so an async predicate can never pass by accident. Return a
+  boolean (`(item) => item.category === 'billing'`).
 
 ## Differences from inertiaui/notifications
 
