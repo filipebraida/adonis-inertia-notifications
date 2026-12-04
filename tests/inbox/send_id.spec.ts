@@ -7,7 +7,7 @@ import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import type { InboxManager } from '../../src/inbox/inbox_manager.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import type { InboxConfig, NotifiableRef } from '../../src/types.js'
-import { replicaBehind, setupApp, teardownApp } from '../helpers.js'
+import { blockedOrSettled, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
  * The send id (decision 4 of Stage 6): `withInboxRules()` mints one per
@@ -197,6 +197,48 @@ test.group('InboxManager | send id in store()', (group) => {
       assert.isNull(await manager.store(me, message))
     })
     assert.lengthOf(await rows(), 1)
+  })
+
+  // Task 4 review M-5: two runs of one send at once (a queue delivering a
+  // job twice). The second meets the first's row on the primary key: it
+  // stores nothing and fails nothing, and a caller's transaction goes on.
+  test('the same send run twice at once stores one row and fails nothing', async ({ assert }) => {
+    const { db, manager, rows } = await setup()
+    const messages = [plain, keyed, () => comment('Ana'), () => plain().once('trial-7')] as Array<
+      () => InboxMessage
+    >
+    for (const [index, make] of messages.entries()) {
+      for (const second of ['alone', 'in a transaction'] as const) {
+        const id = v7()
+        let racing: Promise<unknown> = Promise.resolve()
+        let answer: unknown = 'unset'
+        await db.transaction(async (trx) => {
+          const first = sent(make(), id)
+          first.useTransaction(trx)
+          assert.isNotNull(await manager.store(me, first))
+          racing =
+            second === 'alone'
+              ? manager.store(me, sent(make(), id)).then((row) => (answer = row))
+              : db.transaction(async (trx2) => {
+                  const again = sent(make(), id)
+                  again.useTransaction(trx2)
+                  answer = await manager.store(me, again)
+                  // The transaction is still usable (Postgres aborts it on an error).
+                  await trx2.from('inbox_notifications').count('* as n')
+                })
+          await blockedOrSettled(db, racing)
+        })
+        await racing
+        assert.isNull(answer, `${index} ${second}`)
+        const all = await rows()
+        assert.lengthOf(
+          all.filter((row) => row.id === id),
+          1,
+          `${index} ${second}`
+        )
+        await db.from('inbox_notifications').delete()
+      }
+    }
   })
 
   // Task 4 review M-1: two sends of one key or group minted A < B but

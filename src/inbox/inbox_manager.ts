@@ -486,6 +486,23 @@ function heldFallback(
   )
 }
 
+/**
+ * How many rows a raw INSERT wrote, by driver: pg's `rowCount`, mysql2's
+ * `affectedRows`, better-sqlite3's `changes`. An answer of another shape
+ * counts as written, the behaviour before conflicts were ignored.
+ */
+function insertedCount(result: unknown): number {
+  const pg = (result as { rowCount?: unknown } | null)?.rowCount
+  if (typeof pg === 'number') return pg
+  const mysql = Array.isArray(result)
+    ? (result[0] as { affectedRows?: unknown })?.affectedRows
+    : undefined
+  if (typeof mysql === 'number') return mysql
+  const sqlite = (result as { changes?: unknown } | null)?.changes
+  if (typeof sqlite === 'number') return sqlite
+  return 1
+}
+
 /** `#collapseInto` met its send id already in the row (the same send run again). */
 const ALREADY_STORED: unique symbol = Symbol('alreadyStored')
 
@@ -961,8 +978,32 @@ export class InboxManager {
       return this.#insertOnce(target, message, type, once, quiet, trx)
     }
 
+    if (sendId !== null) {
+      // An insert that ignores a clash on the send id (two runs of one send
+      // at once, Task 4 review M-5): the later stores nothing, fails
+      // nothing, and leaves a caller's Postgres transaction usable.
+      const client = trx ?? this.db.connection(undefined, { mode: 'write' })
+      const stamp = sqlDateTime(client, new Date())
+      const inserted = await this.#insertCounting(client, {
+        id: sendId,
+        ...scope,
+        unique_key: null,
+        type,
+        category: message.getCategory(),
+        group_key: message.getGroup(),
+        data: JSON.stringify(message.toData()),
+        quiet,
+        throttled: false,
+        created_at: stamp,
+        updated_at: stamp,
+      })
+      if (inserted === 0) return null
+      const stored = await inboxQuery(target, client).where('id', sendId).firstOrFail()
+      return this.#deliver(target, message, { row: stored }, quiet, trx)
+    }
+
     const row = new InboxNotification()
-    row.id = sendId ?? v7()
+    row.id = v7()
     row.notifiableType = scope.notifiable_type
     row.notifiableId = scope.notifiable_id
     row.tenantId = scope.tenant_id
@@ -1533,7 +1574,7 @@ export class InboxManager {
     type: string,
     key: string,
     quiet: boolean,
-    inserted?: string
+    inserted?: string | null
   ): Promise<Written | null> {
     const locked = () => {
       const query = inboxQuery(target, trx).where('unique_key', key)
@@ -1647,7 +1688,7 @@ export class InboxManager {
         if (joined) return this.#deliver(target, message, joined, quiet, trx)
       }
       const written = await this.#openNewWindow(trx, target, message, type, quiet, minutes)
-      return this.#deliver(target, message, written, quiet, trx)
+      return written && this.#deliver(target, message, written, quiet, trx)
     }
     // Delivered (counted) once, whichever attempt wrote it.
     const client = this.db.connection()
@@ -1676,7 +1717,7 @@ export class InboxManager {
     // Every attempt lost (the loop did not break on "no window").
     if (exhausted) this.#warnCollapseExhausted(group)
     const written = await this.#openNewWindow(client, target, message, type, quiet, minutes)
-    return this.#deliver(target, message, written, quiet, null)
+    return written && this.#deliver(target, message, written, quiet, null)
   }
 
   /**
@@ -1786,27 +1827,31 @@ export class InboxManager {
     type: string,
     quiet: boolean,
     minutes: number
-  ): Promise<Written> {
-    const id = sendIdFor(target, message) ?? v7()
+  ): Promise<Written | null> {
+    const sendId = sendIdFor(target, message)
+    const id = sendId ?? v7()
     const now = new Date()
     const stamp = sqlDateTime(client, now)
-    await client
-      .knexQuery()
-      .table(this.config.table)
-      .insert({
-        id,
-        ...ownerScope(target),
-        unique_key: null,
-        type,
-        category: message.getCategory(),
-        group_key: message.getGroup(),
-        data: JSON.stringify(message.toData()),
-        quiet,
-        collapsed: JSON.stringify(collapsedState(null, message)),
-        collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
-        created_at: stamp,
-        updated_at: stamp,
-      })
+    const record = {
+      id,
+      ...ownerScope(target),
+      unique_key: null,
+      type,
+      category: message.getCategory(),
+      group_key: message.getGroup(),
+      data: JSON.stringify(message.toData()),
+      quiet,
+      collapsed: JSON.stringify(collapsedState(null, message)),
+      collapses_until: sqlDateTime(client, new Date(now.getTime() + minutes * 60_000)),
+      created_at: stamp,
+      updated_at: stamp,
+    }
+    if (sendId === null) {
+      await client.knexQuery().table(this.config.table).insert(record)
+    } else if ((await this.#insertCounting(client, record)) === 0) {
+      // The same send run at once elsewhere stored it (Task 4 review M-5).
+      return null
+    }
     return { row: await inboxQuery(target, client).where('id', id).firstOrFail() }
   }
 
@@ -1817,6 +1862,23 @@ export class InboxManager {
    * Returns the id it tried; the caller reads the row back by key to know
    * whether it was this one.
    */
+  /**
+   * Inserts one inbox row, ignoring a clash on any unique key or the
+   * primary key (`ON CONFLICT DO NOTHING`, MySQL's `INSERT IGNORE`), and
+   * answers how many rows it wrote (0 or 1). A raw statement, as the
+   * query builder's answer to an insert does not say it on MySQL or SQLite.
+   */
+  async #insertCounting(client: QueryClientContract, record: Record<string, unknown>) {
+    const { sql, bindings } = client
+      .knexQuery()
+      .table(this.config.table)
+      .insert(record)
+      .onConflict()
+      .ignore()
+      .toSQL()
+    return insertedCount(await client.rawQuery(sql, bindings as any[]))
+  }
+
   async #insertIgnore(
     client: QueryClientContract,
     target: NotifiableRef,
@@ -1825,29 +1887,37 @@ export class InboxManager {
     key: string,
     collapsed: CollapsedState,
     { hidden = false, quiet = message.isQuiet() }: { hidden?: boolean; quiet?: boolean } = {}
-  ): Promise<string> {
+  ): Promise<string | null> {
     // Never the send id for a hidden row: `#holdOnce` runs for a
     // switched-off inbox, whose verdict `sendIdFor` refuses anyway.
-    const id = (hidden ? null : sendIdFor(target, message)) ?? v7()
+    const sendId = hidden ? null : sendIdFor(target, message)
+    const id = sendId ?? v7()
     const stamp = sqlDateTime(client, new Date())
+    const record = {
+      id,
+      ...ownerScope(target),
+      unique_key: key,
+      type,
+      category: message.getCategory(),
+      group_key: message.getGroup(),
+      data: JSON.stringify(message.toData()),
+      quiet: hidden || quiet,
+      collapsed: JSON.stringify(collapsed),
+      // A row that only holds a `once()` key: read, seen and archived.
+      ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),
+      created_at: stamp,
+      updated_at: stamp,
+    }
+    if (sendId !== null) {
+      // A clash on the send id too (the same send run at once elsewhere,
+      // Task 4 review M-5): `null` when nothing was written, which no row
+      // matches, so the caller goes on as for a key held by another send.
+      return (await this.#insertCounting(client, record)) === 0 ? null : id
+    }
     await client
       .knexQuery()
       .table(this.config.table)
-      .insert({
-        id,
-        ...ownerScope(target),
-        unique_key: key,
-        type,
-        category: message.getCategory(),
-        group_key: message.getGroup(),
-        data: JSON.stringify(message.toData()),
-        quiet: hidden || quiet,
-        collapsed: JSON.stringify(collapsed),
-        // A row that only holds a `once()` key: read, seen and archived.
-        ...(hidden ? { read_at: stamp, seen_at: stamp, archived_at: stamp } : {}),
-        created_at: stamp,
-        updated_at: stamp,
-      })
+      .insert(record)
       .onConflict(['notifiable_type', 'notifiable_id', 'tenant_id', 'unique_key'])
       .ignore()
     return id
