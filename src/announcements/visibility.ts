@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (src/Models/InboxAnnouncement.php, `scopeVisibleTo`,
-// `scopeUnexpired`, `applyContext` and `applyPreferences`), MIT, © Protone Media B.V.
-import type { QueryClientContract } from '@adonisjs/lucid/types/database'
+// `scopeUnexpired`, `applyContext` and `applyPreferences`; the state upserts of
+// src/Models/InboxAnnouncementState.php and `updateStates`), MIT, © Protone Media B.V.
+import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
 import type { DatabaseQueryBuilderContract } from '@adonisjs/lucid/types/querybuilder'
 
 import { parseJson, parseSqlDateTime, sqlDateTime } from '../inbox/inbox_query.js'
@@ -139,4 +140,99 @@ export function toAnnouncementRow(
     archivedAt: parseSqlDateTime(client, row.archived_at),
     snoozedUntil: parseSqlDateTime(client, row.snoozed_until),
   }
+}
+
+/** What a person can do to an announcement: the inbox's state changes, `delete` removing it from their center. */
+export type AnnouncementAction =
+  'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete' | 'snooze' | 'unsnooze'
+
+/** The state rows are written in chunks of this many, under every database's bound parameter limit. */
+const STATE_CHUNK = 500
+
+/**
+ * Narrows a `visibleAnnouncements` query to the ones `action` would
+ * change for the person, as `#pending` does the notifications (no state
+ * row reads as all nulls). Unlike a notification, a snooze that ended
+ * stays stored (decision 8: it ends in place, no wake), so `unsnooze`
+ * only takes a snooze still running at `stamp`.
+ */
+export function pendingAnnouncements<Q extends AnnouncementQuery>(
+  query: Q,
+  action: AnnouncementAction,
+  stamp: string
+): Q {
+  switch (action) {
+    case 'read':
+      return query.where((q: AnnouncementQuery) =>
+        q.whereNull('read_at').orWhereNull('seen_at')
+      ) as Q
+    case 'unread':
+      return query.whereNotNull('read_at') as Q
+    case 'seen':
+      return query.whereNull('seen_at') as Q
+    case 'archive':
+    case 'snooze':
+      return query.whereNull('archived_at') as Q
+    case 'unarchive':
+      return query.whereNotNull('archived_at') as Q
+    // Visible means not removed yet.
+    case 'delete':
+      return query
+    case 'unsnooze':
+      return query.whereNull('archived_at').where('snoozed_until', '>', stamp) as Q
+  }
+}
+
+/**
+ * Writes `action` into the person's state of each of `ids` (announcements
+ * the caller found visible and pending, `pendingAnnouncements`): one
+ * upsert per chunk on the person's key, the other columns kept. `read`
+ * keeps a read or seen time already there (`COALESCE`, as the
+ * notifications' `#apply`); `delete` is `dismissed_at`; every write moves
+ * `state_changed_at`, which the revision reads. `stamp` and `until` are
+ * `sqlDateTime` values. Returns `ids`.
+ */
+export async function applyAnnouncementState(
+  trx: TransactionClientContract,
+  tables: AnnouncementTables,
+  target: NotifiableRef,
+  ids: string[],
+  action: AnnouncementAction,
+  stamp: string,
+  until?: string
+): Promise<string[]> {
+  if (ids.length === 0) return []
+  const s = tables.states
+  const kept = (column: string) => trx.knexRawQuery(`COALESCE(${s}.${column}, ?)`, [stamp])
+  const written: Record<AnnouncementAction, { insert: Record<string, unknown>; merge?: object }> = {
+    read: {
+      insert: { read_at: stamp, seen_at: stamp },
+      merge: { read_at: kept('read_at'), seen_at: kept('seen_at') },
+    },
+    unread: { insert: { read_at: null } },
+    seen: { insert: { seen_at: stamp } },
+    archive: { insert: { archived_at: stamp } },
+    unarchive: { insert: { archived_at: null } },
+    delete: { insert: { dismissed_at: stamp } },
+    snooze: { insert: { snoozed_until: until ?? null } },
+    unsnooze: { insert: { snoozed_until: null } },
+  }
+  const { insert, merge = insert } = written[action]
+  for (let i = 0; i < ids.length; i += STATE_CHUNK) {
+    await trx
+      .knexQuery()
+      .table(s)
+      .insert(
+        ids.slice(i, i + STATE_CHUNK).map((id) => ({
+          announcement_id: id,
+          notifiable_type: target.type,
+          notifiable_id: target.id,
+          ...insert,
+          state_changed_at: stamp,
+        }))
+      )
+      .onConflict(['announcement_id', 'notifiable_type', 'notifiable_id'])
+      .merge({ ...merge, state_changed_at: stamp })
+  }
+  return ids
 }

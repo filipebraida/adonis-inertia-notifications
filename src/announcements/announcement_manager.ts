@@ -290,7 +290,10 @@ export class AnnouncementManager {
     this.#settings()
     const write = this.db.connection(undefined, { mode: 'write' })
     const removed = await write.transaction(async (trx) => {
-      const found = await this.#lookup(trx, idOrKey)
+      // Locked before anything is deleted: a person's action holding the
+      // row (shared) is waited for, and its state removed below; one that
+      // comes later waits, then finds nothing to write.
+      const found = await this.#lookup(trx, idOrKey, !isSqlite(trx))
       if (found === null) return null
       await trx
         .from(this.config.announcementStatesTable)
@@ -463,10 +466,17 @@ export class AnnouncementManager {
     return InboxAnnouncement.query({ client })
   }
 
-  async #lookup(client: QueryClientContract, idOrKey: string): Promise<InboxAnnouncement | null> {
-    const byId = await this.#query(client).where('id', idOrKey).first()
-    if (byId !== null) return byId
-    return this.#query(client).where('unique_key', idOrKey).first()
+  async #lookup(
+    client: QueryClientContract,
+    idOrKey: string,
+    lock = false
+  ): Promise<InboxAnnouncement | null> {
+    const query = (column: string) => {
+      const found = this.#query(client).where(column, idOrKey)
+      if (lock) found.forUpdate()
+      return found.first()
+    }
+    return (await query('id')) ?? query('unique_key')
   }
 
   /** `#announce`, once `trx` (if any) committed; nothing on a rollback. */

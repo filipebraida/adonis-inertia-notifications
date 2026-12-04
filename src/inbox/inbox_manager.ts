@@ -134,6 +134,8 @@ import { DigestManager, type HeldChange } from '../digests/digest_manager.js'
 import { AnnouncementManager } from '../announcements/announcement_manager.js'
 import { serializeAnnouncement } from '../announcements/serializer.js'
 import {
+  applyAnnouncementState,
+  pendingAnnouncements,
   toAnnouncementRow,
   visibleAnnouncements,
   type AnnouncementQuery,
@@ -746,6 +748,8 @@ export class InboxManager {
   /** Test hook: runs before a savepoint send's push checks its row is still there. */
   #beforePushRecheck: (() => Promise<void>) | null = null
   #beforeMark: (() => Promise<void>) | null = null
+  /** Runs once an action holds the announcements it writes (tests of a withdrawal racing it). */
+  #afterAnnouncementLock: (() => Promise<void>) | null = null
 
   /**
    * Web push: the devices of each person (subscribe, list, remove). Its
@@ -1781,6 +1785,9 @@ export class InboxManager {
       },
       setAfterLock: (hook: ((id: string) => Promise<void>) | null) => {
         this.#afterLock = hook
+      },
+      setAfterAnnouncementLock: (hook: (() => Promise<void>) | null) => {
+        this.#afterAnnouncementLock = hook
       },
       setAfterSettingsSaved: (hook: (() => Promise<void>) | null) => {
         this.#afterSettingsSaved = hook
@@ -4411,14 +4418,22 @@ export class InboxManager {
    * Applies a state change to the given items. Ids of other notifiables are
    * silently left out, and so are items already in the requested state: the
    * returned ids are the ones that actually changed.
+   *
+   * An id of an announcement the person sees changes their own state of
+   * it (decision 8; `delete` removes it from their center only); one they
+   * do not see (another audience or tenant, expired, a category switched
+   * off, withdrawn) is left out like another person's notification.
+   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here
+   * when not given.
    */
   async mark(
     target: NotifiableRef,
     ids: string[],
     action: MarkAction,
-    exceptUid?: string
+    exceptUid?: string,
+    scope?: AnnouncementScope | null
   ): Promise<string[]> {
-    return this.#mark(target, ids, action, undefined, exceptUid)
+    return this.#mark(target, ids, action, undefined, exceptUid, scope)
   }
 
   /**
@@ -4433,7 +4448,8 @@ export class InboxManager {
     target: NotifiableRef,
     ids: string[],
     until: Date,
-    exceptUid?: string
+    exceptUid?: string,
+    scope?: AnnouncementScope | null
   ): Promise<string[]> {
     if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
     // The route's rule: a time gone by is refused, within the clock skew it allows.
@@ -4445,15 +4461,21 @@ export class InboxManager {
     if (until.getTime() > now + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
       throw new RangeError(`snooze: \`until\` must be at most ${MAX_SNOOZE_DAYS} days ahead`)
     }
-    return this.#mark(target, ids, 'snooze', wholeSeconds(until), exceptUid)
+    return this.#mark(target, ids, 'snooze', wholeSeconds(until), exceptUid, scope)
   }
 
   /**
    * Ends the snooze of the given items now: they are back in the inbox in
    * their place, as they were (read stays read). Returns the ids that changed.
+   * An announcement's snooze that already ended is not ended again.
    */
-  unsnooze(target: NotifiableRef, ids: string[], exceptUid?: string): Promise<string[]> {
-    return this.#mark(target, ids, 'unsnooze', undefined, exceptUid)
+  unsnooze(
+    target: NotifiableRef,
+    ids: string[],
+    exceptUid?: string,
+    scope?: AnnouncementScope | null
+  ): Promise<string[]> {
+    return this.#mark(target, ids, 'unsnooze', undefined, exceptUid, scope)
   }
 
   async #mark(
@@ -4461,13 +4483,26 @@ export class InboxManager {
     ids: string[],
     action: ChangeAction,
     until: Date | undefined,
-    exceptUid: string | undefined
+    exceptUid: string | undefined,
+    scope: AnnouncementScope | null | undefined
   ): Promise<string[]> {
     if (ids.length === 0) return []
+    // Read before the transaction: the audiences are the app's code, which
+    // may query on a connection of its own.
+    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
 
     const affected = await this.db.transaction(async (trx) => {
       const query = this.#pending(inboxQuery(target, trx).whereIn('id', ids), action)
-      return this.#apply(trx, query, action, until)
+      const changed = await this.#apply(trx, query, action, until)
+      const announcements = await this.#applyAnnouncements(
+        trx,
+        target,
+        read,
+        action,
+        (q) => q.whereIn(`${this.config.announcementsTable}.id`, ids),
+        until
+      )
+      return announcements.length === 0 ? changed : [...changed, ...announcements].sort()
     })
 
     const change: InboxChange = { action, ids: affected }
@@ -4500,8 +4535,10 @@ export class InboxManager {
     target: NotifiableRef,
     action: 'read' | 'seen' | 'archive',
     opts: { before?: string; category?: string; tab?: string; onlyRead?: boolean } = {},
-    exceptUid?: string
+    exceptUid?: string,
+    scope?: AnnouncementScope | null
   ): Promise<string[]> {
+    const read = scope === undefined ? await this.announcements.scopeFor(target) : scope
     const affected = await this.db.transaction(async (trx) => {
       // The inbox on screen: snoozed items are out of it, and stay as they are.
       const query = this.#pending(
@@ -4514,7 +4551,16 @@ export class InboxManager {
       if (opts.onlyRead && action === 'archive') query.whereNotNull('read_at')
       if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
       if (opts.category) query.where('category', opts.category)
-      return this.#apply(trx, query, action)
+      const changed = await this.#apply(trx, query, action)
+      // The announcements of the same list: in the inbox (not archived, not
+      // snoozed past now), the same tab, category and `before`.
+      const table = this.config.announcementsTable
+      const announcements = await this.#applyAnnouncements(trx, target, read, action, (q) => {
+        this.#filterAnnouncements(q, read!, 'all', { tab: opts.tab, category: opts.category })
+        if (opts.before) q.where(`${table}.id`, '<=', opts.before)
+        if (opts.onlyRead && action === 'archive') q.whereNotNull('read_at')
+      })
+      return announcements.length === 0 ? changed : [...changed, ...announcements].sort()
     })
 
     await this.#changed(target, { action, ids: affected }, exceptUid)
@@ -5255,6 +5301,60 @@ export class InboxManager {
       else await chunk.delete()
     }
     return ids
+  }
+
+  /**
+   * The announcement half of an action: the announcements of `scope` that
+   * `narrow` keeps and `action` would change, written into the person's
+   * state (`applyAnnouncementState`). Nothing without a scope.
+   *
+   * The ids are then read again from the announcements table, locked
+   * shared on Postgres and MySQL: one withdrawn meanwhile is left out
+   * (never a foreign key error, never a state row without its
+   * announcement), and a withdrawal that comes now (which locks the row
+   * first) waits for this write, then removes its state with the rest.
+   * SQLite runs one writer at a time.
+   */
+  async #applyAnnouncements(
+    trx: TransactionClientContract,
+    target: NotifiableRef,
+    scope: AnnouncementScope | null,
+    action: ChangeAction,
+    narrow: (query: AnnouncementQuery) => void,
+    until?: Date
+  ): Promise<string[]> {
+    if (scope === null) return []
+    const table = this.config.announcementsTable
+    const stamp = sqlDateTime(trx, new Date(this.#now()))
+    const query = this.#visibleAnnouncements(target, scope, trx)
+    narrow(query)
+    pendingAnnouncements(query, action, stamp)
+    const rows = await query.clearSelect().select(`${table}.id`).orderBy(`${table}.id`, 'asc')
+    const found = rows.map((row: Record<string, unknown>) => String(row.id))
+    if (found.length === 0) return []
+    await this.#afterLookup?.(found)
+
+    const held: string[] = []
+    for (let i = 0; i < found.length; i += CHUNK) {
+      const lock = trx
+        .from(table)
+        .whereIn('id', found.slice(i, i + CHUNK))
+        .select('id')
+      if (!isSqlite(trx)) lock.forShare()
+      const locked = await lock
+      held.push(...locked.map((row: Record<string, unknown>) => String(row.id)))
+    }
+    await this.#afterAnnouncementLock?.()
+    held.sort()
+    return applyAnnouncementState(
+      trx,
+      { announcements: table, states: this.config.announcementStatesTable },
+      target,
+      held,
+      action,
+      stamp,
+      until ? sqlDateTime(trx, until) : undefined
+    )
   }
 
   /** The counts of a write or an arrival: no wake, and the announcement scope read on `client`. */
