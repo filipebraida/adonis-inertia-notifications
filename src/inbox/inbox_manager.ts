@@ -723,6 +723,15 @@ export class InboxManager {
       personSettings: (client, owner, lock) => this.#personSettings(client, owner, lock),
       ensurePersonRow: async (client, owner) => {
         const where = { ...ownerScope(pauseOwner(owner)), category: ANY, channel: ANY }
+        // Read first (Task 8 review m-3): MySQL's INSERT IGNORE on a row
+        // that is there takes a shared lock, which the FOR UPDATE after it
+        // upgrades, a deadlock against another reschedule.
+        const found = await client
+          .from(this.config.preferencesTable)
+          .where(where)
+          .select('category')
+          .first()
+        if (found) return
         const stamp = sqlDateTime(client, new Date(this.#now()))
         await client
           .knexQuery()

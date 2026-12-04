@@ -655,6 +655,23 @@ const BEFORE_TASK_7: Record<typeof DIALECT, [number, number, number]> = {
 test.group('reschedule | serialised', (group) => {
   group.each.teardown(closeHoldApps)
 
+  // Task 8 review m-3. Fails if a reschedule inserts (INSERT IGNORE on
+  // MySQL takes a shared lock, and the FOR UPDATE after it deadlocks) when
+  // the person's row is already there; it still makes a missing one.
+  test("the person's row is read first and inserted only when missing", async ({ assert }) => {
+    const app = await sendApp()
+    await app.facteur.notification(Note).params({}).to(person('1')).send()
+    await app.pauseUntil('2027-01-13T12:00:00Z')
+    const inserts = (sql: string[]) => sql.filter((one) => /^\s*insert/i.test(one))
+    assert.deepEqual(inserts(await app.statements(() => app.manager.digests.reschedule(me))), [])
+
+    await app.db
+      .from('inbox_preferences')
+      .where({ notifiable_id: '1', tenant_id: '', category: '*', channel: '*' })
+      .delete()
+    assert.lengthOf(inserts(await app.statements(() => app.manager.digests.reschedule(me))), 1)
+  })
+
   // m-4. Fails on Postgres and MySQL if two quick frequency saves of a
   // person who has no settings row leave the items at the first save's
   // time: its reschedule, slower, wrote last. SQLite has one writer.
