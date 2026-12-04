@@ -166,10 +166,13 @@ test.group('sendDue | two senders', (group) => {
     const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
     const other = v7()
     let first = true
+    app.setNow(THURSDAY_8)
     hooks.beforeForget(async () => {
       if (!first) return
       first = false
-      // Another sender takes owner 2 over, as after this run's lease ended.
+      // Eleven minutes go by (past the lease), and another sender takes
+      // owner 2 over, as after this run's lease ended.
+      app.setNow('2027-01-14T08:11:00Z')
       await app.db
         .from(app.manager.config.digestTable)
         .where('notifiable_id', '2')
@@ -256,5 +259,83 @@ test.group('sendDue | two senders', (group) => {
     assert.isAbove(runs[1].sent, 0)
     assert.equal(runs[0].sent + runs[1].sent, 4)
     assert.lengthOf(app.digests(), 4)
+  })
+})
+
+// Task 7 review m-5: the lease's renewal.
+test.group('sendDue | renewing the lease', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if a run renews (two statements per owner) while less than half
+  // its lease went by: nobody can have taken the owner over then.
+  test('within the first half of the lease nothing is renewed', async ({ assert }) => {
+    const app = await heldFor(['1', '2'])
+    app.setNow(THURSDAY_8)
+    const sql = await app.statements(() => app.sendDue(THURSDAY_8))
+    assert.lengthOf(app.digests(), 2)
+    assert.deepEqual(
+      sql.filter((query) => /count\(/i.test(query)),
+      []
+    )
+  })
+
+  // Fails if a renewal extends this run's rows of an owner another run
+  // took over before it finds out (it counts first now).
+  test('an owner taken over: its other rows are not extended', async ({ assert }) => {
+    const app = await heldFor(['1', '2'], 2)
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    const other = v7()
+    app.setNow(THURSDAY_8)
+    hooks.beforeForget(async () => {
+      hooks.beforeForget(null)
+      app.setNow('2027-01-14T08:11:00Z')
+      const [first] = await app.db
+        .from(app.manager.config.digestTable)
+        .where('notifiable_id', '2')
+        .orderBy('id')
+        .select('id')
+      await app.db
+        .from(app.manager.config.digestTable)
+        .where('id', first.id)
+        .update({ claimed_by: other })
+    })
+    try {
+      await app.sendDue(THURSDAY_8)
+    } finally {
+      hooks.beforeForget(null)
+    }
+    const claims = await app.claims()
+    const mine = claims.find((claim) => claim.claimedBy !== null && claim.claimedBy !== other)
+    // Still the claim's own end, not renewed to 08:21.
+    assert.equal(mine?.claimedUntil, '2027-01-14T08:10:00.000Z')
+  })
+
+  // Fails if a database error while renewing counts as a failed try (the
+  // owner then waits, and its tries add up towards prune).
+  test('a renewal that fails is no failed try', async ({ assert }) => {
+    const app = await heldFor(['1'])
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    app.setNow(THURSDAY_8)
+    hooks.beforeRenew(async () => {
+      hooks.beforeRenew(null)
+      throw Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
+    })
+    // Six minutes go by once the batch is claimed: past half the lease,
+    // so the owner is renewed.
+    hooks.beforeClaim(async () => app.setNow('2027-01-14T08:06:00Z'))
+    try {
+      await app.sendDue(THURSDAY_8)
+    } finally {
+      hooks.beforeRenew(null)
+      hooks.beforeClaim(null)
+    }
+    const rows = await app.db.from(app.manager.config.digestTable).select('attempts')
+    assert.deepEqual(
+      rows.map((row: any) => Number(row.attempts)),
+      [0]
+    )
+    const [claim] = await app.claims()
+    assert.equal(claim.sendAt, THURSDAY_8)
+    assert.include(await app.sendDue('2027-01-14T08:07:00Z'), { sent: 1 })
   })
 })

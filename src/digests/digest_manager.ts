@@ -195,6 +195,7 @@ export class DigestManager {
   #beforeForget: (() => Promise<void>) | null = null
   #beforeMove: ((trx: TransactionClientContract) => Promise<void>) | null = null
   #beforeQuietMove: (() => Promise<void>) | null = null
+  #beforeRenew: (() => Promise<void>) | null = null
 
   constructor(
     protected config: ResolvedInboxConfig,
@@ -257,6 +258,9 @@ export class DigestManager {
       },
       beforeQuietMove: (hook: (() => Promise<void>) | null) => {
         this.#beforeQuietMove = hook
+      },
+      beforeRenew: (hook: (() => Promise<void>) | null) => {
+        this.#beforeRenew = hook
       },
     }
   }
@@ -331,6 +335,7 @@ export class DigestManager {
       classes: new Map(),
       handled: new Set(),
       startedAt,
+      leasedFrom: startedAt,
       run,
     }
     let remaining = limit
@@ -339,7 +344,8 @@ export class DigestManager {
       // claim (one kept after its delete failed, say).
       context.token = v7()
       const size = Math.min(digests.batch, remaining)
-      await this.#claim(client, context.token, now, this.#current(context), size, digests)
+      context.leasedFrom = this.#current(context).getTime()
+      await this.#claim(client, context.token, now, new Date(context.leasedFrom), size, digests)
       const claimed = await this.#readClaimed(client, context.token)
       const byOwner = new Map<string, HeldItem[]>()
       for (const item of claimed) {
@@ -359,10 +365,30 @@ export class DigestManager {
   async #runOwner(context: RunContext, items: HeldItem[]) {
     const { run } = context
     const owner = items[0].owner
+    let renewed: boolean
+    try {
+      renewed = await this.#renew(context, items)
+    } catch (error) {
+      // A database error is no failed send (Task 7 review m-5): the items
+      // are let go as they were, without a try counted; the lease ends
+      // the claim if this fails too.
+      run.failed++
+      this.#log(
+        'error',
+        { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
+        'adonis-inertia-notifications: renewing the claim of a digest failed; it is let go for the next run'
+      )
+      try {
+        await this.#mine(context, items).update({ claimed_by: null, claimed_until: null })
+      } catch {
+        // The lease ends it.
+      }
+      return
+    }
     try {
       // The lease again, before each owner (Task 6 review m-1): a run
       // slower than its lease leaves an owner another run took over.
-      if (!(await this.#renew(context, items))) {
+      if (!renewed) {
         this.#log(
           'warn',
           { owner: whoOf(owner), items: items.map((item) => item.id) },
@@ -1212,12 +1238,18 @@ export class DigestManager {
    * run holds any of them now (this run's lease ended and was taken over).
    */
   async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
-    const until = new Date(this.#current(context).getTime() + context.digests.lease * 1000)
-    await this.#mine(context, items).update({ claimed_until: sqlDateTime(context.client, until) })
-    // Counted by a read: MySQL's affected rows leave out a row whose value
-    // did not change (a renewal at the instant of the claim).
+    const current = this.#current(context).getTime()
+    const lease = context.digests.lease * 1000
+    // Within the first half of the batch's lease nobody can have taken an
+    // owner over: no statement (Task 7 review m-5).
+    if (current - context.leasedFrom < lease / 2) return true
+    await this.#beforeRenew?.()
+    // Counted first, so a takeover extends none of this run's rows.
     const mine = await this.#mine(context, items).count('* as total')
-    return Number(mine[0]?.total) === items.length
+    if (Number(mine[0]?.total) !== items.length) return false
+    const until = new Date(current + lease)
+    await this.#mine(context, items).update({ claimed_until: sqlDateTime(context.client, until) })
+    return true
   }
 
   /** The given items of this run's claim. */
@@ -1302,6 +1334,8 @@ type RunContext = {
   handled: Set<number>
   /** The manager's clock when the run started: the run's `now` plus what went by since renews a lease. */
   startedAt: number
+  /** The run's clock when this batch was claimed: its lease runs from then. */
+  leasedFrom: number
   run: InboxDigestRun
 }
 
