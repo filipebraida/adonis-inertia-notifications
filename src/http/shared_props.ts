@@ -43,7 +43,7 @@ async function build(
   // `counts()` first: it brings ended snoozes back, so the latest ids
   // below already have them on top.
   const counts = await manager.counts(target)
-  const latest = await whereActive(manager.query(target))
+  const latest = await whereActive(manager.query(target), manager.clockNow())
     .select('id')
     .orderBy('id', 'desc')
     .limit(LATEST)

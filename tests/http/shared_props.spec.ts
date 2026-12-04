@@ -10,6 +10,7 @@ import type { AlwaysProp, PageProps } from '@adonisjs/inertia/types'
 import { shareInbox } from '../../src/http/shared_props.js'
 import { SCOPE_CASES } from '../fixtures/scope_cases.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
+import { INBOX_TEST_HOOKS } from '../../src/inbox/internal.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
 import { endpointHash, PUSH_DEVICE_COOKIE } from '../../src/push/push_manager.js'
@@ -314,6 +315,24 @@ test.group('shareInbox', (group) => {
     assert.deepEqual(value.latestIds, [ids[5], ids[4], ids[3], ids[2], ids[1]])
     assert.equal(value.revision, '2030-01-02T03:04:05.000Z#7.0.1.0')
     assert.equal(value.counts.unread, 6)
+  })
+
+  // Stage 6 final review Minor 7. Fails if latestIds judges a snooze by the
+  // real clock while the counts judge it by the manager's: an item whose
+  // snooze is over for the real clock but not for the manager's would be
+  // listed while the counts still see it snoozed.
+  test("latestIds judges a snooze by the manager's clock", async ({ assert }) => {
+    const { seed, manager, db } = await setup()
+    const ids = await seed(me, 2)
+    const now = Date.now()
+    manager[INBOX_TEST_HOOKS]().setClock(() => now - 2 * 3_600_000)
+    await db
+      .from('inbox_notifications')
+      .where('id', ids[1])
+      .update({ snoozed_until: sqlDateTime(db.connection(), new Date(now - 3_600_000)) })
+
+    const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
+    assert.deepEqual(value.latestIds, [ids[0]])
   })
 
   test('revision changes when an item is deleted', async ({ assert }) => {

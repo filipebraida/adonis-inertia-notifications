@@ -828,6 +828,17 @@ export class InboxManager {
   }
 
   /**
+   * The manager's clock now (`Date.now` unless the package's tests set
+   * one): the shared prop's latest ids judge a snooze by it, as the counts
+   * do.
+   *
+   * @internal
+   */
+  clockNow(): Date {
+    return new Date(this.#now())
+  }
+
+  /**
    * The time math of digests and notification hours (Stage 6), made at
    * boot from luxon while either is on; `null` otherwise.
    *
