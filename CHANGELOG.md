@@ -187,7 +187,11 @@ preferences answer and shared prop are those of before. See
 - **Testing** (`./testing`): `assertHeldForDigest`,
   `assertNothingHeldForDigest`, `assertDigestSent`, `assertNoDigestSent`,
   `assertDigestFrequency`, `assertWithinNotificationHours`,
-  `assertOutsideNotificationHours` and `sendDueDigests`.
+  `assertOutsideNotificationHours` and `sendDueDigests`. A digest
+  subclass's builder is recognised whether a method or a class field (the
+  sender sends with a thin subclass that keeps the class's name), and the
+  inbox manager reads `Date.now()` at each call, so a test that fakes the
+  clock drives the app's own scheduler.
 - **Migration**: the create migration makes `inbox_digest_items`; an older
   install gets `inbox_digest_items` from `node ace configure`.
 

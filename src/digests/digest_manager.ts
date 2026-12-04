@@ -40,7 +40,7 @@ import {
   whoOf,
   type QuietNow,
 } from './hold.js'
-import { InboxDigestNotification } from './inbox_digest_notification.js'
+import { InboxDigestNotification, markingDigestClass } from './inbox_digest_notification.js'
 import { redeliveryScope, type RedeliveryData } from './redelivery.js'
 import { buildDigest, type DigestSource } from './render.js'
 import type { ZoneMath } from './zone_math.js'
@@ -256,12 +256,9 @@ export class DigestManager {
   async notificationClass(): Promise<InboxDigestNotificationClass> {
     if (this.#notification !== null) return this.#notification
     const load = this.config.digests?.notification ?? null
-    if (load === null) {
-      this.#notification = InboxDigestNotification
-    } else {
-      const loaded = await load()
-      this.#notification = loaded.default
-    }
+    const module = load === null ? null : await load()
+    const loaded = module === null ? InboxDigestNotification : module.default
+    this.#notification = markingDigestClass(loaded)
     return this.#notification
   }
 

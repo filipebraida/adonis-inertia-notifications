@@ -10,6 +10,50 @@ import { renderDigestMail } from './render.js'
 const BUILDER = /^as[A-Z]\w*Message$/
 
 /**
+ * Wraps every channel builder of a digest notification, the subclass's own
+ * included (a method or a class field), so it hands back its message
+ * marked with the digest: the testing helpers tell a digest and its owner
+ * among a `TestChannel`'s sends by it.
+ */
+function markBuilders(notification: InboxDigestNotification): void {
+  const names = new Set<string>()
+  for (
+    let source: object | null = notification;
+    source !== null;
+    source = Object.getPrototypeOf(source)
+  ) {
+    for (const name of Object.getOwnPropertyNames(source)) if (BUILDER.test(name)) names.add(name)
+  }
+  for (const name of names) {
+    const build = (notification as unknown as Record<string, unknown>)[name]
+    if (typeof build !== 'function') continue
+    Object.defineProperty(notification, name, {
+      configurable: true,
+      writable: true,
+      value: async (...input: unknown[]) =>
+        markDigest(await build.apply(notification, input), notification.digest),
+    })
+  }
+}
+
+/**
+ * The class `sendDue()` sends with: a thin subclass of the app's (or the
+ * package's) whose constructor marks the builders once the app's class
+ * fields exist (Task 11 review m-6). It keeps the class's name, which
+ * Facteur names a class without an identifier by.
+ */
+export function markingDigestClass<C extends typeof InboxDigestNotification>(Base: C): C {
+  const Marking = class extends (Base as typeof InboxDigestNotification) {
+    constructor(...args: ConstructorParameters<typeof InboxDigestNotification>) {
+      super(...args)
+      markBuilders(this)
+    }
+  }
+  Object.defineProperty(Marking, 'name', { value: Base.name })
+  return Marking as unknown as C
+}
+
+/**
  * The digest of one owner in one tenant, sent by `inbox.digests.sendDue()`
  * through Facteur with the digest as its params (`InboxDigest`, plain JSON,
  * already translated). One send per channel: `params.channels` names it.
@@ -26,31 +70,6 @@ export class InboxDigestNotification extends Notification<any, InboxDigest> {
     deliverBy: {
       mail: { if: ({ params }) => (params as InboxDigest).channels.includes('mail') },
     } as Record<string, DeliverByOptions<any>>,
-  }
-
-  constructor(...args: ConstructorParameters<typeof Notification<any, InboxDigest>>) {
-    super(...args)
-    // Every channel builder, the subclass's own included, hands back its
-    // message marked with the digest, so the testing helpers can tell a
-    // digest and its owner among a `TestChannel`'s sends.
-    const names = new Set<string>()
-    for (
-      let proto = Object.getPrototypeOf(this);
-      proto !== null;
-      proto = Object.getPrototypeOf(proto)
-    ) {
-      for (const name of Object.getOwnPropertyNames(proto)) if (BUILDER.test(name)) names.add(name)
-    }
-    for (const name of names) {
-      const build = (this as unknown as Record<string, unknown>)[name]
-      if (typeof build !== 'function') continue
-      Object.defineProperty(this, name, {
-        configurable: true,
-        writable: true,
-        value: async (...input: unknown[]) =>
-          markDigest(await build.apply(this, input), this.params),
-      })
-    }
   }
 
   /** The digest, as `sendDue()` built it. */

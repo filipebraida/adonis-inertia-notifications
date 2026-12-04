@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import { Notification } from '@facteurjs/core/types'
 
+import { InboxDigestNotification } from '../../src/digests/inbox_digest_notification.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 
@@ -285,6 +286,29 @@ test.group('testing: assertDigestSent, assertNoDigestSent, sendDueDigests', (gro
     await app.send()
     await sendDueDigests(app.manager, THURSDAY_8)
     assert.isNull(await failure((a) => assertDigestSent(a, app.mail, me, 'Invoice INV-7 paid')))
+  })
+
+  // Task 11 review m-6. Fails if a subclass whose builder is a class field
+  // (defined after the base constructor ran) sends an unmarked mail: then
+  // assertNoDigestSent passes in the very test meant to catch a digest.
+  test('a subclass with its builder as a class field is a digest too, for both assertions', async ({
+    assert,
+  }) => {
+    class FieldDigest extends InboxDigestNotification {
+      asMailMessage = async () => ({ subject: this.digest.subject })
+    }
+    const app = await dailyApp(sendConfig({ notification: async () => ({ default: FieldDigest }) }))
+    await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    await app.send()
+    await sendDueDigests(app.manager, THURSDAY_8)
+
+    assert.lengthOf(app.mail.sent, 1)
+    assert.isNull(await failure((a) => assertDigestSent(a, app.mail, me, 'Invoice INV-7 paid')))
+    const none = await failure((a) => assertNoDigestSent(a, app.mail, me))
+    assert.include(none ?? '', 'Expected no digest to users:1 on "mail", but 1 was')
+    // Facteur names a class without an identifier by its class name.
+    const sentWith = await app.manager.digests.notificationClass()
+    assert.equal(sentWith.name, 'FieldDigest')
   })
 
   // Fails if sending due digests while digests are off passes silently.
