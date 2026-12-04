@@ -164,6 +164,8 @@ export default class extends BaseSchema {
       table.boolean('row_stored').notNullable().defaultTo(false)
       // A mention passes a mute: the sender's mute check leaves it in.
       table.boolean('mention').notNullable().defaultTo(false)
+      // Failed sends so far: the next try waits 1, 2, 4… minutes, at most 60.
+      table.integer('attempts').notNullable().defaultTo(0)
       // DATETIME on MySQL: no session zone, no 2038 end. Always compared
       // with a time computed in JS, never the database's clock.
       table.dateTime('digest_at').nullable()

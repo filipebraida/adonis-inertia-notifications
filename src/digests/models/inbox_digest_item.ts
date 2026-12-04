@@ -120,6 +120,10 @@ export class InboxDigestItem extends BaseModel {
   @column(bool)
   declare mention: boolean
 
+  /** Failed sends so far; the next try waits 1, 2, 4… minutes, at most 60. */
+  @column()
+  declare attempts: number
+
   /** When its digest is due; `null` for a held instant send. */
   @column.dateTime(instant)
   declare digestAt: DateTime | null

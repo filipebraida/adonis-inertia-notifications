@@ -135,4 +135,27 @@ test.group('digests | forgetOwner and prune', (group) => {
       ['2027-01-14T08:00:00.000Z']
     )
   })
+
+  // Task 6 review I-2. Fails if a digest that keeps failing is retried
+  // forever (its send time moves ahead on every try), or one that failed
+  // for less than the days given is removed.
+  test('prune removes items that kept failing for longer than the days given', async ({
+    assert,
+  }) => {
+    const app = await sendApp()
+    await app.manager.hold(me, held('2027-01-13T10:30:00Z'), null)
+    await app.manager.hold(owner('2'), held('2027-01-13T10:30:00Z'), null)
+    const table = app.manager.config.digestTable
+    // 1+2+4+8+16+32 minutes, then an hour per try: 29 tries waited a day
+    // (1443 minutes), 28 did not (1383).
+    await app.db.from(table).where('notifiable_id', '1').update({ attempts: 29 })
+    await app.db.from(table).where('notifiable_id', '2').update({ attempts: 28 })
+
+    assert.equal(await app.manager.digests.prune(1), 1)
+    const kept = await app.items()
+    assert.deepEqual(
+      kept.map((item) => item.owner),
+      ['users:2']
+    )
+  })
 })

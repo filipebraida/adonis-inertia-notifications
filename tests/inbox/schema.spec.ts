@@ -298,6 +298,7 @@ test.group('lifecycle migration', (group) => {
         'in_inbox',
         'row_stored',
         'mention',
+        'attempts',
         'digest_at',
         'send_at',
         'claimed_by',

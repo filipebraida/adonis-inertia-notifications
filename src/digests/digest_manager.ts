@@ -44,6 +44,29 @@ export const DIGEST_TEST_HOOKS: unique symbol = Symbol('digestTestHooks')
 /** How many times the claim (or a reschedule) runs again after a deadlock (MySQL's range update). */
 const CLAIM_ATTEMPTS = 5
 
+/** The longest wait between two tries of a digest that failed, in minutes. */
+const RETRY_CAP_MINUTES = 60
+
+/**
+ * The wait before the `attempt`th try after a failure (1, 2, 4… minutes,
+ * at most an hour): an owner that keeps failing is not claimed first on
+ * every run, so it never takes the whole batch from the others (Task 6
+ * review I-2).
+ */
+export function retryDelayMs(attempt: number): number {
+  const minutes = Math.min(2 ** Math.max(0, attempt - 1), RETRY_CAP_MINUTES)
+  return minutes * 60_000
+}
+
+/** How many failed tries add up to `days` of waiting: `prune()` forgets an item past them. */
+export function attemptsWithin(days: number): number {
+  const total = days * 24 * 60 * 60_000
+  let waited = 0
+  let attempts = 0
+  while (waited < total) waited += retryDelayMs(++attempts)
+  return Math.max(1, attempts)
+}
+
 /** Ids per `UPDATE … WHERE id IN (…)` of a reschedule. */
 const MOVE_CHUNK = 500
 
@@ -116,6 +139,7 @@ type HeldItem = {
   inInbox: boolean
   rowStored: boolean
   mention: boolean
+  attempts: number
   at: Date
 }
 
@@ -287,9 +311,9 @@ export class DigestManager {
         this.#log(
           'error',
           { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
-          'adonis-inertia-notifications: sending a digest failed; its items wait for the next run'
+          'adonis-inertia-notifications: sending a digest failed; its items wait for their next try'
         )
-        await this.#release(context, items)
+        await this.#retryLater(context, items)
       }
     }
     return run
@@ -485,16 +509,20 @@ export class DigestManager {
 
   /**
    * Forgets the held items whose send time is more than `days` ago (by
-   * default `pruneAfterDays`): a sender that never ran, or an owner whose
-   * digest kept failing. 0 without a query while digests are off.
+   * default `pruneAfterDays`), a sender that never ran, and those whose
+   * failed tries add up to that many days (`attemptsWithin`), an owner
+   * whose digest kept failing. 0 without a query while digests are off.
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
     if (this.config.digests === null) return 0
     const client = this.db.connection()
     const cutoff = sqlDateTime(client, new Date(this.host.now() - days * 24 * 60 * 60 * 1000))
+    // A digest that kept failing moves its send time ahead on every try:
+    // forgotten once its tries add up to that many days.
     const deleted = await client
       .from(this.config.digestTable)
       .where('send_at', '<', cutoff)
+      .orWhere('attempts', '>=', attemptsWithin(days))
       .delete()
     return affected(deleted)
   }
@@ -574,6 +602,7 @@ export class DigestManager {
         'in_inbox',
         'row_stored',
         'mention',
+        'attempts',
         'created_at'
       )
     return rows.map((row: Record<string, unknown>) => ({
@@ -594,6 +623,7 @@ export class DigestManager {
       inInbox: Boolean(row.in_inbox),
       rowStored: Boolean(row.row_stored),
       mention: Boolean(row.mention),
+      attempts: Number(row.attempts) || 0,
       at: parseSqlDateTime(client, row.created_at) ?? new Date(this.host.now()),
     }))
   }
@@ -627,9 +657,9 @@ export class DigestManager {
       this.#log(
         'error',
         { owner: whoOf(owner), items: held.map((item) => item.id), err: errorIds(error) },
-        'adonis-inertia-notifications: the "notifiableOf" hook threw or rejected; the digest waits for the next run'
+        'adonis-inertia-notifications: the "notifiableOf" hook threw or rejected; the digest waits for its next try'
       )
-      await this.#release(context, held)
+      await this.#retryLater(context, held)
       return
     }
     if (notifiable === null || notifiable === undefined) {
@@ -780,9 +810,9 @@ export class DigestManager {
       this.#log(
         'error',
         { owner: whoOf(owner), channel, items: ids, err: errorIds(failure) },
-        'adonis-inertia-notifications: a digest failed to send; its items wait for the next run'
+        'adonis-inertia-notifications: a digest failed to send; its items wait for their next try'
       )
-      await this.#release(context, all)
+      await this.#retryLater(context, all)
       return
     }
     try {
@@ -875,6 +905,31 @@ export class DigestManager {
 
   async #forget(context: RunContext, items: HeldItem[]) {
     await this.#mine(context, items).delete()
+  }
+
+  /**
+   * Lets the claim of failed `items` go and moves them to their next try
+   * (`retryDelayMs`, from the most attempts among them), counting the
+   * attempt: never forgotten, `prune()` bounds how long they are tried. A
+   * write that fails is logged, and the lease ends the claim.
+   */
+  async #retryLater(context: RunContext, items: HeldItem[]) {
+    const attempts = Math.max(0, ...items.map((item) => item.attempts)) + 1
+    const next = new Date(context.now.getTime() + retryDelayMs(attempts))
+    try {
+      await this.#mine(context, items).update({
+        send_at: sqlDateTime(context.client, next),
+        attempts,
+        claimed_by: null,
+        claimed_until: null,
+      })
+    } catch (error) {
+      this.#log(
+        'error',
+        { items: items.map((item) => item.id), err: errorIds(error) },
+        'adonis-inertia-notifications: putting a failed digest back failed; it ends with its lease'
+      )
+    }
   }
 
   /** Lets the claim of `items` go; one that fails is logged and ends with the lease. */

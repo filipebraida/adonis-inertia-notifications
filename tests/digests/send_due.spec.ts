@@ -407,7 +407,8 @@ test.group('sendDue | failures', (group) => {
       id: claim.id,
       claimedBy: null,
       claimedUntil: null,
-      sendAt: THURSDAY_8,
+      // Task 6 review I-2: one minute later, the first retry.
+      sendAt: '2027-01-14T08:01:00.000Z',
     })
     const logs = JSON.stringify(app.logged)
     assert.include(logs, 'EENVELOPE')
@@ -477,7 +478,68 @@ test.group('sendDue | failures', (group) => {
     assert.notInclude(logs, 'x.test')
 
     broken = false
-    assert.include(await app.sendDue(THURSDAY_8), { sent: 1 })
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 0 })
+    assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 1 })
+  })
+
+  // Task 6 review I-2. Fails if owners that fail on every run take the
+  // whole batch again and again, so the owner after them never gets its digest.
+  test('100 owners that always fail do not stop the 101st', async ({ assert }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: (who) => {
+          if (who.id !== '101') throw new Error('gone')
+          return person(who.id)
+        },
+      })
+    )
+    for (let id = 1; id <= 100; id++) {
+      await app.manager.hold(
+        owner(String(id)),
+        heldItem(v7(), { sendAt: new Date('2027-01-14T07:59:00Z') }),
+        null
+      )
+    }
+    await app.manager.hold(owner('101'), heldItem(v7()), null)
+
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 100, failed: 100, sent: 0 })
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 1 })
+    assert.deepEqual(
+      app.digests().map((mail) => mail.to),
+      ['101@x.test']
+    )
+    assert.lengthOf(await app.items(), 100)
+  })
+
+  // Task 6 review I-2. Fails if a failing owner is retried every minute
+  // forever, or waits longer than an hour between tries, or loses its items.
+  test('an owner that keeps failing is retried after 1, 2, 4… minutes, at most 60', async ({
+    assert,
+  }) => {
+    const app = await sendApp(
+      sendConfig({
+        notifiableOf: () => {
+          throw new Error('gone')
+        },
+      })
+    )
+    await app.manager.hold(me, heldItem(v7()), null)
+    let at = THURSDAY_8
+    for (const next of [
+      '2027-01-14T08:01:00.000Z',
+      '2027-01-14T08:03:00.000Z',
+      '2027-01-14T08:07:00.000Z',
+    ]) {
+      assert.include(await app.sendDue(at), { failed: 1 })
+      const [claim] = await app.claims()
+      assert.equal(claim.sendAt, next)
+      assert.isNull(claim.claimedBy)
+      at = next
+    }
+    await app.db.from(app.manager.config.digestTable).update({ attempts: 20 })
+    assert.include(await app.sendDue(at), { failed: 1 })
+    const [claim] = await app.claims()
+    assert.equal(claim.sendAt, '2027-01-14T09:07:00.000Z')
   })
 
   // Fails if a throwing zone or locale hook stops the digest: they fail open, logged by name.
