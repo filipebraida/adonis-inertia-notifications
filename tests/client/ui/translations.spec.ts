@@ -175,6 +175,7 @@ test.group('translations', (group) => {
       inbox_preferences_hours_start: 'From',
       inbox_preferences_hours_end: 'Until',
       inbox_preferences_hours_day: 'Notification hours on {day}',
+      inbox_preferences_hours_off_note: 'These hours apply once notification hours are on.',
       inbox_preferences_hours_off: 'Notifications wait all day',
       inbox_preferences_hours_add: 'Add hours',
       inbox_preferences_hours_add_label: 'Add hours on {day}',

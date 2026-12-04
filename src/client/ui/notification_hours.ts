@@ -70,6 +70,8 @@ export interface NotificationHoursLabels {
   zoneRefused?: TranslationValue
   /** The description in an app without digests, where emails do not wait. */
   descriptionNoDigests?: TranslationValue
+  /** While the hours are off: the days below apply only once they are on. */
+  offNote?: TranslationValue
 }
 
 /** The translation key of each notification hours label. */
@@ -97,6 +99,7 @@ export const NOTIFICATION_HOURS_LABEL_KEYS = {
   zone: 'inbox_preferences_hours_zone',
   zoneRefused: 'inbox_preferences_hours_zone_refused',
   descriptionNoDigests: 'inbox_preferences_hours_description_no_digests',
+  offNote: 'inbox_preferences_hours_off_note',
 } as const satisfies Record<keyof NotificationHoursLabels, TranslationKey>
 
 /** The text of a notification hours label: the one given, else the translation. */
@@ -140,7 +143,10 @@ export function dayProblem(
 }
 
 /** The day is the only one with hours: it cannot lose its last range. */
-const onlyDayWithHours = (days: HoursDays, day: InboxWeekday): boolean =>
+const onlyDayWithHours = (
+  days: Readonly<Record<InboxWeekday, readonly string[]>>,
+  day: InboxWeekday
+): boolean =>
   days[day].length > 0 && INBOX_WEEKDAYS.every((other) => other === day || days[other].length === 0)
 
 /** The range a day gets when turned on: the first range of the nearest day before it with hours, or 09:00-17:00. */
@@ -304,6 +310,8 @@ export interface HoursView {
   zone: string | null
   /** The server refused the browser's zone, and saved the hours without it; else `null`. */
   zoneError: string | null
+  /** While the hours are off: the days below apply once they are on; `null` while on. */
+  offNote: string | null
   /** Monday first. */
   days: HoursDayView[]
 }
@@ -314,6 +322,12 @@ export interface HoursContext {
   timezone?: string | null
   /** The app has digests (the answer has `frequencies`): emails wait outside the hours. */
   digests?: boolean
+  /**
+   * The week as saved (the store's), when the hours shown carry ranges
+   * being typed: what the store judges a change by, so "the last day with
+   * hours" and "can turn on" are judged on it too. The hours shown otherwise.
+   */
+  saved?: Readonly<Record<InboxWeekday, readonly string[]>>
 }
 
 /**
@@ -340,7 +354,8 @@ export function hoursView(
           ? t('emptyWeek')
           : t('notSaved')
   const days = hours.days
-  const hasHours = weekHasHours(days)
+  const judged = context.saved ?? days
+  const hasHours = weekHasHours(judged)
   const editorProblem: PreferencesProblem | null =
     hours.enabled && !hasHours ? 'emptyWeek' : (invalid?.hours?.problem ?? null)
   return {
@@ -356,10 +371,11 @@ export function hoursView(
     error: editorProblem === null ? null : problemText(editorProblem),
     zone: typeof context.timezone === 'string' ? t('zone', { zone: context.timezone }) : null,
     zoneError: invalid?.timezone === undefined ? null : t('zoneRefused'),
+    offNote: hours.enabled ? null : t('offNote'),
     days: INBOX_WEEKDAYS.map((day): HoursDayView => {
       const name = weekdayName(day, locale)
       const ranges = days[day] ?? []
-      const only = onlyDayWithHours(days, day)
+      const only = onlyDayWithHours(judged, day)
       const problem = dayProblem(ranges) ?? invalid?.[`hours:${day}`]?.problem ?? null
       const canAdd =
         ranges.length > 0 && ranges.length < MAX_HOURS_RANGES && nextRange(ranges) !== undefined

@@ -99,6 +99,9 @@ export function HoursEditor({
   const view = hoursView({ enabled: hours.enabled, days }, labels, locale, invalid, {
     timezone: data.timezone,
     digests: Array.isArray(data.frequencies),
+    // What the store judges a change by (Task 10 review m-8): a range being
+    // typed never makes the last saved day look free to turn off.
+    saved: hours.days,
   })
 
   useLayoutEffect(() => {
@@ -159,12 +162,14 @@ export function HoursEditor({
   const enableReasonId = `${idBase}-enable-reason`
   const errorId = `${idBase}-error`
   const zoneErrorId = `${idBase}-zone-error`
+  const offNoteId = `${idBase}-off-note`
 
   return (
     <div
       ref={root}
       role="group"
       aria-labelledby={titleId}
+      aria-describedby={view.offNote ? offNoteId : undefined}
       data-inbox-hours=""
       data-state={view.enabled ? 'on' : 'off'}
       className={cn(styles.hoursClass, classes.hours)}
@@ -209,6 +214,15 @@ export function HoursEditor({
           >
             {view.description}
           </span>
+          {view.offNote && (
+            <span
+              id={offNoteId}
+              data-inbox-hours-off-note=""
+              className={cn(styles.preferencesReasonClass, classes.description)}
+            >
+              {view.offNote}
+            </span>
+          )}
           {view.zone && (
             <span
               data-inbox-hours-zone=""

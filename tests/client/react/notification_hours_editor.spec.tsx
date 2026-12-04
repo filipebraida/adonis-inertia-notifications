@@ -443,6 +443,44 @@ test.group('NotificationHoursEditor', (group) => {
     assert.include(describedBy(main()), zone.textContent)
   })
 
+  // Task 10 review m-7: fails if, while the hours are off, nothing on the
+  // editor says the days below apply only once they are on.
+  test('while off, the editor says its days apply once the hours are on', async ({ assert }) => {
+    const { $, main, posts } = await editor(digestTable())
+    const note = $('[data-inbox-hours-off-note]')!
+    assert.equal(note.textContent, 'These hours apply once notification hours are on.')
+    assert.include(describedBy($('[data-inbox-hours]')!), note.textContent)
+    await act(async () => fireEvent.click(main()))
+    await act(async () => {
+      posts()[0].resolve(ok(digestTable({ notificationHours: hours({}, true) })))
+      await tick()
+    })
+    assert.isNull($('[data-inbox-hours-off-note]'))
+  })
+
+  // Task 10 review m-8: fails if the last saved day's switch looks live
+  // because another day shows a range being typed that the store never
+  // saved (a click would then do nothing).
+  test('the last saved day with hours stays disabled while another day is a draft', async ({
+    assert,
+  }) => {
+    const { daySwitch, ends, posts } = await editor(
+      digestTable({
+        notificationHours: { enabled: true, days: { ...EMPTY_WEEK, monday: ['09:00-17:00'] } },
+      })
+    )
+    await act(async () => fireEvent.click(daySwitch('tuesday')))
+    await act(async () => fireEvent.change(ends('tuesday')[0], { target: { value: '' } }))
+    await act(async () => {
+      posts()[0].resolve({ status: 500, headers: {}, data: {} })
+      await tick()
+    })
+    // Tuesday still shows its range being typed; Monday is the saved week's only day.
+    assert.lengthOf(ends('tuesday'), 1)
+    assert.equal(daySwitch('monday').getAttribute('aria-disabled'), 'true')
+    assert.deepEqual(describedBy(daySwitch('monday')), ['At least one day keeps its hours.'])
+  })
+
   // Task 10 review I-2: fails if a typed range the server refused (or a
   // save that failed) keeps showing while the focus stays in its day, is
   // sent again with the next edit, or goes back without a word.

@@ -219,6 +219,38 @@ test.group('notification hours | view', (group) => {
     )
   })
 
+  // Task 10 review m-7: fails if, while the hours are off, nothing says
+  // the days below apply only once they are on.
+  test('while the hours are off, a note says the days apply once they are on', ({ assert }) => {
+    const monday = { monday: ['09:00-17:00'] }
+    assert.equal(
+      hoursView(hours(monday, false), undefined, 'en').offNote,
+      'These hours apply once notification hours are on.'
+    )
+    assert.isNull(hoursView(hours(monday, true), undefined, 'en').offNote)
+    assert.equal(
+      hoursView(hours(monday, false), { offNote: 'Off for now' }, 'en').offNote,
+      'Off for now'
+    )
+  })
+
+  // Task 10 review m-8: fails if the last day with hours is judged on the
+  // days shown (a range being typed elsewhere) rather than the saved week
+  // the store judges: its switch would look live and do nothing.
+  test('the last day with hours is judged on the saved week, not on a draft', ({ assert }) => {
+    // Shown: Tuesday has a range being typed. Saved: Monday alone.
+    const shown = hours({ monday: ['09:00-17:00'], tuesday: ['09:00-'] })
+    const saved = week({ monday: ['09:00-17:00'] })
+    const view = hoursView(shown, undefined, 'en', undefined, { saved })
+    assert.isFalse(view.days[0].canTurnOff)
+    assert.equal(view.days[0].turnOffReason, 'At least one day keeps its hours.')
+    // And the hours switch over a saved week without hours.
+    const off = hoursView(hours({ tuesday: ['09:00-'] }, false), undefined, 'en', undefined, {
+      saved: EMPTY,
+    })
+    assert.isFalse(off.canEnable)
+  })
+
   // Fails if a day at 4 ranges still offers to add one.
   test('a day with 4 ranges cannot add a fifth', ({ assert }) => {
     const four = ['01:00-02:00', '03:00-04:00', '05:00-06:00', '07:00-08:00']

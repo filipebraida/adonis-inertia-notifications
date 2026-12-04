@@ -232,6 +232,8 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_hours_zone: 'Times in {zone}',
   inbox_preferences_hours_zone_refused:
     'Your browser’s time zone could not be saved, so these times keep the zone saved before.',
+  // While the hours are off (the days stay editable): they apply once on.
+  inbox_preferences_hours_off_note: 'These hours apply once notification hours are on.',
   inbox_preferences_hours_description_no_digests:
     'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.',
   // Web push on this device, below the preferences table: the control's
