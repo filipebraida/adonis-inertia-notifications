@@ -199,13 +199,21 @@ test.group('public exports', () => {
       'InboxHttpError',
       'InboxTimeoutError',
       'actorsText',
+      // The notification hours editor's logic (Stage 6, Task 9).
+      'addRange',
       'batchControls',
       'claimActionErrors',
       'createInertiaBindings',
       'createSeenTracker',
+      'dayProblem',
+      // The frequency column (Stage 6, Task 9).
+      'frequencyApplies',
+      'frequencyCell',
+      'frequencyColumn',
       'getNotificationsClient',
       'groupItems',
       'headerMenu',
+      'hoursView',
       'inboxTabId',
       'inboxTabs',
       'initNotifications',
@@ -226,6 +234,7 @@ test.group('public exports', () => {
       // The tag of an item on a device, shared with the server (Stage 5, decision 12).
       'pushTagOf',
       'receives',
+      'removeRange',
       'requestNotificationPermission',
       'resolveIcon',
       'runAction',
@@ -233,15 +242,18 @@ test.group('public exports', () => {
       'runItemAction',
       'runItemControl',
       'setIconResolver',
+      'setRange',
       'setTranslations',
       'snoozeOptions',
       'snoozeTime',
       'stackedActors',
       'tabForKey',
+      'toggleDay',
       'toggleSelected',
       'trans',
       'transmitAdapter',
       'unreadCount',
+      'weekdayName',
     ])
   })
 

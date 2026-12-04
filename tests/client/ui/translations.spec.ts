@@ -159,6 +159,44 @@ test.group('translations', (group) => {
     )
   })
 
+  // Fails if a key of the notification hours editor is missing or its
+  // English text differs from the reference (`:day` becomes `{day}`).
+  test('has the English texts of the notification hours', ({ assert }) => {
+    const texts: Record<string, string> = {
+      inbox_preferences_hours: 'Notification hours',
+      inbox_preferences_hours_description:
+        'Outside these hours, emails wait and notifications arrive without a toast or a sound. Categories that are always on still send.',
+      inbox_preferences_hours_start: 'From',
+      inbox_preferences_hours_end: 'Until',
+      inbox_preferences_hours_day: 'Notification hours on {day}',
+      inbox_preferences_hours_off: 'Notifications wait all day',
+      inbox_preferences_hours_add: 'Add hours',
+      inbox_preferences_hours_add_label: 'Add hours on {day}',
+      inbox_preferences_hours_remove: 'Remove',
+      inbox_preferences_hours_remove_label: 'Remove {start} to {end} on {day}',
+      // Not in the reference: the end of the whole day and of a range past
+      // midnight, and what the server's rules refuse.
+      inbox_preferences_hours_all_day: 'All day',
+      inbox_preferences_hours_next_day: '{time} the next day',
+      inbox_preferences_hours_invalid: 'Enter a start and an end time for each range.',
+      inbox_preferences_hours_too_many: 'A day can have at most {max} ranges.',
+      inbox_preferences_hours_empty_week:
+        'Keep hours on at least one day while notification hours are on.',
+      inbox_preferences_hours_not_saved: 'Your notification hours could not be saved.',
+    }
+    for (const [key, text] of Object.entries(texts)) {
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], text, key)
+    }
+    assert.equal(
+      trans('inbox_preferences_hours_remove_label', {
+        start: '09:00',
+        end: '17:00',
+        day: 'Monday',
+      }),
+      'Remove 09:00 to 17:00 on Monday'
+    )
+  })
+
   // Fails if the tab title's key is missing or its English text differs from the reference
   // (`(:count) :title`, with `{name}` placeholders).
   test('has the English text of the unread count in the tab title', ({ assert }) => {

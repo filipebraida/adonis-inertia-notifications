@@ -34,8 +34,14 @@ export { claimActionErrors } from './action_error_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
 // The tag of an item on a device (decision 12 of Stage 5), shared with the server.
 export { pushTagOf } from '../../push/tag.js'
-export { isLocked, receives } from './preferences_store.js'
-export type { PreferencesState, PreferencesStore } from './preferences_store.js'
+export { frequencyApplies, isLocked, receives } from './preferences_store.js'
+export type {
+  NotificationHoursChange,
+  PreferencesInvalid,
+  PreferencesProblem,
+  PreferencesState,
+  PreferencesStore,
+} from './preferences_store.js'
 // Web push on this device (`client.push`), and the device control's view
 // model, for a control of your own on any framework.
 export type { PushReason, PushRequestState, PushState, PushStore } from './push_store.js'
@@ -124,8 +130,14 @@ export type {
 export { headerMenu, pauseChoices, pausedLine } from '../ui/inbox_header.js'
 export type { HeaderMenu, PauseChoice, PausePreset } from '../ui/inbox_header.js'
 // The preferences table and its states, for a custom preferences screen.
-export { preferencesTable, preferencesView } from '../ui/preferences.js'
+export {
+  frequencyCell,
+  frequencyColumn,
+  preferencesTable,
+  preferencesView,
+} from '../ui/preferences.js'
 export type {
+  FrequencyCell,
   PreferencesCell,
   PreferencesColumn,
   PreferencesGlobalCell,
@@ -135,5 +147,23 @@ export type {
   PreferencesTable,
   PreferencesView,
 } from '../ui/preferences.js'
+// The notification hours editor: the view of each day and the edits, as
+// pure functions that return the next week.
+export {
+  addRange,
+  dayProblem,
+  hoursView,
+  removeRange,
+  setRange,
+  toggleDay,
+  weekdayName,
+} from '../ui/notification_hours.js'
+export type {
+  HoursDays,
+  HoursDayView,
+  HoursRangeView,
+  HoursView,
+  NotificationHoursLabels,
+} from '../ui/notification_hours.js'
 export { resolveIcon, setIconResolver } from '../ui/icon_resolver.js'
 export type { IconContext, IconResolverFn } from '../ui/icon_resolver.js'

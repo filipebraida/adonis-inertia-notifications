@@ -188,6 +188,30 @@ export const DEFAULT_TRANSLATIONS = {
   inbox_preferences_frequency_weekly: 'Weekly digest',
   inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
   inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
+  // The notification hours editor (only while the server offers them):
+  // its heading and description, a range's time fields, a day's switch
+  // (`{day}` is the weekday's name in the locale), a day without hours, the
+  // add and remove buttons and their names (`{start}`, `{end}`, `{day}`),
+  // the end of the whole day and of a range past midnight (`{time}`), and
+  // what the server's rules refuse (`{max}` is 4).
+  inbox_preferences_hours: 'Notification hours',
+  inbox_preferences_hours_description:
+    'Outside these hours, emails wait and notifications arrive without a toast or a sound. Categories that are always on still send.',
+  inbox_preferences_hours_start: 'From',
+  inbox_preferences_hours_end: 'Until',
+  inbox_preferences_hours_day: 'Notification hours on {day}',
+  inbox_preferences_hours_off: 'Notifications wait all day',
+  inbox_preferences_hours_add: 'Add hours',
+  inbox_preferences_hours_add_label: 'Add hours on {day}',
+  inbox_preferences_hours_remove: 'Remove',
+  inbox_preferences_hours_remove_label: 'Remove {start} to {end} on {day}',
+  inbox_preferences_hours_all_day: 'All day',
+  inbox_preferences_hours_next_day: '{time} the next day',
+  inbox_preferences_hours_invalid: 'Enter a start and an end time for each range.',
+  inbox_preferences_hours_too_many: 'A day can have at most {max} ranges.',
+  inbox_preferences_hours_empty_week:
+    'Keep hours on at least one day while notification hours are on.',
+  inbox_preferences_hours_not_saved: 'Your notification hours could not be saved.',
   // Web push on this device, below the preferences table: the control's
   // name, its text per state, its button per state; then the user's other
   // devices (`{browser}`, `{platform}`, `{time}` such as "5 minutes ago",

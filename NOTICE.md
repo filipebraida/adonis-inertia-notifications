@@ -53,6 +53,14 @@ copyright (c) Protone Media B.V.:
   toast, forgetting the previous user's answers (the reference's
   `createPreferencesStore`), reading the answer (its `parsePreferences`) and
   `receives`;
+- the digest frequency and the notification hours in the browser: the
+  store's `setFrequency` and `setNotificationHours` with the browser's zone
+  (the reference's `setFrequency`, `setNotificationHours`,
+  `parseNotificationHours` and `browserTimezone`), the frequency menu and
+  when it applies (its `frequencyApplies`), and the hours editor's logic
+  in `src/client/ui/notification_hours.ts` (its `weekdayName`,
+  `isOnlyDayWithHours`, `rangeForDay`, `nextRange`, `notificationHoursDays`
+  and `editNotificationHours`), with their labels;
 - the pause in the browser's inbox store (`src/client/core/inbox_store.ts`
   and `inbox_reducers.ts`): pausing and resuming at once, the newest
   operation shown over the server's value, the timer that clears the pause
