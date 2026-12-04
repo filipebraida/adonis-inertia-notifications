@@ -10,11 +10,12 @@ export default class extends BaseSchema {
   protected tableName = 'inbox_digest_items'
 
   async up() {
-    // MySQL compares strings without regard to case, accents or trailing
-    // spaces by default: every table is binary there, so tenants, owners,
-    // keys, groups and audiences match exactly, as on the other databases
-    // (tenant "Acme" must never read tenant "acme"'s notifications). MySQL
-    // 8's binary collation pads nothing (utf8mb4_bin would take "x" for "x ").
+    // MySQL compares strings without regard to case and accents by default
+    // (and trailing spaces, under an older PAD SPACE collation): every
+    // table is binary there, so tenants, owners, keys, groups and audiences
+    // match exactly, as on the other databases (tenant "Acme" must never
+    // read tenant "acme"'s notifications). MySQL 8's binary collation pads
+    // nothing (utf8mb4_bin would take "x" for "x ").
     const exact = (table: { charset(name: string): unknown; collate(name: string): unknown }) => {
       if (this.db.dialect.name !== 'mysql') return
       table.charset('utf8mb4')
