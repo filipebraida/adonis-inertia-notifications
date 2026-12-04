@@ -174,7 +174,9 @@ export default class extends BaseSchema {
         indexName: 'inbox_digest_items_unique',
       })
       table.index(['send_at'], 'inbox_digest_items_send_at')
-      table.index(['notifiable_type', 'notifiable_id', 'tenant_id'], 'inbox_digest_items_owner')
+      // A sender reads back what it claimed by its token, every minute.
+      // The owner needs no index of its own: the unique key starts with it.
+      table.index(['claimed_by'], 'inbox_digest_items_claimed_by')
     })
   }
 

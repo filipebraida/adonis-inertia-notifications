@@ -304,10 +304,15 @@ test.group('lifecycle migration', (group) => {
         'updated_at',
       ]
     )
-    assert.includeMembers(
-      upgraded.inbox_digest_items.indexes.map((i) => i.name),
-      ['inbox_digest_items_unique', 'inbox_digest_items_send_at', 'inbox_digest_items_owner']
-    )
+    // Task 1 review: no owner index (M-2, the unique key starts with the
+    // owner and serves it); one on claimed_by, read back every minute (M-3).
+    const digestIndexes = upgraded.inbox_digest_items.indexes.map((i) => i.name)
+    assert.includeMembers(digestIndexes, [
+      'inbox_digest_items_unique',
+      'inbox_digest_items_send_at',
+      'inbox_digest_items_claimed_by',
+    ])
+    assert.notInclude(digestIndexes, 'inbox_digest_items_owner')
   })
 
   // Fails if the alter migrations' down() leave anything behind (or fail),
