@@ -233,17 +233,21 @@ test.group('build output', (group) => {
       'assertWithinNotificationHours',
       'assertOutsideNotificationHours',
       'sendDueDigests',
+      'assertAnnouncementVisible',
+      'assertAnnouncementHidden',
     ]) {
       assert.isFunction(built[name], name)
     }
     // Nothing else: a new helper is added to this list on purpose.
-    assert.equal(Object.keys(built).length, 25, Object.keys(built).join(', '))
+    assert.equal(Object.keys(built).length, 27, Object.keys(built).join(', '))
     // The types are re-exported (declarations come from the sources).
     const main = await readFile(new URL('src/testing/main.ts', BASE_URL), 'utf8')
     assert.match(main, /export type \{[^}]*\bToastData\b[^}]*\}\s*from/)
     assert.match(main, /export type \{[^}]*\bActionData\b[^}]*\}\s*from/)
     const { files, packages } = await reachable(entry)
-    for (const [file] of files) assert.notMatch(file, /src\/(client|inbox|http)\//, file)
+    for (const [file] of files) {
+      assert.notMatch(file, /src\/(client|inbox|http|announcements)\//, file)
+    }
     // The push helpers reach the manager through what the app passes in:
     // the sender, the model and Lucid stay out of the entry.
     // So do the digest helpers: the sender, the held items' model and the
