@@ -306,6 +306,32 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.sameMembers(ids(arrivals), [ANN, ANN2])
   })
 
+  // Final review B, m-3. Fails if a burst of announcements is fetched all
+  // at once when the wait ends (a seed of 20: 20 requests per tab at one
+  // instant, each running the audiences): one after the other.
+  test('a burst within one wait is fetched one at a time', async ({ assert }) => {
+    let inFlight = 0
+    let most = 0
+    const answer = (id: string, stamp: number) => async () => {
+      inFlight++
+      most = Math.max(most, inFlight)
+      await tick()
+      inFlight--
+      return ok({ item: announcement(id), counts: at(counts(3, 3), stamp) })
+    }
+    const { api, state, urls, clock } = await loaded({
+      [`get ${BASE}/${ANN}`]: answer(ANN, START + 1),
+      [`get ${BASE}/${ANN2}`]: answer(ANN2, START + 2),
+      [`get ${BASE}/${NEW}`]: answer(NEW, START + 3),
+    })
+    const waits = [ANN, ANN2, NEW].map((id) => api.receiveAnnouncement(told(id, 'published')))
+    clock.advance(SECOND)
+    await Promise.all(waits)
+    assert.equal(most, 1)
+    assert.sameMembers(urls(), [`get ${BASE}/${ANN}`, `get ${BASE}/${ANN2}`, `get ${BASE}/${NEW}`])
+    assert.deepEqual(ids(state().items), [NEW, ANN2, ANN, A, B])
+  })
+
   // Task 5 review m-3. Fails if an edit told before the withdrawal of the
   // same id in one wait is still fetched, or brings it back.
   test('updated then withdrawn, same id, one wait: out, no fetch', async ({ assert }) => {

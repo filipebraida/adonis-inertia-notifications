@@ -2425,11 +2425,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     announcementCounts = false
     const startEpoch = epoch
     try {
-      const fetched = await Promise.all(
-        asked
-          .filter(([, action]) => action !== 'withdrawn')
-          .map(([id, action]) => fetchAnnouncement(id, action as 'published' | 'updated'))
-      )
+      // One after the other (Final review B, m-3): the spread keeps the
+      // tabs apart, not the ids, and a burst of K would be K requests at
+      // one instant, each running the audiences. The last answer's counts
+      // are the ones that stay anyway.
+      const fetched: Array<'placed' | 'gone' | 'failed'> = []
+      for (const [id, action] of asked) {
+        if (action === 'withdrawn') continue
+        if (epoch !== startEpoch || destroyed) break
+        fetched.push(await fetchAnnouncement(id, action))
+      }
       if (fetched.includes('gone')) countsDue = true
       // A fetch that answered carries counts read after everything told
       // in this wait: no other read is needed.
