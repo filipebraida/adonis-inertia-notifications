@@ -44,6 +44,16 @@ export const DIGEST_TEST_HOOKS: unique symbol = Symbol('digestTestHooks')
 /** How many times the claim (or a reschedule) runs again after a deadlock (MySQL's range update). */
 const CLAIM_ATTEMPTS = 5
 
+/**
+ * How many batches of `digests.batch` owners one `sendDue()` call sends at
+ * most, while due owners remain (Task 6 review m-2): 1000 owners a call
+ * by default, so a sender run every minute drains up to 60 000 owners an
+ * hour, and each sender run alongside adds as much (a run that lost the
+ * owners it read takes the next ones). An explicit `limit` caps the
+ * owners of the call instead.
+ */
+export const BATCHES_PER_CALL = 10
+
 /** The longest wait between two tries of a digest that failed, in minutes. */
 const RETRY_CAP_MINUTES = 60
 
@@ -233,34 +243,37 @@ export class DigestManager {
 
   /**
    * Sends the digests that are due (REF `Digest::sendDue`), for at most
-   * `limit` owners (an owner in a tenant; `digests.batch` by default),
-   * those whose items came due first. `now` is the clock of the run (the
-   * manager's by default).
+   * `limit` owners (an owner in a tenant; by default ten batches of
+   * `digests.batch`, see {@link BATCHES_PER_CALL}), those whose items came
+   * due first, batch after batch while due owners remain. `now` is the
+   * clock of the run (the manager's by default).
    *
    * 1. **Claim**, portable on the three databases: one `UPDATE` sets a
-   *    token of this run and a lease (`digests.lease`) on the due items of
-   *    those owners that no live claim holds, then the items are read back
-   *    by the token (write connection). Two runs at once never claim the
-   *    same item; a deadlock runs the claim again. No row lock is held
-   *    past that statement, so nothing is locked while a mail goes out.
-   * 2. Per owner: still paused or outside the hours → the items move to
-   *    when that ends (`moved`) and the claim is let go.
+   *    token of this batch and a lease (`digests.lease`) on the due items
+   *    of those owners that no live claim holds, then the items are read
+   *    back by the token (write connection). Two runs at once never claim
+   *    the same item, and one that lost the owners it read takes the next
+   *    ones; a deadlock runs the claim again. No row lock is held past
+   *    that statement, so nothing is locked while a mail goes out.
+   * 2. Per owner, the lease is renewed first: an owner another run took
+   *    over (this run outlived its lease) is left to it. Still paused or
+   *    outside the hours → the items move to when that ends (`moved`).
    * 3. `digests.notifiableOf(owner)`: `null` forgets the owner's items;
-   *    one that throws lets the claim go (logged, with the hook's name):
-   *    the next run tries again.
+   *    one that throws puts them back for their next try (logged, with
+   *    the hook's name).
    * 4. Checks again (decision 16), with one read of the preferences, one
    *    of the mutes and `linkHeld()`: a category or channel switched off
    *    since, an item whose inbox row was removed (its row gone after it
    *    was stored; a row never stored is sent from the held data), an
-   *    `unlessRead` item read since, a thread muted since. Items of one
-   *    row show once, with the row's current data.
+   *    `unlessRead` item read since, a thread muted since (not for a
+   *    mention). Items of one row show once, with the row's current data.
    * 5. Per channel, one digest through Facteur (`retries(3)`, never
    *    throwing): sent → its items are forgotten and `inbox:digest_sent`
-   *    is emitted; failed → the claim is let go, `send_at` kept, and the
-   *    next run sends it; every item left out → forgotten, nothing sent.
-   *    A crash (or a failed delete) after the send leaves the claim until
-   *    the lease ends: the digest goes again then (at least once, decision
-   *    12).
+   *    is emitted; failed, or no channel ran → the items wait for their
+   *    next try, 1, 2, 4… minutes later (at most 60; `prune()` bounds the
+   *    tries); every item left out → forgotten, nothing sent. A crash (or
+   *    a failed delete) after the send leaves the claim until the lease
+   *    ends: the digest goes again then (at least once, decision 12).
    *
    * Items waiting for `unlessReadWithin()` or a push (Task 8) are never
    * claimed. Errors of one owner never stop the others.
@@ -269,7 +282,7 @@ export class DigestManager {
     const run: InboxDigestRun = { owners: 0, sent: 0, left: 0, failed: 0, moved: 0 }
     const digests = this.config.digests
     if (digests === null) return run
-    const limit = options.limit ?? digests.batch
+    const limit = options.limit ?? digests.batch * BATCHES_PER_CALL
     if (!Number.isInteger(limit) || limit <= 0) {
       throw new RangeError('inbox.digests.sendDue(): `limit` must be a positive integer')
     }
@@ -280,21 +293,10 @@ export class DigestManager {
     const facteur = await this.#resolveFacteur()
     const notification = await this.notificationClass()
     const client = this.db.connection(undefined, { mode: 'write' })
-    const token = v7()
     const startedAt = this.host.now()
-
-    await this.#claim(client, token, now, limit, digests)
-    const claimed = await this.#readClaimed(client, token)
-    const byOwner = new Map<string, HeldItem[]>()
-    for (const item of claimed) {
-      const key = JSON.stringify([item.owner.type, item.owner.id, item.owner.tenantId ?? ''])
-      byOwner.set(key, [...(byOwner.get(key) ?? []), item])
-    }
-    run.owners = byOwner.size
-
     const context: RunContext = {
       client,
-      token,
+      token: '',
       now,
       digests,
       facteur,
@@ -305,37 +307,64 @@ export class DigestManager {
       startedAt,
       run,
     }
-    for (const items of byOwner.values()) {
-      const owner = items[0].owner
-      try {
-        // The lease again, before each owner (Task 6 review m-1): a run
-        // slower than its lease leaves an owner another run took over.
-        if (!(await this.#renew(context, items))) {
-          this.#log(
-            'warn',
-            { owner: whoOf(owner), items: items.map((item) => item.id) },
-            'adonis-inertia-notifications: the claim of a digest ended before its turn and another run has it; left to that run'
-          )
-          continue
-        }
-        await this.#sendOwner(context, owner, items)
-      } catch (error) {
-        run.failed++
-        this.#log(
-          'error',
-          { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
-          'adonis-inertia-notifications: sending a digest failed; its items wait for their next try'
-        )
-        // Only what no channel handled yet: a channel already sent keeps
-        // its claim, so it is not sent again before the lease ends (Task 6
-        // review m-6).
-        await this.#retryLater(
-          context,
-          items.filter((item) => !context.handled.has(item.id))
-        )
+    let remaining = limit
+    while (remaining > 0) {
+      // A token per batch: a later batch never reads back an earlier one's
+      // claim (one kept after its delete failed, say).
+      context.token = v7()
+      const size = Math.min(digests.batch, remaining)
+      await this.#claim(client, context.token, now, this.#current(context), size, digests)
+      const claimed = await this.#readClaimed(client, context.token)
+      const byOwner = new Map<string, HeldItem[]>()
+      for (const item of claimed) {
+        const key = JSON.stringify([item.owner.type, item.owner.id, item.owner.tenantId ?? ''])
+        byOwner.set(key, [...(byOwner.get(key) ?? []), item])
       }
+      run.owners += byOwner.size
+      remaining -= byOwner.size
+      for (const items of byOwner.values()) await this.#runOwner(context, items)
+      // A batch not full: no due owner is left.
+      if (byOwner.size < size) break
     }
     return run
+  }
+
+  /** One owner of a batch: its lease renewed, then sent; a failure puts back what no channel handled. */
+  async #runOwner(context: RunContext, items: HeldItem[]) {
+    const { run } = context
+    const owner = items[0].owner
+    try {
+      // The lease again, before each owner (Task 6 review m-1): a run
+      // slower than its lease leaves an owner another run took over.
+      if (!(await this.#renew(context, items))) {
+        this.#log(
+          'warn',
+          { owner: whoOf(owner), items: items.map((item) => item.id) },
+          'adonis-inertia-notifications: the claim of a digest ended before its turn and another run has it; left to that run'
+        )
+        return
+      }
+      await this.#sendOwner(context, owner, items)
+    } catch (error) {
+      run.failed++
+      this.#log(
+        'error',
+        { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
+        'adonis-inertia-notifications: sending a digest failed; its items wait for their next try'
+      )
+      // Only what no channel handled yet: a channel already sent keeps
+      // its claim, so it is not sent again before the lease ends (Task 6
+      // review m-6).
+      await this.#retryLater(
+        context,
+        items.filter((item) => !context.handled.has(item.id))
+      )
+    }
+  }
+
+  /** The run's clock now: its `now` plus what the manager's clock says went by. */
+  #current(context: RunContext): Date {
+    return new Date(context.now.getTime() + Math.max(0, this.host.now() - context.startedAt))
   }
 
   /**
@@ -560,19 +589,22 @@ export class DigestManager {
     client: QueryClientContract,
     token: string,
     now: Date,
+    current: Date,
     limit: number,
     digests: ResolvedInboxDigests
   ) {
     const table = this.config.digestTable
     const stamp = sqlDateTime(client, now)
-    const until = sqlDateTime(client, new Date(now.getTime() + digests.lease * 1000))
+    const live = sqlDateTime(client, current)
+    const until = sqlDateTime(client, new Date(current.getTime() + digests.lease * 1000))
     const due = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
       query
         // Only what the sender delivers today: `push` and `redeliver` wait
         // for Task 8, unclaimed (Task 6 review m-7).
         .where('kind', 'digest')
         .where('send_at', '<=', stamp)
-        .where((free: any) => free.whereNull('claimed_until').orWhere('claimed_until', '<', stamp))
+        .where((free: any) => free.whereNull('claimed_until').orWhere('claimed_until', '<', live))
+    let raced = 0
     for (let attempt = 1; ; attempt++) {
       try {
         const owners: Array<Record<string, string>> = await due(client.from(table))
@@ -584,7 +616,7 @@ export class DigestManager {
         if (owners.length === 0) return
         await this.#afterOwnersRead?.()
         await this.#beforeClaim?.(attempt)
-        await due(client.from(table))
+        const claimed = await due(client.from(table))
           .where((anyOf) => {
             for (const owner of owners) {
               anyOf.orWhere({
@@ -595,7 +627,9 @@ export class DigestManager {
             }
           })
           .update({ claimed_by: token, claimed_until: until })
-        return
+        // Another run claimed every owner read: read the next ones rather
+        // than give up, so senders at once add up (Task 6 review m-2).
+        if (affected(claimed) > 0 || ++raced >= CLAIM_ATTEMPTS) return
       } catch (error) {
         if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
       }
@@ -918,8 +952,7 @@ export class DigestManager {
    * run holds any of them now (this run's lease ended and was taken over).
    */
   async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
-    const elapsed = Math.max(0, this.host.now() - context.startedAt)
-    const until = new Date(context.now.getTime() + elapsed + context.digests.lease * 1000)
+    const until = new Date(this.#current(context).getTime() + context.digests.lease * 1000)
     await this.#mine(context, items).update({ claimed_until: sqlDateTime(context.client, until) })
     // Counted by a read: MySQL's affected rows leave out a row whose value
     // did not change (a renewal at the instant of the claim).

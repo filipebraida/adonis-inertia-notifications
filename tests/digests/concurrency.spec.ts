@@ -3,7 +3,7 @@ import { v7 } from 'uuid'
 
 import { DIGEST_TEST_HOOKS } from '../../src/digests/digest_manager.js'
 import { closeHoldApps } from './hold_app.js'
-import { Note, owner, person, sendApp } from './send_app.js'
+import { Note, owner, person, sendApp, sendConfig } from './send_app.js'
 
 /**
  * Two senders at once (Review Focus 2, risk 2 of the stage), on SQLite,
@@ -211,5 +211,50 @@ test.group('sendDue | two senders', (group) => {
     }
     const owner2 = seen.find((claim) => claim.claimedBy !== null)!
     assert.equal(owner2.claimedUntil, '2027-01-14T08:15:00.000Z')
+  })
+
+  // Task 6 review m-2. Fails if one call stops after one batch while due
+  // owners remain, or goes past its bound.
+  test('one call sends batch after batch, up to ten batches', async ({ assert }) => {
+    const app = await sendApp(sendConfig({ batch: 1 }))
+    for (let id = 1; id <= 12; id++) {
+      await app.manager.savePreferences(owner(String(id)), { frequencies: { billing: 'daily' } })
+      await app.facteur
+        .notification(Note)
+        .params({})
+        .to(person(String(id)))
+        .send()
+    }
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 10, sent: 10 })
+    assert.include(await app.sendDue(THURSDAY_8), { owners: 2, sent: 2 })
+    assert.lengthOf(app.digests(), 12)
+  })
+
+  // Task 6 review m-2. Fails if a second sender that read the same first
+  // owners gives up instead of taking the next ones.
+  test('two senders at once share the owners instead of one doing nothing', async ({ assert }) => {
+    const app = await sendApp(sendConfig({ batch: 1 }))
+    for (const id of ['1', '2', '3', '4']) {
+      await app.manager.savePreferences(owner(id), { frequencies: { billing: 'daily' } })
+      await app.facteur.notification(Note).params({}).to(person(id)).send()
+    }
+    const hooks = app.manager.digests[DIGEST_TEST_HOOKS]()
+    let arrived = 0
+    let release!: () => void
+    const both = new Promise<void>((resolve) => (release = resolve))
+    hooks.afterOwnersRead(async () => {
+      if (++arrived === 2) release()
+      await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 1_000))])
+    })
+    let runs
+    try {
+      runs = await Promise.all([app.sendDue(THURSDAY_8), app.sendDue(THURSDAY_8)])
+    } finally {
+      hooks.afterOwnersRead(null)
+    }
+    assert.isAbove(runs[0].sent, 0)
+    assert.isAbove(runs[1].sent, 0)
+    assert.equal(runs[0].sent + runs[1].sent, 4)
+    assert.lengthOf(app.digests(), 4)
   })
 })

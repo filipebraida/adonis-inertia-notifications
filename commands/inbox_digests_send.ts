@@ -13,7 +13,9 @@ export default class InboxDigestsSend extends BaseCommand {
   static description = 'Send the notification digests that are due (run it every minute)'
   static options: CommandOptions = { startApp: true }
 
-  @flags.number({ description: 'Owners sent per run; defaults to digests.batch' })
+  @flags.number({
+    description: 'Owners sent per run at most; defaults to ten batches of digests.batch',
+  })
   declare limit?: number
 
   async run() {

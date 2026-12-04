@@ -413,7 +413,7 @@ export interface InboxDigestsConfig {
   redeliver?: Record<string, () => Promise<{ default: unknown }>>
   /** Seconds a sender holds the messages it claimed. At least 60; defaults to 600. */
   lease?: number
-  /** Owners sent per `sendDue()` call. Defaults to 100. */
+  /** Owners claimed at once; a `sendDue()` call sends up to ten such batches. Defaults to 100. */
   batch?: number
 }
 
