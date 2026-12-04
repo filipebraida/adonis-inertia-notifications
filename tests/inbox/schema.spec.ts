@@ -969,11 +969,15 @@ test.group('announcements tables', (group) => {
 
   // Hygiene only (the code deletes states itself, decision 5): a database
   // that enforces foreign keys drops the states of a deleted announcement.
+  // SQLite enforces them only with its pragma: better-sqlite3 (this suite's
+  // driver) turns it on, the `sqlite3` driver leaves it off; set here so
+  // the test does not lean on the driver's default.
   test('deleting an announcement deletes its states where keys are enforced', async ({
     assert,
   }) => {
     const { app, db } = await setupApp()
     try {
+      if (DIALECT === 'sqlite') await db.rawQuery('PRAGMA foreign_keys = ON')
       const client = db.connection()
       await db.table('inbox_announcements').insert(announcement(client))
       await db.table('inbox_announcement_states').insert(state(client))
@@ -983,7 +987,7 @@ test.group('announcements tables', (group) => {
     } finally {
       await teardownApp(app)
     }
-  }).skip(DIALECT === 'sqlite', 'SQLite enforces foreign keys only with its pragma')
+  })
 
   // Fails if an index grows past what MySQL can index (3072 bytes); the
   // primary key of the states is 36 + 100 + 100 characters, 944 bytes.
