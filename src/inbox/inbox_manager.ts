@@ -1065,7 +1065,14 @@ export class InboxManager {
     // `withInboxRules()` (`holdPlan()`) while digests are on; without them
     // they go out as usual (decision 3).
     const quiet =
-      message.isQuiet() || (await this.#quietedByDnd(trx ?? this.db.connection(), target, message))
+      message.isQuiet() ||
+      // On the write connection (final review Minor 4): a pause just begun
+      // must not arrive with sound because a replica has not seen it.
+      (await this.#quietedByDnd(
+        trx ?? this.db.connection(undefined, { mode: 'write' }),
+        target,
+        message
+      ))
 
     // The same send run again (Facteur retrying the channel with the same
     // message): its id is a row already, and nothing is stored twice. Read
@@ -3419,8 +3426,11 @@ export class InboxManager {
     if (pending.length === 0 && (holdable.size === 0 || !quietens) && waits.size === 0) {
       return { verdicts, hold: {} }
     }
-    const stored = await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
-      this.#storedPreferences(client, owner, this.#features())
+    // On the write connection (final review Minor 4): a replica behind a
+    // frequency save, a pause or an hours change would mail at once.
+    const stored = await this.#inSavepoint(
+      trx ?? this.db.connection(undefined, { mode: 'write' }),
+      (client) => this.#storedPreferences(client, owner, this.#features())
     )
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
 

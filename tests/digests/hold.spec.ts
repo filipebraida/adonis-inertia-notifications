@@ -9,6 +9,7 @@ import { createZoneMath } from '../../src/digests/zone_math.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { parseSqlDateTime } from '../../src/inbox/inbox_query.js'
 import { INBOX_TEST_HOOKS, MARK_INBOX_VERDICT, MARK_SEND_ID } from '../../src/inbox/internal.js'
+import { replicaBehind } from '../helpers.js'
 import { withInboxRules } from '../../src/inbox/with_inbox_rules.js'
 import {
   CardDeclined,
@@ -592,6 +593,42 @@ test.group('hold | a deadlock in the app transaction (final review I-3)', (group
     } finally {
       hooks.beforeMark(null)
     }
+  })
+})
+
+// Final review Minor 4. Fails if the hold decision, or the quiet arrival,
+// is read from a replica that has not seen the save: a send right after a
+// frequency save or a pause would mail at once, or arrive with sound.
+test.group('hold | read on the primary (final review Minor 4)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  test('a frequency saved or a pause just begun hold the mail, whatever the replica says', async ({
+    assert,
+  }) => {
+    const { db, facteur, manager, items, mail, rows, pauseUntil } = await holdApp()
+    await manager.savePreferences(me, { frequencies: { billing: 'daily' } })
+    const behind = async (fn: () => Promise<unknown>) => {
+      const replica = replicaBehind(db, ['inbox_preferences'])
+      try {
+        await fn()
+      } finally {
+        replica.restore()
+      }
+    }
+    await behind(() => facteur.notification(InvoicePaid).params({}).to(member).send())
+    await manager.savePreferences(me, { frequencies: { billing: 'instant' } })
+    await pauseUntil('2027-01-13T12:00:00Z')
+    await behind(() => facteur.notification(InvoicePaid).params({}).to(member).send())
+    assert.lengthOf(mail.sent, 0)
+    const held = await items()
+    assert.lengthOf(held, 2)
+    assert.equal(held[1].sendAt, '2027-01-13T12:00:00.000Z')
+    // The paused arrival is quiet.
+    const stored = await rows()
+    assert.deepEqual(
+      stored.map((row: { quiet: boolean }) => row.quiet),
+      [false, true]
+    )
   })
 })
 
