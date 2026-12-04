@@ -162,6 +162,13 @@ copyright (c) Protone Media B.V.:
   announcement: the person's state left joined, not removed, not expired,
   the audience, the tenant and the categories switched off
   (`src/announcements/visibility.ts`, its `Models/InboxAnnouncement.php`);
+- the center's reads with the announcements: the list merging both newest
+  first after one cursor, the counts adding the announcements' unread and
+  unseen by category, and an announcement as the center lists it
+  (`InboxManager.listEntries` and `#summary` in
+  `src/inbox/inbox_manager.ts`, the reference's
+  `Concerns/IncludesAnnouncements.php` and `Concerns/SummarizesInbox.php`;
+  `src/announcements/serializer.ts`, its `Models/InboxAnnouncement.php`);
 - the announcement testing helpers (`src/testing/announcements.ts`:
   `assertAnnouncementVisible` and `assertAnnouncementHidden`, after the
   reference's `docs/notification-center/testing.md`);

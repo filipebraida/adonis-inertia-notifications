@@ -1,6 +1,7 @@
 // Parts adapted from inertiaui/notifications, MIT, © Protone Media B.V. (the wake of a snooze,
-// the mute rule, the key/once replacement, collapsing, the throttle count, the import and the
-// by-key actions): each function cites its source file in its doc comment.
+// the mute rule, the key/once replacement, collapsing, the throttle count, the import, the
+// by-key actions and the reads merged with the announcements): each function cites its source
+// file in its doc comment.
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Inertia } from '@adonisjs/inertia'
@@ -5398,7 +5399,9 @@ export class InboxManager {
    * the Archived list's too (decision 4). `due` is always 0: an
    * announcement's snooze ends in place, with nothing to wake; `wake_at`
    * is the next end still to come, so an ended one never holds the
-   * client's timer in the past.
+   * client's timer in the past. Adapted from the reference's
+   * `SummarizesInbox::summaryRows` and
+   * `IncludesAnnouncements::announcementSummaryQueries`.
    */
   #announcementSums(
     client: QueryClientContract,
