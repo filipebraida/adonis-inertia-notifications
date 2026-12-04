@@ -1,3 +1,4 @@
+// Announcement subscriptions adapted from inertiaui/notifications (js/realtime.ts), MIT, © Protone Media B.V.
 import type { AnnouncementMessage, RealtimeMessage } from '../../wire.js'
 import { isAppliedAction } from './inbox_reducers.js'
 import {
