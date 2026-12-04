@@ -542,6 +542,20 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.match(queries[2], /union all/i)
   })
 
+  // Pins the README's cost row: fails if counts() reads more than the scope
+  // and one UNION ALL with an announcement live.
+  test('counts() with an announcement live: the scope, then one UNION ALL', async ({
+    assert: t,
+  }) => {
+    const { manager, notify, publish, sqlOf } = await setup()
+    await notify(me, 'n1')
+    await publish('a1')
+    const queries = await sqlOf(() => manager.counts(me))
+    t.lengthOf(queries, 2, queries.join('\n'))
+    t.match(queries[0], /distinct/i)
+    t.match(queries[1], /union all/i)
+  })
+
   test('page() with announcements off sends items without the announcement keys', async ({
     assert: t,
   }) => {
