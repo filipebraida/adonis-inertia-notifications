@@ -503,6 +503,11 @@ function insertedCount(result: unknown): number {
   return 1
 }
 
+/** Postgres refused to commit a serializable transaction that raced another (run it again). */
+function isSerializationFailure(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === '40001'
+}
+
 /** `#collapseInto` met its send id already in the row (the same send run again). */
 const ALREADY_STORED: unique symbol = Symbol('alreadyStored')
 
@@ -2816,13 +2821,24 @@ export class InboxManager {
       }
       return { stored, changes, frequencies, hours, zoneNow }
     }
+    // On Postgres a locking read finds no row to lock, so two first saves
+    // could each decide from the other's missing cell and write a mix that
+    // neither asked for (Task 4 review M-6). Serializable isolation makes
+    // one of them fail instead (40001), and it runs again on what the other
+    // wrote. MySQL's locking read takes gap locks (the two deadlock and one
+    // runs again), and SQLite runs one save at a time.
+    const isolation =
+      this.db.connection().dialect.name === 'postgres'
+        ? { isolationLevel: 'serializable' as const }
+        : undefined
     let outcome: Awaited<ReturnType<typeof write>>
     for (let attempt = 1; ; attempt++) {
       try {
-        outcome = await this.db.transaction(write)
+        outcome = await this.db.transaction(write, isolation)
         break
       } catch (error) {
-        if (!isDeadlock(error) || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
+        const retried = isDeadlock(error) || isSerializationFailure(error)
+        if (!retried || attempt >= COLLAPSE_ATTEMPTS_MAX) throw error
       }
     }
     const { stored, changes, frequencies, hours, zoneNow: savedZoneNow } = outcome

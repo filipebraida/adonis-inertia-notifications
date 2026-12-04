@@ -1565,6 +1565,43 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'weekly', other: 'kept' })
   })
 
+  // Task 4 review M-6: two saves that each find no row for the other's
+  // cell decide from that absence (a choice at its default writes
+  // nothing). Run side by side, each would write only its own cell and
+  // the result would be a mix that neither save asked for. The end state
+  // must be one of the two saves, whole.
+  test('two first saves at the same time end as one of them, never a mix', async ({ assert }) => {
+    const { manager } = await setup(DIGESTS)
+    const hooks = manager[INBOX_TEST_HOOKS]()
+    // Both saves read before either writes (SQLite runs them one after the other).
+    let arrived = 0
+    let release!: () => void
+    const both = new Promise<void>((resolve) => (release = resolve))
+    hooks.setAfterSettingsSaved(async () => {
+      if (++arrived === 2) release()
+      await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 1_000))])
+    })
+    const x = { billing: { mail: false }, team: { mail: true } }
+    const y = { billing: { mail: true }, team: { mail: false } }
+    try {
+      const results = await Promise.allSettled([
+        manager.setPreferences(me, { preferences: x }),
+        manager.setPreferences(me, { preferences: y }),
+      ])
+      assert.deepEqual(
+        results.map((r) => r.status),
+        ['fulfilled', 'fulfilled']
+      )
+    } finally {
+      hooks.setAfterSettingsSaved(null)
+    }
+    const table = await manager.preferencesFor(me)
+    const mail = (key: string) =>
+      table.categories.find((category) => category.key === key)!.channels.mail
+    const final = { billing: { mail: mail('billing') }, team: { mail: mail('team') } }
+    assert.oneOf(JSON.stringify(final), [JSON.stringify(x), JSON.stringify(y)])
+  })
+
   // Test gap: fails if two frequency saves of one owner at once lose one,
   // or one fails for the caller (MySQL's upsert may deadlock: retried).
   test('frequency saves at the same time all land', async ({ assert }) => {
