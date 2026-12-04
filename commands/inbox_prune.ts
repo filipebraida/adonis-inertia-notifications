@@ -4,7 +4,7 @@ import type { CommandOptions } from '@adonisjs/core/types/ace'
 export default class InboxPrune extends BaseCommand {
   static commandName = 'inbox:prune'
   static description =
-    'Delete read or archived inbox items older than N days (unread items are kept)'
+    'Delete read or archived inbox items older than N days (unread items are kept), and held digest items due that long ago'
   static options: CommandOptions = { startApp: true }
 
   @flags.number({
@@ -23,5 +23,10 @@ export default class InboxPrune extends BaseCommand {
     const manager = await this.app.container.make('inbox.manager')
     const deleted = await manager.prune(this.days)
     this.logger.success(`Deleted ${deleted} inbox item${deleted === 1 ? '' : 's'}`)
+    // Held items whose send time is that old: a sender that never ran.
+    if (manager.config.digests !== null) {
+      const held = await manager.digests.prune(this.days)
+      this.logger.success(`Deleted ${held} held digest item${held === 1 ? '' : 's'}`)
+    }
   }
 }

@@ -123,6 +123,7 @@ test.group('build output', (group) => {
       [
         'inbox:prune',
         'inbox:unsnooze',
+        'inbox:digests:send',
         'inbox:push:vapid',
         'inbox:push:check',
         'inbox:push:test',
