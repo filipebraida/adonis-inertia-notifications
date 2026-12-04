@@ -276,12 +276,18 @@ function entryHtml(entry: InboxDigestEntry, media: boolean, first: boolean): str
     entry.url !== null
       ? `<a href="${escape(entry.url)}" class="digest-strong" style="color: #18181b; text-decoration: none;">${escape(entry.title)}</a>`
       : escape(entry.title)
+  // Who it is about, as the inbox's actors line: a collapsed row's title
+  // ("New invitations to the team") names nobody by itself.
+  const actors =
+    entry.actors === null
+      ? ''
+      : `<p class="digest-text" data-digest-actors="" style="margin: 2px 0 0; font-size: 14px; line-height: 22px; color: #3f3f46;">${escape(entry.actors)}</p>`
   const body =
     entry.body === null
       ? ''
       : `<p class="digest-text" style="margin: 4px 0 0; font-size: 14px; line-height: 22px; color: #3f3f46;">${escape(entry.body)}</p>`
   return `<tr>${picture}<td valign="top" class="digest-rule" style="padding: 16px 0;${first ? '' : ' border-top: 1px solid #e9e9ec;'}">
-<p class="digest-strong" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: #18181b;">${title}</p>${body}
+<p class="digest-strong" style="margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: #18181b;">${title}</p>${actors}${body}
 <p class="digest-muted" style="margin: 4px 0 0; font-size: 13px; line-height: 20px; color: #71717a;">${escape(entry.time)}</p>
 </td></tr>`
 }
@@ -355,6 +361,7 @@ ${button}
     lines.push('', '', `${section.label} (${section.items.length})`)
     for (const entry of section.items) {
       lines.push('', `${entry.title} (${entry.time})`)
+      if (entry.actors !== null) lines.push(entry.actors)
       if (entry.body !== null) lines.push(entry.body)
       if (entry.url !== null) lines.push(entry.url)
     }

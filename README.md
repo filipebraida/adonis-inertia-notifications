@@ -1419,7 +1419,9 @@ daily digest gets three emails a day, each with that tenant's links.
 
 **The mail.** The package's `InboxDigestNotification` sends a plain HTML
 and text email (dark mode aware, no images but the actors' avatars),
-without Edge or any new runtime dependency. It sets no sender: it goes
+without Edge or any new runtime dependency. Each entry shows its title,
+its actors line as the inbox shows it ("Ana and 2 others"), its body and
+its time. It sets no sender: it goes
 out from the `from` of your `config/mail.ts` (`defineConfig({ from: env.get('EMAIL_FROM'), … })`),
 so an app whose mail classes each set their own `from` adds it there, or
 the digest has no From. Its texts are translation

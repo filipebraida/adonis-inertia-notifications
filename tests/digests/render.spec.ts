@@ -192,6 +192,22 @@ test.group('digest | content', () => {
 })
 
 test.group('digest | the default mail', () => {
+  // Task 13 (found in the browser, D1): fails if the default mail leaves out
+  // who the entry is about. A collapsed row's title ("New invitations to the
+  // team") names nobody; the app shows its actors line, and so must the mail.
+  test('each entry says its actors, in the HTML and the text', ({ assert }) => {
+    const digest = digestOf([
+      source('a', 'billing', '2027-01-14T09:00:00Z', (m) =>
+        m.actor({ name: 'Ana <Lima>' }).body('Body a')
+      ),
+      source('b', 'billing', '2027-01-14T09:05:00Z'),
+    ])
+    const { html, text } = renderDigestMail(digest)
+    assert.include(html, 'Ana &lt;Lima&gt;')
+    assert.include(text, 'Ana <Lima>')
+    assert.equal(html.split('data-digest-actors').length - 1, 1)
+  })
+
   // Fails if any value reaches the HTML unescaped.
   test('every value is escaped in the HTML', ({ assert }) => {
     const digest = digestOf([
