@@ -126,10 +126,11 @@ type NotificationOptions = { options?: { critical?: unknown; category?: unknown 
  *   - While preferences are off nothing is read.
  * - Holding (while the config has `digests`, Stage 6): the same one read
  *   (`manager.holdPlan()`) also says which channels to hold: a channel of
- *   `digests.channels` that is on, for a category of the table that is not
- *   locked, a message that is not `critical`, when the person gets the
- *   category in a digest or is paused or outside their notification hours
- *   now. Only with an inbox message and the notifiable's own inbox target
+ *   `digests.channels` that is on, for a message that is neither locked nor
+ *   `critical`, when the person gets the category in a digest (a category
+ *   of the table that offers it) or is paused or outside their
+ *   notification hours now (any category: none, or one outside the table,
+ *   included). Only with an inbox message and the notifiable's own inbox target
  *   (a class without an inbox, or a send whose inbox comes only from
  *   `.via()`, mails at once). The mixin then mints the send's id, marks it
  *   on the message, and turns each held builder into one that writes the

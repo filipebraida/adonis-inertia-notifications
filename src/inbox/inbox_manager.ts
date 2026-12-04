@@ -100,6 +100,7 @@ import {
   activePause,
   changesOf,
   coveredChannels,
+  coveringChannel,
   frequencyChangesOf,
   frequencyWritesOf,
   type PreferenceFeatures,
@@ -3053,12 +3054,15 @@ export class InboxManager {
    * they are off it is `channelVerdicts()` and holds nothing.
    *
    * A Facteur channel is held (REF `HoldForDigest`) when it is on, a
-   * channel of `digests.channels` covers it, the category is one of the
-   * preferences table that offers it and is not locked, the message is not
-   * `critical`, there is an inbox message (decision 9: `message` is `null`
-   * for a class without one), and the person gets the category in a digest
-   * (a frequency other than `instant`) or is paused or outside their hours
-   * now. `digestAt` is the next digest (`null` for `instant`), `sendAt` it,
+   * channel of `digests.channels` covers it, the message is neither locked
+   * nor `critical`, there is an inbox message (decision 9: `message` is
+   * `null` for a class without one), and the person gets the category in a
+   * digest (a frequency other than `instant`, for a category of the table
+   * that offers the column) or is paused or outside their hours now. The
+   * last holds every category, none or one outside the table included
+   * (decision 11; Task 5 review I-1): those wait as `instant` ones do. The
+   * zone is asked only when the hours are on or a held channel's digest
+   * needs it. `digestAt` is the next digest (`null` for `instant`), `sendAt` it,
    * or now, moved past the pause and into the hours, in the person's zone.
    *
    * Reads in a savepoint of `trx` when given. A read that fails throws (the
@@ -3078,49 +3082,61 @@ export class InboxManager {
       return { verdicts: await this.channelVerdicts(owner, category, trx), hold: {} }
     }
     const entry = preferenceCategory(preferences, category)
+    const exempt = message === null || message.isCritical() || this.#isLocked(message)
     const verdicts: Record<string, boolean> = {}
     const pending: Array<[string, ResolvedPreferenceChannel]> = []
-    const holdable: string[] = []
+    // Held channels, and whether the category's digest frequency applies to
+    // each: a pause and the hours hold every category but a locked one
+    // (decision 11), with no category, one outside the table or one that
+    // does not offer the column too; those wait as `instant` ones do.
+    const holdable = new Map<string, boolean>()
     for (const channel of coveredChannels(preferences)) {
       const decides = undecided(preferences, entry, channel)
-      if (decides === true) {
-        verdicts[channel] = true
-        continue
+      const column = coveringChannel(preferences, channel)
+      if (!exempt && column !== undefined && digests.channels.includes(column.key)) {
+        holdable.set(channel, decides !== true)
       }
-      pending.push([channel, decides])
-      if (digests.channels.includes(decides.key)) holdable.push(channel)
+      if (decides === true) verdicts[channel] = true
+      else pending.push([channel, decides])
     }
-    if (pending.length === 0) return { verdicts, hold: {} }
+    const quietens = this.config.pause !== null || this.config.notificationHours !== null
+    if (pending.length === 0 && (holdable.size === 0 || !quietens)) return { verdicts, hold: {} }
     const stored = await this.#inSavepoint(trx ?? this.db.connection(), (client) =>
       this.#storedPreferences(client, owner, this.#features())
     )
     for (const [channel, decides] of pending) verdicts[channel] = verdict(stored, entry!, decides)
 
     const hold: Record<string, HoldDecision> = {}
-    const exempt = message === null || message.isCritical() || this.#isLocked(message)
-    const held = exempt ? [] : holdable.filter((channel) => verdicts[channel])
-    const quietens = this.config.pause !== null || this.config.notificationHours !== null
+    const held = [...holdable.keys()].filter((channel) => verdicts[channel])
     if (held.length === 0 && (exempt || !quietens)) return { verdicts, hold }
     try {
       const settings = stored.personSettings
       const quiet = this.#quietOf(settings)
       const math = this.#zoneMath
       if (math === null) throw new Error('the time math is not loaded')
-      const frequency = stored.frequency(entry!, digests)
-      // The zone only when something depends on it: the app's hook runs once.
+      const frequency = entry === undefined ? null : stored.frequency(entry, digests)
+      const digestHeld = held.some((channel) => holdable.get(channel))
+      // The zone only when something depends on it: the app's hook runs
+      // once, and not at all when no channel is held (Task 5 review m-8).
       const zone =
-        quiet.hours !== null || (frequency !== null && frequency !== 'instant')
+        quiet.hours !== null || (digestHeld && frequency !== null && frequency !== 'instant')
           ? await this.#zoneOf(owner, settings)
           : this.#defaultZone()
       const now = new Date(this.#now())
       if (message !== null && !exempt) {
         this.#silenced.set(message, { owner, silenced: silencedAt(quiet, zone, math, now) })
       }
-      const decision =
-        held.length === 0
-          ? null
-          : holdDecision({ frequency, quiet, zone, schedule: digests, math, now })
-      if (decision !== null) for (const channel of held) hold[channel] = decision
+      for (const channel of held) {
+        const decision = holdDecision({
+          frequency: holdable.get(channel) ? frequency : null,
+          quiet,
+          zone,
+          schedule: digests,
+          math,
+          now,
+        })
+        if (decision !== null) hold[channel] = decision
+      }
     } catch (error) {
       // Fail open: the channel goes out now.
       this.#logIds(

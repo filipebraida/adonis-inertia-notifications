@@ -113,6 +113,23 @@ export class InvoicePaidWithoutRules extends Notification<any, HoldParams> {
   }
 }
 
+/** No category of its own: the one in the params, if any, only on the inbox message. */
+export class Notice extends withInboxRules(Notification<any, HoldParams>) {
+  static options = {
+    name: 'Notice',
+    deliverBy: { inbox: true, mail: true } as Record<string, boolean>,
+  }
+
+  asInboxMessage() {
+    const made = message(this.params, 'Maintenance tonight')
+    return this.params.category ? made.category(this.params.category) : made
+  }
+
+  asMailMessage() {
+    return { subject: 'Maintenance tonight' }
+  }
+}
+
 /** Facteur's `critical`, in the digest category. */
 export class CardDeclined extends withInboxRules(Notification<any, HoldParams>) {
   static options = {

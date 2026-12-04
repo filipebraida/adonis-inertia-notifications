@@ -18,6 +18,7 @@ import {
   MailOnly,
   me,
   member,
+  Notice,
 } from './hold_app.js'
 
 /**
@@ -717,5 +718,113 @@ test.group('hold | what is never held', (group) => {
     const reads = sql.filter((statement) => statement.includes('inbox_preferences'))
     assert.lengthOf(reads, 2)
     assert.notInclude(reads[0], 'settings')
+  })
+})
+
+test.group('hold | a pause and the hours hold every category (Task 5 review I-1)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  /** `chat` is in the table but offers only the inbox column. */
+  const WITH_CHAT = {
+    ...HOLD,
+    categories: { ...HOLD.categories, chat: { label: 'Chat', channels: ['inbox'] } },
+  }
+
+  // Fails if a send without a category mails during a pause (decision 11).
+  test('no category: the mail waits for the end of the pause', async ({ assert }) => {
+    const { facteur, items, mail, pauseUntil } = await holdApp(WITH_CHAT)
+    await pauseUntil('2027-01-13T12:00:00Z')
+
+    await facteur.notification(Notice).params({}).to(member).send()
+
+    assert.lengthOf(mail.sent, 0)
+    const [held] = await items()
+    assert.include(held, {
+      category: null,
+      channel: 'mail',
+      digestAt: null,
+      sendAt: '2027-01-13T12:00:00.000Z',
+      inInbox: true,
+    })
+  })
+
+  // Fails if a category outside the config mails outside the hours.
+  test('a category outside the config: the mail waits for the hours', async ({ assert }) => {
+    const { facteur, items, mail, hoursOn, setNow } = await holdApp(WITH_CHAT)
+    await hoursOn()
+    setNow('2027-01-13T23:00:00Z')
+
+    await facteur.notification(Notice).params({ category: 'unknown' }).to(member).send()
+
+    assert.lengthOf(mail.sent, 0)
+    const [held] = await items()
+    assert.include(held, {
+      category: 'unknown',
+      digestAt: null,
+      sendAt: '2027-01-14T07:00:00.000Z',
+    })
+  })
+
+  // Fails if a category of the table without the mail column mails during a pause.
+  test('a category without the digest column: the mail waits too', async ({ assert }) => {
+    const { facteur, items, mail, pauseUntil } = await holdApp(WITH_CHAT)
+    await pauseUntil('2027-01-13T12:00:00Z')
+
+    await facteur.notification(Notice).params({ category: 'chat' }).to(member).send()
+
+    assert.lengthOf(mail.sent, 0)
+    const [held] = await items()
+    assert.include(held, { category: 'chat', digestAt: null, sendAt: '2027-01-13T12:00:00.000Z' })
+  })
+
+  // Fails if such a send is held while nothing silences the person: it has no frequency.
+  test('not paused and within the hours, the three go out at once', async ({ assert }) => {
+    const { facteur, items, mail, hoursOn } = await holdApp(WITH_CHAT)
+    await hoursOn()
+
+    for (const category of [undefined, 'unknown', 'chat']) {
+      await facteur.notification(Notice).params({ category }).to(member).send()
+    }
+
+    assert.lengthOf(mail.sent, 3)
+    assert.lengthOf(await items(), 0)
+  })
+
+  // Fails if a locked category or critical starts waiting along with the rest.
+  test('locked and critical still go out during a pause', async ({ assert }) => {
+    const { facteur, items, mail, pauseUntil } = await holdApp(WITH_CHAT)
+    await pauseUntil('2027-01-13T12:00:00Z')
+
+    await facteur.notification(Notice).params({ category: 'account' }).to(member).send()
+    await facteur.notification(CardDeclined).params({}).to(member).send()
+
+    assert.lengthOf(mail.sent, 2)
+    assert.lengthOf(await items(), 0)
+  })
+})
+
+test.group('hold | the zone is asked only for a held channel (Task 5 review m-8)', (group) => {
+  group.each.teardown(closeHoldApps)
+
+  // Fails if the app's zone hook runs for a daily category whose mail is off.
+  test('a daily category with its mail switched off never asks the zone', async ({ assert }) => {
+    let asked = 0
+    const { facteur, manager, items } = await holdApp({
+      ...HOLD,
+      timezoneOf: () => {
+        asked++
+        return 'America/Sao_Paulo'
+      },
+    })
+    await manager.savePreferences(me, {
+      frequencies: { billing: 'daily' },
+      preferences: { billing: { mail: false } },
+    })
+    asked = 0
+
+    await facteur.notification(InvoicePaid).params({}).to(member).send()
+
+    assert.lengthOf(await items(), 0)
+    assert.equal(asked, 0)
   })
 })
