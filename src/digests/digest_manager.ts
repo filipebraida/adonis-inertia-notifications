@@ -1709,3 +1709,30 @@ export function missingBuilders(
     return typeof prototype?.[name] !== 'function'
   })
 }
+
+/**
+ * The Facteur channels of `digests.channels` the class builds but has no
+ * `deliverBy` entry for (final review Minor 3): Facteur would never run
+ * them, and every digest would end as "went through no channel". The
+ * provider refuses to boot with any.
+ */
+export function missingDeliverBy(
+  notification: InboxDigestNotificationClass,
+  config: ResolvedInboxConfig
+): string[] {
+  const { preferences, digests } = config
+  if (preferences === null || digests === null) return []
+  const channels = digests.channels.flatMap(
+    (key) => preferences.channels.find((channel) => channel.key === key)?.via ?? []
+  )
+  const deliverBy = (notification as unknown as { options?: { deliverBy?: unknown } }).options
+    ?.deliverBy
+  const entries =
+    typeof deliverBy === 'object' && deliverBy !== null
+      ? (deliverBy as Record<string, unknown>)
+      : {}
+  return [...new Set(channels)].filter((channel) => {
+    const entry = entries[channel]
+    return entry === undefined || entry === null || entry === false
+  })
+}

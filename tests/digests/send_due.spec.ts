@@ -2,7 +2,9 @@ import { test } from '@japa/runner'
 import { MailMessage } from '@facteurjs/adonisjs/channels/mail'
 import { v7 } from 'uuid'
 
-import { DIGEST_TEST_HOOKS } from '../../src/digests/digest_manager.js'
+import { DIGEST_TEST_HOOKS, missingDeliverBy } from '../../src/digests/digest_manager.js'
+import { InboxDigestNotification } from '../../src/digests/inbox_digest_notification.js'
+import { defineConfig } from '../../src/define_config.js'
 import type { Translator } from '../../src/i18n.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { sqlDateTime } from '../../src/inbox/inbox_query.js'
@@ -1184,6 +1186,30 @@ test.group('sendDue | the class at boot', () => {
   // Fails if a digest channel the class cannot build is found only at the first send.
   test('a class without the builder of a digest channel stops the boot', async ({ assert }) => {
     await assert.rejects(() => boot(SMS), /asSmsMessage\(\)/)
+  })
+
+  // Final review Minor 3. Fails if a digest class that builds a digest
+  // channel but has no `deliverBy` entry for it passes: every digest would
+  // end as "went through no channel", retried hourly until pruned.
+  test('a digest channel without a deliverBy entry is found', ({ assert }) => {
+    const config = defineConfig(SMS)
+    class WithSms extends InboxDigestNotification {
+      asSmsMessage() {
+        return { text: 'digest' }
+      }
+    }
+    class Delivered extends WithSms {
+      static options = {
+        ...InboxDigestNotification.options,
+        deliverBy: { ...InboxDigestNotification.options.deliverBy, sms: true },
+      }
+    }
+    assert.deepEqual(missingDeliverBy(WithSms as any, config), ['sms'])
+    assert.deepEqual(missingDeliverBy(Delivered as any, config), [])
+    assert.deepEqual(
+      missingDeliverBy(InboxDigestNotification as any, defineConfig(sendConfig())),
+      []
+    )
   })
 
   // Fails if a broken import of the app's class is found only at the first send.
