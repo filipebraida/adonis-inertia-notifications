@@ -906,6 +906,36 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.equal(digest.digest.count, 1)
   })
 
+  // Task 8 review m-2. Fails if the person's own change of frequency
+  // during the wait lets a digest item that waits to be read go before the
+  // wait ends (instant: at once; hourly from daily: the next hour).
+  test('a frequency change during the wait never sends a waiting digest item before the wait ends', async ({
+    assert,
+  }) => {
+    const app = await mailWaits()
+    await app.manager.savePreferences(mine, { frequencies: { billing: 'hourly' } })
+    app.setNow('2027-01-13T10:10:00Z')
+    await app.send({ n: 1, wait: 60 })
+    const [held] = await app.items()
+    assert.deepInclude(held, { kind: 'digest', digestAt: '2027-01-13T12:00:00.000Z' })
+
+    app.setNow('2027-01-13T10:15:00Z')
+    await app.manager.savePreferences(mine, { frequencies: { billing: 'instant' } })
+    const [moved] = await app.items()
+    assert.equal(moved.sendAt, '2027-01-13T11:10:00.000Z')
+    assert.include(await app.sendDue('2027-01-13T10:16:00Z'), { owners: 0 })
+    assert.include(await app.sendDue('2027-01-13T11:10:00Z'), { sent: 1 })
+
+    // Daily then hourly: the next hour (11:00) is before the end of the wait.
+    const again = await mailWaits()
+    await again.manager.savePreferences(mine, { frequencies: { billing: 'daily' } })
+    again.setNow('2027-01-13T10:10:00Z')
+    await again.send({ n: 1, wait: 60 })
+    await again.manager.savePreferences(mine, { frequencies: { billing: 'hourly' } })
+    const [hourly] = await again.items()
+    assert.equal(hourly.sendAt, '2027-01-13T11:10:00.000Z')
+  })
+
   // Fails if a wait longer than the time to the next digest lets the digest
   // take the mail before the wait ends.
   test('a wait past the next digest takes the digest after it', async ({ assert }) => {

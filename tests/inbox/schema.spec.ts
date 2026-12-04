@@ -300,6 +300,7 @@ test.group('lifecycle migration', (group) => {
         'mention',
         'attempts',
         'digest_at',
+        'wait_until',
         'send_at',
         'claimed_by',
         'claimed_until',

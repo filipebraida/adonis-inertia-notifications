@@ -21,6 +21,8 @@ export type HoldDecision = {
   digestAt: Date | null
   sendAt: Date
   unlessRead?: true
+  /** The end of an `unlessReadWithin()` wait (Task 8 review m-2). */
+  waitUntil?: Date
 }
 
 /** One held message, as `manager.hold()` writes it (one row per send and channel). */
@@ -43,6 +45,8 @@ export type HeldItemInput = {
   mention?: boolean
   digestAt: Date | null
   sendAt: Date
+  /** The end of an `unlessReadWithin()` wait: a reschedule never sends it before (Task 8 review m-2). */
+  waitUntil?: Date | null
 }
 
 /** What quiets the person now: a running pause, their hours while they turned them on. */
@@ -119,13 +123,19 @@ export function waitDecision(input: {
   const ends = new Date(now.getTime() + input.minutes * 60_000)
   const digestAt = digestAtOf(input.frequency, schedule, zone, math, ends)
   if (digestAt === null) {
-    return { kind: 'redeliver', digestAt: ends, sendAt: sendAtOf(quiet, zone, math, ends, now) }
+    return {
+      kind: 'redeliver',
+      digestAt: ends,
+      sendAt: sendAtOf(quiet, zone, math, ends, now),
+      waitUntil: ends,
+    }
   }
   return {
     kind: 'digest',
     digestAt,
     sendAt: sendAtOf(quiet, zone, math, digestAt, now),
     unlessRead: true,
+    waitUntil: ends,
   }
 }
 

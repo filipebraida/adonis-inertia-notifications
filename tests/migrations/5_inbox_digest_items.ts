@@ -42,6 +42,9 @@ export default class extends BaseSchema {
       // DATETIME on MySQL: no session zone, no 2038 end. Always compared
       // with a time computed in JS, never the database's clock.
       table.dateTime('digest_at').nullable()
+      // The end of an unlessReadWithin() wait: a digest item waiting to be
+      // read never goes before it, whatever the frequency becomes.
+      table.dateTime('wait_until').nullable()
       table.dateTime('send_at').notNullable()
       // The sender that claimed it, until when.
       table.specificType('claimed_by', 'char(36)').nullable()

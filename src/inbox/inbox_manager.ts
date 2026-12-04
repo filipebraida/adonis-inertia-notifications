@@ -3447,6 +3447,7 @@ export class InboxManager {
           row_stored: rowStored,
           mention: item.mention === true,
           digest_at: item.digestAt === null ? null : sqlDateTime(client, item.digestAt),
+          wait_until: item.waitUntil ? sqlDateTime(client, item.waitUntil) : null,
           send_at: sqlDateTime(client, item.sendAt),
           claimed_by: null,
           claimed_until: null,

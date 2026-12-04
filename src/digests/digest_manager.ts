@@ -527,7 +527,16 @@ export class DigestManager {
     }
     const rows: Array<Record<string, unknown>> = await read
       .orderBy('id')
-      .select('id', 'tenant_id', 'kind', 'category', 'channel', 'digest_at', 'send_at')
+      .select(
+        'id',
+        'tenant_id',
+        'kind',
+        'category',
+        'channel',
+        'digest_at',
+        'wait_until',
+        'send_at'
+      )
     if (rows.length === 0) return 0
 
     const quiet = this.host.quietOf(settings, now.getTime())
@@ -573,14 +582,15 @@ export class DigestManager {
       } else {
         digestAt = parseSqlDateTime(trx, row.digest_at)
       }
+      // Never before the end of an unlessReadWithin() wait (Task 8 review
+      // m-2): a new frequency may give an earlier digest, or none.
+      const waitUntil = parseSqlDateTime(trx, row.wait_until)
+      const due =
+        waitUntil !== null && waitUntil.getTime() > (digestAt ?? now).getTime()
+          ? waitUntil
+          : digestAt
       // The zone matters to the hours only.
-      const sendAt = sendAtOf(
-        quiet,
-        quiet.hours === null ? 'UTC' : await zoneOf(),
-        math,
-        digestAt,
-        now
-      )
+      const sendAt = sendAtOf(quiet, quiet.hours === null ? 'UTC' : await zoneOf(), math, due, now)
       const next = {
         digestAt: digestAt === null ? null : sqlDateTime(trx, digestAt),
         sendAt: sqlDateTime(trx, sendAt),

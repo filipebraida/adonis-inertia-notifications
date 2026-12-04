@@ -128,6 +128,10 @@ export class InboxDigestItem extends BaseModel {
   @column.dateTime(instant)
   declare digestAt: DateTime | null
 
+  /** The end of an `unlessReadWithin()` wait: never sent before it; `null` without one. */
+  @column.dateTime(instant)
+  declare waitUntil: DateTime | null
+
   /** When it is sent: the digest's time, moved past a pause or outside the hours. */
   @column.dateTime(instant)
   declare sendAt: DateTime

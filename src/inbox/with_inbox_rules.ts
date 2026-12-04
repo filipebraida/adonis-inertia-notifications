@@ -533,6 +533,7 @@ async function holdChannels(
             mention: message.isMention(),
             digestAt: decision.digestAt,
             sendAt: decision.sendAt,
+            waitUntil: decision.waitUntil ?? null,
           },
           message.getTransaction()
         )
