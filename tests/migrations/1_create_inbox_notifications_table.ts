@@ -2,13 +2,26 @@
 // the suite runs it and then 2_inbox_lifecycle (the alter stub), so every
 // test runs on the schema of an upgraded app. tests/inbox/schema.spec.ts
 // proves that schema is the one the current create stub gives a new app.
+// One change since: the tables are binary on MySQL (Stage 7 ruling: exact
+// strings on every database), as the stubs now create them.
 import { BaseSchema } from '@adonisjs/lucid/schema'
 
 export default class extends BaseSchema {
   protected tableName = 'inbox_notifications'
 
   async up() {
+    // MySQL compares strings without regard to case, accents or trailing
+    // spaces by default: every table is binary there, so tenants, owners,
+    // keys, groups and audiences match exactly, as on the other databases
+    // (tenant "Acme" must never read tenant "acme"'s notifications). MySQL
+    // 8's binary collation pads nothing (utf8mb4_bin would take "x" for "x ").
+    const exact = (table: { charset(name: string): unknown; collate(name: string): unknown }) => {
+      if (this.db.dialect.name !== 'mysql') return
+      table.charset('utf8mb4')
+      table.collate('utf8mb4_0900_bin')
+    }
     this.schema.createTable(this.tableName, (table) => {
+      exact(table)
       table.string('id').primary()
       // The three owner columns are bounded: together with unique_key they
       // make one index, and MySQL refuses an index key over 3072 bytes

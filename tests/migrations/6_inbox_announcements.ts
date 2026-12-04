@@ -11,27 +11,29 @@ export default class extends BaseSchema {
   protected statesTableName = 'inbox_announcement_states'
 
   async up() {
+    // MySQL compares strings without regard to case, accents or trailing
+    // spaces by default: every table is binary there, so tenants, owners,
+    // keys, groups and audiences match exactly, as on the other databases
+    // (tenant "Acme" must never read tenant "acme"'s notifications). MySQL
+    // 8's binary collation pads nothing (utf8mb4_bin would take "x" for "x ").
+    const exact = (table: { charset(name: string): unknown; collate(name: string): unknown }) => {
+      if (this.db.dialect.name !== 'mysql') return
+      table.charset('utf8mb4')
+      table.collate('utf8mb4_0900_bin')
+    }
     // An announcement is stored once, for everyone, a tenant or a named
     // audience; each person's state of it lives in the states table.
-    // MySQL compares strings without regard to case, accents or trailing
-    // spaces by default: the audience, tenant and key are matched exactly
-    // there too (a member of team "abc" must never see team "AbC"'s
-    // announcement), with MySQL 8's binary collation that pads nothing
-    // (utf8mb4_bin would still take "x" for "x "). The other databases
-    // compare exactly already.
-    const exact = (column: { collate(collation: string): unknown }) => {
-      if (this.db.dialect.name === 'mysql') column.collate('utf8mb4_0900_bin')
-    }
     this.schema.createTable(this.tableName, (table) => {
+      exact(table)
       // A v7 uuid minted when it is published.
       table.string('id', 36).primary()
       // Makes a publication idempotent: null without one (any number of them).
-      exact(table.string('unique_key', 255).nullable())
+      table.string('unique_key', 255).nullable()
       // An audience of the config with its parameters (name:param,param);
       // null for everyone.
-      exact(table.string('audience', 255).nullable())
+      table.string('audience', 255).nullable()
       // Null for every tenant.
-      exact(table.string('tenant_id', 100).nullable())
+      table.string('tenant_id', 100).nullable()
       table.string('type', 100).notNullable()
       table.string('category').nullable()
       // The message's data, as the inbox table keeps it: read in JS, never queried.
@@ -52,6 +54,7 @@ export default class extends BaseSchema {
     // once they act on it. No column shares a name with the announcements
     // table, so the lists can join the two without naming tables.
     this.schema.createTable(this.statesTableName, (table) => {
+      exact(table)
       table.string('announcement_id', 36).notNullable()
       table.string('notifiable_type', 100).notNullable()
       table.string('notifiable_id', 100).notNullable()
