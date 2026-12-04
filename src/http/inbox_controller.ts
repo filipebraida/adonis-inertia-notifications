@@ -131,31 +131,33 @@ export class InboxController {
     // also goes by previous ids, and the item answered carries the new id.
     // An announcement is found when the person sees it (decision 20: any
     // other id is a 404, whether it exists or not).
-    // A notification first (its previous ids too), on the default
-    // connection. Only an id that is none of the person's notifications is
-    // looked up as an announcement, on the primary: the fetch a realtime
-    // message triggers comes right after the publish, which a lagging
-    // replica would answer with a 404, and the tab would drop it for good.
+    // The counts first: their read wakes due snoozes, which may give the
+    // row asked for its new id. Then a notification (its previous ids
+    // too), on the default connection. Only an id that is none of the
+    // person's notifications is looked up as an announcement, on the
+    // primary: the fetch a realtime message triggers comes right after the
+    // publish, which a lagging replica would answer with a 404, and the tab
+    // would drop it for good.
     const announcements = this.manager.announcements
+    const scope = await announcements.scopeFor(target)
+    let counts = await this.manager.counts(target, { scope })
     let entry: InboxEntry | null = await this.manager.findEntry(target, ctx.params.id, null)
-    let scope: AnnouncementScope | null
-    if (entry) {
-      scope = await announcements.scopeFor(target)
-    } else {
-      scope = await announcements.scopeForAction(target)
+    if (!entry) {
+      const primary = await announcements.scopeForAction(target)
       const row =
-        scope === null
+        primary === null
           ? null
           : await announcements.findVisible(
               target,
               ctx.params.id,
-              scope,
+              primary,
               announcements.writeClient()
             )
       entry = row ? { kind: 'announcement', row } : null
+      // The replica saw nothing live yet: the counts did not count it.
+      if (row && scope === null) counts = await this.manager.counts(target, { scope: primary })
     }
     if (!entry) throw new HttpStop(404, 'Not found')
-    const counts = await this.manager.counts(target, { scope })
     const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
     // An announcement arrives with no quiet of its own: the person's pause
     // and hours, now, decide whether the client plays its alerts (decision 6).
