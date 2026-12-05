@@ -657,6 +657,34 @@ test.group('Inbox store | announcements end', () => {
     assert.equal(state().counts.unread, 2)
   })
 
+  // Final review B, m-4. Fails if a counts read that fails at an end leaves
+  // the badge counting the ended announcement with nothing to try again:
+  // it is read again after the wake's backoff (5 s, then twice as long).
+  test('a counts read that fails at an end is tried again after a backoff', async ({ assert }) => {
+    const end = START + 5 * SECOND
+    let answer: HttpResponseLike = { status: 503, headers: {}, data: {} }
+    const { state, urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: () => answer },
+      { counts: at({ ...counts(3, 3), nextExpiry: iso(end) }, START) }
+    )
+    clock.advance(5 * SECOND + SECOND)
+    await tick()
+    await tick()
+    const asked = () => urls().filter((u) => u === `get ${BASE}/counts`).length
+    assert.equal(asked(), 1)
+    assert.equal(state().counts.unread, 3)
+    answer = ok({ counts: at(counts(2, 2), end + 10 * SECOND) })
+    clock.advance(5 * SECOND + SECOND)
+    await tick()
+    await tick()
+    assert.equal(asked(), 2)
+    assert.equal(state().counts.unread, 2)
+    // Nothing more once it went through.
+    clock.advance(DAY)
+    await tick()
+    assert.equal(asked(), 2)
+  })
+
   // Fails if counts read before the end (an old page, a stale answer) that
   // still name it make the timer fire again and again.
   test('stale counts naming an end already dealt with arm nothing', async ({ assert }) => {

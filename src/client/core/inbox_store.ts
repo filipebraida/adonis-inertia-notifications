@@ -2370,6 +2370,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // The counts are to be read again at the end of the wait (a withdrawal,
   // an expiry), unless a fetch in it brought fresher ones.
   let announcementCounts = false
+  // A counts read of the wait that failed (an end, a withdrawal): read
+  // again after the wake's backoff, else the badge would keep counting what
+  // left with nothing to try again (Final review B, m-4).
+  let countsRetryTimer: unknown = null
+  let countsRetryStreak = 0
 
   const isAnnouncement = (item: InboxItem) => item.announcement === true
 
@@ -2413,10 +2418,26 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return promise
   }
 
+  /** Reads the counts of the wait again, after 5 s, then twice as long each time, up to 5 min. */
+  function retryCounts() {
+    if (countsRetryTimer !== null) return
+    countsRetryStreak++
+    const delay = Math.min(WAKE_RETRY_MS * 2 ** (countsRetryStreak - 1), WAKE_RETRY_MAX_MS)
+    countsRetryTimer = clock.setTimer(() => {
+      countsRetryTimer = null
+      if (destroyed) return
+      announcementCounts = true
+      void awaitAnnouncements()
+    }, delay)
+  }
+
   /** Ends the wait without its requests (another inbox, destroy). */
   function cancelAnnouncements() {
     if (announcementTimer !== null) clock.clearTimer(announcementTimer)
     announcementTimer = null
+    if (countsRetryTimer !== null) clock.clearTimer(countsRetryTimer)
+    countsRetryTimer = null
+    countsRetryStreak = 0
     announcementQueue.clear()
     announcementCounts = false
     const wait = announcementWait
@@ -2447,7 +2468,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // A fetch that answered carries counts read after everything told
       // in this wait: no other read is needed.
       if (countsDue && !fetched.includes('placed') && epoch === startEpoch && !destroyed) {
-        await refreshLists({ list: false }, false)
+        if (await refreshLists({ list: false }, false)) countsRetryStreak = 0
+        else if (epoch === startEpoch && !destroyed) retryCounts()
       }
     } catch {
       // Nothing of a fetch is worth an unhandled rejection: the next read
@@ -3426,7 +3448,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
   }
 
-  const refresh = (opts: { list?: boolean } = {}) => refreshLists(opts, false)
+  const refresh = async (opts: { list?: boolean } = {}) => {
+    await refreshLists(opts, false)
+  }
 
   /**
    * Reloads every loaded list in the background (`markTail`: the rows
@@ -3586,8 +3610,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * reconnect after a disconnect): the rows below a merged first page are
    * then to verify.
    */
-  async function refreshLists(opts: { list?: boolean }, markTail: boolean) {
-    if (destroyed || !get().ready) return
+  async function refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean> {
+    if (destroyed || !get().ready) return false
     const loadedViews = () => [...views.values()].filter((v) => vget(v).loaded)
     const reloads =
       opts.list === false ? [] : loadedViews().map((v) => reloadInBackground(v, markTail))
@@ -3603,8 +3627,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (mine === pageSeq) reloads.push(...takeAnswerCounts(res.counts, true))
     } catch {
       // The next poll, reconnect or server answer tries again.
+      await Promise.all(reloads)
+      return false
     }
     await Promise.all(reloads)
+    return true
   }
 
   // Whether the realtime channel is subscribed and connected (see
@@ -4556,7 +4583,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     },
     catchUp: () => settleArrivals({ force: true }),
-    refreshAfterLoss: () => refreshLists({}, true),
+    refreshAfterLoss: async () => {
+      await refreshLists({}, true)
+    },
   })
   // Every new reading of the counts (a page, a message, an answer, a
   // refresh) arms the wake timer again for its `wakeAt`.
