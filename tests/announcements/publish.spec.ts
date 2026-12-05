@@ -766,6 +766,14 @@ test.group('announcements | update, withdraw, find', (group) => {
     const again = await manager.announcements.publish(InboxMessage.make('again'), { key: 'gone' })
     assert.notEqual(again.id, gone.id)
 
+    // Final re-review 2, m-4: told once, and the prune that finishes it
+    // tells nothing.
+    const told = () =>
+      announced.filter(
+        (entry) => entry.message.id === gone.id && entry.message.action === 'withdrawn'
+      )
+    assert.lengthOf(told(), 1)
+
     assert.equal(await manager.announcements.prune(), 1)
     const left = await rows()
     assert.deepEqual(
@@ -773,6 +781,30 @@ test.group('announcements | update, withdraw, find', (group) => {
       [again.id]
     )
     assert.lengthOf(await states(), 0)
+    assert.lengthOf(told(), 1)
+  })
+
+  // Final re-review 2, m-4. Fails if a withdrawal over several batches of
+  // states tells it withdrawn more than once (or not at all), or if a
+  // later prune tells it again.
+  test('a withdrawal over three batches is told once; a later prune tells nothing', async ({
+    assert,
+  }) => {
+    const { manager, rows, states, addState, announced } = await setup()
+    const gone = await manager.announcements.publish(InboxMessage.make('gone'))
+    for (const id of ['1', '2', '3', '4', '5']) {
+      await addState(gone.id, { type: 'users', id, tenantId: null }, null)
+    }
+    manager.announcements[INBOX_TEST_HOOKS]().setStateBatch(2)
+    assert.isTrue(await manager.announcements.withdraw(gone.id))
+    assert.lengthOf(await rows(), 0)
+    assert.lengthOf(await states(), 0)
+    const told = () => announced.filter((entry) => entry.message.action === 'withdrawn')
+    assert.deepEqual(told(), [
+      { message: { event: 'announcement', id: gone.id, action: 'withdrawn' }, tenantId: null },
+    ])
+    await manager.announcements.prune()
+    assert.lengthOf(told(), 1)
   })
 
   test('withdraw by key locks the row found, by its id only', async ({ assert }) => {
