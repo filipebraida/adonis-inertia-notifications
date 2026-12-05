@@ -37,9 +37,10 @@ again (and `rm -rf node_modules/.vite` if Vite kept the old copy).
   is git-ignored. Every variable can also be given on the command line
   (`PORT=3400 npm run dev`).
 - **Development sign-in.** `POST /dev/sign-in/alice` and `/dev/sign-in/bob`
-  sign in a seeded user without a password. It is for development only: in
-  production (`NODE_ENV=production`) the route answers 404 and the home page
-  hides the buttons.
+  sign in a seeded user without a password. It is for development only
+  (`start/dev_sign_in.ts`): it is registered in development and in the tests
+  only, so in production (`NODE_ENV=production`) there is no such route, and
+  the home page hides the buttons.
 - **Real time.** `@adonisjs/transmit` with its default in-memory transport
   (one process). Without it the counts would follow page visits, or `poll`.
 
@@ -62,8 +63,8 @@ export NODE_ENV=production PORT=3351 HOST=localhost LOG_LEVEL=info SESSION_DRIVE
 node ace migration:run --force && node bin/server.js
 ```
 
-There the development sign-in answers 404 and the home page has no sign-in
-buttons.
+There the development sign-in is not registered (a 404) and the home page
+has no sign-in buttons.
 
 ## What to look at
 
@@ -78,6 +79,7 @@ buttons.
 | `inertia/pages/settings/notifications.vue` | `<NotificationPreferences>` and `<NotificationHoursEditor>`                                     |
 | `app/middleware/inertia_middleware.ts`   | `shareInbox(ctx)`, `flashToasts(ctx)`, the locale and time zone cookies                          |
 | `start/routes.ts`                        | `router.notifications()`, Transmit's routes behind auth, the send, the pages, the dev sign-in     |
+| `start/dev_sign_in.ts`                   | The development sign-in, registered outside production only                                     |
 | `config/inbox.ts`, `config/notifications.ts` | Categories, selection, preferences, pause, notification hours; Facteur's `inbox` channel   |
 | `app/notifications/reply_posted_notification.ts` | The notification Alice and Bob send each other                                          |
 

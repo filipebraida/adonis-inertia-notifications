@@ -33,7 +33,7 @@ const page = usePage()
       <PeekCenter />
     </section>
     <section v-else class="panel">
-      <p v-if="canSignIn">Development sign-in (this route answers 404 in production):</p>
+      <p v-if="canSignIn">Development sign-in (not registered in production):</p>
       <p v-else>Nobody is signed in.</p>
       <div v-if="canSignIn" class="send-form">
         <Form route="dev.sign_in" :params="{ who: 'alice' }">

@@ -13,6 +13,7 @@ import facteur from '@facteurjs/adonisjs/services/main'
 import transmit from '@adonisjs/transmit/services/main'
 import inbox from 'adonis-inertia-notifications/services/main'
 import ReplyPostedNotification from '#notifications/reply_posted_notification'
+import { registerDevSignIn } from '#start/dev_sign_in'
 
 // The package's JSON routes (list, read, archive, snooze, preferences…).
 router.notifications({ middleware: [middleware.auth()] })
@@ -24,24 +25,13 @@ transmit.registerRoutes((route) => {
 
 router
   .get('/', async ({ auth, inertia }) => {
-    return inertia.render('home', { canSignIn: !app.inProduction && !auth.user })
+    return inertia.render('home', { canSignIn: (app.inDev || app.inTest) && !auth.user })
   })
   .as('home')
 
-/**
- * Development only: sign in as one of the seeded users, without a password.
- * In production this route answers 404 whatever is asked.
- */
-router
-  .post('/dev/sign-in/:who', async ({ params, auth, response }) => {
-    if (app.inProduction) return response.notFound()
-    const user = await User.findBy('email', `${params.who}@example.com`)
-    if (!user) return response.notFound()
-    await auth.use('web').login(user)
-    return response.redirect('/')
-  })
-  .where('who', /^(alice|bob)$/)
-  .as('dev.sign_in')
+// Development only: sign in as a seeded user, without a password. Not
+// registered in production.
+registerDevSignIn(router, app)
 
 router
   .group(() => {
