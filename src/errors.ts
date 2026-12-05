@@ -53,11 +53,12 @@ export const E_INBOX_UNAUTHENTICATED = createError(
 )
 
 /**
- * `toRoute()` resolves the name when the message is built, which needs the
- * app's router: before the provider boots there is nothing to ask.
+ * `toRoute()` and `routeUrl()` resolve the name when the message is built,
+ * which needs the app's router: before the provider boots there is nothing
+ * to ask.
  */
 export const E_INBOX_NO_ROUTER = createError(
-  'toRoute() needs the booted app to resolve a route name; use url() with a ready link instead',
+  'toRoute() and routeUrl() need the booted app to resolve a route name; use url() with a ready link instead',
   'E_INBOX_NO_ROUTER',
   500
 )

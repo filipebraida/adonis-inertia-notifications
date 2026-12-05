@@ -1,7 +1,7 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
 import { E_INBOX_INVALID_MESSAGE } from '../errors.js'
-import { routeUrl, type RouteUrlBuilder } from '../registry.js'
+import { resolveRouteUrl, type RouteArguments, type RouteName } from '../registry.js'
 import { checkFieldLengths } from './inbox_query.js'
 import {
   INBOX_VERDICT,
@@ -96,8 +96,8 @@ export class InboxMessage {
    * an old notification still opens after the route is renamed; the price
    * is that it keeps the old path if the route's pattern changes.
    */
-  toRoute(...args: Parameters<RouteUrlBuilder>): this {
-    return this.url(routeUrl(...args))
+  toRoute<Name extends RouteName>(...args: RouteArguments<Name>): this {
+    return this.url(resolveRouteUrl(args))
   }
 
   action(a: ToastAction): this {

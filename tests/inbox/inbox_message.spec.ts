@@ -3,7 +3,7 @@ import { DateTime } from 'luxon'
 import { readFileSync } from 'node:fs'
 
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
-import { setRouteUrlBuilder } from '../../src/registry.js'
+import { routeUrl, setRouteUrlBuilder } from '../../src/registry.js'
 import { ToastAction } from '../../src/toast/toast_action.js'
 
 const fixture = JSON.parse(
@@ -214,8 +214,10 @@ test.group('InboxMessage', () => {
 test.group('InboxMessage | toRoute without an app', () => {
   test('toRoute says why it cannot resolve a name before the app boots', ({ assert }) => {
     setRouteUrlBuilder(null)
-    assert.throws(() => InboxMessage.make('x').toRoute('invoices.show'), /toRoute/)
-    assert.throws(() => ToastAction.make('x').toRoute('invoices.show'), /toRoute/)
+    assert.throws(() => InboxMessage.make('x').toRoute('invoices.show', { id: 1 }), /toRoute/)
+    assert.throws(() => ToastAction.make('x').toRoute('invoices.show', { id: 1 }), /toRoute/)
+    // Fails if the message does not name the exported helper too.
+    assert.throws(() => routeUrl('invoices.show', { id: 1 }), /routeUrl\(\)/)
   })
 })
 

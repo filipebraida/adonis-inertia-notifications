@@ -119,10 +119,31 @@ InboxMessage.make('Invoice paid')
   .from(this)
 ```
 
+`.toRoute()` takes the same arguments as AdonisJS's `urlFor`: the route's
+name, its params (an object or a list) and `{ qs }`. They are checked the
+same way: with the route types AdonisJS generates for your app
+(`.adonisjs/server/routes.d.ts`), a name you have no route for, or a missing
+param, is a type error.
+
+For an action that is not a link (`.post()`, `.put()`, `.patch()`,
+`.delete()`), or anywhere else a URL goes, use `routeUrl()`. It takes the same
+arguments and returns the URL:
+
+```ts
+import { ToastAction, routeUrl } from 'adonis-inertia-notifications'
+
+ToastAction.make('Send receipt').post(routeUrl('invoices.receipt', { id: invoice.id }))
+```
+
+Why not `urlFor` itself: it knows the routes only once the HTTP server has
+started. In a command or a queue worker, where notifications are often sent,
+it finds no route. `toRoute()` and `routeUrl()` load the routes first, so
+they work in every process. Before the app boots (a plain unit test) they
+throw `E_INBOX_NO_ROUTER`.
+
 The route name is turned into a URL when the message is built, and the item
-stores that URL. So `.toRoute()` also works in commands and queue workers. An
-old item still opens after you rename the route. But if you change the
-route's pattern, an old item keeps the old path.
+stores that URL. An old item still opens after you rename the route. But if
+you change the route's pattern, an old item keeps the old path.
 
 ### Read a message back
 
@@ -166,7 +187,7 @@ InboxMessage.make('{name} invited you to {team}', { name: inviter.fullName, team
 | `ToastAction.make(label, values?)`                                  | A button with this label (a translation key or literal text) and the values of its `{placeholders}`.             |
 | `.url(href)`                                                        | An Inertia visit (GET).                                                                                          |
 | `.toRoute(name, params?, { qs }?)`                                  | Like `.url()` (GET), from a route name. Resolved when the action is built.                                       |
-| `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | An Inertia visit with that method and body.                                                                      |
+| `.post(href, data?)` / `.put(...)` / `.patch(...)` / `.delete(...)` | An Inertia visit with that method and body. For a named route, pass `routeUrl(name, params)`: see [Link to a route](#link-to-a-route). |
 | `.external()`                                                       | A full browser navigation instead of an Inertia visit.                                                           |
 | `.openUrlInNewTab()`                                                | Opens the URL in a new tab.                                                                                      |
 | `.event(name, payload?)`                                            | Handled on the client: dispatches an event instead of navigating.                                                |

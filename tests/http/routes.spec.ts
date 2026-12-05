@@ -6,7 +6,7 @@ import type { NextFn } from '@adonisjs/core/types/http'
 import supertest from 'supertest'
 import { v7 } from 'uuid'
 
-import { TRANSMIT_UID_HEADER } from '../../index.js'
+import { TRANSMIT_UID_HEADER, routeUrl } from '../../index.js'
 import { isSafeUrl, safeUrl, sanitizeUrl } from '../../src/http/safe_url.js'
 import { InboxMessage } from '../../src/inbox/inbox_message.js'
 import { ToastAction } from '../../src/toast/toast_action.js'
@@ -639,6 +639,25 @@ test.group('HTTP routes', (group) => {
     assert.equal(data.url, '/invoices/7')
     assert.equal(data.actions[0].url, '/invoices/7?tab=pdf')
     assert.equal(data.actions[0].method, 'get')
+  })
+
+  test('routeUrl gives the url of a named route, for any action method', async ({ assert }) => {
+    // Fails if the package does not export the helper, or if it only works
+    // once the HTTP server committed the routes (a command or a worker).
+    const { app } = await setupApp()
+    apps.push(app)
+    const router = await app.container.make('router')
+    router.post('/invoices/:id/receipt', () => 'sent').as('invoices.receipt')
+    assert.equal(routeUrl('invoices.receipt', { id: 7 }), '/invoices/7/receipt')
+    assert.equal(
+      routeUrl('invoices.receipt', [7], { qs: { copy: 1 } }),
+      '/invoices/7/receipt?copy=1'
+    )
+    const data = InboxMessage.make('Paid')
+      .action(ToastAction.make('Send receipt').post(routeUrl('invoices.receipt', { id: 7 })))
+      .toData()
+    assert.equal(data.actions[0].url, '/invoices/7/receipt')
+    assert.equal(data.actions[0].method, 'post')
   })
 
   test('the route names can be changed so they do not clash with the app', async ({ assert }) => {

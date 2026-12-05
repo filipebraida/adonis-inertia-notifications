@@ -15,7 +15,7 @@ A notification declares its inbox message next to its other channels:
 ```ts
 // app/notifications/invoice_paid_notification.ts
 import { Notification } from '@facteurjs/adonisjs/types'
-import { InboxMessage, ToastAction } from 'adonis-inertia-notifications'
+import { InboxMessage, ToastAction, routeUrl } from 'adonis-inertia-notifications'
 
 export default class InvoicePaidNotification extends Notification<User, { invoice: Invoice }> {
   static options = {
@@ -29,7 +29,9 @@ export default class InvoicePaidNotification extends Notification<User, { invoic
     return InboxMessage.make('Invoice {number} was paid', { number: invoice.number })
       .body('Paid by card.')
       .toRoute('invoices.show', { id: invoice.id })
-      .action(ToastAction.make('Send receipt').post(`/invoices/${invoice.id}/receipt`))
+      .action(
+        ToastAction.make('Send receipt').post(routeUrl('invoices.receipt', { id: invoice.id }))
+      )
       .icon('receipt')
       .from(this)
   }

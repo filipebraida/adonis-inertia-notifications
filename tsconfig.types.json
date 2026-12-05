@@ -19,7 +19,7 @@
       "#models/user": ["./tests/types/user_model.ts"]
     }
   },
-  "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
+  "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx", "tests/route_names.ts"],
   // The Vue templates are vue-tsc's (tests/types/vue_templates/tsconfig.json).
   "exclude": [
     "build",
