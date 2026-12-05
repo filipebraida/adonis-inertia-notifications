@@ -28,6 +28,10 @@ only where it is not obvious.
   markup. Classes live in `src/client/ui/classes.ts` only.
 - A new export goes to both entries (`tests/client/vue/exports.spec.ts`
   fails otherwise), and a new public type to `tests/types/vue_parity.ts`.
+- A new prop goes to both layers: a React prop, render prop or callback
+  and its Vue prop, slot or event (`tests/types/vue_react_props.ts` fails
+  otherwise, until the pair or the reason for a one-sided prop is in its
+  table). So does a new key of a texts, classes or options type.
 - The Vue components are render functions (`defineComponent` + `h()`) in
   `.ts` files; their tests mount them with `tests/client/vue/harness.ts`,
   which fails a test on any Vue warning.
