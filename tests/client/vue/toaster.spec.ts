@@ -51,6 +51,18 @@ test.group('Vue Toaster', (group) => {
     setIconResolver(null)
   })
 
+  // Final review B m4: fails if an app's `class` or attribute on `<Toaster>`
+  // warns and is dropped (the root is a Teleport) instead of reaching the region.
+  test('an app’s class and attributes go on the region', async ({ assert }) => {
+    boot()
+    mountVue(() => h(Toaster, { 'class': 'my-toasts', 'data-testid': 'toasts', 'hotkey': false }))
+    await flush()
+    const region = document.querySelector<HTMLElement>('section[data-toaster]')!
+    assert.isNotNull(region)
+    assert.include(region.className, 'my-toasts')
+    assert.equal(region.dataset.testid, 'toasts')
+  })
+
   test('components replace the rendering of their type, with the toast and its helpers', async ({
     assert,
   }) => {

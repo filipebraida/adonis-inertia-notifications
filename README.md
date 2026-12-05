@@ -3629,8 +3629,8 @@ preferences table as a page prop, see
   first is too late, the package has already handled the click.
 - An app's `class` and attributes go on the root element of
   `<NotificationCenter>`, `<NotificationList>`, `<NotificationPreferences>`,
-  `<PushDevices>` and `<NotificationHoursEditor>`, and on the bar of
-  `<SelectionBar>`.
+  `<PushDevices>` and `<NotificationHoursEditor>`, on the bar of
+  `<SelectionBar>`, and on the region (`<section>`) of `<Toaster>`.
 - `@select.once` on `<ItemGroup>` hears the first selection only.
 
 Slots, events and `v-model:open` in a template (a second bell whose items

@@ -4,6 +4,7 @@ import {
   computed,
   defineComponent,
   h,
+  mergeProps,
   onUpdated,
   ref,
   watch,
@@ -198,7 +199,10 @@ export const Toaster = defineComponent({
     toast?: (props: { toast: VisibleToast; helpers: ToastRenderHelpers }) => VNode[]
     icon?: (props: { toast: VisibleToast }) => VNode[]
   }>,
-  setup(props, { slots }) {
+  // The root is a Teleport: an app's `class` and other attributes go on the
+  // region itself.
+  inheritAttrs: false,
+  setup(props, { slots, attrs }) {
     const client = useClient()
     // The current client's: a new client (hot reload) takes over while mounted.
     const current = computed(() => client.stores.value.toast)
@@ -435,12 +439,12 @@ export const Toaster = defineComponent({
       return h(Teleport, { to: host }, [
         h(
           'section',
-          {
+          mergeProps(attrs, {
             'aria-label': regionLabel(labels.value.region, props.hotkey, translate.value),
             'tabindex': -1,
             'class': styles.toasterClass,
             'data-toaster': props.name || '',
-          },
+          }),
           [
             ...groups.map(([listPosition, items]) =>
               h(
