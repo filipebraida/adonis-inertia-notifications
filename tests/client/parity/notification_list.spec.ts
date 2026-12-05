@@ -1213,6 +1213,35 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.deepEqual(m.current(), ['unread', 'category:'])
   })
 
+  // Stage 8 re-review Mi1: another view makes a new controller while the
+  // old one's write is pending; the old write settling keeps the new one's.
+  test(`${fw.name}: a replaced controller’s write settling keeps the new controller’s pending write`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const ctx = await boot(fw, { setUrl: false })
+    const pending: Array<() => void> = []
+    ctx.bindings.setUrl = (url, opts = {}) => {
+      ctx.urlCalls.push([url, opts.replace === true])
+      return new Promise<void>((resolve) => pending.push(resolve))
+    }
+    const m = await mount(fw, { view: 'page' })
+    await settle()
+    await click(m.tab('unread'))
+    await settle()
+    await m.view.update({ view: 'other' })
+    await settle()
+    await click(m.tab('archived'))
+    await settle()
+    assert.deepEqual(m.current(), ['archived', 'category:'])
+    const gets = ctx.gets().length
+    await fw.act(() => pending[0]())
+    await settle()
+    assert.deepEqual(m.current(), ['archived', 'category:'])
+    assert.equal(view('other').filter, 'archived')
+    assert.lengthOf(ctx.gets(), gets)
+  })
+
   test(`${fw.name}: a visit to the same page with other query params and its first page: the url’s scope`, async ({
     assert,
   }) => {

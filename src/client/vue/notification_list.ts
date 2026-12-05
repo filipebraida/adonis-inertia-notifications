@@ -343,7 +343,8 @@ export const NotificationList = defineComponent({
           loadMore: props.loadMore,
           buffer: props.buffer,
         }),
-        onWritten: (next) => {
+        onWritten: (next, forgotten) => {
+          if (forgotten !== undefined && written.value !== forgotten) return
           written.value = next
           readLocation()
           // Inertia writes the history entry a moment later (history

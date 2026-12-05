@@ -268,8 +268,11 @@ export interface ListPageOptions {
    * away from `from`, `href` is the page's url), or `null` once back or
    * forward moved the page, or once the bindings' `setUrl` settled (the
    * write is over, written or dropped: the address bar is the url again).
+   * A settled write passes itself as `forgotten`: forget it only when it
+   * is still the one kept (a replaced controller's write can settle after
+   * the new controller wrote).
    */
-  onWritten: (written: { href: string; from: string } | null) => void
+  onWritten: (written: WrittenUrl | null, forgotten?: WrittenUrl) => void
 }
 
 export interface ListPageController {
@@ -450,7 +453,7 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
         const over = () => {
           if (lastWrite !== written) return
           lastWrite = null
-          opts.onWritten(null)
+          opts.onWritten(null, written)
         }
         void done.then(over, over)
       }

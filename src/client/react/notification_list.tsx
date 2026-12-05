@@ -289,7 +289,8 @@ export function NotificationList({
       root: () => root.current,
       sentinel: () => latest.current.sentinel,
       settings: () => latest.current,
-      onWritten: setWritten,
+      onWritten: (next, forgotten) =>
+        setWritten((kept) => (forgotten === undefined || kept === forgotten ? next : kept)),
     }),
   })
   const [page, setPage] = useState(create)

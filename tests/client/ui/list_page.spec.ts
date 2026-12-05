@@ -413,6 +413,39 @@ test.group('list page controller', (group) => {
     assert.deepEqual(t.written.at(-1), null)
   })
 
+  // Stage 8 re-review Mi1: the component makes a new controller (another
+  // view, inbox or bindings) while the old one's write is pending. The old
+  // write settling forgets only that write, not the new controller's.
+  test('a replaced controller settling its write leaves the new controller’s write', async ({
+    assert,
+  }) => {
+    at('/notifications')
+    const t = make()
+    const pending: Array<() => void> = []
+    // The component's state, as the React and Vue lists keep it.
+    let written: { href: string; from: string } | null = null
+    const create = () =>
+      createListPageController({
+        view: t.view,
+        inbox: t.client.inbox,
+        bindings: { setUrl: () => new Promise<void>((resolve) => pending.push(resolve)) },
+        root: () => t.root,
+        sentinel: () => null,
+        settings: () => t.settings,
+        onWritten: (next, forgotten) => {
+          if (forgotten === undefined || written === forgotten) written = next
+        },
+      })
+    create().writeScope(UNREAD)
+    create().writeScope({ filter: 'archived', tab: null, category: null })
+    pending[0]()
+    await tick()
+    assert.deepEqual(written, { href: '/notifications?filter=archived', from: '/notifications' })
+    pending[1]()
+    await tick()
+    assert.isNull(written)
+  })
+
   test('a setUrl that returns nothing keeps the write until the address moves', async ({
     assert,
   }) => {
