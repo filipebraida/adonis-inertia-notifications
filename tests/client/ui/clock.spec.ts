@@ -65,7 +65,7 @@ test.group('createMinuteClock', (group) => {
     assert.equal(timers.live.size, 0)
   })
 
-  test('subscribe re-reads the time without calling the listener: read the snapshot after it', ({
+  test('subscribe re-reads the time without calling the listener at once: read the snapshot after it', ({
     assert,
   }) => {
     let time = 1_000_000
@@ -76,6 +76,29 @@ test.group('createMinuteClock', (group) => {
     assert.equal(calls, 0)
     assert.equal(clock.getSnapshot(), 1_200_000)
     off()
+  })
+
+  // Fails if a consumer that does not read again after subscribing keeps
+  // showing the time from before a hidden tab came back.
+  test('a subscribe that read a new time calls its listener after, once', async ({ assert }) => {
+    let time = 1_000_000
+    const clock = createMinuteClock(60_000, () => time)
+    time = 1_200_000
+    let calls = 0
+    const off = clock.subscribe(() => calls++)
+    await Promise.resolve()
+    assert.equal(calls, 1)
+    off()
+    // The same time: nothing changed, nobody is called.
+    const offSame = clock.subscribe(() => calls++)
+    await Promise.resolve()
+    assert.equal(calls, 1)
+    offSame()
+    // Unsubscribed before the call: not called.
+    time = 1_300_000
+    clock.subscribe(() => calls++)()
+    await Promise.resolve()
+    assert.equal(calls, 1)
   })
 
   test('the server snapshot is the time the clock read last', ({ assert }) => {

@@ -11,8 +11,9 @@ export type { ExternalStore }
 /**
  * A clock ticking each `interval` while some list subscribes: one timer for
  * every subscriber, stopped with the last one. A list that shows again reads
- * the current time at once: the first `subscribe` updates the snapshot
- * without calling any listener, so read `getSnapshot()` right after it.
+ * the current time at once: the first `subscribe` updates the snapshot, and
+ * calls that listener on a microtask when the time changed (a consumer that
+ * reads `getSnapshot()` right after subscribing has it already).
  * `now` is the time source (tests pass a fake one). The server snapshot is
  * the time last read; a server render passes a time of its own when it has
  * one (the page's `counts.at`).
@@ -30,7 +31,13 @@ export function createMinuteClock(
       listeners.add(listener)
       if (timer === undefined) {
         // A list that shows again reads the current time at once.
+        const before = current
         current = now()
+        if (current !== before) {
+          queueMicrotask(() => {
+            if (listeners.has(listener)) listener()
+          })
+        }
         timer = setInterval(() => {
           current = now()
           listeners.forEach((fn) => fn())

@@ -3,9 +3,10 @@
  * so the core never imports React (the Vue layer's `useExternalStore` reads
  * it too): a value with a change signal, read with `getSnapshot`
  * (`getServerSnapshot` on the server and while hydrating). `subscribe` may
- * change the snapshot without calling the listener (the minute clock reads
- * the time again), so a consumer reads `getSnapshot()` again right after
- * subscribing, as `useSyncExternalStore` does.
+ * change the snapshot (the minute clock reads the time again), so a consumer
+ * reads `getSnapshot()` again right after subscribing, as
+ * `useSyncExternalStore` does; the minute clock also calls the new listener
+ * on a microtask then, so one that forgets is late by a microtask only.
  */
 export interface ExternalStore<T> {
   subscribe(fn: () => void): () => void
