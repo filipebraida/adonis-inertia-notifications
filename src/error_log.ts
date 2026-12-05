@@ -15,6 +15,9 @@ const DATABASE_FIELDS = [
   'constraint',
 ] as const
 
+/** knex's message of a failed query: `<statement with its bindings> - <reason>`. */
+const KNEX_MESSAGE = /^\s*\(?\s*(select|insert|update|delete|with|create|alter|drop|truncate|pragma)\b[\s\S]* - /i
+
 /** The longest driver reason kept. */
 const MAX_REASON = 500
 
@@ -22,10 +25,15 @@ const MAX_REASON = 500
  * Whether `error` comes from the database driver, whose message knex
  * rewrites as `<statement with its bindings> - <reason>`: mysql2 (`sql`,
  * `sqlState`), pg (`severity` and `routine`) and SQLite (`SQLITE_*` codes,
- * `SqliteError`).
+ * `SqliteError`). Also any error whose message has knex's shape: a plain
+ * error raised while a query ran (pg's "Connection terminated
+ * unexpectedly", "Query read timeout") has no driver field, and knex
+ * prefixes its message with the statement all the same (Final re-review 2,
+ * m-1).
  */
 function isDatabaseError(error: Record<string, unknown>): boolean {
   return (
+    (typeof error.message === 'string' && KNEX_MESSAGE.test(error.message)) ||
     typeof error.sql === 'string' ||
     typeof error.sqlState === 'string' ||
     (typeof error.severity === 'string' && typeof error.routine === 'string') ||

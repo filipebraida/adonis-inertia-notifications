@@ -1522,6 +1522,31 @@ test.group('shareInbox | announcements', (group) => {
     assert.strictEqual((logged[0][0] as { err: unknown }).err, typo)
   })
 
+  // Final re-review 2, m-1. Fails if a connection-level error raised while
+  // a query runs (pg's "Connection terminated unexpectedly", "Query read
+  // timeout": no driver fields) is logged whole: knex still prefixes its
+  // message with the statement and its bindings.
+  test('a connection error during a query logs no statement', async ({ assert }) => {
+    const { manager } = await setup({ announcements: { audiences: {} } })
+    const dropped = new Error(
+      `select "audience" from "inbox_announcements" where "audience" in ('team:secret-param') - Connection terminated unexpectedly`
+    )
+    manager.resolveNotifiableUsing(() => {
+      throw dropped
+    })
+    const ctx = makeCtx({ auth: withUser() })
+    const logged: unknown[][] = []
+    ctx.logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof ctx.logger.error
+    assert.isNull(await resolve(shareInbox(ctx).inbox))
+    assert.lengthOf(logged, 1)
+    assert.notInclude(dump(logged), 'secret-param')
+    const err = (logged[0][0] as { err: Record<string, unknown> }).err
+    assert.equal(err.reason, 'Connection terminated unexpectedly')
+    assert.match(String(err.stack), /^\s+at /m)
+  })
+
   // Final re-review I-3. Fails if an app without announcements loses the
   // log it had in Stage 6: the driver's error, whole.
   test('announcements off: a failed read is logged whole, as before', async ({ assert }) => {

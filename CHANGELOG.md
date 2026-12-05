@@ -311,7 +311,9 @@ items carry no new key. See [Announcements](README.md#announcements).
 - **Logs**: with announcements on, a failed broadcast count or shared
   prop logs a database error without its statement and bindings (the
   stored audiences among them): its name, codes, schema names, the
-  driver's reason and the stack's frames. Any other error (a resolver's,
+  driver's reason and the stack's frames; so does any error whose message
+  has knex's `<statement> - <reason>` shape (a connection dropped or timed
+  out during a query carries no driver field). Any other error (a resolver's,
   the transport's) is logged whole, and with announcements off every
   error is, as before. An error `GET /` or `inbox.page()` throws reaches
   the app's exception handler unchanged.
