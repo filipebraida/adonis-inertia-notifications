@@ -430,6 +430,32 @@ test.group('announcements | who sees what', (group) => {
     assert.isAbove(most, 1)
   })
 
+  // Final re-review m-1. Fails if a call that timed out frees its place
+  // while it still runs (a hanging team service: all 40 calls pending at
+  // once) or if one read waits ceil(40 / 8) × audienceTimeout.
+  test('a hanging audience: at most 8 calls ever run, and a read waits audienceTimeout in all', async ({
+    assert,
+  }) => {
+    const warnings: Array<Record<string, unknown>> = []
+    const logger = { warn: (fields: Record<string, unknown>) => warnings.push(fields) }
+    let started = 0
+    const config: Record<string, InboxAudience> = {
+      team: () => {
+        started++
+        return new Promise<boolean>(() => {})
+      },
+    }
+    const stored = Array.from({ length: 40 }, (_, i) => `team:${i}`)
+    const begun = Date.now()
+    const seen = await evaluateAudiences(stored, config, me, logger as never, undefined, {
+      timeout: 100,
+    })
+    assert.isBelow(Date.now() - begun, 300)
+    assert.deepEqual(seen, [])
+    assert.isAtMost(started, AUDIENCE_CONCURRENCY)
+    assert.lengthOf(warnings, 40)
+  })
+
   // Final review A, m-1 (decision 4: the end is exact). Fails if the end
   // loses its milliseconds (SQLite and MySQL kept whole seconds, so the
   // announcement went up to a second early) or `nextExpiry` names another

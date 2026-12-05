@@ -1951,12 +1951,12 @@ notification by `InboxItem.announcement` (`true`) and reads its end from
 
 **Configuration.** `announcements` is `false` (or absent) by default.
 
-| Option            | Default | What it does                                                                                                                                                                                                                                                        |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audiences`       | `{}`    | Named predicates: `(owner, ...params) => boolean \| Promise<boolean>`. A name is 1 to 100 characters, without `:` or `,`, and not a name of `Object.prototype` (`constructor`, ...).                                                                                |
-| `broadcast`       | `false` | Tell the open tabs in real time (needs `@adonisjs/transmit`, see [Realtime](#real-time-of-announcements)). Off, an open tab shows a new announcement on its next page, or on a counts read whose newest entry it is (see [Real time](#real-time-of-announcements)). |
-| `spread`          | `1000`  | Whole milliseconds, 0 to 60 000: each tab waits a random time up to this before it fetches an announcement told in real time, and before it reads the counts again after one ended.                                                                                 |
-| `audienceTimeout` | `1000`  | Whole milliseconds, 1 to 60 000: how long one call of an audience may take. One that has not answered by then hides its announcements from that person for that read, as one that throws, and is logged the same way; its late answer is dropped.                   |
+| Option            | Default | What it does                                                                                                                                                                                                                                                                                       |
+| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audiences`       | `{}`    | Named predicates: `(owner, ...params) => boolean \| Promise<boolean>`. A name is 1 to 100 characters, without `:` or `,`, and not a name of `Object.prototype` (`constructor`, ...).                                                                                                               |
+| `broadcast`       | `false` | Tell the open tabs in real time (needs `@adonisjs/transmit`, see [Realtime](#real-time-of-announcements)). Off, an open tab shows a new announcement on its next page, or on a counts read whose newest entry it is (see [Real time](#real-time-of-announcements)).                                |
+| `spread`          | `1000`  | Whole milliseconds, 0 to 60 000: each tab waits a random time up to this before it fetches an announcement told in real time, and before it reads the counts again after one ended.                                                                                                                |
+| `audienceTimeout` | `1000`  | Whole milliseconds, 1 to 60 000: how long the audience calls of one read may take, all of them together. A call that has not answered by then (or not started) hides its announcements from that person for that read, as one that throws, and is logged the same way; its late answer is dropped. |
 
 `announcementsTable` and `announcementStatesTable` (at the top of the
 config, like `digestTable`) name the two tables; the migrations hardcode
@@ -2061,8 +2061,11 @@ above.
   realtime message) calls each audience of the live announcements once,
   not once per announcement: each distinct name **with its parameters**
   (`team:42`, `team:43`) is one call, so parameters per person or per team
-  multiply the calls of every read. At most 8 run at once, each bounded by
-  `audienceTimeout`. Keep it cheap: one read of the user, not a query per
+  multiply the calls of every read. At most 8 run at once (a call that
+  timed out keeps its place: no call starts after the time is up), and
+  `audienceTimeout` bounds all the calls of one read together: a read
+  never waits longer for its audiences, and the calls not answered (or
+  not started) by then hide their announcements. Keep it cheap: one read of the user, not a query per
   call of a loop, and nothing slow (the reference gives the same warning).
 - **Transactions.** The counts that go with a realtime message read the
   scope too. When a notification is stored in a nested transaction of

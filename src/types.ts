@@ -326,10 +326,11 @@ export interface InboxAnnouncementsConfig {
    */
   spread?: number
   /**
-   * How long one call of an audience may take, in milliseconds (1 to
-   * 60000). One that has not answered by then hides its announcements
-   * from that owner for that read, as one that throws, and is logged; its
-   * late answer is dropped. Defaults to 1000.
+   * How long the audience calls of one read may take, all of them
+   * together, in milliseconds (1 to 60000). A call that has not answered
+   * (or not started) by then hides its announcements from that owner for
+   * that read, as one that throws, and is logged; its late answer is
+   * dropped. Defaults to 1000.
    */
   audienceTimeout?: number
 }

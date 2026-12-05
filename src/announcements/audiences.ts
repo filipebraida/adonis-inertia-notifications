@@ -123,22 +123,6 @@ export const DEFAULT_AUDIENCE_TIMEOUT = 1000
 const TIMED_OUT = Symbol('timed out')
 
 /**
- * `answer`, or `TIMED_OUT` once `ms` passed first; the timer is cleared
- * either way, and an answer after it is dropped.
- */
-async function within<T>(answer: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const bound = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms)
-  })
-  try {
-    return await Promise.race([answer, bound])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
  * Logs with identifiers only (never the parameters), once per name and
  * failure when given a once-log; a logger that throws is swallowed.
  */
@@ -160,9 +144,13 @@ function warn(
 /**
  * The stored audiences (each once) that include `owner`, by calling each
  * one's predicate of the config once, `AUDIENCE_CONCURRENCY` at a time,
- * each within `timeout` ms. Fails closed (decision 2): an audience whose
- * name is no longer in the config, whose predicate throws, does not answer
- * within `timeout` (its late answer is dropped), or answers anything but
+ * all of them within `timeout` ms together (Final re-review m-1): once it
+ * passed, a call still running is no longer waited for and no call is
+ * started, so a hanging predicate never has more than
+ * `AUDIENCE_CONCURRENCY` calls running and a read never waits longer.
+ * Fails closed (decision 2): an audience whose name is no longer in the
+ * config, whose predicate throws, has not answered (or not started) when
+ * `timeout` passed (a late answer is dropped), or answers anything but
  * `true` or `false` (`'true'`, `1`, `undefined`) does not include the
  * owner, and is logged as a `warn` with the audience's name and the owner
  * only, never its parameters: once an hour per name and way of failing
@@ -178,6 +166,15 @@ export async function evaluateAudiences(
 ): Promise<string[]> {
   const timeout = options.timeout ?? DEFAULT_AUDIENCE_TIMEOUT
   const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
+  // One bound for every call of this evaluation.
+  let expired = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true
+      resolve(TIMED_OUT)
+    }, timeout)
+  })
   const check = async (audience: string): Promise<string | null> => {
     const { name, params } = parseAudience(audience)
     if (!Object.hasOwn(audiences, name) || typeof audiences[name] !== 'function') {
@@ -190,14 +187,16 @@ export async function evaluateAudiences(
       )
       return null
     }
-    let included: unknown
+    let included: unknown = TIMED_OUT
     try {
       // Called inside the promise, so a predicate that throws at once
-      // rejects it like one that rejects.
-      included = await within(
-        new Promise<unknown>((resolve) => resolve(audiences[name](who, ...params))),
-        timeout
-      )
+      // rejects it like one that rejects; not called once the bound passed.
+      if (!expired) {
+        included = await Promise.race([
+          new Promise<unknown>((resolve) => resolve(audiences[name](who, ...params))),
+          bound,
+        ])
+      }
     } catch {
       warn(
         logger,
@@ -239,8 +238,12 @@ export async function evaluateAudiences(
       results[index] = await check(queue[index])
     }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(AUDIENCE_CONCURRENCY, queue.length) }, () => worker())
-  )
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(AUDIENCE_CONCURRENCY, queue.length) }, () => worker())
+    )
+  } finally {
+    clearTimeout(timer)
+  }
   return results.filter((audience): audience is string => audience !== null)
 }

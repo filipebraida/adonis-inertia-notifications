@@ -184,7 +184,10 @@ items carry no new key. See [Announcements](README.md#announcements).
   `audienceTimeout` (the late answer is dropped), another answer or a name
   gone from the config hides it, logged once an hour per audience and
   failure, with identifiers only. Each distinct audience with its
-  parameters is called once per read entry point, at most 8 at once; the
+  parameters is called once per read entry point, at most 8 running at
+  once, and `audienceTimeout` bounds all the calls of one read together
+  (no call starts after it, so a hanging predicate never has more than 8
+  calls running); the
   arrivals of the snoozes a read wakes count with that read's scope, and
   `inbox:unsnooze` builds one per owner.
 - **Reads**: the lists, counts, revision, shared prop, `inbox.page()`,

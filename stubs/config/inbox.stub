@@ -185,7 +185,8 @@ export default defineConfig({
   // owner belongs to it, given the parameters it was published with
   // (team:42 gives '42'); anything but true hides the announcement. It
   // runs on every read, jobs included, so it loads what it needs itself.
-  // A call that has not answered within audienceTimeout ms hides it too.
+  // A call not answered within audienceTimeout ms (all the calls of one
+  // read together) hides it too.
   // broadcast tells the open tabs at once (each waits up to spread ms).
   // Off by default.
   // announcements: {
