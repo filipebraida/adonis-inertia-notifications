@@ -287,3 +287,23 @@ To tell Stage 8 changes from earlier ones, `dd819e0` was built in a third detach
 - **Library:** both library worktrees (`d3fd3f3`, `dd819e0`) were removed and pruned.
 - **Scratch files:** the VAPID files, the Vite cache and the raw Chromium profiles were deleted.
 - **Shared trees:** nothing of the author's (the dev server on 3333, the containers, the old test processes) was touched. The only change to the shared trees is this folder.
+
+## Re-check after the final fixes
+
+**What ran.** Library commit `6e905a1` (`feat/kit-adoption`: D-1 `9712408`, D-2 `fafd1c0`, m5 `a2c6719`, m3 `b7d58a4`, m1/m4 `10f83d9`, F-1/F-2/F-3 `6e905a1`), from a detached worktree of that commit (`pnpm install --frozen-lockfile`, `pnpm build`), the example from that worktree (`npm run pack:lib`, `npm install`, `npm run setup`) on :3351 with the same harness-only edits as above (`/e2e/send`, `window.__e2eRouter`, the init options, `encryptHistory` from `E2E_ENCRYPT_HISTORY`). Kit `e579a64` in its own detached worktree, the final library injected (`diff -rq` against the worktree's `build/`: identical, apart from `bin/` and `tests/`, which the package does not publish), against `app_test` on 127.0.0.1:5440 and Redis on 6390, settings on the command line. Same Chromium 155 and Playwright 1.64.1. 2026-12-05, 09:28–09:36 UTC. The scripts are the committed ones, run unchanged from a scratch copy; their logs were not kept.
+
+| Check | Before (above) | After the final fixes |
+|---|---|---|
+| D-1 Vue, preserveState visit right after a tab click (`probe-m7c.mjs`), plain history | 7/10 stuck | **0/15** stuck (5 + 10 rounds); every round ends with the address, `history.state` and the list on All, and Unread clicked again works |
+| D-1 Vue, the same with history encryption | 2/10 stuck | **0/10** stuck |
+| D-1 Vue, `router.reload()` right after a tab click (`probe-m7d.mjs`) | 7/16 disagree | **0/16** plain, **0/16** encrypted (each round: address and list both on Unread) |
+| D-1 React, kit `k8-kit.mjs` K1 | 2/5 en, 2/5 pt | **0/5 en, 0/5 pt** (K1 and K2: 6/6) |
+| D-2 pt-BR → en without a reload (`probe-locale.mjs`) | texts stayed pt-BR | **English every time**, on `/notifications` and `/`, two round trips each; no Vue warning |
+| V6 (`v6-locale-zone.mjs`) | 5/6 (D-2) | **6/6**; pt-BR now also says "Agora mesmo" and "Ver" (F-1) |
+| V4 list page (`v4-list-page.mjs`) | plain 8 + 1 failure, encrypted 9 | **9/9 plain, 9/9 encrypted** (the scroll-restoration observation stays recorded as N/A) |
+| V7 flush / V8 hidden tab (`v7-v8-raw.mjs`) | 5/5 | **5/5** |
+| F-3 HMR port | 24678 without `VITE_HMR_PORT` | `npm run dev` with `VITE_HMR_PORT` only in `.env` (from `.env.example`, nothing on the command line): Vite listened on **24691**, nothing on 24678 |
+
+**Not re-checked here:** V1–V3, V5, V7 (Playwright part) and the review extras; the kit's Stage 1–7 suites (only `k8-kit.mjs`); F-2 in a browser (a functional test in the example covers it: the server-rendered form carries `_csrf` and signs in without the XSRF header).
+
+**Clean-up:** every server and Chromium stopped; `app_test` re-prepared (`db:prepare-test`); the kit worktree restored, its `apps/web/build` deleted, both worktrees removed and pruned; no container started.
