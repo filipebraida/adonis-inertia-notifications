@@ -266,7 +266,8 @@ export interface ListPageOptions {
    * The url this list just wrote and the address it replaced (Inertia
    * writes it to the history a moment later: until the address bar moves
    * away from `from`, `href` is the page's url), or `null` once back or
-   * forward moved the page.
+   * forward moved the page, or once the bindings' `setUrl` settled (the
+   * write is over, written or dropped: the address bar is the url again).
    */
   onWritten: (written: { href: string; from: string } | null) => void
 }
@@ -339,6 +340,9 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
   // The page's path at its last render: a history entry of another page is
   // that page's business.
   let ownPath: string | null = null
+  // The last write not yet over (`setUrl`'s promise): only it is forgotten
+  // when it settles, never a newer one.
+  let lastWrite: WrittenUrl | null = null
 
   const focusFirst = () => {
     const element = root()
@@ -357,6 +361,7 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
         if (!settings().syncUrl) return
         const current = locationUrl()
         if (pathOf(current) !== ownPath) return
+        lastWrite = null
         opts.onWritten(null)
         const live = view.store.getSnapshot()
         const target = listScope(current, inbox.store.getSnapshot())
@@ -429,10 +434,26 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
       const href = `${listHref(scope, current, pageName)}${window.location.hash}`
       // Called on the bindings: an app's bindings may be a class instance.
-      if (opts.bindings.setUrl) opts.bindings.setUrl(href, { replace: !push })
-      else if (push) window.history.pushState(window.history.state, '', href)
-      else window.history.replaceState(window.history.state, '', href)
-      opts.onWritten({ href, from: current })
+      const done = opts.bindings.setUrl
+        ? opts.bindings.setUrl(href, { replace: !push })
+        : push
+          ? window.history.pushState(window.history.state, '', href)
+          : window.history.replaceState(window.history.state, '', href)
+      const written = { href, from: current }
+      lastWrite = written
+      opts.onWritten(written)
+      // Once the write is over (written, or dropped by Inertia for a newer
+      // visit, which leaves the address where it was), the address bar is
+      // the page's url again: the list follows it rather than a write that
+      // never landed.
+      if (done && typeof done.then === 'function') {
+        const over = () => {
+          if (lastWrite !== written) return
+          lastWrite = null
+          opts.onWritten(null)
+        }
+        void done.then(over, over)
+      }
     },
 
     observeSentinel() {

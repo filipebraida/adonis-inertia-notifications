@@ -1176,6 +1176,43 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.deepEqual(m.current(), ['all', 'category:'])
   })
 
+  // Stage 8 browser evidence D-1: a preserveState visit (or `router.reload()`)
+  // that Inertia runs before it wrote the list's own address makes it drop
+  // that write, so the address stays where it was. Once the write is over,
+  // the list shows what the address says, and the tab works again.
+  test(`${fw.name}: a write a newer visit superseded: the list follows the address, and the tab works again`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const ctx = await boot(fw, { setUrl: false })
+    const dropped: Array<() => void> = []
+    ctx.bindings.setUrl = (url, opts = {}) => {
+      ctx.urlCalls.push([url, opts.replace === true])
+      return new Promise<void>((resolve) => dropped.push(resolve))
+    }
+    const m = await mount(fw)
+    await settle()
+    await click(m.tab('unread'))
+    await settle()
+    assert.deepEqual(m.current(), ['unread', 'category:'])
+    // The newer visit: its page (the same address) renders, then its event.
+    await revisit(ctx, m)
+    // Inertia drops the list's visit and calls its onFinish.
+    await fw.act(() => dropped[0]())
+    await settle()
+    assert.equal(here(), '/notifications')
+    assert.deepEqual(m.current(), ['all', 'category:'])
+    assert.equal(view().filter, 'all')
+    // Clicking Unread again writes the address again.
+    await click(m.tab('unread'))
+    await settle()
+    assert.deepEqual(ctx.urlCalls, [
+      ['/notifications?filter=unread', false],
+      ['/notifications?filter=unread', false],
+    ])
+    assert.deepEqual(m.current(), ['unread', 'category:'])
+  })
+
   test(`${fw.name}: a visit to the same page with other query params and its first page: the url’s scope`, async ({
     assert,
   }) => {

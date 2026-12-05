@@ -206,11 +206,37 @@ test.group('createInertiaBindings', () => {
     const { router, bindings } = setup()
     bindings.setUrl!('/notifications?filter=unread')
     bindings.setUrl!('/notifications', { replace: true })
-    assert.deepEqual(router.clientVisits, [
+    // Each with its `onFinish` (the next test), left out here.
+    const visits = router.clientVisits.map(([kind, params]) => {
+      const { onFinish, ...rest } = params as { onFinish: unknown }
+      assert.isFunction(onFinish)
+      return [kind, rest]
+    })
+    assert.deepEqual(visits, [
       ['push', { url: '/notifications?filter=unread', preserveScroll: true, preserveState: true }],
       ['replace', { url: '/notifications', preserveScroll: true, preserveState: true }],
     ])
     assert.lengthOf(router.visits, 0)
+  })
+
+  // Stage 8 browser evidence D-1: Inertia drops a client-side visit that a
+  // newer visit superseded (`Page.set` checks its component id), and calls
+  // its `onFinish` either way. The list learns from this promise that the
+  // write is over, written or dropped.
+  test('setUrl settles once Inertia finished the client-side visit, applied or dropped', async ({
+    assert,
+  }) => {
+    const { router, bindings } = setup()
+    let settled = false
+    const done = bindings.setUrl!('/notifications?filter=unread')
+    assert.instanceOf(done, Promise)
+    void done!.then(() => (settled = true))
+    await Promise.resolve()
+    assert.isFalse(settled)
+    const params = router.clientVisits[0][1] as { onFinish?: () => void }
+    params.onFinish!()
+    await Promise.resolve()
+    assert.isTrue(settled)
   })
 
   test('onPage reports a visit answered from the prefetch cache with replace (no start, no navigate) as cached', ({

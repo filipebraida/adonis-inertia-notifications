@@ -176,6 +176,15 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   check, the snooze times, the busy timer, the hours editor's delayed save)
   moved into the shared client core, which both clients use. React's
   behaviour is unchanged.
+- **Fix, the list page's url (React and Vue):** after a tab or chip click,
+  a `preserveState` visit or `router.reload()` that Inertia ran before
+  writing the list's own address made Inertia drop that write; the list
+  stayed on the clicked tab while the address kept the old one, and
+  clicking the tab again did nothing. `InertiaBindings.setUrl` may now
+  return a promise that settles once Inertia is done with the visit
+  (written or dropped; the built-in bindings do), and from then on the
+  list follows the address bar. Bindings whose `setUrl` returns nothing
+  keep the previous rule.
 - **Fix, `node ace configure`:** it threw "Cannot read properties of
   undefined (reading 'get')" before publishing a migration in a real app
   (ace does not boot the app for `configure`, so its config is not

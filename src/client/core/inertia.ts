@@ -85,8 +85,14 @@ export interface InertiaBindings {
    * page's props, its state and the scroll, and stores the entry in the
    * history the way Inertia restores it on back and forward. Optional:
    * bindings without it leave the url to `history.replaceState`.
+   *
+   * May return a promise that settles once the visit is over: written to
+   * the address bar, or dropped because a newer visit superseded it
+   * (Inertia then leaves the address alone). From then on the list page
+   * takes the address bar as its url again. Without one, the list counts
+   * its write until the address bar moves.
    */
-  setUrl?(url: string, opts?: { replace?: boolean }): void
+  setUrl?(url: string, opts?: { replace?: boolean }): void | Promise<void>
   /**
    * `opts.signal` aborts the request (the inbox's timeout); bindings that
    * cannot abort may ignore it: the caller stops waiting anyway. `data` is
@@ -127,6 +133,14 @@ interface CancelableEvent<D> {
  * shapes to keep the adapter type-checked. Apps resolving with `bundler`
  * still see the real types on the public signature.
  */
+interface ClientVisitParams {
+  url: string
+  preserveScroll: boolean
+  preserveState: boolean
+  /** Called once the visit is over, also when a newer visit made Inertia drop it. */
+  onFinish: () => void
+}
+
 interface RouterLike {
   on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
   // A callback returning `false` makes Inertia call preventDefault()
@@ -157,8 +171,8 @@ interface RouterLike {
       onFinish?: () => void
     }
   ): void
-  push(params: { url: string; preserveScroll: boolean; preserveState: boolean }): void
-  replace(params: { url: string; preserveScroll: boolean; preserveState: boolean }): void
+  push(params: ClientVisitParams): void
+  replace(params: ClientVisitParams): void
 }
 
 interface HttpLike {
@@ -421,9 +435,15 @@ export function createInertiaBindings(
     setUrl(url, opts = {}) {
       // A client-side visit: no request, the same props (the inbox's
       // shared prop keeps its identity, so the store ignores it).
-      const params = { url, preserveScroll: true, preserveState: true }
-      if (opts.replace) router.replace(params)
-      else router.push(params)
+      // Inertia queues it and, when a newer visit supersedes it before it
+      // is written (`Page.set`), drops it without touching the address; it
+      // calls `onFinish` in both cases, after the history write when there
+      // is one.
+      return new Promise<void>((resolve) => {
+        const params = { url, preserveScroll: true, preserveState: true, onFinish: () => resolve() }
+        if (opts.replace) router.replace(params)
+        else router.push(params)
+      })
     },
 
     async request(method, url, data, headers = {}, opts = {}) {

@@ -372,6 +372,57 @@ test.group('list page controller', (group) => {
     assert.deepEqual(bindings.written, ['/notifications?filter=unread'])
   })
 
+  // Stage 8 browser evidence D-1: Inertia drops the list's client-side visit
+  // when a newer visit (a preserveState visit, `router.reload()`) supersedes
+  // it, so the address never leaves `from`. The write is over once
+  // `setUrl`'s promise settles: the address is the page's url again.
+  test('a write that settles is forgotten, written or dropped; a newer write outlives an older one', async ({
+    assert,
+  }) => {
+    at('/notifications')
+    const t = make()
+    const pending: Array<() => void> = []
+    const controller = createListPageController({
+      view: t.view,
+      inbox: t.client.inbox,
+      bindings: { setUrl: () => new Promise<void>((resolve) => pending.push(resolve)) },
+      root: () => t.root,
+      sentinel: () => null,
+      settings: () => t.settings,
+      onWritten: (w) => t.written.push(w),
+    })
+    // Dropped: the address stays where it was.
+    controller.writeScope(UNREAD)
+    assert.deepEqual(t.written, [{ href: '/notifications?filter=unread', from: '/notifications' }])
+    pending[0]()
+    await tick()
+    assert.deepEqual(t.written.at(-1), null)
+    assert.equal(here(), '/notifications')
+
+    // Two writes in a row: the first one settling leaves the second.
+    controller.writeScope(UNREAD)
+    controller.writeScope({ filter: 'archived', tab: null, category: null })
+    pending[1]()
+    await tick()
+    assert.deepEqual(t.written.at(-1), {
+      href: '/notifications?filter=archived',
+      from: '/notifications',
+    })
+    pending[2]()
+    await tick()
+    assert.deepEqual(t.written.at(-1), null)
+  })
+
+  test('a setUrl that returns nothing keeps the write until the address moves', async ({
+    assert,
+  }) => {
+    at('/notifications')
+    const t = make()
+    t.controller.writeScope(UNREAD)
+    await tick()
+    assert.deepEqual(t.written, [{ href: '/notifications?filter=unread', from: '/notifications' }])
+  })
+
   // Task 1 review m7: branches only the React tests pinned.
   test('navigated() brings a list scrolled past its top back to it, and only then', ({
     assert,
