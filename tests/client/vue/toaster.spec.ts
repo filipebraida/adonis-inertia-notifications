@@ -177,6 +177,29 @@ test.group('Vue Toaster', (group) => {
     within(item('Global')).getByTestId('global-cloud')
   })
 
+  // Review m2: fails if a React forwardRef/memo icon (lucide-react's are `{ $$typeof,
+  // render }`) from a resolver set for the React side is run by Vue as a component.
+  test('a React forwardRef or memo icon from a resolver keeps the built-in icon', async ({
+    assert,
+  }) => {
+    boot()
+    let rendered = 0
+    const forwardRef = {
+      $$typeof: Symbol.for('react.forward_ref'),
+      render: () => {
+        rendered++
+        return null
+      },
+    }
+    setIconResolver(() => forwardRef)
+    mount()
+    toast.error('Oops', { duration: null })
+    await flush()
+    const dismiss = within(item('Oops')).getByLabelText('Dismiss: Oops')
+    assert.isNotNull(dismiss.querySelector('svg path'))
+    assert.equal(rendered, 0)
+  })
+
   test('the iconResolver prop takes the place of the global resolver', async ({ assert }) => {
     boot()
     setIconResolver(() => h('i', { 'data-testid': 'global' }))

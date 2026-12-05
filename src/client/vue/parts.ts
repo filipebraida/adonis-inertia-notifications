@@ -30,12 +30,17 @@ export type VueIconResolver = (
 /** An icon given through an `icons` prop or a resolver. */
 export type IconValue = Component | VNode | string
 
-/** A Vue component: a function (functional component) or an options object. */
+/**
+ * A Vue component: a function (functional component) or an options object.
+ * Not a React element, `forwardRef` or `memo` object (`$$typeof`, with a
+ * `render` key of its own), which a resolver set for React may hand out.
+ */
 const isComponent = (value: unknown): value is Component =>
   typeof value === 'function' ||
   (typeof value === 'object' &&
     value !== null &&
     !isVNode(value) &&
+    !('$$typeof' in value) &&
     ('setup' in value || 'render' in value || 'template' in value || 'functional' in value))
 
 /**
