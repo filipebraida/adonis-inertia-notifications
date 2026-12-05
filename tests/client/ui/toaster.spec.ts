@@ -12,12 +12,13 @@ import {
   dismissLabel,
   hotkeyLabel,
   regionLabel,
+  toastTypeWords,
   toastsByPosition,
   typeLabel,
   type ToasterController,
   type ToasterSettings,
 } from '../../../src/client/ui/toaster.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import { formatTranslation, setTranslations } from '../../../src/client/ui/translations.ts'
 import { fakeClock } from '../helpers.ts'
 
 // Captured before any test swaps the globals: happy-dom's MutationObserver
@@ -1045,4 +1046,25 @@ test('the fake timers never run ahead of the real clock', ({ assert }) => {
     timers.restore()
   }
   assert.isAtMost(faked, Date.now())
+})
+
+test.group('toastTypeWords', () => {
+  test('the type words of a table, by type; nothing without any', ({ assert }) => {
+    assert.isUndefined(toastTypeWords(undefined))
+    assert.isUndefined(toastTypeWords({ toast_dismiss: 'Close' }))
+    assert.deepEqual(
+      toastTypeWords({
+        toast_type_success: 'Pronto',
+        toast_type_error: 'Erro',
+        toast_type_warning: undefined,
+        toast_dismiss: 'Fechar',
+      }),
+      { success: 'Pronto', error: 'Erro' }
+    )
+  })
+
+  test('a function value is formatted as the table formats it', ({ assert }) => {
+    const words = toastTypeWords({ toast_type_info: () => 'Info' })
+    assert.deepEqual(words, { info: formatTranslation(() => 'Info', {}) })
+  })
 })

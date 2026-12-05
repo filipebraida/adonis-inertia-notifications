@@ -7,7 +7,7 @@ import {
   type PreferencesState,
   type PreferencesStore,
 } from '../core/preferences_store.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { useLocale } from './notifications_provider.js'
 import { useSharedState } from './use_notifications.js'
 

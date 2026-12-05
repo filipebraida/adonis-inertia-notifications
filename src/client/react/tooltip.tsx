@@ -10,7 +10,7 @@ import {
 } from 'react'
 
 import { createInboxTooltip, supportsPopover, type InboxTooltip } from '../ui/overlay.js'
-import * as styles from './classes.js'
+import * as styles from '../ui/classes.js'
 
 export interface TooltipProps {
   /** The control's name, such as "Archive". */

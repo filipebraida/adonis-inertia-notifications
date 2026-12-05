@@ -1,12 +1,13 @@
-import { InboxHttp } from '../core/http.js'
-import { createInboxApi } from '../core/inbox_store.js'
-import type { InertiaBindings } from '../core/inertia.js'
-import { getNotificationsClient, type NotificationsClient } from '../core/init.js'
-import { createPreferencesStore } from '../core/preferences_store.js'
-import { createPushStore } from '../core/push_store.js'
-import { createToastApi } from '../core/toast_store.js'
+import { InboxHttp } from './http.js'
+import { createInboxApi } from './inbox_store.js'
+import type { InertiaBindings } from './inertia.js'
+import { getNotificationsClient, type NotificationsClient } from './init.js'
+import { createPreferencesStore } from './preferences_store.js'
+import { createPushStore } from './push_store.js'
+import { createToastApi } from './toast_store.js'
 
-const MISSING_INIT =
+/** What a component reading the stores throws in a browser before `initNotifications`. */
+export const MISSING_INIT =
   '[adonis-inertia-notifications] call initNotifications() before createInertiaApp'
 
 /** What a hook needs from a client: its stores and the bindings `runAction` visits through. */

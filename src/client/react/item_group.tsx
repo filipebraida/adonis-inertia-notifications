@@ -12,11 +12,11 @@ import {
 
 import type { InboxItem } from '../../wire.js'
 import { ITEM_LABEL_KEYS, itemLabel, type InboxGroup } from '../ui/inbox_item.js'
-import * as styles from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import { sharedActionsOf } from '../core/bound_actions.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { NotificationItem, type NotificationItemProps } from './notification_item.js'
 import { useLabels, useLocale } from './notifications_provider.js'
-import { sharedActionsOf } from './use_notifications.js'
 
 /** A link or an action of a custom item (`renderItem`), which the list handles. */
 const CUSTOM_CONTROL = '[data-inbox-link], [data-inbox-action]'

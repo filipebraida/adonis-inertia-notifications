@@ -24,9 +24,9 @@ import {
   type HoursDays,
   type NotificationHoursLabels,
 } from '../ui/notification_hours.js'
-import * as styles from './classes.js'
-import type { PreferencesClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import type { PreferencesClasses } from '../ui/classes.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { usePreferences } from './use_preferences.js'
 

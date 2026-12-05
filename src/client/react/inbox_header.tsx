@@ -15,6 +15,7 @@ import {
 
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
+import { createAnnouncer } from '../ui/announcer.js'
 import { cn } from '../ui/cn.js'
 import {
   canArchiveAll,
@@ -36,9 +37,9 @@ import {
 } from '../ui/inbox_header.js'
 import { badgeText } from '../ui/notification_center.js'
 import { focusQuietly, holdQuietFocus, releaseQuietFocus, supportsPopover } from '../ui/overlay.js'
-import * as styles from './classes.js'
-import type { InboxHeaderClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import type { InboxHeaderClasses } from '../ui/classes.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { Tooltip } from './tooltip.js'
@@ -382,18 +383,12 @@ export function InboxHeader({
   const resumedText = t('resumed')
   const pausing = state.pauseOptions !== null
   const [announcement, setAnnouncement] = useState('')
-  const lastState = useRef<string | null>(null)
+  const [announcer] = useState(createAnnouncer)
   useEffect(() => {
     if (!hydrated || !pausing) return
-    const said = pausedText ?? resumedText
-    if (lastState.current === null) {
-      lastState.current = said
-      return
-    }
-    if (lastState.current === said) return
-    lastState.current = said
-    setAnnouncement(said)
-  }, [hydrated, pausing, pausedText, resumedText])
+    const said = announcer.next(pausedText ?? resumedText)
+    if (said !== null) setAnnouncement(said)
+  }, [announcer, hydrated, pausing, pausedText, resumedText])
 
   const rowProps: InboxHeaderRenderProps = {
     titleId: title,

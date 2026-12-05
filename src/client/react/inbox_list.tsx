@@ -20,6 +20,7 @@ import {
 import type { InboxItem } from '../../wire.js'
 import type { InboxApi, InboxState, InboxView } from '../core/inbox_store.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
+import { minuteClock, pageVisibility } from '../ui/clock.js'
 import { cn } from '../ui/cn.js'
 import { groupByDay } from '../ui/day_groups.js'
 import {
@@ -37,8 +38,8 @@ import {
   type ListKeyHandlers,
 } from '../ui/notification_center.js'
 import { createSeenTracker, type SeenTracker } from '../ui/seen_tracker.js'
-import * as styles from './classes.js'
-import type { NotificationCenterClasses, NotificationListClasses } from './classes.js'
+import * as styles from '../ui/classes.js'
+import type { NotificationCenterClasses, NotificationListClasses } from '../ui/classes.js'
 import { ItemGroup } from './item_group.js'
 import type { NotificationItemProps } from './notification_item.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
@@ -79,36 +80,6 @@ export interface InboxListRenderProps {
 
 const subscribeNothing = () => () => {}
 
-/** One clock for every list on the page, ticking each minute while some list subscribes. */
-function createClock(interval = 60_000) {
-  const listeners = new Set<() => void>()
-  let now = Date.now()
-  let timer: ReturnType<typeof setInterval> | undefined
-  return {
-    subscribe(listener: () => void) {
-      listeners.add(listener)
-      if (timer === undefined) {
-        // A list that shows again reads the current time at once.
-        now = Date.now()
-        timer = setInterval(() => {
-          now = Date.now()
-          listeners.forEach((fn) => fn())
-        }, interval)
-      }
-      return () => {
-        listeners.delete(listener)
-        if (listeners.size === 0) {
-          clearInterval(timer)
-          timer = undefined
-        }
-      }
-    },
-    getSnapshot: () => now,
-  }
-}
-
-const clock = createClock()
-
 /**
  * The current time for the relative times of a list, updated each minute
  * while `active` (an open panel, a page on screen). Items start no timer.
@@ -118,22 +89,14 @@ const clock = createClock()
  */
 export function useMinuteClock(active: boolean, serverNow?: number): number {
   const getServerSnapshot = useCallback(
-    () => (serverNow === undefined ? clock.getSnapshot() : serverNow),
+    () => (serverNow === undefined ? minuteClock.getSnapshot() : serverNow),
     [serverNow]
   )
   return useSyncExternalStore(
-    active ? clock.subscribe : subscribeNothing,
-    clock.getSnapshot,
+    active ? minuteClock.subscribe : subscribeNothing,
+    minuteClock.getSnapshot,
     getServerSnapshot
   )
-}
-
-/** Whether the page is in front (`document.visibilityState`). */
-const pageVisible = () => document.visibilityState !== 'hidden'
-
-function subscribeVisibility(listener: () => void) {
-  document.addEventListener('visibilitychange', listener)
-  return () => document.removeEventListener('visibilitychange', listener)
 }
 
 /**
@@ -142,7 +105,7 @@ function subscribeVisibility(listener: () => void) {
  * server and while hydrating.
  */
 export function usePageVisible(): boolean {
-  return useSyncExternalStore(subscribeVisibility, pageVisible, () => true)
+  return useSyncExternalStore(pageVisibility.subscribe, pageVisibility.getSnapshot, () => true)
 }
 
 // ---- stable props ---------------------------------------------------------

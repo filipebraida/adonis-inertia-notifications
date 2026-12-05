@@ -3,7 +3,7 @@ import { useMemo, useRef, useSyncExternalStore } from 'react'
 
 import type { PushState, PushStore } from '../core/push_store.js'
 import { pushDeviceState, type PushDeviceState } from '../ui/push_device.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 
 /** Web push on this device, and the actions that change it. */
 export interface UsePush extends PushState {

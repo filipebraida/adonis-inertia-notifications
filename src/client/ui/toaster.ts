@@ -11,6 +11,7 @@ import {
   trans,
   type Translate,
   type TranslationKey,
+  type TranslationOverrides,
   type TranslationValue,
 } from './translations.js'
 
@@ -149,6 +150,28 @@ export function typeLabel(type: string, labels: ToasterSettings['typeLabels'] = 
   // A custom type is announced without a word, unless the app registered
   // a translation for it with `setTranslations`.
   return hasTranslation(key) ? trans(key) : ''
+}
+
+const TYPE_PREFIX = 'toast_type_'
+
+/**
+ * The type words of a table of translations (`toast_type_<type>`), by type:
+ * what a provider's `labels` add to a Toaster's `typeLabels`. `undefined`
+ * without a table or without any type word in it.
+ */
+export function toastTypeWords(
+  table: TranslationOverrides | undefined
+): Record<string, string> | undefined {
+  if (table === undefined) return undefined
+  let types: Record<string, string> | undefined
+  for (const key of Object.keys(table)) {
+    if (!key.startsWith(TYPE_PREFIX)) continue
+    const value = (table as Record<string, TranslationValue | undefined>)[key]
+    if (value === undefined) continue
+    types ??= {}
+    types[key.slice(TYPE_PREFIX.length)] = formatTranslation(value)
+  }
+  return types
 }
 
 /** The text screen readers announce for a toast, such as "Error: Payment failed. Your card was declined." */

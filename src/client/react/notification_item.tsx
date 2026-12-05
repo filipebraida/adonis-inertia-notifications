@@ -40,9 +40,10 @@ import {
   type SnoozeOption,
 } from '../ui/inbox_item.js'
 import { focusQuietly } from '../ui/overlay.js'
-import * as styles from './classes.js'
-import type { InboxClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import type { InboxClasses } from '../ui/classes.js'
+import { sharedActionsOf } from '../core/bound_actions.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import {
   ActionControl,
@@ -52,7 +53,6 @@ import {
   type ReactIconResolver,
 } from './parts.js'
 import { Tooltip } from './tooltip.js'
-import { sharedActionsOf } from './use_notifications.js'
 
 export interface NotificationItemProps {
   item: InboxItem

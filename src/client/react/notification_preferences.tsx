@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 import type { PreferencesResponse } from '../../wire.js'
+import { createAnnouncer } from '../ui/announcer.js'
 import { cn } from '../ui/cn.js'
 import {
   PREFERENCES_LABEL_KEYS,
@@ -34,10 +35,10 @@ import {
   NOTIFICATION_HOURS_LABEL_KEYS,
   type NotificationHoursLabels,
 } from '../ui/notification_hours.js'
-import * as styles from './classes.js'
-import type { PreferencesClasses } from './classes.js'
+import * as styles from '../ui/classes.js'
+import type { PreferencesClasses } from '../ui/classes.js'
 import { HoursEditor, useStandaloneHoursEditor } from './notification_hours_editor.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
 import { usePreferences } from './use_preferences.js'
@@ -155,17 +156,12 @@ function PushDeviceControl({
   // state the page arrived with: the first one seen is only remembered.
   const text = view?.text ?? null
   const [announcement, setAnnouncement] = useState('')
-  const lastText = useRef<string | null>(null)
+  const [announcer] = useState(createAnnouncer)
   useEffect(() => {
-    if (!hydrated || text === null) return
-    if (lastText.current === null) {
-      lastText.current = text
-      return
-    }
-    if (lastText.current === text) return
-    lastText.current = text
-    setAnnouncement(text)
-  }, [hydrated, text])
+    if (!hydrated) return
+    const said = announcer.next(text)
+    if (said !== null) setAnnouncement(said)
+  }, [announcer, hydrated, text])
 
   // "Active 5 minutes ago", against the store's estimate of the server's
   // clock, with its full date in the browser's zone. The list loads after

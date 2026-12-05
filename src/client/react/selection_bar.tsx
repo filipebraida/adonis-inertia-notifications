@@ -14,8 +14,8 @@ import {
   type InboxItemLabels,
   type SnoozeOption,
 } from '../ui/inbox_item.js'
-import * as styles from './classes.js'
-import type { InboxHeaderClasses } from './classes.js'
+import * as styles from '../ui/classes.js'
+import type { InboxHeaderClasses } from '../ui/classes.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { useNotifications } from './use_notifications.js'

@@ -24,19 +24,15 @@ import {
   createToasterController,
   dismissLabel,
   regionLabel,
+  toastTypeWords,
   toastsByPosition,
   typeLabel,
   type ToasterSettings,
 } from '../ui/toaster.js'
-import {
-  formatTranslation,
-  labelsFrom,
-  type TranslationOverrides,
-  type TranslationValue,
-} from '../ui/translations.js'
-import * as styles from './classes.js'
-import type { ToastClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import { formatTranslation, labelsFrom, type TranslationValue } from '../ui/translations.js'
+import * as styles from '../ui/classes.js'
+import type { ToastClasses } from '../ui/classes.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { useNotificationLabels, useTranslate } from './notifications_provider.js'
 import {
   ActionControl,
@@ -86,24 +82,6 @@ const TOASTER_LABEL_KEYS = {
   dismiss: 'toast_dismiss',
   count: 'toast_count',
 } as const
-
-const TYPE_PREFIX = 'toast_type_'
-
-/** The type words of a table of translations (`toast_type_<type>`), by type. */
-function providedTypes(
-  table: TranslationOverrides | undefined
-): Record<string, string> | undefined {
-  if (table === undefined) return undefined
-  let types: Record<string, string> | undefined
-  for (const key of Object.keys(table)) {
-    if (!key.startsWith(TYPE_PREFIX)) continue
-    const value = (table as Record<string, TranslationValue | undefined>)[key]
-    if (value === undefined) continue
-    types ??= {}
-    types[key.slice(TYPE_PREFIX.length)] = formatTranslation(value)
-  }
-  return types
-}
 
 export interface ToasterProps {
   /** Where toasts without a position of their own show. Defaults to `bottom-right`. */
@@ -240,7 +218,7 @@ export function Toaster({
   const translate = useTranslate()
   const labels = useMemo<ToasterLabels>(() => {
     const filled = labelsFrom(labelsProp, provided, TOASTER_LABEL_KEYS) ?? labelsProp
-    const types = providedTypes(provided)
+    const types = toastTypeWords(provided)
     return {
       ...filled,
       // The region's name is plain text: a translation value is resolved here.

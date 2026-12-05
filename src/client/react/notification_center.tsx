@@ -37,9 +37,9 @@ import {
   type InboxListLabels,
   type Placement,
 } from '../ui/notification_center.js'
-import * as styles from './classes.js'
-import type { NotificationCenterClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import type { NotificationCenterClasses } from '../ui/classes.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,

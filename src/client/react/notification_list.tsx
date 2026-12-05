@@ -21,9 +21,9 @@ import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_to
 import { cn } from '../ui/cn.js'
 import { listHref, listScope, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
 import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
-import * as styles from './classes.js'
-import type { NotificationListClasses } from './classes.js'
-import { resolveClientStores, type ClientStores } from './client.js'
+import * as styles from '../ui/classes.js'
+import type { NotificationListClasses } from '../ui/classes.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
