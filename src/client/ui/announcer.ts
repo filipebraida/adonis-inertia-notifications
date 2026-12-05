@@ -2,8 +2,11 @@
 // (a pause starting or ending, a push subscription changing), never the
 // state the page arrived with: the first state seen is only remembered.
 
-/** Remembers the last text seen and says which one to announce. */
-export interface Announcer {
+/**
+ * Remembers the last text seen and says which one to announce. Not the
+ * `Announcer` of `@inertiaui/vanilla` (the toaster's live regions).
+ */
+export interface ChangeAnnouncer {
   /**
    * The text to announce for this state: `null` for the first one seen, a
    * repeat of the last one, or `null` itself (nothing to say, not
@@ -12,7 +15,7 @@ export interface Announcer {
   next(text: string | null): string | null
 }
 
-export function createAnnouncer(): Announcer {
+export function createChangeAnnouncer(): ChangeAnnouncer {
   let last: string | null = null
   return {
     next(text) {

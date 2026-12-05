@@ -3,10 +3,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { InboxItem } from '../../wire.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
 import {
+  clearedSelection,
   pruneSelection,
   replacedSelection,
   selectionScopeKey,
-  toggledSelection,
+  toggledHeldSelection,
 } from '../ui/selection.js'
 import { useNotifications } from './use_notifications.js'
 
@@ -69,16 +70,13 @@ export function useSelection(view?: string, opts: { initial?: InboxViewInitial }
   }, [])
   const toggle = useCallback((id: string, checked: boolean) => {
     const { key: current, listed: ids, selectable } = latest.current
-    setHeld((prev) => {
-      const base = prev.key === current ? prev.ids : []
-      return { key: current, ids: toggledSelection(base, id, checked, ids, selectable) }
-    })
+    setHeld((prev) => toggledHeldSelection(prev, current, id, checked, ids, selectable))
   }, [])
   const select = useCallback(
     (checked: boolean, item: InboxItem) => toggle(item.id, checked),
     [toggle]
   )
-  const clear = useCallback(() => setHeld({ key: latest.current.key, ids: [] }), [])
+  const clear = useCallback(() => setHeld(clearedSelection(latest.current.key)), [])
 
   // Read during render by the list, so it follows the set (not a ref that
   // only updates after the commit).

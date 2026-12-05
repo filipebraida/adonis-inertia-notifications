@@ -10,7 +10,7 @@ import {
 } from 'react'
 
 import type { PreferencesResponse } from '../../wire.js'
-import { createAnnouncer } from '../ui/announcer.js'
+import { createChangeAnnouncer } from '../ui/announcer.js'
 import { cn } from '../ui/cn.js'
 import {
   PREFERENCES_LABEL_KEYS,
@@ -156,7 +156,7 @@ function PushDeviceControl({
   // state the page arrived with: the first one seen is only remembered.
   const text = view?.text ?? null
   const [announcement, setAnnouncement] = useState('')
-  const [announcer] = useState(createAnnouncer)
+  const [announcer] = useState(createChangeAnnouncer)
   useEffect(() => {
     if (!hydrated) return
     const said = announcer.next(text)

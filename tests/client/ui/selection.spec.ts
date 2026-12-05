@@ -1,9 +1,11 @@
 import { test } from '@japa/runner'
 
 import {
+  clearedSelection,
   pruneSelection,
   replacedSelection,
   selectionScopeKey,
+  toggledHeldSelection,
   toggledSelection,
 } from '../../../src/client/ui/selection.ts'
 
@@ -52,6 +54,20 @@ test.group('pruneSelection', () => {
     })
   })
 
+  test('an emptied selection is its own array: changing one leaves the others alone', ({
+    assert,
+  }) => {
+    const a = pruneSelection({ key: scope('all'), ids: ['a'] }, scope('unread'), listed, true)
+    const b = pruneSelection({ key: scope('all'), ids: ['b'] }, scope('unread'), listed, true)
+    assert.notStrictEqual(a.ids, b.ids)
+    ;(a.ids as string[]).push('a')
+    assert.deepEqual(b.ids, [])
+    assert.deepEqual(
+      pruneSelection({ key: scope('all'), ids: ['c'] }, scope('unread'), listed, true).ids,
+      []
+    )
+  })
+
   test('selectable: false empties it', ({ assert }) => {
     const held = { key: scope('all'), ids: ['a'] }
     assert.deepEqual(pruneSelection(held, scope('all'), listed, false), {
@@ -75,5 +91,31 @@ test.group('toggledSelection and replacedSelection', () => {
     assert.deepEqual(toggledSelection(['a'], 'b', true, listed, false), [])
     assert.deepEqual(replacedSelection(['c', 'x', 'a', 'c'], listed, true), ['c', 'a'])
     assert.deepEqual(replacedSelection(new Set(['a']), listed, false), [])
+  })
+})
+
+test.group('toggledHeldSelection and clearedSelection', () => {
+  const listed = new Set(['a', 'b', 'c'])
+
+  test('a toggle builds on the held ids of the same list', ({ assert }) => {
+    const held = { key: scope('all'), ids: ['a'] }
+    assert.deepEqual(toggledHeldSelection(held, scope('all'), 'b', true, listed, true), {
+      key: scope('all'),
+      ids: ['a', 'b'],
+    })
+  })
+
+  test('a toggle after a scope change starts from nothing, under the new key', ({ assert }) => {
+    const held = { key: scope('all'), ids: ['a'] }
+    assert.deepEqual(toggledHeldSelection(held, scope('unread'), 'b', true, listed, true), {
+      key: scope('unread'),
+      ids: ['b'],
+    })
+  })
+
+  test('cleared: nothing selected, under the given key, a new array each time', ({ assert }) => {
+    const a = clearedSelection(scope('all'))
+    assert.deepEqual(a, { key: scope('all'), ids: [] })
+    assert.notStrictEqual(clearedSelection(scope('all')).ids, a.ids)
   })
 })

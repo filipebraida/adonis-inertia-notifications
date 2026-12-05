@@ -2,16 +2,25 @@
 // `useSyncExternalStore`, a Vue `shallowRef`): one minute clock for the
 // relative times of every list on the page, and whether the page is in front.
 
-/** A value with a change signal, read with `getSnapshot`. */
-export interface ExternalStore<T> {
-  subscribe(listener: () => void): () => void
-  getSnapshot(): T
-}
+import type { ExternalStore } from '../core/store.js'
+
+/**
+ * A value with a change signal, read with `getSnapshot` (`getServerSnapshot`
+ * on the server and while hydrating). `subscribe` may change the snapshot
+ * without calling the listener (the clock reads the time again), so a
+ * consumer reads `getSnapshot()` again right after subscribing, as
+ * `useSyncExternalStore` does.
+ */
+export type { ExternalStore }
 
 /**
  * A clock ticking each `interval` while some list subscribes: one timer for
  * every subscriber, stopped with the last one. A list that shows again reads
- * the current time at once. `now` is the time source (tests pass a fake one).
+ * the current time at once: the first `subscribe` updates the snapshot
+ * without calling any listener, so read `getSnapshot()` right after it.
+ * `now` is the time source (tests pass a fake one). The server snapshot is
+ * the time last read; a server render passes a time of its own when it has
+ * one (the page's `counts.at`).
  */
 export function createMinuteClock(
   interval = 60_000,
@@ -41,6 +50,7 @@ export function createMinuteClock(
       }
     },
     getSnapshot: () => current,
+    getServerSnapshot: () => current,
   }
 }
 
@@ -50,7 +60,8 @@ export const minuteClock: ExternalStore<number> = createMinuteClock()
 /**
  * Whether the page is in front (`document.visibilityState`), for the minute
  * clock: a hidden tab starts no timer and reads the current time when it
- * shows again. Browser only: a server render reads its own value (`true`).
+ * shows again. `getSnapshot` reads `document` (browser only); the server
+ * snapshot, for a server render and the hydration of it, is `true`.
  */
 export const pageVisibility: ExternalStore<boolean> = {
   subscribe(listener: () => void) {
@@ -58,4 +69,5 @@ export const pageVisibility: ExternalStore<boolean> = {
     return () => document.removeEventListener('visibilitychange', listener)
   },
   getSnapshot: () => document.visibilityState !== 'hidden',
+  getServerSnapshot: () => true,
 }

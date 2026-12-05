@@ -65,13 +65,51 @@ test.group('createMinuteClock', (group) => {
     assert.equal(timers.live.size, 0)
   })
 
-  test('the shared clock is one store', ({ assert }) => {
-    assert.isFunction(minuteClock.subscribe)
-    assert.isNumber(minuteClock.getSnapshot())
+  test('subscribe re-reads the time without calling the listener: read the snapshot after it', ({
+    assert,
+  }) => {
+    let time = 1_000_000
+    const clock = createMinuteClock(60_000, () => time)
+    time = 1_200_000
+    let calls = 0
+    const off = clock.subscribe(() => calls++)
+    assert.equal(calls, 0)
+    assert.equal(clock.getSnapshot(), 1_200_000)
+    off()
+  })
+
+  test('the server snapshot is the time the clock read last', ({ assert }) => {
+    let time = 1_000_000
+    const clock = createMinuteClock(60_000, () => time)
+    time = 1_300_000
+    assert.equal(clock.getServerSnapshot(), 1_000_000)
+  })
+
+  test('the shared clock starts one interval with its first subscriber and stops with its last', ({
+    assert,
+  }) => {
+    const offA = minuteClock.subscribe(() => {})
+    const offB = minuteClock.subscribe(() => {})
+    assert.equal(timers.live.size, 1)
+    offA()
+    assert.equal(timers.live.size, 1)
+    offB()
+    assert.equal(timers.live.size, 0)
   })
 })
 
 test.group('pageVisibility', () => {
+  test('the server snapshot is visible, whatever the document says', ({ assert }) => {
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      assert.isTrue(pageVisibility.getServerSnapshot())
+    } finally {
+      if (descriptor) Object.defineProperty(document, 'visibilityState', descriptor)
+      else Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
   test('follows document.visibilityState and its event', ({ assert }) => {
     const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
     let state = 'visible'

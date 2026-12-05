@@ -174,12 +174,13 @@ function sameOptions(a: InitOptions, b: InitOptions) {
 }
 
 /**
- * Anything other than an object with a url is left alone rather than fed
- * to the store: a missing prop (a page that does not share it) carries no
- * information, while `null` is a logged-out page and clears the inbox.
+ * The prop as the client store reads it: an object with a url, or `null`
+ * (logged out). Anything else is left alone rather than fed to the store: a
+ * missing prop (a page that does not share it) carries no information,
+ * while `null` is a logged-out page and clears the inbox.
  */
-function readProp(
-  props: Record<string, unknown>,
+export function readInboxProp(
+  props: Record<string, unknown> | undefined,
   name: string
 ): InboxSharedProp | null | undefined {
   const value = props?.[name]
@@ -296,7 +297,7 @@ export function initNotifications(
     disposers.push(onInboxReset(inbox, () => preferences.reset()))
     disposers.push(
       bindings.onPage((props, source) => {
-        const prop = readProp(props, sharedProp)
+        const prop = readInboxProp(props, sharedProp)
         // A page without the key: nothing to hydrate, but a waiting load ends.
         if (prop === undefined) return inbox.hydrate(undefined)
         // `router.push()` builds the next page from the props in memory and

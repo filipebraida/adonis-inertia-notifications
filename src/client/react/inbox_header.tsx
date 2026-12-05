@@ -15,7 +15,7 @@ import {
 
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
-import { createAnnouncer } from '../ui/announcer.js'
+import { createChangeAnnouncer } from '../ui/announcer.js'
 import { cn } from '../ui/cn.js'
 import {
   canArchiveAll,
@@ -383,7 +383,7 @@ export function InboxHeader({
   const resumedText = t('resumed')
   const pausing = state.pauseOptions !== null
   const [announcement, setAnnouncement] = useState('')
-  const [announcer] = useState(createAnnouncer)
+  const [announcer] = useState(createChangeAnnouncer)
   useEffect(() => {
     if (!hydrated || !pausing) return
     const said = announcer.next(pausedText ?? resumedText)

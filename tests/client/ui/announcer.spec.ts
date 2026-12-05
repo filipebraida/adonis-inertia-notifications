@@ -1,12 +1,12 @@
 import { test } from '@japa/runner'
 
-import { createAnnouncer } from '../../../src/client/ui/announcer.ts'
+import { createChangeAnnouncer } from '../../../src/client/ui/announcer.ts'
 
-test.group('createAnnouncer', () => {
+test.group('createChangeAnnouncer', () => {
   test('the first text is only remembered; a change is announced; a repeat is not', ({
     assert,
   }) => {
-    const announcer = createAnnouncer()
+    const announcer = createChangeAnnouncer()
     assert.isNull(announcer.next('Paused'))
     assert.isNull(announcer.next('Paused'))
     assert.equal(announcer.next('Resumed'), 'Resumed')
@@ -15,7 +15,7 @@ test.group('createAnnouncer', () => {
   })
 
   test('null is nothing to say and is not remembered', ({ assert }) => {
-    const announcer = createAnnouncer()
+    const announcer = createChangeAnnouncer()
     assert.isNull(announcer.next(null))
     assert.isNull(announcer.next('On'))
     assert.isNull(announcer.next(null))
@@ -24,8 +24,8 @@ test.group('createAnnouncer', () => {
   })
 
   test('each announcer keeps its own memory', ({ assert }) => {
-    const a = createAnnouncer()
-    const b = createAnnouncer()
+    const a = createChangeAnnouncer()
+    const b = createChangeAnnouncer()
     a.next('x')
     assert.isNull(b.next('y'))
     assert.equal(a.next('y'), 'y')

@@ -15,7 +15,7 @@ import {
   type ToasterProps,
 } from '../../../src/client/react/index.ts'
 import { setToastLocked } from '../../../src/client/core/toast_store.ts'
-import { iconClass } from '../../../src/client/react/classes.ts'
+import { iconClass } from '../../../src/client/ui/classes.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'

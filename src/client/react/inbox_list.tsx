@@ -89,7 +89,7 @@ const subscribeNothing = () => () => {}
  */
 export function useMinuteClock(active: boolean, serverNow?: number): number {
   const getServerSnapshot = useCallback(
-    () => (serverNow === undefined ? minuteClock.getSnapshot() : serverNow),
+    () => (serverNow === undefined ? minuteClock.getServerSnapshot() : serverNow),
     [serverNow]
   )
   return useSyncExternalStore(
@@ -105,7 +105,11 @@ export function useMinuteClock(active: boolean, serverNow?: number): number {
  * server and while hydrating.
  */
 export function usePageVisible(): boolean {
-  return useSyncExternalStore(pageVisibility.subscribe, pageVisibility.getSnapshot, () => true)
+  return useSyncExternalStore(
+    pageVisibility.subscribe,
+    pageVisibility.getSnapshot,
+    pageVisibility.getServerSnapshot
+  )
 }
 
 // ---- stable props ---------------------------------------------------------
