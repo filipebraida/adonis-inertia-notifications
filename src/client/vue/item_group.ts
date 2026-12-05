@@ -113,11 +113,12 @@ export const ItemGroup = defineComponent({
   },
   slots: Object as SlotsType<{ item?: (props: ItemSlotProps) => VNode[] }>,
   setup(props, { emit, slots }) {
-    // `.once` as Vue's `emit` keeps it: per instance, for good.
+    // `.once` as Vue's `emit` keeps it: per instance, for good. As there, the
+    // listener stays (the items keep their `select` listener at every
+    // render); only the call happens once.
     let selectedOnce = false
     const listensToSelect = () =>
-      typeof props.onSelect === 'function' ||
-      (typeof props.onSelectOnce === 'function' && !selectedOnce)
+      typeof props.onSelect === 'function' || typeof props.onSelectOnce === 'function'
     const expanded = ref(false)
     const id = useId()
     const client = useClient()

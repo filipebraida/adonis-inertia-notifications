@@ -177,6 +177,52 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(heard, [[ID1, true]])
   })
 
+  // Task 6 review m6: fails if the first selection takes the select listener
+  // off the items at whatever render of the group comes next (a flag Vue
+  // does not track). As Vue's own `.once`, the listener stays; only its
+  // call is once.
+  test('@select.once: the items keep their select listener after the first selection', async ({
+    assert,
+  }) => {
+    await boot()
+    const heard: Array<[string, boolean]> = []
+    const given: boolean[] = []
+    const selectedIds = ref<ReadonlySet<string>>(new Set())
+    const one = groupItems([item(ID1)])[0]
+    mountVue(() =>
+      h(
+        ItemGroup,
+        {
+          group: one,
+          now: NOW,
+          selectable: true,
+          selectedIds: selectedIds.value,
+          onSelectOnce: (id: string, value: boolean) => heard.push([id, value]),
+        },
+        {
+          item: ({ props }: { props: NotificationItemProps }) => {
+            given.push(props.onSelect !== undefined)
+            return h('button', {
+              'data-pick': '',
+              'onClick': () => props.onSelect?.(true, props.item),
+            })
+          },
+        }
+      )
+    )
+    await flush()
+    fireEvent.click(document.querySelector('[data-pick]')!)
+    await flush()
+    // The group renders again for its own reasons (the selection shown).
+    selectedIds.value = new Set([ID1])
+    await flush()
+    fireEvent.click(document.querySelector('[data-pick]')!)
+    await flush()
+    assert.deepEqual(heard, [[ID1, true]])
+    assert.isAtLeast(given.length, 2)
+    assert.isTrue(given.every(Boolean))
+  })
+
   // Review m3 of Task 3: fails if the slot's `props.onSelect` does not say whether the app
   // listens to `select`, as React's `onSelect ? select : undefined` does.
   test('the item slot’s props.onSelect is set exactly when the group has a select listener', async ({
