@@ -4,9 +4,6 @@ import {
   computed,
   defineComponent,
   h,
-  onBeforeUnmount,
-  onMounted,
-  onUnmounted,
   onUpdated,
   ref,
   watch,
@@ -15,7 +12,6 @@ import {
   type SlotsType,
   type VNode,
   type VNodeChild,
-  type WatchStopHandle,
 } from 'vue'
 
 import type { ToastPosition } from '../../wire.js'
@@ -49,7 +45,7 @@ import {
   type VueIconResolver,
 } from './parts.js'
 import { useNotificationLabels, useTranslate } from './provider.js'
-import { useClient, useExternalStore } from './use_store.js'
+import { useClient, useExternalStore, whileActive } from './use_store.js'
 
 /** What the `toast` slot and the `components` receive to act on their toast. */
 export interface ToastRenderHelpers {
@@ -271,22 +267,25 @@ export const Toaster = defineComponent({
       return fn
     }
 
-    let dispose: (() => void) | undefined
-    let stopAttach: WatchStopHandle | undefined
-    onMounted(() => {
+    // While in the page: from the mount (or an activation under
+    // `<KeepAlive>`) to the unmount (or a deactivation), so a kept Toaster
+    // leaves no host, hotkey or name claim behind.
+    whileActive(() => {
       // Lets the store warn about toasts sent to a name no Toaster shows.
-      stopAttach = watch(
+      const stopAttach = watch(
         [current, ownName],
         ([target, name], _previous, onCleanup) => onCleanup(attachToaster(target, name)),
-        {
-          immediate: true,
-          flush: 'sync',
-        }
+        { immediate: true, flush: 'sync' }
       )
-      if (!host) return
+      if (!host) return stopAttach
       document.body.append(host)
-      dispose = controller.mount()
+      const dispose = controller.mount()
       mounted.value = true
+      return () => {
+        stopAttach()
+        dispose()
+        host.remove()
+      }
     })
     // The controller lays out, observes and announces what was rendered.
     onUpdated(() => {
@@ -295,11 +294,6 @@ export const Toaster = defineComponent({
       }
       controller.update()
     })
-    onBeforeUnmount(() => {
-      stopAttach?.()
-      dispose?.()
-    })
-    onUnmounted(() => host?.remove())
 
     const typeClass = (toast: VisibleToast) =>
       own(styles.typeClasses, toast.type) ?? styles.typeClasses.default

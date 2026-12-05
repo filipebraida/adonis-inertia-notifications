@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import { fireEvent, screen } from '@testing-library/dom'
-import { defineComponent, effectScope, h, nextTick, ref, type PropType } from 'vue'
+import { KeepAlive, defineComponent, effectScope, h, nextTick, ref, type PropType } from 'vue'
 
 import {
   getNotificationsClient,
@@ -505,16 +505,41 @@ test.group('Vue composables', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
+  // Review m5: fails if a component kept by <KeepAlive> stays subscribed while
+  // deactivated (a named view never released), or shows a stale state once back.
+  test('under KeepAlive a reader lets go while deactivated and reads again when back', async ({
+    assert,
+  }) => {
+    const { bindings } = boot()
+    const drawn: string[] = []
+    const shown = ref<'bell' | 'other'>('bell')
+    const Other = defineComponent({ setup: () => () => h('i', 'other') })
+    mountVue(() => h(KeepAlive, null, [shown.value === 'bell' ? h(Bell, { drawn }) : h(Other)]))
+    bindings.emitPage({ inbox: prop({ counts: counts(2, 2) }) })
+    await flush()
+    assert.equal(drawn.at(-1), 'ready:2')
+    shown.value = 'other'
+    await flush()
+    const before = drawn.length
+    bindings.emitPage({ inbox: prop({ counts: counts(5, 5) }) })
+    await flush()
+    assert.lengthOf(drawn, before)
+    shown.value = 'bell'
+    await flush()
+    assert.equal(screen.getByTestId('bell').textContent, 'ready:5')
+  })
+
   test('a composable outside a component setup throws an error naming it', ({ assert }) => {
     boot()
     const scope = effectScope()
     try {
-      for (const [name, call] of [
+      const calls: Array<[string, () => unknown]> = [
         ['useNotifications', () => useNotifications()],
         ['useToasts', () => useToasts()],
         ['useSelection', () => useSelection()],
         ['useNotificationLabels', () => useNotificationLabels()],
-      ] as const) {
+      ]
+      for (const [name, call] of calls) {
         assert.throws(
           () => scope.run(call),
           new RegExp(`${name}\\(\\) must be called in a component's setup`)

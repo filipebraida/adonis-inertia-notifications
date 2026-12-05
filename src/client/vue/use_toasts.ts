@@ -1,19 +1,10 @@
 // Adapted from inertiaui/notifications (vue/src/useToasts.ts), MIT, © Protone Media B.V.
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  toValue,
-  watch,
-  type MaybeRefOrGetter,
-  type Ref,
-  type WatchStopHandle,
-} from 'vue'
+import { computed, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 
 import type { ToastActions } from '../core/bound_actions.js'
 import { attachToaster, type ToastState, type VisibleToast } from '../core/toast_store.js'
 import { startsFromServer } from './provider.js'
-import { inSetup, useClient, useExternalStore } from './use_store.js'
+import { inSetup, useClient, useExternalStore, whileActive } from './use_store.js'
 
 export type { ToastActions } from '../core/bound_actions.js'
 
@@ -41,14 +32,12 @@ export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): {
   const toasts = computed(() => state.value.toasts.filter((item) => item.toaster === own.value))
   // Markup of your own shows these toasts: the store must not warn that
   // nothing shows them. In the browser only, once mounted.
-  let stop: WatchStopHandle | undefined
-  onMounted(() => {
-    stop = watch(
+  whileActive(() =>
+    watch(
       [api, own],
       ([current, toaster], _previous, onCleanup) => onCleanup(attachToaster(current, toaster)),
       { immediate: true, flush: 'sync' }
     )
-  })
-  onBeforeUnmount(() => stop?.())
+  )
   return { toasts, state, ...client.toast }
 }

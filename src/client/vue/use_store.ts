@@ -1,7 +1,9 @@
 // Adapted from inertiaui/notifications (vue/src/useNotifications.ts), MIT, © Protone Media B.V.
 import {
   getCurrentInstance,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   shallowReadonly,
   shallowRef,
@@ -9,7 +11,6 @@ import {
   watch,
   type MaybeRefOrGetter,
   type ShallowRef,
-  type WatchStopHandle,
 } from 'vue'
 
 import {
@@ -39,9 +40,8 @@ export function useExternalStore<T>(
   first: () => T
 ): Readonly<ShallowRef<T>> {
   const state = shallowRef(first())
-  let stop: WatchStopHandle | undefined
-  onMounted(() => {
-    stop = watch(
+  whileActive(() =>
+    watch(
       () => toValue(store),
       (current, _previous, onCleanup) => {
         onCleanup(current.subscribe(() => (state.value = current.getSnapshot())))
@@ -49,8 +49,7 @@ export function useExternalStore<T>(
       },
       { immediate: true, flush: 'sync' }
     )
-  })
-  onBeforeUnmount(() => stop?.())
+  )
   // Read-only at runtime too: a write from the app warns and changes nothing.
   return shallowReadonly(state) as Readonly<ShallowRef<T>>
 }
@@ -97,13 +96,12 @@ export function useClient(): ClientHandle {
     const next = resolveClientStores(stores.value)
     if (next !== stores.value) stores.value = next
   }
-  let stop: (() => void) | undefined
-  onMounted(() => {
-    stop = activeClient.subscribe(follow)
+  whileActive(() => {
+    const stop = activeClient.subscribe(follow)
     // It may have changed between `setup` and now.
     follow()
+    return stop
   })
-  onBeforeUnmount(() => stop?.())
   return handle
 }
 
@@ -130,4 +128,24 @@ export function inSetup(name: string): void {
   throw new Error(
     `[adonis-inertia-notifications] ${name}() must be called in a component's setup, before any await`
   )
+}
+
+/**
+ * Runs `start` while the component is in the page: from its mount, or its
+ * activation under `<KeepAlive>`, to its deactivation or unmount (the
+ * function `start` returns stops it). Never on the server.
+ */
+export function whileActive(start: () => () => void): void {
+  let stop: (() => void) | null = null
+  const on = () => {
+    stop ??= start()
+  }
+  const off = () => {
+    stop?.()
+    stop = null
+  }
+  onMounted(on)
+  onActivated(on)
+  onDeactivated(off)
+  onBeforeUnmount(off)
 }

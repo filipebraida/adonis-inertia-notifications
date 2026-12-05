@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/Toaster.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent, screen, within } from '@testing-library/dom'
-import { defineComponent, h, type PropType } from 'vue'
+import { KeepAlive, defineComponent, h, ref, type PropType } from 'vue'
 
 import {
   getNotificationsClient,
@@ -198,6 +198,27 @@ test.group('Vue Toaster', (group) => {
     const dismiss = within(item('Oops')).getByLabelText('Dismiss: Oops')
     assert.isNotNull(dismiss.querySelector('svg path'))
     assert.equal(rendered, 0)
+  })
+
+  // Review m5: fails if a Toaster kept by <KeepAlive> keeps its host, its hotkey and its
+  // name while deactivated (the next page's Toaster would show every toast twice).
+  test('under KeepAlive a deactivated Toaster leaves the page and comes back', async ({
+    assert,
+  }) => {
+    boot()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('i', 'other') })
+    mountVue(() => h(KeepAlive, null, [shown.value ? h(Toaster) : h(Other)]))
+    toast('First', { duration: null })
+    await flush()
+    assert.lengthOf(document.querySelectorAll('.notifications-toaster-host'), 1)
+    shown.value = false
+    await flush()
+    assert.lengthOf(document.querySelectorAll('.notifications-toaster-host'), 0)
+    shown.value = true
+    await flush()
+    assert.lengthOf(document.querySelectorAll('.notifications-toaster-host'), 1)
+    assert.isNotNull(item('First'))
   })
 
   test('the iconResolver prop takes the place of the global resolver', async ({ assert }) => {
