@@ -74,16 +74,31 @@ export interface ProvidedLabels {
 const NO_LABELS: ProvidedLabels = Object.freeze({ labels: undefined, locale: undefined })
 const NONE: Readonly<Ref<ProvidedLabels>> = computed(() => NO_LABELS)
 
+/** What `useNotificationLabels` returns: one read-only ref per field. */
+export type UseNotificationLabels = {
+  readonly [K in keyof ProvidedLabels]: Readonly<Ref<ProvidedLabels[K]>>
+}
+
+/** Internal: the provider's texts and locale as one ref. */
+function providedLabels(): Readonly<Ref<ProvidedLabels>> {
+  return inject(PROVIDED_LABELS, NONE)
+}
+
 /**
  * The texts and the locale the nearest `NotificationsProvider` was given,
- * for a custom component that renders the package's strings itself: pass
- * `labels.value.labels` to `bellLabel(counts, { translations })`, `locale`
- * to `Intl`. Both `undefined` without a provider. The object keeps its
- * identity while neither changes.
+ * for a custom component that renders the package's strings itself:
+ * `const { labels, locale } = useNotificationLabels()`, then pass
+ * `labels.value` to `bellLabel(counts, { translations })`, `locale.value`
+ * to `Intl`. Both `undefined` without a provider. `labels.value` keeps its
+ * identity while its entries do not change.
  */
-export function useNotificationLabels(): Readonly<Ref<ProvidedLabels>> {
+export function useNotificationLabels(): UseNotificationLabels {
   inSetup('useNotificationLabels')
-  return inject(PROVIDED_LABELS, NONE)
+  const provided = providedLabels()
+  return {
+    labels: computed(() => provided.value.labels),
+    locale: computed(() => provided.value.locale),
+  }
 }
 
 /**
@@ -94,19 +109,19 @@ export function useLabels<L extends object>(
   labels: () => L | undefined,
   keys: Readonly<Record<string, TranslationOverrideKey>>
 ): ComputedRef<L | undefined> {
-  const provided = useNotificationLabels()
+  const provided = providedLabels()
   return computed(() => labelsFrom(labels(), provided.value.labels, keys))
 }
 
 /** Internal: a component's `locale` prop, else the provider's. */
 export function useLocale(locale: () => string | undefined): ComputedRef<string | undefined> {
-  const provided = useNotificationLabels()
+  const provided = providedLabels()
   return computed(() => locale() ?? provided.value.locale)
 }
 
 /** Internal: `trans` with the provider's texts in front of the global ones. */
 export function useTranslate(): ComputedRef<Translate> {
-  const provided = useNotificationLabels()
+  const provided = providedLabels()
   return computed(() => translatorFor(provided.value.labels))
 }
 

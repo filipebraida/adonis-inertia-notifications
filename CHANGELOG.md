@@ -147,7 +147,8 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
 - **`adonis-inertia-notifications/vue`**, the Vue 3 twin of `./react`, with
   the same exported names (a test keeps the two lists equal; the types
   differ only by `VueIconResolver` in place of `ReactIconResolver` and the
-  composables' return types `UseNotifications` and `UseToasts`):
+  composables' return types `UseNotifications`, `UseToasts` and
+  `UseNotificationLabels`):
   `<NotificationsProvider>`, `<Toaster>`, `<NotificationCenter>`,
   `<NotificationList>`, `<NotificationPreferences>`, `<PushDevices>`,
   `<NotificationHoursEditor>`, the building blocks (`<NotificationItem>`,

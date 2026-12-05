@@ -207,11 +207,11 @@ export const Toaster = defineComponent({
     })
     // This Toaster's own texts, then the provider's (`NotificationsProvider`
     // `labels`), then the global translations.
-    const provided = useNotificationLabels()
+    const { labels: providedTable } = useNotificationLabels()
     const translate = useTranslate()
     const labels = computed<ToasterLabels>(() => {
       const given = props.labels ?? {}
-      const table = provided.value.labels
+      const table = providedTable.value
       const filled = labelsFrom(given, table, TOASTER_LABEL_KEYS) ?? given
       const types = toastTypeWords(table)
       return {

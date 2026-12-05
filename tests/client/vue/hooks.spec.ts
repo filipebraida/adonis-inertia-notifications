@@ -6,6 +6,8 @@ import {
   effectScope,
   getCurrentInstance,
   h,
+  isReadonly,
+  isRef,
   nextTick,
   onBeforeMount,
   onMounted,
@@ -647,7 +649,10 @@ test.group('Vue composables', (group) => {
     assert.isNull(getNotificationsClient())
   })
 
-  test('useNotificationLabels: the provider’s texts and locale, reactive; nothing without it', async ({
+  // Fails if it returns one ref of `{ labels, locale }` (destructuring gives
+  // `undefined` twice) instead of one read-only ref per field, as every other
+  // composable (decision 4).
+  test('useNotificationLabels: one ref per field, the provider’s texts and locale, reactive; nothing without it', async ({
     assert,
   }) => {
     boot()
@@ -655,7 +660,8 @@ test.group('Vue composables', (group) => {
     const Custom = defineComponent({
       setup() {
         seen = useNotificationLabels()
-        return () => h('i', String(seen!.value.labels?.inbox_bell ?? '-'))
+        const { labels, locale } = seen
+        return () => h('i', `${String(labels.value?.inbox_bell ?? '-')}|${locale.value ?? '-'}`)
       },
     })
     const labels = ref<Record<string, string>>({ inbox_bell: 'Sino' })
@@ -664,18 +670,20 @@ test.group('Vue composables', (group) => {
         h(Custom)
       )
     )
-    assert.equal(container.textContent, 'Sino')
-    assert.equal(seen!.value.locale, 'pt-BR')
-    const before = seen!.value
+    assert.equal(container.textContent, 'Sino|pt-BR')
+    assert.isTrue(isReadonly(seen!.labels) && isRef(seen!.labels))
+    assert.isTrue(isReadonly(seen!.locale) && isRef(seen!.locale))
+    const before = seen!.labels.value
     // A new object with the same entries keeps the identity.
     labels.value = { inbox_bell: 'Sino' }
     await flush()
-    assert.strictEqual(seen!.value, before)
+    assert.strictEqual(seen!.labels.value, before)
     labels.value = { inbox_bell: 'Campainha' }
     await flush()
-    assert.equal(container.textContent, 'Campainha')
+    assert.equal(container.textContent, 'Campainha|pt-BR')
     cleanupVue()
     mountVue(() => h(Custom))
-    assert.deepEqual(seen!.value, { labels: undefined, locale: undefined })
+    assert.isUndefined(seen!.labels.value)
+    assert.isUndefined(seen!.locale.value)
   })
 })

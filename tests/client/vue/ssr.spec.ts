@@ -44,12 +44,12 @@ function boot(inbox?: InboxSharedProp) {
 const Bell = defineComponent({
   setup() {
     const { counts: c, ready } = useNotifications()
-    const provided = useNotificationLabels()
+    const { labels } = useNotificationLabels()
     return () =>
       h(
         'span',
         { 'data-testid': 'bell' },
-        `${ready.value ? 'ready' : 'idle'}:${c.value.unread}:${String(provided.value.labels?.inbox_bell ?? trans('inbox_bell'))}`
+        `${ready.value ? 'ready' : 'idle'}:${c.value.unread}:${String(labels.value?.inbox_bell ?? trans('inbox_bell'))}`
       )
   },
 })
@@ -142,8 +142,8 @@ test.group('Vue server render and hydration', (group) => {
     const Counted = defineComponent({
       setup() {
         setups++
-        const provided = useNotificationLabels()
-        return () => h('i', `${String(provided.value.labels?.inbox_bell)}|${provided.value.locale}`)
+        const { labels: provided, locale: providedLocale } = useNotificationLabels()
+        return () => h('i', `${String(provided.value?.inbox_bell)}|${providedLocale.value}`)
       },
     })
     const labels = ref<Record<string, string>>({ inbox_bell: 'Sino', toaster_label: 'Avisos' })

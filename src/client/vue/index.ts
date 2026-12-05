@@ -222,6 +222,7 @@ export type {
   NotificationsPage,
   NotificationsProviderProps,
   ProvidedLabels,
+  UseNotificationLabels,
 } from './provider.js'
 export type { InboxViewInitial } from '../core/inbox_store.js'
 export type { NotificationListPageProps } from '../../wire.js'

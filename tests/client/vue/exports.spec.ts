@@ -23,7 +23,7 @@ const REACT_ONLY = ['ReactIconResolver']
  * composables (a React hook returns `InboxState`-shaped values an app can
  * name already; Vue's refs need a name of their own).
  */
-const VUE_ONLY = ['VueIconResolver', 'UseNotifications', 'UseToasts']
+const VUE_ONLY = ['VueIconResolver', 'UseNotifications', 'UseToasts', 'UseNotificationLabels']
 
 /**
  * Flipped to `true` by the last task of Stage 8 (Task 6): from then on

@@ -3398,14 +3398,18 @@ a JSON body (`{ group }`), so send `data` for `'delete'` as for `'post'`.
 ### Vue
 
 The Vue 3 client lives in `adonis-inertia-notifications/vue`. It exports the
-same names as `./react` (a test keeps the two lists equal): the provider, the
-`<Toaster>`, the components, the building blocks, the hooks as
+same names as `./react` (a test keeps the two lists equal), apart from the
+types each framework names for itself: `VueIconResolver` in place of
+`ReactIconResolver`, and the composables' return types `UseNotifications`,
+`UseToasts` and `UseNotificationLabels`, Vue only. So it has the provider,
+the `<Toaster>`, the components, the building blocks, the hooks as
 **composables** (`useNotifications`, `useToasts`, `useSelection`,
 `usePreferences`, `usePush`, `useNotificationLabels`), `toast`,
 `runAction` and the types. The components render the same markup, classes,
-ARIA, texts and keyboard as React's, on the server too; everything this
-README says about a component holds for its Vue twin, with the differences
-below. A complete app is in [`examples/vue`](examples/vue) (AdonisJS 7,
+ARIA, texts and keyboard as React's, on the server too. What this README
+says about a component's behaviour and props holds for its Vue twin; its
+code examples are React's, and the differences below say how each is
+written in Vue. A complete app is in [`examples/vue`](examples/vue) (AdonisJS 7,
 Inertia with Vue and SSR, SQLite, Transmit).
 
 - **Vue 3.5 or newer** and `@inertiajs/vue3` ^3.11, both optional peer
@@ -3633,8 +3637,8 @@ actions as plain functions, so it can be destructured: `counts.value.unread`
 in the script, `counts.unread` in the template. `useSelection().selected`
 is the one writable ref, made for `v-model:selected`. Their return types
 are exported (`UseNotifications`, `UseToasts`, `Selection`, `UsePreferences`,
-`UsePush`;
-`useNotificationLabels()` returns a ref of `{ labels, locale }`). Call them
+`UsePush`, `UseNotificationLabels`; `useNotificationLabels()` gives
+`{ labels, locale }`, a ref each). Call them
 in a component's `setup` (or `<script setup>`, also after an `await`), never
 in a lifecycle hook, an event handler or outside a component: they throw
 there, naming themselves.
