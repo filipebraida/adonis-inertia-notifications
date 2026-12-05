@@ -3,7 +3,6 @@
 // the `item` slot in place of `renderItem`.
 import {
   defineComponent,
-  getCurrentInstance,
   h,
   ref,
   useId,
@@ -88,18 +87,23 @@ export const ItemGroup = defineComponent({
       default: undefined,
     },
     ...itemPropsOptions,
+    /**
+     * The `select` listener (`@select`), declared as a prop so that a
+     * listener that alone comes or goes renders the group again: the item
+     * slot's `props.onSelect` is set exactly while the app listens.
+     */
+    onSelect: {
+      type: Function as PropType<(id: string, selected: boolean) => void>,
+      default: undefined,
+    },
   },
   emits: {
-    select: (_id: string, _selected: boolean) => true,
     itemClick: (_event: MouseEvent, _item: InboxItem) => true,
     action: (_event: MouseEvent, _item: InboxItem, _index: number) => true,
   },
   slots: Object as SlotsType<{ item?: (props: ItemSlotProps) => VNode[] }>,
   setup(props, { emit, slots }) {
-    const instance = getCurrentInstance()
-    // `select` is a declared emit, so its listener is in the vnode's props, never in `attrs`.
-    const listensToSelect = () =>
-      instance?.vnode.props?.onSelect !== undefined && instance.vnode.props.onSelect !== null
+    const listensToSelect = () => typeof props.onSelect === 'function'
     const expanded = ref(false)
     const id = useId()
     const client = useClient()
@@ -159,7 +163,7 @@ export const ItemGroup = defineComponent({
     }
 
     // One listener for every item (the item says which one).
-    const select = (value: boolean, item: InboxItem) => emit('select', item.id, value)
+    const select = (value: boolean, item: InboxItem) => props.onSelect?.(item.id, value)
     const itemClick = (event: MouseEvent, item: InboxItem) => emit('itemClick', event, item)
     const action = (event: MouseEvent, item: InboxItem, index: number) =>
       emit('action', event, item, index)

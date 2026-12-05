@@ -172,6 +172,43 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(given, [false, true])
   })
 
+  // Review m3 of Task 4: fails if the group does not render again when only its select
+  // listener comes or goes (`@select="editing ? onSelect : undefined"`).
+  test('the item slot’s props.onSelect follows a listener that alone comes and goes', async ({
+    assert,
+  }) => {
+    await boot()
+    const given: boolean[] = []
+    // Stable, as a template's compiled slots are: only a prop change renders the group.
+    const slots = {
+      $stable: true,
+      item: ({ props }: { props: NotificationItemProps }) => {
+        given.push(props.onSelect !== undefined)
+        return h('p', 'custom')
+      },
+    }
+    const one = groupItems([item(ID1)])[0]
+    const listening = ref(true)
+    const heard: string[] = []
+    mountVue(() =>
+      h(
+        ItemGroup,
+        {
+          group: one,
+          now: NOW,
+          selectable: true,
+          onSelect: listening.value ? (id: string) => heard.push(id) : undefined,
+        },
+        slots
+      )
+    )
+    await flush()
+    listening.value = false
+    await flush()
+    assert.deepEqual(given.slice(0, 1), [true])
+    assert.isFalse(given.at(-1))
+  })
+
   // Fails if a custom item's link and actions need handlers of their own, or the group's
   // events cannot prevent what they would do.
   test('a custom item: its link opens, its action runs; item-click and action may prevent', async ({
