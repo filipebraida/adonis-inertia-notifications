@@ -1,0 +1,151 @@
+import { test } from '@japa/runner'
+import { fireEvent } from '@testing-library/dom'
+import {
+  Teleport,
+  createApp,
+  defineComponent,
+  h,
+  nextTick,
+  onMounted,
+  ref,
+  useId,
+  version,
+} from 'vue'
+
+import { hydrateVue, renderVueToString } from './harness.ts'
+
+/**
+ * The Vue facts the layer builds on, checked in this runner before any of
+ * it depends on them (they came from memory in the survey).
+ */
+test.group('Vue in this runner', () => {
+  test('the runner loads Vue 3.5 or newer, the development build', ({ assert }) => {
+    const [major, minor] = version.split('.').map(Number)
+    assert.isTrue(major > 3 || (major === 3 && minor >= 5), version)
+    // Only the development build reports hydration mismatches in detail.
+    assert.notEqual(process.env.NODE_ENV, 'production')
+  })
+
+  test('(a) a hydration with different markup warns, and the harness catches it', async ({
+    assert,
+  }) => {
+    const Text = defineComponent({
+      props: { word: { type: String, required: true } },
+      setup: (props) => () => h('p', props.word),
+    })
+    const html = await renderVueToString(() => h(Text, { word: 'server' }))
+    assert.equal(html, '<p>server</p>')
+    const { warnings, container, unmount } = await hydrateVue(html, () =>
+      h(Text, { word: 'browser' })
+    )
+    // The detailed warning, then the console's summary.
+    assert.lengthOf(warnings, 2)
+    assert.match(warnings[0], /Hydration text content mismatch/)
+    assert.match(warnings[1], /Hydration completed but contains mismatches/)
+    // Vue patches the text to the browser's.
+    assert.equal(container.textContent, 'browser')
+    unmount()
+  })
+
+  test('(b) data-allow-mismatch="text" silences a text mismatch', async ({ assert }) => {
+    const Time = defineComponent({
+      props: { at: { type: String, required: true } },
+      setup: (props) => () => h('time', { 'data-allow-mismatch': 'text' }, props.at),
+    })
+    const html = await renderVueToString(() => h(Time, { at: '5 min' }))
+    const { warnings, container, unmount } = await hydrateVue(html, () => h(Time, { at: '6 min' }))
+    assert.deepEqual(warnings, [])
+    assert.equal(container.textContent, '6 min')
+    unmount()
+  })
+
+  test('(c) useId gives the same id on the server and in the hydration', async ({ assert }) => {
+    const seen: string[] = []
+    const Labelled = defineComponent({
+      setup() {
+        const id = useId()
+        seen.push(id)
+        return () => h('div', [h('span', { id }, 'Name'), h('input', { 'aria-labelledby': id })])
+      },
+    })
+    const Twice = () => h('div', [h(Labelled), h(Labelled)])
+    const html = await renderVueToString(Twice)
+    const { warnings, unmount } = await hydrateVue(html, Twice)
+    assert.deepEqual(warnings, [])
+    assert.lengthOf(seen, 4)
+    assert.deepEqual(seen.slice(0, 2), seen.slice(2))
+    assert.notEqual(seen[0], seen[1])
+    unmount()
+  })
+
+  test('(d) a Teleport into a detached element mounts and follows it to a new parent', async ({
+    assert,
+  }) => {
+    const host = document.createElement('div')
+    const shown = ref(false)
+    const App = defineComponent({
+      setup() {
+        onMounted(() => (shown.value = true))
+        return () =>
+          h('div', [
+            h('span', 'in place'),
+            shown.value ? h(Teleport, { to: host }, [h('p', { id: 'moved' }, 'teleported')]) : null,
+          ])
+      },
+    })
+    const container = document.createElement('div')
+    document.body.append(container)
+    const app = createApp(App)
+    app.mount(container)
+    await nextTick()
+    assert.equal(host.querySelector('#moved')?.textContent, 'teleported')
+    assert.isNull(container.querySelector('#moved'))
+    // The host moves under a modal dialog: the teleported content moves with it.
+    const dialog = document.createElement('dialog')
+    document.body.append(dialog)
+    dialog.append(host)
+    assert.equal(dialog.querySelector('#moved')?.textContent, 'teleported')
+    app.unmount()
+    assert.isNull(host.querySelector('#moved'))
+    container.remove()
+    dialog.remove()
+  })
+
+  test('(e) createApp(...).mount() under happy-dom receives native events', async ({ assert }) => {
+    const events: string[] = []
+    const App = defineComponent({
+      setup() {
+        const count = ref(0)
+        return () =>
+          h('div', { onFocusin: () => events.push('focusin') }, [
+            h(
+              'button',
+              {
+                onClick: (event: MouseEvent) => {
+                  events.push(`click:${event.button}:${event instanceof MouseEvent}`)
+                  count.value++
+                },
+                onAuxclick: (event: MouseEvent) => events.push(`auxclick:${event.button}`),
+                onKeydown: (event: KeyboardEvent) => events.push(`keydown:${event.key}`),
+              },
+              String(count.value)
+            ),
+          ])
+      },
+    })
+    const container = document.createElement('div')
+    document.body.append(container)
+    const app = createApp(App)
+    app.mount(container)
+    const button = container.querySelector('button')!
+    fireEvent.click(button)
+    fireEvent(button, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    fireEvent.keyDown(button, { key: 'F8' })
+    fireEvent.focusIn(button)
+    await nextTick()
+    assert.deepEqual(events, ['click:0:true', 'auxclick:1', 'keydown:F8', 'focusin'])
+    assert.equal(button.textContent, '1')
+    app.unmount()
+    container.remove()
+  })
+})

@@ -201,6 +201,7 @@
     "@happy-dom/global-registrator": "^16.8.1",
     "@inertiajs/core": "^3.11.0",
     "@inertiajs/react": "^3.11.0",
+    "@inertiajs/vue3": "^3.11.0",
     "@japa/assert": "^4.2.0",
     "@japa/runner": "^5.4.0",
     "@poppinss/ts-exec": "^1.5.2",
@@ -228,7 +229,8 @@
     "supertest": "^7.3.2",
     "tempura": "0.4.1",
     "tsdown": "^0.22.14",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vue": "^3.5.47"
   },
   "dependencies": {
     "@inertiaui/vanilla": "^1.9.1",
