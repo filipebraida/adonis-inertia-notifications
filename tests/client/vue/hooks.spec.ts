@@ -1,6 +1,15 @@
 import { test } from '@japa/runner'
 import { fireEvent, screen } from '@testing-library/dom'
-import { KeepAlive, defineComponent, effectScope, h, nextTick, ref, type PropType } from 'vue'
+import {
+  KeepAlive,
+  defineComponent,
+  effectScope,
+  h,
+  nextTick,
+  onMounted,
+  ref,
+  type PropType,
+} from 'vue'
 
 import {
   getNotificationsClient,
@@ -548,6 +557,35 @@ test.group('Vue composables', (group) => {
     } finally {
       scope.stop()
     }
+  })
+
+  // Review m5 of Task 3: fails if a composable called from a lifecycle hook (where Vue's
+  // instance is set, but a hook it registers never runs) returns refs that never follow
+  // the store, instead of saying where it may be called.
+  test('a composable called from a lifecycle hook throws, saying where it may be called', async ({
+    assert,
+  }) => {
+    boot()
+    const errors: unknown[] = []
+    const Late = defineComponent({
+      setup() {
+        onMounted(() => {
+          try {
+            useNotifications()
+          } catch (error) {
+            errors.push(error)
+          }
+        })
+        return () => h('p')
+      },
+    })
+    mountVue(() => h(Late))
+    await flush()
+    assert.lengthOf(errors, 1)
+    assert.match(
+      String(errors[0]),
+      /useNotifications\(\) must be called in a component's setup .*not in a lifecycle hook/
+    )
   })
 
   test('on the server without a provider and without init: the empty state, no throw', async ({

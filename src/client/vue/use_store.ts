@@ -119,14 +119,19 @@ export function following<T extends object>(current: () => T): T {
 }
 
 /**
- * Throws when a composable runs outside a component's `setup` (a Pinia
- * store, an `effectScope`, after an `await` in `setup`): its refs would
- * never follow the stores, as nothing mounts to subscribe them.
+ * Throws when a composable runs outside a component's `setup`: a Pinia
+ * store, an `effectScope`, after an `await` in a plain `setup` (no
+ * instance), or a lifecycle hook or event handler of a mounted component
+ * (the hooks it registers would never run). Its refs would never follow
+ * the stores. Vue's rule for lifecycle hooks: called synchronously while
+ * the component sets up; `<script setup>` restores the instance after a
+ * top-level `await`, so a call there works.
  */
 export function inSetup(name: string): void {
-  if (getCurrentInstance()) return
+  const instance = getCurrentInstance()
+  if (instance && !instance.isMounted) return
   throw new Error(
-    `[adonis-inertia-notifications] ${name}() must be called in a component's setup, before any await`
+    `[adonis-inertia-notifications] ${name}() must be called in a component's setup (or after an await in <script setup>), not in a lifecycle hook or later`
   )
 }
 
