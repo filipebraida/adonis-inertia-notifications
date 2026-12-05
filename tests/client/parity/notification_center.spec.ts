@@ -15,7 +15,7 @@ import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework, type ProviderProps } from './driver.ts'
-import { canonical } from './dom.ts'
+import { markupOf } from './dom.ts'
 
 /**
  * `NotificationCenter` without render props (Vue's slots), run once per
@@ -245,23 +245,6 @@ type Center = Awaited<ReturnType<typeof mount>>
 /** A direct child of `parent` (happy-dom has no `:scope`). */
 const child = (parent: Element, selector: string) =>
   ([...parent.children].find((el) => el.matches(selector)) as HTMLElement | undefined) ?? null
-
-/**
- * An element's markup without what one framework adds on its own: the
- * comments Vue leaves (teleport and `v-if` anchors), and the `checked`
- * attribute Vue writes along with the property (runtime-dom's `patchProp`),
- * where React sets the property alone. The checked state itself is
- * asserted by the scenarios.
- */
-function markupOf(element: Element): string {
-  const copy = element.cloneNode(true) as Element
-  copy.querySelectorAll('input[checked]').forEach((input) => input.removeAttribute('checked'))
-  const walker = document.createTreeWalker(copy, 128 /* NodeFilter.SHOW_COMMENT */)
-  const comments: Node[] = []
-  while (walker.nextNode()) comments.push(walker.currentNode)
-  comments.forEach((comment) => comment.parentNode?.removeChild(comment))
-  return canonical(copy)
-}
 
 function scenarios(fw: Framework, restore: () => Array<() => void>) {
   const settle = () => fw.act(() => tick().then(() => tick()))
@@ -1605,6 +1588,25 @@ test.group('NotificationCenter parity', (group) => {
       () => vue.renderToString('NotificationCenter', { maxCount: 'many' }),
       /server render ended with Vue warnings/
     )
+  })
+
+  // Review m6 of Task 4: fails if the markup check hides a checkbox checked in one
+  // framework and not in the other (Vue writes `checked` as an attribute too, React not).
+  test('the markup check sees a checkbox’s state, whoever wrote the attribute', ({ assert }) => {
+    const draw = (checked: boolean, attribute: boolean) => {
+      const el = document.createElement('div')
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      if (attribute) input.setAttribute('checked', '')
+      input.checked = checked
+      el.append(input)
+      return el
+    }
+    assert.equal(markupOf(draw(true, true)), markupOf(draw(true, false)))
+    assert.notEqual(markupOf(draw(true, false)), markupOf(draw(false, false)))
+    const half = draw(false, false)
+    half.querySelector('input')!.indeterminate = true
+    assert.notEqual(markupOf(half), markupOf(draw(false, false)))
   })
 
   /** The bell and the panel, as each framework draws them in one state. */

@@ -54,13 +54,25 @@ export interface Mounted {
   unmount(): Promise<void>
 }
 
+export interface MountOptions {
+  into?: HTMLElement
+  after?: () => void
+}
+
 export interface Framework {
   name: 'react' | 'vue'
-  /** Mounts a component of the entry in the document, inside the provider when given. */
+  /**
+   * Mounts a component of the entry in the document, inside the provider
+   * when given. `into`: an element of the app's layout its container goes
+   * into (else the body). `after`: runs in the task of the mount, right
+   * after the first render and its effects, before any timer (Inertia
+   * fires a visit's page event there).
+   */
   mount(
     component: string,
     props: Record<string, unknown>,
-    provider?: ProviderProps
+    provider?: ProviderProps,
+    opts?: MountOptions
   ): Promise<Mounted>
   /** The server's markup, rendered without `window` or `document`. */
   renderToString(
@@ -94,11 +106,21 @@ function reactTree(component: string, props: Record<string, unknown>, provider?:
 
 const react: Framework = {
   name: 'react',
-  async mount(component, props, provider) {
-    let view: ReturnType<typeof render> | undefined
-    await act(async () => {
-      view = render(reactTree(component, props, provider))
-    })
+  async mount(component, props, provider, opts = {}) {
+    let view: Pick<ReturnType<typeof render>, 'container' | 'rerender' | 'unmount'> | undefined
+    const container = opts.into ? opts.into.appendChild(document.createElement('div')) : undefined
+    const draw = () => {
+      const tree = reactTree(component, props, provider)
+      view = container ? render(tree, { container }) : render(tree)
+    }
+    const after = opts.after
+    if (after) {
+      // `render` acts on its own (effects included), in this task.
+      draw()
+      await act(async () => after())
+    } else {
+      await act(async () => draw())
+    }
     return {
       container: view!.container,
       async update(next) {
@@ -182,15 +204,16 @@ function unmountVue(entry: { app: App; container: HTMLElement; warnings: string[
 
 const vue: Framework = {
   name: 'vue',
-  async mount(component, props, provider) {
+  async mount(component, props, provider, opts = {}) {
     const { root, current } = vueRoot(component, props, provider)
     const container = document.createElement('div')
-    document.body.append(container)
+    ;(opts.into ?? document.body).append(container)
     const app = createApp(root)
     const entry = { app, container, warnings: [] as string[] }
     app.config.warnHandler = (message) => void entry.warnings.push(message)
     app.mount(container)
     mountedVue.add(entry)
+    opts.after?.()
     await settle()
     return {
       container,

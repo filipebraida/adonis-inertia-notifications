@@ -44,6 +44,33 @@ export function canonical(element: Element): string {
   return copy.outerHTML.replaceAll('<!-- -->', '').replaceAll('<!---->', '')
 }
 
+/**
+ * An element's markup without what one framework adds on its own: the
+ * comments Vue leaves (teleport and `v-if` anchors), and the `checked`
+ * attribute Vue writes along with the property (runtime-dom's `patchProp`),
+ * where React sets the property alone. The state itself is compared: each
+ * checkbox's `checked` and `indeterminate` properties are written into the
+ * copy (`data-checked`, `data-indeterminate`), so a box checked in one
+ * framework and not in the other differs.
+ */
+export function markupOf(element: Element): string {
+  const copy = element.cloneNode(true) as Element
+  const originals = [...element.querySelectorAll('input')]
+  copy.querySelectorAll('input').forEach((input, index) => {
+    const original = originals[index]
+    input.removeAttribute('checked')
+    if (original.type === 'checkbox' || original.type === 'radio') {
+      input.setAttribute('data-checked', String(original.checked))
+      if (original.indeterminate) input.setAttribute('data-indeterminate', 'true')
+    }
+  })
+  const walker = document.createTreeWalker(copy, 128 /* NodeFilter.SHOW_COMMENT */)
+  const comments: Node[] = []
+  while (walker.nextNode()) comments.push(walker.currentNode)
+  comments.forEach((comment) => comment.parentNode?.removeChild(comment))
+  return canonical(copy)
+}
+
 /** Runs `fn` with `process.env.TZ` set to `zone`, restored after. */
 export async function withZone<T>(zone: string, fn: () => T | Promise<T>): Promise<T> {
   const previous = process.env.TZ
