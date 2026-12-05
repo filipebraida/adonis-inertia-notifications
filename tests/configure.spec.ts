@@ -41,6 +41,12 @@ async function runConfigure(
     dir?: string
     /** The app's `config/database.ts`, for the migration paths it names. */
     database?: Record<string, unknown>
+    /**
+     * Run as `node ace configure` does: the app initiated, not booted, so
+     * `app.config` is not loaded yet. `database` is then written to
+     * `config/database.ts` instead of being merged into the config.
+     */
+    asAce?: boolean
   } = {}
 ) {
   const dir = opts.dir ?? 'database/migrations'
@@ -50,6 +56,13 @@ async function runConfigure(
   await mkdir(new URL(`${dir}/`, APP_DIR), { recursive: true })
   for (const [name, contents] of Object.entries(migrations)) {
     await writeFile(new URL(`${dir}/${name}`, APP_DIR), contents)
+  }
+  if (opts.asAce && opts.database) {
+    await mkdir(new URL('config/', APP_DIR), { recursive: true })
+    await writeFile(
+      new URL('config/database.ts', APP_DIR),
+      `export default ${JSON.stringify(opts.database)}\n`
+    )
   }
   await writeFile(new URL('adonisrc.ts', APP_DIR), ADONISRC)
   await writeFile(new URL('start/kernel.ts', APP_DIR), KERNEL)
@@ -62,7 +75,7 @@ async function runConfigure(
   const ignitor = new IgnitorFactory()
     .withCoreProviders()
     .withCoreConfig()
-    .merge({ config: opts.database ? { database: opts.database } : {} })
+    .merge({ config: opts.database && !opts.asAce ? { database: opts.database } : {} })
     .create(APP_DIR, {
       importer: (filePath) => {
         if (filePath.startsWith('./') || filePath.startsWith('../')) {
@@ -74,7 +87,14 @@ async function runConfigure(
 
   const app = ignitor.createApp('console')
   await app.init()
-  await app.boot()
+  if (opts.asAce) {
+    // What ace does for a command that does not start the app: no boot, so
+    // no config and no providers; the container only binds ace's kernel.
+    const { Kernel } = await import('@adonisjs/core/ace')
+    app.container.bindValue('ace', new Kernel(app))
+  } else {
+    await app.boot()
+  }
 
   const ace = await app.container.make('ace')
   ace.ui.switchMode('raw')
@@ -362,6 +382,28 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_digest_items.ts', MODULE_DIR), 1)
     assert.lengthOf(await published('_inbox_announcements.ts'), 0)
     assert.lengthOf(await published('_inbox_announcements.ts', MODULE_DIR), 1)
+  })
+
+  // Fails if configure reads `app.config` as if the app were booted: `node ace
+  // configure` does not boot it, and every real install threw "Cannot read
+  // properties of undefined (reading 'get')" before publishing a migration.
+  test('run by ace, the app not booted: publishes the migration', async ({ assert }) => {
+    const { logs } = await runConfigure(1, {}, { asAce: true })
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
+    assert.include(logs.join('\n'), 'Finish the wiring')
+  })
+
+  test('run by ace: reads the migration folders from config/database.ts', async ({ assert }) => {
+    await runConfigure(
+      1,
+      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { dir: MODULE_DIR, database: MODULE_DATABASE, asAce: true }
+    )
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
   })
 
   test('a new app with module folders gets the create migration in the first one', async ({

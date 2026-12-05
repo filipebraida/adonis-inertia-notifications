@@ -13,9 +13,9 @@ type Codemods = Awaited<ReturnType<Configure['createCodemods']>>
  * (an app may keep them in modules, as the starter kit does), else the
  * app's migrations directory. Relative to the app root.
  */
-function migrationFolders(command: Configure): string[] {
+async function migrationFolders(command: Configure): Promise<string[]> {
   const app = command.app
-  const database = app.config.get<any>('database', null)
+  const database = await databaseConfig(command)
   const paths = database?.connections?.[database?.connection]?.migrations?.paths
   const folders = Array.isArray(paths)
     ? paths.filter((path): path is string => typeof path === 'string' && path !== '')
@@ -24,6 +24,25 @@ function migrationFolders(command: Configure): string[] {
     return folders.map((folder) => (isAbsolute(folder) ? app.relativePath(folder) : folder))
   }
   return [app.relativePath(app.migrationsPath()) || 'database/migrations']
+}
+
+/**
+ * The app's database config. `node ace configure` does not boot the app, so
+ * `app.config` is not loaded there: the config file is imported instead
+ * (it reads `#start/env`, which loads `.env`). `null` when it cannot be read;
+ * the app's migrations directory is used then.
+ */
+async function databaseConfig(command: Configure): Promise<any> {
+  const app = command.app
+  // `app.config` is a getter over a config that exists only once booted.
+  const loaded = (app as { config?: { get<T>(key: string, fallback: T): T } }).config
+  if (loaded) return loaded.get<any>('database', null)
+  try {
+    const module = await app.import(app.configPath('database.js'))
+    return (module as { default?: unknown }).default ?? null
+  } catch {
+    return null
+  }
 }
 
 /** The migrations already in the app, each with the folder it is in. */
@@ -182,7 +201,7 @@ export async function configure(command: Configure) {
    * app's migrate reads; the migrations that bring an older table up to
    * date go next to it.
    */
-  const folders = migrationFolders(command)
+  const folders = await migrationFolders(command)
   const migrations = await publishedMigrations(command, folders)
   const published = migrations.map(({ file }) => file)
   const create = migrations.find(({ file }) =>
