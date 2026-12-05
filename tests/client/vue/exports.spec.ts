@@ -36,16 +36,6 @@ const STAGE_8_COMPLETE = false
  * their types. Each task removes the names it adds; empty at the end.
  */
 export const PENDING_VUE: readonly string[] = [
-  // Task 4: the notification center.
-  'NotificationCenter',
-  'NotificationCenterBadgeProps',
-  'NotificationCenterEmptyProps',
-  'NotificationCenterErrorProps',
-  'NotificationCenterFooterProps',
-  'NotificationCenterHeaderProps',
-  'NotificationCenterLabels',
-  'NotificationCenterProps',
-  'NotificationCenterTriggerProps',
   // Task 5: the list page.
   'NotificationList',
   'NotificationListEmptyProps',

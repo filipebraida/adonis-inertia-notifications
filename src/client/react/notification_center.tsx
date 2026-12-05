@@ -615,7 +615,7 @@ export function NotificationCenter({
   )
 
   return (
-    <div data-inbox="" className="inline-flex">
+    <div data-inbox="" className={styles.centerClass}>
       {bell}
       {host && hydrated && popover && createPortal(panelElement, host)}
     </div>

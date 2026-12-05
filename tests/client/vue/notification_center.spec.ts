@@ -1,0 +1,353 @@
+// Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue behaviour, js/notificationCenterSlots.test.ts), MIT, © Protone Media B.V.
+import { test } from '@japa/runner'
+import { fireEvent } from '@testing-library/dom'
+import { KeepAlive, defineComponent, h, ref, withModifiers, type VNode } from 'vue'
+
+import {
+  getNotificationsClient,
+  initNotifications as initCore,
+} from '../../../src/client/core/init.ts'
+import {
+  NotificationCenter,
+  NotificationItem,
+  type NotificationCenterHeaderProps,
+} from '../../../src/client/vue/index.ts'
+import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings } from '../helpers.ts'
+import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
+import { cleanupVue, flush, mountVue } from './harness.ts'
+
+/**
+ * What only Vue has: `v-model:open`, the slots in place of the render
+ * props, the `item-click`/`action` events with `.prevent`, `<KeepAlive>`
+ * and Vue components as icons. Everything else is in
+ * `tests/client/parity/notification_center.spec.ts`.
+ */
+
+const CHANNEL = 'notifications/users/1'
+
+const row = (id: string, over: Partial<InboxItem> = {}) =>
+  item(id, { group: null, toast: null, ...over })
+const countsOf = (unread: number, unseen = unread, at = 1): InboxCounts => ({ unread, unseen, at })
+
+const elementProto = Element.prototype as unknown as Record<string, unknown> & {
+  matches(this: Element, selector: string): boolean
+}
+
+/** happy-dom has no Popover API: show/hide fire the toggle events and `:popover-open` follows them. */
+function emulatePopover() {
+  const open = new WeakSet<Element>()
+  const element = HTMLElement.prototype as unknown as Record<string, unknown>
+  const original = elementProto.matches
+  const toggle = (target: HTMLElement, type: string, newState: string) =>
+    target.dispatchEvent(Object.assign(new Event(type), { newState }))
+  element.showPopover = function (this: HTMLElement) {
+    if (!this.hasAttribute('popover') || !this.isConnected) throw new DOMException('not a popover')
+    if (open.has(this)) return
+    toggle(this, 'beforetoggle', 'open')
+    open.add(this)
+    toggle(this, 'toggle', 'open')
+  }
+  element.hidePopover = function (this: HTMLElement) {
+    if (!open.has(this)) return
+    toggle(this, 'beforetoggle', 'closed')
+    open.delete(this)
+    toggle(this, 'toggle', 'closed')
+  }
+  elementProto.matches = function (this: Element, selector: string) {
+    if (selector === ':popover-open') return open.has(this)
+    if (selector === ':modal') return false
+    return original.call(this, selector)
+  }
+  return () => {
+    elementProto.matches = original
+    delete element.showPopover
+    delete element.hidePopover
+  }
+}
+
+async function boot(pages: Array<{ items: InboxItem[]; nextCursor: string | null } | 'fail'> = []) {
+  const bindings = fakeBindings()
+  const c = countsOf(5)
+  const queue = pages.length > 0 ? [...pages] : [{ items: [row(ID1), row(ID2)], nextCursor: null }]
+  bindings.respond((req) => {
+    if (req.method === 'get' && req.url.split('?')[0] === BASE) {
+      const answer = queue.length > 1 ? queue.shift()! : queue[0]
+      if (answer === 'fail') return { status: 500, headers: {}, data: {} }
+      return ok({ ...answer, counts: c })
+    }
+    return ok({ change: { action: 'read', ids: [] }, counts: c })
+  })
+  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL }) })
+  await flush()
+  return { bindings, client }
+}
+
+const panel = () => document.querySelector<HTMLElement>('[data-inbox-panel]')!
+const bell = () => document.querySelector<HTMLElement>('[data-inbox-bell]')!
+const itemEl = (id: string) =>
+  panel().querySelector<HTMLElement>(`[data-inbox-item][data-inbox-id="${id}"]`)!
+
+async function openPanel() {
+  panel().showPopover()
+  await flush()
+  await flush()
+}
+
+test.group('Vue NotificationCenter', (group) => {
+  let restore: () => void = () => {}
+  group.each.setup(() => {
+    restore = emulatePopover()
+  })
+  group.each.teardown(() => {
+    try {
+      cleanupVue()
+    } finally {
+      getNotificationsClient()?.destroy()
+      restore()
+    }
+  })
+
+  // Fails if `v-model:open` does not round-trip: the panel must tell the parent's ref when
+  // it opens or closes, and open or close when the parent changes it.
+  test('v-model:open: the panel tells the ref, and the ref opens and closes it', async ({
+    assert,
+  }) => {
+    const { client } = await boot()
+    const isOpen = ref(false)
+    mountVue(() =>
+      h(NotificationCenter, {
+        'open': isOpen.value,
+        'onUpdate:open': (next: boolean) => (isOpen.value = next),
+      })
+    )
+    await flush()
+    await openPanel()
+    assert.isTrue(isOpen.value)
+    assert.isTrue(client.inbox.view('center').store.getSnapshot().loaded)
+    isOpen.value = false
+    await flush()
+    assert.isFalse(panel().matches(':popover-open'))
+    isOpen.value = true
+    await flush()
+    assert.isTrue(panel().matches(':popover-open'))
+    panel().hidePopover()
+    await flush()
+    assert.isFalse(isOpen.value)
+  })
+
+  // Fails if a slot does not replace its part, receives other props than the render prop
+  // of the same name in React, or the parts around it are lost (the bell's name, the tabs).
+  test('the slots replace each part', async ({ assert }) => {
+    await boot(['fail', { items: [row(ID1)], nextCursor: null }])
+    const seen: Record<string, unknown> = {}
+    mountVue(() =>
+      h(
+        NotificationCenter,
+        { href: '/all' },
+        {
+          trigger: ({
+            open: isOpen,
+            count,
+            counts,
+          }: {
+            open: boolean
+            count: number
+            counts: InboxCounts
+          }) => {
+            seen.trigger = { open: isOpen, count, unread: counts.unread }
+            return [
+              h(
+                'span',
+                { 'data-custom-trigger': '' },
+                `bell ${isOpen ? 'open' : 'closed'}, ${count} new`
+              ),
+            ]
+          },
+          header: (props: NotificationCenterHeaderProps) => {
+            seen.header = props
+            return [
+              h('h2', { id: props.titleId }, `${props.title} (${props.filter}, ${props.unread})`),
+            ]
+          },
+          loading: () => ['custom loading'],
+          error: ({ more, retry }: { more: boolean; retry: () => void }) => [
+            h(
+              'button',
+              { 'type': 'button', 'data-custom-error': '', 'onClick': retry },
+              `failed ${more ? 'more' : 'first'}`
+            ),
+          ],
+          item: ({ item: it }: { item: InboxItem }) => [
+            h('p', { 'data-custom-item': '' }, it.title),
+          ],
+          footer: ({ href, close }: { href: string | undefined; close: () => void }) => [
+            h(
+              'button',
+              { 'type': 'button', 'data-custom-footer': '', 'onClick': close },
+              `footer ${href ?? 'none'}`
+            ),
+          ],
+        }
+      )
+    )
+    await flush()
+    assert.equal(bell().textContent, 'bell closed, 5 new')
+    assert.equal(bell().getAttribute('aria-label'), 'Notifications, 5 new')
+    const title = document.getElementById(panel().getAttribute('aria-labelledby')!)!
+    assert.equal(title.textContent, 'Notifications (all, 5)')
+    assert.isNull(panel().querySelector('[data-inbox-read-all]'))
+    assert.isNotNull(panel().querySelector('[data-inbox-tab="unread"]'))
+    const scroller = panel().querySelector<HTMLElement>('[data-inbox-scroller]')!
+    assert.equal(
+      document.getElementById(scroller.getAttribute('aria-labelledby')!)!.dataset.inboxTab,
+      'all'
+    )
+    assert.isFunction((seen.header as { close: unknown }).close)
+    assert.equal(scroller.querySelector('[role="status"]')!.textContent, 'custom loading')
+
+    await openPanel()
+    assert.deepEqual(seen.trigger, { open: true, count: 5, unread: 5 })
+    const error = panel().querySelector<HTMLElement>('[data-custom-error]')!
+    assert.equal(error.textContent, 'failed first')
+    fireEvent.click(error)
+    await flush()
+    await flush()
+    assert.deepEqual(
+      [...panel().querySelectorAll('[data-custom-item]')].map((el) => el.textContent),
+      ['Invoice 42 paid']
+    )
+    const footer = panel().querySelector<HTMLElement>('[data-custom-footer]')!
+    assert.equal(footer.textContent, 'footer /all')
+    fireEvent.click(footer)
+    await flush()
+    assert.isFalse(panel().matches(':popover-open'))
+  })
+
+  test('the badge, tab and empty slots', async ({ assert }) => {
+    await boot([{ items: [], nextCursor: null }])
+    mountVue(() =>
+      h(NotificationCenter, null, {
+        badge: ({ count, text }: { count: number; text: string }) => [
+          h('b', { 'data-custom-badge': '' }, `${count}/${text}`),
+        ],
+        tab: (tab: { label: string; selected: boolean }) => [
+          `[${tab.label}${tab.selected ? '*' : ''}]`,
+        ],
+        empty: ({ filter }: { filter: string }) => [`nothing in ${filter}`],
+      })
+    )
+    await flush()
+    assert.equal(bell().querySelector('[data-custom-badge]')!.textContent, '5/5')
+    assert.isNull(bell().querySelector('[data-inbox-badge]'))
+    assert.equal(panel().querySelector('[data-inbox-tab="all"]')!.textContent, '[All*]')
+    await openPanel()
+    assert.equal(panel().querySelector('[data-inbox-empty]')!.textContent, 'nothing in all')
+  })
+
+  // Fails if the item slot's `props` lose the selection or the events when an app falls
+  // back to the built-in item, or a click is handled twice.
+  test('the item slot falling back to the built-in item keeps the selection and is handled once', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const heard: string[] = []
+    mountVue(() =>
+      h(
+        NotificationCenter,
+        { onItemClick: (_event: MouseEvent, it: InboxItem) => heard.push(it.id) },
+        {
+          item: ({ props }: { props: Record<string, unknown> }) => [
+            h(NotificationItem, props as never),
+          ],
+        }
+      )
+    )
+    await flush()
+    await openPanel()
+    fireEvent.click(itemEl(ID1).querySelector('[data-inbox-select]')!)
+    await flush()
+    assert.isNotNull(panel().querySelector('[data-inbox-selection]'))
+    fireEvent.click(itemEl(ID1).querySelector('[data-inbox-link]')!)
+    await flush()
+    assert.deepEqual(heard, [ID1])
+    assert.lengthOf(bindings.visits, 1)
+  })
+
+  // Fails if `@item-click.prevent` / `@action.prevent` (what a template compiles to) throw
+  // or do not keep the item from opening and the action from running.
+  test('@item-click.prevent and @action.prevent keep the item and the action from running', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const heard: string[] = []
+    mountVue(() =>
+      h(NotificationCenter, {
+        onItemClick: withModifiers(
+          (_: Event, ...args: unknown[]) => void heard.push(`item ${(args[0] as InboxItem).id}`),
+          ['prevent']
+        ),
+        onAction: withModifiers(
+          (_: Event, ...args: unknown[]) =>
+            void heard.push(`action ${(args[0] as InboxItem).id} ${String(args[1])}`),
+          ['prevent']
+        ),
+      })
+    )
+    await flush()
+    await openPanel()
+    fireEvent.click(itemEl(ID1).querySelector('[data-inbox-title]')!)
+    fireEvent.click(itemEl(ID1).querySelector('[data-inbox-action="1"]')!)
+    await flush()
+    assert.deepEqual(heard, [`item ${ID1}`, `action ${ID1} 1`])
+    assert.lengthOf(bindings.visits, 0)
+  })
+
+  test('Vue components as icons: the bell, with the built-in class', async ({ assert }) => {
+    await boot()
+    const Bell = defineComponent({
+      setup:
+        (_props, { attrs }) =>
+        () =>
+          h('i', { 'data-vue-bell': '', 'class': attrs.class }),
+    })
+    const resolved = (name: string): VNode | null =>
+      name === 'empty' ? h('i', { 'data-resolved-empty': '' }) : null
+    mountVue(() => h(NotificationCenter, { icons: { bell: Bell }, iconResolver: resolved }))
+    await flush()
+    const icon = bell().querySelector<HTMLElement>('[data-vue-bell]')!
+    assert.isNotNull(icon)
+    assert.isTrue(icon.classList.contains('size-5'))
+  })
+
+  // Review m5 of Task 2: fails if a deactivated center leaves its panel's host in the
+  // page, or an activated one does not bring it back working.
+  test('under KeepAlive: deactivated, the host leaves; activated, the panel works again', async ({
+    assert,
+  }) => {
+    await boot()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    mountVue(() =>
+      h(KeepAlive, null, [
+        shown.value ? h(NotificationCenter, { key: 'c' }) : h(Other, { key: 'o' }),
+      ])
+    )
+    await flush()
+    await openPanel()
+    assert.isTrue(panel().matches(':popover-open'))
+    shown.value = false
+    await flush()
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    shown.value = true
+    await flush()
+    await flush()
+    assert.isNotNull(document.querySelector('[data-inbox-panel]'))
+    await openPanel()
+    assert.isTrue(panel().matches(':popover-open'))
+    assert.equal(bell().getAttribute('aria-expanded'), 'true')
+    await tick()
+  })
+})

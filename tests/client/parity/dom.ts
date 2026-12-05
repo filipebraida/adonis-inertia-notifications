@@ -5,7 +5,14 @@
  */
 
 /** Attributes that hold an element id, or a list of them. */
-const ID_ATTRIBUTES = ['id', 'for', 'aria-controls', 'aria-labelledby', 'aria-describedby']
+const ID_ATTRIBUTES = [
+  'id',
+  'for',
+  'aria-controls',
+  'aria-labelledby',
+  'aria-describedby',
+  'popovertarget',
+]
 
 /**
  * An element's markup, comparable between React and Vue: attributes in

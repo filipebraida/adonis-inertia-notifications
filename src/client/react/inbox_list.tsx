@@ -405,7 +405,7 @@ export function InboxListBody({
               context="inbox"
               icons={icons}
               resolver={iconResolver}
-              className={cn(styles.stateIconClass, 'motion-safe:animate-spin')}
+              className={styles.stateSpinnerClass}
             />
             <span className={styles.srOnlyClass}>{listLabel(labels, 'loading')}</span>
           </>

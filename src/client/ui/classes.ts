@@ -301,6 +301,9 @@ export type NotificationCenterClasses = InboxClasses &
   InboxHeaderClasses &
   Partial<Record<'bell' | 'badge' | 'panel' | 'list' | 'footer', string>>
 
+/** The center's root: the bell's box (the panel renders elsewhere). */
+export const centerClass = 'inline-flex'
+
 export const bellClass =
   'rounded-inbox text-inbox-icon hover:bg-inbox-control-hover hover:text-inbox-icon-hover focus-visible:ring-inbox-ring aria-expanded:bg-inbox-control-hover aria-expanded:text-inbox-icon-hover aria-disabled:cursor-default aria-disabled:opacity-60 relative inline-flex size-9 items-center justify-center focus-visible:ring-2 focus-visible:outline-hidden'
 
@@ -341,6 +344,9 @@ export const stateClass =
   'text-inbox-muted-foreground flex flex-col items-center gap-3 px-6 py-12 text-center text-sm'
 
 export const stateIconClass = 'text-inbox-icon size-8'
+
+/** The list's spinner while it loads: the state's icon, turning. */
+export const stateSpinnerClass = 'text-inbox-icon size-8 motion-safe:animate-spin'
 
 export const loadingMoreClass = 'text-inbox-muted-foreground flex justify-center py-3'
 

@@ -124,6 +124,17 @@ export type {
   InboxHeaderProps,
   InboxHeaderRenderProps,
 } from './inbox_header.js'
+export { NotificationCenter } from './notification_center.js'
+export type {
+  NotificationCenterBadgeProps,
+  NotificationCenterEmptyProps,
+  NotificationCenterErrorProps,
+  NotificationCenterFooterProps,
+  NotificationCenterHeaderProps,
+  NotificationCenterLabels,
+  NotificationCenterProps,
+  NotificationCenterTriggerProps,
+} from './notification_center.js'
 export { SelectionBar } from './selection_bar.js'
 export type { SelectionBarProps } from './selection_bar.js'
 export { Tooltip } from './tooltip.js'

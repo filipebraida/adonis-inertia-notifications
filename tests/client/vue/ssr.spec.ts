@@ -6,6 +6,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import {
+  NotificationCenter,
   NotificationsProvider,
   Toaster,
   Tooltip,
@@ -181,6 +182,54 @@ test.group('Vue server render and hydration', (group) => {
       renderVueToString(() => h(NotificationsProvider, { page: null, labels }, () => h(Bell)))
     assert.include(await render({ inbox_bell: 'Sino' }), ':Sino')
     assert.include(await render({}), ':Notifications')
+  })
+
+  // Fails if the center's trigger slot sees another count on the server than on the
+  // browser's first render without a provider (the empty server state), or the live
+  // count never comes after mounting.
+  test('without a provider the center draws the empty bell on the server, the count once mounted', async ({
+    assert,
+  }) => {
+    const tree = () =>
+      h(NotificationCenter, null, {
+        trigger: ({ count }: { count: number }) => [`n=${count}`],
+      })
+    const html = await renderVueToString(tree)
+    assert.include(html, 'n=0')
+    assert.include(html, 'aria-label="Notifications"')
+    assert.notInclude(html, 'data-inbox-panel')
+    boot(prop({ counts: counts(5, 5) }))
+    const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    const bell = run.container.querySelector<HTMLElement>('[data-inbox-bell]')!
+    assert.equal(bell.textContent, 'n=5')
+    assert.equal(bell.getAttribute('aria-label'), 'Notifications, 5 new')
+    run.unmount()
+  })
+
+  // Fails if the center inside the provider does not draw the page's count on the server,
+  // or its first browser render reads the store, which moved on (a mismatch), or it never
+  // follows the store after mounting.
+  test('inside the provider the center draws the page’s count, hydrates clean, then goes live', async ({
+    assert,
+  }) => {
+    const page = { url: BASE, props: { inbox: prop({ counts: counts(2, 2) }) } }
+    const tree = () =>
+      h(NotificationsProvider, { page }, () =>
+        h(NotificationCenter, null, {
+          trigger: ({ count }: { count: number }) => [`n=${count}`],
+        })
+      )
+    const html = await renderVueToString(tree)
+    assert.include(html, 'n=2')
+    assert.include(html, 'aria-label="Notifications, 2 new"')
+    boot(prop({ counts: counts(7, 7) }))
+    const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    const bell = run.container.querySelector<HTMLElement>('[data-inbox-bell]')!
+    assert.equal(bell.textContent, 'n=7')
+    assert.equal(bell.getAttribute('aria-label'), 'Notifications, 7 new')
+    run.unmount()
   })
 
   test('the tooltip draws the title on the server and hydrates without a warning', async ({
