@@ -165,6 +165,17 @@ test.group('Vue server render and hydration', (group) => {
     assert.equal(setups, 1)
   })
 
+  // Review m6: fails if `page: undefined`, which the prop's type allows, warns.
+  test('the provider takes page: undefined and null without a warning', async ({ assert }) => {
+    boot()
+    const run = mountVue(() => [
+      h(NotificationsProvider, { page: undefined }, () => h(Bell)),
+      h(NotificationsProvider, { page: null }, () => h(Bell)),
+    ])
+    await flush()
+    assert.deepEqual(run.warnings, [])
+  })
+
   test('two server renders one after the other never share labels', async ({ assert }) => {
     const render = (labels: Record<string, string>) =>
       renderVueToString(() => h(NotificationsProvider, { page: null, labels }, () => h(Bell)))

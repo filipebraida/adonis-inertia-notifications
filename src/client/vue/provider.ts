@@ -208,8 +208,10 @@ export interface NotificationsProviderProps {
 export const NotificationsProvider = defineComponent({
   name: 'NotificationsProvider',
   props: {
+    // `null` as the type: any value passes Vue's check (`undefined` too, which
+    // the type allows), while `required` still makes TypeScript ask for it.
     page: {
-      type: [Object, null] as PropType<NotificationsPage | null | undefined>,
+      type: null as unknown as PropType<NotificationsPage | null | undefined>,
       required: true,
     },
     sharedProp: { type: String, default: 'inbox' },
