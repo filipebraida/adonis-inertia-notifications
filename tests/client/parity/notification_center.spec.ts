@@ -1598,6 +1598,15 @@ test.group('NotificationCenter parity', (group) => {
 
   for (const fw of frameworks) scenarios(fw, () => restore)
 
+  // Review m6 of Task 3: fails if the driver's Vue server render lets a warning pass.
+  test('the driver fails a Vue server render that warns', async ({ assert }) => {
+    const vue = frameworks.find((fw) => fw.name === 'vue')!
+    await assert.rejects(
+      () => vue.renderToString('NotificationCenter', { maxCount: 'many' }),
+      /server render ended with Vue warnings/
+    )
+  })
+
   /** The bell and the panel, as each framework draws them in one state. */
   async function drawn(state: (fw: Framework) => Promise<Center>): Promise<string[]> {
     const markup: string[] = []

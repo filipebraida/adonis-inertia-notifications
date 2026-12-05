@@ -206,7 +206,12 @@ const vue: Framework = {
   },
   async renderToString(component, props, provider) {
     const { root } = vueRoot(component, props, provider)
-    return withoutWindow(() => vueToString(createSSRApp(root)))
+    const app = createSSRApp(root)
+    const warnings: string[] = []
+    app.config.warnHandler = (message) => void warnings.push(message)
+    const html = await withoutWindow(() => vueToString(app))
+    assertNoWarnings("The driver's Vue server render", warnings)
+    return html
   },
   async hydrate(html, component, props, provider) {
     const { root } = vueRoot(component, props, provider)

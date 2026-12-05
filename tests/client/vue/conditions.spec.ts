@@ -237,4 +237,16 @@ test.group('Vue in this runner', () => {
     app.unmount()
     container.remove()
   })
+
+  // Review m6 of Task 3: fails if a server render that warns (an invalid prop) passes.
+  test('(h) the harness fails a server render that warns', async ({ assert }) => {
+    const Strict = defineComponent({
+      props: { count: { type: Number, required: true } },
+      setup: (props) => () => h('span', String(props.count)),
+    })
+    await assert.rejects(
+      () => renderVueToString(() => h(Strict, { count: 'one' as unknown as number })),
+      /server render ended with Vue warnings/
+    )
+  })
 })

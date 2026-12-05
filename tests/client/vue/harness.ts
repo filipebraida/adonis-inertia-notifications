@@ -97,12 +97,19 @@ function captureConsole(warnings: string[]) {
   }
 }
 
-/** The server's markup of `root`, rendered without `window` or `document`. */
+/**
+ * The server's markup of `root`, rendered without `window` or `document`.
+ * Throws if Vue warned (a server render has no test to hand them to).
+ */
 export async function renderVueToString(root: Root, setup?: (app: App) => void): Promise<string> {
   return withoutWindow(async () => {
     const app = createSSRApp(rootOf(root))
+    const warnings: string[] = []
+    app.config.warnHandler = (message) => void warnings.push(message)
     setup?.(app)
-    return renderToString(app)
+    const html = await renderToString(app)
+    assertNoWarnings('A server render', warnings)
+    return html
   })
 }
 
