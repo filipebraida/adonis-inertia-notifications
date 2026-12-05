@@ -47,6 +47,7 @@ import {
   pushLabel,
   type PushLabels,
 } from '../ui/push_device.js'
+import { useMinuteClock, usePageVisible } from './inbox_list.js'
 import { HoursEditor, useStandaloneHoursEditor } from './notification_hours_editor.js'
 import { Icon } from './parts.js'
 import { useLabels, useLocale } from './provider.js'
@@ -180,15 +181,20 @@ const PushDeviceControl = defineComponent({
     )
 
     // "Active 5 minutes ago", against the store's estimate of the server's
-    // clock. The list loads after mount and never renders on the server.
-    const others = computed(() =>
-      otherPushDevices(
+    // clock, read again each minute (the minute clock, paused in a hidden
+    // tab and read again when it shows). The list loads after mount and
+    // never renders on the server.
+    const visible = usePageVisible()
+    const minute = useMinuteClock(() => shown.value && visible.value)
+    const others = computed(() => {
+      void minute.value
+      return otherPushDevices(
         state.value.devices,
         props.labels,
         props.locale,
         client.stores.value.inbox.serverNow()
       )
-    )
+    })
 
     // A removed device leaves at once: the focus goes to the next one's
     // button, else the previous one's, else the control's button (or the

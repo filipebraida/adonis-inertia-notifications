@@ -341,6 +341,43 @@ test.group('Vue usePush and PushDevices', (group) => {
     assert.equal(section.getAttribute('data-testid'), 'push')
   })
 
+  // Task 6 review m4: fails if "Active … ago" is computed only when the
+  // device list changes: it follows the minute clock (which reads the time
+  // again when a hidden page shows).
+  test('PushDevices: the devices’ times follow the minute clock', async ({ assert }) => {
+    let time = Date.parse('2026-11-20T09:05:00.000Z')
+    const original = Date.now
+    Date.now = () => time
+    const state = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+    let hidden = false
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    })
+    try {
+      await bootPush([phone])
+      const { container } = mountVue(() => h(PushDevices, { locale: 'en' }))
+      await flush()
+      await settle()
+      await flush()
+      const active = () =>
+        container.querySelector('[data-inbox-push-other-device="1"] time')!.textContent
+      const before = active()
+      hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flush()
+      time += 40 * 60_000
+      hidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flush()
+      assert.notEqual(active(), before)
+    } finally {
+      Date.now = original
+      Reflect.deleteProperty(document, 'visibilityState')
+      if (state) Object.defineProperty(Document.prototype, 'visibilityState', state)
+    }
+  })
+
   // Fails if a kept section keeps its list stale, or reads the devices while away.
   test('KeepAlive: back from the cache, the devices load again', async ({ assert }) => {
     const { bindings } = await bootPush([phone])
