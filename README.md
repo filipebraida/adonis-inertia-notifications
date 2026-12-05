@@ -3401,6 +3401,11 @@ Bindings of your own (an `InertiaBindings` other than
 `createInertiaBindings()`'s) get `request(method, url, data, headers, { signal })`
 with `'get'`, `'post'` and `'delete'`; `unmuteGroup()` sends `'delete'` with
 a JSON body (`{ group }`), so send `data` for `'delete'` as for `'post'`.
+Their optional `setUrl(url, { replace })` changes the address bar for the
+list page; when it returns a promise, settle it only once the address is
+written or the visit dropped (pass Inertia's `onFinish`): an `async setUrl`
+that only calls `router.push` settles before Inertia writes the history
+entry, and the list goes back to the old tab for a moment.
 
 ### Vue
 

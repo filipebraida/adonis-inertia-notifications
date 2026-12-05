@@ -184,7 +184,10 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   return a promise that settles once Inertia is done with the visit
   (written or dropped; the built-in bindings do), and from then on the
   list follows the address bar. Bindings whose `setUrl` returns nothing
-  keep the previous rule.
+  keep the previous rule. A promise must settle only once the address is
+  written or the visit dropped (Inertia's `onFinish`): an `async setUrl`
+  that only calls `router.push` settles before Inertia writes the history
+  entry, and the list goes back to the old tab for a moment.
 - `setTranslations(table, { replace: true })`: the English defaults, then
   `table`; nothing of an earlier call stays. Without the option it still
   merges. A client-side language switch needs it (switching back to

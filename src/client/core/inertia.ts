@@ -90,7 +90,10 @@ export interface InertiaBindings {
    * the address bar, or dropped because a newer visit superseded it
    * (Inertia then leaves the address alone). From then on the list page
    * takes the address bar as its url again. Without one, the list counts
-   * its write until the address bar moves.
+   * its write until the address bar moves. Settle it only once the address
+   * is written or the visit dropped (Inertia's `onFinish`): an `async`
+   * function that only calls `router.push` settles before Inertia writes
+   * the history entry, and the list goes back to the old tab for a moment.
    */
   setUrl?(url: string, opts?: { replace?: boolean }): void | Promise<void>
   /**
