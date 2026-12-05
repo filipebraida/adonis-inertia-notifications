@@ -474,6 +474,20 @@ test.group('snooze times, in the local time of the browser', (group) => {
     assert.equal(snoozeTime('nope', Date.parse('2026-11-16T15:00:00Z'), 'en'), '')
   })
 
+  // Browser evidence, F-7. Fails if a 24-hour locale drops the hour's
+  // leading zero once the time is today ("Adiada até dom., 02:11" became
+  // "Adiada até 2:11"): Intl pads it with a weekday, not alone.
+  test('a snooze time keeps one hour format with and without the weekday', ({ assert }) => {
+    const text = (until: string, locale: string) =>
+      snoozeTime(until, Date.parse('2026-11-16T01:00:00Z'), locale, 'UTC').replace(/\s/g, ' ')
+    assert.equal(text('2026-11-16T02:11:00Z', 'pt-BR'), '02:11')
+    assert.equal(text('2026-11-17T02:11:00Z', 'pt-BR'), 'ter., 02:11')
+    assert.equal(text('2026-11-30T02:11:00Z', 'pt-BR'), 'seg., 30 de nov., 02:11')
+    assert.equal(text('2026-11-16T02:11:00Z', 'en'), '2:11 AM')
+    assert.equal(text('2026-11-17T02:11:00Z', 'en'), 'Tue 2:11 AM')
+    assert.equal(text('2026-11-30T02:11:00Z', 'en'), 'Mon, Nov 30, 2:11 AM')
+  })
+
   // Fails if a snooze on a later day with today's weekday, or six or more calendar days ahead,
   // shows only its weekday ("Mon 9:00 AM" on a Monday reads as today; "Tue 9:00 AM" as this
   // week's), or one in another year leaves the year out. Calendar days, not hours: next Monday
@@ -487,7 +501,7 @@ test.group('snooze times, in the local time of the browser', (group) => {
       snoozeTime(until, now, locale).replace(/\s/g, ' ')
     // "Next week": next Monday 9:00.
     assert.equal(text('2026-11-23T14:00:00Z', 'en'), 'Mon, Nov 23, 9:00 AM')
-    assert.equal(text('2026-11-23T14:00:00Z', 'pt-BR'), 'seg., 23 de nov., 9:00')
+    assert.equal(text('2026-11-23T14:00:00Z', 'pt-BR'), 'seg., 23 de nov., 09:00')
     // Sunday, six calendar days ahead: the date; Saturday, five: the weekday alone.
     assert.equal(text('2026-11-22T14:00:00Z', 'en'), 'Sun, Nov 22, 9:00 AM')
     assert.equal(text('2026-11-21T14:00:00Z', 'en'), 'Sat 9:00 AM')
@@ -495,9 +509,9 @@ test.group('snooze times, in the local time of the browser', (group) => {
     // Tomorrow: the weekday alone.
     assert.equal(text('2026-11-17T14:00:00Z', 'en'), 'Tue 9:00 AM')
     assert.equal(text('2026-11-24T14:00:00Z', 'en'), 'Tue, Nov 24, 9:00 AM')
-    assert.equal(text('2026-11-24T14:00:00Z', 'pt-BR'), 'ter., 24 de nov., 9:00')
+    assert.equal(text('2026-11-24T14:00:00Z', 'pt-BR'), 'ter., 24 de nov., 09:00')
     assert.equal(text('2027-01-05T14:00:00Z', 'en'), 'Tue, Jan 5, 2027, 9:00 AM')
-    assert.equal(text('2027-01-05T14:00:00Z', 'pt-BR'), 'ter., 5 de jan. de 2027, 9:00')
+    assert.equal(text('2027-01-05T14:00:00Z', 'pt-BR'), 'ter., 5 de jan. de 2027, 09:00')
   })
 
   // Fails if the formatter of a snooze time is kept from another zone: the time would be

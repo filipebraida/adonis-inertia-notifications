@@ -521,11 +521,18 @@ export function snoozeTime(
   // Not cached: a formatter keeps the zone it was made in, while "today"
   // above follows the zone in effect now (the OS zone may change while the
   // page is open). Only snoozed rows call this, once a minute.
+  // A 24-hour locale pads the hour with a weekday ("dom., 02:11") but not
+  // alone ("2:11"): two digits there, so both read alike.
+  const make = (tag: string | undefined) => {
+    const cycle = new Intl.DateTimeFormat(tag, { hour: 'numeric' }).resolvedOptions().hourCycle
+    const hour = cycle === 'h23' || cycle === 'h24' ? '2-digit' : 'numeric'
+    return new Intl.DateTimeFormat(tag, { ...options, hour })
+  }
   let format: Intl.DateTimeFormat
   try {
-    format = new Intl.DateTimeFormat(locale, options)
+    format = make(locale)
   } catch {
-    format = new Intl.DateTimeFormat(undefined, options)
+    format = make(undefined)
   }
   return format.format(date)
 }

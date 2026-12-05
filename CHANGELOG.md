@@ -297,6 +297,9 @@ items carry no new key. See [Announcements](README.md#announcements).
   are read after its lookup (looked up again when it was snoozed, since
   the counts' wake may give it a new id, only when its snooze was due, so
   a running snooze costs what it did before); a 404 reads no counts.
+- **"Snoozed until" in a 24-hour locale** keeps the hour's two digits in
+  every form: pt showed "dom., 02:11" with a weekday but "2:11" once the
+  time was today (and "seg., 23 de nov., 9:00" with the date).
 - **README (Realtime with Transmit):** each tab holds its own Transmit
   stream; over HTTP/1.1 a 7th tab of the app never loads, so serve it over
   HTTP/2.
