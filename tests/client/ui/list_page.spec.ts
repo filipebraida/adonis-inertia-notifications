@@ -4,6 +4,7 @@ import { getNotificationsClient, initNotifications } from '../../../src/client/c
 import type { InboxView } from '../../../src/client/core/inbox_store.ts'
 import type { InboxScope } from '../../../src/client/ui/inbox_header.ts'
 import {
+  claimListErrors,
   createListPageController,
   type ListPageController,
 } from '../../../src/client/ui/list_page.ts'
@@ -309,17 +310,122 @@ test.group('list page controller', (group) => {
     assert.deepEqual(t.calls, ['hold:true', 'hold:false', 'hold:true', 'hold:false'])
   })
 
-  test('while mounted it claims failed actions; leaving clears the error', async ({ assert }) => {
+  test('claimListErrors claims failed actions; its release clears the error', async ({
+    assert,
+  }) => {
     const t = make()
     t.hydrate()
-    const stop = t.controller.mount()
+    const release = claimListErrors(t.client.inbox)
     await t.client.inbox.read(ID1)
     assert.isNotNull(t.client.inbox.store.getSnapshot().actionError)
     assert.deepEqual(t.toasts(), [])
-    stop()
+    release()
     assert.isNull(t.client.inbox.store.getSnapshot().actionError)
     await t.client.inbox.read(ID1)
     assert.deepEqual(t.toasts(), ['The notification could not be updated.'])
+  })
+
+  // Task 1 review m1: the claim lives with the inbox, not with a
+  // controller, so a controller replaced (another view) keeps the message.
+  test('mount neither claims failed actions nor clears the error when it leaves', async ({
+    assert,
+  }) => {
+    const t = make()
+    t.hydrate()
+    const release = claimListErrors(t.client.inbox)
+    await t.client.inbox.read(ID1)
+    t.controller.mount()()
+    assert.isNotNull(t.client.inbox.store.getSnapshot().actionError)
+    release()
+    const stop = t.controller.mount()
+    await t.client.inbox.read(ID1)
+    // Unclaimed: the failed action's toast tells it.
+    assert.deepEqual(t.toasts(), ['The notification could not be updated.'])
+    stop()
+  })
+
+  // Task 1 review m4: the bindings' `setUrl` is called as a method.
+  test('writeScope calls setUrl on its bindings (a class instance works)', ({ assert }) => {
+    at('/notifications')
+    const t = make()
+    class Bindings {
+      written: string[] = []
+      setUrl(url: string) {
+        this.written.push(url)
+      }
+    }
+    const bindings = new Bindings()
+    const controller = createListPageController({
+      view: t.view,
+      inbox: t.client.inbox,
+      bindings,
+      root: () => t.root,
+      sentinel: () => null,
+      settings: () => t.settings,
+      onWritten: () => {},
+    })
+    controller.writeScope(UNREAD)
+    assert.deepEqual(bindings.written, ['/notifications?filter=unread'])
+  })
+
+  // Task 1 review m7: branches only the React tests pinned.
+  test('navigated() brings a list scrolled past its top back to it, and only then', ({
+    assert,
+  }) => {
+    const t = make()
+    let top = 0
+    t.root.getBoundingClientRect = () => ({ top }) as DOMRect
+    const scrolled: number[] = []
+    const scrollBy = window.scrollBy
+    window.scrollBy = ((by: ScrollToOptions) => void scrolled.push(by.top!)) as typeof scrollBy
+    cleanups.push(() => (window.scrollBy = scrollBy))
+    t.controller.navigated()
+    assert.deepEqual(scrolled, [])
+    top = -300
+    t.controller.navigated()
+    assert.deepEqual(scrolled, [-300])
+  })
+
+  test('popstate on the same scope loads it when nothing is loaded or loading', async ({
+    assert,
+  }) => {
+    at('/notifications')
+    const t = make()
+    t.hydrate()
+    const stop = t.controller.mount()
+    t.controller.afterRender()
+    // The view shows `all` but has loaded nothing.
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    assert.deepEqual(t.calls, ['load:all||'])
+    await tick()
+    // Loaded now: the same scope again is left alone.
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    assert.deepEqual(t.calls, ['load:all||'])
+    stop()
+  })
+
+  test('with the app’s scrollRoot, the hold is checked against that box', ({ assert }) => {
+    const frames = fakeFrames()
+    cleanups.push(frames.restore)
+    const box = document.createElement('div')
+    let boxTop = 100
+    box.getBoundingClientRect = () => ({ top: boxTop }) as DOMRect
+    const t = make({ scrollRoot: () => box })
+    t.hydrate()
+    let top = 120
+    t.root.getBoundingClientRect = () => ({ top }) as DOMRect
+    const stop = t.controller.mount()
+    assert.deepEqual(t.calls, [])
+    // Below the window's top, but above the box's: scrolled past.
+    top = 60
+    window.dispatchEvent(new Event('resize'))
+    frames.run()
+    assert.deepEqual(t.calls, ['hold:true'])
+    boxTop = 0
+    window.dispatchEvent(new Event('resize'))
+    frames.run()
+    assert.deepEqual(t.calls, ['hold:true', 'hold:false'])
+    stop()
   })
 
   test('the sentinel in view loads the next page; watched only with loadMore scroll', ({
@@ -395,6 +501,8 @@ test.group('list page controller', (group) => {
     stop()
     assert.equal(spy.count(), 0)
     assert.equal(frames.pending(), 0)
+    // The same for the claim, which lives apart from `mount`.
+    claimListErrors(t.client.inbox)()
     await t.client.inbox.read(ID1)
     assert.deepEqual(t.toasts(), ['The notification could not be updated.'])
   })

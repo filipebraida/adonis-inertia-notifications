@@ -22,6 +22,7 @@ import { cn } from '../ui/cn.js'
 import { listScope, type InboxTabProps } from '../ui/inbox_header.js'
 import {
   browserZone,
+  claimListErrors,
   createListPageController,
   hasCursor,
   locationUrl,
@@ -340,21 +341,32 @@ export function NotificationList({
   useLayoutEffect(() => {
     latest.current = { syncUrl, pageName, scrollRoot, loadMore, buffer, sentinel }
   })
-  // The url, back and forward, the arrivals held while scrolled, the
-  // infinite scroll and the claim on failed actions (`createListPageController`).
-  const controller = useMemo(
-    () =>
-      createListPageController({
-        view,
-        inbox,
-        bindings,
-        root: () => root.current,
-        sentinel: () => latest.current.sentinel,
-        settings: () => latest.current,
-        onWritten: setWritten,
-      }),
-    [view, inbox, bindings]
-  )
+  // The url, back and forward, the arrivals held while scrolled and the
+  // infinite scroll (`createListPageController`): one controller per view,
+  // inbox and bindings, held in state (a memo is a cache React may drop,
+  // and with it the controller's history flag). Creating one starts nothing,
+  // so a new one is made while rendering when they change.
+  const create = () => ({
+    view,
+    inbox,
+    bindings,
+    controller: createListPageController({
+      view,
+      inbox,
+      bindings,
+      root: () => root.current,
+      sentinel: () => latest.current.sentinel,
+      settings: () => latest.current,
+      onWritten: setWritten,
+    }),
+  })
+  const [page, setPage] = useState(create)
+  let current = page
+  if (page.view !== view || page.inbox !== inbox || page.bindings !== bindings) {
+    current = create()
+    setPage(current)
+  }
+  const controller = current.controller
 
   // ---- loading --------------------------------------------------------------
 
@@ -392,6 +404,9 @@ export function NotificationList({
   // Arrivals wait while the list's top is scrolled out of view, and failed
   // actions are this page's to tell while it shows (`mount`).
   useEffect(() => controller.mount(), [controller])
+  // A failed action's message is the inbox's (every list shows it): claimed
+  // while the page shows, cleared once it leaves; a change of `view` keeps it.
+  useEffect(() => claimListErrors(inbox), [inbox])
 
   // The end of the list in view (or `buffer` pixels below it) loads the
   // next page. Watched again after each change, so a page that does not

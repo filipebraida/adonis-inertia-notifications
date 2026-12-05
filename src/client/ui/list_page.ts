@@ -121,10 +121,10 @@ export interface ListPageOptions {
 
 export interface ListPageController {
   /**
-   * While the page shows: follows back and forward on its own path,
-   * holds the arrivals while the list's top is scrolled out of view, and
-   * claims failed actions (its banner tells them). Returns the disposer,
-   * which lets the arrivals go and clears a failed action's message.
+   * While the page shows: follows back and forward on its own path, and
+   * holds the arrivals while the list's top is scrolled out of view.
+   * Returns the disposer, which lets the arrivals go. The claim on failed
+   * actions is `claimListErrors`, which lives with the inbox.
    */
   mount(): () => void
   /**
@@ -156,6 +156,21 @@ export interface ListPageController {
   focusFirst(): void
   /** Call after each render: the page's own path, for back and forward. */
   afterRender(): void
+}
+
+/**
+ * While a list page shows, its banner tells a failed action, so the failed
+ * action's toast stays away (the claim). Returns the release, which also
+ * clears the message (the store's: every list shows it) when the page
+ * leaves. Its lifetime is the inbox's, not a controller's: a list whose
+ * `view` changes keeps the message.
+ */
+export function claimListErrors(inbox: InboxApi): () => void {
+  const release = claimActionErrors(inbox)
+  return () => {
+    release()
+    if (inbox.store.getSnapshot().actionError !== null) inbox.clearError()
+  }
 }
 
 /**
@@ -235,20 +250,12 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       window.addEventListener('scroll', onScroll, options)
       window.addEventListener('resize', schedule, { passive: true })
 
-      // A failed action's message is the store's (every list shows it):
-      // dealt with once the page that showed it leaves. While the page is
-      // on screen its banner tells a failure, so the failed action's toast
-      // stays away.
-      const release = claimActionErrors(inbox)
-
       return () => {
         window.removeEventListener('popstate', onPopState)
         window.removeEventListener('scroll', onScroll, options)
         window.removeEventListener('resize', schedule)
         if (frame !== null) cancelAnimationFrame(frame)
         if (holding) view.holdArrivals(false)
-        release()
-        if (inbox.store.getSnapshot().actionError !== null) inbox.clearError()
       }
     },
 
@@ -269,8 +276,8 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       // The url names the list shown, from its top (no cursor).
       if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
       const href = `${listHref(scope, current, pageName)}${window.location.hash}`
-      const { setUrl } = opts.bindings
-      if (setUrl) setUrl(href, { replace: !push })
+      // Called on the bindings: an app's bindings may be a class instance.
+      if (opts.bindings.setUrl) opts.bindings.setUrl(href, { replace: !push })
       else if (push) window.history.pushState(window.history.state, '', href)
       else window.history.replaceState(window.history.state, '', href)
       opts.onWritten({ href, from: current })
