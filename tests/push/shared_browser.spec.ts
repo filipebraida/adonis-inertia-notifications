@@ -632,7 +632,10 @@ test.group('Push | shared browser', (group) => {
       await signIn(user, here.cookie)
       assert.deepEqual(await owners(), [], label)
     }
-  })
+    // Ten apps, each migrated: about 200 ms apiece on MySQL, past the default
+    // 2 s. A timeout there left a migration half run and its lock held, and
+    // the next test's setup failed on that lock.
+  }).timeout(30_000)
 
   // Fix round 1, M-4: not even a logger that throws gets out.
   test('a logger that throws makes neither forgetDevice reject nor a listener escape', async ({
