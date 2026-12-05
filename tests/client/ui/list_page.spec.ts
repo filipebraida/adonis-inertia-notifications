@@ -6,6 +6,10 @@ import type { InboxScope } from '../../../src/client/ui/inbox_header.ts'
 import {
   claimListErrors,
   createListPageController,
+  listPageStart,
+  pageUrl,
+  sameStart,
+  writtenServed,
   type ListPageController,
 } from '../../../src/client/ui/list_page.ts'
 import { fakeBindings } from '../helpers.ts'
@@ -505,5 +509,181 @@ test.group('list page controller', (group) => {
     claimListErrors(t.client.inbox)()
     await t.client.inbox.read(ID1)
     assert.deepEqual(t.toasts(), ['The notification could not be updated.'])
+  })
+})
+
+// ---- where the list page starts ----------------------------------------------
+
+/** The shared state of an inbox that has an `urgent` tab, archiving and snoozing off. */
+const SHARED = {
+  ready: true,
+  tabs: [{ key: 'urgent', label: 'Urgent', unread: 0 }],
+  allowedActions: ['read', 'unread', 'archive', 'unarchive'],
+  categories: [{ key: 'billing', label: 'Billing', unread: 0 }],
+}
+
+const given = (over: Record<string, unknown> = {}) => ({
+  filter: 'unread' as const,
+  tab: null,
+  category: null,
+  notifications: { data: [item(ID1)] },
+  nextCursor: 'c2',
+  ...over,
+})
+
+test.group('list page start', () => {
+  test('pageUrl: the provider’s url until hydrated, then the address bar', ({ assert }) => {
+    assert.equal(pageUrl(undefined, '/n?filter=unread', null), '/n?filter=unread')
+    assert.isUndefined(pageUrl(undefined, undefined, null))
+    assert.equal(pageUrl('/n', '/n?filter=unread', null), '/n')
+  })
+
+  test('pageUrl: the url this list wrote counts until the address bar moves from where it was', ({
+    assert,
+  }) => {
+    const written = { href: '/n?filter=unread', from: '/n' }
+    assert.equal(pageUrl('/n', undefined, written), '/n?filter=unread')
+    assert.equal(pageUrl('/n?filter=archived', undefined, written), '/n?filter=archived')
+    // Not before hydration: the server's url stands.
+    assert.equal(pageUrl(undefined, '/n?tab=urgent', written), '/n?tab=urgent')
+    assert.isFalse(writtenServed(written, '/n'))
+    assert.isFalse(writtenServed(written, undefined))
+    assert.isFalse(writtenServed(null, '/n?filter=archived'))
+    assert.isTrue(writtenServed(written, '/n?filter=archived'))
+  })
+
+  test('the url’s scope is wanted, as the header falls back; without syncUrl or a url, none', ({
+    assert,
+  }) => {
+    const start = (url: string | undefined, syncUrl = true) =>
+      listPageStart({ given: null, url, syncUrl, pageName: 'cursor', shared: SHARED })
+    assert.deepEqual(start('/n?tab=urgent&category=billing').wanted, {
+      filter: 'all',
+      tab: 'urgent',
+      category: 'billing',
+    })
+    // A stale tab falls back to All (the header's `listScope`).
+    assert.deepEqual(start('/n?tab=gone&category=billing').wanted, {
+      filter: 'all',
+      tab: null,
+      category: 'billing',
+    })
+    // Snoozing off: the Snoozed link is the inbox.
+    assert.deepEqual(start('/n?filter=snoozed').wanted, {
+      filter: 'all',
+      tab: null,
+      category: null,
+    })
+    assert.isNull(start('/n?filter=unread', false).wanted)
+    assert.isNull(start(undefined).wanted)
+    assert.isUndefined(start(undefined).initial)
+    assert.deepEqual(start('/n?filter=unread').initial, {
+      filter: 'unread',
+      tab: null,
+      category: null,
+    })
+  })
+
+  test('the server’s first page of the url’s scope is taken, with its cursor and marks', ({
+    assert,
+  }) => {
+    const rows = [item(ID1)]
+    const start = listPageStart({
+      given: given({ notifications: { data: rows }, revision: 'r1', latest: 'L', visible: 3 }),
+      url: '/n?filter=unread',
+      syncUrl: true,
+      pageName: 'cursor',
+      shared: SHARED,
+    })
+    assert.deepEqual(start.initial, {
+      filter: 'unread',
+      tab: null,
+      category: null,
+      items: rows,
+      nextCursor: 'c2',
+      revision: 'r1',
+      latest: 'L',
+      visible: 3,
+    })
+    assert.strictEqual(start.initial!.items, rows)
+    // The items as an array; no cursor, revision or marks: null cursor, no marks.
+    const bare = listPageStart({
+      given: given({ notifications: rows, nextCursor: undefined }),
+      url: '/n?filter=unread',
+      syncUrl: true,
+      pageName: 'cursor',
+      shared: SHARED,
+    }).initial!
+    assert.strictEqual(bare.items, rows)
+    assert.isNull(bare.nextCursor)
+    assert.isTrue('revision' in bare)
+    assert.isUndefined(bare.revision)
+    assert.isFalse('latest' in bare)
+    assert.isFalse('visible' in bare)
+  })
+
+  test('a first page of another scope, or reached through its cursor, is not taken', ({
+    assert,
+  }) => {
+    const other = listPageStart({
+      given: given({ filter: 'all' }),
+      url: '/n?filter=unread',
+      syncUrl: true,
+      pageName: 'cursor',
+      shared: SHARED,
+    })
+    assert.deepEqual(other.initial, { filter: 'unread', tab: null, category: null })
+    const middle = listPageStart({
+      given: given(),
+      url: '/n?filter=unread&page=abc',
+      syncUrl: true,
+      pageName: 'page',
+      shared: SHARED,
+    })
+    assert.deepEqual(middle.initial, { filter: 'unread', tab: null, category: null })
+    // Another parameter than the page's cursor is no cursor.
+    assert.isDefined(
+      listPageStart({
+        given: given(),
+        url: '/n?filter=unread&cursor=abc',
+        syncUrl: true,
+        pageName: 'page',
+        shared: SHARED,
+      }).initial!.items
+    )
+  })
+
+  test('without syncUrl the given page is taken whatever the url says', ({ assert }) => {
+    const start = listPageStart({
+      given: given({ filter: 'archived' }),
+      url: '/n?filter=unread&cursor=abc',
+      syncUrl: false,
+      pageName: 'cursor',
+      shared: SHARED,
+    })
+    assert.isNull(start.wanted)
+    assert.equal(start.initial!.filter, 'archived')
+    assert.lengthOf(start.initial!.items!, 1)
+  })
+
+  test('sameStart: the scope and the marks by value, the rows by identity', ({ assert }) => {
+    const rows = [item(ID1)]
+    const make = (over: Record<string, unknown> = {}, url = '/n?filter=unread') =>
+      listPageStart({
+        given: given({ notifications: { data: rows }, ...over }),
+        url,
+        syncUrl: true,
+        pageName: 'cursor',
+        shared: SHARED,
+      })
+    // An inline `initial` object, rendered again: the same start.
+    assert.isTrue(sameStart(make(), make()))
+    assert.isFalse(sameStart(make(), make({ notifications: { data: [item(ID1)] } })))
+    assert.isFalse(sameStart(make(), make({ nextCursor: 'c3' })))
+    assert.isFalse(sameStart(make({ revision: null }), make({ revision: undefined })))
+    assert.isFalse(sameStart(make(), make({}, '/n?filter=archived')))
+    // Not taken, the rows do not matter.
+    const away = (data: unknown[]) => make({ notifications: { data } }, '/n?filter=archived')
+    assert.isTrue(sameStart(away([item(ID1)]), away([item(ID1)])))
   })
 })

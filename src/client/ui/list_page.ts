@@ -5,8 +5,14 @@
 // page is scrolled away from the list's top, the infinite scroll, and its
 // claim on failed actions. A framework layer creates one controller per
 // view, mounts it while the page shows, and calls the rest from its effects.
+import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
-import type { InboxApi, InboxView } from '../core/inbox_store.js'
+import type {
+  InboxApi,
+  InboxSharedState,
+  InboxView,
+  InboxViewInitial,
+} from '../core/inbox_store.js'
 import type { InertiaBindings } from '../core/inertia.js'
 import { claimActionErrors } from '../core/action_error_toasts.js'
 import { listHref, listScope, type InboxScope } from './inbox_header.js'
@@ -90,6 +96,152 @@ export function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot): void
   const scroller = scrollerOf(element, scrollRoot)
   if (scroller) scroller.scrollBy(by)
   else window.scrollBy(by)
+}
+
+// ---- where the page starts -----------------------------------------------------
+
+/**
+ * The first page the server rendered: what `inbox.page()` returns (its
+ * scope and the `notifications` scroll prop), with the cursor of the next
+ * page from the page's `scrollProps`.
+ */
+export interface NotificationListInitial {
+  filter: InboxFilter
+  tab: string | null
+  category: string | null
+  /** The `notifications` prop of `inbox.page()` (`{ data }`), or the items themselves. */
+  notifications: { data: InboxItem[] } | InboxItem[]
+  /** The cursor of the next page (`inbox.page()`'s `nextCursor`): `null` when there is none. */
+  nextCursor?: string | null
+  /**
+   * The inbox's revision when the page was read (`inbox.page()`'s): what
+   * tells the rows of a page the server just sent (kept) from any other
+   * (reloaded once in the background).
+   */
+  revision?: string | null
+  /** `inbox.page()`'s arrival marks, read before the rows (see `InboxViewInitial`). */
+  latest?: string | null
+  visible?: number
+}
+
+/** The url a list page just wrote, and the address it replaced. */
+export interface WrittenUrl {
+  href: string
+  from: string
+}
+
+/**
+ * The page's url: the provider's (`snapshotUrl`) on the server and while
+ * hydrating (`location` is `undefined` then: what the server rendered
+ * from), the address bar after. Right after the list wrote one, Inertia
+ * writes it to the history a moment later: until the address bar moves
+ * away from where it was, the written one counts.
+ */
+export function pageUrl(
+  location: string | undefined,
+  snapshotUrl: string | undefined,
+  written: WrittenUrl | null
+): string | undefined {
+  if (location === undefined) return snapshotUrl
+  return written !== null && written.from === location ? written.href : location
+}
+
+/**
+ * Whether the written url has served: the address bar left where it was,
+ * so a later visit back to that address (`preserveState`) is the page's.
+ * Forget it then.
+ */
+export function writtenServed(written: WrittenUrl | null, location: string | undefined): boolean {
+  return written !== null && location !== undefined && location !== written.from
+}
+
+export interface ListPageStartOptions {
+  /** The `initial` prop: the server's first page. */
+  given: NotificationListInitial | null | undefined
+  /** The page's url (`pageUrl`); `undefined` without one (a server render without the provider). */
+  url: string | undefined
+  syncUrl: boolean
+  pageName: string
+  /** The inbox's shared state: which tabs, categories and filters exist. */
+  shared: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'> & { ready?: boolean }
+}
+
+/** Where a list page starts. */
+export interface ListPageStart {
+  /** The url's scope (`null`: the view's own, without `syncUrl` or a url). */
+  wanted: InboxScope | null
+  /** `wanted` by value: a change of it is a scope to load. */
+  wantedKey: string | null
+  /**
+   * Where the view starts (`useNotifications({ initial })`): the url's
+   * scope, with the server's first page when it is of that scope and not
+   * a page reached through its cursor (those rows are not the list's top).
+   */
+  initial: InboxViewInitial | undefined
+  /** What `initial` is made of, by value (`sameStart`). */
+  key: string
+  /** The rows `initial` takes, by identity (`sameStart`). */
+  items: readonly InboxItem[] | undefined
+}
+
+const scopeKey = (scope: InboxScope) => `${scope.filter}|${scope.tab ?? ''}|${scope.category ?? ''}`
+
+/** Each part as JSON, `undefined` apart from `null`. */
+const keyOf = (parts: unknown[]) =>
+  parts.map((part) => (part === undefined ? 'u' : JSON.stringify(part))).join('|')
+
+/** Where a list page starts: the scope the url asks for, and the server's page when it is that one. */
+export function listPageStart(opts: ListPageStartOptions): ListPageStart {
+  const { url, syncUrl, pageName } = opts
+  const given = opts.given ?? null
+  const wanted = syncUrl && url !== undefined ? listScope(url, opts.shared) : null
+  const givenItems = given
+    ? Array.isArray(given.notifications)
+      ? given.notifications
+      : given.notifications?.data
+    : undefined
+  // Not a page reached through its cursor: those rows are not the list's top.
+  const takesGiven =
+    given !== null &&
+    (wanted === null || sameScope(given, wanted)) &&
+    !(syncUrl && url !== undefined && hasCursor(url, pageName))
+  const scope = takesGiven ? given : wanted
+  const wantedKey = wanted && scopeKey(wanted)
+  let initial: InboxViewInitial | undefined
+  let items: InboxItem[] | undefined
+  if (scope) {
+    initial = { filter: scope.filter, tab: scope.tab, category: scope.category }
+    if (takesGiven && Array.isArray(givenItems)) {
+      items = givenItems
+      initial.items = givenItems
+      initial.nextCursor = given.nextCursor ?? null
+      initial.revision = given.revision
+      if (given.latest !== undefined) initial.latest = given.latest
+      if (given.visible !== undefined) initial.visible = given.visible
+    }
+  }
+  const key = keyOf(
+    initial === undefined
+      ? [null]
+      : [
+          scopeKey(initial as InboxScope),
+          items !== undefined,
+          initial.nextCursor,
+          initial.revision,
+          initial.latest,
+          initial.visible,
+        ]
+  )
+  return { wanted, wantedKey, initial, key, items }
+}
+
+/**
+ * Whether two starts give the view the same `initial`: the scope and the
+ * marks by value, the rows by identity. An inline `initial` object rendered
+ * again does not start the view over.
+ */
+export function sameStart(a: ListPageStart, b: ListPageStart): boolean {
+  return a.key === b.key && a.items === b.items
 }
 
 /** The list page's props the controller reads, at each use. */

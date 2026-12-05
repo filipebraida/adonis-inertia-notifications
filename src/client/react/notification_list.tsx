@@ -13,22 +13,22 @@ import {
   type ReactNode,
 } from 'react'
 
-import type { InboxItem } from '../../wire.js'
-import type { InboxFilter } from '../core/inbox_reducers.js'
-import type { InboxViewInitial } from '../core/inbox_store.js'
 import type { SnoozeOption } from '../ui/inbox_item.js'
 import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import { cn } from '../ui/cn.js'
-import { listScope, type InboxTabProps } from '../ui/inbox_header.js'
+import type { InboxTabProps } from '../ui/inbox_header.js'
 import {
   browserZone,
   claimListErrors,
   createListPageController,
-  hasCursor,
+  listPageStart,
   locationUrl,
-  sameScope,
+  pageUrl,
   scrollerOf,
   warnInboxPropMissing,
+  writtenServed,
+  type NotificationListInitial,
+  type WrittenUrl,
 } from '../ui/list_page.js'
 import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
 import * as styles from '../ui/classes.js'
@@ -60,6 +60,7 @@ import { SelectionBar } from './selection_bar.js'
 import { useNotifications, useSharedState } from './use_notifications.js'
 import { useSelection } from './use_selection.js'
 
+export type { NotificationListInitial } from '../ui/list_page.js'
 export type {
   InboxListEmptyProps as NotificationListEmptyProps,
   InboxListErrorProps as NotificationListErrorProps,
@@ -70,30 +71,6 @@ export type {
  * header, its list and day headings, its items and its selection bar.
  */
 export type NotificationListLabels = Omit<NotificationCenterLabels, 'bell' | 'bellNew' | 'viewAll'>
-
-/**
- * The first page the server rendered: what `inbox.page()` returns (its
- * scope and the `notifications` scroll prop), with the cursor of the next
- * page from the page's `scrollProps`.
- */
-export interface NotificationListInitial {
-  filter: InboxFilter
-  tab: string | null
-  category: string | null
-  /** The `notifications` prop of `inbox.page()` (`{ data }`), or the items themselves. */
-  notifications: { data: InboxItem[] } | InboxItem[]
-  /** The cursor of the next page (`inbox.page()`'s `nextCursor`): `null` when there is none. */
-  nextCursor?: string | null
-  /**
-   * The inbox's revision when the page was read (`inbox.page()`'s): what
-   * tells the rows of a page the server just sent (kept) from any other
-   * (reloaded once in the background).
-   */
-  revision?: string | null
-  /** `inbox.page()`'s arrival marks, read before the rows (see `InboxViewInitial`). */
-  latest?: string | null
-  visible?: number
-}
 
 export interface NotificationListProps extends InboxListRenderProps {
   /** The view the page reads, apart from the panel's. Defaults to `page`. */
@@ -222,70 +199,25 @@ export function NotificationList({
   const shared = useSharedState(stores)
 
   // The page's url: the provider's on the server and while hydrating (what
-  // the server rendered from), the address bar after. Right after this list
-  // wrote one, Inertia writes it to the history a moment later: until the
-  // address bar moves away from where it was, the written one counts.
-  const [written, setWritten] = useState<{ href: string; from: string } | null>(null)
+  // the server rendered from), the address bar after, or the url this list
+  // just wrote (`pageUrl`).
+  const [written, setWritten] = useState<WrittenUrl | null>(null)
   const location = hydrated ? locationUrl() : undefined
-  const url =
-    location === undefined
-      ? snapshot?.url
-      : written !== null && written.from === location
-        ? written.href
-        : location
+  const url = pageUrl(location, snapshot?.url, written)
 
   // Once the address bar left where it was, the written url has served:
   // a later visit back to that address (`preserveState`) is the page's.
   useEffect(() => {
-    if (written !== null && location !== undefined && location !== written.from) setWritten(null)
+    if (writtenServed(written, location)) setWritten(null)
   }, [written, location])
 
-  const wanted = syncUrl && url !== undefined ? listScope(url, shared) : null
-  const wantedKey = wanted && `${wanted.filter}|${wanted.tab ?? ''}|${wanted.category ?? ''}`
-
   // Where the view starts: the url's scope, with the server's first page
-  // when it is of that scope.
-  const given = initialProp ?? null
-  const givenItems = given
-    ? Array.isArray(given.notifications)
-      ? given.notifications
-      : given.notifications?.data
-    : undefined
-  // Not a page reached through its cursor: those rows are not the list's top.
-  const takesGiven =
-    given !== null &&
-    (wanted === null || sameScope(given, wanted)) &&
-    !(syncUrl && url !== undefined && hasCursor(url, pageName))
-  const initial = useMemo<InboxViewInitial | undefined>(() => {
-    const scope = takesGiven ? given : wanted
-    if (!scope) return undefined
-    const start: InboxViewInitial = {
-      filter: scope.filter,
-      tab: scope.tab,
-      category: scope.category,
-    }
-    if (takesGiven && Array.isArray(givenItems)) {
-      start.items = givenItems
-      start.nextCursor = given?.nextCursor ?? null
-      start.revision = given?.revision
-      if (given?.latest !== undefined) start.latest = given.latest
-      if (given?.visible !== undefined) start.visible = given.visible
-    }
-    return start
-    // The scope by value, the page by identity: an inline `initial` object
-    // does not start the view over.
-  }, [
-    wantedKey,
-    takesGiven,
-    given?.filter,
-    given?.tab,
-    given?.category,
-    givenItems,
-    given?.nextCursor,
-    given?.revision,
-    given?.latest,
-    given?.visible,
-  ])
+  // when it is of that scope (`listPageStart`).
+  const start = listPageStart({ given: initialProp, url, syncUrl, pageName, shared })
+  const { wanted, wantedKey } = start
+  // The scope by value, the page by identity: an inline `initial` object
+  // does not start the view over.
+  const initial = useMemo(() => start.initial, [start.key, start.items])
   const scoped = useMemo(() => (initial ? { view: viewName, initial } : null), [viewName, initial])
 
   const state = useNotifications({ view: viewName, initial })
