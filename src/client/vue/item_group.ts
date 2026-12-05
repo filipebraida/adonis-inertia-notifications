@@ -54,6 +54,11 @@ export interface ItemGroupProps extends Omit<
    * user checked or unchecked one of the group's items.
    */
   onSelect?: (id: string, selected: boolean) => void
+  /**
+   * `@select.once`, as the template compiler names it: heard on the first
+   * selection only, as an emitted event's `.once` would be.
+   */
+  onSelectOnce?: (id: string, selected: boolean) => void
 }
 
 /** What the `item` slot receives: the item, the current time and the built-in item's props. */
@@ -96,6 +101,11 @@ export const ItemGroup = defineComponent({
       type: Function as PropType<(id: string, selected: boolean) => void>,
       default: undefined,
     },
+    /** `@select.once` (the compiler's `onSelectOnce`): declared too, or it would fall through to the row. */
+    onSelectOnce: {
+      type: Function as PropType<(id: string, selected: boolean) => void>,
+      default: undefined,
+    },
   },
   emits: {
     itemClick: (_event: MouseEvent, _item: InboxItem) => true,
@@ -103,7 +113,11 @@ export const ItemGroup = defineComponent({
   },
   slots: Object as SlotsType<{ item?: (props: ItemSlotProps) => VNode[] }>,
   setup(props, { emit, slots }) {
-    const listensToSelect = () => typeof props.onSelect === 'function'
+    // `.once` as Vue's `emit` keeps it: per instance, for good.
+    let selectedOnce = false
+    const listensToSelect = () =>
+      typeof props.onSelect === 'function' ||
+      (typeof props.onSelectOnce === 'function' && !selectedOnce)
     const expanded = ref(false)
     const id = useId()
     const client = useClient()
@@ -163,7 +177,13 @@ export const ItemGroup = defineComponent({
     }
 
     // One listener for every item (the item says which one).
-    const select = (value: boolean, item: InboxItem) => props.onSelect?.(item.id, value)
+    const select = (value: boolean, item: InboxItem) => {
+      props.onSelect?.(item.id, value)
+      if (props.onSelectOnce && !selectedOnce) {
+        selectedOnce = true
+        props.onSelectOnce(item.id, value)
+      }
+    }
     const itemClick = (event: MouseEvent, item: InboxItem) => emit('itemClick', event, item)
     const action = (event: MouseEvent, item: InboxItem, index: number) =>
       emit('action', event, item, index)

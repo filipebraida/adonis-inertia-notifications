@@ -150,6 +150,33 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     )
   })
 
+  // Task 5 review m8: fails if `@select.once` (compiled to `onSelectOnce`)
+  // falls through to the row as a native listener now that `select` is a prop.
+  test('@select.once hears the first selection only, and nothing falls through', async ({
+    assert,
+  }) => {
+    await boot()
+    const heard: Array<[string, boolean]> = []
+    const one = groupItems([item(ID1)])[0]
+    const { container } = mountVue(() =>
+      h(ItemGroup, {
+        group: one,
+        now: NOW,
+        selectable: true,
+        // What the template compiler makes of `@select.once="…"`.
+        onSelectOnce: (id: string, value: boolean) => heard.push([id, value]),
+      })
+    )
+    await flush()
+    await tick(2)
+    const box = () => container.querySelector<HTMLInputElement>('[data-inbox-select]')!
+    fireEvent.click(box())
+    await flush()
+    fireEvent.click(box())
+    await flush()
+    assert.deepEqual(heard, [[ID1, true]])
+  })
+
   // Review m3 of Task 3: fails if the slot's `props.onSelect` does not say whether the app
   // listens to `select`, as React's `onSelect ? select : undefined` does.
   test('the item slot’s props.onSelect is set exactly when the group has a select listener', async ({
