@@ -329,7 +329,15 @@ test.group('announcements | prune', (group) => {
     const { manager, publish, ids } = await setup()
     const a = await publish('live')
     // Final review A, m-3: a count that overflows a Date (SQLite deleted every row).
-    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 100_000_001]) {
+    for (const days of [
+      0,
+      -1,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      365_001,
+      400_000,
+      100_000_001,
+    ]) {
       await assert.rejects(() => manager.announcements.prune(days), /positive number/)
     }
     assert.deepEqual(await ids(), [a])

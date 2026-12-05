@@ -2,7 +2,14 @@ import { test } from '@japa/runner'
 
 import { DateTime } from 'luxon'
 
-import { instantColumn, parseJson, tabCondition } from '../../src/inbox/inbox_query.js'
+import { MAX_PRUNE_DAYS } from '../../src/prune_days.js'
+import {
+  instantColumn,
+  parseJson,
+  pruneCutoff,
+  sqlDateTime,
+  tabCondition,
+} from '../../src/inbox/inbox_query.js'
 
 /** Only the dialect name is read, so a stub client is enough. */
 const client = (name: string) => ({ dialect: { name } }) as any
@@ -150,5 +157,35 @@ test.group('instantColumn and parseJson', () => {
     const value = { a: 1 }
     assert.strictEqual(parseJson(value), value)
     assert.isNull(parseJson(null))
+  })
+})
+
+// Final re-review I-2. Fails if a cutoff before the year 1000 is taken:
+// SQLite and MySQL compare `931-10-07 …` as text, later than every
+// `2026-…` row, so `--days 400000` deleted every read notification and
+// every announcement; Postgres and MySQL refuse a year 0 or below.
+test.group('pruneCutoff and sqlDateTime: four-digit years', () => {
+  const DAY = 24 * 3600 * 1000
+  const now = Date.parse('2026-12-05T12:00:00.000Z')
+  const sqliteClient = { dialect: { dateTimeFormat: 'yyyy-MM-dd HH:mm:ss' } } as any
+
+  test('at most 365 000 days: the bound is taken, one more day is refused', ({ assert }) => {
+    assert.equal(MAX_PRUNE_DAYS, 365_000)
+    assert.equal(pruneCutoff(now, 365_000).getTime(), now - 365_000 * DAY)
+    for (const days of [365_001, 400_000, 740_000, 100_000_000]) {
+      assert.throws(() => pruneCutoff(now, days), /positive number of days up to 365000/)
+    }
+  })
+
+  test('a cutoff before the year 1000 is refused, whatever the clock', ({ assert }) => {
+    const early = Date.parse('1500-01-01T00:00:00.000Z')
+    assert.throws(() => pruneCutoff(early, 200_000), /before the year 1000/)
+    assert.equal(pruneCutoff(early, 100_000).getTime(), early - 100_000 * DAY)
+  })
+
+  test('sqlDateTime writes a year below 1000 with four digits', ({ assert }) => {
+    const date = new Date(2000, 0, 2, 3, 4, 5)
+    date.setFullYear(999)
+    assert.equal(sqlDateTime(sqliteClient, date), '0999-01-02 03:04:05')
   })
 })

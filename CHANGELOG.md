@@ -88,8 +88,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   nothing; it deleted every read notification. One rule for the command,
   `prune(days)` of the inbox, the digests and the announcements (a
   `RangeError`) and `pruneAfterDays` (`E_INBOX_INVALID_CONFIG` at boot):
-  a positive, finite number of days, at most 100 000 000 (a larger one
-  gave an invalid date, which SQLite took as later than every row). With
+  a positive, finite number of days, at most 365 000 (about 999 years),
+  whose cutoff is in the year 1000 or later: an earlier one was written
+  with fewer than four digits (`931-10-07 …`), which SQLite and MySQL
+  compared as text, later than every row, so everything went; a year 0 or
+  below failed on Postgres and MySQL. `sqlDateTime` writes four digits. With
   announcements, `--days 0` would also have deleted every live one.
 - **`inbox:prune --days N` with announcements on** also deletes every
   announcement published more than N days ago, read or not, even one

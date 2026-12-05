@@ -2,11 +2,12 @@
 
 /**
  * The most days `prune(days)`, `pruneAfterDays` and `inbox:prune --days`
- * take: more would put the cutoff outside what a `Date` holds (an invalid
- * date, which SQLite compared as text and took as later than every row;
- * Final review A, m-3).
+ * take: about 999 years, so the cutoff stays in the year 1000 or later,
+ * MySQL's DATETIME floor and the last year written with four digits.
+ * Earlier, SQLite and MySQL compared `931-10-07 …` as text, later than
+ * every `2026-…` row, and deleted everything (Final re-review I-2).
  */
-export const MAX_PRUNE_DAYS = 100_000_000
+export const MAX_PRUNE_DAYS = 365_000
 
 /** Whether `days` is a day count every prune takes: positive, finite, at most `MAX_PRUNE_DAYS`. */
 export function isPruneDays(days: unknown): days is number {

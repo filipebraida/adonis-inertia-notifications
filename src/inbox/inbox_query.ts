@@ -101,7 +101,7 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
   if (client.dialect.dateTimeFormat !== 'yyyy-MM-dd HH:mm:ss') return date.toISOString()
   const pad = (n: number) => String(n).padStart(2, '0')
   return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
     `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
   )
 }
@@ -110,15 +110,22 @@ export function sqlDateTime(client: QueryClientContract, date: Date): string {
  * The instant `days` before `now`, what every `prune(days)` deletes
  * before. One rule for the inbox, the held digest items and the
  * announcements (and `inbox:prune --days`): a positive, finite number of
- * days, at most `MAX_PRUNE_DAYS`. 0 would delete every read item and every
- * live announcement, NaN would fail far from its cause, and a count past
- * the bound gives an invalid date, so all are refused (`RangeError`).
+ * days, at most `MAX_PRUNE_DAYS`, whose cutoff is in the year 1000 or
+ * later (local and UTC). 0 would delete every read item and every live
+ * announcement, NaN would fail far from its cause, and an earlier cutoff
+ * compares as text after every row on SQLite and MySQL, so all are
+ * refused (`RangeError`).
  */
 export function pruneCutoff(now: number, days: number): Date {
   const cutoff = new Date(now - days * 24 * 60 * 60 * 1000)
   if (!isPruneDays(days) || Number.isNaN(cutoff.getTime())) {
     throw new RangeError(
-      `adonis-inertia-notifications: prune days must be a positive number up to ${MAX_PRUNE_DAYS}, not ${String(days)}`
+      `adonis-inertia-notifications: prune days must be a positive number of days up to ${MAX_PRUNE_DAYS}, not ${String(days)}`
+    )
+  }
+  if (cutoff.getFullYear() < 1000 || cutoff.getUTCFullYear() < 1000) {
+    throw new RangeError(
+      `adonis-inertia-notifications: prune days ${String(days)} put the cutoff before the year 1000`
     )
   }
   return cutoff

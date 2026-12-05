@@ -644,7 +644,15 @@ test.group('InboxManager | operations', (group) => {
       .where('id', a)
       .update({ read_at: sqlDate(1) })
     // Final review A, m-3: a count that overflows a Date (SQLite deleted every row).
-    for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 100_000_001]) {
+    for (const days of [
+      0,
+      -1,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      365_001,
+      400_000,
+      100_000_001,
+    ]) {
       await assert.rejects(() => manager.prune(days), /positive number/)
     }
     assert.equal(await manager.prune(), 0)
