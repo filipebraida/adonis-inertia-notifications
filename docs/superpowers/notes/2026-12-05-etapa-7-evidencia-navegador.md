@@ -161,3 +161,28 @@ Totals against Stage 6: every suite at its Stage 6 number except six checks, all
 ## Clean-up
 
 `cleanup.sh`: `app_test` re-prepared (`db:prepare-test`: empty, migrated); the Mailpit container removed (`docker rm -fv`); the worktree restored (`restore.sh`), its `apps/web/build` deleted, both worktrees removed (`git worktree remove --force`) and pruned in both repositories; the VAPID files and the Vite cache deleted; no harness process left. The author's dev server, containers and the three old test processes were never touched; both real trees left as found (the library tree's uncommitted changes are the other agent's).
+
+## Re-check after the final fixes
+
+Run on 2026-12-06 (01:36–01:39 UTC), targeted at D-1 and D-2 only, with the same harness and isolation as above: the library built from a clean detached worktree of `5ee7deb` (the final code commit; the injected copy in the kit compared with its `build/` by `diff -rq`: identical, `bin/` and `tests/` aside), the kit at `e579a64` in its own detached worktree, production build on :3344, `app_test` on 5440 and Redis 6390, raw DevTools 9336/9337, the throwaway Mailpit on 1039/8039. Logs and raw numbers in the scratchpad: `run-a7-recheck.log`, `a7-burst-recheck.json`, `run-probe-unsnooze*-recheck.log`, `run-probe-unarchive-recheck.log`. Nothing else was re-run.
+
+**D-1, the burst (`e7-burst-recheck.mjs`, 3 rounds; the same script with the hidden-tab bound raised from 2.3 s to 6.3 s and the end window from 4 s to 7.5 s, since a hidden tab now waits up to 5 s).** A7-0, A7a (every tab fetches exactly once, 24/24) and A7b (every tab drops it at the end and reads the counts once, no list read) PASS. ms after the commit (fetch) / after the end (counts):
+
+| Round | visible fetch | hidden fetch (6 tabs) | visible counts | hidden counts (6 tabs) |
+|---|---|---|---|---|
+| 1 | 994, 432 | 2132 ×2, 3132, 4132, 5132 ×2 | 1003, 349 | 2980, 3979, 4979 ×2, 5980 ×2 |
+| 2 | 452, 701 | 1751 ×3, 2751 ×2, 3751 | 38, 541 | 2982, 3983 ×2, 4983 ×2, 5983 |
+| 3 | 510, 940 | 1729 ×2, 3729 ×2, 4729 ×2 | 468, 795 | 1983, 2983, 3983, 4983, 5983 ×2 |
+
+Distinct instants among the six hidden tabs, fetch / counts: 4/4, 3/4, 3/5 (before the fix: 1–2 / 1). The hidden tabs still fire on Chrome's aligned one-second wake-ups (…​.979–.983 s), now spread over up to five of them; the visible tabs are unchanged (within 1 s).
+
+**D-2, the unsnooze and unarchive probes.** Each brings the item back into the open `/notifications` list with one list read:
+
+| Probe | notification | announcement |
+|---|---|---|
+| `probe-unsnooze.mjs` (other tab, same browser) | back in 106 ms, `GET /_notifications` +17 ms | back in 106 ms, +23 ms |
+| `probe-unsnooze2.mjs` (another browser context) | 104 ms, +20 ms | 105 ms, +19 ms |
+| `probe-unsnooze3.mjs` (snoozed before the list loaded) | 104 ms, +27 ms | 105 ms, +24 ms |
+| `probe-unarchive.mjs` (notification only, as before) | back in 104 ms, one `GET /_notifications` | not driven (unit tests only) |
+
+Before the fix every one of these stayed out for 8 s with no request. Clean-up as above: `app_test` re-prepared, Mailpit removed, both worktrees removed and pruned, no `apps/web/build`, no harness process left.
