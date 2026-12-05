@@ -3,6 +3,7 @@ import {
   getCurrentInstance,
   onBeforeUnmount,
   onMounted,
+  shallowReadonly,
   shallowRef,
   toValue,
   watch,
@@ -50,7 +51,8 @@ export function useExternalStore<T>(
     )
   })
   onBeforeUnmount(() => stop?.())
-  return state
+  // Read-only at runtime too: a write from the app warns and changes nothing.
+  return shallowReadonly(state) as Readonly<ShallowRef<T>>
 }
 
 /** What `useClient` gives a component: the stores, and the client's functions following them. */

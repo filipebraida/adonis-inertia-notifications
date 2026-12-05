@@ -479,6 +479,32 @@ test.group('Vue composables', (group) => {
 
   // Review m3: fails if a composable called outside setup (a Pinia store, an effectScope,
   // after an await) hands out refs that never update instead of saying so.
+  // Review m7: fails if a ref handed to the app can be written at runtime (plain JS).
+  test('useToasts().state is read-only at runtime too', async ({ assert }) => {
+    const { client } = boot()
+    let seen: ReturnType<typeof useToasts> | undefined
+    const run = mountVue(
+      defineComponent({
+        setup() {
+          seen = useToasts()
+          return () => null
+        },
+      })
+    )
+    client.toast.info('hi', { duration: null })
+    await flush()
+    const before = seen!.state.value
+    const { warnings, restore } = captureWarnings()
+    try {
+      ;(seen!.state as { value: unknown }).value = { toasts: [] }
+    } finally {
+      restore()
+    }
+    assert.strictEqual(seen!.state.value, before)
+    assert.isAtLeast(warnings.length, 1)
+    assert.deepEqual(run.warnings, [])
+  })
+
   test('a composable outside a component setup throws an error naming it', ({ assert }) => {
     boot()
     const scope = effectScope()
