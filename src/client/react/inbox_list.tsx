@@ -23,21 +23,19 @@ import type { InboxFilter } from '../core/inbox_reducers.js'
 import { minuteClock, pageVisibility } from '../ui/clock.js'
 import { cn } from '../ui/cn.js'
 import { groupByDay } from '../ui/day_groups.js'
-import {
-  groupItems,
-  itemControls,
-  runItemControl,
-  type InboxItemLabels,
-  type SnoozeOption,
-} from '../ui/inbox_item.js'
+import { groupItems, type InboxItemLabels, type SnoozeOption } from '../ui/inbox_item.js'
 import {
   emptyText,
+  listKeyCapabilities,
+  listKeyHandlers,
   listLabel,
   listState,
   type InboxListLabels,
+  type KeyListState,
   type ListKeyHandlers,
 } from '../ui/notification_center.js'
 import { createSeenTracker, type SeenTracker } from '../ui/seen_tracker.js'
+import { createTailVerifier, firstToVerify } from '../ui/tail_verifier.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses, NotificationListClasses } from '../ui/classes.js'
 import { ItemGroup } from './item_group.js'
@@ -235,13 +233,8 @@ export function useSeenTracking(
 
 /**
  * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of
- * them comes into view, or is above the view already (the reader scrolled
- * past it: they read inside the rows to verify): an IntersectionObserver on
- * that row (`root` is what scrolls the list, `null` the window), so nothing
- * runs per scroll event.
- * A check that ends with rows still to verify (it failed) is tried again
- * on the next scroll of the page, coalesced into one animation frame, and
- * only while the row is in view or above it: never in a loop.
+ * them comes into view, or is above the view already, while `active`
+ * (`createTailVerifier`).
  */
 export function useTailVerification(
   view: Pick<InboxView, 'verify' | 'store'>,
@@ -252,83 +245,10 @@ export function useTailVerification(
   root: () => Element | null,
   active: boolean
 ): void {
-  // The rendered row that holds the first item to verify: the item's own
-  // row, or the head of its group when a collapsed group gathered it (its
-  // inner rows are not rendered, and could never come into view).
-  const first = useMemo(() => {
-    if (verifyFrom === null) return undefined
-    const below = (item: InboxItem) => item.id < verifyFrom
-    return groupItems(items, group).find((entry) => below(entry.item) || entry.others.some(below))
-      ?.item.id
-  }, [items, group, verifyFrom])
+  const first = useMemo(() => firstToVerify(items, group, verifyFrom), [items, group, verifyFrom])
   useLayoutEffect(() => {
-    if (!active || first === undefined || typeof IntersectionObserver === 'undefined') return
-    const rows = Array.from(container()?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])
-    // A custom list that renders rows of its own: the first rendered row to verify.
-    const element =
-      rows.find((row) => row.dataset.inboxId === first) ??
-      rows.find((row) => verifyFrom !== null && (row.dataset.inboxId ?? '') < verifyFrom)
-    if (!element) return
-    let disposed = false
-    let running = false
-    let waiting = false
-    let frame: number | null = null
-    const run = () => {
-      if (running || disposed) return
-      running = true
-      void view.verify().then(() => {
-        running = false
-        // Rows still to verify (the check failed): the next scroll retries.
-        // Read from the store: a render may not have committed yet.
-        if (!disposed && view.store.getSnapshot().verifyFrom !== null) waiting = true
-      })
-    }
-    // In view, or above the scroll root's viewport: either way, the reader
-    // sees rows to verify.
-    let reached = false
-    const observer = new IntersectionObserver(
-      (entries) => {
-        reached = entries.some(
-          (entry) =>
-            entry.isIntersecting ||
-            // `rootBounds` is null for a cross-origin root, where nothing is known.
-            (entry.rootBounds !== null && entry.boundingClientRect.bottom < entry.rootBounds.top)
-        )
-        if (reached) run()
-      },
-      { root: root() ?? null }
-    )
-    observer.observe(element)
-    // A jump past the row (the End key, a scrollbar drag, scrollIntoView)
-    // takes it from below the viewport to above it without ever
-    // intersecting: the observer reports no change. So while it is not
-    // reached, a scroll frame looks where it is (once per frame).
-    // A row out of the document (its box all zeros) is nowhere.
-    const above = () => {
-      const top = root()?.getBoundingClientRect().top ?? 0
-      return element.isConnected && element.getBoundingClientRect().bottom < top
-    }
-    const onScroll = () => {
-      if (frame !== null || running || (reached && !waiting)) return
-      frame = requestAnimationFrame(() => {
-        frame = null
-        if (disposed || running) return
-        if (!reached) {
-          if (!above()) return
-          reached = true
-        } else if (!waiting) return
-        waiting = false
-        run()
-      })
-    }
-    const options = { capture: true, passive: true }
-    window.addEventListener('scroll', onScroll, options)
-    return () => {
-      disposed = true
-      observer.disconnect()
-      window.removeEventListener('scroll', onScroll, options)
-      if (frame !== null) cancelAnimationFrame(frame)
-    }
+    if (!active || first === undefined || verifyFrom === null) return
+    return createTailVerifier({ view, first, verifyFrom, container, root })
     // `container` and `root` read refs of this mount: not dependencies.
   }, [active, first, view])
 }
@@ -336,90 +256,29 @@ export function useTailVerification(
 // ---- keyboard -------------------------------------------------------------
 
 /**
- * The handlers of `handleListKeydown` for a list: U and E run the read and
- * archive control the item shows (`itemControls`, so a key never does what
- * no visible control offers, and `delete` never runs from a key), H presses
- * the item's snooze button (it opens the snooze times, or unsnoozes in the
- * Snoozed list or a snoozed item; a custom item without the button is
- * unsnoozed when that is what it offers), X toggles the item's checkbox
- * (only while items are selectable), Enter opens the item (`open`: marks it
- * read and visits its url). A missing handler makes its key inert. Stable
+ * The handlers of `handleListKeydown` for a list (`listKeyHandlers`): they
+ * read the latest state and selection at each key press, and are stable
  * while what the server allows does not change.
  */
 export function useListKeyHandlers(
-  state: Pick<InboxState, 'items' | 'allowedActions' | 'selectable' | 'filter'> &
-    Pick<
-      InboxActions,
-      | 'read'
-      | 'unread'
-      | 'archive'
-      | 'unarchive'
-      | 'remove'
-      | 'open'
-      | 'snooze'
-      | 'unsnooze'
-      | 'mute'
-      | 'unmute'
-    >,
+  state: KeyListState,
   selection: Pick<Selection, 'selectedIds' | 'toggle'>
 ): ListKeyHandlers {
   const latest = useRef({ state, selection })
   useLayoutEffect(() => {
     latest.current = { state, selection }
   })
-  const allowed = state.allowedActions
-  const allows = (...names: string[]) => names.some((name) => allowed.includes(name))
-  const canRead = allows('read', 'unread')
-  const canArchive = allows('archive', 'unarchive')
-  const canSnooze = allows('snooze', 'unsnooze')
-  const selectable = state.selectable
-
-  return useMemo(() => {
-    const find = (id: string) => latest.current.state.items.find((item) => item.id === id)
-    const control = (kind: 'read' | 'archive') => (id: string) => {
-      const item = find(id)
-      if (!item) return
-      const { state: current } = latest.current
-      // The time of the key press: what the row shows then.
-      const name = itemControls(item, current.allowedActions, {
-        filter: current.filter,
-        now: new Date(),
-      })[kind]
-      if (name) void runItemControl(current, name, id)
-    }
-    const handlers: ListKeyHandlers = {
-      open: (id) => {
-        const item = find(id)
-        if (item) latest.current.state.open(item)
-      },
-    }
-    if (canRead) handlers.read = control('read')
-    if (canArchive) handlers.archive = control('archive')
-    if (canSnooze) {
-      handlers.snooze = (id, element) => {
-        // The row's own button (not one of a group's inner rows).
-        const button = [...element.querySelectorAll<HTMLElement>('[data-inbox-snooze]')].find(
-          (el) => el.closest('[data-inbox-item]') === element
-        )
-        if (button) return button.click()
-        const item = find(id)
-        if (!item) return
-        const { state: current } = latest.current
-        const name = itemControls(item, current.allowedActions, {
-          filter: current.filter,
-          now: new Date(),
-        }).snooze
-        if (name === 'unsnooze') void runItemControl(current, name, id)
-      }
-    }
-    if (selectable) {
-      handlers.select = (id) => {
-        const { selection: current } = latest.current
-        current.toggle(id, !current.selectedIds.has(id))
-      }
-    }
-    return handlers
-  }, [canRead, canArchive, canSnooze, selectable])
+  const caps = listKeyCapabilities(state.allowedActions, state.selectable)
+  return useMemo(
+    () =>
+      listKeyHandlers(() => latest.current, {
+        read: caps.read,
+        archive: caps.archive,
+        snooze: caps.snooze,
+        select: caps.select,
+      }),
+    [caps.read, caps.archive, caps.snooze, caps.select]
+  )
 }
 
 // ---- the list -------------------------------------------------------------

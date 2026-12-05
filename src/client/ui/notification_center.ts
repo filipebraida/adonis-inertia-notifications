@@ -8,10 +8,13 @@ import {
 import type { InboxCounts } from '../../wire.js'
 import { badgeText } from './badge_text.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
-import type { InboxViewState } from '../core/inbox_store.js'
+import { claimActionErrors } from '../core/action_error_toasts.js'
+import { openPanel } from '../core/arrival_toasts.js'
+import type { InboxActions } from '../core/bound_actions.js'
+import type { InboxApi, InboxState, InboxViewState } from '../core/inbox_store.js'
 import { matchesSafely } from './dom.js'
 import { HEADER_LABEL_KEYS } from './inbox_header.js'
-import { ITEM_LABEL_KEYS } from './inbox_item.js'
+import { ITEM_LABEL_KEYS, itemControls, runItemControl } from './inbox_item.js'
 import {
   formatTranslation,
   labelsFrom,
@@ -204,6 +207,174 @@ export function handleListKeydown(
 
   event.preventDefault()
   handler(id, current)
+}
+
+/** What the list shortcuts of a list read at each key press: its state and actions. */
+export type KeyListState = Pick<InboxState, 'items' | 'allowedActions' | 'selectable' | 'filter'> &
+  Pick<
+    InboxActions,
+    | 'read'
+    | 'unread'
+    | 'archive'
+    | 'unarchive'
+    | 'remove'
+    | 'open'
+    | 'snooze'
+    | 'unsnooze'
+    | 'mute'
+    | 'unmute'
+  >
+
+/**
+ * Which list shortcuts have a handler: U while the server allows reading
+ * or unreading, E archiving or unarchiving, H snoozing or unsnoozing, X
+ * while items are selectable. A framework layer builds the handlers again
+ * only when one of these changes.
+ */
+export function listKeyCapabilities(
+  allowedActions: readonly string[],
+  selectable: boolean
+): { read: boolean; archive: boolean; snooze: boolean; select: boolean } {
+  const allows = (...names: string[]) => names.some((name) => allowedActions.includes(name))
+  return {
+    read: allows('read', 'unread'),
+    archive: allows('archive', 'unarchive'),
+    snooze: allows('snooze', 'unsnooze'),
+    select: selectable,
+  }
+}
+
+/**
+ * The handlers of `handleListKeydown` for a list: U and E run the read and
+ * archive control the item shows (`itemControls`, so a key never does what
+ * no visible control offers, and `delete` never runs from a key), H presses
+ * the item's snooze button (it opens the snooze times, or unsnoozes in the
+ * Snoozed list or a snoozed item; a custom item without the button is
+ * unsnoozed when that is what it offers), X toggles the item's checkbox
+ * (only while items are selectable), Enter opens the item (`open`: marks it
+ * read and visits its url). A missing handler makes its key inert.
+ *
+ * `read` gives the list's latest state and selection at each key press,
+ * and the time is read then too (what the row shows at that moment).
+ */
+export function listKeyHandlers(
+  read: () => {
+    state: KeyListState
+    selection: { selectedIds: ReadonlySet<string>; toggle(id: string, checked: boolean): void }
+  },
+  caps: { read: boolean; archive: boolean; snooze: boolean; select: boolean }
+): ListKeyHandlers {
+  const find = (id: string) => read().state.items.find((item) => item.id === id)
+  const control = (kind: 'read' | 'archive') => (id: string) => {
+    const item = find(id)
+    if (!item) return
+    const { state: current } = read()
+    // The time of the key press: what the row shows then.
+    const name = itemControls(item, current.allowedActions, {
+      filter: current.filter,
+      now: new Date(),
+    })[kind]
+    if (name) void runItemControl(current, name, id)
+  }
+  const handlers: ListKeyHandlers = {
+    open: (id) => {
+      const item = find(id)
+      if (item) read().state.open(item)
+    },
+  }
+  if (caps.read) handlers.read = control('read')
+  if (caps.archive) handlers.archive = control('archive')
+  if (caps.snooze) {
+    handlers.snooze = (id, element) => {
+      // The row's own button (not one of a group's inner rows).
+      const button = [...element.querySelectorAll<HTMLElement>('[data-inbox-snooze]')].find(
+        (el) => el.closest('[data-inbox-item]') === element
+      )
+      if (button) return button.click()
+      const item = find(id)
+      if (!item) return
+      const { state: current } = read()
+      const name = itemControls(item, current.allowedActions, {
+        filter: current.filter,
+        now: new Date(),
+      }).snooze
+      if (name === 'unsnooze') void runItemControl(current, name, id)
+    }
+  }
+  if (caps.select) {
+    handlers.select = (id) => {
+      const { selection: current } = read()
+      current.toggle(id, !current.selectedIds.has(id))
+    }
+  }
+  return handlers
+}
+
+/**
+ * What the bell is: a button that opens the panel (with the Popover API), a
+ * link to the full page (`href`) without it, or a button that does nothing.
+ */
+export function bellKind(
+  popover: boolean,
+  href: string | undefined
+): 'button' | 'link' | 'disabled' {
+  if (popover) return 'button'
+  return href !== undefined ? 'link' : 'disabled'
+}
+
+/** What the panel session reads when it opens or closes: the latest of the panel's list. */
+export interface CenterSessionList {
+  loaded: boolean
+  loading: boolean
+  actionError: unknown
+  load(): Promise<void>
+  clearActionError(): void
+  clearSelection(): void
+  onOpenChange?: (open: boolean) => void
+}
+
+/**
+ * The open panel's hold on its inbox. Opening holds the arrival toasts (the
+ * panel shows the items) and claims failed actions (the panel's banner
+ * tells them), once however often it opens, and loads the list the first
+ * time; the panel keeps what it loaded, as arrivals and changes reach it
+ * while closed. Closing lets both go, clears the selection (it lasts while
+ * the panel shows, as the reference) and the failed action's message (the
+ * store's, shown by every list: dealt with once the panel that showed it
+ * closes). `onOpenChange` hears both.
+ *
+ * `inbox` is read at each opening. `dispose` lets go without closing (the
+ * panel unmounts); the session works again after it. Nothing starts at
+ * creation.
+ */
+export function createCenterSession(opts: { inbox: InboxApi; read: () => CenterSessionList }): {
+  change(open: boolean): void
+  dispose(): void
+} {
+  let releasePanel: (() => void) | null = null
+  let releaseErrors: (() => void) | null = null
+  const release = () => {
+    releasePanel?.()
+    releasePanel = null
+    releaseErrors?.()
+    releaseErrors = null
+  }
+  return {
+    change(open) {
+      const current = opts.read()
+      if (open) {
+        releasePanel ??= openPanel(opts.inbox)
+        releaseErrors ??= claimActionErrors(opts.inbox)
+        if (!current.loaded && !current.loading) void current.load()
+      } else {
+        release()
+        current.clearSelection()
+        if (current.actionError !== null) current.clearActionError()
+      }
+      current.onOpenChange?.(open)
+    },
+    dispose: release,
+  }
 }
 
 /**

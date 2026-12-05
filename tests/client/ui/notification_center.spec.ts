@@ -3,17 +3,32 @@ import { test } from '@japa/runner'
 
 import {
   badgeText,
+  bellKind,
   bellLabel,
+  createCenterSession,
   createNotificationCenterController,
   emptyText,
   handleListKeydown,
   keepFocus,
+  listKeyCapabilities,
+  listKeyHandlers,
+  type KeyListState,
   type ListKeyHandlers,
   type NotificationCenterOptions,
   supportsPopover,
 } from '../../../src/client/ui/notification_center.ts'
 import { icons } from '../../../src/client/ui/icons.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
+import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { fakeBindings } from '../helpers.ts'
+import {
+  BASE as INBOX_BASE,
+  counts as inboxCounts,
+  item as inboxItem,
+  ok as okResponse,
+  prop as inboxProp,
+} from '../inbox_setup.ts'
 
 // Captured before any test swaps the globals: happy-dom's MutationObserver
 // delivers records on its own window timer, which these real waits let run.
@@ -1288,5 +1303,280 @@ test.group('notification center | the empty list', (group) => {
     assert.equal(emptyText('snoozed'), 'You have no snoozed notifications.')
     assert.equal(emptyText('archived'), 'You have no archived notifications.')
     assert.equal(emptyText('snoozed', { emptySnoozed: 'Nothing for later.' }), 'Nothing for later.')
+  })
+})
+
+test.group('notification center | list key handlers', () => {
+  const ID_A = '0192f1c0-7a3b-7c1e-9d4f-00000000000a'
+  const ID_B = '0192f1c0-7a3b-7c1e-9d4f-000000000009'
+
+  function setup(
+    over: Partial<KeyListState> = {},
+    allowed = ['read', 'unread', 'archive', 'unarchive', 'snooze', 'unsnooze']
+  ) {
+    const calls: string[] = []
+    const record =
+      (name: string) =>
+      (arg: unknown): Promise<void> => {
+        calls.push(`${name}:${typeof arg === 'string' ? arg : (arg as { id: string }).id}`)
+        return Promise.resolve()
+      }
+    let state: KeyListState = {
+      items: [inboxItem(ID_A), inboxItem(ID_B, { readAt: '2024-01-01T00:00:00.000Z' })],
+      allowedActions: allowed,
+      selectable: true,
+      filter: 'all',
+      read: record('read'),
+      unread: record('unread'),
+      archive: record('archive'),
+      unarchive: record('unarchive'),
+      remove: record('remove'),
+      open: record('open') as KeyListState['open'],
+      snooze: record('snooze') as KeyListState['snooze'],
+      unsnooze: record('unsnooze'),
+      mute: record('mute') as KeyListState['mute'],
+      unmute: record('unmute') as KeyListState['unmute'],
+      ...over,
+    }
+    const selected = new Set<string>()
+    const selection = {
+      get selectedIds() {
+        return selected as ReadonlySet<string>
+      },
+      toggle: (id: string, checked: boolean) => {
+        calls.push(`toggle:${id}:${checked}`)
+        if (checked) selected.add(id)
+        else selected.delete(id)
+      },
+    }
+    const caps = listKeyCapabilities(state.allowedActions, state.selectable)
+    const handlers = listKeyHandlers(() => ({ state, selection }), caps)
+    const row = (id: string) => {
+      const el = document.createElement('li')
+      el.dataset.inboxItem = ''
+      el.dataset.inboxId = id
+      return el
+    }
+    return {
+      calls,
+      handlers,
+      caps,
+      row,
+      set: (next: Partial<KeyListState>) => (state = { ...state, ...next }),
+    }
+  }
+
+  test('capabilities follow what the server allows and whether items are selectable', ({
+    assert,
+  }) => {
+    assert.deepEqual(listKeyCapabilities(['read'], false), {
+      read: true,
+      archive: false,
+      snooze: false,
+      select: false,
+    })
+    assert.deepEqual(listKeyCapabilities(['unarchive', 'unsnooze'], true), {
+      read: false,
+      archive: true,
+      snooze: true,
+      select: true,
+    })
+  })
+
+  test('U and E run the control the item shows; Enter opens it', ({ assert }) => {
+    const t = setup()
+    t.handlers.read!(ID_A, t.row(ID_A))
+    t.handlers.read!(ID_B, t.row(ID_B))
+    t.handlers.archive!(ID_A, t.row(ID_A))
+    t.handlers.open!(ID_A, t.row(ID_A))
+    // An id the list no longer has does nothing.
+    t.handlers.read!('gone', t.row('gone'))
+    assert.deepEqual(t.calls, [`read:${ID_A}`, `unread:${ID_B}`, `archive:${ID_A}`, `open:${ID_A}`])
+  })
+
+  test('the state is read at the key press', ({ assert }) => {
+    const t = setup()
+    t.set({ items: [inboxItem(ID_A, { archivedAt: '2024-01-01T00:00:00.000Z' })] })
+    t.handlers.archive!(ID_A, t.row(ID_A))
+    assert.deepEqual(t.calls, [`unarchive:${ID_A}`])
+  })
+
+  test('a key the server does not allow has no handler; a control it does not offer does nothing', ({
+    assert,
+  }) => {
+    const none = setup({}, [])
+    assert.isUndefined(none.handlers.read)
+    assert.isUndefined(none.handlers.archive)
+    assert.isUndefined(none.handlers.snooze)
+    assert.isFunction(none.handlers.open)
+    // Only `unread` allowed: U on an unread item offers nothing.
+    const some = setup({}, ['unread'])
+    some.handlers.read!(ID_A, some.row(ID_A))
+    assert.deepEqual(some.calls, [])
+  })
+
+  test('H presses the row’s own snooze button; without it, unsnoozes what offers that', ({
+    assert,
+  }) => {
+    const t = setup()
+    const row = t.row(ID_A)
+    const inner = t.row(ID_B)
+    const innerButton = document.createElement('button')
+    innerButton.dataset.inboxSnooze = ''
+    inner.append(innerButton)
+    row.append(inner)
+    // Only a group's inner row has a button: not this row's.
+    t.handlers.snooze!(ID_A, row)
+    assert.deepEqual(t.calls, [])
+    const button = document.createElement('button')
+    button.dataset.inboxSnooze = ''
+    button.addEventListener('click', () => t.calls.push('clicked'))
+    row.append(button)
+    t.handlers.snooze!(ID_A, row)
+    assert.deepEqual(t.calls, ['clicked'])
+
+    const snoozed = setup({ filter: 'snoozed' })
+    snoozed.handlers.snooze!(ID_A, snoozed.row(ID_A))
+    assert.deepEqual(snoozed.calls, [`unsnooze:${ID_A}`])
+  })
+
+  test('X toggles the item’s checkbox, only while items are selectable', ({ assert }) => {
+    const t = setup()
+    t.handlers.select!(ID_A, t.row(ID_A))
+    t.handlers.select!(ID_A, t.row(ID_A))
+    assert.deepEqual(t.calls, [`toggle:${ID_A}:true`, `toggle:${ID_A}:false`])
+    assert.isUndefined(setup({ selectable: false }).handlers.select)
+  })
+})
+
+test.group('notification center | bellKind', () => {
+  test('a button with the Popover API, else a link to href, else a disabled button', ({
+    assert,
+  }) => {
+    assert.equal(bellKind(true, undefined), 'button')
+    assert.equal(bellKind(true, '/notifications'), 'button')
+    assert.equal(bellKind(false, '/notifications'), 'link')
+    assert.equal(bellKind(false, undefined), 'disabled')
+  })
+})
+
+test.group('notification center | the panel session', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  const CHANNEL = 'notifications/users/1'
+  const ID = '0192f1c0-7a3b-7c1e-9d4f-000000000003'
+
+  /** A client whose arrivals show toasts, and whose actions fail. */
+  async function boot() {
+    const bindings = fakeBindings()
+    let current = inboxItem(ID, { toast: 'success' })
+    bindings.respond((req) => {
+      if (req.method === 'get' && req.url === `${INBOX_BASE}/${ID}`) {
+        return okResponse({ item: current })
+      }
+      if (req.method === 'get') return okResponse({ counts: inboxCounts(1, 1) })
+      return { status: 500, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    bindings.emitPage({ inbox: inboxProp({ channel: CHANNEL }) })
+    await tick()
+    let at = 1
+    const arrive = async (title: string) => {
+      current = inboxItem(ID, { toast: 'success', title })
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID, counts: inboxCounts(1, 1, at++) })
+      await tick()
+      await tick()
+    }
+    const toasts = () =>
+      client.toast.store
+        .getSnapshot()
+        .toasts.filter((t) => t.state !== 'closing')
+        .map((t) => t.title)
+    const fail = async () => {
+      await client.inbox.read(ID)
+      return toasts().includes('The notification could not be updated.')
+    }
+    const calls: string[] = []
+    const list = {
+      loaded: false,
+      loading: false,
+      actionError: null as unknown,
+      load: async () => void calls.push('load'),
+      clearActionError: () => calls.push('clearActionError'),
+      clearSelection: () => calls.push('clearSelection'),
+      onOpenChange: (open: boolean) => calls.push(`open:${open}`),
+    }
+    const session = createCenterSession({ inbox: client.inbox, read: () => list })
+    return { client, arrive, toasts, fail, calls, list, session }
+  }
+
+  test('opening holds arrival toasts, claims failed actions and loads the list once', async ({
+    assert,
+  }) => {
+    const t = await boot()
+    t.session.change(true)
+    assert.deepEqual(t.calls, ['load', 'open:true'])
+    await t.arrive('While open')
+    assert.notInclude(t.toasts(), 'While open')
+    assert.isFalse(await t.fail())
+
+    t.list.loaded = true
+    t.session.change(true)
+    assert.deepEqual(t.calls, ['load', 'open:true', 'open:true'])
+    t.session.dispose()
+  })
+
+  test('closing lets them go, clears the selection, and the error it showed', async ({
+    assert,
+  }) => {
+    const t = await boot()
+    t.session.change(true)
+    t.session.change(false)
+    assert.deepEqual(t.calls, ['load', 'open:true', 'clearSelection', 'open:false'])
+    t.list.actionError = new Error('failed')
+    t.session.change(false)
+    assert.deepEqual(t.calls.slice(4), ['clearSelection', 'clearActionError', 'open:false'])
+    await t.arrive('After close')
+    assert.include(t.toasts(), 'After close')
+    assert.isTrue(await t.fail())
+  })
+
+  test('dispose lets go without closing; open, dispose, open again holds once', async ({
+    assert,
+  }) => {
+    const t = await boot()
+    t.session.change(true)
+    t.session.dispose()
+    assert.deepEqual(t.calls, ['load', 'open:true'])
+    await t.arrive('After dispose')
+    assert.include(t.toasts(), 'After dispose')
+    assert.isTrue(await t.fail())
+
+    t.client.toast.clear()
+    t.list.loaded = true
+    t.session.change(true)
+    t.session.change(true)
+    t.session.change(false)
+    // One hold and one claim, both let go by the one close.
+    await t.arrive('After reopen')
+    assert.include(t.toasts(), 'After reopen')
+    assert.isTrue(await t.fail())
+  })
+
+  test('the inbox is read at each opening', async ({ assert }) => {
+    const t = await boot()
+    const other = await boot()
+    let inbox = t.client.inbox
+    const session = createCenterSession({
+      get inbox() {
+        return inbox
+      },
+      read: () => t.list,
+    })
+    inbox = other.client.inbox
+    session.change(true)
+    assert.isFalse(await other.fail())
+    session.dispose()
   })
 })

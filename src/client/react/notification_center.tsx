@@ -13,8 +13,7 @@ import {
 import { createPortal } from 'react-dom'
 
 import type { InboxCounts } from '../../wire.js'
-import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_toasts.js'
-import { openPanel } from '../core/arrival_toasts.js'
+import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { cn } from '../ui/cn.js'
 import {
@@ -27,8 +26,10 @@ import {
 import type { InboxItemLabels, SnoozeOption } from '../ui/inbox_item.js'
 import {
   badgeText,
+  bellKind,
   bellLabel,
   CENTER_LABEL_KEYS,
+  createCenterSession,
   createNotificationCenterController,
   handleListKeydown,
   keepFocus,
@@ -290,30 +291,34 @@ export function NotificationCenter({
 
   // The arrival toasts' hold while this panel is open, and its claim on
   // failed actions: the open panel's banner tells them, so no toast does.
-  const releasePanel = useRef<(() => void) | null>(null)
-  const releaseErrors = useRef<(() => void) | null>(null)
+  // It reads the latest render's list, and its inbox at each opening.
+  const [session] = useState(() =>
+    createCenterSession({
+      get inbox() {
+        return latest.current.stores.inbox
+      },
+      read: () => {
+        const current = latest.current
+        return {
+          loaded: current.state.loaded,
+          loading: current.state.loading,
+          actionError: current.state.actionError,
+          load: current.state.load,
+          clearActionError: current.state.clearActionError,
+          clearSelection: current.selection.clear,
+          onOpenChange: current.onOpenChange,
+        }
+      },
+    })
+  )
   // Reads only refs and state setters, so one function serves every render.
-  const changeOpen = useCallback((next: boolean) => {
-    const current = latest.current
-    setOpen(next)
-    if (next) {
-      releasePanel.current ??= openPanel(current.stores.inbox)
-      releaseErrors.current ??= claimActionErrors(current.stores.inbox)
-      // The panel keeps what it loaded: arrivals and changes reach it while closed.
-      if (!current.state.loaded && !current.state.loading) void current.state.load()
-    } else {
-      releasePanel.current?.()
-      releasePanel.current = null
-      releaseErrors.current?.()
-      releaseErrors.current = null
-      // The selection lasts while the panel shows (as the reference).
-      current.selection.clear()
-      // A failed action's message is the store's (every list shows the same
-      // one): it is dealt with once the panel that showed it closes.
-      if (current.state.actionError !== null) current.state.clearActionError()
-    }
-    current.onOpenChange?.(next)
-  }, [])
+  const changeOpen = useCallback(
+    (next: boolean) => {
+      setOpen(next)
+      session.change(next)
+    },
+    [session]
+  )
 
   const [controller] = useState(() =>
     createNotificationCenterController({
@@ -338,12 +343,9 @@ export function NotificationCenter({
       stop()
       dispose()
       host.remove()
-      releasePanel.current?.()
-      releasePanel.current = null
-      releaseErrors.current?.()
-      releaseErrors.current = null
+      session.dispose()
     }
-  }, [host, hydrated, controller])
+  }, [host, hydrated, controller, session])
 
   // The `open` prop opens or closes the panel.
   useLayoutEffect(() => {
@@ -457,7 +459,8 @@ export function NotificationCenter({
 
   const bellClass = cn(styles.bellClass, classes.bell)
   let bell: ReactNode
-  if (popover) {
+  const kind = bellKind(popover, href)
+  if (kind === 'button') {
     bell = (
       <button
         ref={bellRef}
@@ -474,7 +477,7 @@ export function NotificationCenter({
         {bellContent}
       </button>
     )
-  } else if (href !== undefined) {
+  } else if (kind === 'link') {
     // Without the Popover API the panel cannot open: the bell leads to the full page.
     bell = (
       <a
