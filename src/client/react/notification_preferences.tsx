@@ -16,6 +16,7 @@ import {
   PREFERENCES_LABEL_KEYS,
   frequencyCell,
   frequencyColumn,
+  frequencyMenuIds,
   preferencesLabel,
   preferencesView,
   type PreferencesColumn,
@@ -26,6 +27,7 @@ import {
 import { absoluteTime } from '../ui/inbox_item.js'
 import {
   PUSH_LABEL_KEYS,
+  focusAfterDeviceRemoval,
   otherPushDevices,
   pushDeviceView,
   pushLabel,
@@ -179,14 +181,7 @@ function PushDeviceControl({
     const index = refocus.current
     if (index === null) return
     refocus.current = null
-    const buttons = list.current?.querySelectorAll<HTMLButtonElement>(
-      '[data-inbox-push-other-device-remove]'
-    )
-    const next =
-      buttons && buttons.length > 0
-        ? buttons[Math.min(index, buttons.length - 1)]
-        : (button.current ?? section.current)
-    next?.focus()
+    focusAfterDeviceRemoval(list.current, index, button.current, section.current)
   }, [count])
 
   if (view === null) return null
@@ -485,11 +480,7 @@ export function NotificationPreferences({
   const frequencyMenu = (category: string) => {
     const cell = frequencyCell(category, answer, labels, preferences.invalid)
     if (cell === null) return null
-    // An id part safe in an IDREF list, whatever the key holds (a space).
-    const part = category.replace(/[^\w-]/g, (c) => `_${c.codePointAt(0)!.toString(16)}_`)
-    const reasonId = `${idBase}-frequency-${part}-reason`
-    const errorId = `${idBase}-frequency-${part}-error`
-    const described = [cell.reason && reasonId, cell.error && errorId].filter(Boolean).join(' ')
+    const { reasonId, errorId, describedBy } = frequencyMenuIds(idBase, category, cell)
     return (
       <>
         <select
@@ -499,7 +490,7 @@ export function NotificationPreferences({
           // its reason heard; a change is ignored and the value stays.
           aria-disabled={cell.disabled || undefined}
           aria-invalid={cell.error !== null || undefined}
-          aria-describedby={described || undefined}
+          aria-describedby={describedBy}
           data-inbox-frequency={category}
           className={cn(styles.preferencesControlClass, classes.select)}
           onChange={(event) => {

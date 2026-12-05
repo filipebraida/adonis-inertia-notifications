@@ -476,3 +476,21 @@ export function frequencyCell(
           ),
   }
 }
+
+/**
+ * The element ids of a category's frequency reason and error, from the
+ * component's generated base (`useId`), and the menu's `aria-describedby`
+ * (`undefined` with neither). The key is made safe for an IDREF list (a
+ * space becomes `_20_`).
+ */
+export function frequencyMenuIds(
+  base: string,
+  category: string,
+  cell: Pick<FrequencyCell, 'reason' | 'error'>
+): { reasonId: string; errorId: string; describedBy: string | undefined } {
+  const part = category.replace(/[^\w-]/g, (c) => `_${c.codePointAt(0)!.toString(16)}_`)
+  const reasonId = `${base}-frequency-${part}-reason`
+  const errorId = `${base}-frequency-${part}-error`
+  const described = [cell.reason && reasonId, cell.error && errorId].filter(Boolean).join(' ')
+  return { reasonId, errorId, describedBy: described || undefined }
+}

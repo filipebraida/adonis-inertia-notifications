@@ -5,6 +5,7 @@ import type { PreferencesState } from '../../../src/client/core/preferences_stor
 import {
   frequencyCell,
   frequencyColumn,
+  frequencyMenuIds,
   preferencesLabel,
   preferencesTable,
   preferencesView,
@@ -578,5 +579,21 @@ test.group('preferences frequency', (group) => {
     setTranslations({ inbox_preferences_frequency_daily: 'Resumo diário' })
     assert.equal(frequencyCell('billing', digests())!.options[1].label, 'Resumo diário')
     assert.equal(preferencesLabel(undefined, 'frequency'), 'Frequency')
+  })
+})
+
+test.group('frequency menu ids', () => {
+  // Fails if a key an IDREF list cannot hold (a space) breaks the menu's
+  // description, or a reason or an error is left out of it.
+  test('the reason and error ids of a category, and the menu’s description', ({ assert }) => {
+    const ids = frequencyMenuIds(':r1:', 'billing plan', { reason: 'why', error: null })
+    assert.equal(ids.reasonId, ':r1:-frequency-billing_20_plan-reason')
+    assert.equal(ids.errorId, ':r1:-frequency-billing_20_plan-error')
+    assert.equal(ids.describedBy, ids.reasonId)
+    assert.equal(
+      frequencyMenuIds('b', 'x', { reason: 'why', error: 'bad' }).describedBy,
+      'b-frequency-x-reason b-frequency-x-error'
+    )
+    assert.isUndefined(frequencyMenuIds('b', 'x', { reason: null, error: null }).describedBy)
   })
 })

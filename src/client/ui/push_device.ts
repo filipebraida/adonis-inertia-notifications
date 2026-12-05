@@ -212,3 +212,23 @@ export function otherPushDevices(
       }
     })
 }
+
+/**
+ * After another device was removed (it leaves the list at once): the focus
+ * goes to the remove button now at `index` (the next device's), else the
+ * last one, else the control's button, else the control itself, so it
+ * never stays on a button that is gone.
+ */
+export function focusAfterDeviceRemoval(
+  list: Element | null,
+  index: number,
+  button: HTMLElement | null,
+  section: HTMLElement | null
+): void {
+  const buttons = list?.querySelectorAll<HTMLElement>('[data-inbox-push-other-device-remove]')
+  const next =
+    buttons && buttons.length > 0
+      ? buttons[Math.min(index, buttons.length - 1)]
+      : (button ?? section)
+  next?.focus()
+}

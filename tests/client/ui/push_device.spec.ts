@@ -3,6 +3,7 @@ import { test } from '@japa/runner'
 
 import type { PushState } from '../../../src/client/core/push_store.ts'
 import {
+  focusAfterDeviceRemoval,
   otherPushDevices,
   pushDeviceState,
   pushDeviceView,
@@ -221,5 +222,45 @@ test.group('other push devices', (group) => {
       otherPushDevices([phone], { pushDeviceActive: 'Ativo {time}' }, 'pt-BR', now)[0].active,
       'Ativo anteontem'
     )
+  })
+})
+
+test.group('focus after a device removal', (group) => {
+  group.each.teardown(() => {
+    document.body.innerHTML = ''
+  })
+
+  /** A section with its button and a list of `count` remove buttons. */
+  function section(count: number, withButton = true) {
+    const element = document.createElement('div')
+    element.tabIndex = -1
+    const button = withButton ? document.createElement('button') : null
+    if (button) element.append(button)
+    const list = document.createElement('ul')
+    for (let index = 0; index < count; index++) {
+      const remove = document.createElement('button')
+      remove.setAttribute('data-inbox-push-other-device-remove', '')
+      list.append(remove)
+    }
+    element.append(list)
+    document.body.append(element)
+    return { element, button, list, removes: [...list.querySelectorAll('button')] }
+  }
+
+  // Fails if the focus stays on a button that is gone, or falls to the page.
+  test('the next device’s remove, else the previous one’s, else the button, else the section', ({
+    assert,
+  }) => {
+    let s = section(2)
+    focusAfterDeviceRemoval(s.list, 0, s.button, s.element)
+    assert.strictEqual(document.activeElement, s.removes[0])
+    focusAfterDeviceRemoval(s.list, 5, s.button, s.element)
+    assert.strictEqual(document.activeElement, s.removes[1])
+    s = section(0)
+    focusAfterDeviceRemoval(null, 0, s.button, s.element)
+    assert.strictEqual(document.activeElement, s.button)
+    s = section(0, false)
+    focusAfterDeviceRemoval(null, 0, null, s.element)
+    assert.strictEqual(document.activeElement, s.element)
   })
 })
