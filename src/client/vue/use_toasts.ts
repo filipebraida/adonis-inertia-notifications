@@ -10,8 +10,8 @@ export type { ToastActions } from '../core/bound_actions.js'
 
 /** What `useToasts` returns: two read-only refs, and the toast functions. */
 export type UseToasts = {
-  toasts: Readonly<Ref<VisibleToast[]>>
-  state: Readonly<Ref<ToastState>>
+  readonly toasts: Readonly<Ref<VisibleToast[]>>
+  readonly state: Readonly<Ref<ToastState>>
 } & ToastActions
 
 /**
