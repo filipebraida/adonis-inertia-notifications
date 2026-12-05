@@ -2176,7 +2176,11 @@ moves it is told on both).
 - **The spread.** Each open tab of everyone waits a random time up to
   `spread` (1 s by default), then fetches the announcement
   (`GET /:id`, which runs the audiences for that person): with N open
-  tabs, N fetches within the spread. Several told within one wait are
+  tabs, N fetches within the spread. A hidden tab draws its wait over at
+  least 5 s (`max(spread, 5000)`), because browsers fire a background
+  tab's timers on whole-second wake-ups: hidden tabs show it a few
+  seconds later, and one brought to the front meanwhile draws a fresh
+  wait within `spread`. Several told within one wait are
   fetched one after the other. A 404 means "not for me" and changes
   nothing; a withdrawal takes it out of the lists at once and reads the
   counts after the wait.

@@ -98,16 +98,37 @@ const told = (id: string, action: AnnouncementMessage['action']): AnnouncementMe
   action,
 })
 
+/** A page whose visibility the test sets. */
+function fakePage(initial: DocumentVisibilityState) {
+  const listeners = new Set<() => void>()
+  const page = {
+    visibilityState: initial,
+    addEventListener: (_type: 'visibilitychange', fn: () => void) => void listeners.add(fn),
+    removeEventListener: (_type: 'visibilitychange', fn: () => void) => void listeners.delete(fn),
+    set(next: DocumentVisibilityState) {
+      page.visibilityState = next
+      for (const fn of [...listeners]) fn()
+    },
+  }
+  return page
+}
+
 /** A store with the default list loaded (`A`, `B`), announcements on with a 1 s spread. */
 async function loaded(
   routes: Parameters<typeof inboxWith>[0] = {},
-  opts: { items?: InboxItem[]; counts?: InboxCounts; random?: number; announcements?: boolean } = {}
+  opts: {
+    items?: InboxItem[]
+    counts?: InboxCounts
+    random?: number
+    announcements?: boolean
+    page?: ReturnType<typeof fakePage>
+  } = {}
 ) {
   const clock = manualClock()
   const c = opts.counts ?? at(counts(2, 2), clock.now())
   const ctx = inboxWith(
     { [`get ${BASE}`]: list(opts.items ?? [item(A), item(B)], c), ...routes },
-    { clock, random: () => opts.random ?? 0.5 }
+    { clock, random: () => opts.random ?? 0.5, ...(opts.page ? { page: opts.page } : {}) }
   )
   ctx.api.hydrate(
     prop({
@@ -477,6 +498,80 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.notInclude(ids(state().items), ANN)
     assert.notEqual(state().counts.unread, 9)
     assert.deepEqual(arrivals, [])
+  })
+})
+
+// D-1 (browser evidence, A7). Chrome fires a hidden page's timers on
+// aligned one-second wake-ups, the same instant in every process: a draw
+// under one second puts every hidden tab of everyone on one or two of them.
+test.group('Inbox store | the spread of a hidden tab', () => {
+  // Fails if a hidden tab draws its wait under the visible spread (its
+  // fetch would land on the same wake-up as every other hidden tab's).
+  test('hidden: the wait is drawn over max(spread, 5 s)', async ({ assert }) => {
+    const c = at({ ...counts(3, 3), latest: ANN }, START + 1)
+    const page = fakePage('hidden')
+    const { api, urls, clock } = await loaded(
+      { [`get ${BASE}/${ANN}`]: ok({ item: announcement(ANN), counts: c }) },
+      { page }
+    )
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    assert.deepEqual(clock.delays.slice(-1), [2500])
+    clock.advance(2499)
+    await tick()
+    assert.deepEqual(urls(), [])
+    clock.advance(1)
+    await done
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+  })
+
+  // Fails if a visible tab's wait changes (it keeps `spread`).
+  test('visible: the wait stays random() * spread', async ({ assert }) => {
+    const { api, clock } = await loaded({}, { page: fakePage('visible'), random: 0.25 })
+    void api.receiveAnnouncement(told(ANN, 'published'))
+    assert.deepEqual(clock.delays.slice(-1), [250])
+  })
+
+  // Fails if the counts re-read at an end is not spread over the wider
+  // window in a hidden tab (every hidden tab re-read them within 6 ms).
+  test('hidden: the counts re-read at an end waits over the wider window', async ({ assert }) => {
+    const end = START + 10 * SECOND
+    const c = at({ ...counts(3, 3), nextExpiry: iso(end) }, START)
+    const { urls, clock } = await loaded(
+      { [`get ${BASE}/counts`]: ok({ counts: at(counts(2, 2), end + 3 * SECOND) }) },
+      { items: [announcement(ANN, { expiresAt: iso(end) }), item(A)], counts: c, page: fakePage('hidden') }
+    )
+    clock.advance(10 * SECOND)
+    assert.deepEqual(clock.delays.slice(-1), [2500])
+    clock.advance(2499)
+    await tick()
+    assert.notInclude(urls(), `get ${BASE}/counts`)
+    clock.advance(1)
+    await tick()
+    assert.include(urls(), `get ${BASE}/counts`)
+  })
+
+  // Fails if a tab brought to the front keeps waiting out the hidden
+  // window (or fetches at once, with every tab brought forward together).
+  test('brought to the front while waiting: a fresh short spread', async ({ assert }) => {
+    const c = at({ ...counts(3, 3), latest: ANN }, START + 1)
+    const page = fakePage('hidden')
+    const { api, urls, clock } = await loaded(
+      { [`get ${BASE}/${ANN}`]: ok({ item: announcement(ANN), counts: c }) },
+      { page }
+    )
+    const done = api.receiveAnnouncement(told(ANN, 'published'))
+    clock.advance(100)
+    page.set('visible')
+    clock.advance(499)
+    await tick()
+    assert.deepEqual(urls(), [])
+    clock.advance(1)
+    await done
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
+    // Once: the hidden wait was dropped.
+    clock.advance(DAY)
+    await tick()
+    assert.deepEqual(urls(), [`get ${BASE}/${ANN}`])
   })
 })
 

@@ -515,7 +515,28 @@ export interface InboxApiOptions {
    * (`Math.random` by default). Tests pass their own.
    */
   random?: () => number
+  /**
+   * Whether the tab is in front (`document` by default, nothing on the
+   * server). A hidden tab draws that wait over a wider window. Tests pass
+   * their own.
+   */
+  page?: InboxPage | null
 }
+
+/** What the store reads from the document: whether the tab is in front. */
+export interface InboxPage {
+  readonly visibilityState: DocumentVisibilityState
+  addEventListener(type: 'visibilitychange', listener: () => void): void
+  removeEventListener(type: 'visibilitychange', listener: () => void): void
+}
+
+/**
+ * The window a hidden tab draws its announcement wait over, at least:
+ * Chrome fires a hidden page's timers on aligned one-second wake-ups (the
+ * same instant in every process), so a draw under a second would put every
+ * hidden tab on one or two of them; over 5 s they land on about five.
+ */
+const HIDDEN_SPREAD_MS = 5_000
 
 /** What the wake timer runs on. */
 export interface InboxClock {
@@ -2360,6 +2381,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // spread; js/inbox.ts: `loadArrival` and `isExpired`), MIT, © Protone Media B.V.
 
   const random = options.random ?? Math.random
+  const page: InboxPage | null =
+    options.page !== undefined ? options.page : typeof document === 'undefined' ? null : document
+  // Whether the current wait was drawn while the tab was hidden.
+  let waitHidden = false
 
   // What the announcement messages of the current wait asked for, by id:
   // the latest action, a `published` kept over a later `updated` (it is
@@ -2409,14 +2434,36 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const promise = new Promise<void>((r) => (resolve = r))
     announcementWait = { promise, resolve }
     const spread = get().announcementSpread
+    waitHidden = page?.visibilityState === 'hidden'
+    armAnnouncementTimer(drawWait(waitHidden ? Math.max(spread, HIDDEN_SPREAD_MS) : spread))
+    return promise
+  }
+
+  /** A random wait in `[0, window)` ms. */
+  function drawWait(window: number): number {
     const draw = random()
-    const delay = Math.floor((Number.isFinite(draw) ? Math.min(Math.max(draw, 0), 1) : 0) * spread)
+    return Math.floor((Number.isFinite(draw) ? Math.min(Math.max(draw, 0), 1) : 0) * window)
+  }
+
+  function armAnnouncementTimer(delay: number) {
     announcementTimer = clock.setTimer(() => {
       announcementTimer = null
       void flushAnnouncements()
     }, delay)
-    return promise
   }
+
+  /**
+   * A tab brought to the front during a wait drawn hidden: the rest of the
+   * wait is drawn again over the visible spread (the tabs brought forward
+   * together still spread).
+   */
+  const onPageShown = () => {
+    if (page?.visibilityState === 'hidden' || !waitHidden || announcementTimer === null) return
+    waitHidden = false
+    clock.clearTimer(announcementTimer)
+    armAnnouncementTimer(drawWait(get().announcementSpread))
+  }
+  page?.addEventListener('visibilitychange', onPageShown)
 
   /** Reads the counts of the wait again, after 5 s, then twice as long each time, up to 5 min. */
   function retryCounts() {
@@ -4444,6 +4491,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       disarmPause()
       offWake()
       offFront()
+      page?.removeEventListener('visibilitychange', onPageShown)
       for (const v of views.values()) {
         const waiting = v.waiting
         v.waiting = null

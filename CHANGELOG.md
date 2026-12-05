@@ -224,7 +224,9 @@ items carry no new key. See [Announcements](README.md#announcements).
   `ItemResponse.quiet`, `AnnouncementMessage`. All absent while
   announcements are off.
 - **Client**: the store follows the announcement channels, waits a random
-  part of `spread`, fetches the announcement (a 404 is "not for me",
+  part of `spread` (of at least 5 s in a hidden tab, whose timers the
+  browser fires on whole-second wake-ups; a fresh wait within `spread`
+  once it comes to the front), fetches the announcement (a 404 is "not for me",
   silent; several within one wait one after the other), takes it out at
   once when withdrawn and at its end (a timer on the server's clock,
   armed again when the page comes back to the front after it slept
@@ -243,8 +245,8 @@ items carry no new key. See [Announcements](README.md#announcements).
 - **Client types** an app's own fakes or wrappers meet: `InboxApi` gains
   `receiveAnnouncement(msg)` (required), `InboxSharedState` gains
   `announcementChannels` and `announcementSpread` (required),
-  `InboxApiOptions` gains `random`, and `InboxItemLabels` gains
-  `announcement` and `announcementRemove`.
+  `InboxApiOptions` gains `random` and `page` (`InboxPage`), and
+  `InboxItemLabels` gains `announcement` and `announcementRemove`.
 - **Commands**: `node ace inbox:announce <title>` (with `--body`, `--url`,
   `--icon`, `--category`, `--audience name:p1,p2`, `--tenant`,
   `--expires 30m|12h|7d|ISO` and `--key`) and
