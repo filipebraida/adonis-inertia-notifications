@@ -62,7 +62,7 @@
     "./shadcn.css": "./shadcn.css"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.types.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.types.json && vue-tsc --noEmit -p tests/types/vue_templates/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "quick:test": "node --import=@poppinss/ts-exec --enable-source-maps bin/test.ts",
@@ -242,7 +242,8 @@
     "tempura": "0.4.1",
     "tsdown": "^0.22.14",
     "typescript": "~6.0.3",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "vue-tsc": "~3.3.14"
   },
   "dependencies": {
     "@inertiaui/vanilla": "^1.9.1",

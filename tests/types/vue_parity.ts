@@ -2,7 +2,8 @@
 // under the same name (checked by `pnpm typecheck`), apart from the icon
 // resolver each framework names after itself (`ReactIconResolver`,
 // `VueIconResolver`), and the Vue composables' return types (`UseNotifications`,
-// `UseToasts`, `UseNotificationLabels`, Vue only). `tests/client/vue/exports.spec.ts` keeps this list
+// `UseToasts`, `UseNotificationLabels`, Vue only), and the `item` slot's payload
+// (`ItemSlotProps`, Vue only). `tests/client/vue/exports.spec.ts` keeps this list
 // complete; since Stage 8's last task nothing is pending.
 import type {
   ActionClick,
@@ -59,6 +60,7 @@ import type {
   ItemControls,
   ItemControlsOptions,
   ItemGroupProps,
+  ItemSlotProps,
   LoadOptions,
   MarkAllScope,
   NotificationCenterBadgeProps,
@@ -218,6 +220,7 @@ export type VueParity = [
   ItemControls,
   ItemControlsOptions,
   ItemGroupProps,
+  ItemSlotProps,
   LoadOptions,
   MarkAllScope,
   NotificationCenterBadgeProps,

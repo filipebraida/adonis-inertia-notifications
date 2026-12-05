@@ -35,6 +35,11 @@ only where it is not obvious.
 - The Vue components are render functions (`defineComponent` + `h()`) in
   `.ts` files; their tests mount them with `tests/client/vue/harness.ts`,
   which fails a test on any Vue warning.
+- What an app writes in a `.vue` template (a slot and its props, an event
+  and its payload, `v-model:open`) is compiled by `vue-tsc` in
+  `pnpm typecheck`, from `tests/types/vue_templates/`; each wrong form there
+  is marked `<!-- @vue-expect-error -->`. A changed slot, event or prop type
+  adds its use there.
 
 The Vue example (`examples/vue`) is outside the package, its lint, its
 type check and its tests; its README says how to run it against a packed

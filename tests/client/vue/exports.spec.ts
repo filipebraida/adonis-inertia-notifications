@@ -19,11 +19,18 @@ import { BASE_URL } from '../../helpers.ts'
 /** Only in one entry, for good. */
 const REACT_ONLY = ['ReactIconResolver']
 /**
- * The Vue-only type names: its icon resolver, and the return types of the
+ * The Vue-only type names: its icon resolver, the return types of the
  * composables (a React hook returns `InboxState`-shaped values an app can
- * name already; Vue's refs need a name of their own).
+ * name already; Vue's refs need a name of their own), and the payload of
+ * the `item` slot (React passes it as three arguments).
  */
-const VUE_ONLY = ['VueIconResolver', 'UseNotifications', 'UseToasts', 'UseNotificationLabels']
+const VUE_ONLY = [
+  'VueIconResolver',
+  'UseNotifications',
+  'UseToasts',
+  'UseNotificationLabels',
+  'ItemSlotProps',
+]
 
 /**
  * Flipped to `true` by the last task of Stage 8 (Task 6): from then on

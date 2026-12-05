@@ -117,7 +117,7 @@ export type {
 export { NotificationItem } from './notification_item.js'
 export type { NotificationItemProps } from './notification_item.js'
 export { ItemGroup } from './item_group.js'
-export type { ItemGroupProps } from './item_group.js'
+export type { ItemGroupProps, ItemSlotProps } from './item_group.js'
 export { InboxHeader } from './inbox_header.js'
 export type {
   InboxHeaderPauseChoice,

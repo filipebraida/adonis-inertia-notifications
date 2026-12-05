@@ -1,0 +1,21 @@
+{
+  // The Vue template contract (slots, events, `v-model`), compiled by
+  // `vue-tsc` in `pnpm typecheck`: what an app writes in a `.vue` file.
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "preserve",
+    "jsxImportSource": "vue",
+    "types": [],
+    "paths": {
+      "adonis-inertia-notifications/vue": ["../../../src/client/vue/index.ts"]
+    }
+  },
+  "vueCompilerOptions": { "strictTemplates": true },
+  "include": ["./*.vue"]
+}
