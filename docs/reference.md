@@ -729,6 +729,7 @@ router
   .get('/notifications', async (ctx) => {
     return ctx.inertia.render('notifications', await inbox.page(ctx, { perPage: 30 }))
   })
+  .as('notifications')
   .use(middleware.auth())
 ```
 

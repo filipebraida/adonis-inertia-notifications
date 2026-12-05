@@ -472,12 +472,13 @@ go here: it already sits next to `<App>`, in the entries.
 // inertia/layouts/default.tsx
 import type { ReactNode } from 'react'
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
+import { urlFor } from '~/client'
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     <>
       <header>
-        <NotificationCenter href="/notifications" />
+        <NotificationCenter href={urlFor('notifications')} />
       </header>
       <main>{children}</main>
     </>
@@ -491,11 +492,12 @@ export default function Layout({ children }: { children: ReactNode }) {
 <!-- inertia/layouts/app.vue -->
 <script setup lang="ts">
 import { NotificationCenter } from 'adonis-inertia-notifications/vue'
+import { urlFor } from '~/client'
 </script>
 
 <template>
   <header>
-    <NotificationCenter href="/notifications" />
+    <NotificationCenter :href="urlFor('notifications')" />
   </header>
   <main>
     <slot />
@@ -510,7 +512,10 @@ visit (or the next poll).
 
 `href` is the URL of your page with every notification: the panel's footer
 links to it. That page is yours to add, with `<NotificationList>` and
-`inbox.page(ctx)`. [Components](./components.md) shows how, and lists every
+`inbox.page(ctx)`, under a route named `notifications`
+(`.as('notifications')`). The examples build its URL with `urlFor`, the URL
+builder AdonisJS generates for your Inertia app (`inertia/client.ts`), so a
+renamed route is a type error instead of a dead link. [Components](./components.md) shows how, and lists every
 prop, slot and event of the bell. A complete Vue app is in
 [`examples/vue`](../examples/vue) (AdonisJS 7, Inertia with Vue and SSR,
 SQLite, Transmit).

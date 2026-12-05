@@ -60,12 +60,13 @@ createInertiaApp({
 // inertia/layouts/app.tsx
 import type { ReactNode } from 'react'
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
+import { urlFor } from '~/client'
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <header>
-        <NotificationCenter href="/notifications" />
+        <NotificationCenter href={urlFor('notifications')} />
       </header>
       <main>{children}</main>
     </>
@@ -96,13 +97,14 @@ createInertiaApp({
 <script setup lang="ts">
 import { NotificationCenter } from 'adonis-inertia-notifications/vue'
 import AppNav from '~/components/app_nav.vue'
+import { urlFor } from '~/client'
 </script>
 
 <template>
   <header class="header header--bar">
     <div class="header__inner">
       <AppNav />
-      <NotificationCenter href="/notifications" />
+      <NotificationCenter :href="urlFor('notifications')" />
     </div>
   </header>
   <main class="app-main">
@@ -363,8 +365,8 @@ example is a mobile header and a desktop header that are both mounted, one
 hidden with CSS:
 
 ```tsx
-<NotificationCenter href="/notifications" />               {/* desktop: view "center" */}
-<NotificationCenter href="/notifications" view="mobile" /> {/* its own tab, pages and hold */}
+<NotificationCenter href={urlFor('notifications')} />                {/* desktop: view "center" */}
+<NotificationCenter href={urlFor('notifications')} view="mobile" />  {/* its own tab, pages and hold */}
 ```
 
 Actions, counts and real-time changes still reach both bells. Only the list

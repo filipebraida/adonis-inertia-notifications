@@ -83,7 +83,7 @@ has no sign-in buttons.
 | `inertia/app.ts`, `inertia/ssr.ts`       | `initNotifications()` with Transmit (browser only), the same tree in both entries               |
 | `inertia/root.ts`                        | `<NotificationsProvider>` around the app and `<Toaster>`, with the labels and locale of a ref    |
 | `inertia/labels.ts`                      | The pt-BR texts; `inertia/components/locale_switch.vue` switches without a reload                |
-| `inertia/layouts/app.vue`                | `<NotificationCenter href="/notifications">`                                                    |
+| `inertia/layouts/app.vue`                | `<NotificationCenter :href="urlFor('notifications')">`                                                  |
 | `inertia/components/peek_center.vue`     | A second bell: slots `#trigger` and `#item`, `@item-click.prevent`, `@action`, `v-model:open`   |
 | `inertia/pages/notifications.vue`        | `<NotificationList :initial>` from `inbox.page(ctx)`                                             |
 | `inertia/pages/settings/notifications.vue` | `<NotificationPreferences>` and `<NotificationHoursEditor>`                                     |

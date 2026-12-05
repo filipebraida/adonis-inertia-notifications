@@ -58,12 +58,13 @@ And the bell goes in your layout.
 // inertia/layouts/app.tsx
 import type { ReactNode } from 'react'
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
+import { urlFor } from '~/client'
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <header>
-        <NotificationCenter href="/notifications" />
+        <NotificationCenter href={urlFor('notifications')} />
       </header>
       <main>{children}</main>
     </>
@@ -77,11 +78,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 <!-- inertia/layouts/app.vue -->
 <script setup lang="ts">
 import { NotificationCenter } from 'adonis-inertia-notifications/vue'
+import { urlFor } from '~/client'
 </script>
 
 <template>
   <header>
-    <NotificationCenter href="/notifications" />
+    <NotificationCenter :href="urlFor('notifications')" />
   </header>
   <main>
     <slot />
