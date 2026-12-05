@@ -3688,7 +3688,8 @@ in the script, `counts.unread` in the template. `useSelection().selected`
 is the one writable ref, made for `v-model:selected`. Their return types
 are exported (`UseNotifications`, `UseToasts`, `Selection`, `UsePreferences`,
 `UsePush`, `UseNotificationLabels`; `useNotificationLabels()` gives
-`{ labels, locale }`, a ref each). Call them
+`{ labels, locale }`, a ref each). Their `view` and `initial` options take
+a value, a ref or a getter, read when a view starts. Call them
 in a component's `setup` (or `<script setup>`, also after an `await`), never
 in a lifecycle hook, an event handler or outside a component: they throw
 there, naming themselves.
