@@ -3,6 +3,7 @@
 // the `item` slot in place of `renderItem`.
 import {
   defineComponent,
+  getCurrentInstance,
   h,
   ref,
   useId,
@@ -94,7 +95,11 @@ export const ItemGroup = defineComponent({
     action: (_event: MouseEvent, _item: InboxItem, _index: number) => true,
   },
   slots: Object as SlotsType<{ item?: (props: ItemSlotProps) => VNode[] }>,
-  setup(props, { emit, slots, attrs }) {
+  setup(props, { emit, slots }) {
+    const instance = getCurrentInstance()
+    // `select` is a declared emit, so its listener is in the vnode's props, never in `attrs`.
+    const listensToSelect = () =>
+      instance?.vnode.props?.onSelect !== undefined && instance.vnode.props.onSelect !== null
     const expanded = ref(false)
     const id = useId()
     const client = useClient()
@@ -176,7 +181,8 @@ export const ItemGroup = defineComponent({
           classes: props.classes,
           icons: props.icons,
           iconResolver: props.iconResolver,
-          onSelect: 'onSelect' in attrs || props.selectable ? select : undefined,
+          // As React's `onSelect ? select : undefined`: only while the app listens.
+          onSelect: listensToSelect() ? select : undefined,
           onItemClick: itemClick,
           onAction: action,
         }

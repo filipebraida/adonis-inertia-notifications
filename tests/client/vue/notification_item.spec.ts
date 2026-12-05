@@ -122,6 +122,28 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(selected, [[ID2, true]])
   })
 
+  // Review m3 of Task 3: fails if the slot's `props.onSelect` does not say whether the app
+  // listens to `select`, as React's `onSelect ? select : undefined` does.
+  test('the item slot’s props.onSelect is set exactly when the group has a select listener', async ({
+    assert,
+  }) => {
+    await boot()
+    const given: boolean[] = []
+    const slots = {
+      item: ({ props }: { props: NotificationItemProps }) => {
+        given.push(props.onSelect !== undefined)
+        return h('p', 'custom')
+      },
+    }
+    const one = groupItems([item(ID1)])[0]
+    mountVue(() => [
+      h(ItemGroup, { group: one, now: NOW, selectable: true }, slots),
+      h(ItemGroup, { group: one, now: NOW, selectable: false, onSelect: () => {} }, slots),
+    ])
+    await flush()
+    assert.deepEqual(given, [false, true])
+  })
+
   // Fails if a custom item's link and actions need handlers of their own, or the group's
   // events cannot prevent what they would do.
   test('a custom item: its link opens, its action runs; item-click and action may prevent', async ({
