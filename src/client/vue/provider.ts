@@ -120,11 +120,13 @@ export function useFirstRender(): boolean {
  * Whether the component being set up is hydrating the server's markup:
  * Vue hands the instance its element before `setup` exactly then, also for
  * a component that hydrates after the provider mounted (`<Suspense>`, an
- * async component, lazy hydration). Pinned in `conditions.spec.ts`.
+ * async component, lazy hydration). Pinned in `conditions.spec.ts` (f, g).
  */
 function hydratingInstance(): boolean {
-  const el = getCurrentInstance()?.vnode.el
-  return el !== null && el !== undefined
+  const el = getCurrentInstance()?.vnode.el as Node | null | undefined
+  // A hydrating node sits in its container; a vnode an app kept and mounts
+  // again carries its old element, which Vue took out of the page.
+  return el !== null && el !== undefined && el.parentNode !== null
 }
 
 /**

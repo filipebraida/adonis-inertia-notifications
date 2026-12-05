@@ -15,6 +15,8 @@ import {
   version,
 } from 'vue'
 
+import { NotificationsProvider } from '../../../src/client/vue/index.ts'
+import { startsFromServer } from '../../../src/client/vue/provider.ts'
 import { hydrateVue, renderVueToString } from './harness.ts'
 
 /**
@@ -204,5 +206,35 @@ test.group('Vue in this runner', () => {
     app.unmount()
     container.remove()
     unmount()
+  })
+
+  // Review m2 of Task 3: fails if a vnode an app keeps and mounts again (a cached `h(Bell)`
+  // toggled by `v-if`) counts as hydrating: it carries its old, detached `el` into setup.
+  test('(g) a kept vnode mounted again under the provider does not start from the server', async ({
+    assert,
+  }) => {
+    const seen: boolean[] = []
+    const Probe = defineComponent({
+      setup() {
+        seen.push(startsFromServer())
+        return () => h('span', 'probe')
+      },
+    })
+    const kept = h(Probe)
+    const shown = ref(true)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const app = createApp(() =>
+      h(NotificationsProvider, { page: null }, () => h('div', [shown.value ? kept : null]))
+    )
+    app.mount(container)
+    shown.value = false
+    await nextTick()
+    shown.value = true
+    await nextTick()
+    // The first: the app's first render, under the provider. The second: a later mount.
+    assert.deepEqual(seen, [true, false])
+    app.unmount()
+    container.remove()
   })
 })
