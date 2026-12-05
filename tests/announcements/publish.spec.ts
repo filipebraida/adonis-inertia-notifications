@@ -323,6 +323,35 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(announced, 0)
   })
 
+  // Final re-review m-4. Fails if an option the method does not know is
+  // ignored: a leftover `tenant:` (spread from a form, or JavaScript)
+  // published to every tenant, and an edit's `key:` was dropped silently.
+  test('refuses an option it does not know, naming it, writing nothing', async ({ assert }) => {
+    const { manager, rows, announced } = await setup()
+    const options = { tenant: 'org-9' } as Record<string, unknown>
+    const published = await thrown(() =>
+      manager.announcements.publish(InboxMessage.make('hello'), options as never)
+    )
+    assert.equal(published.code, 'E_INBOX_INVALID_MESSAGE')
+    assert.include(published.message, '"tenant"')
+    assert.include(published.message, 'tenantId')
+    assert.lengthOf(await rows(), 0)
+
+    const stored = await manager.announcements.publish(InboxMessage.make('hello'))
+    for (const extra of [{ tenant: 'org-9' }, { key: 'k' }, { expires: null }]) {
+      const edited = await thrown(() =>
+        manager.announcements.update(stored.id, InboxMessage.make('edited'), extra as never)
+      )
+      assert.equal(edited.code, 'E_INBOX_INVALID_MESSAGE')
+      assert.include(edited.message, `"${Object.keys(extra)[0]}"`)
+    }
+    const [row] = await rows()
+    assert.isNull(row.tenant_id)
+    const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data
+    assert.equal(data.title, 'hello')
+    assert.lengthOf(announced, 1)
+  })
+
   test('a repeated key answers the stored announcement without writing or announcing', async ({
     assert,
   }) => {

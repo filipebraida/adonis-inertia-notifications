@@ -171,7 +171,8 @@ items carry no new key. See [Announcements](README.md#announcements).
   A message refuses the builders about one person or one delivery
   (`key()`, `once()`, `group()`, `collapse()`, `unlessReadWithin()`,
   `push()`, `toast()`, `quiet()`, `mention()`, `actor()`, `type()`/`from()`,
-  an action with a result). `key` is idempotent and global across tenants
+  an action with a result), and an option it does not know (`tenant`,
+  or `key` in `update()`) is refused naming it. `key` is idempotent and global across tenants
   (another tenant's key throws); an empty or blank key is refused, and a
   key stays taken after its announcement ended, until it is pruned or
   withdrawn. `withdraw()` first ends the announcement for everyone (no

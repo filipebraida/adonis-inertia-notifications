@@ -223,6 +223,7 @@ export class AnnouncementManager {
     options: AnnouncementOptions = {}
   ): Promise<InboxAnnouncement> {
     const settings = this.#settings()
+    checkOptions('publish', options, PUBLISH_OPTIONS)
     this.#checkMessage('publish', message)
     const audience = formatAudience(options.audience, settings.audiences)
     const tenantId = tenantOf(options.tenantId)
@@ -304,6 +305,7 @@ export class AnnouncementManager {
     options: Omit<AnnouncementOptions, 'key'> = {}
   ): Promise<InboxAnnouncement | null> {
     const settings = this.#settings()
+    checkOptions('update', options, UPDATE_OPTIONS)
     const patch: Record<string, unknown> = {}
     if (message !== null) {
       this.#checkMessage('update', message)
@@ -821,6 +823,24 @@ export class AnnouncementManager {
       }
     }
   }
+}
+
+/** The options `publish()` takes; `update()` takes the same but `key`. */
+const PUBLISH_OPTIONS = ['audience', 'tenantId', 'expiresAt', 'key']
+const UPDATE_OPTIONS = ['audience', 'tenantId', 'expiresAt']
+
+/**
+ * Refuses an option `method` does not know, naming it (Final re-review
+ * m-4): a leftover `tenant:` spread from a form or written in JavaScript
+ * was ignored, which published to every tenant.
+ */
+function checkOptions(method: 'publish' | 'update', options: object, known: string[]): void {
+  const unknown = Object.keys(options ?? {}).find((name) => !known.includes(name))
+  if (unknown === undefined) return
+  const hint = unknown === 'tenant' ? ' (use tenantId)' : ''
+  throw new E_INBOX_INVALID_MESSAGE([
+    `announcements.${method}: unknown option "${unknown}"${hint}; it takes ${known.join(', ')}`,
+  ])
 }
 
 /** The stored tenant: `null` for every tenant; refuses `''`, a bad type and over 100 characters. */
