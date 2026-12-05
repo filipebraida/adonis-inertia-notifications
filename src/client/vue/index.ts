@@ -124,6 +124,8 @@ export type {
   InboxHeaderProps,
   InboxHeaderRenderProps,
 } from './inbox_header.js'
+export { SelectionBar } from './selection_bar.js'
+export type { SelectionBarProps } from './selection_bar.js'
 export { Tooltip } from './tooltip.js'
 export type { TooltipProps } from './tooltip.js'
 export type { InboxClasses, ToastClasses } from '../ui/classes.js'

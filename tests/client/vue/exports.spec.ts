@@ -36,9 +36,6 @@ const STAGE_8_COMPLETE = false
  * their types. Each task removes the names it adds; empty at the end.
  */
 export const PENDING_VUE: readonly string[] = [
-  // Task 3: the item, the group, the header and the selection bar.
-  'SelectionBar',
-  'SelectionBarProps',
   // Task 4: the notification center.
   'NotificationCenter',
   'NotificationCenterBadgeProps',
