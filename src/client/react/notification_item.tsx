@@ -267,7 +267,12 @@ export const NotificationItem = memo(function NotificationItemComponent({
       },
     })
   )
-  if (options !== null && controls.snooze !== 'snooze') menu.close()
+  // Snoozing no longer offered closes the times: on commit, before paint
+  // (never while rendering, which React may throw away).
+  const offered = controls.snooze === 'snooze'
+  useLayoutEffect(() => {
+    if (!offered && menu.state().options) menu.close()
+  }, [offered, options, menu])
   useEffect(() => menu.afterRender(optionsElement.current), [menu, options])
   useEffect(() => () => menu.dispose(), [menu])
   const toggleSnooze = () => {

@@ -138,6 +138,8 @@ export function SelectionBar({
       onState: setMenuState,
       onChoose: (until) => latest.current.snoozeSelection(until),
       exclusive: false,
+      // Its owner moves the focus after a batch (`onDone`).
+      focusOnChoose: false,
     })
   )
   useEffect(() => menu.afterRender(choicesElement.current), [menu, choices])
@@ -151,7 +153,10 @@ export function SelectionBar({
   // The times leave with the selection (and with snoozing), so they never
   // show for another one.
   const shown = state.selectable && ids.length > 0
-  if (choices !== null && (!shown || !controls.includes('snooze'))) menu.close()
+  const offered = shown && controls.includes('snooze')
+  useLayoutEffect(() => {
+    if (!offered && menu.state().options) menu.close()
+  }, [offered, choices, menu])
 
   const times = (at: Date) => (snooze ? snooze(at) : snoozeOptions(snoozeLabels, at))
   const run = (action: BatchControl, until?: Date) => {

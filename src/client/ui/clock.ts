@@ -4,13 +4,8 @@
 
 import type { ExternalStore } from '../core/store.js'
 
-/**
- * A value with a change signal, read with `getSnapshot` (`getServerSnapshot`
- * on the server and while hydrating). `subscribe` may change the snapshot
- * without calling the listener (the clock reads the time again), so a
- * consumer reads `getSnapshot()` again right after subscribing, as
- * `useSyncExternalStore` does.
- */
+// The store shape and its contract (read again right after subscribing)
+// are documented on the interface, in `core/store.ts`.
 export type { ExternalStore }
 
 /**

@@ -21,6 +21,7 @@ function setup(
   opts: {
     attribute?: 'inboxSnoozeOption' | 'inboxBatchSnoozeOption'
     exclusive?: boolean
+    focusOnChoose?: boolean
     times?: (now: Date) => SnoozeOption[]
   } = {}
 ) {
@@ -56,6 +57,7 @@ function setup(
     onChoose: (until) => chosen.push(until),
     now: () => clock,
     ...(opts.exclusive === undefined ? {} : { exclusive: opts.exclusive }),
+    ...(opts.focusOnChoose === undefined ? {} : { focusOnChoose: opts.focusOnChoose }),
   })
   const render = () => {
     times.replaceChildren(
@@ -192,6 +194,40 @@ test.group('createSnoozeMenu', (group) => {
     assert.deepEqual(t.chosen, [new Date(START.getTime() + 60_000 + HOUR)])
     assert.isNull(t.menu.state().options)
     assert.strictEqual(document.activeElement, t.button)
+  })
+
+  // Task 1 review m3: the selection bar's owner moves the focus in
+  // `onDone`; a stop on the button first would announce a stale state.
+  test('focusOnChoose false: a choice leaves the focus where it is, for the owner to move', ({
+    assert,
+  }) => {
+    const t = make({ focusOnChoose: false })
+    t.menu.toggle()
+    t.render()
+    const focused = document.activeElement
+    assert.strictEqual(focused, t.time('hour'))
+    let buttonFocused = 0
+    t.button.addEventListener('focus', () => buttonFocused++)
+    t.menu.choose(t.menu.state().options![0])
+    assert.lengthOf(t.chosen, 1)
+    assert.isNull(t.menu.state().options)
+    assert.equal(buttonFocused, 0)
+    // Its owner did not move it: the next render gives it to the button.
+    t.render()
+    assert.strictEqual(document.activeElement, t.button)
+  })
+
+  // Task 1 review m7: a layer that lags behind a close catches up.
+  test('close() when already closed reports the same state again', ({ assert }) => {
+    const t = make()
+    t.menu.toggle()
+    t.menu.close()
+    const closed = t.menu.state()
+    const count = t.states.length
+    t.menu.close()
+    assert.lengthOf(t.states, count + 1)
+    assert.strictEqual(t.states.at(-1), closed)
+    assert.strictEqual(t.menu.state(), closed)
   })
 
   test('a time gone stale shows the fresh times instead, focused on the same choice', ({

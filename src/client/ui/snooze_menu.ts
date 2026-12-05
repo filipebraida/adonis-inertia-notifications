@@ -31,6 +31,13 @@ export interface SnoozeMenuOptions {
    * selection bar's are not.
    */
   exclusive?: boolean
+  /**
+   * Whether a choice gives the focus to the button at once. `true` by
+   * default; the selection bar's owner moves the focus itself (`onDone`),
+   * so its times leave it alone (closed times then give it to the button
+   * after the next render, as any other close, if nothing took it).
+   */
+  focusOnChoose?: boolean
 }
 
 export interface SnoozeMenu {
@@ -82,6 +89,7 @@ const openMenu: { current: (() => void) | null } = { current: null }
 export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
   const now = opts.now ?? (() => new Date())
   const exclusive = opts.exclusive ?? true
+  const focusOnChoose = opts.focusOnChoose ?? true
   let state = CLOSED
   // The options `afterRender` last acted on (`undefined`: not yet).
   let rendered: SnoozeOption[] | null | undefined
@@ -141,7 +149,7 @@ export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
         set({ options: fresh, updated: true })
         return
       }
-      focusQuietly(opts.button())
+      if (focusOnChoose) focusQuietly(opts.button())
       set({ options: null, updated: state.updated })
       opts.onChoose(until)
     },
