@@ -171,8 +171,12 @@ items carry no new key. See [Announcements](README.md#announcements).
   an action with a result). `key` is idempotent and global across tenants
   (another tenant's key throws); an empty or blank key is refused, and a
   key stays taken after its announcement ended, until it is pruned or
-  withdrawn. `withdraw()` deletes the states at most 1000 per
-  transaction, each locking the announcement first, as prune does.
+  withdrawn. `withdraw()` first ends the announcement for everyone (no
+  read shows it, `find()` and `update()` no longer find it, its key is
+  free, the open pages are told), then deletes the states at most 1000
+  per transaction, each locking the announcement first, as prune does,
+  and the row last; a withdrawal that stops midway is finished by the
+  next `inbox:prune`.
 - **Audiences fail closed**: only `true` shows; a throw, no answer within
   `audienceTimeout` (the late answer is dropped), another answer or a name
   gone from the config hides it, logged once an hour per audience and
@@ -237,7 +241,9 @@ items carry no new key. See [Announcements](README.md#announcements).
   the ended announcements and those older than `pruneAfterDays`, read or
   not, with every person's state, at most 1000 states per transaction,
   each locking the announcement row first (an announcement read by many
-  never holds the locks of one unbounded delete); the search for states
+  never holds the locks of one unbounded delete), and ends each one still
+  live before its first state goes (nobody sees it come back unread
+  meanwhile); the search for states
   whose announcement is gone runs on SQLite only, where the foreign key
   may not be enforced. An end past the year 9999 is refused.
 - **Testing** (`./testing`): `assertAnnouncementVisible` and

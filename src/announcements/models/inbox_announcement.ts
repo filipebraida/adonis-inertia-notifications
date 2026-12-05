@@ -56,7 +56,10 @@ export class InboxAnnouncement extends BaseModel {
   @column()
   declare tenantId: string | null
 
-  /** Always `'announcement'`. */
+  /**
+   * `'announcement'`; `'withdrawn'` while a withdrawal or a prune that
+   * ended it deletes its states (it then shows to nobody).
+   */
   @column()
   declare type: string
 

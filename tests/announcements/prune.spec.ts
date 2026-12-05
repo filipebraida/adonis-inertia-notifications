@@ -247,6 +247,43 @@ test.group('announcements | prune', (group) => {
     }
   })
 
+  // Final re-review I-1. Fails if prune deletes states of an over-age
+  // announcement that is still live: a person whose state went sees it
+  // again, unread, and for good when the prune stops midway.
+  test('a prune interrupted after its first batch shows an over-age announcement to nobody; the next one removes the rest', async ({
+    assert,
+  }) => {
+    const { manager, publish, ids, states, addState, setNow } = await setup({
+      announcements: {},
+      pruneAfterDays: 30,
+    })
+    const old = await publish('old')
+    const people = ['1', '2', '3', '4', '5'].map((id) => ({ type: 'users', id, tenantId: null }))
+    for (const who of people) await addState(old, who)
+    setNow(T0 + 31 * DAY)
+    const recent = await publish('recent')
+    const hooks = manager.announcements[INBOX_TEST_HOOKS]()
+    hooks.setStateBatch(2)
+    hooks.setAfterStateBatch(async () => {
+      throw new Error('interrupted')
+    })
+    await assert.rejects(() => manager.announcements.prune(), 'interrupted')
+    hooks.setAfterStateBatch(null)
+    assert.lengthOf(await states(), 3)
+    for (const who of people) {
+      const seen = await manager.announcements.visibleTo(who)
+      assert.deepEqual(
+        seen.map((row) => row.id),
+        [recent],
+        `seen by ${who.id}`
+      )
+    }
+
+    assert.equal(await manager.announcements.prune(), 1)
+    assert.deepEqual(await ids(), [recent])
+    assert.deepEqual(await states(), [])
+  })
+
   // Task 6 review m-2. Fails if the lock reads an id withdrawn after the
   // choice: on MySQL a locking read that finds nothing locks the gap (up
   // to the supremum for the newest id), holding every publish up.

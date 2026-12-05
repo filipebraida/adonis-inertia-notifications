@@ -697,6 +697,55 @@ test.group('announcements | update, withdraw, find', (group) => {
     }
   })
 
+  // Final re-review I-1. Fails if the batches delete states while the
+  // announcement is still live: a person whose state went sees it again,
+  // unread (archived and removed undone), and for good when the withdrawal
+  // stops midway; or if the half-withdrawn one is still found, edited back
+  // to life, holds its key or is never told withdrawn.
+  test('a withdrawal interrupted after its first batch shows it to nobody; prune removes the rest', async ({
+    assert,
+  }) => {
+    const { manager, rows, states, addState, announced } = await setup()
+    const gone = await manager.announcements.publish(InboxMessage.make('gone'), { key: 'gone' })
+    const people = ['1', '2', '3', '4', '5'].map((id) => ({ type: 'users', id, tenantId: null }))
+    for (const who of people) await addState(gone.id, who, new Date(T0))
+    const hooks = manager.announcements[INBOX_TEST_HOOKS]()
+    hooks.setStateBatch(2)
+    hooks.setAfterStateBatch(async () => {
+      throw new Error('interrupted')
+    })
+    await assert.rejects(() => manager.announcements.withdraw(gone.id), 'interrupted')
+    hooks.setAfterStateBatch(null)
+    assert.lengthOf(await states(), 3)
+
+    for (const who of people) {
+      assert.lengthOf(await manager.announcements.visibleTo(who), 0, `seen by ${who.id}`)
+    }
+    assert.deepEqual(announced.at(-1), {
+      message: { event: 'announcement', id: gone.id, action: 'withdrawn' },
+      tenantId: null,
+    })
+    assert.isNull(await manager.announcements.find(gone.id))
+    assert.isNull(await manager.announcements.find('gone'))
+    assert.isNull(
+      await manager.announcements.update(gone.id, InboxMessage.make('back'), {
+        expiresAt: new Date(T0 + 86_400_000),
+      })
+    )
+    for (const who of people) assert.lengthOf(await manager.announcements.visibleTo(who), 0)
+    assert.isFalse(await manager.announcements.withdraw(gone.id))
+    const again = await manager.announcements.publish(InboxMessage.make('again'), { key: 'gone' })
+    assert.notEqual(again.id, gone.id)
+
+    assert.equal(await manager.announcements.prune(), 1)
+    const left = await rows()
+    assert.deepEqual(
+      left.map((row) => row.id),
+      [again.id]
+    )
+    assert.lengthOf(await states(), 0)
+  })
+
   test('withdraw by key locks the row found, by its id only', async ({ assert }) => {
     const { db, manager } = await setup()
     const keyed = await manager.announcements.publish(InboxMessage.make('keyed'), { key: 'k' })
