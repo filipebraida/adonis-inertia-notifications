@@ -4,6 +4,7 @@ import {
   KeepAlive,
   defineComponent,
   effectScope,
+  getCurrentInstance,
   h,
   nextTick,
   onBeforeMount,
@@ -632,6 +633,10 @@ test.group('Vue composables', (group) => {
     assert.throws(() => mountVue(() => h(Bell)), MISSING_INIT)
     cleanupVue()
     assert.throws(() => mountVue(() => h(Toasts)), MISSING_INIT)
+    // A setup that threw leaves Vue's current instance behind unless the
+    // mount handles the error: every later composable call outside a
+    // component would then pass for a call in that setup.
+    assert.isNull(getCurrentInstance())
   })
 
   test('initNotifications binds to the Inertia router and http client of Vue', ({ assert }) => {

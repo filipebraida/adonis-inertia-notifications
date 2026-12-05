@@ -205,15 +205,30 @@ export function mountVue(root: Root, setup?: (app: App) => void): MountedVue {
   document.body.append(container)
   const record = warned()
   const app = createApp(rootOf(root))
-  // Warnings only: an error thrown while mounting reaches the test (Vue's
-  // development build rethrows it without an error handler).
   app.config.warnHandler = (message) => void record.warnings.push(message)
   setup?.(app)
+  // An error thrown while mounting reaches the test, once Vue is done: taken
+  // by an error handler during the mount, thrown after it. Rethrown by Vue
+  // itself (its development build does without a handler), a throw in a
+  // setup skips the reset of Vue's current instance, which then stays set
+  // for every later test (a composable outside a component would pass).
+  let failed: { error: unknown } | null = null
+  const own = app.config.errorHandler
+  if (!own) app.config.errorHandler = (error) => void (failed ??= { error })
   try {
     app.mount(container)
   } catch (error) {
+    failed ??= { error }
+  }
+  if (!own) app.config.errorHandler = undefined
+  if (failed) {
+    try {
+      app.unmount()
+    } catch {
+      // Only the mount's own error matters.
+    }
     container.remove()
-    throw error
+    throw (failed as { error: unknown }).error
   }
   const handle: MountedVue = {
     ...record,
