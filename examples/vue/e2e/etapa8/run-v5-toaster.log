@@ -1,0 +1,13 @@
+08:42:36.677 PASS V5 [en] a flash toast from the server (the Send form's redirect) shows after the Inertia visit [{"text":"Success: Sent to Alice Martin","type":"success","inDialog":false,"hit":false,"rect":[880,775,384,54]}]
+08:42:37.866 PASS V5 [en] toast raised inside a showModal() dialog: the toaster host moves into the dialog, the toast is drawn above it (hit test) and its dismiss button works {"toasts":[{"text":"Success: E2E from the dialog","type":"success","inDialog":true,"hit":true,"rect":[880,767,384,54]}],"hostInDialog":true}
+08:42:38.106 PASS V5 [en] dialog closed: the toaster host is back outside the dialog {}
+08:42:39.129 PASS V5 [en] a read that fails (500) while a modal dialog is open: one error toast, inside the dialog and above it (hit test); the read rolls back {"toasts":[{"text":"Error: The notification could not be updated.","type":"error","inDialog":true,"hit":true,"rect":[880,756,384,54]}],"requests":1,"unreadBefore":3,"unreadAfter":3,"summary":false}
+08:42:44.632 PASS V5 [en] the same failure with the panel open: the panel's banner says it, no new error toast {"bannerText":"The notification could not be updated.Dismiss","errorToastsBefore":1,"after":1}
+08:42:44.633 PASS V5 [en] no Vue warning; no console error besides the forced 500 {"warns":[],"errs":[]}
+08:42:45.123 PASS V5 [pt-BR] a flash toast from the server (the Send form's redirect) shows after the Inertia visit [{"text":"Sucesso: Sent to Alice Martin","type":"success","inDialog":false,"hit":false,"rect":[880,775,384,54]}]
+08:42:46.328 PASS V5 [pt-BR] toast raised inside a showModal() dialog: the toaster host moves into the dialog, the toast is drawn above it (hit test) and its dismiss button works {"toasts":[{"text":"Sucesso: E2E from the dialog","type":"success","inDialog":true,"hit":true,"rect":[880,767,384,54]}],"hostInDialog":true}
+08:42:46.571 PASS V5 [pt-BR] dialog closed: the toaster host is back outside the dialog {}
+08:42:47.591 PASS V5 [pt-BR] a read that fails (500) while a modal dialog is open: one error toast, inside the dialog and above it (hit test); the read rolls back {"toasts":[{"text":"Erro: The notification could not be updated.","type":"error","inDialog":true,"hit":true,"rect":[880,756,384,54]}],"requests":1,"unreadBefore":3,"unreadAfter":3,"summary":false}
+08:42:53.127 PASS V5 [pt-BR] the same failure with the panel open: the panel's banner says it, no new error toast {"bannerText":"The notification could not be updated.Dismiss","errorToastsBefore":1,"after":1}
+08:42:53.128 PASS V5 [pt-BR] no Vue warning; no console error besides the forced 500 {"warns":[],"errs":[]}
+08:42:53.212 SUMMARY 12 passed, 0 failed, 0 not exercisable (12)

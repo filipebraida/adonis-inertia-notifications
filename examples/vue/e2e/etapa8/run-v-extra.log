@@ -1,0 +1,7 @@
+08:43:10.308 PASS extra @item-click.prevent (a Vue SFC on the page): the handler gets the item, the package neither visits its url nor marks it read {"clicked":"01a2455f-148d-7162-be50-75a1569f970d","url":"http://localhost:3351/e2e/dialog","readAt":null}
+08:43:10.652 PASS extra a middle click on an item's title link: the browser opens a new tab and the item is marked read; this tab stays {"hasLink":1,"newTab":"http://localhost:3351/","readAt":"2026-12-05 08:43:10"}
+08:43:11.886 PASS extra tooltip on keyboard focus of an item control (Tab from the row to its first control), with its shortcut (popover=manual, open) {"tipKeyboard":["Mark as readU"]}
+08:43:12.465 PASS extra sticky day heading while the page scrolls (the example's header is not fixed, no --inbox-sticky-top): the heading sticks at the top, in view {"header":[-900,-840],"headerPosition":"static","dayHeading":[0,39],"stickyTop":null,"scrollY":900}
+08:43:23.920 PASS extra the arrival toast stays while hovered (6 s) and leaves once the pointer leaves {"stillThereAfter6sHover":1,"leftAfterUnhover":true}
+08:43:23.920 PASS extra no Vue warning or console error {"warns":[],"errs":[]}
+08:43:24.001 SUMMARY 6 passed, 0 failed, 0 not exercisable (6)

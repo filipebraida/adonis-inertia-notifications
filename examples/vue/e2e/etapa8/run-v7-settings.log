@@ -1,0 +1,21 @@
+08:43:01.461 PASS V7 [en] a category switch (Replies: In the app) saves off; the reload renders it off on the server and hydrates without a warning {"db":[["replies","inbox",0]],"afterReload":"false","warns":[]}
+08:43:01.722 PASS V7 [en] the global switch (All notifications: In the app) saves off and the category switches follow; back on {"categorySwitchWhileGlobalOff":{"disabled":"true","checked":"false"}}
+08:43:03.507 PASS V7 [en] hours on; segmented typing 0-9-3-0 in Monday's "from" (a real time field): the draft follows each segment, ONE save ~500 ms after the last key with 09:30, the field keeps the focus {"values":["","09:00","09:03","09:30","09:30"],"posts":[{"afterLastKeyMs":345,"body":"{\"notificationHours\":{\"days\":{\"monday\":[\"09:30-22:00\"]}},\"timezone\":\"America/Sao_Paulo\"}"}],"focusKept":true}
+08:43:04.070 PASS V7 [en] a time field that sends only "change" (as a picker may; synthetic event): saved {"posts":["{\"notificationHours\":{\"days\":{\"tuesday\":[\"07:00-20:15\"]}},\"timezone\":\"America/Sao_Paulo\"}"]}
+08:43:04.140 PASS V7 [en] a day switched off (Wednesday): saved as an empty day {"wednesday":[]}
+08:43:04.142 N/A  V7 [en] push devices "not exercisable: the example has no VAPID keys, push is off, no device control renders (as documented)"
+08:43:04.143 N/A  V7 [en] frequency <select> right after hydration "not exercisable: the example configures no digests, so the table has no frequency menu (the only <select> of the package)"
+08:43:04.143 PASS V7 [en] no Vue warning or console error during V7 {"warns":[],"errs":[]}
+08:43:05.357 PASS V7 [pt-BR] a category switch (Replies: In the app) saves off; the reload renders it off on the server and hydrates without a warning {"db":[["replies","inbox",0]],"afterReload":"false","warns":[]}
+08:43:05.590 PASS V7 [pt-BR] the global switch (All notifications: In the app) saves off and the category switches follow; back on {"categorySwitchWhileGlobalOff":{"disabled":"true","checked":"false"}}
+08:43:07.365 PASS V7 [pt-BR] hours on; segmented typing 0-9-3-0 in Monday's "from" (a real time field): the draft follows each segment, ONE save ~500 ms after the last key with 09:30, the field keeps the focus {"values":["","09:00","09:03","09:30"],"posts":[{"afterLastKeyMs":501,"body":"{\"notificationHours\":{\"days\":{\"monday\":[\"09:30-22:00\"]}},\"timezone\":\"America/Sao_Paulo\"}"}],"focusKept":true}
+08:43:07.878 PASS V7 [pt-BR] a time field that sends only "change" (as a picker may; synthetic event): saved {"posts":["{\"notificationHours\":{\"days\":{\"tuesday\":[\"07:00-20:15\"]}},\"timezone\":\"America/Sao_Paulo\"}"]}
+08:43:07.956 PASS V7 [pt-BR] a day switched off (Wednesday): saved as an empty day {"wednesday":[]}
+08:43:07.958 N/A  V7 [pt-BR] push devices "not exercisable: the example has no VAPID keys, push is off, no device control renders (as documented)"
+08:43:07.959 N/A  V7 [pt-BR] frequency <select> right after hydration "not exercisable: the example configures no digests, so the table has no frequency menu (the only <select> of the package)"
+08:43:07.959 PASS V7 [pt-BR] no Vue warning or console error during V7 {"warns":[],"errs":[]}
+08:43:08.019 SUMMARY 12 passed, 0 failed, 4 not exercisable (16)
+08:43:08.019    N/A V7 [en] push devices
+08:43:08.019    N/A V7 [en] frequency <select> right after hydration
+08:43:08.019    N/A V7 [pt-BR] push devices
+08:43:08.019    N/A V7 [pt-BR] frequency <select> right after hydration

@@ -1,0 +1,9 @@
+08:44:04.894 agree    0 {"url":"/notifications?filter=unread","tab":"unread","readRows":0}
+08:44:07.326 DISAGREE 1 {"url":"/notifications","tab":"unread","readRows":0}
+08:44:09.313 agree    2 {"url":"/notifications?filter=unread","tab":"unread","readRows":0}
+08:44:11.825 DISAGREE 3 {"url":"/notifications","tab":"unread","readRows":0}
+08:44:13.810 DISAGREE 4 {"url":"/notifications","tab":"unread","readRows":0}
+08:44:16.241 DISAGREE 5 {"url":"/notifications","tab":"unread","readRows":0}
+08:44:18.226 agree    6 {"url":"/notifications?filter=unread","tab":"unread","readRows":0}
+08:44:20.658 DISAGREE 7 {"url":"/notifications","tab":"unread","readRows":0}
+08:44:20.658 router.reload right after a tab click: 5/8 disagree
