@@ -3426,7 +3426,9 @@ Inertia with Vue and SSR, SQLite, Transmit).
   the plugins of `vite.config.ts`). Its stylesheet is not in a layer, and
   unlayered CSS beats Tailwind's layers, so its reset (`* { padding: 0 }`,
   `button { border: none }`) would strip the components' spacing and
-  borders: import it into the base layer.
+  borders: import it into the base layer. Move the kit's
+  `inertia/css/app.css` as it is to `inertia/css/starter.css`, then write
+  `app.css` as below.
 
 ```css
 /* inertia/css/app.css */
@@ -3457,6 +3459,12 @@ again. Enabling SSR in that kit also means `ssr: { enabled: true }` in
 `adonisjs()` plugin of `vite.config.ts` (without it, `node ace serve` renders
 on the server but the production build has no server bundle and every page
 fails).
+
+The two entries below show only what the package adds. Keep what your
+entries already render around `App`: the starter kit's
+`h(TuyauProvider, { client }, () => h(App, props))` stays inside the
+provider (its `<Link route>` and `<Form route>` need it), as in
+`examples/vue/inertia/root.ts`.
 
 <!-- mirror: tests/types/readme/vue_setup.ts -->
 
@@ -3530,7 +3538,11 @@ Labels and locale are reactive props of the provider: give it values that
 change (a `ref` the render function reads) and a language switch re-renders
 every text without a reload; `examples/vue/inertia/root.ts` does this. The
 server entry builds its own tree per request, so keep that state in the
-app (`app.provide`), not in a module.
+app (`app.provide`), not in a module. Texts made outside components (the
+error toasts, the toast of an arriving notification) read the global table,
+not the provider's: in the browser entry, also call
+`setTranslations(labelsFor(locale))` when the language changes, as
+`examples/vue/inertia/app.ts` does.
 
 **Components.** The same names, props and defaults as React's; render props
 become slots, callbacks become events, and the controlled props become
