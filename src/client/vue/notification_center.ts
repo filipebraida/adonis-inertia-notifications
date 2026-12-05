@@ -244,7 +244,11 @@ export const NotificationCenter = defineComponent({
     const client = useClient()
     const state = useNotifications({ view: () => props.view })
     const selection = useSelection(() => props.view)
-    const view = computed(() => client.stores.value.inbox.view(props.view))
+    // Resolved again after a `<KeepAlive>` activation (`activations`).
+    const view = computed(() => {
+      void client.activations.value
+      return client.stores.value.inbox.view(props.view)
+    })
 
     // The server's and the hydration's render: no panel, and the Popover API
     // taken as there (read once mounted), so both draw the same bell.

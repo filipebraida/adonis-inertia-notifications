@@ -57,8 +57,12 @@ export function useNotifications(opts: UseNotificationsOptions = {}): UseNotific
   const client = useClient()
   const inbox = computed(() => client.stores.value.inbox)
   const name = computed(() => toValue(opts.view) ?? DEFAULT_VIEW)
-  // Idempotent: the view is created on first use and kept by name.
-  const view = computed(() => inbox.value.view(name.value))
+  // Idempotent: the view is created on first use and kept by name. Again
+  // after a `<KeepAlive>` activation: the view held may have been released.
+  const view = computed(() => {
+    void client.activations.value
+    return inbox.value.view(name.value)
+  })
   const scoped = inject(VIEW_INITIAL, null)
   const initialOf = (current: string) =>
     opts.initial ?? (scoped?.view === current ? scoped.initial : undefined)

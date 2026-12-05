@@ -62,6 +62,15 @@ export interface ClientHandle {
   readonly shared: InboxSharedActions
   /** The toast functions, each calling the current client's. */
   readonly toast: ToastActions
+  /**
+   * Bumped when `<KeepAlive>` brings the component back, before any of its
+   * stores subscribe again: read it where a view is resolved by name
+   * (`inbox.view(name)`), so the component takes the view that holds the
+   * name now. The one it held may have been released meanwhile, and its
+   * name taken by another component's view; React resolves the view at
+   * each render.
+   */
+  readonly activations: Readonly<ShallowRef<number>>
 }
 
 const handles = new WeakMap<object, ClientHandle>()
@@ -80,10 +89,14 @@ export function useClient(): ClientHandle {
   const known = instance ? handles.get(instance) : undefined
   if (known) return known
   const stores = shallowRef(resolveClientStores(null))
+  const activations = shallowRef(0)
+  // Registered first: the instance's later hooks (its subscriptions) see it.
+  if (instance) onActivated(() => activations.value++)
   let shared: InboxSharedActions | undefined
   let toast: ToastActions | undefined
   const handle: ClientHandle = {
     stores,
+    activations: shallowReadonly(activations) as Readonly<ShallowRef<number>>,
     get shared() {
       return (shared ??= following(() => sharedActionsOf(stores.value)))
     },

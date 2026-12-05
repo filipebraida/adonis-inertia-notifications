@@ -339,6 +339,43 @@ test.group('Vue NotificationCenter', (group) => {
     assert.isTrue(icon.classList.contains('size-5'))
   })
 
+  // Review I1 of Task 4: fails if a center brought back by KeepAlive keeps reading the
+  // view it held before, which the store released while another page's center took the
+  // name: the panel would spin forever.
+  test('under KeepAlive: two pages’ centers on one view; back on the first, its panel loads', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const PageA = defineComponent({
+      name: 'PageA',
+      setup: () => () => h('div', { id: 'a' }, [h(NotificationCenter)]),
+    })
+    const PageB = defineComponent({
+      name: 'PageB',
+      setup: () => () => h('div', { id: 'b' }, [h(NotificationCenter)]),
+    })
+    const Blank = defineComponent({ name: 'Blank', setup: () => () => h('p') })
+    const page = ref<'a' | 'blank' | 'b'>('a')
+    const pages = { a: PageA, blank: Blank, b: PageB }
+    mountVue(() => h(KeepAlive, { include: ['PageA'] }, [h(pages[page.value])]))
+    await flush()
+    // A page without a center between: the store releases A's view.
+    page.value = 'blank'
+    await flush()
+    page.value = 'b'
+    await flush()
+    page.value = 'a'
+    await flush()
+    await flush()
+    const gets = () => bindings.requests.filter((r) => r.method === 'get').length
+    const before = gets()
+    await openPanel()
+    await flush()
+    assert.isAbove(gets(), before)
+    assert.isNotNull(itemEl(ID1))
+    assert.isNull(panel().querySelector('[role="status"]'))
+  })
+
   // Review m5 of Task 2: fails if a deactivated center leaves its panel's host in the
   // page, or an activated one does not bring it back working.
   test('under KeepAlive: deactivated, the host leaves; activated, the panel works again', async ({
