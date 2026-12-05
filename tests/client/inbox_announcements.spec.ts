@@ -612,6 +612,31 @@ test.group('Inbox store | an action on an announcement no longer shown', () => {
     assert.isNotNull(state().actionError)
   })
 
+  // Final re-review m-5. Fails if an answer that is no "no" (the server
+  // could not read the audience: 503, on the action or on its re-read)
+  // drops the row as gone, with "Remove" counted as done.
+  for (const [name, routes] of [
+    ['the action', { [`post ${BASE}/${ANN}/delete`]: { status: 503, headers: {}, data: {} } }],
+    [
+      'the re-read',
+      {
+        [`post ${BASE}/${ANN}/delete`]: notFound,
+        [`get ${BASE}/${ANN}`]: { status: 503, headers: {}, data: {} },
+      },
+    ],
+  ] as const) {
+    test(`a 503 on ${name}: the row stays, the action failed`, async ({ assert }) => {
+      const { api, state } = await loaded(routes as Record<string, HttpResponseLike>, {
+        items: [announcement(ANN), item(A)],
+        counts: at(counts(2, 2), START),
+      })
+      await api.remove(ANN)
+      assert.deepEqual(ids(state().items), [ANN, A])
+      assert.equal(state().counts.unread, 2)
+      assert.isNotNull(state().actionError)
+    })
+  }
+
   // Fails if a 404 on a notification's action changes from what it was.
   test('a 404 on a notification: put back with the error, as before', async ({ assert }) => {
     const { api, state, urls } = await loaded({ [`post ${BASE}/${A}/read`]: notFound })

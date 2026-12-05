@@ -614,17 +614,26 @@ export class AnnouncementManager {
     const stored = [
       ...new Set(live.flatMap((row) => (row.audience === null ? [] : [row.audience]))),
     ]
+    const failed: string[] = []
     const audiences =
       stored.length === 0
         ? []
         : await evaluateAudiences(stored, settings.audiences, target, this.logger, this.#warned, {
             timeout: settings.audienceTimeout,
+            failed,
           })
     const categories = [
       ...new Set(live.flatMap((row) => (row.category === null ? [] : [row.category]))),
     ]
     const switchedOff = await this.#switchedOff(reader, target, categories)
-    return { owner: { type: target.type, id: target.id }, now, tenantId, audiences, switchedOff }
+    return {
+      owner: { type: target.type, id: target.id },
+      now,
+      tenantId,
+      audiences,
+      switchedOff,
+      ...(failed.length > 0 ? { unsure: failed } : {}),
+    }
   }
 
   /**
@@ -638,9 +647,22 @@ export class AnnouncementManager {
    * notification (m-8). `null` without a query while announcements are off.
    */
   async scopeForAction(target: NotifiableRef): Promise<AnnouncementScope | null> {
-    if (this.config.announcements === null) return null
+    const { scope } = await this.actionScope(target)
+    return scope
+  }
+
+  /**
+   * `scopeForAction()`, with whether its read failed: an id that is not a
+   * notification is then not known to be gone (Final re-review m-5).
+   *
+   * @internal
+   */
+  async actionScope(
+    target: NotifiableRef
+  ): Promise<{ scope: AnnouncementScope | null; failed: boolean }> {
+    if (this.config.announcements === null) return { scope: null, failed: false }
     try {
-      return await this.scopeFor(target, this.writeClient())
+      return { scope: await this.scopeFor(target, this.writeClient()), failed: false }
     } catch (error) {
       const code = (error as { code?: unknown })?.code
       if (this.#warned.first(`scope\u0000${String(code)}`)) {
@@ -656,8 +678,31 @@ export class AnnouncementManager {
           // A logger that throws: nothing more to do.
         }
       }
-      return null
+      return { scope: null, failed: true }
     }
+  }
+
+  /**
+   * Whether `id` is an announcement of the scope's tenant whose audience
+   * failed to answer in that read (`scope.unsure`): hidden, but not known
+   * to be for someone else, so an action on it is not a 404 (Final
+   * re-review m-5). `false` without a query when every audience answered.
+   *
+   * @internal
+   */
+  async undecided(id: string, scope: AnnouncementScope | null): Promise<boolean> {
+    if (scope === null || !scope.unsure || scope.unsure.length === 0) return false
+    const row = await this.writeClient()
+      .from(this.config.announcementsTable)
+      .where('id', id)
+      .whereIn('audience', scope.unsure)
+      .where((q) => {
+        q.whereNull('tenant_id')
+        if (scope.tenantId !== null) q.orWhere('tenant_id', scope.tenantId)
+      })
+      .select('id')
+      .first()
+    return row !== null && row !== undefined
   }
 
   /**

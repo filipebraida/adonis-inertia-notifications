@@ -206,7 +206,11 @@ items carry no new key. See [Announcements](README.md#announcements).
   and `/seen/items` routes and on `mark()`, `snooze()`, `unsnooze()` and
   `markAll()` (each takes an optional scope); `complete`, `mute` and
   `unmute` answer 404 for an announcement. A snooze ends with it back in
-  its own place.
+  its own place. Only a definite "no" is a 404: an id whose audience
+  threw or timed out in that read, or any id that is not a notification
+  while the action's scope could not be read, answers 503 on `GET /:id`,
+  the item actions and `open`, so the client keeps the row and shows a
+  failed action.
 - **Real time** (with `broadcast: true`): one id-only message
   (`AnnouncementMessage`) after the outermost commit, on
   `notifications/announcements` or

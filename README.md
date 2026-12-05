@@ -1967,15 +1967,15 @@ a boolean, and a `spread` or `audienceTimeout` out of range.
 
 #### Publishing: `inbox.announcements`
 
-| Method                                        | What it does                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `publish(message, options?)`                  | Stores one and answers it (`InboxAnnouncement`: `id`, `uniqueKey`, `audience`, `tenantId`, `category`, `data`, `expiresAt`, `createdAt`, `updatedAt`). Options: `audience`, `tenantId`, `expiresAt`, `key`; any other (a leftover `tenant`) is refused with `E_INBOX_INVALID_MESSAGE` naming it, and so is `key` in `update()`.                                                                        |
-| `update(idOrKey, message \| null, options?)`  | Changes its content (a message) and its `audience`, `tenantId` or `expiresAt`: an option left out (or `undefined`) is kept, only an explicit `null` clears it. Keeps the id and every person's state. `null` when none has that id or key.                                                                                                                                                             |
-| `withdraw(idOrKey)`                           | Ends it for everyone at once (no read shows it, `find()` and `update()` no longer find it, its key is free, and the open pages are told), then deletes every person's state of it (at most 1000 per transaction, each locking the announcement first, as prune does) and the announcement. A withdrawal that stops midway is finished by the next `inbox:prune`. `false` when none has that id or key. |
-| `find(idOrKey)`                               | The announcement by id, else by key, whoever it is for; `null` (no query) while announcements are off.                                                                                                                                                                                                                                                                                                 |
-| `visibleTo(target)`                           | Every announcement the target sees now, newest first, with their state (what the testing helpers read).                                                                                                                                                                                                                                                                                                |
-| `prune(days?)` / `forgetOwner(target)`        | See [Cleaning up](#cleaning-up-announcements).                                                                                                                                                                                                                                                                                                                                                         |
-| `scopeFor(target)` / `scopeForAction(target)` | The `AnnouncementScope` of one read (`owner`, `tenantId`, `now`, the audiences the owner is in, the categories it switched off): built once per entry point and passed to `counts()`, `listEntries()`, `mark()`... For a route of your own; `scopeForAction` reads on the primary and answers `null` (logged) when the read fails. A scope built for someone else sees nothing.                        |
+| Method                                        | What it does                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `publish(message, options?)`                  | Stores one and answers it (`InboxAnnouncement`: `id`, `uniqueKey`, `audience`, `tenantId`, `category`, `data`, `expiresAt`, `createdAt`, `updatedAt`). Options: `audience`, `tenantId`, `expiresAt`, `key`; any other (a leftover `tenant`) is refused with `E_INBOX_INVALID_MESSAGE` naming it, and so is `key` in `update()`.                                                                                                      |
+| `update(idOrKey, message \| null, options?)`  | Changes its content (a message) and its `audience`, `tenantId` or `expiresAt`: an option left out (or `undefined`) is kept, only an explicit `null` clears it. Keeps the id and every person's state. `null` when none has that id or key.                                                                                                                                                                                           |
+| `withdraw(idOrKey)`                           | Ends it for everyone at once (no read shows it, `find()` and `update()` no longer find it, its key is free, and the open pages are told), then deletes every person's state of it (at most 1000 per transaction, each locking the announcement first, as prune does) and the announcement. A withdrawal that stops midway is finished by the next `inbox:prune`. `false` when none has that id or key.                               |
+| `find(idOrKey)`                               | The announcement by id, else by key, whoever it is for; `null` (no query) while announcements are off.                                                                                                                                                                                                                                                                                                                               |
+| `visibleTo(target)`                           | Every announcement the target sees now, newest first, with their state (what the testing helpers read).                                                                                                                                                                                                                                                                                                                              |
+| `prune(days?)` / `forgetOwner(target)`        | See [Cleaning up](#cleaning-up-announcements).                                                                                                                                                                                                                                                                                                                                                                                       |
+| `scopeFor(target)` / `scopeForAction(target)` | The `AnnouncementScope` of one read (`owner`, `tenantId`, `now`, the audiences the owner is in, the categories it switched off, and `unsure`, the audiences that threw or timed out): built once per entry point and passed to `counts()`, `listEntries()`, `mark()`... For a route of your own; `scopeForAction` reads on the primary and answers `null` (logged) when the read fails. A scope built for someone else sees nothing. |
 
 While `announcements` is not configured, `publish()`, `update()` and
 `withdraw()` throw `E_INBOX_ANNOUNCEMENTS_OFF`; `prune()` and
@@ -2096,6 +2096,12 @@ components); the others still have it. `complete`, `mute` and `unmute` of
 an announcement answer 404 (it has no result and no thread). An id the
 person does not see (another tenant, outside the audience, ended,
 withdrawn, removed) answers 404 on every route, whether it exists or not.
+Only a definite "no" is a 404: while the read cannot tell (the
+announcement's audience threw or did not answer within `audienceTimeout`,
+or the action could not read the announcements at all), an id that is not
+one of the person's notifications answers **503** on the item routes
+(`GET /:id`, the actions, `open`), and the tab shows a failed action and
+keeps the row.
 
 A **snooze** ends with the announcement back **in its own place**, under
 the same id, not on top as a new item as a snoozed notification comes back
@@ -2180,7 +2186,8 @@ moves it is told on both).
   gone, it leaves the lists quietly and the counts are read again, as for
   a withdrawal ("Remove" of it counts as done, with no error). One the
   server still shows refused the action itself (`complete`, `mute`): the
-  error stays.
+  error stays, and so does one the server could not decide on (a 503:
+  an audience that failed), which stays in the list.
 - **After the commit.** In `useTransaction(trx)` the message is sent once
   the transaction commits, and nothing on a rollback. In a **nested**
   transaction it waits for the outermost commit. So under Lucid's global
@@ -2212,7 +2219,7 @@ live announcements). With something live:
 Plus, per entry point, one call of each live audience (with its
 parameters) and at most one preferences read. A failed scope read in an
 action is logged once an hour and the action goes on for the
-notifications (an announcement id is then a 404). A read fails whole
+notifications (an announcement id is then a 503, the tab keeps it). A read fails whole
 instead: while the scope cannot be read (the tables are not migrated, an
 outage), the shared prop is `null` on every page (the bell is gone) and
 `GET /` answers 500. Run the migration before turning announcements on.

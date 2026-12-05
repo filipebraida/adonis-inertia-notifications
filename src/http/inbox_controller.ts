@@ -67,6 +67,9 @@ class HttpStop extends Error {
 
 type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
 
+/** The answer for an id the announcements' read could not decide on (m-5). */
+const UNDECIDED = 'Announcements unavailable, try again'
+
 /** Every action a config switch can turn off, besides `complete`. */
 type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 
@@ -87,6 +90,8 @@ export class InboxController {
     push: object
     validator: ReturnType<typeof pushSubscribeValidator>
   } | null = null
+  /** The owners (one per request) whose action scope could not be read (m-5). */
+  #failedScopes = new WeakSet<NotifiableRef>()
 
   constructor(protected manager: InboxManager) {
     this.#listValidator = listValidator(manager.config)
@@ -159,7 +164,7 @@ export class InboxController {
         entry = await this.manager.findEntry(target, ctx.params.id, null)
       }
     } else {
-      const primary = await announcements.scopeForAction(target)
+      const { scope: primary, failed } = await announcements.actionScope(target)
       const write = primary === null ? null : announcements.writeClient()
       const row =
         primary === null || write === null
@@ -168,6 +173,10 @@ export class InboxController {
       if (row && write !== null) {
         entry = { kind: 'announcement', row }
         counts = await this.manager.counts(target, { scope: primary, client: write })
+      } else if (failed || (await announcements.undecided(ctx.params.id, primary))) {
+        // Not a "no": the scope or the announcement's audience could not
+        // be read. A 404 would make the client drop it (m-5).
+        throw new HttpStop(503, UNDECIDED)
       }
     }
     if (!entry || counts === null) throw new HttpStop(404, 'Not found')
@@ -687,7 +696,7 @@ export class InboxController {
             scope,
             this.manager.announcements.writeClient()
           )
-    if (!row) throw new HttpStop(404, 'Not found')
+    if (!row) return this.#notFound(target, ctx.params.id, scope)
     await this.manager.mark(target, [row.id], 'read', this.#exceptUid(ctx), scope)
     return this.#redirect(ctx, row.data.url)
   }
@@ -766,6 +775,24 @@ export class InboxController {
   ): Promise<string> {
     const id: string = ctx.params.id
     if (await this.#exists(target, id, scope)) return id
+    return this.#notFound(target, id, scope)
+  }
+
+  /**
+   * A 404 for an id the person has no notification nor visible
+   * announcement by, unless the read could not tell (Final re-review
+   * m-5): with the action's scope not read, or the id an announcement
+   * whose audience threw or timed out, a 503, which the client shows as a
+   * failed action and keeps the row for, instead of dropping it as gone.
+   */
+  async #notFound(
+    target: NotifiableRef,
+    id: string,
+    scope: AnnouncementScope | null
+  ): Promise<never> {
+    if (this.#failedScopes.has(target) || (await this.manager.announcements.undecided(id, scope))) {
+      throw new HttpStop(503, UNDECIDED)
+    }
     throw new HttpStop(404, 'Not found')
   }
 
@@ -782,8 +809,10 @@ export class InboxController {
    * primary; `null` while off (without a query) and when the read fails
    * (logged: the action goes on for the notifications).
    */
-  #scope(target: NotifiableRef): Promise<AnnouncementScope | null> {
-    return this.manager.announcements.scopeForAction(target)
+  async #scope(target: NotifiableRef): Promise<AnnouncementScope | null> {
+    const { scope, failed } = await this.manager.announcements.actionScope(target)
+    if (failed) this.#failedScopes.add(target)
+    return scope
   }
 
   /**
@@ -794,7 +823,7 @@ export class InboxController {
    * there was already in the requested state: a no-op, 200.
    */
   async #stillThere(target: NotifiableRef, id: string, scope: AnnouncementScope | null) {
-    if (!(await this.#exists(target, id, scope))) throw new HttpStop(404, 'Not found')
+    if (!(await this.#exists(target, id, scope))) await this.#notFound(target, id, scope)
   }
 
   /**

@@ -499,10 +499,12 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
   })
 
   // m-8. Fails if a failing scope read fails an action on a notification.
-  test('a scope read that fails: a notification is still acted on, an announcement is a 404, logged once', async ({
+  // Final re-review m-5: an announcement is then a 503, not a 404 (which
+  // the client takes as "gone" and drops), and so is its GET /:id.
+  test('a scope read that fails: a notification is still acted on, an announcement is a 503, logged once', async ({
     assert,
   }) => {
-    const { app, post, publish, notify, manager } = await setup()
+    const { app, get, post, publish, notify, manager } = await setup()
     const a = await publish('live')
     const n = await notify('n')
     const logged: unknown[][] = []
@@ -518,10 +520,49 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.deepEqual(read.body.change.ids, [n])
     assert.equal(await post(`/${n}/unread`).then((r) => r.status), 200)
     assert.equal(await post('/seen/items', { ids: [n] }).then((r) => r.status), 200)
-    assert.equal(await post(`/${a}/read`).then((r) => r.status), 404)
+    assert.equal(await post(`/${a}/read`).then((r) => r.status), 503)
+    assert.equal(await get(`/${a}`).then((r) => r.status), 503)
     const failures = logged.filter(([, text]) => String(text).includes('scope'))
     assert.lengthOf(failures, 1)
     assert.notInclude(JSON.stringify(failures), 'live')
+  })
+
+  // Final re-review m-5. Fails if an audience that could not answer (it
+  // threw, or timed out) is taken as "not for you": the action and the
+  // client's read again answered 404, the row left the lists and "Remove"
+  // counted as done though nothing was written. A definite `false` stays
+  // a 404.
+  test('an audience that failed answers 503 on an action and on GET /:id; a definite no stays 404', async ({
+    assert,
+  }) => {
+    const { get, post, publish, states } = await setup({
+      ...CONFIG,
+      announcements: {
+        audiences: {
+          admins: (owner) => admins.has(owner.id),
+          broken: () => {
+            throw new Error('the team service is down')
+          },
+          hangs: () => new Promise<boolean>(() => {}),
+        },
+        audienceTimeout: 20,
+      },
+    })
+    const broken = await publish('broken', { audience: 'broken' })
+    const hangs = await publish('hangs', { audience: 'hangs' })
+    const forAdmins = await publish('admins', { audience: 'admins' })
+    for (const id of [broken, hangs]) {
+      assert.equal(await post(`/${id}/read`).then((r) => r.status), 503, id)
+      assert.equal(await post(`/${id}/archive`).then((r) => r.status), 503, id)
+      assert.equal(await get(`/${id}`).then((r) => r.status), 503, id)
+    }
+    assert.equal(await post(`/${forAdmins}/read`).then((r) => r.status), 404)
+    assert.equal(await get(`/${forAdmins}`).then((r) => r.status), 404)
+    assert.equal(
+      await post('/01890000-0000-7000-8000-000000000000/read').then((r) => r.status),
+      404
+    )
+    assert.lengthOf(await states(), 0)
   })
 
   // m-9. Fails if an action looks the announcement up on a replica that

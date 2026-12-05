@@ -22,6 +22,12 @@ export type AnnouncementScope = {
   tenantId: string | null
   audiences: string[]
   switchedOff: string[]
+  /**
+   * The stored audiences (with their parameters) whose call threw or did
+   * not answer in time in this read: hidden, but not a "no" (Final
+   * re-review m-5). Absent when every audience answered.
+   */
+  unsure?: string[]
 }
 
 /**

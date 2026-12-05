@@ -154,7 +154,9 @@ function warn(
  * `true` or `false` (`'true'`, `1`, `undefined`) does not include the
  * owner, and is logged as a `warn` with the audience's name and the owner
  * only, never its parameters: once an hour per name and way of failing
- * with `once` (the manager's), else on every call.
+ * with `once` (the manager's), else on every call. The audiences that
+ * threw or did not answer in time go to `failed` when given: not a "no",
+ * only no answer (Final re-review m-5).
  */
 export async function evaluateAudiences(
   stored: string[],
@@ -162,7 +164,7 @@ export async function evaluateAudiences(
   owner: NotifiableRef,
   logger?: WarnLogger,
   once?: OnceLog,
-  options: { timeout?: number } = {}
+  options: { timeout?: number; failed?: string[] } = {}
 ): Promise<string[]> {
   const timeout = options.timeout ?? DEFAULT_AUDIENCE_TIMEOUT
   const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
@@ -198,6 +200,7 @@ export async function evaluateAudiences(
         ])
       }
     } catch {
+      options.failed?.push(audience)
       warn(
         logger,
         once,
@@ -208,6 +211,7 @@ export async function evaluateAudiences(
       return null
     }
     if (included === TIMED_OUT) {
+      options.failed?.push(audience)
       warn(
         logger,
         once,
