@@ -534,6 +534,26 @@ test.group('Inbox store | announcements without their broadcast', () => {
     assert.deepEqual(ctx.urls().slice(before), [`get ${BASE}/counts`])
   })
 
+  // Final review B, I-1. Fails if the counts of a realtime message (a read
+  // made on another device) that name an untold announcement leave the
+  // open list without it.
+  test("a realtime message's counts naming an untold announcement bring it in", async ({
+    assert,
+  }) => {
+    const after = at({ ...counts(1, 3), latest: ANN, visible: 3 }, START + 5)
+    const ctx = await silent()
+    ctx.serve([announcement(ANN), item(A, { readAt: iso(START) }), item(B)], after)
+    await ctx.api.receive(
+      { event: 'changed', change: { action: 'read', ids: [A] }, counts: after },
+      'realtime'
+    )
+    await tick()
+    await tick()
+    assert.deepEqual(ids(ctx.state().items), [ANN, A, B])
+    assert.include(ctx.urls(), `get ${BASE}`)
+    assert.deepEqual(ctx.arrivals, [])
+  })
+
   // Fails if a notification told by its own message (whose counts name it
   // as the newest) reloads the list as if nothing had told it.
   test('a notification its message told reloads nothing', async ({ assert }) => {

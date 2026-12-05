@@ -4509,6 +4509,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // quiet arrival (throttled, or sent with `quiet()`) is counted and
       // listed, but nobody is told: no toast, no `onArrival`.
       if (msg.event === 'arrived' && msg.quiet !== true) work.push(announce(msg.id))
+      // Its counts may name an announcement nothing told (their broadcast
+      // off): the lists reload for it, as for an answer's (`hear`).
+      if (realtimeLive && untold(received.counts.latest)) {
+        if (newerMark(received.counts.latest, heardLatest ?? null)) {
+          heardLatest = received.counts.latest
+        }
+        work.push(...settleArrivals())
+      }
       armWake()
       await Promise.all(work)
       if (destroyed) return
