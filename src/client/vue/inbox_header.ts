@@ -50,7 +50,7 @@ import { Icon, type IconValue, type VueIconResolver } from './parts.js'
 import { startsFromServer, useInboxSnapshot, useLabels, useLocale } from './provider.js'
 import { Tooltip } from './tooltip.js'
 import { useNotifications } from './use_notifications.js'
-import { useClient } from './use_store.js'
+import { useClient, whileActive } from './use_store.js'
 
 export interface InboxHeaderProps {
   /**
@@ -318,6 +318,12 @@ export const InboxHeader = defineComponent({
       warnWithoutTitle()
     })
     onUpdated(() => warnWithoutTitle())
+    // A `<KeepAlive>` deactivation closes the menu, which lets go of the
+    // controller's listeners (the watcher above); it comes back closed.
+    whileActive(() => () => {
+      controller?.close(false)
+      menuOpen.value = false
+    })
     onBeforeUnmount(() => {
       alive = false
       controller?.cleanup()

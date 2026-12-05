@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/InboxHeader.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { h } from 'vue'
+import { KeepAlive, defineComponent, h, ref } from 'vue'
 
 import {
   getNotificationsClient,
@@ -72,6 +72,34 @@ test.group('Vue InboxHeader', (group) => {
   group.each.teardown(() => {
     cleanupVue()
     getNotificationsClient()?.destroy()
+  })
+
+  // Review m4 of Task 3: fails if a header kept by `<KeepAlive>` keeps its "More actions"
+  // menu (and the controller's document listeners) while deactivated, and comes back open.
+  test('under KeepAlive, a deactivated header closes its menu', async ({ assert }) => {
+    await boot()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    const { container } = mountVue(() =>
+      h(KeepAlive, null, [
+        shown.value
+          ? h(InboxHeader, { key: 'header', variant: 'panel', titleId: 't', view: 'center' })
+          : h(Other, { key: 'other' }),
+      ])
+    )
+    await flush()
+    fireEvent.click(container.querySelector('[data-inbox-menu-button]')!)
+    await flush()
+    assert.isNotNull(container.querySelector('[data-inbox-menu]'))
+    shown.value = false
+    await flush()
+    shown.value = true
+    await flush()
+    assert.isNull(container.querySelector('[data-inbox-menu]'))
+    assert.equal(
+      container.querySelector('[data-inbox-menu-button]')!.getAttribute('aria-expanded'),
+      'false'
+    )
   })
 
   test('the tab slot replaces each tab content', async ({ assert }) => {

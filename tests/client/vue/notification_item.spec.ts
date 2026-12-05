@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/NotificationItem.vue, vue/src/ItemGroup.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { defineComponent, h, ref, withModifiers } from 'vue'
+import { KeepAlive, defineComponent, h, ref, withModifiers } from 'vue'
 
 import {
   getNotificationsClient,
@@ -120,6 +120,34 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     const box = document.querySelector<HTMLInputElement>('[data-inbox-select]')!
     fireEvent.click(box)
     assert.deepEqual(selected, [[ID2, true]])
+  })
+
+  // Review m4 of Task 3: fails if an item kept by `<KeepAlive>` keeps its snooze times open
+  // (the page's one open set) while deactivated, and comes back with them open.
+  test('under KeepAlive, a deactivated item closes its snooze times', async ({ assert }) => {
+    await boot()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    const { container } = mountVue(() =>
+      h(KeepAlive, null, [
+        shown.value
+          ? h(NotificationItem, { key: 'item', item: item(ID1), now: NOW })
+          : h(Other, { key: 'other' }),
+      ])
+    )
+    await flush()
+    fireEvent.click(container.querySelector('[data-inbox-snooze]')!)
+    await flush()
+    assert.isNotNull(container.querySelector('[data-inbox-snooze-options]'))
+    shown.value = false
+    await flush()
+    shown.value = true
+    await flush()
+    assert.isNull(container.querySelector('[data-inbox-snooze-options]'))
+    assert.equal(
+      container.querySelector('[data-inbox-snooze]')!.getAttribute('aria-expanded'),
+      'false'
+    )
   })
 
   // Review m3 of Task 3: fails if the slot's `props.onSelect` does not say whether the app

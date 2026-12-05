@@ -7,7 +7,6 @@ import {
   computed,
   defineComponent,
   h,
-  onBeforeUnmount,
   onMounted,
   onUpdated,
   ref,
@@ -17,7 +16,6 @@ import {
   type PropType,
   type VNode,
   type VNodeChild,
-  type WatchStopHandle,
 } from 'vue'
 
 import type { InboxItem } from '../../wire.js'
@@ -56,7 +54,7 @@ import {
 import { startsFromServer, useInboxSnapshot, useLabels, useLocale } from './provider.js'
 import { Tooltip } from './tooltip.js'
 import { useSharedState } from './use_notifications.js'
-import { useClient } from './use_store.js'
+import { useClient, whileActive } from './use_store.js'
 
 export interface NotificationItemProps {
   item: InboxItem
@@ -235,21 +233,25 @@ export const NotificationItem = defineComponent({
     // the moment it settles. Tracked once mounted: no timer on the server.
     const late = ref(0)
     const busyTimer = createBusyTimer(() => late.value++)
-    let stopBusy: WatchStopHandle | undefined
 
     onMounted(() => {
       hydrated.value = true
-      stopBusy = watch(inFlight, (change) => busyTimer.track(change), {
-        immediate: true,
-        flush: 'sync',
-      })
       menu.afterRender(optionsElement.value)
     })
     onUpdated(() => menu.afterRender(optionsElement.value))
-    onBeforeUnmount(() => {
-      stopBusy?.()
-      busyTimer.dispose()
-      menu.dispose()
+    // While in the page: a `<KeepAlive>` deactivation stops the busy timer
+    // and closes the times (the page's one open set), as an unmount does.
+    whileActive(() => {
+      const stopBusy = watch(inFlight, (change) => busyTimer.track(change), {
+        immediate: true,
+        flush: 'sync',
+      })
+      return () => {
+        stopBusy()
+        busyTimer.dispose()
+        menu.close()
+        menu.dispose()
+      }
     })
 
     const onClick = (event: MouseEvent) => {
