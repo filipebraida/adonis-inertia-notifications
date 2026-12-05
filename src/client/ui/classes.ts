@@ -404,6 +404,9 @@ export const pausedClass =
 
 export const pausedIconClass = 'text-inbox-icon size-4 shrink-0'
 
+/** The text of the paused line, which takes the room left of Resume. */
+export const pausedTextClass = 'min-w-0 flex-1'
+
 export const resumeClass =
   'text-inbox-foreground hover:bg-inbox-surface focus-visible:ring-inbox-ring -my-1 -me-1.5 shrink-0 rounded-md px-2 py-1 font-semibold focus-visible:ring-2 focus-visible:outline-hidden'
 

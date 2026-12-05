@@ -6,6 +6,8 @@
 import type { AllowedComponentProps, VNodeProps } from 'vue'
 
 import type {
+  InboxHeader,
+  InboxHeaderProps,
   ItemGroup,
   ItemGroupProps,
   NotificationItem,
@@ -39,4 +41,5 @@ export const vueProps = [
   tied<Same<Declared<typeof Tooltip>, TooltipProps>>(true),
   tied<Same<Declared<typeof NotificationItem>, NotificationItemProps>>(true),
   tied<Same<Declared<typeof ItemGroup>, ItemGroupProps>>(true),
+  tied<Same<Declared<typeof InboxHeader>, InboxHeaderProps>>(true),
 ]

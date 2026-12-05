@@ -118,6 +118,12 @@ export { NotificationItem } from './notification_item.js'
 export type { NotificationItemProps } from './notification_item.js'
 export { ItemGroup } from './item_group.js'
 export type { ItemGroupProps } from './item_group.js'
+export { InboxHeader } from './inbox_header.js'
+export type {
+  InboxHeaderPauseChoice,
+  InboxHeaderProps,
+  InboxHeaderRenderProps,
+} from './inbox_header.js'
 export { Tooltip } from './tooltip.js'
 export type { TooltipProps } from './tooltip.js'
 export type { InboxClasses, ToastClasses } from '../ui/classes.js'

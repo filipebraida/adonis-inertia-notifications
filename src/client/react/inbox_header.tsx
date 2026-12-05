@@ -591,7 +591,7 @@ export function InboxHeader({
   // before hydration leaves only after it.
   const pausedRow = pausing && (
     <>
-      <div aria-live="polite" data-inbox-pause-announcer="" className="sr-only">
+      <div aria-live="polite" data-inbox-pause-announcer="" className={styles.srOnlyClass}>
         {announcement}
       </div>
       {pausedText !== null && (
@@ -607,7 +607,7 @@ export function InboxHeader({
           <span
             key={hydrated ? 'browser' : 'server'}
             suppressHydrationWarning
-            className="min-w-0 flex-1"
+            className={styles.pausedTextClass}
           >
             {pausedText}
           </span>
