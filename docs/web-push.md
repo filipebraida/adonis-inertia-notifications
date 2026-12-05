@@ -504,37 +504,21 @@ push. Its props are the same as the device section of
 
 | Prop      | Type | Description |
 | --------- | ---- | ----------- |
-| `labels`  | `PushLabels` | Texts, in place of the `inbox_push_*` translations (below). |
+| `labels`  | `PushLabels` | Texts, in place of the `inbox_push_*` translations (see below the table). |
 | `classes` | `{ push?, label?, description? }` | Class names added to its parts: `push` on the section, `label` and `description` on its texts. |
 | `locale`  | `string` | The locale of "Active 5 minutes ago" for the other devices. The provider's when left out. |
 
-| Label                   | Translation key                  | Default text |
-| ----------------------- | -------------------------------- | ------------ |
-| `pushDevice`            | `inbox_push_device`              | Push notifications on this device |
-| `pushOff`               | `inbox_push_off`                 | Off. Turn them on to get notifications on this device, even when the app is closed. |
-| `pushOn`                | `inbox_push_on`                  | On. This device gets the categories you chose for push notifications. |
-| `pushTurnOn`            | `inbox_push_turn_on`             | Turn on for this device |
-| `pushTurnOff`           | `inbox_push_turn_off`            | Turn off |
-| `pushTurningOn`         | `inbox_push_turning_on`          | Turning on… |
-| `pushTurningOff`        | `inbox_push_turning_off`         | Turning off… |
-| `pushBlocked`           | `inbox_push_blocked`             | Notifications are blocked for this site. Allow them in your browser's site settings to turn on push notifications. |
-| `pushHomeScreen`        | `inbox_push_home_screen`         | On iPhone and iPad, push notifications only work from the Home Screen. Tap Share, choose Add to Home Screen, and open the app from there. |
-| `pushInsecure`          | `inbox_push_insecure`            | Push notifications need a secure connection. Open this site over HTTPS to turn them on. |
-| `pushBrave`             | `inbox_push_brave`               | Brave blocks push notifications until you turn on "Use Google services for push messaging" in its privacy settings. Turn it on, then try again. |
-| `pushFailed`            | `inbox_push_failed`              | Push notifications could not be turned on for this device. |
-| `pushFailedOff`         | `inbox_push_failed_off`          | Push notifications could not be turned off for this device. |
-| `pushRetry`             | `inbox_push_retry`               | Try again |
-| `pushDevices`           | `inbox_push_devices`             | Other devices with push notifications |
-| `pushDeviceName`        | `inbox_push_device_name`         | {browser} on {platform} |
-| `pushDeviceUnknown`     | `inbox_push_device_unknown`      | Unknown browser |
-| `pushDeviceActive`      | `inbox_push_device_active`       | Active {time} |
-| `pushDeviceActiveNow`   | `inbox_push_device_active_now`   | Active just now |
-| `pushDeviceRemove`      | `inbox_push_device_remove`       | Remove |
-| `pushDeviceRemoveLabel` | `inbox_push_device_remove_label` | Remove {device} (the button's accessible name) |
-| `pushRemoveFailed`      | `inbox_push_remove_failed`       | The device could not be removed. (a toast) |
+To change a text only in this control, pass `labels` with the key's name
+without `inbox_`, in camelCase: `inbox_push_turn_on` becomes `pushTurnOn`,
+`inbox_push_device_remove_label` becomes `pushDeviceRemoveLabel`. To change it
+for the whole app, translate the key instead; see
+[Translate the components into another language](./translations-and-icons.md#translate-the-components-into-another-language).
 
-See [Translate the components into another language](./translations-and-icons.md#translate-the-components-into-another-language)
-to change the texts for every locale.
+The keys and their English texts are in
+[All the text keys](./translations-and-icons.md#all-the-text-keys), under
+`inbox_push_`. Two of them are not shown as text:
+`inbox_push_device_remove_label` is the accessible name of each device's
+Remove button, and `inbox_push_remove_failed` is a toast.
 
 ## Build your own control with `usePush`
 
