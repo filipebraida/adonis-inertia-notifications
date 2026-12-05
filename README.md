@@ -3762,7 +3762,10 @@ export const LatestUnread = defineComponent({
 components (they receive the built-in icon's `class` and
 `aria-hidden="true"`), VNodes or text (`VueIconResolver` is the resolver's
 type: `(name, context) => Component | VNode | null | undefined | false`). A
-value Vue cannot render (a React component, say) keeps the built-in icon.
+React element, or a React `forwardRef` or `memo` component, keeps the
+built-in icon. A plain React function component cannot be told from a Vue
+functional component: Vue renders it, as `[object Object]`, so a resolver
+shared with React must not hand those to Vue.
 
 **Server rendering and hydration** work as in React: inside the provider
 the server renders the bell's count and name, the tabs and chips of the
