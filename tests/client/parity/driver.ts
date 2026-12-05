@@ -107,6 +107,26 @@ function reactTree(component: string, props: Record<string, unknown>, provider?:
     : node
 }
 
+/**
+ * What React logged to `console.error` while the driver rendered (mount,
+ * update, act, unmount): the cleanup fails on it, as on Vue's warnings.
+ * Still passed on to whatever `console.error` was, so a test's own spy sees it.
+ */
+const reactErrors: string[] = []
+
+async function capturing(fn: () => unknown) {
+  const outer = console.error
+  console.error = (...args: unknown[]) => {
+    reactErrors.push(args.map(String).join(' '))
+    outer(...args)
+  }
+  try {
+    await fn()
+  } finally {
+    console.error = outer
+  }
+}
+
 const react: Framework = {
   name: 'react',
   async mount(component, props, provider, opts = {}) {
@@ -117,21 +137,23 @@ const react: Framework = {
       view = container ? render(tree, { container }) : render(tree)
     }
     const after = opts.after
-    if (after) {
-      // `render` acts on its own (effects included), in this task.
-      draw()
-      await act(async () => after())
-    } else {
-      await act(async () => draw())
-    }
+    await capturing(async () => {
+      if (after) {
+        // `render` acts on its own (effects included), in this task.
+        draw()
+        await act(async () => after())
+      } else {
+        await act(async () => draw())
+      }
+    })
     return {
       container: view!.container,
       async update(next, nextProvider) {
         if (nextProvider) provider = nextProvider
-        await act(async () => view!.rerender(reactTree(component, next, provider)))
+        await capturing(() => act(async () => view!.rerender(reactTree(component, next, provider))))
       },
       async unmount() {
-        await act(async () => view!.unmount())
+        await capturing(() => act(async () => view!.unmount()))
         view!.container.remove()
       },
     }
@@ -165,9 +187,11 @@ const react: Framework = {
     }
   },
   async act(fn) {
-    await act(async () => {
-      await fn()
-    })
+    await capturing(() =>
+      act(async () => {
+        await fn()
+      })
+    )
   },
 }
 
@@ -283,11 +307,15 @@ export const frameworks: Framework[] = [react, vue]
 
 /**
  * Unmounts whatever a scenario left mounted, in both frameworks (a group
- * teardown), then fails the test if a Vue app ended with warnings.
+ * teardown), then fails the test if a Vue app ended with warnings or React
+ * logged an error.
  */
 export function cleanupFrameworks() {
   cleanup()
   const left: string[] = []
+  if (reactErrors.length > 0) {
+    left.push(`React logged errors the test did not take:\n${reactErrors.splice(0).join('\n')}`)
+  }
   for (const entry of [...mountedVue]) {
     try {
       unmountVue(entry)
