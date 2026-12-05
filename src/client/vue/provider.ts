@@ -142,9 +142,10 @@ export function useFirstRender(): boolean {
  */
 function hydratingInstance(): boolean {
   const el = getCurrentInstance()?.vnode.el as Node | null | undefined
-  // A hydrating node sits in its container; a vnode an app kept and mounts
-  // again carries its old element, which Vue took out of the page.
-  return el !== null && el !== undefined && el.parentNode !== null
+  // A hydrating node sits in the page; a vnode an app kept and mounts again
+  // carries its old element, which Vue took out of the page (itself, or an
+  // ancestor of it).
+  return el !== null && el !== undefined && el.isConnected
 }
 
 /**

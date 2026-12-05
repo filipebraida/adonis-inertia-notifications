@@ -238,6 +238,35 @@ test.group('Vue in this runner', () => {
     container.remove()
   })
 
+  // Final review B m1: fails if a kept vnode whose ancestor was removed counts as
+  // hydrating: its old element still sits in that detached ancestor.
+  test('(g) a kept vnode under a removed ancestor, mounted again, does not start from the server', async ({
+    assert,
+  }) => {
+    const seen: boolean[] = []
+    const Probe = defineComponent({
+      setup() {
+        seen.push(startsFromServer())
+        return () => h('span', 'probe')
+      },
+    })
+    const kept = h(Probe)
+    const shown = ref(true)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const app = createApp(() =>
+      h(NotificationsProvider, { page: null }, () => (shown.value ? h('div', [kept]) : null))
+    )
+    app.mount(container)
+    shown.value = false
+    await nextTick()
+    shown.value = true
+    await nextTick()
+    assert.deepEqual(seen, [true, false])
+    app.unmount()
+    container.remove()
+  })
+
   // Review m6 of Task 3: fails if a server render that warns (an invalid prop) passes.
   test('(h) the harness fails a server render that warns', async ({ assert }) => {
     const Strict = defineComponent({
