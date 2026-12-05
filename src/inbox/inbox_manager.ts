@@ -2,6 +2,7 @@
 // the mute rule, the key/once replacement, collapsing, the throttle count, the import, the
 // by-key actions and the reads merged with the announcements): each function cites its source
 // file in its doc comment.
+import { loggableError } from '../error_log.js'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Inertia } from '@adonisjs/inertia'
@@ -5765,10 +5766,11 @@ export class InboxManager {
   }
 
   #report(error: unknown) {
-    // Identifiers only: a driver's error carries the statement with its
-    // bindings, the stored audiences among them (Final review A, m-13).
+    // With announcements on, a database error loses its statement and
+    // bindings, the stored audiences among them (Final review A, m-13);
+    // any other error is logged whole (Final re-review I-3).
     this.logger?.error(
-      { err: errorIds(error) },
+      { err: loggableError(error, this.config.announcements !== null) },
       'adonis-inertia-notifications: failed to broadcast'
     )
   }

@@ -297,6 +297,57 @@ test.group('announcements | who sees what', (group) => {
       v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v
     )
     assert.notInclude(text, 'secret-param')
+    // Final re-review I-3: the driver's reason (which table) stays.
+    assert.include(text, 'inbox_missing_states')
+  })
+
+  // Final re-review I-3. Fails if a transport's failure, which carries no
+  // statement, is logged as its name only.
+  test('a failed broadcast that is not the database is logged whole', async ({ assert }) => {
+    const { app, manager } = await setup()
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    const down = new Error('transmit is down at redis:6390')
+    manager.setBroadcaster({
+      arrived() {
+        throw down
+      },
+      changed() {},
+    })
+    await manager.store(me, InboxMessage.make('hello').type('test'))
+    assert.lengthOf(logged, 1)
+    assert.strictEqual((logged[0][0] as { err: unknown }).err, down)
+  })
+
+  // Final re-review I-3. Fails if an app without announcements loses the
+  // log it had in Stage 6: the driver's error, whole.
+  test('announcements off: a failed arrival count is logged whole, as before', async ({
+    assert,
+  }) => {
+    const { app, db, manager } = await setup({})
+    const logged: unknown[][] = []
+    const logger = await app.container.make('logger')
+    logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof logger.error
+    manager.setBroadcaster({ arrived() {}, changed() {} })
+    const trx = await db.transaction()
+    try {
+      await manager.store(me, InboxMessage.make('hello').type('test').useTransaction(trx))
+      await trx.rawQuery('DROP TABLE inbox_notifications')
+      await trx.commit()
+    } catch (error) {
+      await trx.rollback()
+      throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.lengthOf(logged, 1)
+    const err = (logged[0][0] as { err: unknown }).err
+    assert.instanceOf(err, Error)
+    assert.include((err as Error).message, 'inbox_notifications')
   })
 
   // Final review A, I-1. Fails if a predicate that never answers stalls the

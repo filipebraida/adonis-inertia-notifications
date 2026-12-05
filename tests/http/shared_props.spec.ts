@@ -1494,6 +1494,48 @@ test.group('shareInbox | announcements', (group) => {
     assert.isNull(await resolve(shareInbox(ctx).inbox))
     assert.lengthOf(logged, 1)
     assert.notInclude(dump(logged), 'secret-param')
+    // Final re-review I-3: the driver's reason (which table) and where it
+    // failed stay, without the statement.
+    const err = (logged[0][0] as { err: Record<string, unknown> }).err
+    assert.isString(err.code)
+    assert.include(String(err.reason), 'inbox_missing_states')
+    assert.notMatch(String(err.reason), /select/i)
+    assert.match(String(err.stack), /^\s+at /m)
+  })
+
+  // Final re-review I-3. Fails if an error that carries no statement (an
+  // app's resolver with a typo, a bug) is logged as its name only: the
+  // bell vanishes and the log says nothing of where or why.
+  test("an error that is not the database's is logged whole", async ({ assert }) => {
+    const { manager } = await setup({ announcements: { audiences: {} } })
+    const typo = new TypeError('user.tenant is undefined')
+    manager.resolveNotifiableUsing(() => {
+      throw typo
+    })
+    const ctx = makeCtx({ auth: withUser() })
+    const logged: unknown[][] = []
+    ctx.logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof ctx.logger.error
+    assert.isNull(await resolve(shareInbox(ctx).inbox))
+    assert.lengthOf(logged, 1)
+    assert.strictEqual((logged[0][0] as { err: unknown }).err, typo)
+  })
+
+  // Final re-review I-3. Fails if an app without announcements loses the
+  // log it had in Stage 6: the driver's error, whole.
+  test('announcements off: a failed read is logged whole, as before', async ({ assert }) => {
+    await setup({ table: 'inbox_missing_notifications' })
+    const ctx = makeCtx({ auth: withUser() })
+    const logged: unknown[][] = []
+    ctx.logger.error = ((...args: unknown[]) => {
+      logged.push(args)
+    }) as typeof ctx.logger.error
+    assert.isNull(await resolve(shareInbox(ctx).inbox))
+    assert.lengthOf(logged, 1)
+    const err = (logged[0][0] as { err: unknown }).err
+    assert.instanceOf(err, Error)
+    assert.include((err as Error).message, 'inbox_missing_notifications')
   })
 
   // Fails if a tab subscribes to channels nobody tells on (broadcast off,

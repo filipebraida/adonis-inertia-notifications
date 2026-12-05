@@ -7,7 +7,7 @@ import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../typ
 import { activeManager, resolvedInboxUrl } from '../registry.js'
 import { translate, translatorOf, type Translator } from '../i18n.js'
 import { deviceHashOf } from './push_cookie.js'
-import { errorIds } from '../digests/hold.js'
+import { loggableError } from '../error_log.js'
 
 export type { InboxSharedProp }
 
@@ -162,10 +162,11 @@ export function shareInbox<Key extends string = 'inbox'>(
     } catch (error) {
       // A shared prop is on every page: a failing query must not take the
       // whole app down with it, so it degrades to "no inbox".
-      // Identifiers only: a driver's error carries the statement with its
-      // bindings, the stored audiences among them (Final review A, m-13).
+      // With announcements on, a database error loses its statement and
+      // bindings, the stored audiences among them (Final review A, m-13);
+      // any other error is logged whole (Final re-review I-3).
       ;(ctx as Partial<HttpContext>).logger?.error(
-        { err: errorIds(error) },
+        { err: loggableError(error, manager.config.announcements !== null) },
         'adonis-inertia-notifications: failed to build the shared inbox prop'
       )
       return null

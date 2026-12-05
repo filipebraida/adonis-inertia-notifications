@@ -287,9 +287,13 @@ items carry no new key. See [Announcements](README.md#announcements).
   are read after its lookup (looked up again when it was snoozed, since
   the counts' wake may give it a new id, only when its snooze was due, so
   a running snooze costs what it did before); a 404 reads no counts.
-- **Logs**: a failed broadcast count or shared prop logs the error's name
-  and code only (a driver's message carries the statement with its
-  bindings, the stored audiences among them).
+- **Logs**: with announcements on, a failed broadcast count or shared
+  prop logs a database error without its statement and bindings (the
+  stored audiences among them): its name, codes, schema names, the
+  driver's reason and the stack's frames. Any other error (a resolver's,
+  the transport's) is logged whole, and with announcements off every
+  error is, as before. An error `GET /` or `inbox.page()` throws reaches
+  the app's exception handler unchanged.
 
 ### Digests and notification hours
 

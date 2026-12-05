@@ -2211,8 +2211,15 @@ notifications (an announcement id is then a 404). A read fails whole
 instead: while the scope cannot be read (the tables are not migrated, an
 outage), the shared prop is `null` on every page (the bell is gone) and
 `GET /` answers 500. Run the migration before turning announcements on.
-The logs of these failures carry the error's name and code only, never
-the statement, whose bindings hold the stored audiences.
+The package's own logs of a failed shared prop and of failed realtime
+counts keep, for a database error, its name, codes and the driver's
+reason (`no such table: inbox_announcement_states`) with the stack's
+frames, never the statement, whose bindings hold the stored audiences;
+any other error (your resolver's, the transport's) is logged whole, and
+while announcements are off every error is logged whole, as before.
+`GET /`, `GET /:id` and `inbox.page()` throw the error to your app, and
+your exception handler logs it as it logs any error: with the statement
+and its bindings.
 
 #### Cleaning up announcements
 
