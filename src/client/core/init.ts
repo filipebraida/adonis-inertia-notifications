@@ -20,6 +20,7 @@ import type { InertiaBindings } from './inertia.js'
 import { createPreferencesStore, type PreferencesStore } from './preferences_store.js'
 import { createPushStore, type PushStore } from './push_store.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
+import type { ExternalStore } from './store.js'
 import {
   connectToastSources,
   createToastApi,
@@ -141,6 +142,33 @@ const LOG_PREFIX = '[adonis-inertia-notifications]'
  * set of Inertia listeners would show each toast twice.
  */
 let active: { client: NotificationsClient; opts: InitOptions; warned: boolean } | null = null
+
+/** Who hears that the active client changed (`activeClient`); only mounted components subscribe. */
+const clientListeners = new Set<() => void>()
+
+function setActive(next: typeof active) {
+  active = next
+  for (const listener of [...clientListeners]) listener()
+}
+
+/**
+ * The client `initNotifications` created (`null` before it ran and after
+ * `destroy()`), with a signal when that changes: a component layer that
+ * resolves its stores once (Vue's `setup`) follows a client replaced by
+ * `destroy()` and a new `initNotifications()` (hot reload). Only browser
+ * code subscribes (a mounted component); the server snapshot is always
+ * `null`, so a server render never sees a client through it.
+ */
+export const activeClient: ExternalStore<NotificationsClient | null> = {
+  subscribe(listener) {
+    clientListeners.add(listener)
+    return () => {
+      clientListeners.delete(listener)
+    }
+  },
+  getSnapshot: () => active?.client ?? null,
+  getServerSnapshot: () => null,
+}
 
 const OPTION_KEYS: Array<keyof InitOptions> = [
   'flashKey',
@@ -405,10 +433,10 @@ export function initNotifications(
       // Answers in flight land nowhere, and later inbox calls do nothing.
       inbox.destroy()
       preferences.reset()
-      if (active?.client === client) active = null
+      if (active?.client === client) setActive(null)
     },
   }
-  active = { client, opts: { ...opts }, warned: false }
+  setActive({ client, opts: { ...opts }, warned: false })
   return client
 }
 

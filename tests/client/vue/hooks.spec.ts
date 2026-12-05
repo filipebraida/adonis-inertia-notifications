@@ -9,6 +9,7 @@ import {
 import { MISSING_INIT } from '../../../src/client/core/client_stores.ts'
 import {
   NotificationsProvider,
+  Toaster,
   initNotifications,
   toast,
   useNotificationLabels,
@@ -426,6 +427,53 @@ test.group('Vue composables', (group) => {
     label.value = 'c'
     await flush()
     assert.equal(screen.getByTestId('both').textContent, 'c:4:0')
+    assert.deepEqual(mounted.warnings, [])
+  })
+
+  // Fails if a component mounted across destroy() and a new initNotifications() (hot
+  // reload) keeps reading, and acting on, the old client until it remounts.
+  test('a mounted component follows a client replaced by destroy() and a new init', async ({
+    assert,
+  }) => {
+    const first = boot()
+    const Both = defineComponent({
+      setup() {
+        const { counts: c, refresh } = useNotifications()
+        const { toasts, dismiss } = useToasts()
+        return () =>
+          h('div', [
+            h('span', { 'data-testid': 'both' }, `${c.value.unread}:${toasts.value.length}`),
+            h('button', { 'data-testid': 'refresh', 'onClick': () => void refresh() }, 'r'),
+            h('button', { 'data-testid': 'dismiss', 'onClick': () => dismiss() }, 'd'),
+          ])
+      },
+    })
+    const mounted = mountVue(() => [h(Both), h(Toaster)])
+    first.bindings.emitPage({ inbox: prop({ counts: counts(4, 4) }) })
+    first.client.toast.info('old', { duration: null })
+    await flush()
+    assert.equal(screen.getByTestId('both').textContent, '4:1')
+
+    first.client.destroy()
+    const second = boot()
+    await flush()
+    assert.equal(screen.getByTestId('both').textContent, '0:0')
+    second.bindings.emitPage({ inbox: prop({ counts: counts(7, 7) }) })
+    second.client.toast.info('new', { duration: null })
+    await flush()
+    assert.equal(screen.getByTestId('both').textContent, '7:1')
+    // The Toaster draws the new client's toasts.
+    assert.include(document.querySelector('section[data-toaster]')?.textContent, 'new')
+    // The actions reach the new client.
+    fireEvent.click(screen.getByTestId('refresh'))
+    await flush()
+    assert.isTrue(second.bindings.requests.some((r) => r.url === `${BASE}/counts`))
+    assert.isFalse(first.bindings.requests.some((r) => r.url === `${BASE}/counts`))
+    fireEvent.click(screen.getByTestId('dismiss'))
+    await flush()
+    assert.isTrue(
+      second.client.toast.store.getSnapshot().toasts.every((t) => t.state !== 'visible')
+    )
     assert.deepEqual(mounted.warnings, [])
   })
 

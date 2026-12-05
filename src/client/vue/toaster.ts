@@ -19,8 +19,12 @@ import {
 } from 'vue'
 
 import type { ToastPosition } from '../../wire.js'
-import { resolveClientStores } from '../core/client_stores.js'
-import { attachToaster, type ActionClick, type VisibleToast } from '../core/toast_store.js'
+import {
+  attachToaster,
+  type ActionClick,
+  type ToastApi,
+  type VisibleToast,
+} from '../core/toast_store.js'
 import * as styles from '../ui/classes.js'
 import type { ToastClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -45,7 +49,7 @@ import {
   type VueIconResolver,
 } from './parts.js'
 import { useNotificationLabels, useTranslate } from './provider.js'
-import { useExternalStore } from './use_store.js'
+import { useClient, useExternalStore } from './use_store.js'
 
 /** What the `toast` slot and the `components` receive to act on their toast. */
 export interface ToastRenderHelpers {
@@ -199,7 +203,12 @@ export const Toaster = defineComponent({
     icon?: (props: { toast: VisibleToast }) => VNode[]
   }>,
   setup(props, { slots }) {
-    const api = resolveClientStores(null).toast
+    const client = useClient()
+    // The current client's: a new client (hot reload) takes over while mounted.
+    const current = computed(() => client.stores.value.toast)
+    const api: ToastApi = new Proxy({} as ToastApi, {
+      get: (_, key) => Reflect.get(current.value, key),
+    })
     // This Toaster's own texts, then the provider's (`NotificationsProvider`
     // `labels`), then the global translations.
     const provided = useNotificationLabels()
@@ -220,7 +229,10 @@ export const Toaster = defineComponent({
       }
     })
     // Every toast is drawn after mounting only: the server snapshot until then.
-    const state = useExternalStore(api.store, () => api.store.getServerSnapshot())
+    const state = useExternalStore(
+      () => current.value.store,
+      () => current.value.store.getServerSnapshot()
+    )
     const mounted = ref(false)
     // Created here, never placed by Vue: the controller moves it into modal
     // dialogs and back. `null` on the server.
@@ -264,8 +276,8 @@ export const Toaster = defineComponent({
     onMounted(() => {
       // Lets the store warn about toasts sent to a name no Toaster shows.
       stopAttach = watch(
-        ownName,
-        (name, _previous, onCleanup) => onCleanup(attachToaster(api, name)),
+        [current, ownName],
+        ([target, name], _previous, onCleanup) => onCleanup(attachToaster(target, name)),
         {
           immediate: true,
           flush: 'sync',

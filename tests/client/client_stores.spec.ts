@@ -5,7 +5,11 @@ import {
   resolveClientStores,
   type ClientStores,
 } from '../../src/client/core/client_stores.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import {
+  activeClient,
+  getNotificationsClient,
+  initNotifications,
+} from '../../src/client/core/init.ts'
 import { fakeBindings } from './helpers.ts'
 
 function withoutWindow<T>(fn: () => T): T {
@@ -56,5 +60,36 @@ test.group('resolveClientStores', (group) => {
     // Nothing is ever sent through them.
     stores.bindings.visit('/x', {})
     assert.isNull(getNotificationsClient())
+  })
+
+  // Fails if a component layer cannot tell that destroy() and a new
+  // initNotifications() (hot reload) replaced the client it reads.
+  test('activeClient: the active client, and a signal when it changes', ({ assert }) => {
+    assert.isNull(activeClient.getSnapshot())
+    let calls = 0
+    const stop = activeClient.subscribe(() => calls++)
+    const first = initNotifications(fakeBindings(), { crossTab: false })
+    assert.strictEqual(activeClient.getSnapshot(), first)
+    assert.equal(calls, 1)
+    // A repeated call returns the same client: no change.
+    initNotifications(fakeBindings(), { crossTab: false })
+    assert.equal(calls, 1)
+    first.destroy()
+    assert.isNull(activeClient.getSnapshot())
+    assert.equal(calls, 2)
+    first.destroy()
+    assert.equal(calls, 2)
+    const second = initNotifications(fakeBindings(), { crossTab: false })
+    assert.strictEqual(activeClient.getSnapshot(), second)
+    assert.equal(calls, 3)
+    stop()
+    second.destroy()
+    assert.equal(calls, 3)
+  })
+
+  // Fails if a server render could see a browser's client through the signal.
+  test('activeClient on the server: always null', ({ assert }) => {
+    initNotifications(fakeBindings(), { crossTab: false })
+    assert.isNull(activeClient.getServerSnapshot())
   })
 })

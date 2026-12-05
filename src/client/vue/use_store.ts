@@ -1,5 +1,6 @@
 // Adapted from inertiaui/notifications (vue/src/useNotifications.ts), MIT, © Protone Media B.V.
 import {
+  getCurrentInstance,
   onBeforeUnmount,
   onMounted,
   shallowRef,
@@ -10,6 +11,14 @@ import {
   type WatchStopHandle,
 } from 'vue'
 
+import {
+  sharedActionsOf,
+  toastActionsOf,
+  type InboxSharedActions,
+  type ToastActions,
+} from '../core/bound_actions.js'
+import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { activeClient } from '../core/init.js'
 import type { ExternalStore } from '../core/store.js'
 
 /**
@@ -42,4 +51,69 @@ export function useExternalStore<T>(
   })
   onBeforeUnmount(() => stop?.())
   return state
+}
+
+/** What `useClient` gives a component: the stores, and the client's functions following them. */
+export interface ClientHandle {
+  /** The stores of the active client: a new client (hot reload) replaces them while mounted. */
+  stores: Readonly<ShallowRef<ClientStores>>
+  /** The inbox's shared functions, each calling the current client's. */
+  readonly shared: InboxSharedActions
+  /** The toast functions, each calling the current client's. */
+  readonly toast: ToastActions
+}
+
+const handles = new WeakMap<object, ClientHandle>()
+
+/**
+ * Internal: the client's stores for a component, resolved in `setup` (one
+ * handle per component instance, however many composables ask) and
+ * followed once mounted: after `destroy()` and a new `initNotifications()`
+ * (hot reload), the component reads and acts on the new client, as a React
+ * component does on its next render. A destroyed client with no new one is
+ * kept (`resolveClientStores`), so a component still mounted at `destroy()`
+ * shows its last state. Nothing subscribes on the server.
+ */
+export function useClient(): ClientHandle {
+  const instance = getCurrentInstance()
+  const known = instance ? handles.get(instance) : undefined
+  if (known) return known
+  const stores = shallowRef(resolveClientStores(null))
+  let shared: InboxSharedActions | undefined
+  let toast: ToastActions | undefined
+  const handle: ClientHandle = {
+    stores,
+    get shared() {
+      return (shared ??= following(() => sharedActionsOf(stores.value)))
+    },
+    get toast() {
+      return (toast ??= following(() => toastActionsOf(stores.value)))
+    },
+  }
+  if (instance) handles.set(instance, handle)
+  const follow = () => {
+    const next = resolveClientStores(stores.value)
+    if (next !== stores.value) stores.value = next
+  }
+  let stop: (() => void) | undefined
+  onMounted(() => {
+    stop = activeClient.subscribe(follow)
+    // It may have changed between `setup` and now.
+    follow()
+  })
+  onBeforeUnmount(() => stop?.())
+  return handle
+}
+
+/**
+ * Functions with a stable identity, each calling the one of the same name
+ * in `current()` at the call (a `view` getter, a new client).
+ */
+export function following<T extends object>(current: () => T): T {
+  const functions: Record<string, (...args: unknown[]) => unknown> = {}
+  for (const key of Object.keys(current())) {
+    functions[key] = (...args) =>
+      (current() as Record<string, (...a: unknown[]) => unknown>)[key](...args)
+  }
+  return functions as T
 }

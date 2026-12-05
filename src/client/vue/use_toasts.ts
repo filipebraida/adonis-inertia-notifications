@@ -10,11 +10,10 @@ import {
   type WatchStopHandle,
 } from 'vue'
 
-import { toastActionsOf, type ToastActions } from '../core/bound_actions.js'
-import { resolveClientStores } from '../core/client_stores.js'
+import type { ToastActions } from '../core/bound_actions.js'
 import { attachToaster, type ToastState, type VisibleToast } from '../core/toast_store.js'
 import { startsFromServer } from './provider.js'
-import { useExternalStore } from './use_store.js'
+import { useClient, useExternalStore } from './use_store.js'
 
 export type { ToastActions } from '../core/bound_actions.js'
 
@@ -29,11 +28,12 @@ export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): {
   toasts: Readonly<Ref<VisibleToast[]>>
   state: Readonly<Ref<ToastState>>
 } & ToastActions {
-  const stores = resolveClientStores(null)
-  const { toast } = stores
+  const client = useClient()
+  const api = computed(() => client.stores.value.toast)
   const fromServer = startsFromServer()
-  const state = useExternalStore(toast.store, () =>
-    fromServer ? toast.store.getServerSnapshot() : toast.store.getSnapshot()
+  const state = useExternalStore(
+    () => api.value.store,
+    () => (fromServer ? api.value.store.getServerSnapshot() : api.value.store.getSnapshot())
   )
   // An empty name is the unnamed Toaster, as in `<Toaster name="">`.
   const own = computed(() => toValue(name) || null)
@@ -42,11 +42,12 @@ export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): {
   // nothing shows them. In the browser only, once mounted.
   let stop: WatchStopHandle | undefined
   onMounted(() => {
-    stop = watch(own, (current, _previous, onCleanup) => onCleanup(attachToaster(toast, current)), {
-      immediate: true,
-      flush: 'sync',
-    })
+    stop = watch(
+      [api, own],
+      ([current, toaster], _previous, onCleanup) => onCleanup(attachToaster(current, toaster)),
+      { immediate: true, flush: 'sync' }
+    )
   })
   onBeforeUnmount(() => stop?.())
-  return { toasts, state, ...toastActionsOf(stores) }
+  return { toasts, state, ...client.toast }
 }
