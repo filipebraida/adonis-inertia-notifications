@@ -152,7 +152,8 @@ test.group('announcements | publish', (group) => {
     const expiresAt = new Date(T0 + 3 * 86_400_000)
     const announcement = await manager.announcements.publish(InboxMessage.make('hello'), {
       audience: ['role', 'admin', 'owner'],
-      tenant: 42,
+      // Final review B, m-11: `tenantId`, as everywhere else in the package.
+      tenantId: 42,
       expiresAt,
       key: 'maintenance-2027-03',
     })
@@ -295,12 +296,12 @@ test.group('announcements | publish', (group) => {
     assert.equal(category.code, 'E_INBOX_FIELD_TOO_LONG')
     assert.include(category.message, '"category"')
     const tenant = await thrown(() =>
-      manager.announcements.publish(InboxMessage.make('hello'), { tenant: 't'.repeat(101) })
+      manager.announcements.publish(InboxMessage.make('hello'), { tenantId: 't'.repeat(101) })
     )
     assert.equal(tenant.code, 'E_INBOX_FIELD_TOO_LONG')
-    assert.include(tenant.message, '"tenant"')
+    assert.include(tenant.message, '"tenantId"')
     const empty = await thrown(() =>
-      manager.announcements.publish(InboxMessage.make('hello'), { tenant: '' })
+      manager.announcements.publish(InboxMessage.make('hello'), { tenantId: '' })
     )
     assert.equal(empty.code, 'E_INBOX_INVALID_MESSAGE')
     assert.lengthOf(await rows(), 0)
@@ -340,7 +341,7 @@ test.group('announcements | publish', (group) => {
   // the announcement of tenant A.
   test('a key already used in another tenant (or for every tenant) throws', async ({ assert }) => {
     const { manager, rows, announced } = await setup()
-    await manager.announcements.publish(InboxMessage.make('a'), { key: 'k', tenant: 'org-a' })
+    await manager.announcements.publish(InboxMessage.make('a'), { key: 'k', tenantId: 'org-a' })
     await manager.announcements.publish(InboxMessage.make('all'), { key: 'all' })
     for (const [key, tenant] of [
       ['k', 'org-b'],
@@ -348,7 +349,7 @@ test.group('announcements | publish', (group) => {
       ['all', 'org-a'],
     ] as const) {
       const error = await thrown(() =>
-        manager.announcements.publish(InboxMessage.make('b'), { key, tenant })
+        manager.announcements.publish(InboxMessage.make('b'), { key, tenantId: tenant })
       )
       assert.equal(error.code, 'E_INBOX_INVALID_MESSAGE')
       assert.include(error.message, `"${key}"`)
@@ -356,10 +357,10 @@ test.group('announcements | publish', (group) => {
       assert.notInclude(error.message, 'org-a')
     }
     // The same tenant, even given as a number, is the same publication.
-    await manager.announcements.publish(InboxMessage.make('n'), { key: 'n', tenant: 42 })
+    await manager.announcements.publish(InboxMessage.make('n'), { key: 'n', tenantId: 42 })
     const again = await manager.announcements.publish(InboxMessage.make('n'), {
       key: 'n',
-      tenant: '42',
+      tenantId: '42',
     })
     assert.equal(again.tenantId, '42')
     assert.lengthOf(await rows(), 3)
@@ -497,7 +498,7 @@ test.group('announcements | update, withdraw, find', (group) => {
     const { manager, states, addState, announced, setNow } = await setup()
     const published = await manager.announcements.publish(InboxMessage.make('first'), {
       audience: ['role', 'admin'],
-      tenant: 'org-9',
+      tenantId: 'org-9',
     })
     await addState(published.id, me, new Date(T0))
     setNow(T0 + 60_000)
@@ -525,14 +526,14 @@ test.group('announcements | update, withdraw, find', (group) => {
     const { manager, setNow } = await setup()
     const published = await manager.announcements.publish(InboxMessage.make('first'), {
       audience: ['role', 'admin'],
-      tenant: 'org-9',
+      tenantId: 'org-9',
       expiresAt: new Date(T0 + 86_400_000),
       key: 'k',
     })
     setNow(T0 + 1000)
     const byKey = await manager.announcements.update('k', null, {
       audience: null,
-      tenant: null,
+      tenantId: null,
       expiresAt: null,
     })
     assert.equal(byKey!.id, published.id)
@@ -553,12 +554,12 @@ test.group('announcements | update, withdraw, find', (group) => {
   // Task 1 review I-1: an option passed as `undefined` (an optional form field) keeps the
   // stored value; only `null` clears it, so an edit never widens who sees it by accident.
   test('update keeps {$self} when it is passed as undefined')
-    .with(['audience', 'tenant', 'expiresAt'] as const)
+    .with(['audience', 'tenantId', 'expiresAt'] as const)
     .run(async ({ assert }, option) => {
       const { manager, setNow } = await setup()
       const published = await manager.announcements.publish(InboxMessage.make('first'), {
         audience: ['role', 'admin'],
-        tenant: 'org-9',
+        tenantId: 'org-9',
         expiresAt: new Date(T0 + 86_400_000),
       })
       setNow(T0 + 1000)
@@ -616,7 +617,7 @@ test.group('announcements | update, withdraw, find', (group) => {
   }) => {
     const { db, manager, rows, states, addState, announced } = await setup()
     if (DIALECT === 'sqlite') await db.rawQuery('PRAGMA foreign_keys = OFF')
-    const one = await manager.announcements.publish(InboxMessage.make('one'), { tenant: 'org-9' })
+    const one = await manager.announcements.publish(InboxMessage.make('one'), { tenantId: 'org-9' })
     const two = await manager.announcements.publish(InboxMessage.make('two'), { key: 'two' })
     await addState(one.id, me, new Date(T0))
     await addState(one.id, { type: 'users', id: '2', tenantId: null }, null)

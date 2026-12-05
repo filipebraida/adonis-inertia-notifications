@@ -1910,7 +1910,7 @@ await inbox.announcements.publish(
 // The admins of one team. A key is global: put the tenant in it.
 const terms = await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
   audience: ['role', 'admin'],
-  tenant: team.id,
+  tenantId: team.id,
   key: `terms-2027:${team.id}`,
 })
 
@@ -1964,8 +1964,8 @@ a boolean and a `spread` out of range.
 
 | Method                                        | What it does                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publish(message, options?)`                  | Stores one and answers it (`InboxAnnouncement`: `id`, `uniqueKey`, `audience`, `tenantId`, `category`, `data`, `expiresAt`, `createdAt`, `updatedAt`). Options: `audience`, `tenant`, `expiresAt`, `key`.                                                                                                                                                                       |
-| `update(idOrKey, message \| null, options?)`  | Changes its content (a message) and its `audience`, `tenant` or `expiresAt`: an option left out (or `undefined`) is kept, only an explicit `null` clears it. Keeps the id and every person's state. `null` when none has that id or key.                                                                                                                                        |
+| `publish(message, options?)`                  | Stores one and answers it (`InboxAnnouncement`: `id`, `uniqueKey`, `audience`, `tenantId`, `category`, `data`, `expiresAt`, `createdAt`, `updatedAt`). Options: `audience`, `tenantId`, `expiresAt`, `key`.                                                                                                                                                                     |
+| `update(idOrKey, message \| null, options?)`  | Changes its content (a message) and its `audience`, `tenantId` or `expiresAt`: an option left out (or `undefined`) is kept, only an explicit `null` clears it. Keeps the id and every person's state. `null` when none has that id or key.                                                                                                                                      |
 | `withdraw(idOrKey)`                           | Deletes it and every person's state of it; `false` when none has that id or key.                                                                                                                                                                                                                                                                                                |
 | `find(idOrKey)`                               | The announcement by id, else by key, whoever it is for; `null` (no query) while announcements are off.                                                                                                                                                                                                                                                                          |
 | `visibleTo(target)`                           | Every announcement the target sees now, newest first, with their state (what the testing helpers read).                                                                                                                                                                                                                                                                         |
@@ -1993,7 +1993,7 @@ While `announcements` is not configured, `publish()`, `update()` and
   name: `'role:admin'` is an unknown name. An unknown name throws
   `E_INBOX_UNKNOWN_AUDIENCE`; a parameter with a `,` or that is not a
   string, or more than 255 characters in all, `E_INBOX_INVALID_MESSAGE`.
-- **`tenant`.** The tenant it shows in (a string or a number); `null` or
+- **`tenantId`.** The tenant it shows in (a string or a number); `null` or
   absent for every tenant. `''` is refused, over 100 characters is
   `E_INBOX_FIELD_TOO_LONG`.
 - **`expiresAt`.** A `Date` strictly after now, and within the year 9999
@@ -7706,7 +7706,7 @@ import {
 test('the admins of team 1 see the new terms, nobody else does', async ({ assert }) => {
   await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
     audience: ['role', 'admin'],
-    tenant: 'team-1',
+    tenantId: 'team-1',
   })
   const adminIn1 = { type: 'users', id: String(admin.id), tenantId: 'team-1' }
   const memberIn1 = { type: 'users', id: String(member.id), tenantId: 'team-1' }

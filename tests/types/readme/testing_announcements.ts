@@ -21,7 +21,7 @@ import {
 test('the admins of team 1 see the new terms, nobody else does', async ({ assert }) => {
   await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
     audience: ['role', 'admin'],
-    tenant: 'team-1',
+    tenantId: 'team-1',
   })
   const adminIn1 = { type: 'users', id: String(admin.id), tenantId: 'team-1' }
   const memberIn1 = { type: 'users', id: String(member.id), tenantId: 'team-1' }

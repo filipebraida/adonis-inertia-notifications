@@ -86,9 +86,9 @@ test.group('announcements | told on the announcement channels', (group) => {
   }) => {
     const { manager, announcements } = await setup()
     const published = await manager.announcements.publish(InboxMessage.make('Hi'), {
-      tenant: 'org/1',
+      tenantId: 'org/1',
     })
-    await manager.announcements.update(published.id, null, { tenant: null })
+    await manager.announcements.update(published.id, null, { tenantId: null })
     assert.deepEqual(
       announcements().map((entry) => [entry.channel, entry.payload.action]),
       [

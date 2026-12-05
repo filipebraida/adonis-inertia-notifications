@@ -116,7 +116,7 @@ test.group('testing | announcement helpers', (group) => {
     const { manager } = await setup()
     const published = await manager.announcements.publish(
       InboxMessage.make('announcements.maintenance', { day: 'Sunday' }),
-      { audience: 'onlyMe', tenant: 'org-9' }
+      { audience: 'onlyMe', tenantId: 'org-9' }
     )
     await assertAnnouncementHidden(assert, manager, other, 'announcements.maintenance')
     await assertAnnouncementHidden(assert, manager, me, 'announcements.maintenance')

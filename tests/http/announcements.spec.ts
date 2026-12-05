@@ -185,7 +185,7 @@ test.group('HTTP | announcements', (group) => {
   }) => {
     const { get, publish, manager, setNow } = await setup()
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
     const end = WEDNESDAY_10 + HOUR
     const expiring = await publish('expiring', { expiresAt: new Date(end) })
     const withdrawn = await publish('withdrawn')
@@ -393,7 +393,7 @@ test.group('HTTP | acting on announcements', (group) => {
   }) => {
     const { post, get, publish, states, manager, setNow } = await setup()
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
     const expiring = await publish('expiring', { expiresAt: new Date(WEDNESDAY_10 + HOUR) })
     const withdrawn = await publish('withdrawn')
     await manager.announcements.withdraw(withdrawn)
@@ -465,7 +465,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
   test('snooze and /seen/items leave an announcement I do not see alone', async ({ assert }) => {
     const { post, publish, states } = await setup()
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
     const until = new Date(WEDNESDAY_10 + HOUR).toISOString()
     for (const id of [forAdmins, inA]) {
       assert.equal(await post(`/${id}/snooze`, { until }).then((r) => r.status), 404)
@@ -614,10 +614,10 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
     assert,
   }) => {
     const { get, manager, publish } = await setup()
-    const a = await publish('tenant news', { tenant: 'acme' })
+    const a = await publish('tenant news', { tenantId: 'acme' })
     const before = await get(`/${a}`, 'acme')
     assert.equal(before.status, 200)
-    await manager.announcements.update(a, null, { tenant: 'beta' })
+    await manager.announcements.update(a, null, { tenantId: 'beta' })
     const old = await get(`/${a}`, 'acme')
     assert.equal(old.status, 404)
     const moved = await get(`/${a}`, 'beta')

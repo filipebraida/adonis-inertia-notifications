@@ -497,7 +497,7 @@ test.group('announcements | who sees what', (group) => {
     assert,
   }) => {
     const { manager, publish } = await setup()
-    await publish('in A', { tenant: 'org-a' })
+    await publish('in A', { tenantId: 'org-a' })
     await publish('everywhere')
     await assertAnnouncementVisible(assert, manager, meInA, 'in A')
     await assertAnnouncementHidden(assert, manager, meInB, 'in A')
@@ -569,7 +569,7 @@ test.group('announcements | who sees what', (group) => {
     })
     assert.lengthOf(none, 1)
     await publish('ends', { expiresAt: new Date(T0 + 1000) })
-    await publish('in A', { tenant: 'org-a' })
+    await publish('in A', { tenantId: 'org-a' })
     setNow(T0 + 1000)
     const expired = await sqlOf(async () => {
       assert.isNull(await manager.announcements.scopeFor(me))
@@ -635,8 +635,8 @@ test.group('announcements | exact strings on every database', (group) => {
 
   test('a tenant differing by case or accent is another tenant', async ({ assert }) => {
     const { manager, publish } = await setup()
-    await publish('for acme', { tenant: 'acme' })
-    await publish('for orgé', { tenant: 'orgé' })
+    await publish('for acme', { tenantId: 'acme' })
+    await publish('for orgé', { tenantId: 'orgé' })
     for (const tenantId of ['Acme', 'ACME', 'orge', 'Orgé']) {
       const seen = await manager.announcements.visibleTo({ type: 'users', id: '1', tenantId })
       assert.deepEqual(seen, [], tenantId)

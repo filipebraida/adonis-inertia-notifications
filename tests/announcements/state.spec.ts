@@ -334,7 +334,7 @@ test.group('announcements | a person acts on an announcement', (group) => {
   test('an announcement I do not see is never written', async ({ assert }) => {
     const { manager, publish, states, advance, now } = await setup()
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
     const expiring = await publish('expiring', { expiresAt: new Date(now() + HOUR) })
     const product = await publish('product', undefined, (m) => m.category('product'))
     await manager.setPreferences(me, { preferences: { product: { inbox: false } } })

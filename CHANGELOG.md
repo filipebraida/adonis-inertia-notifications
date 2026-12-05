@@ -153,7 +153,7 @@ items carry no new key. See [Announcements](README.md#announcements).
   `(owner, ...params) => boolean | Promise<boolean>`), `broadcast`
   (default `false`) and `spread` (default 1000 ms).
 - **`inbox.announcements`**: `publish(message, options?)` (`audience`,
-  `tenant`, `expiresAt`, `key`),
+  `tenantId`, `expiresAt`, `key`),
   `update(idOrKey, message | null, options?)` (keeps the id and every
   person's state; only an explicit `null` clears an option),
   `withdraw(idOrKey)`, `find(idOrKey)`, `visibleTo(target)`,

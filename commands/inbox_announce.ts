@@ -80,7 +80,7 @@ export default class InboxAnnounce extends BaseCommand {
     try {
       const announcement = await manager.announcements.publish(message, {
         audience: audienceOf(this.audience),
-        tenant: this.tenant,
+        tenantId: this.tenant,
         expiresAt,
         key: this.key,
       })

@@ -57,7 +57,7 @@ export type AnnouncementOptions = {
   /** `null` (or absent) for everyone; a name of `announcements.audiences`, alone or with parameters. */
   audience?: AnnouncementAudience
   /** The tenant it shows in; `null` (or absent) for every tenant. */
-  tenant?: string | number | null
+  tenantId?: string | number | null
   /** It stops showing at this instant, strictly after now; `null` (or absent) without an end. */
   expiresAt?: Date | null
   /** Makes publishing idempotent: a second publish with the key answers the first. */
@@ -182,7 +182,7 @@ export class AnnouncementManager {
   }
 
   /**
-   * Stores an announcement for everyone, a tenant (`tenant`) or an audience
+   * Stores an announcement for everyone, a tenant (`tenantId`) or an audience
    * of the config (`audience: ['role', 'admin']`), and tells the open pages
    * once it is committed (in the message's `useTransaction()`, if any).
    *
@@ -214,7 +214,7 @@ export class AnnouncementManager {
     const settings = this.#settings()
     this.#checkMessage('publish', message)
     const audience = formatAudience(options.audience, settings.audiences)
-    const tenantId = tenantOf(options.tenant)
+    const tenantId = tenantOf(options.tenantId)
     const key = options.key ?? null
     // An empty key (an optional form field posted as '') would make every
     // later publish with it answer the first one (Final review A, m-4).
@@ -279,7 +279,7 @@ export class AnnouncementManager {
   /**
    * Edits an announcement, found by its id or its key: with a message, its
    * content and category; each option given replaces the announcement's
-   * (`audience`, `tenant`, `expiresAt`; `null` clears one), and an option
+   * (`audience`, `tenantId`, `expiresAt`; `null` clears one), and an option
    * left out or `undefined` keeps it. The id and each person's state are
    * kept (an edit does not come back unread, decision 9); `updated_at`
    * moves. Checked as `publish()` checks. `null` when no announcement has
@@ -305,7 +305,7 @@ export class AnnouncementManager {
     if (options.audience !== undefined) {
       patch.audience = formatAudience(options.audience, settings.audiences)
     }
-    if (options.tenant !== undefined) patch.tenant_id = tenantOf(options.tenant)
+    if (options.tenantId !== undefined) patch.tenant_id = tenantOf(options.tenantId)
     const now = new Date(this.host.now())
     const expiresAt = options.expiresAt !== undefined ? expiryOf(options.expiresAt, now) : undefined
 
@@ -768,22 +768,22 @@ export class AnnouncementManager {
 }
 
 /** The stored tenant: `null` for every tenant; refuses `''`, a bad type and over 100 characters. */
-function tenantOf(tenant: AnnouncementOptions['tenant']): string | null {
+function tenantOf(tenant: AnnouncementOptions['tenantId']): string | null {
   if (tenant === null || tenant === undefined) return null
   if (typeof tenant === 'number' && !Number.isFinite(tenant)) {
-    throw new E_INBOX_INVALID_MESSAGE(['announcement tenant: a number must be finite'])
+    throw new E_INBOX_INVALID_MESSAGE(['announcement tenantId: a number must be finite'])
   }
   if (typeof tenant !== 'string' && typeof tenant !== 'number') {
-    throw new E_INBOX_INVALID_MESSAGE(['announcement tenant: must be a string, a number or null'])
+    throw new E_INBOX_INVALID_MESSAGE(['announcement tenantId: must be a string, a number or null'])
   }
   const value = String(tenant)
   if (value === '') {
     throw new E_INBOX_INVALID_MESSAGE([
-      'announcement tenant: must not be empty (null shows it in every tenant)',
+      'announcement tenantId: must not be empty (null shows it in every tenant)',
     ])
   }
   if (value.length > MAX_OWNER_LENGTH) {
-    throw new E_INBOX_FIELD_TOO_LONG(['tenant', value.length, MAX_OWNER_LENGTH])
+    throw new E_INBOX_FIELD_TOO_LONG(['tenantId', value.length, MAX_OWNER_LENGTH])
   }
   return value
 }

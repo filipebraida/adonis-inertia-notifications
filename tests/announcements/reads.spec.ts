@@ -388,7 +388,7 @@ test.group('announcements | the merged list', (group) => {
     const { publish, walk, setNow, now } = await setup()
     const everyone = await publish('everyone')
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
     const end = Math.ceil((now() + MINUTE) / 1000) * 1000
     const expiring = await publish('expiring', { expiresAt: new Date(end) })
     t.deepEqual(await walk(me, 2), [expiring, everyone])
@@ -447,7 +447,7 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     const forAdmins = await publish('admins', { audience: 'admins' })
     const end = Math.ceil((now() + MINUTE) / 1000) * 1000
     const expiring = await publish('expiring', { expiresAt: new Date(end) })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
 
     t.equal(await manager.findEntry(me, n).then((r) => r?.kind), 'notification')
     const found = await manager.findEntry(me, a)
@@ -661,7 +661,7 @@ test.group('announcements | a scope is its owner’s (Task 2 review m-7)', (grou
     admins.add('1')
     const note = await notify(other, 'a note of mine')
     const forAdmins = await publish('admins', { audience: 'admins' })
-    const inA = await publish('in a', { tenant: 'org-a' })
+    const inA = await publish('in a', { tenantId: 'org-a' })
 
     const mine = await manager.announcements.scopeFor(me)
     const mineInA = await manager.announcements.scopeFor(meInA)

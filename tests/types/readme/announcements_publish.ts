@@ -26,7 +26,7 @@ await inbox.announcements.publish(
 // The admins of one team. A key is global: put the tenant in it.
 const terms = await inbox.announcements.publish(InboxMessage.make('announcements.terms'), {
   audience: ['role', 'admin'],
-  tenant: team.id,
+  tenantId: team.id,
   key: `terms-2027:${team.id}`,
 })
 
