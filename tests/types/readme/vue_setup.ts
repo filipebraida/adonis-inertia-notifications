@@ -1,4 +1,4 @@
-/** Mirror of the README's Vue browser entry (Client > Vue). */
+/** Mirror of the documentation's Vue browser entry (Client > Vue). */
 // #region readme
 // inertia/app.ts (browser entry)
 import { createSSRApp, h, type DefineComponent } from 'vue'

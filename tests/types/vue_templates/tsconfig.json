@@ -19,7 +19,7 @@
     }
   },
   "vueCompilerOptions": { "strictTemplates": true },
-  // The example's components that use only the package (README mirrors).
+  // The example's components that use only the package (documentation mirrors).
   "include": [
     "./*.vue",
     "./*.d.ts",

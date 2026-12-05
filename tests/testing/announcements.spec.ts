@@ -137,6 +137,23 @@ test.group('testing | announcement helpers', (group) => {
     assert.include(message, `${published.id} "announcements.maintenance"`)
   })
 
+  test('a predicate matches only when it returns true itself, as the other helpers', async ({
+    assert,
+  }) => {
+    const { manager } = await setup()
+    await manager.announcements.publish(InboxMessage.make('announcements.maintenance'), {
+      audience: 'onlyMe',
+    })
+    // An async predicate answers a promise, which is truthy for every row:
+    // fails if a truthy answer counts as a match.
+    const forgotten = (async () => false) as unknown as () => boolean
+    await assertAnnouncementHidden(assert, manager, me, forgotten)
+    const message = await failure((fails) =>
+      assertAnnouncementVisible(fails, manager, me, forgotten)
+    )
+    assert.include(message, 'Expected an announcement matching the predicate')
+  })
+
   test('both fail while announcements are off', async ({ assert }) => {
     const { manager } = await setup({})
     const visible = await failure((fails) => assertAnnouncementVisible(fails, manager, me))

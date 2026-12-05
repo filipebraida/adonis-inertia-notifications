@@ -245,7 +245,7 @@ test.group('web push | delivery', (group) => {
       },
     ],
     [
-      "the README's shape, returning the queue's rejected promise",
+      "the documentation's shape, returning the queue's rejected promise",
       (_send: unknown, job: unknown) =>
         ((_name: string, _data: unknown) => Promise.reject(new Error('queue down')))(
           'inbox-push',

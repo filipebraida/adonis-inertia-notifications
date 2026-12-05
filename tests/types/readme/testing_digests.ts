@@ -1,6 +1,6 @@
 /**
- * Compile-only mirror of the README's digests testing example, checked by
- * `pnpm typecheck` (tsconfig.types.json) and kept equal to the README block
+ * Compile-only mirror of the documentation's digests testing example, checked by
+ * `pnpm typecheck` (tsconfig.types.json) and kept equal to the documentation block
  * tagged `<!-- mirror: tests/types/readme/<this file> -->` by
  * tests/readme_mirrors.spec.ts. Never executed.
  */

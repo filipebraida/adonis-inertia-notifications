@@ -4,7 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "noEmit": true,
-    // The README's examples import the package by name (tests/types/readme).
+    // The documentation's examples import the package by name (tests/types/readme).
     "paths": {
       "adonis-inertia-notifications": ["./index.ts"],
       "adonis-inertia-notifications/react": ["./src/client/react/index.ts"],

@@ -43,9 +43,20 @@ only where it is not obvious.
 
 The Vue example (`examples/vue`) is outside the package, its lint, its
 type check and its tests; its README says how to run it against a packed
-build. A ` ```vue ` block of this README mirrors a
+build. A ` ```vue ` block of the documentation (the README and `docs/`) mirrors a
 `<!-- #region readme -->` of a file there (`tests/readme_mirrors.spec.ts`),
 so run the example's `npm run typecheck` after changing one.
+
+## Documentation
+
+The README is the front page: what the package is, a first look and the map
+of the pages. Everything else lives in `docs/`, one page per subject. A new
+fact goes to the page that owns its subject (the table in the README says
+which), not to the README, and it is written once: other pages link it.
+
+`tests/readme_mirrors.spec.ts` checks the README and `docs/*.md`: every
+relative link reaches a file and a heading, no code fence is left open, and a
+block tagged `<!-- mirror: … -->` equals the code that compiles.
 
 ## Trying a change in a real app
 

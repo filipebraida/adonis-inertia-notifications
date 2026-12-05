@@ -1,5 +1,5 @@
 /**
- * What `#start/env` gives the README's examples (tsconfig.types.json maps
+ * What `#start/env` gives the documentation's examples (tsconfig.types.json maps
  * it here): an app's `start/env.ts` with the three optional VAPID
  * variables and `APP_URL`. Compile-only.
  */

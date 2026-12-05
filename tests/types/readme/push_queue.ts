@@ -1,7 +1,7 @@
 /**
- * Compile-only mirror of the README's persistent-queue example for
+ * Compile-only mirror of the documentation's persistent-queue example for
  * `push.dispatch`, checked by `pnpm typecheck` (tsconfig.types.json) and kept
- * equal to the README block tagged `<!-- mirror: tests/types/readme/<this file> -->`
+ * equal to the documentation block tagged `<!-- mirror: tests/types/readme/<this file> -->`
  * by tests/readme_mirrors.spec.ts. Never executed.
  */
 /** Any queue that stores its jobs as JSON (Redis, a database table). */

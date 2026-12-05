@@ -5,7 +5,7 @@ import { test } from '@japa/runner'
 import { BASE_URL } from './helpers.js'
 
 /**
- * The README's examples compile (`pnpm typecheck`) through their mirrors in
+ * The examples of the README and of the pages in docs/ compile (`pnpm typecheck`) through their mirrors in
  * tests/types/readme. Each mirrored block is tagged in the README with
  * `<!-- mirror: tests/types/readme/<file> -->`, and the mirror holds the
  * same code between `// #region readme` and `// #endregion`. Runs of
@@ -24,8 +24,70 @@ const MIRRORS = 'tests/types/readme/'
 
 const squash = (code: string) => code.replace(/\s+/g, ' ').trim()
 
+/** The documentation: the README and the pages of docs/ (not its subfolders). */
+async function documentation() {
+  const names = await readdir(new URL('docs/', BASE_URL))
+  const pages = names.filter((name) => name.endsWith('.md')).map((name) => 'docs/' + name)
+  const texts = new Map<string, string>()
+  for (const file of ['README.md', ...pages.sort()]) {
+    texts.set(file, await readFile(new URL(file, BASE_URL), 'utf8'))
+  }
+  return texts
+}
+
 async function readmeBlocks() {
-  return taggedBlocks(await readFile(new URL('README.md', BASE_URL), 'utf8'))
+  const texts = await documentation()
+  // One mirror tagged on two pages would be read once: the count of tags
+  // against the count of blocks below catches it.
+  return taggedBlocks([...texts.values()].join('\n\n'))
+}
+
+/** GitHub's anchor of a heading. */
+function slug(heading: string) {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-')
+}
+
+/** The text outside fenced blocks (a fence closes with one at least as long). */
+function prose(text: string) {
+  const kept: string[] = []
+  let fence: string | null = null
+  for (const line of text.split('\n')) {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence === null) {
+      if (mark) fence = mark
+      else kept.push(line)
+    } else if (
+      mark &&
+      mark[0] === fence[0] &&
+      mark.length >= fence.length &&
+      /^\s*[`~]+\s*$/.test(line)
+    ) {
+      fence = null
+    }
+  }
+  // An unclosed fence would swallow the rest of the page, here and on GitHub.
+  if (fence !== null) throw new Error('a code fence is not closed')
+  return kept.join('\n')
+}
+
+function withoutCode(text: string) {
+  return prose(text).replace(/`[^`\n]*`/g, '')
+}
+
+function anchors(text: string) {
+  const seen = new Map<string, number>()
+  const found = new Set<string>()
+  for (const match of prose(text).matchAll(/^#{1,6} +(.+)$/gm)) {
+    const base = slug(match[1])
+    const count = seen.get(base) ?? 0
+    seen.set(base, count + 1)
+    found.add(count === 0 ? base : `${base}-${count}`)
+  }
+  return found
 }
 
 function taggedBlocks(readme: string) {
@@ -111,5 +173,51 @@ test.group('README mirrors', () => {
     // Fails if a mirror is left behind after its README block was removed.
     // (The Vue example's files are tagged too; they hold other code as well.)
     assert.deepEqual(files.sort(), tags.filter((tag) => tag.startsWith(MIRRORS)).sort())
+  })
+})
+
+test.group('Documentation links', () => {
+  test('slug() follows GitHub', ({ assert }) => {
+    assert.equal(slug('`<Toaster>` and `toast`'), 'toaster-and-toast')
+    assert.equal(
+      slug('Replacing and sending once (`key` and `once`)'),
+      'replacing-and-sending-once-key-and-once'
+    )
+    assert.equal(slug('1. Add the channel'), '1-add-the-channel')
+  })
+
+  test('every relative link of the README and docs/ reaches a file and a heading', async ({
+    assert,
+  }) => {
+    const texts = await documentation()
+    const broken: string[] = []
+    for (const [file, text] of texts) {
+      for (const match of withoutCode(text).matchAll(/\]\(([^)\s]+)\)/g)) {
+        const link = match[1]
+        if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue
+        const [path, anchor] = link.split('#')
+        const target =
+          path === '' ? file : new URL(path, new URL(file, 'file:///')).pathname.slice(1)
+        let targetText = texts.get(target)
+        if (targetText === undefined) {
+          // A file outside the documentation (an example, NOTICE.md): it must exist.
+          const exists = await readFile(new URL(target, BASE_URL), 'utf8').then(
+            () => true,
+            () =>
+              readdir(new URL(target, BASE_URL)).then(
+                () => true,
+                () => false
+              )
+          )
+          if (!exists) broken.push(`${file}: ${link} (no such file)`)
+          continue
+        }
+        if (anchor && !anchors(targetText).has(anchor)) {
+          broken.push(`${file}: ${link} (no such heading)`)
+        }
+      }
+    }
+    // Fails when a page links a heading that was renamed or moved.
+    assert.deepEqual(broken, [])
   })
 })

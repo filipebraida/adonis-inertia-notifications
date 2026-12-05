@@ -1,0 +1,90 @@
+# Running it in production
+
+This page lists what to check before you deploy: scheduled commands,
+realtime with several servers or short-lived processes, and time zones. Each
+item applies only when you use the feature it names.
+
+## Checklist
+
+| You use                         | Do this                                                                                                     |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Realtime, more than one server  | Configure Transmit with its Redis transport.                                                                 |
+| Realtime                        | Create the Transmit client with `maxReconnectAttempts: Number.POSITIVE_INFINITY`.                            |
+| Scripts or jobs that send       | Shut the app down gracefully; with web push, await `inbox.push.settled()` first.                            |
+| Web push                        | Run `node ace inbox:push:check` in the deploy.                                                              |
+| Digests or `unlessReadWithin`   | Run `node ace inbox:digests:send` every minute. Run the `inbox_digest_items` migration first.               |
+| Digests or notification hours   | Run every process with the same `TZ`, preferably `TZ=UTC` (SQLite and MySQL).                               |
+| Announcements                   | Run `node ace inbox:prune` every day.                                                                       |
+
+## Realtime
+
+### Short-lived senders
+
+Transmit publishes to its transport without waiting for it. A process that
+sends a notification and ends right away (a script, a one-off job) must shut
+the app down gracefully, so that the publish goes out. An abrupt
+`process.exit()` can drop the realtime event. The item itself is already
+stored, so the recipient still sees it on the next visit.
+
+### More than one server
+
+Behind a load balancer, configure Transmit with its Redis transport.
+Otherwise a message published on one node never reaches the tabs connected to
+another node.
+
+### Restarts and outages
+
+`@adonisjs/transmit-client` stops reconnecting after 5 failed attempts (about
+15 seconds), and an Inertia tab never reloads. So create the client with
+`maxReconnectAttempts: Number.POSITIVE_INFINITY`, and it keeps retrying (see
+[Realtime](./realtime.md)).
+
+After it reconnects, the inbox refreshes its counts and its loaded list, so
+whatever was sent meanwhile shows up.
+
+While the connection is down, the counts are polled every 30 s
+(`fallbackPoll`). This also covers a case the browser does not recover from:
+a proxy that answers the event stream with an HTTP error (a 502 or 503 during
+a deploy) closes it for good.
+
+## Web push
+
+A push is sent after the send resolves. A script, a command or a job that
+sends and then ends must await `inbox.push.settled()` first, or the push may
+be lost. Large sends have their own advice. Both are explained in
+[Web push](./web-push.md).
+
+Run `node ace inbox:push:check` in the deploy. It exits with code 1 when push
+is off or a part is missing.
+
+## Digests need a scheduler
+
+With `digests` configured, run `node ace inbox:digests:send` every minute
+(cron), or call `inbox.digests.sendDue()` from your own scheduled job. Until
+something does, no digest is sent and no `unlessReadWithin` wait ends.
+Running several at once is safe.
+
+Run the migration of `inbox_digest_items` first.
+
+See [Digests and notification hours](./digests-and-hours.md).
+
+## Time zones
+
+With digests or notification hours on SQLite or MySQL, run every process
+(web, workers, the scheduler) with the same `TZ`, preferably `TZ=UTC`.
+Why, and what fixed-offset zone names such as `EST` do, is explained in
+[Time zones](./digests-and-hours.md#time-zones).
+
+## Announcements need a daily prune
+
+With `announcements` configured, run `node ace inbox:prune` every day. It
+deletes the ended announcements, and those older than `pruneAfterDays`, with
+every person's state. See [Announcements](./announcements.md).
+
+## Modular apps: where migrations go
+
+`configure` publishes the create migration to the first path in
+`migrations.paths` of the default connection in `config/database.ts`
+(`database/migrations` when there is none). When the create migration is
+already in the app but lacks a table of the package, `configure` publishes the
+migration for that table next to the create migration, wherever that is.

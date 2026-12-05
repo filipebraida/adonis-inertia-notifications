@@ -1,4 +1,4 @@
-/** Mirror of the README's language switch (Translations and icons). */
+/** Mirror of the documentation's language switch (Translations and icons). */
 import { setTranslations, type NotificationLabels } from 'adonis-inertia-notifications/react'
 
 declare function labelsFor(locale: string): NotificationLabels

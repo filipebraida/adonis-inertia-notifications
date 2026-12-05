@@ -63,7 +63,7 @@ test.group('InboxManager | key() re-sends and wakes that deadlock', (group) => {
   })
 
   // Fails if #storeKeyed lets a deadlock of its replace transaction reach
-  // the caller instead of running it again (README: sends outside your
+  // the caller instead of running it again (documentation: sends outside your
   // transaction never deadlock).
   test('a re-send whose transaction is killed as a deadlock runs it again', async ({ assert }) => {
     const { manager, status, failTransactions } = await setup()

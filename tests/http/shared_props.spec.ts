@@ -1408,7 +1408,7 @@ test.group('shareInbox | announcements', (group) => {
     assert.equal(value!.counts.unread, 8)
     assert.deepEqual(calls, ['staff'])
     // The scope, the counts, the latest ids of each side and the revision:
-    // 5, as the README's cost row says (3 while off).
+    // 5, as the documentation's cost row says (3 while off).
     assert.lengthOf(statements, 5, statements.join('\n'))
     assert.equal(SHARED_STATEMENTS, 3)
     assert.match(value!.revision!, /~\d+\.\d+\.\d+\.\d+\.[\da-f-]{36}\.[\da-f-]{36}$/)

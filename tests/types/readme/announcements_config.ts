@@ -1,7 +1,7 @@
 /**
- * Compile-only mirror of the README's announcements configuration example,
+ * Compile-only mirror of the documentation's announcements configuration example,
  * checked by `pnpm typecheck` (tsconfig.types.json) and kept equal to the
- * README block tagged `<!-- mirror: tests/types/readme/<this file> -->` by
+ * documentation block tagged `<!-- mirror: tests/types/readme/<this file> -->` by
  * tests/readme_mirrors.spec.ts. Never executed.
  */
 // #region readme

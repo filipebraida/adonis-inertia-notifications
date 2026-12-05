@@ -3,7 +3,7 @@ import { defineConfig } from 'adonis-inertia-notifications'
 /**
  * The example turns on what the Vue components show: categories as chips,
  * selection, the preferences table, the pause and the notification hours.
- * Every other option keeps its default (see the package's README).
+ * Every other option keeps its default (see the package's documentation).
  */
 export default defineConfig({
   categories: {

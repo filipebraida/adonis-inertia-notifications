@@ -331,7 +331,7 @@ test.group('defineConfig', () => {
   })
 })
 
-/** A category config with preferences, as the README shows it. */
+/** A category config with preferences, as the documentation shows it. */
 const channels = {
   inbox: { label: 'notifications.channels.inbox' },
   mail: { label: 'notifications.channels.mail', via: ['mail', 'ses'], globalSwitch: false },

@@ -74,7 +74,7 @@ Status em 2026-12-01 (pré-0.1.0). Os commits sem prefixo são do pacote; os com
 2. **Reinício curto funciona.** Com 1,5 s de queda, as 4 abas voltam a assinar entre 30 e 40 ms depois de o servidor subir. Uma notificação enviada durante a queda aparece pelo refresh da reconexão em cerca de 120 ms, e a seguinte chega em tempo real.
 3. **Configuração do `release-it`:**
    - O repo não tem remote, e o `release-it` exige upstream e faz push.
-   - O plugin `conventional-changelog` não tem `infile`, então não escreve o `CHANGELOG.md`: a seção "Unreleased" precisa ser fechada à mão.
+   - O plugin `conventional-changelog` não tem `infile`, então não escreve o `CHANGELOG.md`: a entrada da versão é escrita à mão.
    - Com `feat!` no histórico, o preset angular sugeriria `1.0.0`, então a versão tem que ser passada explicitamente.
 4. Os cenários 8 e 9 não tiveram rodada de controle com o pacote antigo nesta revalidação. O bug foi reproduzido na adoção, e o amostrador agora registra cada estado do DOM (MutationObserver + rAF), não só polling.
 
@@ -103,7 +103,7 @@ No pacote:
 1. Revisar e fazer o merge de `feat/kit-adoption` em `main`.
 2. Criar o repo público `github.com/filipebraida/adonis-inertia-notifications`, o mesmo de `repository`/`homepage`/`bugs` no `package.json`. Depois, `git remote add origin ...` e push de `main`.
 3. Conferir que o nome está livre (`npm view adonis-inertia-notifications` dá 404), fazer `npm login` (com 2FA, se ativo) e confirmar com `npm whoami`.
-4. No `CHANGELOG.md`, trocar `## Unreleased` por `## 0.1.0` e commitar. O plugin não escreve o arquivo.
+4. Criar o `CHANGELOG.md` com uma entrada curta, `## 0.1.0` (primeira versão), e commitar. O arquivo antigo, só com "Unreleased", foi removido na revisão da documentação (05/12/2026); o plugin não escreve o arquivo.
 5. Com a árvore limpa, rodar `pnpm test && pnpm test:pg && pnpm typecheck && pnpm build` e `npm pack --dry-run`. O `test:pg` precisa de um Postgres (variáveis `PG_*`). O esperado são 74 arquivos e uns 75 kB: `build/` e os stubs, sem `tests/`, `bin/` ou `playground/`.
 6. Exportar `GITHUB_TOKEN` para a release no GitHub (sem ele, o `release-it` abre o formulário no navegador).
 7. Rodar `pnpm release 0.1.0`, com a versão explícita. Ele faz o bump, o commit `chore(release): 0.1.0`, a tag `v0.1.0`, o push, o `npm publish` (público) e a release no GitHub.

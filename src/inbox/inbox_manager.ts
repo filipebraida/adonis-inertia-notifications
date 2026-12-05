@@ -1623,7 +1623,7 @@ export class InboxManager {
     // re-send of its key, a collapse, after the caller's commit) is not
     // flagged. The flag only marks the delivery in the list; the new row
     // was itself counted, and flagged if it was over. Accepted, and in the
-    // README's throttle section.
+    // documentation's throttle section.
     await client
       .from(this.config.table)
       .where('id', row.id)

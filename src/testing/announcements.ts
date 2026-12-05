@@ -45,7 +45,7 @@ function describe(matcher: AnnouncementMatcher | undefined): string {
 function matches(row: AnnouncementRow, matcher: AnnouncementMatcher | undefined): boolean {
   if (matcher === undefined) return true
   if (typeof matcher === 'string') return row.id === matcher || row.data.title === matcher
-  return matcher(row)
+  return matcher(row) === true
 }
 
 /** `<id> "<title key>"` of each row, for a failure message. */

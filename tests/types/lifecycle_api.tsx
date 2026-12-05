@@ -1,5 +1,5 @@
 /**
- * Compile-only check of the client API the README documents for the item
+ * Compile-only check of the client API the documentation documents for the item
  * lifecycle (the `snooze` prop, the item and batch helpers), beyond its
  * mirrored examples (tests/types/readme). Checked by `pnpm typecheck`
  * (tsconfig.types.json). Never executed.

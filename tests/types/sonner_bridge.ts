@@ -1,5 +1,5 @@
 /**
- * Compile-only mirror of the README's "showing toasts with sonner" example,
+ * Compile-only mirror of the documentation's "showing toasts with sonner" example,
  * checked by `pnpm typecheck` (tsconfig.types.json). Sonner is not a
  * dependency of the package, so its `toast` is declared here with the
  * options the example uses (sonner 2's names and shapes). Never executed.

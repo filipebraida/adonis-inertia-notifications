@@ -13,7 +13,7 @@ import { BASE_URL, scratchDir } from './helpers.ts'
 
 /** The build: a folder of its own per run (see `scratchDir`), made by the group's setup. */
 let OUT_DIR: string
-/** Where the README tells the app's Tailwind to look (`@source`). */
+/** Where the documentation tells the app's Tailwind to look (`@source`). */
 let CLIENT_DIR: string
 
 /**

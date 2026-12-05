@@ -1,4 +1,4 @@
-/** Mirror of the README's Vue server entry (Client > Vue). */
+/** Mirror of the documentation's Vue server entry (Client > Vue). */
 // #region readme
 // inertia/ssr.ts (server entry): the same tree at the same position,
 // and no initNotifications

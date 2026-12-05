@@ -1,4 +1,4 @@
-/** Mirror of the README's Vue composables example (Client > Vue). */
+/** Mirror of the documentation's Vue composables example (Client > Vue). */
 // #region readme
 import { defineComponent, h } from 'vue'
 import { useNotifications, type UseNotifications } from 'adonis-inertia-notifications/vue'

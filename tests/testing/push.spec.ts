@@ -582,10 +582,10 @@ test.group('testing: fakePush without keys, and one fake at a time', (group) => 
   })
 })
 
-// Review of Task 7, m-3: the README's "Testing push" example, run on the
+// Review of Task 7, m-3: the documentation's "Testing push" example, run on the
 // config of "Turn it on" step 3 exactly (no pause), with step 5's message
 // (stored here directly: the package's suite has no Facteur notification).
-test.group('testing: the README example on the "Turn it on" config', (group) => {
+test.group('testing: the documentation example on the "Turn it on" config', (group) => {
   group.each.teardown(teardown)
 
   test('pushed, then not pushed once the push column is off for invoices', async ({ assert }) => {

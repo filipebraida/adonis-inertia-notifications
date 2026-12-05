@@ -556,7 +556,7 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.match(statement, /MIN\(["`]inbox_announcements["`]\.["`]id["`]\)/i, statement)
   })
 
-  // Pins the README's cost row: fails if counts() reads more than the scope
+  // Pins the documentation's cost row: fails if counts() reads more than the scope
   // and one UNION ALL with an announcement live.
   test('counts() with an announcement live: the scope, then one UNION ALL', async ({
     assert: t,

@@ -1,7 +1,7 @@
 /**
- * Compile-only mirror of the README's browser alerts controls (the
+ * Compile-only mirror of the documentation's browser alerts controls (the
  * permission button and the mute toggle), checked by `pnpm typecheck`
- * (tsconfig.types.json) and kept equal to the README block tagged
+ * (tsconfig.types.json) and kept equal to the documentation block tagged
  * `<!-- mirror: tests/types/readme/<this file> -->` by
  * tests/readme_mirrors.spec.ts. Never executed.
  */

@@ -726,7 +726,7 @@ test.group('digest items table', (group) => {
   // depends on the reader (a JS Date, or Lucid through luxon) and, for
   // luxon, on the season of the clock it runs at (Task 2 review M-4). Every
   // other time round trips, the spring
-  // gap included. Postgres keeps the instant. The README asks for the
+  // gap included. Postgres keeps the instant. The documentation asks for the
   // same TZ in every process and recommends TZ=UTC; this pins the limit.
   test('in a process zone with daylight saving, only the repeated hour is lost', async ({
     assert,

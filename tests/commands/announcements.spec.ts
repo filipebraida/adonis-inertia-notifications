@@ -168,8 +168,8 @@ test.group('commands | inbox:announce', (group) => {
     assert.lengthOf(await rows(), 0)
   })
 
-  // The form the README uses: a space between the flag and its value.
-  test('takes its flags with a space, as the README writes them', async ({ assert }) => {
+  // The form the documentation uses: a space between the flag and its value.
+  test('takes its flags with a space, as the documentation writes them', async ({ assert }) => {
     const { run, rows, manager } = await setup()
     const { exitCode, output } = await run(InboxAnnounce, [
       'announcements.welcome',
