@@ -1,0 +1,43 @@
+/** Mirror of the README's Vue browser entry (Client > Vue). */
+// #region readme
+// inertia/app.ts (browser entry)
+import { createSSRApp, h, type DefineComponent } from 'vue'
+import { createInertiaApp } from '@inertiajs/vue3'
+import { resolvePageComponent } from '@adonisjs/inertia/helpers'
+import { Transmit } from '@adonisjs/transmit-client'
+import {
+  initNotifications,
+  NotificationsProvider,
+  Toaster,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/vue'
+
+// Before createInertiaApp, in the browser entry only.
+initNotifications({
+  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+})
+
+createInertiaApp({
+  resolve: (name) =>
+    resolvePageComponent(
+      `./pages/${name}.vue`,
+      import.meta.glob<DefineComponent>('./pages/**/*.vue')
+    ),
+  setup({ el, App, props, plugin }) {
+    // createSSRApp: hydrate the markup the server rendered.
+    createSSRApp({
+      render: () =>
+        h(NotificationsProvider, { page: props.initialPage }, () => [h(App, props), h(Toaster)]),
+    })
+      .use(plugin)
+      .mount(el)
+  },
+})
+// #endregion
+
+// What Vite adds to import.meta (vite/client), which this package does not install.
+declare global {
+  interface ImportMeta {
+    glob<T>(pattern: string, options?: { eager?: boolean }): Record<string, T>
+  }
+}

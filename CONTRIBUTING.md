@@ -13,6 +13,31 @@ pnpm build
 Write the failing test first, and explain the why of a change in comments
 only where it is not obvious.
 
+## The two clients (React and Vue)
+
+`./react` and `./vue` are thin layers over one client core
+(`src/client/core`, `src/client/ui`):
+
+- **A change of behaviour goes to the core**, with its test there
+  (`tests/client/*.spec.ts`, `tests/client/ui`), and both layers pick it up. A
+  timer, a listener, a rule about the url, the focus or the keyboard is
+  behaviour.
+- **A change of markup** (an element, a class, an attribute, a text) goes
+  to **both** layers, with a scenario in `tests/client/parity/`: the
+  parity driver runs each scenario on React and on Vue and compares the
+  markup. Classes live in `src/client/ui/classes.ts` only.
+- A new export goes to both entries (`tests/client/vue/exports.spec.ts`
+  fails otherwise), and a new public type to `tests/types/vue_parity.ts`.
+- The Vue components are render functions (`defineComponent` + `h()`) in
+  `.ts` files; their tests mount them with `tests/client/vue/harness.ts`,
+  which fails a test on any Vue warning.
+
+The Vue example (`examples/vue`) is outside the package, its lint, its
+type check and its tests; its README says how to run it against a packed
+build. A ` ```vue ` block of this README mirrors a
+`<!-- #region readme -->` of a file there (`tests/readme_mirrors.spec.ts`),
+so run the example's `npm run typecheck` after changing one.
+
 ## Trying a change in a real app
 
 The package can be installed from a local checkout. With pnpm, inject it so

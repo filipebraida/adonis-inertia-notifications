@@ -142,6 +142,44 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   `claimActionErrors()` of your own), a failed action now raises an error
   toast (`inbox_update_failed`).
 
+### Vue client (`./vue`)
+
+- **`adonis-inertia-notifications/vue`**, the Vue 3 twin of `./react`, with
+  the same exported names (a test keeps the two lists equal; the types
+  differ only by `VueIconResolver` in place of `ReactIconResolver` and the
+  composables' return types `UseNotifications` and `UseToasts`):
+  `<NotificationsProvider>`, `<Toaster>`, `<NotificationCenter>`,
+  `<NotificationList>`, `<NotificationPreferences>`, `<PushDevices>`,
+  `<NotificationHoursEditor>`, the building blocks (`<NotificationItem>`,
+  `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `<Tooltip>`), the
+  composables (`useNotifications`, `useToasts`, `useSelection`,
+  `usePreferences`, `usePush`, `useNotificationLabels`), `toast`,
+  `runAction` and `initNotifications` on `@inertiajs/vue3`'s router and
+  http client. Same markup, classes, ARIA, texts, keyboard and server
+  rendering as React's, checked by scenarios that drive both clients.
+  `vue` ^3.5 and `@inertiajs/vue3` ^3.11 are optional peer dependencies.
+  The components are render functions in plain JavaScript (no `.vue`
+  files, no build plugin).
+- Render props are slots of the same name without `render` (`#item`,
+  `#trigger`, `#header`, `#toast`…); `onItemClick`/`onAction` are the
+  events `item-click(event, item)` and `action(event, item, index)` (the
+  click first, so `.prevent` works); `open` and `selected` are
+  `v-model:open` and `v-model:selected`. Composables return one read-only
+  ref per field and plain functions, and throw outside a component's
+  `setup`. Icons may be Vue components or VNodes. See the README's
+  [Vue](README.md#vue) section.
+- A Vue example app in `examples/vue` (AdonisJS 7, Inertia with Vue and
+  SSR, SQLite, Transmit), in the repository only, not in the package.
+- The framework-free parts of the React components (the toast facade, the
+  list page's url and scroll, the panel session, the list's keys, the tail
+  check, the snooze times, the busy timer, the hours editor's delayed save)
+  moved into the shared client core, which both clients use. React's
+  behaviour is unchanged.
+- **Fix, `node ace configure`:** it threw "Cannot read properties of
+  undefined (reading 'get')" before publishing a migration in a real app
+  (ace does not boot the app for `configure`, so its config is not
+  loaded). It now reads the migration folders from `config/database.ts`.
+
 ### Announcements
 
 Optional and off by default: an app without `announcements` in

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "pack:lib": "pnpm --dir ../.. build && pnpm --dir ../.. pack --pack-destination examples/vue",
-    "setup": "node -e \"fs.existsSync('.env')||fs.copyFileSync('.env.example','.env')\" && node ace generate:key && node ace migration:fresh --seed",
+    "setup": "node -e \"fs.mkdirSync('tmp',{recursive:true});fs.existsSync('.env')||fs.copyFileSync('.env.example','.env')\" && node ace generate:key && node ace migration:fresh --seed",
     "start": "node bin/server.js",
     "build": "node ace build",
     "dev": "node ace serve --hmr",

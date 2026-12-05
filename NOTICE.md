@@ -220,7 +220,7 @@ copyright (c) Protone Media B.V.:
   its `vue/src/SelectionBar.vue`), the notification center with its
   panel through a `Teleport`, `v-model:open` and the slots of its parts
   (`notification_center.ts` and the list inside it, `inbox_list.ts`, its
-  `vue/src/NotificationCenter.vue` and `vue/src/NotificationList.vue`)
+  `vue/src/NotificationCenter.vue` and `vue/src/NotificationList.vue`),
   the list page with its url, its day headings and its slots
   (`notification_list.ts`, its `vue/src/NotificationList.vue`), and the
   preferences table with its `category`, `group`, `channel` and `empty`
