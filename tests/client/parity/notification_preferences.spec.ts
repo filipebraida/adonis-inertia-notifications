@@ -8,6 +8,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
+import { BUSY_RETRIES, BUSY_RETRY_MS } from '../../../src/client/core/preferences_store.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import { absoluteTime } from '../../../src/client/ui/inbox_item.ts'
 import type {
@@ -41,6 +42,11 @@ import { markupOf } from './dom.ts'
  */
 
 const failed: HttpResponseLike = { status: 500, headers: {}, data: {} }
+const busy: HttpResponseLike = {
+  status: 503,
+  headers: {},
+  data: { errors: [{ message: 'busy', code: 'E_INBOX_PREFERENCES_BUSY' }] },
+}
 
 /** The React spec's table: email with its own switch, a group, a locked category. */
 function table(
@@ -345,6 +351,49 @@ function tableScenarios(fw: Framework) {
     assert.equal(toasts[0].type, 'error')
     assert.equal(toasts[0].title, 'Your preferences could not be saved.')
   })
+
+  // Task 6 review: fails if a save answered after a newer one of another
+  // switch puts that newer switch back (each answer counts for its own cell).
+  test(`${fw.name}: two switches saved, answered out of order: both stay as clicked`, async ({
+    assert,
+  }) => {
+    const { calls, answer } = await boot(fw)
+    const { switchOf } = await mount(fw)
+    await answer(0, ok(table()))
+    await fw.act(() => fireEvent.click(switchOf('billing.mail')))
+    await fw.act(() => fireEvent.click(switchOf('billing.inbox')))
+    assert.lengthOf(posts(calls), 2)
+    const [first, second] = posts(calls).map((call) => calls.indexOf(call))
+    // The newer save answers first, then the older one with the table as it
+    // was before the newer one.
+    await answer(second, ok(table({ inbox: false, mail: false })))
+    await answer(first, ok(table({ inbox: true, mail: false })))
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+    assert.equal(switchOf('billing.inbox').getAttribute('aria-checked'), 'false')
+  })
+
+  // Task 6 review: fails if a busy server (503) that stays busy is not, in
+  // the end, a switch put back and the error toast, in either framework.
+  test(`${fw.name}: a save the server stays busy for (503) goes back with the error toast`, async ({
+    assert,
+  }) => {
+    const { client, calls, answer } = await boot(fw)
+    const { switchOf } = await mount(fw)
+    await answer(0, ok(table()))
+    await fw.act(() => fireEvent.click(switchOf('billing.mail')))
+    for (let attempt = 0; attempt <= BUSY_RETRIES; attempt++) {
+      // Each retry waits BUSY_RETRY_MS; the switch stays as clicked meanwhile.
+      await fw.act(async () => await tick(attempt === 0 ? 0 : BUSY_RETRY_MS + 50))
+      assert.lengthOf(posts(calls), attempt + 1)
+      assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'false')
+      await answer(calls.indexOf(posts(calls)[attempt]), busy)
+    }
+    assert.equal(switchOf('billing.mail').getAttribute('aria-checked'), 'true')
+    const toasts = client.toast.store.getSnapshot().toasts
+    assert.lengthOf(toasts, 1)
+    assert.equal(toasts[0].type, 'error')
+    assert.equal(toasts[0].title, 'Your preferences could not be saved.')
+  }).timeout(8000)
 
   test(`${fw.name}: the first load fails: the error and a retry that loads again`, async ({
     assert,
