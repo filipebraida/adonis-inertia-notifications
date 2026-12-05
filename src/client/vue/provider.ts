@@ -29,6 +29,7 @@ import {
   type TranslationOverrideKey,
   type TranslationOverrides,
 } from '../ui/translations.js'
+import { inSetup } from './use_store.js'
 
 export type { InboxSnapshot, NotificationsPage } from '../core/inbox_snapshot.js'
 
@@ -78,6 +79,7 @@ const NONE: Readonly<Ref<ProvidedLabels>> = computed(() => NO_LABELS)
  * identity while neither changes.
  */
 export function useNotificationLabels(): Readonly<Ref<ProvidedLabels>> {
+  inSetup('useNotificationLabels')
   return inject(PROVIDED_LABELS, NONE)
 }
 

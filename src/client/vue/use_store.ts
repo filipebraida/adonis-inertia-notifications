@@ -117,3 +117,15 @@ export function following<T extends object>(current: () => T): T {
   }
   return functions as T
 }
+
+/**
+ * Throws when a composable runs outside a component's `setup` (a Pinia
+ * store, an `effectScope`, after an `await` in `setup`): its refs would
+ * never follow the stores, as nothing mounts to subscribe them.
+ */
+export function inSetup(name: string): void {
+  if (getCurrentInstance()) return
+  throw new Error(
+    `[adonis-inertia-notifications] ${name}() must be called in a component's setup, before any await`
+  )
+}

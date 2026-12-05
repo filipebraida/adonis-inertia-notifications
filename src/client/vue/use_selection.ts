@@ -10,6 +10,7 @@ import {
   toggledHeldSelection,
 } from '../ui/selection.js'
 import { useNotifications } from './use_notifications.js'
+import { inSetup } from './use_store.js'
 
 /** The items a user selected in one view, for the checkboxes of the list and the `SelectionBar`. */
 export interface Selection {
@@ -41,6 +42,7 @@ export function useSelection(
   view?: MaybeRefOrGetter<string | undefined>,
   opts: { initial?: InboxViewInitial } = {}
 ): Selection {
+  inSetup('useSelection')
   const state = useNotifications({ view, initial: opts.initial })
   const key = computed(() =>
     selectionScopeKey({

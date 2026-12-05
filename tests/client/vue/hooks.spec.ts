@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import { fireEvent, screen } from '@testing-library/dom'
-import { defineComponent, h, nextTick, ref, type PropType } from 'vue'
+import { defineComponent, effectScope, h, nextTick, ref, type PropType } from 'vue'
 
 import {
   getNotificationsClient,
@@ -475,6 +475,28 @@ test.group('Vue composables', (group) => {
       second.client.toast.store.getSnapshot().toasts.every((t) => t.state !== 'visible')
     )
     assert.deepEqual(mounted.warnings, [])
+  })
+
+  // Review m3: fails if a composable called outside setup (a Pinia store, an effectScope,
+  // after an await) hands out refs that never update instead of saying so.
+  test('a composable outside a component setup throws an error naming it', ({ assert }) => {
+    boot()
+    const scope = effectScope()
+    try {
+      for (const [name, call] of [
+        ['useNotifications', () => useNotifications()],
+        ['useToasts', () => useToasts()],
+        ['useSelection', () => useSelection()],
+        ['useNotificationLabels', () => useNotificationLabels()],
+      ] as const) {
+        assert.throws(
+          () => scope.run(call),
+          new RegExp(`${name}\\(\\) must be called in a component's setup`)
+        )
+      }
+    } finally {
+      scope.stop()
+    }
   })
 
   test('on the server without a provider and without init: the empty state, no throw', async ({

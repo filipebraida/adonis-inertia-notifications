@@ -13,7 +13,7 @@ import {
 import type { ToastActions } from '../core/bound_actions.js'
 import { attachToaster, type ToastState, type VisibleToast } from '../core/toast_store.js'
 import { startsFromServer } from './provider.js'
-import { useClient, useExternalStore } from './use_store.js'
+import { inSetup, useClient, useExternalStore } from './use_store.js'
 
 export type { ToastActions } from '../core/bound_actions.js'
 
@@ -28,6 +28,7 @@ export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): {
   toasts: Readonly<Ref<VisibleToast[]>>
   state: Readonly<Ref<ToastState>>
 } & ToastActions {
+  inSetup('useToasts')
   const client = useClient()
   const api = computed(() => client.stores.value.toast)
   const fromServer = startsFromServer()

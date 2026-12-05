@@ -19,7 +19,7 @@ import {
   type InboxViewInitial,
 } from '../core/inbox_store.js'
 import { startsFromServer, useFirstRender, useInboxSnapshot, VIEW_INITIAL } from './provider.js'
-import { following, useClient, useExternalStore } from './use_store.js'
+import { following, inSetup, useClient, useExternalStore } from './use_store.js'
 
 export type { InboxActions, InboxSharedActions, InboxViewActions } from '../core/bound_actions.js'
 
@@ -53,6 +53,7 @@ export type UseNotifications = {
  * after destructuring); the actions are plain functions.
  */
 export function useNotifications(opts: UseNotificationsOptions = {}): UseNotifications {
+  inSetup('useNotifications')
   const client = useClient()
   const inbox = computed(() => client.stores.value.inbox)
   const name = computed(() => toValue(opts.view) ?? DEFAULT_VIEW)
