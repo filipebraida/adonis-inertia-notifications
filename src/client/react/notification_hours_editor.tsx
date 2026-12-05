@@ -85,7 +85,8 @@ export function HoursEditor({
   const idBase = useId()
   const root = useRef<HTMLDivElement>(null)
   const held = useRef<ClientStores | null>(null)
-  const store = (held.current = resolveClientStores(held.current)).preferences
+  // Resolved at each render: a hot reload's new client is read from then on.
+  held.current = resolveClientStores(held.current)
   // The drafts, the waiting saves and the focus after an add or a remove
   // live in the core (`ui/hours_editor.ts`); its version renders again.
   const latest = useRef(setNotificationHours)
