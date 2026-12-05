@@ -93,6 +93,9 @@ export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
   let state = CLOSED
   // The options `afterRender` last acted on (`undefined`: not yet).
   let rendered: SnoozeOption[] | null | undefined
+  // The options shown when disposed: the same ones rendered after a remount
+  // take their place on the page back, not the focus.
+  let disposedWith: SnoozeOption[] | null | undefined
   // The key of the time to focus when the times show next (the one clicked,
   // when fresh times replaced the stale ones); else the first one.
   let focusKey: string | null = null
@@ -158,6 +161,8 @@ export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
       const options = state.options
       if (options === rendered) return
       rendered = options
+      const remounted = options === disposedWith
+      disposedWith = undefined
       release()
       if (options) {
         const buttons = [...(container?.querySelectorAll('button') ?? [])]
@@ -167,7 +172,7 @@ export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
           (key === null
             ? undefined
             : buttons.find((b) => b.dataset[opts.optionAttribute] === key)) ?? buttons[0]
-        target?.focus()
+        if (!remounted) target?.focus()
         if (exclusive) {
           openMenu.current?.()
           openMenu.current = close
@@ -227,6 +232,7 @@ export function createSnoozeMenu(opts: SnoozeMenuOptions): SnoozeMenu {
     dispose() {
       unwatchRow?.()
       release()
+      if (rendered !== undefined) disposedWith = rendered
       rendered = undefined
     },
   }

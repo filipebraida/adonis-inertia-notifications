@@ -389,6 +389,25 @@ test.group('createSnoozeMenu', (group) => {
     assert.equal(spy.count('focusout'), 0)
   })
 
+  // Fails if times kept open across a remount (Fast Refresh, StrictMode's
+  // second pass) are taken for newly opened ones and take the focus.
+  test('times still open after a dispose and a render take their place back, not the focus', ({
+    assert,
+  }) => {
+    const t = make()
+    const other = make()
+    t.menu.toggle()
+    t.render()
+    t.other.focus()
+    t.menu.dispose()
+    t.render()
+    assert.strictEqual(document.activeElement, t.other)
+    // Its place back: another that opens closes it.
+    other.menu.toggle()
+    other.render()
+    assert.isNull(t.menu.state().options)
+  })
+
   test('mount, dispose, mount again leaves no listener behind and holds no place on the page', ({
     assert,
   }) => {
