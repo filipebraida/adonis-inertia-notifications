@@ -6,7 +6,6 @@
 // the `item-click` / `action` events in place of `onItemClick` / `onAction`.
 import {
   Teleport,
-  computed,
   defineComponent,
   h,
   onMounted,
@@ -66,7 +65,7 @@ import { startsFromServer, useLabels, useLocale } from './provider.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications } from './use_notifications.js'
 import { useSelection } from './use_selection.js'
-import { useClient, whileActive } from './use_store.js'
+import { useClient, useInboxView, whileActive } from './use_store.js'
 
 export type {
   InboxListEmptyProps as NotificationCenterEmptyProps,
@@ -244,11 +243,8 @@ export const NotificationCenter = defineComponent({
     const client = useClient()
     const state = useNotifications({ view: () => props.view })
     const selection = useSelection(() => props.view)
-    // Resolved again after a `<KeepAlive>` activation (`activations`).
-    const view = computed(() => {
-      void client.activations.value
-      return client.stores.value.inbox.view(props.view)
-    })
+    // Resolved again after a `<KeepAlive>` activation (`useInboxView`).
+    const view = useInboxView(client, () => props.view)
 
     // The server's and the hydration's render: no panel, and the Popover API
     // taken as there (read once mounted), so both draw the same bell.

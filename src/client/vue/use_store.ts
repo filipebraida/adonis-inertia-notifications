@@ -1,5 +1,6 @@
 // Adapted from inertiaui/notifications (vue/src/useNotifications.ts), MIT, © Protone Media B.V.
 import {
+  computed,
   getCurrentInstance,
   onActivated,
   onBeforeUnmount,
@@ -9,6 +10,7 @@ import {
   shallowRef,
   toValue,
   watch,
+  type ComputedRef,
   type MaybeRefOrGetter,
   type ShallowRef,
 } from 'vue'
@@ -21,6 +23,7 @@ import {
 } from '../core/bound_actions.js'
 import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
 import { activeClient } from '../core/init.js'
+import type { InboxView } from '../core/inbox_store.js'
 import type { ExternalStore } from '../core/store.js'
 
 /**
@@ -168,4 +171,18 @@ export function whileActive(start: () => () => void): void {
   onActivated(on)
   onDeactivated(off)
   onBeforeUnmount(off)
+}
+
+/**
+ * Internal: the view a component reads, by name, resolved again when
+ * `<KeepAlive>` brings the component back (`activations`): the one it held
+ * may have been released while it was away (the store releases a view on
+ * the microtask after its last reader leaves, and empties it), and its name
+ * taken by another component's view. React resolves it at each render.
+ */
+export function useInboxView(client: ClientHandle, name: () => string): ComputedRef<InboxView> {
+  return computed(() => {
+    void client.activations.value
+    return client.stores.value.inbox.view(name())
+  })
 }

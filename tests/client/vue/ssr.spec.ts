@@ -7,6 +7,7 @@ import {
 } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
+  NotificationList,
   NotificationsProvider,
   Toaster,
   Tooltip,
@@ -18,7 +19,7 @@ import {
 import type { InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, counts, ok, prop } from '../inbox_setup.ts'
+import { BASE, ID1, counts, item, ok, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, hydrateVue, mountVue, renderVueToString } from './harness.ts'
 
 /**
@@ -244,5 +245,90 @@ test.group('Vue server render and hydration', (group) => {
     const run = await hydrateVue(html, tree)
     assert.deepEqual(run.warnings, [])
     run.unmount()
+  })
+
+  // Decision 7 for the list page: fails if the server does not draw the tabs, the chips
+  // and the first page with its day (and the bell's count beside it), if the browser's
+  // hydration of it warns or asks for the rows it has, or if a list mounted later on its
+  // page (a client-side visit) takes those rows without the one reload they need.
+  test('the list page inside the provider: server tabs, chips, first page and day; clean hydration; a later mount reloads once', async ({
+    assert,
+  }) => {
+    const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM
+    const address = window.location.href
+    const url = '/notifications?filter=unread'
+    happy.setURL(`http://localhost${url}`)
+    const NOON = Date.parse('2026-12-02T12:00:00.000Z')
+    const now = Date.now
+    Date.now = () => NOON
+    try {
+      const inbox = prop({
+        counts: { unread: 3, unseen: 3, at: NOON },
+        revision: 'r1',
+        categories: [{ key: 'billing', label: 'Billing', unread: 1 }],
+        categoryFilter: true,
+      })
+      const page = { url, props: { inbox } }
+      const initial = {
+        filter: 'unread' as const,
+        tab: null,
+        category: null,
+        notifications: {
+          data: [
+            item(ID1, { title: 'Server row', group: null, createdAt: '2026-12-02T11:00:00.000Z' }),
+          ],
+        },
+        nextCursor: null,
+        revision: 'r1',
+      }
+      const tree = () =>
+        h(NotificationsProvider, { page }, () => [
+          h(NotificationCenter),
+          h(NotificationList, { initial, locale: 'en-US' }),
+        ])
+      const html = await renderVueToString(tree)
+      assert.include(html, 'aria-label="Notifications, 3 new"')
+      assert.match(
+        html,
+        /aria-current="page"[^>]*data-inbox-tab="unread"|data-inbox-tab="unread"[^>]*aria-current="page"/
+      )
+      assert.include(html, 'data-inbox-category="billing"')
+      assert.include(html, 'Server row')
+      assert.include(html, '>Today<')
+      assert.include(html, '1 hour ago')
+
+      const { bindings } = boot()
+      bindings.respond(() =>
+        ok({
+          items: [item(ID1, { title: 'Fresh', group: null })],
+          nextCursor: null,
+          counts: counts(3, 3),
+        })
+      )
+      const gets = () =>
+        bindings.requests.filter((r) => r.method === 'get' && r.url.startsWith(BASE))
+      const run = await hydrateVue(html, tree)
+      assert.deepEqual(run.warnings, [])
+      // Inertia's first page event, after the hydration.
+      bindings.emitPage({ inbox }, 'server')
+      await flush()
+      assert.lengthOf(gets(), 0)
+      assert.include(run.container.textContent!, 'Server row')
+      assert.equal(run.container.querySelector('[data-inbox-badge]')!.textContent, '3')
+      run.unmount()
+      await flush()
+
+      // The same page mounted later (a client-side visit, no page event vouching).
+      const later = mountVue(tree)
+      assert.include(later.container.textContent!, 'Server row')
+      await flush()
+      await flush()
+      assert.lengthOf(gets(), 1)
+      assert.include(later.container.textContent!, 'Fresh')
+      later.unmount()
+    } finally {
+      Date.now = now
+      happy.setURL(address)
+    }
   })
 })

@@ -63,7 +63,7 @@ import { useFirstRender, useInboxSnapshot, useLabels, useLocale, VIEW_INITIAL } 
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications, useSharedState, type UseNotifications } from './use_notifications.js'
 import { useSelection } from './use_selection.js'
-import { useClient, whileActive } from './use_store.js'
+import { useClient, useInboxView, whileActive } from './use_store.js'
 
 export type { NotificationListInitial } from '../ui/list_page.js'
 export type {
@@ -274,11 +274,8 @@ export const NotificationList = defineComponent({
 
     const inbox = computed(() => client.stores.value.inbox)
     const bindings = computed(() => client.stores.value.bindings)
-    // Resolved again after a `<KeepAlive>` activation (`activations`).
-    const view = computed(() => {
-      void client.activations.value
-      return inbox.value.view(props.view)
-    })
+    // Resolved again after a `<KeepAlive>` activation (`useInboxView`).
+    const view = useInboxView(client, () => props.view)
 
     // The texts: this list's own, then the provider's, then the global ones.
     const labels = useLabels(() => props.labels, CENTER_LABEL_KEYS)
