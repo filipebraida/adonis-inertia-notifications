@@ -14,8 +14,13 @@ import { inSetup } from './use_store.js'
 
 /** The items a user selected in one view, for the checkboxes of the list and the `SelectionBar`. */
 export interface Selection {
-  /** The selected ids, in the order they were selected; only items the view lists. */
-  selected: Readonly<Ref<readonly string[]>>
+  /**
+   * The selected ids, in the order they were selected; only items the view
+   * lists. Writable for `v-model:selected="selected"` on the `SelectionBar`:
+   * a write replaces the selection as `onChange` does (ids the view does
+   * not list are dropped).
+   */
+  selected: Ref<readonly string[]>
   /** The same ids as a set; a new set only when the selection changes. */
   selectedIds: Readonly<Ref<ReadonlySet<string>>>
   /** Whether anything is selected: put `data-inbox-selecting` on the list then. */
@@ -66,7 +71,16 @@ export function useSelection(
     },
     { flush: 'sync' }
   )
-  const selected = computed(() => pruned.value.ids)
+  const onChange = (next: Iterable<string>) => {
+    held.value = {
+      key: key.value,
+      ids: replacedSelection(next, listed.value, state.selectable.value),
+    }
+  }
+  const selected = computed<readonly string[]>({
+    get: () => pruned.value.ids,
+    set: onChange,
+  })
   const selectedIds = computed<ReadonlySet<string>>(() => new Set(selected.value))
 
   const toggle = (id: string, checked: boolean) => {
@@ -84,12 +98,7 @@ export function useSelection(
     selectedIds,
     selecting: computed(() => selected.value.length > 0),
     isSelected: (id) => selectedIds.value.has(id),
-    onChange(next) {
-      held.value = {
-        key: key.value,
-        ids: replacedSelection(next, listed.value, state.selectable.value),
-      }
-    },
+    onChange,
     select: (checked, item) => toggle(item.id, checked),
     toggle,
     clear: () => (held.value = clearedSelection(key.value)),

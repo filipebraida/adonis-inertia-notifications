@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/SelectionBar.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, isRef, ref } from 'vue'
 
 import {
   getNotificationsClient,
@@ -132,6 +132,55 @@ test.group('Vue SelectionBar', (group) => {
       boxes().map((b) => b.checked),
       [false, false, false]
     )
+  })
+
+  // Review I1 of Task 3: fails if `v-model:selected="selected"` over `useSelection().selected`
+  // does nothing. The listener is written exactly as the SFC compiler emits it for a
+  // destructured ref in `<script setup>`: select all, the clear button and the clear after a
+  // batch must reach the selection.
+  test('v-model:selected over useSelection().selected, as the SFC compiler writes it', async ({
+    assert,
+  }) => {
+    await boot()
+    const List = defineComponent({
+      setup() {
+        const { selected, toggle } = useSelection('center')
+        return () =>
+          h('div', [
+            h('button', { 'type': 'button', 'data-pick': '', 'onClick': () => toggle(ID1, true) }),
+            h(SelectionBar, {
+              'view': 'center',
+              'selected': selected.value,
+              'onUpdate:selected': ($event: string[]) =>
+                isRef(selected) ? (selected.value = $event) : null,
+            }),
+          ])
+      },
+    })
+    const run = mountVue(() => h(List))
+    const { container } = run
+    await flush()
+    fireEvent.click(container.querySelector('[data-pick]')!)
+    await flush()
+    const all = () => container.querySelector<HTMLInputElement>('[data-inbox-select-all]')!
+    fireEvent.click(all())
+    await flush()
+    assert.isTrue(all().checked)
+    assert.equal(
+      container.querySelector('[data-inbox-selection] [aria-live]')!.textContent,
+      '3 selected'
+    )
+    // Unchecking "select all" clears.
+    fireEvent.click(all())
+    await flush()
+    assert.isNull(container.querySelector('[data-inbox-selection]'))
+    // A batch clears too.
+    fireEvent.click(container.querySelector('[data-pick]')!)
+    await flush()
+    fireEvent.click(container.querySelector('[data-inbox-batch="read"]')!)
+    await flush()
+    assert.isNull(container.querySelector('[data-inbox-selection]'))
+    assert.deepEqual(run.warnings, [])
   })
 
   test('a Vue component as an icon receives the class of the built-in one', async ({ assert }) => {

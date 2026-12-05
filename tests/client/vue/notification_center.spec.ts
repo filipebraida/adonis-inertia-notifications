@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue behaviour, js/notificationCenterSlots.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { KeepAlive, defineComponent, h, ref, withModifiers, type VNode } from 'vue'
+import { KeepAlive, defineComponent, h, isRef, ref, withModifiers, type VNode } from 'vue'
 
 import {
   getNotificationsClient,
@@ -120,7 +120,8 @@ test.group('Vue NotificationCenter', (group) => {
     mountVue(() =>
       h(NotificationCenter, {
         'open': isOpen.value,
-        'onUpdate:open': (next: boolean) => (isOpen.value = next),
+        // As the SFC compiler writes `v-model:open="isOpen"` for a ref of `<script setup>`.
+        'onUpdate:open': ($event: boolean) => (isRef(isOpen) ? (isOpen.value = $event) : null),
       })
     )
     await flush()
