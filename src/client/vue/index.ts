@@ -102,10 +102,11 @@ export type {
   InboxActions,
   InboxSharedActions,
   InboxViewActions,
+  UseNotifications,
   UseNotificationsOptions,
 } from './use_notifications.js'
 export { useToasts } from './use_toasts.js'
-export type { ToastActions } from './use_toasts.js'
+export type { ToastActions, UseToasts } from './use_toasts.js'
 export { Toaster } from './toaster.js'
 export type {
   ToastComponentProps,

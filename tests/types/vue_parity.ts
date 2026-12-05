@@ -1,7 +1,8 @@
 // Decision 12: every public type of `./react` is importable from `./vue`
 // under the same name (checked by `pnpm typecheck`), apart from the icon
 // resolver each framework names after itself (`ReactIconResolver`,
-// `VueIconResolver`) and the names of the later tasks of Stage 8, listed in
+// `VueIconResolver`), the Vue composables' return types (`UseNotifications`,
+// `UseToasts`, Vue only), and the names of the later tasks of Stage 8, listed in
 // `PENDING_VUE` (`tests/client/vue/exports.spec.ts`), which keeps this list
 // complete. A task that adds a component adds its types here.
 import type {
@@ -127,7 +128,9 @@ import type {
   TranslationOverrides,
   TranslationParams,
   TranslationValue,
+  UseNotifications,
   UseNotificationsOptions,
+  UseToasts,
   VisibilitySource,
   VisibleToast,
   VisitCallbacks,
@@ -257,7 +260,9 @@ export type VueParity = [
   TranslationOverrides,
   TranslationParams,
   TranslationValue,
+  UseNotifications,
   UseNotificationsOptions,
+  UseToasts,
   VisibilitySource,
   VisibleToast,
   VisitCallbacks,

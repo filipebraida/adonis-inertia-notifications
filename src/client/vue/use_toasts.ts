@@ -8,6 +8,12 @@ import { inSetup, useClient, useExternalStore, whileActive } from './use_store.j
 
 export type { ToastActions } from '../core/bound_actions.js'
 
+/** What `useToasts` returns: two read-only refs, and the toast functions. */
+export type UseToasts = {
+  toasts: Readonly<Ref<VisibleToast[]>>
+  state: Readonly<Ref<ToastState>>
+} & ToastActions
+
 /**
  * The toasts of the Toaster with the given name, or of the unnamed Toaster
  * without one (`closing` ones included, for exit animations; the queued ones
@@ -15,10 +21,7 @@ export type { ToastActions } from '../core/bound_actions.js'
  * for a Toaster with markup of your own. `state` is the whole store, every
  * Toaster's toasts. A ref or a getter follows a name that changes.
  */
-export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): {
-  toasts: Readonly<Ref<VisibleToast[]>>
-  state: Readonly<Ref<ToastState>>
-} & ToastActions {
+export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): UseToasts {
   inSetup('useToasts')
   const client = useClient()
   const api = computed(() => client.stores.value.toast)

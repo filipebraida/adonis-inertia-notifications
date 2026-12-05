@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { test } from '@japa/runner'
@@ -17,7 +18,18 @@ import { BASE_URL } from '../../helpers.ts'
 
 /** Only in one entry, for good. */
 const REACT_ONLY = ['ReactIconResolver']
-const VUE_ONLY = ['VueIconResolver']
+/**
+ * The Vue-only type names: its icon resolver, and the return types of the
+ * composables (a React hook returns `InboxState`-shaped values an app can
+ * name already; Vue's refs need a name of their own).
+ */
+const VUE_ONLY = ['VueIconResolver', 'UseNotifications', 'UseToasts']
+
+/**
+ * Flipped to `true` by the last task of Stage 8 (Task 6): from then on
+ * `PENDING_VUE` must be empty.
+ */
+const STAGE_8_COMPLETE = false
 
 /**
  * Not in `./vue` yet: the components of the later tasks of Stage 8 and
@@ -117,6 +129,37 @@ test.group('./vue exports', () => {
       reactNames.filter((name) => !REACT_ONLY.includes(name) && !PENDING_VUE.includes(name))
     )
     for (const name of VUE_ONLY) assert.include(vueNames, name)
+  }).timeout(60_000)
+
+  // Review m10: a typo or a renamed React name in the list would pass silently.
+  test('every pending name is one ./react exports', ({ assert }) => {
+    const { react: reactNames } = exportedNames()
+    assert.deepEqual(
+      PENDING_VUE.filter((name) => !reactNames.includes(name)),
+      []
+    )
+  }).timeout(60_000)
+
+  test('nothing is pending once Stage 8 is complete', ({ assert }) => {
+    if (STAGE_8_COMPLETE) assert.deepEqual(PENDING_VUE, [])
+    else assert.isAbove(PENDING_VUE.length, 0, 'empty: flip STAGE_8_COMPLETE')
+  })
+
+  // Review m10: the compile-time witness lists every type name of ./vue, no more.
+  test('tests/types/vue_parity.ts imports every type-only name of ./vue', ({ assert }) => {
+    const { vue: vueNames } = exportedNames()
+    const typeOnly = vueNames.filter((name) => !(name in vue)).sort()
+    const source = readFileSync(
+      fileURLToPath(new URL('tests/types/vue_parity.ts', BASE_URL)),
+      'utf8'
+    )
+    const list = source.slice(source.indexOf('import type {') + 13, source.indexOf('} from'))
+    const imported = list
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort()
+    assert.deepEqual(imported, typeOnly)
   }).timeout(60_000)
 
   test('the pending names are still missing from ./vue', ({ assert }) => {
