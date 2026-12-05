@@ -93,7 +93,9 @@ export function HoursEditor({
   const [editor] = useState(() =>
     createHoursEditor({
       save: (change) => latest.current(change),
-      saved: (day) => store.getState().data?.notificationHours?.days[day],
+      // The current client's store: after a hot reload (a new client) the
+      // first render's store is the old one, reset by its destroy().
+      saved: (day) => held.current!.preferences.getState().data?.notificationHours?.days[day],
     })
   )
   useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getServerSnapshot)
