@@ -133,17 +133,14 @@ test.group('Vue NotificationList', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
-  test('the slots: loading, then empty with its scope; error with retry', async ({ assert }) => {
+  test('the slots: loading, then empty with its scope (the error slot: next test)', async ({
+    assert,
+  }) => {
     const { client } = await boot([{ items: [], nextCursor: null }])
-    const seen: string[] = []
     mountVue(() =>
       h(NotificationList, null, {
         loading: () => [h('p', { 'data-custom-loading': '' })],
         empty: (scope: { filter: string }) => [h('p', { 'data-custom-empty': scope.filter })],
-        error: (props: { more: boolean; retry(): void }) => {
-          seen.push(`error:${props.more}`)
-          return [h('button', { 'data-custom-retry': '', 'onClick': props.retry })]
-        },
       })
     )
     assert.isNotNull(page().querySelector('[data-custom-loading]'))
@@ -298,6 +295,71 @@ test.group('Vue NotificationList', (group) => {
     assert.equal(gets().at(-1), '?filter=unread')
     assert.isNotNull(itemEl(ID1))
     assert.isNull(page().querySelector('[role="status"]'))
+    // Task 5 review m4: back and forward reach the list's own controller,
+    // which holds the view resolved again (not only the header's).
+    window.history.replaceState({}, '', '/notifications?filter=archived')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await flush()
+    assert.equal(gets().at(-1), '?filter=archived')
+    assert.equal(
+      page().querySelector('[aria-current="page"]')!.getAttribute('data-inbox-tab'),
+      'archived'
+    )
+  })
+
+  // Task 5 review m2: fails if the list sees its own write only through an
+  // incidental render: Inertia writes the history entry a moment after the
+  // list's `setUrl` (history encryption). Once it is written, a visit back
+  // to the address the list wrote from is the page's, not the stale write.
+  test('a write Inertia puts in the history a task later is read then: a visit back is the page’s', async ({
+    assert,
+  }) => {
+    const { gets, bindings, inboxProp } = await boot()
+    bindings.setUrl = (url, opts = {}) => {
+      setTimeout(() => {
+        if (opts.replace) window.history.replaceState({ page: 'inertia' }, '', url)
+        else window.history.pushState({ page: 'inertia' }, '', url)
+      })
+    }
+    mountVue(() => h(NotificationList))
+    await flush()
+    fireEvent.click(page().querySelector('[data-inbox-tab="unread"]')!)
+    // The answer and its render, then the history write, then nothing renders.
+    await flush()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await flush()
+    assert.equal(window.location.search, '?filter=unread')
+    assert.deepEqual(gets(), ['', '?filter=unread'])
+    // Inertia's preserveState visit back to /notifications: its event (no new props).
+    window.history.replaceState({ page: 'inertia' }, '', '/notifications')
+    bindings.emitPage({ inbox: { ...inboxProp } }, 'server')
+    await flush()
+    assert.deepEqual(gets(), ['', '?filter=unread', ''])
+    assert.equal(
+      page().querySelector('[aria-current="page"]')!.getAttribute('data-inbox-tab'),
+      'all'
+    )
+  })
+
+  // Task 5 review m9: fails if the page keeps listening to the page events
+  // of the client a hot reload replaced.
+  test('after a hot reload (a new client), the page hears the new bindings’ page events', async ({
+    assert,
+  }) => {
+    const { client } = await boot()
+    mountVue(() => h(NotificationList))
+    await flush()
+    client.destroy()
+    const next = await boot()
+    await flush()
+    window.history.replaceState({ page: 'inertia' }, '', '/notifications?filter=archived')
+    next.bindings.emitPage({ inbox: { ...next.inboxProp } }, 'server')
+    await flush()
+    assert.include(next.gets(), '?filter=archived')
+    assert.equal(
+      page().querySelector('[aria-current="page"]')!.getAttribute('data-inbox-tab'),
+      'archived'
+    )
   })
 
   // The page's `initial` as an Inertia page component hands it down from its props: the
@@ -343,6 +405,14 @@ test.group('Vue NotificationList', (group) => {
       revision: 'r1',
     }
     await nextTick()
+    // Task 5 review m3: the render of the new props reads the moved
+    // address (`onBeforeUpdate`) before Inertia's page event comes.
+    await flush()
+    assert.deepEqual(gets(), ['?filter=unread'])
+    assert.equal(
+      page().querySelector('[aria-current="page"]')!.getAttribute('data-inbox-tab'),
+      'unread'
+    )
     bindings.emitPage({ inbox: { ...inboxProp } }, 'server')
     await flush()
     assert.deepEqual(gets(), ['?filter=unread'])

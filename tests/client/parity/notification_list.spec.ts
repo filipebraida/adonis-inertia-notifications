@@ -260,10 +260,22 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     later(() => el.remove())
     return el
   }
-  /** Inertia's visit to this page again (`preserveState`): its page event, then the render. */
-  const revisit = async (ctx: Booted, m: List, props: Record<string, unknown> = {}) => {
-    await fw.act(() => ctx.bindings.emitPage({ inbox: ctx.inboxProp }))
+  /**
+   * Inertia's visit to this page again (`preserveState`), in Inertia's
+   * order (`@inertiajs/core` 3.11, `Page.set`): the history entry (the
+   * test writes it before), the render with the page's new props, then its
+   * page event (`navigate`, `success`). `between` runs after the render,
+   * before the event.
+   */
+  const revisit = async (
+    ctx: Booted,
+    m: List,
+    props: Record<string, unknown> = {},
+    between: () => void = () => {}
+  ) => {
     await m.view.update(props)
+    between()
+    await fw.act(() => ctx.bindings.emitPage({ inbox: ctx.inboxProp }))
     await settle()
   }
 
@@ -1172,13 +1184,138 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     const m = await arrive(ctx, 'server', pageRows())
     assert.deepEqual(ctx.gets(), [])
     // Inertia's visit to ?filter=unread (preserveState): the address, the
-    // page event, then the page's new props.
+    // page's new props, then the page event. The render of the new props
+    // already reads the moved address (React at each render, Vue before
+    // its update), before any page event.
     window.history.pushState({ page: 'inertia' }, '', '/notifications?filter=unread')
-    await revisit(ctx, m, {
-      initial: { ...pageRows(), filter: 'unread', notifications: { data: [row(ID0)] } },
-    })
+    await revisit(
+      ctx,
+      m,
+      { initial: { ...pageRows(), filter: 'unread', notifications: { data: [row(ID0)] } } },
+      () => assert.deepEqual(m.current(), ['unread', 'category:'])
+    )
     assert.deepEqual(ctx.gets(), ['?filter=unread'])
     assert.deepEqual(m.current(), ['unread', 'category:'])
+  })
+
+  // Task 5 review: React list behaviours no scenario drove on both frameworks.
+
+  test(`${fw.name}: another view while mounted: a new controller loads the url’s scope there and follows back and forward`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const ctx = await boot(fw)
+    const m = await mount(fw, { view: 'page' })
+    await settle()
+    assert.deepEqual(ctx.gets(), [''])
+    await m.view.update({ view: 'other' })
+    await settle()
+    assert.deepEqual(ctx.gets(), ['', ''])
+    assert.lengthOf(m.items(), 2)
+    window.history.replaceState({}, '', '/notifications?filter=unread')
+    await fw.act(() => window.dispatchEvent(new PopStateEvent('popstate')))
+    await settle()
+    assert.equal(ctx.gets().at(-1), '?filter=unread')
+    assert.equal(view('other').filter, 'unread')
+    assert.deepEqual(m.current(), ['unread', 'category:'])
+  })
+
+  test(`${fw.name}: group: false shows each item of a thread on its own row`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const thread = [row(ID1, { group: 'thread' }), row(ID2, { group: 'thread' })]
+    await boot(fw, { pages: [{ items: thread, nextCursor: null }] })
+    const grouped = await mount(fw)
+    await settle()
+    assert.lengthOf(grouped.items(), 1)
+    assert.isNotNull(grouped.page().querySelector('[data-inbox-group-toggle]'))
+    await grouped.view.update({ group: false })
+    await settle()
+    assert.lengthOf(grouped.items(), 2)
+    assert.isNull(grouped.page().querySelector('[data-inbox-group-toggle]'))
+  })
+
+  test(`${fw.name}: the list’s snooze times reach its rows and its selection bar`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    await boot(fw, { shared: { allowedActions: [...ALLOWED, 'snooze', 'unsnooze'] } })
+    const snooze = (now: Date) => [
+      { key: 'soon', label: 'Soon', until: new Date(now.getTime() + 3_600_000) },
+    ]
+    const m = await mount(fw, { snooze })
+    await settle()
+    await click(m.itemEl(ID1).querySelector('[data-inbox-snooze]')!)
+    assert.deepEqual(
+      [...m.page().querySelectorAll('[data-inbox-snooze-option]')].map((option) =>
+        option.getAttribute('data-inbox-snooze-option')
+      ),
+      ['soon']
+    )
+    await key(m.itemEl(ID1), 'Escape')
+    await click(m.itemEl(ID2).querySelector('[data-inbox-select]')!)
+    await click(m.page().querySelector('[data-inbox-batch="snooze"]')!)
+    assert.deepEqual(
+      [...m.page().querySelectorAll('[data-inbox-batch-snooze-option]')].map((option) =>
+        option.getAttribute('data-inbox-batch-snooze-option')
+      ),
+      ['soon']
+    )
+  })
+
+  test(`${fw.name}: the list’s icons and icon resolver reach its rows`, async ({ assert }) => {
+    later(visitUrl('/notifications'))
+    await boot(fw)
+    const m = await mount(fw, {
+      icons: { archive: 'ARCHIVE!' },
+      iconResolver: (name: string) => (name === 'read' ? 'READ!' : undefined),
+    })
+    await settle()
+    assert.include(
+      m.itemEl(ID1).querySelector('[data-inbox-toggle-archive]')!.textContent,
+      'ARCHIVE!'
+    )
+    assert.include(m.itemEl(ID1).querySelector('[data-inbox-toggle-read]')!.textContent, 'READ!')
+  })
+
+  test(`${fw.name}: the focused row leaves the page: the focus goes to the next row`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const { posts } = await boot(fw)
+    const m = await mount(fw)
+    await settle()
+    m.itemEl(ID1).focus()
+    assert.strictEqual(document.activeElement, m.itemEl(ID1))
+    await key(m.itemEl(ID1), 'e')
+    await settle()
+    assert.equal(posts().at(-1), `${BASE}/${ID1}/archive`)
+    assert.lengthOf(m.items(), 1)
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+  })
+
+  test(`${fw.name}: two lists on one page: each its own view and scope; only the one with syncUrl writes the url`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    const { gets, urlCalls } = await boot(fw)
+    const main = await mount(fw)
+    const side = await mount(fw, { view: 'side', syncUrl: false })
+    await settle()
+    assert.deepEqual(gets(), ['', ''])
+    await click(side.tab('unread'))
+    await settle()
+    assert.deepEqual(gets(), ['', '', '?filter=unread'])
+    assert.deepEqual(side.current(), ['unread', 'category:'])
+    assert.deepEqual(main.current(), ['all', 'category:'])
+    assert.deepEqual(urlCalls, [])
+    assert.equal(here(), '/notifications')
+    await click(main.tab('archived'))
+    await settle()
+    assert.equal(here(), '/notifications?filter=archived')
+    assert.deepEqual(side.current(), ['unread', 'category:'])
+    assert.equal(view('side').filter, 'unread')
   })
 
   test(`${fw.name}: no inbox prop: the empty state, one warning, no request`, async ({
@@ -1649,7 +1786,8 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     await settle()
     assert.include(m.page().className, 'my-page')
     assert.equal(m.page().querySelector('[data-inbox-empty] p')!.textContent, 'Nada aqui')
-    assert.equal(m.tab('unread').querySelector('[data-inbox-count]')?.textContent ?? '3+', '3+')
+    // The unread tab's count (5) past `maxCount` (Task 5 review m6: no fallback).
+    assert.match(m.tab('unread').textContent!, /3\+$/)
   })
 
   // ---- server render and hydration ------------------------------------------------
