@@ -686,21 +686,23 @@ export class AnnouncementManager {
    * Whether `id` is an announcement of the scope's tenant whose audience
    * failed to answer in that read (`scope.unsure`): hidden, but not known
    * to be for someone else, so an action on it is not a 404 (Final
-   * re-review m-5). `false` without a query when every audience answered.
+   * re-review m-5). The other filters of what the person sees still apply
+   * (live, not removed by them, no category switched off): an ended,
+   * withdrawn or removed one is a definite "no" (Final re-review 2, m-2).
+   * `false` without a query when every audience answered.
    *
    * @internal
    */
   async undecided(id: string, scope: AnnouncementScope | null): Promise<boolean> {
     if (scope === null || !scope.unsure || scope.unsure.length === 0) return false
-    const row = await this.writeClient()
-      .from(this.config.announcementsTable)
-      .where('id', id)
-      .whereIn('audience', scope.unsure)
-      .where((q) => {
-        q.whereNull('tenant_id')
-        if (scope.tenantId !== null) q.orWhere('tenant_id', scope.tenantId)
-      })
-      .select('id')
+    const a = this.config.announcementsTable
+    const owner = { ...scope.owner, tenantId: scope.tenantId }
+    const row = await visibleAnnouncements(this.writeClient(), this.#tables(), owner, {
+      ...scope,
+      audiences: scope.unsure,
+    })
+      .where(`${a}.id`, id)
+      .whereIn(`${a}.audience`, scope.unsure)
       .first()
     return row !== null && row !== undefined
   }

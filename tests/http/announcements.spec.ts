@@ -565,6 +565,63 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.lengthOf(await states(), 0)
   })
 
+  // Final re-review 2, m-2. Fails if an id that is a definite "no" (ended,
+  // half withdrawn, removed by the person, its category switched off)
+  // answers 503 while its audience fails: only one the person might see is
+  // undecided. The client took the 503 as a failure and kept the row.
+  test('while an audience fails, an ended, withdrawn, removed or switched-off one stays 404', async ({
+    assert,
+  }) => {
+    const { db, get, post, publish } = await setup({
+      categories: CONFIG.categories,
+      preferences: { channels: { inbox: { label: 'In the app' } } },
+      announcements: {
+        audiences: {
+          broken: () => {
+            throw new Error('the team service is down')
+          },
+        },
+      },
+    })
+    const live = await publish('live', { audience: 'broken' })
+    const ended = await publish('ended', { audience: 'broken' })
+    const withdrawn = await publish('withdrawn', { audience: 'broken' })
+    const removed = await publish('removed', { audience: 'broken' })
+    const off = await publish('off', { audience: 'broken' })
+    const stamp = sqlDateTime(db.connection(), new Date(WEDNESDAY_10))
+    await db.from('inbox_announcements').where('id', ended).update({ expires_at: WEDNESDAY_10 })
+    // A withdrawal stopped midway (`#end`): marked and ended, rows still there.
+    await db
+      .from('inbox_announcements')
+      .where('id', withdrawn)
+      .update({ type: 'withdrawn', expires_at: WEDNESDAY_10 })
+    await db.table('inbox_announcement_states').insert({
+      announcement_id: removed,
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      dismissed_at: stamp,
+      state_changed_at: stamp,
+    })
+    await db.from('inbox_announcements').where('id', off).update({ category: 'comments' })
+    await db.table('inbox_preferences').insert({
+      notifiable_type: 'users',
+      notifiable_id: '1',
+      tenant_id: '',
+      category: 'comments',
+      channel: 'inbox',
+      enabled: false,
+      settings: null,
+      created_at: stamp,
+      updated_at: stamp,
+    })
+    assert.equal(await post(`/${live}/read`).then((r) => r.status), 503)
+    assert.equal(await get(`/${live}`).then((r) => r.status), 503)
+    for (const id of [ended, withdrawn, removed, off]) {
+      assert.equal(await post(`/${id}/read`).then((r) => r.status), 404, id)
+      assert.equal(await get(`/${id}`).then((r) => r.status), 404, id)
+    }
+  })
+
   // m-9. Fails if an action looks the announcement up on a replica that
   // has not seen it yet: published a moment ago, it would answer 404.
   test('an action reads the scope and the announcement on the primary', async ({ assert }) => {
