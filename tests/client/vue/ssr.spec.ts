@@ -7,7 +7,10 @@ import {
 } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
+  NotificationHoursEditor,
   NotificationList,
+  NotificationPreferences,
+  PushDevices,
   NotificationsProvider,
   Toaster,
   Tooltip,
@@ -17,6 +20,7 @@ import {
   useNotifications,
 } from '../../../src/client/vue/index.ts'
 import type { InboxSharedProp } from '../../../src/wire.ts'
+import { digestTable } from '../react/digest_fixtures.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop } from '../inbox_setup.ts'
@@ -330,5 +334,54 @@ test.group('Vue server render and hydration', (group) => {
       Date.now = now
       happy.setURL(address)
     }
+  })
+
+  // Fails if the table, its frequency menus, its hours editor (weekday
+  // names in the provider's locale) and the push section do not render on
+  // the server without a client, or the browser's hydration of them warns.
+  test('the preferences table with its hours editor: server in pt-BR without init, clean hydration, then live', async ({
+    assert,
+  }) => {
+    const page = { url: '/settings', props: { inbox: prop({ preferences: true }) } }
+    const initial = digestTable()
+    const tree = () =>
+      h(NotificationsProvider, { page, locale: 'pt-BR' }, () => [
+        h(NotificationPreferences, { initial }),
+        h(PushDevices),
+      ])
+    const html = await renderVueToString(tree)
+    assert.include(html, '<table')
+    assert.include(html, 'segunda-feira')
+    assert.match(html, /<option value="daily" selected/)
+    assert.notInclude(html, 'data-inbox-push-device')
+    const { bindings } = boot(prop({ preferences: true }))
+    const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    const menu = run.container.querySelector<HTMLSelectElement>('[data-inbox-frequency="billing"]')!
+    assert.equal(menu.value, 'daily')
+    assert.include(
+      bindings.requests.map((r) => `${r.method} ${r.url}`),
+      `get ${BASE}/preferences`
+    )
+    run.unmount()
+  })
+
+  test('the standalone hours editor: server from initial, clean hydration', async ({ assert }) => {
+    const page = { url: '/settings', props: { inbox: prop({ preferences: true }) } }
+    const tree = () =>
+      h(NotificationsProvider, { page, locale: 'en' }, () =>
+        h(NotificationHoursEditor, { initial: digestTable() })
+      )
+    const html = await renderVueToString(tree)
+    assert.match(html, /data-inbox-hours(="")?[ >]/)
+    assert.include(html, 'Monday')
+    boot(prop({ preferences: true }))
+    const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    assert.equal(
+      run.container.querySelector<HTMLInputElement>('[data-inbox-hours-start]')!.value,
+      '09:00'
+    )
+    run.unmount()
   })
 })

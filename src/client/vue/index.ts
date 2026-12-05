@@ -183,6 +183,17 @@ export type {
 } from '../core/index.js'
 export type { InboxDigestFrequency, InboxNotificationHours, InboxWeekday } from '../../wire.js'
 export type { PreferencesClasses } from '../ui/classes.js'
+export { NotificationPreferences, PushDevices } from './notification_preferences.js'
+export type { NotificationPreferencesProps, PushDevicesProps } from './notification_preferences.js'
+export { NotificationHoursEditor } from './notification_hours_editor.js'
+export type {
+  NotificationHoursClasses,
+  NotificationHoursEditorProps,
+} from './notification_hours_editor.js'
+export { usePreferences } from './use_preferences.js'
+export type { UsePreferences, UsePreferencesOptions } from './use_preferences.js'
+export { usePush } from './use_push.js'
+export type { UsePush } from './use_push.js'
 export type {
   PreferencesCell,
   PreferencesColumn,

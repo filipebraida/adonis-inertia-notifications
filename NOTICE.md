@@ -221,8 +221,14 @@ copyright (c) Protone Media B.V.:
   panel through a `Teleport`, `v-model:open` and the slots of its parts
   (`notification_center.ts` and the list inside it, `inbox_list.ts`, its
   `vue/src/NotificationCenter.vue` and `vue/src/NotificationList.vue`)
-  and the list page with its url, its day headings and its slots
-  (`notification_list.ts`, its `vue/src/NotificationList.vue`);
+  the list page with its url, its day headings and its slots
+  (`notification_list.ts`, its `vue/src/NotificationList.vue`), and the
+  preferences table with its `category`, `group`, `channel` and `empty`
+  slots, the push device section and the notification hours editor with
+  its time fields on `input` (`notification_preferences.ts`,
+  `notification_hours_editor.ts`, `use_preferences.ts` and `use_push.ts`,
+  its `vue/src/NotificationPreferences.vue`, `usePreferences.ts` and
+  `usePush.ts`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

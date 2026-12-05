@@ -47,7 +47,8 @@ export function canonical(element: Element): string {
 
 /**
  * An element's markup without what one framework adds on its own: the
- * comments Vue leaves (teleport and `v-if` anchors), and the `checked`
+ * comments Vue leaves (teleport and `v-if` anchors), a select's `value` and
+ * its options' `selected` (see below), and the `checked`
  * attribute Vue writes along with the property (runtime-dom's `patchProp`),
  * where React sets the property alone. The state itself is compared: each
  * checkbox's `checked` and `indeterminate` properties are written into the
@@ -56,6 +57,16 @@ export function canonical(element: Element): string {
  */
 export function markupOf(element: Element): string {
   const copy = element.cloneNode(true) as Element
+  // A select's choice is its `value` property: happy-dom writes the
+  // attributes `value` (on the select) and `selected` (on an option) when
+  // Vue sets those properties, where React's way leaves none. The choice
+  // itself is compared (`data-value`).
+  const selects = [...element.querySelectorAll('select')]
+  copy.querySelectorAll('select').forEach((select, index) => {
+    select.removeAttribute('value')
+    select.setAttribute('data-value', selects[index].value)
+    select.querySelectorAll('option').forEach((option) => option.removeAttribute('selected'))
+  })
   const originals = [...element.querySelectorAll('input')]
   copy.querySelectorAll('input').forEach((input, index) => {
     const original = originals[index]

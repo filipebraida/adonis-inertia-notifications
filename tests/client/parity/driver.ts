@@ -49,8 +49,11 @@ export interface ProviderProps {
 export interface Mounted {
   /** Where the component was mounted (portaled content, such as the toasts, is elsewhere). */
   container: HTMLElement
-  /** Renders the component again with these props (all of them, not a patch). */
-  update(props: Record<string, unknown>): Promise<void>
+  /**
+   * Renders the component again with these props (all of them, not a
+   * patch), and the provider with `provider` when given (else as mounted).
+   */
+  update(props: Record<string, unknown>, provider?: ProviderProps): Promise<void>
   unmount(): Promise<void>
 }
 
@@ -123,7 +126,8 @@ const react: Framework = {
     }
     return {
       container: view!.container,
-      async update(next) {
+      async update(next, nextProvider) {
+        if (nextProvider) provider = nextProvider
         await act(async () => view!.rerender(reactTree(component, next, provider)))
       },
       async unmount() {
@@ -177,16 +181,17 @@ function vueComponent(component: string): Component {
 function vueRoot(component: string, props: Record<string, unknown>, provider?: ProviderProps) {
   const target = vueComponent(component)
   const current = shallowRef(props)
+  const wrapper = shallowRef(provider)
   const root = defineComponent({
     setup: () => () => {
       const node = h(target, current.value)
-      const providerProps = { page: null, ...provider } as Record<string, unknown>
-      return provider
+      const providerProps = { page: null, ...wrapper.value } as Record<string, unknown>
+      return wrapper.value
         ? h(vueEntry.NotificationsProvider as Component, providerProps, () => node)
         : node
     },
   })
-  return { root, current }
+  return { root, current, wrapper }
 }
 
 const settle = flush
@@ -205,7 +210,7 @@ function unmountVue(entry: { app: App; container: HTMLElement; warnings: string[
 const vue: Framework = {
   name: 'vue',
   async mount(component, props, provider, opts = {}) {
-    const { root, current } = vueRoot(component, props, provider)
+    const { root, current, wrapper } = vueRoot(component, props, provider)
     const container = document.createElement('div')
     ;(opts.into ?? document.body).append(container)
     const app = createApp(root)
@@ -217,7 +222,8 @@ const vue: Framework = {
     await settle()
     return {
       container,
-      async update(next) {
+      async update(next, nextProvider) {
+        if (nextProvider) wrapper.value = nextProvider
         current.value = next
         await settle()
       },

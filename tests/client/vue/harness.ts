@@ -12,6 +12,36 @@ import { renderToString } from 'vue/server-renderer'
 type Root = Component | (() => VNode | VNode[] | null)
 
 /**
+ * happy-dom 16 wraps every `<select>` in a Proxy and keeps the Proxy in its
+ * parent's child list, while `nextSibling`/`previousSibling` run on the
+ * unwrapped element, which they then cannot find there: a select has no
+ * siblings (`undefined`). Browsers have no such thing, and Vue's hydration
+ * walks the siblings: a select followed by anything (a `v-if` comment, the
+ * frequency menu's reason) would mismatch here only. The two getters find
+ * the select by a mark the Proxy passes through (symbols reach the target).
+ */
+function fixSelectSiblings() {
+  const Select = (globalThis as { HTMLSelectElement?: { prototype: object } }).HTMLSelectElement
+  if (!Select) return
+  const mark = Symbol('select')
+  const sibling = (offset: number) =>
+    function (this: Node & { [mark]?: object }) {
+      const own = (this[mark] ??= {})
+      const siblings = [...(this.parentNode?.childNodes ?? [])]
+      const index = siblings.findIndex(
+        (node) => node === this || (node as { [mark]?: object })[mark] === own
+      )
+      return index === -1 ? null : (siblings[index + offset] ?? null)
+    }
+  Object.defineProperty(Select.prototype, 'nextSibling', { configurable: true, get: sibling(1) })
+  Object.defineProperty(Select.prototype, 'previousSibling', {
+    configurable: true,
+    get: sibling(-1),
+  })
+}
+fixSelectSiblings()
+
+/**
  * The DOM globals happy-dom adds that a real Node server has none of: a
  * render that reads one of them passes here only if it is removed.
  */

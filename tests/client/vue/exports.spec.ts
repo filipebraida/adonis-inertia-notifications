@@ -29,27 +29,13 @@ const VUE_ONLY = ['VueIconResolver', 'UseNotifications', 'UseToasts']
  * Flipped to `true` by the last task of Stage 8 (Task 6): from then on
  * `PENDING_VUE` must be empty.
  */
-const STAGE_8_COMPLETE = false
+const STAGE_8_COMPLETE = true
 
 /**
- * Not in `./vue` yet: the components of the later tasks of Stage 8 and
- * their types. Each task removes the names it adds; empty at the end.
+ * Not in `./vue` yet. Stage 8 added the components task by task, each
+ * taking its names off this list; it ended empty (Task 6), and stays so.
  */
-export const PENDING_VUE: readonly string[] = [
-  // Task 6: preferences, push devices and hours.
-  'NotificationPreferences',
-  'NotificationPreferencesProps',
-  'PushDevices',
-  'PushDevicesProps',
-  'NotificationHoursEditor',
-  'NotificationHoursClasses',
-  'NotificationHoursEditorProps',
-  'usePreferences',
-  'UsePreferences',
-  'UsePreferencesOptions',
-  'usePush',
-  'UsePush',
-]
+export const PENDING_VUE: readonly string[] = []
 
 let names: { react: string[]; vue: string[] } | undefined
 
