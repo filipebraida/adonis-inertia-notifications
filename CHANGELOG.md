@@ -194,6 +194,9 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   undefined (reading 'get')" before publishing a migration in a real app
   (ace does not boot the app for `configure`, so its config is not
   loaded). It now reads the migration folders from `config/database.ts`.
+  When that file exists but fails to import (a failed env validation, for
+  instance), configure stops with exit code 1, writing nothing; only an
+  app without the file falls back to `database/migrations`.
 
 ### Announcements
 

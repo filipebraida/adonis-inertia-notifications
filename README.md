@@ -122,6 +122,13 @@ node ace add adonis-inertia-notifications
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps below.
 
+The migrations go into the folder `config/database.ts` names for the
+default connection (`migrations.paths`), so configure imports that file and
+needs the app's environment (its `.env`) to validate. When the file exists
+but cannot be imported (a failed env validation, say), configure stops with
+exit code 1, writes nothing, and says why; run it again where the app
+starts. Only an app without `config/database.ts` gets `database/migrations`.
+
 > Prefer doing it manually? `npm i adonis-inertia-notifications && node ace configure adonis-inertia-notifications`.
 > This is also the way to install a local tarball (`npm i ./adonis-inertia-notifications-x.y.z.tgz`),
 > since `node ace add` expects a package name.
@@ -3702,8 +3709,9 @@ in the script, `counts.unread` in the template. `useSelection().selected`
 is the one writable ref, made for `v-model:selected`. Their return types
 are exported (`UseNotifications`, `UseToasts`, `Selection`, `UsePreferences`,
 `UsePush`, `UseNotificationLabels`; `useNotificationLabels()` gives
-`{ labels, locale }`, a ref each). Their `view` and `initial` options take
-a value, a ref or a getter, read when a view starts. Call them
+`{ labels, locale }`, a ref each). `view` (an option, or `useSelection`'s
+first argument) follows a ref or a getter: a change switches the view.
+`initial` takes a value, a ref or a getter, read when a view starts. Call them
 in a component's `setup` (or `<script setup>`, also after an `await`), never
 in a lifecycle hook, an event handler or outside a component: they throw
 there, naming themselves.
