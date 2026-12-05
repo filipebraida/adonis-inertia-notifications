@@ -62,14 +62,15 @@ export const minuteClock: ExternalStore<number> = createMinuteClock()
 /**
  * Whether the page is in front (`document.visibilityState`), for the minute
  * clock: a hidden tab starts no timer and reads the current time when it
- * shows again. `getSnapshot` reads `document` (browser only); the server
- * snapshot, for a server render and the hydration of it, is `true`.
+ * shows again. `getSnapshot` reads `document` (`true` without one); the
+ * server snapshot, for a server render and the hydration of it, is `true`.
  */
 export const pageVisibility: ExternalStore<boolean> = {
   subscribe(listener: () => void) {
     document.addEventListener('visibilitychange', listener)
     return () => document.removeEventListener('visibilitychange', listener)
   },
-  getSnapshot: () => document.visibilityState !== 'hidden',
+  // Visible where there is no document, should a server read it by mistake.
+  getSnapshot: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
   getServerSnapshot: () => true,
 }

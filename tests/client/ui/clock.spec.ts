@@ -133,6 +133,18 @@ test.group('pageVisibility', () => {
     }
   })
 
+  // Fails if a server render that reads the browser snapshot by mistake
+  // throws instead of drawing the page as visible.
+  test('the browser snapshot, read where there is no document, is visible', ({ assert }) => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')!
+    Reflect.deleteProperty(globalThis, 'document')
+    try {
+      assert.isTrue(pageVisibility.getSnapshot())
+    } finally {
+      Object.defineProperty(globalThis, 'document', descriptor)
+    }
+  })
+
   test('follows document.visibilityState and its event', ({ assert }) => {
     const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
     let state = 'visible'
