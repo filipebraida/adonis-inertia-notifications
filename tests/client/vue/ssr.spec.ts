@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { defineComponent, h, ref } from 'vue'
+import { defineAsyncComponent, defineComponent, h, ref } from 'vue'
 
 import {
   getNotificationsClient,
@@ -96,6 +96,33 @@ test.group('Vue server render and hydration', (group) => {
     // The browser's store already has newer counts.
     boot(prop({ counts: counts(7, 7) }))
     const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    assert.include(run.container.textContent, 'ready:7:')
+    run.unmount()
+  })
+
+  // Review I1: fails if a component that hydrates after the provider mounted (an async
+  // chunk, Suspense, lazy hydration) starts from the live store over the server's markup.
+  test('a bell in an async component hydrates late from the page, then goes live', async ({
+    assert,
+  }) => {
+    const inbox = prop({ counts: counts(2, 2) })
+    const page = { url: BASE, props: { inbox } }
+    let resolve!: (component: typeof Bell) => void
+    const AsyncBell = defineAsyncComponent(
+      () => new Promise<typeof Bell>((done) => (resolve = done))
+    )
+    const html = await renderVueToString(() =>
+      h(NotificationsProvider, { page }, () => h('div', [h(Bell)]))
+    )
+    const tree = () => h(NotificationsProvider, { page }, () => h('div', [h(AsyncBell)]))
+    const { bindings } = boot(inbox)
+    const run = await hydrateVue(html, tree)
+    // The store moves on while the chunk loads.
+    bindings.emitPage({ inbox: prop({ counts: counts(7, 7) }) })
+    resolve(Bell)
+    await flush()
+    await flush()
     assert.deepEqual(run.warnings, [])
     assert.include(run.container.textContent, 'ready:7:')
     run.unmount()

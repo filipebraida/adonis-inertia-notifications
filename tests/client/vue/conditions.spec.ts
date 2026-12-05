@@ -1,9 +1,12 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 import {
+  Suspense,
   Teleport,
   createApp,
+  defineAsyncComponent,
   defineComponent,
+  getCurrentInstance,
   h,
   nextTick,
   onMounted,
@@ -147,5 +150,58 @@ test.group('Vue in this runner', () => {
     assert.equal(button.textContent, '1')
     app.unmount()
     container.remove()
+  })
+
+  // The layer reads "this instance is being hydrated" from it (review I1):
+  // a component that hydrates after the provider mounted (Suspense, an async
+  // component, lazy hydration) still starts from the server's state.
+  test('(f) vnode.el in setup is set exactly while that instance hydrates', async ({ assert }) => {
+    const seen: Array<[string, boolean]> = []
+    const Probe = defineComponent({
+      props: { name: { type: String, required: true } },
+      setup(props) {
+        const el = getCurrentInstance()?.vnode.el
+        seen.push([props.name, el !== null && el !== undefined])
+        return () => h('span', props.name)
+      },
+    })
+    const Late = defineComponent({
+      async setup() {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return () => h(Probe, { name: 'suspense' })
+      },
+    })
+    const Async = defineAsyncComponent(
+      () => new Promise<typeof Probe>((resolve) => setTimeout(() => resolve(Probe), 10))
+    )
+    const later = ref(false)
+    const Tree = () =>
+      h('div', [
+        h(Probe, { name: 'sync' }),
+        h(Suspense, null, { default: () => h(Late) }),
+        h(Async, { name: 'async' }),
+        later.value ? h(Probe, { name: 'later' }) : null,
+      ])
+    const html = await renderVueToString(Tree)
+    seen.length = 0
+    const { warnings, unmount } = await hydrateVue(html, Tree)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    later.value = true
+    await nextTick()
+    const container = document.createElement('div')
+    document.body.append(container)
+    const app = createApp(() => h(Probe, { name: 'mounted' }))
+    app.mount(container)
+    assert.deepEqual(warnings, [])
+    assert.sameDeepMembers(seen, [
+      ['sync', true],
+      ['suspense', true],
+      ['async', true],
+      ['later', false],
+      ['mounted', false],
+    ])
+    app.unmount()
+    container.remove()
+    unmount()
   })
 })

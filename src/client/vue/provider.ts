@@ -1,6 +1,7 @@
 import {
   computed,
   defineComponent,
+  getCurrentInstance,
   inject,
   onMounted,
   provide,
@@ -106,21 +107,35 @@ export function useTranslate(): ComputedRef<Translate> {
 
 /**
  * Internal: whether this component is set up during the app's first render
- * under a provider (the hydration). `false` without a provider.
+ * under a provider, or while it hydrates the server's markup (a component
+ * that hydrates late included). `false` for a later mount.
  */
 export function useFirstRender(): boolean {
-  return inject(FIRST_RENDER, null)?.value ?? false
+  return (inject(FIRST_RENDER, null)?.value ?? false) || hydratingInstance()
+}
+
+/**
+ * Whether the component being set up is hydrating the server's markup:
+ * Vue hands the instance its element before `setup` exactly then, also for
+ * a component that hydrates after the provider mounted (`<Suspense>`, an
+ * async component, lazy hydration). Pinned in `conditions.spec.ts`.
+ */
+function hydratingInstance(): boolean {
+  const el = getCurrentInstance()?.vnode.el
+  return el !== null && el !== undefined
 }
 
 /**
  * Internal: whether a component starts from the server's state (the
  * provider's snapshot, the stores' server snapshots) rather than the live
- * one: on the server; during the app's first render under a provider; and,
+ * one: on the server; while this component hydrates the server's markup
+ * (also after the provider mounted: an async component, `<Suspense>`, lazy
+ * hydration); during the app's first render under a provider; and,
  * without a provider, until it is mounted (the reference's rule: no render
  * before mounting can tell a hydration from a later mount).
  */
 export function startsFromServer(): boolean {
-  if (typeof window === 'undefined') return true
+  if (typeof window === 'undefined' || hydratingInstance()) return true
   const first = inject(FIRST_RENDER, null)
   return first === null || first.value
 }
