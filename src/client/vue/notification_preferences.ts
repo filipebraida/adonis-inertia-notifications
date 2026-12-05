@@ -7,6 +7,7 @@ import {
   computed,
   defineComponent,
   h,
+  nextTick,
   onBeforeUnmount,
   ref,
   useId,
@@ -166,19 +167,21 @@ const PushDeviceControl = defineComponent({
 
     // The live region tells a change made while the page is open, never the
     // state the page arrived with: the first one seen (once mounted) is
-    // only remembered.
+    // only remembered. A new announcer at each activation, so a return from
+    // `<KeepAlive>` says nothing of what changed while away (as a remount):
+    // the state it comes back to is remembered once the activation settled
+    // (the refs read the stores again during it), never announced.
     const announcement = ref('')
-    const announcer = createChangeAnnouncer()
-    whileActive(() =>
-      watch(
-        () => view.value?.text ?? null,
-        (text) => {
-          const said = announcer.next(text)
-          if (said !== null) announcement.value = said
-        },
-        { immediate: true }
-      )
-    )
+    whileActive(() => {
+      const announcer = createChangeAnnouncer()
+      const text = () => view.value?.text ?? null
+      const stop = watch(text, (next) => {
+        const said = announcer.next(next)
+        if (said !== null) announcement.value = said
+      })
+      void nextTick(() => announcer.next(text()))
+      return stop
+    })
 
     // "Active 5 minutes ago", against the store's estimate of the server's
     // clock, read again each minute (the minute clock, paused in a hidden

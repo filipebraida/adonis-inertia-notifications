@@ -378,6 +378,41 @@ test.group('Vue usePush and PushDevices', (group) => {
     }
   })
 
+  // Task 6 review m5: fails if, back from the cache, the live region tells a
+  // change made while the section was away (a React remount says nothing
+  // of it either); a change made once back is told.
+  test('KeepAlive: back from the cache, a change made while away is not announced', async ({
+    assert,
+  }) => {
+    await bootPush()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    const { container } = mountVue(() =>
+      h(KeepAlive, null, [shown.value ? h(PushDevices) : h(Other)])
+    )
+    await flush()
+    await settle()
+    const live = () => container.querySelector('[data-inbox-push-device-announcement]')
+    assert.equal(live()!.textContent, '')
+
+    shown.value = false
+    await flush()
+    // Turned on elsewhere (another component of the page) while away.
+    await getNotificationsClient()!.push.enable()
+    await settle()
+    shown.value = true
+    await flush()
+    await settle()
+    await flush()
+    assert.equal(live()!.textContent, '')
+
+    // Back, a change is told again.
+    await getNotificationsClient()!.push.disable()
+    await settle()
+    await flush()
+    assert.notEqual(live()!.textContent, '')
+  })
+
   // Fails if a kept section keeps its list stale, or reads the devices while away.
   test('KeepAlive: back from the cache, the devices load again', async ({ assert }) => {
     const { bindings } = await bootPush([phone])
