@@ -306,6 +306,22 @@ test.group('Vue NotificationCenter', (group) => {
     assert.lengthOf(bindings.visits, 0)
   })
 
+  // Review list of Task 3 (2): an app's attributes on the center go on its root, around
+  // the bell (the panel is teleported elsewhere), without a warning.
+  test('an app’s class and attributes go on the root around the bell', async ({ assert }) => {
+    await boot()
+    const run = mountVue(() =>
+      h(NotificationCenter, { 'class': 'ms-auto', 'data-testid': 'center' })
+    )
+    await flush()
+    const root = run.container.firstElementChild as HTMLElement
+    assert.isTrue(root.hasAttribute('data-inbox'))
+    assert.isTrue(root.classList.contains('ms-auto'))
+    assert.isTrue(root.classList.contains('inline-flex'))
+    assert.equal(root.dataset.testid, 'center')
+    assert.deepEqual(run.warnings, [])
+  })
+
   test('Vue components as icons: the bell, with the built-in class', async ({ assert }) => {
     await boot()
     const Bell = defineComponent({
