@@ -2065,8 +2065,13 @@ above.
   timed out keeps its place: no call starts after the time is up), and
   `audienceTimeout` bounds all the calls of one read together: a read
   never waits longer for its audiences, and the calls not answered (or
-  not started) by then hide their announcements. Keep it cheap: one read of the user, not a query per
-  call of a loop, and nothing slow (the reference gives the same warning).
+  not started) by then hide their announcements. The audiences are asked
+  in order of name, so the same ones are hidden on every read: past
+  roughly `8 × audienceTimeout / per-call latency` distinct audiences
+  (160 `team:<id>` at 50 ms each, with the default 1 s), the tail is
+  hidden on **every** read. Keep it cheap: one read of the user, not a
+  query per call of a loop, and nothing slow; cache inside the predicate
+  what it fetches (the reference gives the same warning).
 - **Transactions.** The counts that go with a realtime message read the
   scope too. When a notification is stored in a nested transaction of
   yours (`useTransaction()` with a savepoint), your predicates run while

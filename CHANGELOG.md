@@ -188,7 +188,9 @@ items carry no new key. See [Announcements](README.md#announcements).
   parameters is called once per read entry point, at most 8 running at
   once, and `audienceTimeout` bounds all the calls of one read together
   (no call starts after it, so a hanging predicate never has more than 8
-  calls running); the
+  calls running), asked in order of name (past roughly
+  `8 × audienceTimeout / per-call latency` distinct audiences, the same
+  tail is hidden on every read); the
   arrivals of the snoozes a read wakes count with that read's scope, and
   `inbox:unsnooze` builds one per owner.
 - **Reads**: the lists, counts, revision, shared prop, `inbox.page()`,

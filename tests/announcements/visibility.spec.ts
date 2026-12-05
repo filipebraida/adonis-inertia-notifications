@@ -493,6 +493,27 @@ test.group('announcements | who sees what', (group) => {
     assert.isAbove(most, 1)
   })
 
+  // Final re-review 2, m-3. Fails if the audiences are asked in the order
+  // the database listed them (a DISTINCT without ORDER BY): past the read's
+  // budget, which ones are hidden would change from read to read.
+  test('the audiences of one read are asked in a stable order, by name', async ({ assert }) => {
+    const asked: string[] = []
+    const config: Record<string, InboxAudience> = {
+      team: (_owner, id) => {
+        asked.push(`team:${id}`)
+        return true
+      },
+      admins: () => {
+        asked.push('admins')
+        return true
+      },
+    }
+    await evaluateAudiences(['team:b', 'admins', 'team:a', 'team:c'], config, me, undefined, undefined, {
+      timeout: 1000,
+    })
+    assert.deepEqual(asked, ['admins', 'team:a', 'team:b', 'team:c'])
+  })
+
   // Final re-review m-1. Fails if a call that timed out frees its place
   // while it still runs (a hanging team service: all 40 calls pending at
   // once) or if one read waits ceil(40 / 8) × audienceTimeout.

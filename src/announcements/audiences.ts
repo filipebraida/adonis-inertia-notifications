@@ -233,7 +233,9 @@ export async function evaluateAudiences(
     }
     return null
   }
-  const queue = [...new Set(stored)]
+  // By name, whatever order the database listed them in: past the read's
+  // budget the same tail is hidden on every read (Final re-review 2, m-3).
+  const queue = [...new Set(stored)].sort()
   const results: Array<string | null> = new Array(queue.length).fill(null)
   let next = 0
   const worker = async () => {
