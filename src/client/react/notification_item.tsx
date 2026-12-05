@@ -41,6 +41,7 @@ import {
   type SnoozeOption,
 } from '../ui/inbox_item.js'
 import { createSnoozeMenu, type SnoozeMenuState } from '../ui/snooze_menu.js'
+import { createBusyTimer } from '../ui/busy_timer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
@@ -139,12 +140,7 @@ function useHydrated(): boolean {
   )
 }
 
-/**
- * How long a change of an item waits for the server before the row (and the
- * control pressed) shows it is busy: a fast answer marks nothing, so the
- * busy look does not flicker on every click.
- */
-export const BUSY_DELAY_MS = 300
+export { BUSY_DELAY_MS } from '../ui/busy_timer.js'
 
 /** The client's stores, held like the hooks hold them. */
 function useStores(): ClientStores {
@@ -297,24 +293,20 @@ export const NotificationItem = memo(function NotificationItemComponent({
     () => undefined
   )
   // Marked busy only once the change waited BUSY_DELAY_MS, and no longer
-  // the moment it settles. The timer runs in an effect: none on the server.
-  // The change that waited that long: another one that follows it waits
-  // again, even with no render in between where nothing was in flight.
-  const [lateFor, setLateFor] = useState<string | undefined>(undefined)
-  if (lateFor !== undefined && lateFor !== inFlight) setLateFor(undefined)
-  useEffect(() => {
-    if (inFlight === undefined) return undefined
-    const timer = setTimeout(() => setLateFor(inFlight), BUSY_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [inFlight])
-  const busy = inFlight !== undefined && lateFor === inFlight
+  // the moment it settles (`createBusyTimer`). Tracked in an effect: no
+  // timer on the server.
+  const [, setLate] = useState(0)
+  const [busyTimer] = useState(() => createBusyTimer(() => setLate((n) => n + 1)))
+  useEffect(() => busyTimer.track(inFlight), [busyTimer, inFlight])
+  useEffect(() => () => busyTimer.dispose(), [busyTimer])
+  const busy = busyTimer.busy(inFlight)
   const hydrated = useHydrated()
   // Until hydrated, the times that depend on a zone are in the provider's
   // `timeZone` when it names one (the user's, known to the server), as the
   // paused line: the server's own zone would show another hour until then.
   const providedZone = useContext(InboxSnapshotContext)?.timeZone
   const zone = hydrated ? undefined : providedZone
-  const busyControl = busy ? CONTROL_OF[inFlight] : undefined
+  const busyControl = busy && inFlight !== undefined ? CONTROL_OF[inFlight] : undefined
   // "Snoozed until" in place of the relative time, while snoozing is offered.
   const snoozedUntil =
     item.snoozedUntil !== null && allowed.includes('snooze') && isSnoozed(item, new Date(now))
