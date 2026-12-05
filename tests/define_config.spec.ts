@@ -40,6 +40,7 @@ test.group('defineConfig', () => {
       localeOf: null,
       digestTable: 'inbox_digest_items',
       timezoneOf: null,
+      findNotifiable: null,
       digests: null,
       notificationHours: null,
       announcementsTable: 'inbox_announcements',

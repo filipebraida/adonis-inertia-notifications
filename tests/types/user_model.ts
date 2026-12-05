@@ -12,6 +12,7 @@ export default class User {
   declare role: string
   declare plan: string | null
   declare static find: (id: string | number) => Promise<User | null>
+  declare static findBy: (column: string, value: unknown) => Promise<User | null>
 
   // The types project's mail channel is the test channel (`{ to }`); an
   // app's Facteur mail channel takes `{ email }`, as the documentation shows.

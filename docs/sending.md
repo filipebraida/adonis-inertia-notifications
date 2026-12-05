@@ -54,6 +54,72 @@ Without `.from()` or `.type()`, the channel throws `E_INBOX_MISSING_TYPE` and
 nothing is stored. The class that `make:inbox-notification` creates already
 calls `.from(this)`.
 
+## Try a notification out
+
+To see how a notification looks (the bell, the toast, the page, the mail)
+without going through the flow that sends it, give its class a
+`static sample(to)`: the params the real flow would pass. It gets the user
+it goes to (for their name or language) and may be async.
+
+<!-- mirror: tests/types/readme/notification_sample.ts -->
+
+```ts
+// app/notifications/member_invited_notification.ts
+import { Notification } from '@facteurjs/adonisjs/types'
+import { InboxMessage } from 'adonis-inertia-notifications'
+import type User from '#models/user'
+
+type Params = { invitee: string }
+
+export default class MemberInvitedNotification extends Notification<User, Params> {
+  static options = {
+    name: 'member-invited',
+    deliverBy: { inbox: true },
+  }
+
+  // What `node ace inbox:send` sends: the params of a real invitation.
+  static sample(): Params {
+    return { invitee: 'Sample Invitee' }
+  }
+
+  asInboxMessage() {
+    return InboxMessage.make('{name} was invited', { name: this.params.invitee }).from(this)
+  }
+}
+```
+
+Then say how to find the user from what you type, in `config/inbox.ts`:
+
+<!-- mirror: tests/types/readme/find_notifiable.ts -->
+
+```ts
+// config/inbox.ts
+import { defineConfig } from 'adonis-inertia-notifications'
+
+export default defineConfig({
+  // Who `node ace inbox:send` sends to: an email or an id, as typed.
+  async findNotifiable(search) {
+    const { default: User } = await import('#models/user')
+    return search.includes('@') ? User.findBy('email', search) : User.find(search)
+  },
+})
+```
+
+The model is imported inside the hook: the config is read during the
+boot, and a model's imports must not hold it up. Then send it:
+
+```sh
+node ace inbox:send                                 # asks for both
+node ace inbox:send member-invited ana@example.com
+```
+
+The notifications listed are the classes Facteur found in `app/` that have
+a `sample()`, named by their `options.name`. Every
+channel of the notification runs, as on a real send: the inbox item and
+its toast appear for that user, the mail goes out (Mailpit in development),
+and pushes reach their devices. Each channel is printed as `sent` or
+`failed (reason)`; a failed channel makes the command exit 1.
+
 ## Describe the message (`InboxMessage`)
 
 `InboxMessage.make()` starts a message. Every method returns the message, so

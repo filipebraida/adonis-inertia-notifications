@@ -34,6 +34,7 @@ export default defineConfig({
   categoryFilter: false,
   tabs: [],
   selectable: true,
+  // findNotifiable: (search) => User.find(search), who `inbox:send` sends to (see "Try a notification out")
   // the table of muted threads (see "Muting threads")
   mutesTable: 'inbox_mutes',
   // the table of the preferences and the pause (see "Preferences")
@@ -83,6 +84,7 @@ again, and is refused at boot when preferences are on.
 | `realtime`       | `'auto' \| false` | `'auto'`                | `'auto'` plugs in the Transmit broadcaster when `@adonisjs/transmit` is installed and registered. `false` keeps the inbox offline even then. See [Realtime](./realtime.md).                               |
 | `translate`      | `boolean`         | `true`                  | Toast and inbox texts go through `ctx.i18n` when the app has it. `false` sends them as written and only fills the `{placeholders}`. See [Translations and icons](./translations-and-icons.md).            |
 | `selectable`     | `boolean`         | `true`                  | Lets users select items to change them together. `false` hides selection in the panel and turns `POST /batch` off (404).                                                                                  |
+| `findNotifiable` | `(search) => user` | none                    | Who `node ace inbox:send` sends to, from what was typed (an id, an email). Answers the user, or `null` when there is none. See [Try a notification out](./sending.md#try-a-notification-out).            |
 
 ### Actions
 
@@ -321,6 +323,7 @@ General options:
   list fails too);
 - `perPage` greater than `maxPerPage`;
 - `pruneAfterDays` that is not a positive number of at most 365 000;
+- `findNotifiable` that is not a function;
 - a `throttle` without `@adonisjs/limiter`, or with a `throttleStore` that
   `config/limiter.ts` does not have (checked by the provider).
 
@@ -1419,6 +1422,7 @@ The feature fails when it first reads or writes the table:
 | `node ace make:inbox-notification <name>`         | Creates a Facteur notification delivered by the inbox channel. `--force` (`-f`) overwrites an existing file.                                                                                                                          | [Getting started](./getting-started.md)            |
 | `node ace inbox:prune [--days=N]`                 | Deletes items read or archived more than N days ago (unread items are kept), and with digests and announcements their old rows too. N defaults to `pruneAfterDays`. | [Prune old rows](#prune-old-rows)                  |
 | `node ace inbox:unsnooze`                         | Brings back every user's ended snoozes, as new items. Optional: the reads already do it for their user.                                                                                                                              | [Item lifecycle](./item-lifecycle.md)              |
+| `node ace inbox:send [notification] [user]`       | Sends one of your notifications to a user with the params of its class's `static sample(to)`, through every channel, and prints each channel: `sent` or `failed (reason)`. Asks for what is left out. Exits 1 when a channel fails. | [Sending](./sending.md#try-a-notification-out) |
 | `node ace inbox:digests:send [--limit=N]`         | Sends the digests (and what waits for `unlessReadWithin`) that are due. Run it every minute. `--limit` caps the owners of the run (a positive whole number). Prints what it did, then the counts as one JSON line. Exits 0 also when sends failed (the next run retries them). Does nothing while digests are off. | [Digests and hours](./digests-and-hours.md)        |
 | `node ace inbox:announce <title> [...]`           | Publishes an announcement and prints its id. Flags: `--body`, `--url`, `--icon`, `--category`, `--audience` (`name` or `name:p1,p2`), `--tenant`, `--expires` (`30m`, `12h`, `7d` or an ISO date), `--key`. Exits 1 with the error when it is refused, and while announcements are off. | [Announcements](./announcements.md)                |
 | `node ace inbox:announcements:withdraw <idOrKey>` | Withdraws an announcement from everyone. Exits 1 when none has that id or key, and while announcements are off.                                                                                                                     | [Announcements](./announcements.md)                |

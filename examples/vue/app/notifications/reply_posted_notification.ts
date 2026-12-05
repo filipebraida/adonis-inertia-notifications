@@ -1,4 +1,4 @@
-import type User from '#models/user'
+import User from '#models/user'
 import { Notification } from '@facteurjs/adonisjs/types'
 import { InboxMessage } from 'adonis-inertia-notifications'
 
@@ -7,6 +7,12 @@ export default class ReplyPostedNotification extends Notification<User, { from: 
   static options = {
     name: 'Reply posted',
     deliverBy: { inbox: true },
+  }
+
+  /** What `node ace inbox:send` sends: a reply from another user (or from `to`, when alone). */
+  static async sample(to: User) {
+    const from = await User.query().whereNot('id', to.id).first()
+    return { from: from ?? to }
   }
 
   asInboxMessage() {

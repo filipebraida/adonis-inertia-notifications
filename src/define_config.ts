@@ -1136,6 +1136,11 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     timezoneOf !== null && typeof timezoneOf !== 'function'
       ? ['"timezoneOf" must be a function of the owner']
       : []
+  const findNotifiable = config.findNotifiable ?? null
+  const findNotifiableProblems =
+    findNotifiable !== null && typeof findNotifiable !== 'function'
+      ? ['"findNotifiable" must be a function of what was typed, giving the notifiable']
+      : []
   // `push` in a column's `via` names web push, which only exists while configured.
   // Read from the given channels: a table no category offers is still checked.
   const givenChannels = isPlainObject(config.preferences?.channels)
@@ -1188,6 +1193,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     localeOf,
     digestTable: config.digestTable ?? 'inbox_digest_items',
     timezoneOf,
+    findNotifiable,
     notificationHours,
     digests,
     announcementsTable: config.announcementsTable ?? 'inbox_announcements',
@@ -1221,6 +1227,7 @@ export function defineConfig(given: InboxConfig | ResolvedInboxConfig = {}): Res
     ...digestProblems,
     ...hoursProblems,
     ...timezoneOfProblems,
+    ...findNotifiableProblems,
     ...announcementProblems,
   ]
   if (problems.length > 0) throw new E_INBOX_INVALID_CONFIG([problems.join('; ')])

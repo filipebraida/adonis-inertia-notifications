@@ -235,6 +235,13 @@ export interface InboxConfig {
     id: string
   }) => string | null | undefined | Promise<string | null | undefined>
   /**
+   * Who `node ace inbox:send` sends to, from what was typed: an id, an
+   * email, whatever the app looks people up by. Answers the notifiable
+   * (the user model Facteur sends to), or `null` when there is none.
+   * Only that command uses it.
+   */
+  findNotifiable?: (search: string) => unknown | null | Promise<unknown | null>
+  /**
    * The table of the push subscriptions (a person's devices). Defaults to
    * `inbox_push_subscriptions`. The published migrations create that name:
    * for another one, edit them before running them.
@@ -796,6 +803,7 @@ export type ResolvedInboxConfig = Required<
     | 'push'
     | 'localeOf'
     | 'timezoneOf'
+    | 'findNotifiable'
     | 'notificationHours'
     | 'digests'
     | 'announcements'
@@ -824,6 +832,8 @@ export type ResolvedInboxConfig = Required<
         id: string
       }) => string | null | undefined | Promise<string | null | undefined>)
     | null
+  /** `null` when the config gives none: `inbox:send` then says to add it. */
+  findNotifiable: ((search: string) => unknown | null | Promise<unknown | null>) | null
   /** `null` while notification hours are off. */
   notificationHours: ResolvedInboxNotificationHours | null
   /** `null` while digests are off. */

@@ -24,6 +24,7 @@ export default defineConfig({
   categoryFilter: false,
   tabs: [],
   selectable: true,
+  // findNotifiable: (search) => User.find(search), who `inbox:send` sends to (see "Try a notification out")
   // the table of muted threads (see "Muting threads")
   mutesTable: 'inbox_mutes',
   // the table of the preferences and the pause (see "Preferences")

@@ -19,6 +19,7 @@ test.group('commands | index', () => {
       [
         'inbox:prune',
         'inbox:unsnooze',
+        'inbox:send',
         'inbox:digests:send',
         'inbox:announce',
         'inbox:announcements:withdraw',
