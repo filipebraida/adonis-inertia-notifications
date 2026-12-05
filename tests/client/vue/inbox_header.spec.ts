@@ -102,6 +102,35 @@ test.group('Vue InboxHeader', (group) => {
     )
   })
 
+  // Final review B m2: fails if a header kept by `<KeepAlive>` announces, on its
+  // return, a pause that changed while it was away (a remount says nothing).
+  test('under KeepAlive, a pause changed while away is not announced on return', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot({ counts: pausedCounts(null), pause: { presets: [30] } })
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    const { container } = mountVue(() =>
+      h(KeepAlive, null, [
+        shown.value
+          ? h(InboxHeader, { key: 'header', variant: 'panel', titleId: 't', view: 'center' })
+          : h(Other, { key: 'other' }),
+      ])
+    )
+    await flush()
+    const live = () => container.querySelector('[data-inbox-pause-announcer]')
+    assert.equal(live()!.textContent, '')
+    shown.value = false
+    await flush()
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    bindings.emitPage({ inbox: prop({ counts: pausedCounts(until), pause: { presets: [30] } }) })
+    await flush()
+    shown.value = true
+    await flush()
+    assert.isNotNull(container.querySelector('[data-inbox-paused-until]'))
+    assert.equal(live()!.textContent, '')
+  })
+
   test('the tab slot replaces each tab content', async ({ assert }) => {
     await boot()
     const { container } = mount(

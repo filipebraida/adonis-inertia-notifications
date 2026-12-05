@@ -8,6 +8,7 @@ import {
   computed,
   defineComponent,
   h,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   onUpdated,
@@ -287,11 +288,8 @@ export const InboxHeader = defineComponent({
     }
     const pausing = computed(() => state.pauseOptions.value !== null)
 
-    // The live region tells a change made while the page is open, never the
-    // state the page arrived with: the first state seen once hydrated is
-    // only remembered.
+    // The pause announcement (see the announcer below).
     const announcement = ref('')
-    const announcer = createChangeAnnouncer()
 
     onMounted(() => {
       hydrated.value = true
@@ -306,16 +304,26 @@ export const InboxHeader = defineComponent({
         },
         { immediate: true }
       )
-      watch(
-        () => [pausing.value, pausedText() ?? t('resumed')] as const,
-        ([isPausing, text]) => {
-          if (!isPausing) return
-          const said = announcer.next(text)
-          if (said !== null) announcement.value = said
-        },
-        { immediate: true }
-      )
       warnWithoutTitle()
+    })
+    // The live region tells a pause changed while the header is in the page,
+    // never the state it arrived with. A new announcer at each activation, so
+    // a return from `<KeepAlive>` says nothing of what changed while away (as
+    // a remount): the state it comes back to is remembered once the
+    // activation settled (the refs read the stores again during it).
+    whileActive(() => {
+      const announcer = createChangeAnnouncer()
+      const pause = () => [pausing.value, pausedText() ?? t('resumed')] as const
+      const stop = watch(pause, ([isPausing, text]) => {
+        if (!isPausing) return
+        const said = announcer.next(text)
+        if (said !== null) announcement.value = said
+      })
+      void nextTick(() => {
+        const [isPausing, text] = pause()
+        if (isPausing) announcer.next(text)
+      })
+      return stop
     })
     onUpdated(() => warnWithoutTitle())
     // A `<KeepAlive>` deactivation closes the menu, which lets go of the
