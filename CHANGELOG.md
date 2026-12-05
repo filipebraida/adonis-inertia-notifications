@@ -185,6 +185,11 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   (written or dropped; the built-in bindings do), and from then on the
   list follows the address bar. Bindings whose `setUrl` returns nothing
   keep the previous rule.
+- `setTranslations(table, { replace: true })`: the English defaults, then
+  `table`; nothing of an earlier call stays. Without the option it still
+  merges. A client-side language switch needs it (switching back to
+  English with `{}` used to keep the previous language's texts); the
+  README's advice now uses it.
 - **Fix, `node ace configure`:** it threw "Cannot read properties of
   undefined (reading 'get')" before publishing a migration in a real app
   (ace does not boot the app for `configure`, so its config is not

@@ -23,6 +23,31 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_result_done'), 'Feito')
   })
 
+  // Stage 8 browser evidence D-2: a language switch back to English passed
+  // `{}` and kept the Portuguese texts, since `setTranslations` merges.
+  test('replace: the English defaults, then the given table; nothing of an earlier call stays', ({
+    assert,
+  }) => {
+    setTranslations({ inbox_title: 'Notificações', toast_type_deployment: 'Implantação' })
+    setTranslations({}, { replace: true })
+    assert.equal(trans('inbox_title'), 'Notifications')
+    assert.equal(trans('toast_type_deployment'), 'toast_type_deployment')
+    setTranslations({ inbox_all: 'Todas' })
+    setTranslations({ inbox_unread: 'Unread ones' }, { replace: true })
+    assert.equal(trans('inbox_all'), 'All')
+    assert.equal(trans('inbox_unread'), 'Unread ones')
+  })
+
+  test('without replace a call merges, as documented: keys left out keep their text', ({
+    assert,
+  }) => {
+    setTranslations({ inbox_title: 'Notificações' })
+    setTranslations({})
+    assert.equal(trans('inbox_title'), 'Notificações')
+    setTranslations({ inbox_all: 'Todas' }, { replace: false })
+    assert.equal(trans('inbox_title'), 'Notificações')
+  })
+
   test('has the English texts of an item', ({ assert }) => {
     assert.equal(
       trans('inbox_item_control', { action: trans('inbox_unarchive'), title: 'Invoice' }),

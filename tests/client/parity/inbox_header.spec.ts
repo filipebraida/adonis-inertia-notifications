@@ -7,6 +7,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
 import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -414,6 +415,38 @@ function scenarios(fw: Framework) {
     )
     assert.equal(view.container.querySelector('h2')!.textContent, 'Avisos')
     assert.equal(view.container.querySelector('[data-inbox-tab="all"]')!.textContent, 'Tudo')
+  })
+
+  // Stage 8 browser evidence D-2: a switch pt-BR → en without a reload, the
+  // way an app does it: the provider's labels and locale, and the global
+  // table for the texts made outside components (`replace`, since English
+  // is `{}`). Every text is English again.
+  test(`${fw.name}: a language switch back to English through the provider and setTranslations(replace)`, async ({
+    assert,
+  }) => {
+    await boot(fw)
+    const PT = { inbox_title: 'Avisos', inbox_all: 'Todas' }
+    try {
+      setTranslations(PT, { replace: true })
+      const view = await fw.mount(
+        'InboxHeader',
+        { variant: 'panel', titleId: 't', view: 'center' },
+        { labels: PT, locale: 'pt-BR' }
+      )
+      const text = () => [
+        view.container.querySelector('h2')!.textContent,
+        view.container.querySelector('[data-inbox-tab="all"]')!.textContent,
+      ]
+      assert.deepEqual(text(), ['Avisos', 'Todas'])
+      setTranslations({}, { replace: true })
+      await view.update(
+        { variant: 'panel', titleId: 't', view: 'center' },
+        { labels: {}, locale: 'en' }
+      )
+      assert.deepEqual(text(), ['Notifications', 'All'])
+    } finally {
+      setTranslations({}, { replace: true })
+    }
   })
 
   test(`${fw.name}: renders on the server without a window`, async ({ assert }) => {

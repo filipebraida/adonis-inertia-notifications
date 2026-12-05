@@ -3541,8 +3541,10 @@ server entry builds its own tree per request, so keep that state in the
 app (`app.provide`), not in a module. Texts made outside components (the
 error toasts, the toast of an arriving notification) read the global table,
 not the provider's: in the browser entry, also call
-`setTranslations(labelsFor(locale))` when the language changes, as
-`examples/vue/inertia/app.ts` does.
+`setTranslations(labelsFor(locale), { replace: true })` when the language
+changes, as `examples/vue/inertia/app.ts` does. `replace` matters:
+`setTranslations` merges by default, so a switch to a partial table (or to
+`{}` for English) would keep the previous language's texts.
 
 **Components.** The same names, props and defaults as React's; render props
 become slots, callbacks become events, and the controlled props become
@@ -6261,11 +6263,24 @@ Two kinds of text are made outside React and read the global table at the
 moment they are created: the [error toasts](#error-toasts) and the toast of
 a notification that arrives (its "View" link) or of a failed inbox action.
 They only exist in the browser, so `setTranslations()` there covers them
-(pass it the same table: `setTranslations(labelsFor(locale))`).
+(pass it the same table: `setTranslations(labelsFor(locale), { replace: true })`).
+On a language switch without a reload, keep `replace`: without it
+`setTranslations` merges, so going back to English (often `{}`) or to a
+partial table would leave the previous language's texts in place.
+
+<!-- mirror: tests/types/readme/language_switch.ts -->
+
+```ts
+// browser entry, on each language switch (English included, even as `{}`)
+function onLanguageChange(locale: string) {
+  setTranslations(labelsFor(locale), { replace: true })
+}
+```
 
 `setTranslations({ ... })` changes built-in strings for the whole app (keys
 left out keep their text; a value may be a function of the parameters, for
-plurals). Browser only: never on a server. `trans(key, params?)` reads one,
+plurals). `setTranslations(table, { replace: true })` starts over from the
+English defaults instead: nothing of an earlier call stays. Browser only: never on a server. `trans(key, params?)` reads one,
 with its `{placeholders}` filled.
 A custom type gets the word screen readers announce before its title with a
 `toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.

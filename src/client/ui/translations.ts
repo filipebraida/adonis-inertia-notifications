@@ -305,8 +305,20 @@ const translations: Record<string, TranslationValue> = Object.assign(
   DEFAULT_TRANSLATIONS
 )
 
-/** Changes built-in strings for the whole app. Keys left out keep their current text. */
-export function setTranslations(overrides: TranslationOverrides): void {
+/**
+ * Changes built-in strings for the whole app. Keys left out keep their
+ * current text. With `replace`, the table is the English defaults and then
+ * `overrides`: nothing of an earlier call stays (a language switch, where
+ * the new table may be partial or `{}` for English).
+ */
+export function setTranslations(
+  overrides: TranslationOverrides,
+  opts: { replace?: boolean } = {}
+): void {
+  if (opts.replace) {
+    for (const key of Object.keys(translations)) delete translations[key]
+    Object.assign(translations, DEFAULT_TRANSLATIONS)
+  }
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) translations[key] = value
   }
