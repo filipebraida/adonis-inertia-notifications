@@ -4,7 +4,6 @@ import {
   cloneVNode,
   defineComponent,
   h,
-  onBeforeUnmount,
   onMounted,
   ref,
   useId,
@@ -15,6 +14,7 @@ import {
 
 import * as styles from '../ui/classes.js'
 import { createInboxTooltip, supportsPopover, type InboxTooltip } from '../ui/overlay.js'
+import { whileActive } from './use_store.js'
 
 export interface TooltipProps {
   /** The control's name, such as "Archive". */
@@ -63,7 +63,14 @@ export const Tooltip = defineComponent({
       },
       { flush: 'post' }
     )
-    onBeforeUnmount(() => controller?.cleanup())
+    // Unmounted or deactivated (`<KeepAlive>`): closed, so it does not come
+    // back open with its popover hidden by the move; a new controller on the
+    // next use.
+    whileActive(() => () => {
+      controller?.cleanup()
+      controller = null
+      open.value = false
+    })
 
     return () => {
       const children = slots.default?.() ?? []

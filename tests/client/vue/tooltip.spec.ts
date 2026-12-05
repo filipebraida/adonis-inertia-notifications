@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/Tooltip.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { h } from 'vue'
+import { KeepAlive, defineComponent, h, ref } from 'vue'
 
 import { Tooltip } from '../../../src/client/vue/index.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
@@ -52,6 +52,42 @@ test.group('Vue Tooltip', (group) => {
     const trigger = control.parentElement!
     assert.equal(trigger.tagName, 'SPAN')
     assert.include(trigger.className, 'inline-flex')
+  })
+
+  // Final review B m2: fails if a tooltip open when `<KeepAlive>` deactivates
+  // it comes back open (`aria-describedby` set, the popover hidden by the move).
+  test('under KeepAlive, a deactivated tooltip closes', async ({ assert }) => {
+    await withPopover(async () => {
+      const shown = ref(true)
+      const Other = defineComponent({ setup: () => () => h('p', 'other') })
+      const { container } = mountVue(() =>
+        h(KeepAlive, null, [
+          shown.value
+            ? h(Tooltip, { key: 'tip', text: 'Archive' }, () => button({ 'aria-label': 'Bill' }))
+            : h(Other, { key: 'other' }),
+        ])
+      )
+      await flush()
+      fireEvent.pointerEnter(container.querySelector('button')!.parentElement!, {
+        pointerType: 'mouse',
+      })
+      await tick(350)
+      await flush()
+      assert.isNotNull(document.querySelector('[role="tooltip"]'))
+      shown.value = false
+      await flush()
+      shown.value = true
+      await flush()
+      assert.isNull(document.querySelector('[role="tooltip"]'))
+      assert.isNull(container.querySelector('button')!.getAttribute('aria-describedby'))
+      // And it shows again.
+      fireEvent.pointerEnter(container.querySelector('button')!.parentElement!, {
+        pointerType: 'mouse',
+      })
+      await tick(350)
+      await flush()
+      assert.isNotNull(document.querySelector('[role="tooltip"]'))
+    })
   })
 
   test('with the Popover API, hovering shows the tooltip with its shortcut', async ({ assert }) => {
