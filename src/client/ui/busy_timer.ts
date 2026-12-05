@@ -23,7 +23,12 @@ export interface BusyTimer {
    * and rendering arm nothing, so the server never starts one.
    */
   track(inFlight: string | undefined): void
-  /** Whether `inFlight` (read in the same render) is the change that waited the delay. */
+  /**
+   * Whether `inFlight` (read in the same render) is the change that waited
+   * the delay. Read while rendering: right because the timer records the late
+   * change before it calls `onLate`, so the render `onLate` causes reads it.
+   * Keep that order.
+   */
   busy(inFlight: string | undefined): boolean
   /** Clears the armed timer (unmount); `track` works again after (a remount). */
   dispose(): void
@@ -57,6 +62,7 @@ export function createBusyTimer(onLate: () => void, timers = GLOBAL_TIMERS): Bus
       if (inFlight === undefined) return
       handle = timers.setTimeout(() => {
         handle = undefined
+        // Before `onLate`: the render it causes reads `busy`.
         late = inFlight
         onLate()
       }, BUSY_DELAY_MS)

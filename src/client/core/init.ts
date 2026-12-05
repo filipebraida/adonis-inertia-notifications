@@ -158,6 +158,9 @@ function setActive(next: typeof active) {
  * `destroy()` and a new `initNotifications()` (hot reload). Only browser
  * code subscribes (a mounted component); the server snapshot is always
  * `null`, so a server render never sees a client through it.
+ *
+ * @internal For the library's framework layers; not exported from
+ * `./client`, so its shape may change.
  */
 export const activeClient: ExternalStore<NotificationsClient | null> = {
   subscribe(listener) {
