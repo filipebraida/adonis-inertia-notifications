@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -39,7 +40,7 @@ import {
   type ItemControl,
   type SnoozeOption,
 } from '../ui/inbox_item.js'
-import { focusQuietly } from '../ui/overlay.js'
+import { createSnoozeMenu, type SnoozeMenuState } from '../ui/snooze_menu.js'
 import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
@@ -166,11 +167,7 @@ const CONTROL_OF: Readonly<Record<string, string>> = {
   delete: 'data-inbox-delete',
 }
 
-/**
- * The closer of the snooze times open in some item: one at a time on the
- * page, so opening another item's closes them.
- */
-const openTimes: { current: (() => void) | null } = { current: null }
+const CLOSED_MENU: SnoozeMenuState = { options: null, updated: false }
 
 /** The snooze times from `now`: the app's (`snooze` prop), else the built-in ones. */
 const snoozeTimes = (
@@ -243,142 +240,51 @@ export const NotificationItem = memo(function NotificationItemComponent({
   const root = useRef<HTMLDivElement>(null)
 
   // The snooze times while they show in the item, counted from when they
-  // opened. They close once snoozing is no longer what the button offers
-  // (the item got snoozed elsewhere, the app turned snoozing off), when
-  // focus leaves the item, and when another item opens its own.
-  const [options, setOptions] = useState<SnoozeOption[] | null>(null)
-  // Whether the times showing are fresh ones that replaced stale ones at a
-  // click: a polite live region in the times says so.
-  const [updated, setUpdated] = useState(false)
+  // opened (`createSnoozeMenu`). They close once snoozing is no longer what
+  // the button offers (the item got snoozed elsewhere, the app turned
+  // snoozing off), when focus leaves the item, and when another item opens
+  // its own.
+  const [menuState, setMenuState] = useState<SnoozeMenuState>(CLOSED_MENU)
+  const options = menuState.options
+  const updated = menuState.updated
   const optionsId = useId()
   const optionsElement = useRef<HTMLDivElement>(null)
-  if (options !== null && controls.snooze !== 'snooze') setOptions(null)
-  const snoozeButton = () => root.current?.querySelector<HTMLElement>('[data-inbox-snooze]')
-  // The key of the time to focus when the times show next (the one clicked,
-  // when fresh times replaced the stale ones); else the first one.
-  const focusKey = useRef<string | null>(null)
-  // Closed because the focus left the item (a click on empty page space):
-  // the focus is where the user put it, so it is not taken back.
-  const closedByBlur = useRef(false)
-  // Opened: the first time takes the focus, and any other open times close.
-  // Closed by any other path while the focus was on a time that went with
-  // them: the focus goes back to the button, or to the row once it has none.
-  const wasOpen = useRef(false)
-  useEffect(() => {
-    if (options) {
-      const buttons = [...(optionsElement.current?.querySelectorAll('button') ?? [])]
-      const key = focusKey.current
-      focusKey.current = null
-      const target =
-        (key === null ? undefined : buttons.find((b) => b.dataset.inboxSnoozeOption === key)) ??
-        buttons[0]
-      target?.focus()
-      const close = () => setOptions(null)
-      openTimes.current?.()
-      openTimes.current = close
-      wasOpen.current = true
-      return () => {
-        if (openTimes.current === close) openTimes.current = null
-      }
-    }
-    if (wasOpen.current) {
-      wasOpen.current = false
-      const blurred = closedByBlur.current
-      closedByBlur.current = false
-      const active = document.activeElement
-      if (!blurred && (active === null || active === document.body)) {
-        const row = root.current?.closest<HTMLElement>('[data-inbox-item]') ?? null
-        focusQuietly(snoozeButton() ?? row, { preventScroll: true })
-      }
-    }
-    return undefined
-  }, [options])
+  // What the menu reads at a click: the latest committed render's.
+  const latestMenu = useRef({ snooze, labels, actions, item })
+  useLayoutEffect(() => {
+    latestMenu.current = { snooze, labels, actions, item }
+  })
+  const [menu] = useState(() =>
+    createSnoozeMenu({
+      times: (at) => snoozeTimes(latestMenu.current.snooze, latestMenu.current.labels, at),
+      optionAttribute: 'inboxSnoozeOption',
+      button: () => root.current?.querySelector<HTMLElement>('[data-inbox-snooze]') ?? null,
+      fallback: () => root.current?.closest<HTMLElement>('[data-inbox-item]') ?? null,
+      onState: setMenuState,
+      onChoose: (until) => {
+        const current = latestMenu.current
+        void runItemControl(current.actions, 'snooze', current.item, until)
+      },
+    })
+  )
+  if (options !== null && controls.snooze !== 'snooze') menu.close()
+  useEffect(() => menu.afterRender(optionsElement.current), [menu, options])
+  useEffect(() => () => menu.dispose(), [menu])
   const toggleSnooze = () => {
     if (controls.snooze === 'unsnooze') {
       void runItemControl(actions, 'unsnooze', id)
-    } else if (options) {
-      // From a time (H while one has the focus): the focus goes back to the button.
-      focusQuietly(snoozeButton())
-      setOptions(null)
     } else {
-      setUpdated(false)
-      setOptions(snoozeTimes(snooze, labels, new Date()))
+      menu.toggle()
     }
   }
-  const chooseSnooze = (option: SnoozeOption) => {
-    // Counted again from the time of the click: the times may have been
-    // open for a while. The same choice, by its key; one that no longer
-    // exists ("Later today" late in the evening) shows the fresh times
-    // instead, so a click is never silently lost.
-    const at = new Date()
-    const fresh = snoozeTimes(snooze, labels, at)
-    const until = fresh.find((o) => o.key === option.key)?.until
-    if (until === undefined || until.getTime() <= at.getTime()) {
-      // Said in the live region; the focus stays on the same choice when the
-      // fresh times still have it.
-      focusKey.current = option.key
-      setUpdated(true)
-      setOptions(fresh)
-      return
-    }
-    focusQuietly(snoozeButton())
-    setOptions(null)
-    void runItemControl(actions, 'snooze', item, until)
-  }
+  const chooseSnooze = (option: SnoozeOption) => menu.choose(option)
   // Escape closes the times and gives the focus back to the button; it
   // stops there, so the panel (and a modal around it) stays open.
   const onOptionsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-    event.preventDefault()
-    event.stopPropagation()
-    focusQuietly(snoozeButton())
-    setOptions(null)
+    if (menu.onKeyDown(event.nativeEvent)) event.stopPropagation()
   }
-  // Focus that leaves the item closes its times (a click elsewhere, Tab
-  // past the row); a window that loses the focus keeps them. The item is
-  // the whole row (`[data-inbox-item]`, which this element sits in): WebKit
-  // focuses no button on a click, and the focus may move to the row itself.
-  //
-  // The focus may also land on the row around this element (a click on
-  // row content that takes no focus). This element never sees the row's
-  // own blur, so the row is watched until the focus leaves it, or the
-  // times close by another path.
-  const unwatchRow = useRef<(() => void) | null>(null)
-  const closeOnLeaving = (next: EventTarget | null, itemElement: Element) => {
-    if (next instanceof Node && itemElement.contains(next)) return false
-    if (next === null && !document.hasFocus()) return false
-    closedByBlur.current = true
-    setOptions(null)
-    return true
-  }
-  const onItemBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (options === null) return
-    const next = event.relatedTarget
-    const itemElement =
-      event.currentTarget.closest<HTMLElement>('[data-inbox-item]') ?? event.currentTarget
-    if (
-      next instanceof Node &&
-      itemElement !== event.currentTarget &&
-      itemElement.contains(next) &&
-      !event.currentTarget.contains(next) &&
-      unwatchRow.current === null
-    ) {
-      const onRowFocusOut = (out: globalThis.FocusEvent) => {
-        if (closeOnLeaving(out.relatedTarget, itemElement)) unwatchRow.current?.()
-      }
-      itemElement.addEventListener('focusout', onRowFocusOut)
-      unwatchRow.current = () => {
-        itemElement.removeEventListener('focusout', onRowFocusOut)
-        unwatchRow.current = null
-      }
-      return
-    }
-    closeOnLeaving(next, itemElement)
-  }
-  useEffect(() => {
-    if (options === null) unwatchRow.current?.()
-  }, [options])
-  useEffect(() => () => unwatchRow.current?.(), [])
+  const onItemBlur = (event: FocusEvent<HTMLDivElement>) =>
+    menu.onFocusOut(event.nativeEvent, event.currentTarget)
   // A change of the item waiting for the server (a slow request, its re-read).
   const inFlight = useSyncExternalStore(
     inbox.store.subscribe,

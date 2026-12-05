@@ -46,7 +46,8 @@ copyright (c) Protone Media B.V.:
   button and its times, "Snoozed until", the mute button and its note, the
   stacked actors (the reference's `NotificationItem.tsx`), and the snooze
   times below the selection bar (its `SelectionBar.tsx`), with the classes
-  of those parts (its `classes.ts`);
+  of those parts (its `classes.ts`); the opening, focus and closing of both
+  snooze times live in `src/client/ui/snooze_menu.ts`;
 - the preferences store in the browser (`src/client/core/preferences_store.ts`):
   saving each switch on its own and at once, the newest choice last, keeping
   saves that landed during a load, putting a failed switch back with its

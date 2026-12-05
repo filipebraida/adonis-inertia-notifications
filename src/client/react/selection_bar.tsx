@@ -1,5 +1,13 @@
 // Adapted from inertiaui/notifications (react/src/SelectionBar.tsx), MIT, © Protone Media B.V.
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 
 import { cn } from '../ui/cn.js'
 import { HEADER_LABEL_KEYS, headerLabel, type SelectionBarLabels } from '../ui/inbox_header.js'
@@ -14,6 +22,7 @@ import {
   type InboxItemLabels,
   type SnoozeOption,
 } from '../ui/inbox_item.js'
+import { createSnoozeMenu, type SnoozeMenuState } from '../ui/snooze_menu.js'
 import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
 import { useLabels, useLocale } from './notifications_provider.js'
@@ -66,6 +75,8 @@ const SNOOZE_LABEL_KEYS = {
   snoozeTimesUpdated: ITEM_LABEL_KEYS.snoozeTimesUpdated,
 } as const
 
+const CLOSED_MENU: SnoozeMenuState = { options: null, updated: false }
+
 const BATCH_LABELS = {
   read: 'readSelected',
   unread: 'unreadSelected',
@@ -108,38 +119,29 @@ export function SelectionBar({
   const choicesElement = useRef<HTMLDivElement>(null)
   const snoozeButton = useRef<HTMLButtonElement>(null)
   const barElement = useRef<HTMLDivElement>(null)
-  // The snooze times while they show below the bar, counted from when they opened.
-  const [choices, setChoices] = useState<SnoozeOption[] | null>(null)
-  // Whether the times showing are fresh ones that replaced stale ones at a
-  // click: a polite live region in the times says so.
-  const [updated, setUpdated] = useState(false)
-  // The key of the time to focus when the times show next (the one clicked,
-  // when fresh times replaced the stale ones); else the first one.
-  const focusKey = useRef<string | null>(null)
-  // Opened: a time takes the focus. Closed by any path while the focus was
-  // on a time that went with them (snoozing is no longer offered): the
-  // focus goes to the snooze button, or to the bar once it has none.
-  const wasOpen = useRef(false)
-  useEffect(() => {
-    if (choices) {
-      const buttons = [...(choicesElement.current?.querySelectorAll('button') ?? [])]
-      const key = focusKey.current
-      focusKey.current = null
-      const target =
-        (key === null
-          ? undefined
-          : buttons.find((b) => b.dataset.inboxBatchSnoozeOption === key)) ?? buttons[0]
-      target?.focus()
-      wasOpen.current = true
-      return
-    }
-    if (!wasOpen.current) return
-    wasOpen.current = false
-    const active = document.activeElement
-    if (active === null || active === document.body) {
-      ;(snoozeButton.current ?? barElement.current)?.focus({ preventScroll: true })
-    }
-  }, [choices])
+  // The snooze times while they show below the bar, counted from when they
+  // opened (`createSnoozeMenu`; not exclusive: an item's times stay open).
+  const [menuState, setMenuState] = useState<SnoozeMenuState>(CLOSED_MENU)
+  const choices = menuState.options
+  const updated = menuState.updated
+  // What the menu reads at a click: the latest committed render's.
+  const latest = useRef<{
+    times: (at: Date) => SnoozeOption[]
+    snoozeSelection: (until: Date) => void
+  }>({ times: () => [], snoozeSelection: () => {} })
+  const [menu] = useState(() =>
+    createSnoozeMenu({
+      times: (at) => latest.current.times(at),
+      optionAttribute: 'inboxBatchSnoozeOption',
+      button: () => snoozeButton.current,
+      fallback: () => barElement.current,
+      onState: setMenuState,
+      onChoose: (until) => latest.current.snoozeSelection(until),
+      exclusive: false,
+    })
+  )
+  useEffect(() => menu.afterRender(choicesElement.current), [menu, choices])
+  useEffect(() => () => menu.dispose(), [menu])
   const t = (name: keyof SelectionBarLabels, params?: Record<string, unknown>): string =>
     headerLabel(labels, name, params)
   const listed = new Set(state.items.map((item) => item.id))
@@ -149,43 +151,26 @@ export function SelectionBar({
   // The times leave with the selection (and with snoozing), so they never
   // show for another one.
   const shown = state.selectable && ids.length > 0
-  if (choices !== null && (!shown || !controls.includes('snooze'))) setChoices(null)
+  if (choices !== null && (!shown || !controls.includes('snooze'))) menu.close()
 
-  if (!shown) return null
-
-  const allSelected = ids.length === state.items.length
   const times = (at: Date) => (snooze ? snooze(at) : snoozeOptions(snoozeLabels, at))
-
   const run = (action: BatchControl, until?: Date) => {
     onChange([])
     void runBatchControl(state, action, ids, until)
     onDone?.('batch')
   }
-  const choose = (option: SnoozeOption) => {
-    // Counted again from the time of the click (the same choice, by its
-    // key); one that no longer exists shows the fresh times instead, so a
-    // click is never silently lost.
-    const at = new Date()
-    const fresh = times(at)
-    const until = fresh.find((o) => o.key === option.key)?.until
-    if (until === undefined || until.getTime() <= at.getTime()) {
-      // Said in the live region; the focus stays on the same choice when the
-      // fresh times still have it.
-      focusKey.current = option.key
-      setUpdated(true)
-      setChoices(fresh)
-      return
-    }
-    setChoices(null)
-    run('snooze', until)
-  }
+  useLayoutEffect(() => {
+    latest.current = { times, snoozeSelection: (until) => run('snooze', until) }
+  })
+
+  if (!shown) return null
+
+  const allSelected = ids.length === state.items.length
+  // A time: counted again from the click, and the selection snoozed.
+  const choose = (option: SnoozeOption) => menu.choose(option)
   // Escape closes the times only, and gives the focus back to the button.
   const onChoicesKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-    event.preventDefault()
-    event.stopPropagation()
-    setChoices(null)
-    snoozeButton.current?.focus()
+    if (menu.onKeyDown(event.nativeEvent)) event.stopPropagation()
   }
   const clear = () => {
     onChange([])
@@ -232,8 +217,7 @@ export function SelectionBar({
               className={cn(styles.controlClass, classes.control)}
               onClick={() => {
                 if (action !== 'snooze') return run(action)
-                setUpdated(false)
-                setChoices(choices ? null : times(new Date()))
+                menu.toggle()
               }}
             >
               <Icon
