@@ -8,6 +8,7 @@ const locale = useLocale()
 // tells the server for the next page it renders.
 function choose(next: Locale) {
   locale.value = next
+  document.documentElement.lang = next
   document.cookie = `locale=${encodeURIComponent(next)}; path=/; max-age=31536000; samesite=lax`
 }
 </script>

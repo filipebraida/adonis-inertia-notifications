@@ -38,6 +38,19 @@ test.group('notifications', (group) => {
     assertNotIncludes(page.text(), 'replied to your post')
   })
 
+  // Final review B m12: fails if the page's <html> does not name the language
+  // its texts are in (the locale cookie, as the middleware reads it).
+  test('the page names its language on <html>', async ({ client }) => {
+    const english = await client.get('/')
+    english.assertTextIncludes('<html lang="en"')
+    // The raw cookie the browser writes (inertia/components/locale_switch.vue),
+    // neither signed nor encoded as `withCookie` and `withPlainCookie` would.
+    const request = client.get('/')
+    request.cookiesJar.locale = { name: 'locale', value: 'pt-BR' }
+    const portuguese = await request
+    portuguese.assertTextIncludes('<html lang="pt-BR"')
+  })
+
   test('the development sign-in signs in a seeded user', async ({ client }) => {
     await people()
     const response = await client.post('/dev/sign-in/bob').withCsrfToken().redirects(0)

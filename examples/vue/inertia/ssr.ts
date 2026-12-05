@@ -1,5 +1,6 @@
 import { createInertiaApp } from '@inertiajs/vue3'
-import { renderToString } from '@vue/server-renderer'
+import type { Page, SharedPageProps } from '@inertiajs/core'
+import { renderToString } from 'vue/server-renderer'
 import { createSSRApp, ref, type DefineComponent } from 'vue'
 import { resolvePageComponent } from '@adonisjs/inertia/helpers'
 import type { Locale } from '~/labels'
@@ -7,7 +8,7 @@ import { LOCALE } from '~/locale'
 import { root } from '~/root'
 
 // No initNotifications() here: the server renders from the page's props.
-export default function render(page: any) {
+export default function render(page: Page<SharedPageProps>) {
   return createInertiaApp({
     page,
     render: renderToString,
