@@ -26,8 +26,14 @@ router.use([
 ])
 `
 
-/** The scratch app: a folder of its own per run (see `scratchDir`), made by the group's setup. */
+/** The group's scratch folder (see `scratchDir`), made by its setup. */
+let ROOT_DIR: URL
+/**
+ * The scratch app of the current run: a folder of its own per run, since
+ * Node caches an imported `config/database.ts` by its URL.
+ */
 let APP_DIR: URL
+let runs = 0
 
 /**
  * Runs the real Configure command against a scratch app, so the codemods
@@ -50,7 +56,7 @@ async function runConfigure(
   } = {}
 ) {
   const dir = opts.dir ?? 'database/migrations'
-  await rm(APP_DIR, { recursive: true, force: true })
+  APP_DIR = new URL(`app-${++runs}/`, ROOT_DIR)
   await mkdir(new URL('start/', APP_DIR), { recursive: true })
   await mkdir(new URL('database/migrations/', APP_DIR), { recursive: true })
   await mkdir(new URL(`${dir}/`, APP_DIR), { recursive: true })
@@ -151,8 +157,8 @@ test.group('configure', (group) => {
   group.each.timeout(30_000)
 
   group.setup(async () => {
-    APP_DIR = await scratchDir('configure-app')
-    return () => rm(APP_DIR, { recursive: true, force: true })
+    ROOT_DIR = await scratchDir('configure-app')
+    return () => rm(ROOT_DIR, { recursive: true, force: true })
   })
 
   test('publishes the config and the migration', async ({ assert }) => {
@@ -404,6 +410,27 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
     assert.lengthOf(await published('_inbox_preferences.ts'), 0)
     assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
+  })
+
+  // Fails if a run by ace reads the config of an earlier run: Node caches a
+  // module by its URL, so each run needs an app of its own.
+  test('run by ace: each run reads its own config/database.ts', async ({ assert }) => {
+    const other = 'app/other/database/migrations'
+    await runConfigure(1, {}, { dir: MODULE_DIR, database: MODULE_DATABASE, asAce: true })
+    await runConfigure(
+      1,
+      {},
+      {
+        dir: other,
+        database: {
+          connection: 'sqlite',
+          connections: { sqlite: { client: 'better-sqlite3', migrations: { paths: [other] } } },
+        },
+        asAce: true,
+      }
+    )
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts', other), 1)
   })
 
   test('a new app with module folders gets the create migration in the first one', async ({
