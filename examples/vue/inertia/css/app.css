@@ -1,0 +1,13 @@
+@import 'tailwindcss';
+@import 'adonis-inertia-notifications/theme.css';
+/*
+ * The starter kit's own styles, in Tailwind's base layer: unlayered CSS wins
+ * over every layer, so its reset (`* { padding: 0 }`, `button { border: none }`)
+ * would otherwise remove the spacing and borders of the package's components.
+ */
+@import './starter.css' layer(base);
+
+/* The starter switches its theme with data-theme on <html>, not with the media query. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@source '../../node_modules/adonis-inertia-notifications/build/src/client';

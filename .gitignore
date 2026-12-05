@@ -8,6 +8,6 @@ examples/vue/node_modules/
 examples/vue/tmp/
 examples/vue/build/
 examples/vue/public/assets/
-examples/vue/.adonisjs/
 examples/vue/*.tgz
 examples/vue/.env
+examples/vue/package-lock.json
