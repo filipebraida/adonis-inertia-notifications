@@ -5,7 +5,16 @@
 // ways. A component of Stage 8 adds its line here.
 import type { AllowedComponentProps, VNodeProps } from 'vue'
 
-import type { Toaster, ToasterProps, Tooltip, TooltipProps } from 'adonis-inertia-notifications/vue'
+import type {
+  ItemGroup,
+  ItemGroupProps,
+  NotificationItem,
+  NotificationItemProps,
+  Toaster,
+  ToasterProps,
+  Tooltip,
+  TooltipProps,
+} from 'adonis-inertia-notifications/vue'
 
 /** The props a component declares, without Vue's own (`key`, `ref`, `class`, the vnode hooks). */
 type Declared<C> = C extends abstract new (...args: never) => { $props: infer P }
@@ -28,4 +37,6 @@ const tied = <T extends true>(value: T) => value
 export const vueProps = [
   tied<Same<Declared<typeof Toaster>, ToasterProps>>(true),
   tied<Same<Declared<typeof Tooltip>, TooltipProps>>(true),
+  tied<Same<Declared<typeof NotificationItem>, NotificationItemProps>>(true),
+  tied<Same<Declared<typeof ItemGroup>, ItemGroupProps>>(true),
 ]

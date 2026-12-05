@@ -37,10 +37,6 @@ const STAGE_8_COMPLETE = false
  */
 export const PENDING_VUE: readonly string[] = [
   // Task 3: the item, the group, the header and the selection bar.
-  'NotificationItem',
-  'NotificationItemProps',
-  'ItemGroup',
-  'ItemGroupProps',
   'InboxHeader',
   'InboxHeaderPauseChoice',
   'InboxHeaderProps',
