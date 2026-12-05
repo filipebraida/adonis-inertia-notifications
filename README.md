@@ -6297,6 +6297,9 @@ English defaults instead: nothing of an earlier call stays. Browser only: never 
 with its `{placeholders}` filled.
 A custom type gets the word screen readers announce before its title with a
 `toast_type_<type>` key, such as `setTranslations({ toast_type_deployment: 'Deployment' })`.
+`replace` drops these too, with every key an earlier call set: put the app's
+own keys (`toast_type_*`, any reworded default) in each language's table, or
+set them again after the switch.
 An empty string is a text (no word at all, as `toast_type_default`): an
 i18n library that treats `''` as missing needs a fallback to the default.
 The keys and their English defaults:
