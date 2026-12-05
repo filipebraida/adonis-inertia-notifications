@@ -114,6 +114,20 @@ function reactTree(component: string, props: Record<string, unknown>, provider?:
  */
 const reactErrors: string[] = []
 
+/**
+ * Takes the React-side errors a scenario expects (all of them, or those
+ * matching `pattern`) out of what the cleanup checks, and returns them.
+ * The rest still fails the cleanup.
+ */
+export function takeReactErrors(pattern?: RegExp): string[] {
+  const taken: string[] = []
+  for (let i = 0; i < reactErrors.length;) {
+    if (!pattern || pattern.test(reactErrors[i])) taken.push(...reactErrors.splice(i, 1))
+    else i++
+  }
+  return taken
+}
+
 async function capturing(fn: () => unknown) {
   const outer = console.error
   console.error = (...args: unknown[]) => {
