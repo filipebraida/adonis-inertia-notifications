@@ -322,8 +322,10 @@ test.group('Vue NotificationCenter', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
-  test('Vue components as icons: the bell, with the built-in class', async ({ assert }) => {
-    await boot()
+  test('Vue components as icons: the bell, with the built-in class; the resolver for the rest', async ({
+    assert,
+  }) => {
+    await boot([{ items: [], nextCursor: null }])
     const Bell = defineComponent({
       setup:
         (_props, { attrs }) =>
@@ -337,6 +339,9 @@ test.group('Vue NotificationCenter', (group) => {
     const icon = bell().querySelector<HTMLElement>('[data-vue-bell]')!
     assert.isNotNull(icon)
     assert.isTrue(icon.classList.contains('size-5'))
+    // Review m8 of Task 4: the resolver draws what `icons` lacks (the empty list's).
+    await openPanel()
+    assert.isNotNull(panel().querySelector('[data-inbox-empty] [data-resolved-empty]'))
   })
 
   // Review m5 of Task 4: fails if a render of the center (a prop of its own changed)
@@ -441,20 +446,36 @@ test.group('Vue NotificationCenter', (group) => {
   test('under KeepAlive: deactivated, the host leaves; activated, the panel works again', async ({
     assert,
   }) => {
-    await boot()
+    const { client } = await boot()
     const shown = ref(true)
+    const isOpen = ref(false)
     const Other = defineComponent({ setup: () => () => h('p', 'other') })
     mountVue(() =>
       h(KeepAlive, null, [
-        shown.value ? h(NotificationCenter, { key: 'c' }) : h(Other, { key: 'o' }),
+        shown.value
+          ? h(NotificationCenter, {
+              'key': 'c',
+              'open': isOpen.value,
+              'onUpdate:open': ($event: boolean) =>
+                isRef(isOpen) ? (isOpen.value = $event) : null,
+            })
+          : h(Other, { key: 'o' }),
       ])
     )
     await flush()
     await openPanel()
     assert.isTrue(panel().matches(':popover-open'))
+    assert.isTrue(isOpen.value)
+    // Scrolled while open: arrivals wait.
+    client.inbox.view('center').holdArrivals(true)
+    const trigger = bell()
     shown.value = false
     await flush()
+    // Review m8 of Task 4: deactivating an open panel reports the close, as unmounting does.
     assert.isNull(document.querySelector('[data-inbox-panel]'))
+    assert.isFalse(isOpen.value)
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+    assert.isFalse(client.inbox.view('center').store.getSnapshot().holding)
     shown.value = true
     await flush()
     await flush()
@@ -462,6 +483,8 @@ test.group('Vue NotificationCenter', (group) => {
     await openPanel()
     assert.isTrue(panel().matches(':popover-open'))
     assert.equal(bell().getAttribute('aria-expanded'), 'true')
+    assert.isTrue(isOpen.value)
+    assert.isNotNull(itemEl(ID1))
     await tick()
   })
 })
