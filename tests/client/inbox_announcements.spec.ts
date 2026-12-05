@@ -554,6 +554,33 @@ test.group('Inbox store | announcements without their broadcast', () => {
     assert.deepEqual(ctx.arrivals, [])
   })
 
+  // Final re-review m-6. Fails if an archived or snoozed item newer than
+  // the announcement, loaded in another list (Archived, Snoozed), makes it
+  // count as known: `latest` never ranges over those, and the open inbox
+  // waited for its next page.
+  for (const [filter, newer] of [
+    ['archived', item(NEW, { archivedAt: iso(START) })],
+    ['snoozed', item(NEW, { snoozedUntil: iso(START + DAY) })],
+  ] as const) {
+    test(`a newer ${filter} item in another list does not hide an untold announcement`, async ({
+      assert,
+    }) => {
+      const after = at({ ...counts(2, 3), latest: ANN, visible: 3 }, START + 5)
+      const ctx = await silent({
+        [`get ${BASE}?filter=${filter}`]: list([newer], after),
+        [`post ${BASE}/${B}/read`]: ok({ change: { action: 'read', ids: [B] }, counts: after }),
+      })
+      const other = ctx.api.view(filter)
+      await other.load({ filter })
+      ctx.serve([announcement(ANN), item(A), item(B, { readAt: iso(START) })], after)
+      await ctx.api.read(B)
+      await tick()
+      await tick()
+      assert.deepEqual(ids(ctx.state().items), [ANN, A, B])
+      assert.deepEqual(ctx.arrivals, [])
+    })
+  }
+
   // Fails if a notification told by its own message (whose counts name it
   // as the newest) reloads the list as if nothing had told it.
   test('a notification its message told reloads nothing', async ({ assert }) => {

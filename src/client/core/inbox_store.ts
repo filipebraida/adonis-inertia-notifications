@@ -3533,14 +3533,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * off: newer than every arrival message, no list holds it nor anything
    * newer, and no fetch of it runs. Only an announcement gets there (a
    * notification comes with its message); a notification whose message is
-   * still on its way costs one list read.
+   * still on its way costs one list read. Only the items `latest` ranges
+   * over count as newer: an archived or snoozed one (the Archived or
+   * Snoozed list) never names it (Final re-review m-6).
    */
   function untold(mark: string | null | undefined): mark is string {
     if (typeof mark !== 'string' || !announcementsOn) return false
     if (get().announcementChannels.length > 0) return false
     if (toldLatest !== undefined && mark <= toldLatest) return false
     if (itemCache.has(mark)) return false
-    for (const id of collectKnown().keys()) if (id >= mark) return false
+    const now = serverNow()
+    for (const [id, known] of collectKnown()) {
+      if (id < mark || known.archivedAt !== null) continue
+      const until = known.snoozedUntil === null ? null : parseTime(known.snoozedUntil)
+      if (until === null || until <= now) return false
+    }
     return true
   }
 
