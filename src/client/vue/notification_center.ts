@@ -61,7 +61,7 @@ import {
   type InboxListErrorProps,
 } from './inbox_list.js'
 import type { ItemSlotProps } from './item_group.js'
-import { Icon, type IconValue, type VueIconResolver } from './parts.js'
+import { forwardedSlots, Icon, type IconValue, type VueIconResolver } from './parts.js'
 import { startsFromServer, useLabels, useLocale } from './provider.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications } from './use_notifications.js'
@@ -409,6 +409,18 @@ export const NotificationCenter = defineComponent({
     const keyHandlers = useListKeyHandlers(state, selection)
 
     const close = () => controller.close()
+    // The slots handed to the header and the list: the same while the app's are
+    // (`forwardedSlots`), so a render of the center alone does not render them.
+    const forwardHeader = forwardedSlots()
+    const forwardList = forwardedSlots()
+    let headerOf: { slot: unknown; row: (row: InboxHeaderRenderProps) => VNode[] } | null = null
+    const headerRow = (slot: NotificationCenterSlots['header']) => {
+      if (!slot) return undefined
+      if (headerOf?.slot !== slot) {
+        headerOf = { slot, row: (row) => slot({ ...row, close }) }
+      }
+      return headerOf.row
+    }
     const showPending = () => {
       state.showPending()
       controller.scrollToTop({ focusFirst: true })
@@ -560,12 +572,7 @@ export const NotificationCenter = defineComponent({
           tab: state.tab.value,
           category: state.category.value,
         }
-        const headerSlots: Record<string, unknown> = {}
-        if (slots.tab) headerSlots.tab = slots.tab
-        const customHeader = slots.header
-        if (customHeader) {
-          headerSlots.header = (row: InboxHeaderRenderProps) => customHeader({ ...row, close })
-        }
+        const headerSlots = forwardHeader({ tab: slots.tab, header: headerRow(slots.header) })
         const header = h(
           InboxHeader,
           {
@@ -585,11 +592,12 @@ export const NotificationCenter = defineComponent({
           headerSlots
         )
 
-        const listSlots: Record<string, unknown> = {}
-        if (slots.item) listSlots.item = slots.item
-        if (slots.empty) listSlots.empty = slots.empty
-        if (slots.loading) listSlots.loading = slots.loading
-        if (slots.error) listSlots.error = slots.error
+        const listSlots = forwardList({
+          item: slots.item,
+          empty: slots.empty,
+          loading: slots.loading,
+          error: slots.error,
+        })
 
         const footer: VNodeChild[] = slots.footer
           ? slots.footer({ href: props.href, close })

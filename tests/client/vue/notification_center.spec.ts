@@ -339,6 +339,66 @@ test.group('Vue NotificationCenter', (group) => {
     assert.isTrue(icon.classList.contains('size-5'))
   })
 
+  // Review m5 of Task 4: fails if a render of the center (a prop of its own changed)
+  // renders the header, the list and its rows again though nothing of theirs changed:
+  // empty or fresh slots objects make Vue render a child each time.
+  test('a center render leaves the header, the list and the rows alone when theirs did not change', async ({
+    assert,
+  }) => {
+    await boot()
+    const updated: Record<string, number> = {}
+    const placement = ref<'bottom-end' | 'bottom-start'>('bottom-end')
+    // As a template compiles slots that read nothing of the loop: flagged stable (`_: 1`).
+    const slots = {
+      _: 1,
+      item: ({ item: it }: { item: InboxItem }) => h('p', { 'data-custom': it.id }, it.title),
+    }
+    const count = () => ({
+      header: updated.InboxHeader ?? 0,
+      body: updated.InboxListBody ?? 0,
+      group: updated.ItemGroup ?? 0,
+    })
+    for (const given of [undefined, slots]) {
+      const run = mountVue(
+        () => h(NotificationCenter, { placement: placement.value }, given),
+        (app) =>
+          app.mixin({
+            updated(this: { $options: { name?: string } }) {
+              const name = this.$options.name ?? '?'
+              updated[name] = (updated[name] ?? 0) + 1
+            },
+          })
+      )
+      await flush()
+      await openPanel()
+      assert.equal(panel().querySelector('[data-custom]') !== null, given !== undefined)
+      const before = count()
+      placement.value = placement.value === 'bottom-end' ? 'bottom-start' : 'bottom-end'
+      await flush()
+      assert.deepEqual(count(), before)
+      run.unmount()
+    }
+  })
+
+  // The other half of m5: a slot the app hands anew (a template's dynamic slot) still
+  // reaches the rows.
+  test('a new item slot from the app renders the rows again', async ({ assert }) => {
+    await boot()
+    const word = ref('first')
+    mountVue(() => {
+      const current = word.value
+      return h(NotificationCenter, null, {
+        item: ({ item: it }: { item: InboxItem }) => h('p', { 'data-custom': it.id }, current),
+      })
+    })
+    await flush()
+    await openPanel()
+    assert.equal(panel().querySelector('[data-custom]')!.textContent, 'first')
+    word.value = 'second'
+    await flush()
+    assert.equal(panel().querySelector('[data-custom]')!.textContent, 'second')
+  })
+
   // Review I1 of Task 4: fails if a center brought back by KeepAlive keeps reading the
   // view it held before, which the store released while another page's center took the
   // name: the panel would spin forever.

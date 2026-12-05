@@ -42,7 +42,7 @@ import {
 import { createSeenTracker, type SeenTracker } from '../ui/seen_tracker.js'
 import { createTailVerifier, firstToVerify } from '../ui/tail_verifier.js'
 import { ItemGroup, type ItemSlotProps } from './item_group.js'
-import { Icon, type IconValue, type VueIconResolver } from './parts.js'
+import { forwardedSlots, Icon, type IconValue, type VueIconResolver } from './parts.js'
 import { startsFromServer } from './provider.js'
 import type { UseNotifications } from './use_notifications.js'
 import type { Selection } from './use_selection.js'
@@ -372,6 +372,8 @@ export const InboxListBody = defineComponent({
     const itemClick = (event: MouseEvent, item: InboxItem) => emit('itemClick', event, item)
     const action = (event: MouseEvent, item: InboxItem, index: number) =>
       emit('action', event, item, index)
+    // The item slot handed to each group: the same while the app's is.
+    const forwardItem = forwardedSlots()
 
     return () => {
       const state = props.state
@@ -450,6 +452,7 @@ export const InboxListBody = defineComponent({
         // A failed next page keeps the rows, with its own retry of that page.
         const failed = state.moreFailed.value && !state.loading.value ? state.error.value : null
         const selectable = state.selectable.value
+        const itemSlots = forwardItem({ item: slots.item })
         const itemGroups = (entries: typeof groups.value) =>
           entries.map((entry) =>
             h(
@@ -472,7 +475,7 @@ export const InboxListBody = defineComponent({
                 onAction: action,
                 itemRef: props.itemRef,
               },
-              slots.item ? { item: slots.item } : undefined
+              itemSlots
             )
           )
         const listProps = {

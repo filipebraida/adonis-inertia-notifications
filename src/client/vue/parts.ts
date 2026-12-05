@@ -188,3 +188,32 @@ export const ActionControl = defineComponent({
     }
   },
 })
+
+/** A slot function, as a parent hands it to a child. */
+type SlotFunction = (...args: never[]) => unknown
+
+/**
+ * Internal: the slots a component hands to a child, as Vue compares them.
+ * Vue renders a child again whenever its slots object is not `$stable`,
+ * even an empty one. Returns `undefined` without slots, and marks the
+ * object `$stable` while its functions are the ones of the last render, so
+ * the child renders again only when one of them changed (an app's dynamic
+ * slot) or its own props did. Call the returned function while rendering.
+ */
+export function forwardedSlots(): (
+  slots: Record<string, SlotFunction | undefined>
+) => Record<string, unknown> | undefined {
+  let previous: Record<string, SlotFunction> = {}
+  return (slots) => {
+    const given: Record<string, SlotFunction> = {}
+    for (const [name, fn] of Object.entries(slots)) if (fn) given[name] = fn
+    const names = Object.keys(given)
+    const same =
+      names.length === Object.keys(previous).length &&
+      names.every((name) => previous[name] === given[name])
+    previous = given
+    if (names.length === 0) return undefined
+    // A copy: Vue writes its own keys (`_ctx`) into the object it is handed.
+    return same ? { ...given, $stable: true } : { ...given }
+  }
+}
