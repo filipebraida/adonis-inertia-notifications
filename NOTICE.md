@@ -211,7 +211,13 @@ copyright (c) Protone Media B.V.:
   (`toaster.ts`, its `vue/src/Toaster.vue`), the tooltip with `focusin`
   and `focusout` on its wrapper (`tooltip.ts`, its `vue/src/Tooltip.vue`)
   and the icons as Vue components (`parts.ts`, its `vue/src/Icon.vue` and
-  `vue/src/iconResolver.ts`);
+  `vue/src/iconResolver.ts`), the notification item with its hours marked
+  `data-allow-mismatch` (`notification_item.ts`, its
+  `vue/src/NotificationItem.vue`), the group of an item with its `item`
+  slot (`item_group.ts`, its `vue/src/ItemGroup.vue`), the header of the
+  center with its `tab` and `header` slots (`inbox_header.ts`, its
+  `vue/src/InboxHeader.vue`) and the selection bar (`selection_bar.ts`,
+  its `vue/src/SelectionBar.vue`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is
