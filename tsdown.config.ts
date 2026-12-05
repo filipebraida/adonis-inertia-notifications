@@ -25,6 +25,9 @@ export default defineConfig({
     './commands/make_inbox_notification.ts',
     './src/client/core/index.ts',
     './src/client/react/index.ts',
+    // In the same list as the other client entries: the core they share
+    // (the `toast` facade, the client) is one chunk, one object.
+    './src/client/vue/index.ts',
   ],
   outDir: './build',
   external: ['./stubs/main.js', '../stubs/main.js'],

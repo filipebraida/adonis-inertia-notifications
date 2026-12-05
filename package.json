@@ -54,6 +54,10 @@
       "types": "./build/src/client/react/index.d.ts",
       "default": "./build/src/client/react/index.js"
     },
+    "./vue": {
+      "types": "./build/src/client/vue/index.d.ts",
+      "default": "./build/src/client/vue/index.js"
+    },
     "./theme.css": "./theme.css",
     "./shadcn.css": "./shadcn.css"
   },
@@ -108,10 +112,12 @@
     "@facteurjs/core": "^2.3.0",
     "@inertiajs/core": "^3.11.0",
     "@inertiajs/react": "^3.11.0",
+    "@inertiajs/vue3": "^3.11.0",
     "@vinejs/vine": "^4.0.0",
     "luxon": "^3.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
     "@adonisjs/assembler": {
@@ -135,6 +141,9 @@
     "@inertiajs/react": {
       "optional": true
     },
+    "@inertiajs/vue3": {
+      "optional": true
+    },
     "luxon": {
       "optional": true
     },
@@ -142,6 +151,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   },

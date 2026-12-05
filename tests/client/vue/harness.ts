@@ -97,7 +97,7 @@ export async function hydrateVue(
 export interface MountedVue {
   container: HTMLElement
   app: App
-  /** Warnings Vue reported (its warn and error handlers). */
+  /** Warnings Vue reported (its warn handler). */
   warnings: string[]
   unmount(): void
 }
@@ -110,9 +110,16 @@ export function mountVue(root: Root, setup?: (app: App) => void): MountedVue {
   document.body.append(container)
   const warnings: string[] = []
   const app = createApp(rootOf(root))
-  collect(app, warnings)
+  // Warnings only: an error thrown while mounting reaches the test (Vue's
+  // development build rethrows it without an error handler).
+  app.config.warnHandler = (message) => void warnings.push(message)
   setup?.(app)
-  app.mount(container)
+  try {
+    app.mount(container)
+  } catch (error) {
+    container.remove()
+    throw error
+  }
   const handle: MountedVue = {
     container,
     app,

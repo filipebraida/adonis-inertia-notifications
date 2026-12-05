@@ -418,6 +418,81 @@ test.group('build output', (group) => {
   })
 
   /**
+   * The Vue entry (decision 2): its own subpath, Vue and its Inertia adapter
+   * as optional peers kept external, nothing of React. The core it shares
+   * with `./client` and `./react` is one chunk, so `toast` and the stores'
+   * facade are one object whichever entry an app imports.
+   */
+  test('the vue entry keeps Vue external, never reaches React and shares the core', async ({
+    assert,
+  }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    assert.deepEqual(pkg.exports['./vue'], {
+      types: './build/src/client/vue/index.d.ts',
+      default: './build/src/client/vue/index.js',
+    })
+    for (const name of ['vue', '@inertiajs/vue3']) {
+      assert.property(pkg.peerDependencies, name)
+      assert.isTrue(pkg.peerDependenciesMeta[name]?.optional, name)
+      assert.property(pkg.devDependencies, name)
+    }
+    assert.equal(pkg.peerDependencies.vue, '^3.5.0')
+    assert.equal(pkg.peerDependencies['@inertiajs/vue3'], '^3.11.0')
+
+    const entry = join(OUT_DIR, 'src/client/vue/index.js')
+    const built = await import(pathToFileURL(entry).href)
+    assert.isFunction(built.initNotifications)
+    assert.isFunction(built.useNotifications)
+    // Components made with defineComponent: options objects with a setup.
+    for (const name of ['Toaster', 'Tooltip', 'NotificationsProvider']) {
+      assert.isFunction(built[name]?.setup, name)
+    }
+    const react = await import(pathToFileURL(join(OUT_DIR, 'src/client/react/index.js')).href)
+    const core = await import(pathToFileURL(join(OUT_DIR, 'src/client/core/index.js')).href)
+    assert.strictEqual(built.toast, react.toast)
+    assert.strictEqual(built.runAction, react.runAction)
+    assert.strictEqual(built.setTranslations, core.setTranslations)
+    assert.strictEqual(built.getNotificationsClient, core.getNotificationsClient)
+
+    const { files, packages } = await reachable(entry)
+    for (const name of ['vue', '@inertiajs/vue3']) assert.include([...packages], name)
+    assert.isEmpty(
+      [...packages].filter(
+        (name) =>
+          /^react($|[-/])|^@inertiajs\/react/.test(name) ||
+          name.startsWith('node:') ||
+          name.startsWith('@adonisjs/')
+      )
+    )
+    for (const [file, code] of files) {
+      if (file.startsWith(CLIENT_DIR)) continue
+      assert.notMatch(code, /^\/\/ src\/client\//m, `client code outside the @source: ${file}`)
+    }
+    // The Toaster's classes come from the one class file, under the @source.
+    const source = [...files]
+      .filter(([file]) => file.startsWith(CLIENT_DIR))
+      .map(([, code]) => code)
+      .join('\n')
+    assert.include(source, 'notifications-toast rounded-toast border-toast-border bg-toast-surface')
+  })
+
+  test('the react entry never reaches Vue, and the client entry neither framework', async ({
+    assert,
+  }) => {
+    const react = await reachable(join(OUT_DIR, 'src/client/react/index.js'))
+    assert.isEmpty([...react.packages].filter((name) => /^vue($|\/)|^@inertiajs\/vue3/.test(name)))
+    assert.isEmpty(
+      [...react.files.keys()].filter((file) => file.includes(`${sep}client${sep}vue${sep}`))
+    )
+    const client = await reachable(join(OUT_DIR, 'src/client/core/index.js'))
+    assert.isEmpty(
+      [...client.packages].filter((name) =>
+        /^vue($|\/)|^@inertiajs\/(vue3|react)|^react($|[-/])/.test(name)
+      )
+    )
+  })
+
+  /**
    * Declarations are emitted by tsc from the sources; a `.ts` specifier
    * there fails to resolve in consumer projects. Emitted here, as
    * `pnpm compile` does, so the check never depends on an earlier build.
@@ -445,7 +520,7 @@ test.group('build output', (group) => {
     const declarations = entries.filter((name) => name.endsWith('.d.ts'))
     assert.includeMembers(
       declarations.map((name) => relative(root, join(root, name)).replaceAll('\\', '/')),
-      ['core/index.d.ts', 'react/index.d.ts']
+      ['core/index.d.ts', 'react/index.d.ts', 'vue/index.d.ts']
     )
     for (const name of declarations) {
       const source = await readFile(join(root, name), 'utf8')

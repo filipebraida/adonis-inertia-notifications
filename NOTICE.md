@@ -203,6 +203,15 @@ copyright (c) Protone Media B.V.:
   `commands/inbox_prune.ts`; the reference's `model:prune` of
   `Models/InboxAnnouncement.php`, described in
   `docs/notification-center/announcements.md`);
+- the Vue 3 components (`src/client/vue`, the `./vue` entry), after the
+  reference's Vue package: the store read in `onMounted` and released in
+  `onBeforeUnmount` (`use_store.ts`, `use_notifications.ts` and
+  `use_toasts.ts`, its `vue/src/useNotifications.ts` and `useToasts.ts`),
+  the Toaster through a `Teleport` with its `toast` and `icon` slots
+  (`toaster.ts`, its `vue/src/Toaster.vue`), the tooltip with `focusin`
+  and `focusout` on its wrapper (`tooltip.ts`, its `vue/src/Tooltip.vue`)
+  and the icons as Vue components (`parts.ts`, its `vue/src/Icon.vue` and
+  `vue/src/iconResolver.ts`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is
