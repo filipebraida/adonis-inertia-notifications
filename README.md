@@ -2071,9 +2071,11 @@ above.
   scope too. When a notification is stored in a nested transaction of
   yours (`useTransaction()` with a savepoint), your predicates run while
   that transaction is open: a predicate that queries the database takes
-  another connection, which does not see your uncommitted rows (and on
-  SQLite, whose pool holds one connection, waits until the acquire times
-  out, then hides the announcement and warns).
+  another connection, which does not see your uncommitted rows. On
+  SQLite, whose pool holds one connection, it waits for that connection:
+  at `audienceTimeout` the announcement is hidden and the timeout warned,
+  and the predicate's query runs late, once the connection is free, its
+  answer dropped.
 
 #### Tenants and each person's state
 

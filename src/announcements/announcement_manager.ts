@@ -855,8 +855,10 @@ function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
       'announcement expiresAt: must be after now (an end that is now is already gone)',
     ])
   }
-  // A DATETIME holds no later year; SQLite and MySQL store the local wall
-  // clock, Postgres the instant, so both must fit (m-10).
+  // A documented rule kept from when the column was a DATETIME (m-10):
+  // `expires_at` is now a BIGINT of epoch ms, which holds far later
+  // instants, but the year 9999 stays the latest end, in local and UTC
+  // time, so that the README's rule and every release agree.
   if (expiresAt.getFullYear() > 9999 || expiresAt.getUTCFullYear() > 9999) {
     throw new E_INBOX_INVALID_MESSAGE([
       'announcement expiresAt: must be within the year 9999 (no end at all: leave it out)',
