@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/SelectionBar.vue behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { defineComponent, h, isRef, ref } from 'vue'
+import { KeepAlive, defineComponent, h, isRef, ref } from 'vue'
 
 import {
   getNotificationsClient,
@@ -46,6 +46,42 @@ test.group('Vue SelectionBar', (group) => {
   group.each.teardown(() => {
     cleanupVue()
     getNotificationsClient()?.destroy()
+  })
+
+  // Final review B m2: fails if the bar's snooze times kept by `<KeepAlive>`
+  // stay open while deactivated, or the return moves the focus.
+  test('under KeepAlive, a deactivated bar closes its snooze times', async ({ assert }) => {
+    await boot()
+    const shown = ref(true)
+    const Other = defineComponent({ setup: () => () => h('p', 'other') })
+    // Holds the view while the bar is away, so it comes back with its items.
+    const Holder = defineComponent({
+      setup() {
+        useNotifications({ view: 'center' })
+        return () => null
+      },
+    })
+    const { container } = mountVue(() => [
+      h(Holder),
+      h(KeepAlive, null, [
+        shown.value
+          ? h(SelectionBar, { key: 'bar', view: 'center', selected: [ID1] })
+          : h(Other, { key: 'other' }),
+      ]),
+    ])
+    await flush()
+    fireEvent.click(container.querySelector('[data-inbox-batch="snooze"]')!)
+    await flush()
+    assert.isNotNull(container.querySelector('[data-inbox-batch-snooze-options]'))
+    shown.value = false
+    await flush()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    shown.value = true
+    await flush()
+    assert.isNull(container.querySelector('[data-inbox-batch-snooze-options]'))
+    const button = container.querySelector('[data-inbox-batch="snooze"]')!
+    assert.equal(button.getAttribute('aria-expanded'), 'false')
+    assert.notStrictEqual(document.activeElement, button)
   })
 
   // Fails if `v-model:selected` does not round-trip: the bar must read the parent's ref

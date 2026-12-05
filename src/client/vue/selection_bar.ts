@@ -7,7 +7,6 @@ import {
   defineComponent,
   h,
   mergeProps,
-  onBeforeUnmount,
   onMounted,
   onUpdated,
   ref,
@@ -37,6 +36,7 @@ import { createSnoozeMenu, type SnoozeMenuState } from '../ui/snooze_menu.js'
 import { Icon, type IconValue, type VueIconResolver } from './parts.js'
 import { useLabels, useLocale } from './provider.js'
 import { useNotifications } from './use_notifications.js'
+import { whileActive } from './use_store.js'
 
 export interface SelectionBarProps {
   /** The view whose loaded items the bar selects and acts on. */
@@ -195,7 +195,11 @@ export const SelectionBar = defineComponent({
     }
     onMounted(afterRender)
     onUpdated(afterRender)
-    onBeforeUnmount(() => menu.dispose())
+    // Unmounted or deactivated (`<KeepAlive>`): the times close, as an item's do.
+    whileActive(() => () => {
+      menu.close()
+      menu.dispose()
+    })
 
     return () => {
       if (!shown.value) return null
