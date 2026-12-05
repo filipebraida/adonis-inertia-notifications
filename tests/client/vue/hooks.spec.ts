@@ -299,6 +299,38 @@ test.group('Vue composables', (group) => {
     assert.notStrictEqual(client.inbox.view('two'), two)
   })
 
+  // Final review B m5: fails if `initial` takes no ref or getter, so a `view`
+  // getter that changes primes the new view with the old view's rows.
+  test('initial as a getter follows the view a getter names', async ({ assert }) => {
+    const { bindings } = boot()
+    bindings.emitPage({ inbox: prop({ counts: counts(2, 2) }) })
+    const name = ref('first')
+    const initials: Record<string, { items: ReturnType<typeof item>[]; nextCursor: null }> = {
+      first: { items: [item(ID1)], nextCursor: null },
+      second: { items: [item(ID2)], nextCursor: null },
+    }
+    let seen: ReturnType<typeof useNotifications> | undefined
+    mountVue(
+      defineComponent({
+        setup() {
+          seen = useNotifications({ view: () => name.value, initial: () => initials[name.value] })
+          return () => h('i', seen!.items.value.length)
+        },
+      })
+    )
+    await flush()
+    assert.deepEqual(
+      seen!.items.value.map((i) => i.id),
+      [ID1]
+    )
+    name.value = 'second'
+    await flush()
+    assert.deepEqual(
+      seen!.items.value.map((i) => i.id),
+      [ID2]
+    )
+  })
+
   test('useToasts lists the toasts and drops a dismissed one', async ({ assert }) => {
     boot()
     mountVue(() => h(Toasts))

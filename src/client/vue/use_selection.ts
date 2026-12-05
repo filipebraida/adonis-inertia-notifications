@@ -45,7 +45,7 @@ export interface Selection {
  */
 export function useSelection(
   view?: MaybeRefOrGetter<string | undefined>,
-  opts: { initial?: InboxViewInitial } = {}
+  opts: { initial?: MaybeRefOrGetter<InboxViewInitial | undefined> } = {}
 ): Selection {
   inSetup('useSelection')
   // `opts.initial` read when the view starts, not now: a getter follows the page.

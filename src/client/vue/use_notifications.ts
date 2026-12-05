@@ -35,9 +35,10 @@ export interface UseNotificationsOptions {
    * first page the server rendered (`inbox.page()`). It is also what the
    * server renders, and what the browser's hydration renders, so both agree
    * (with `NotificationsProvider` for the shared state). Ignored once the
-   * view is rendered or loaded.
+   * view is rendered or loaded. A ref or a getter is read when a view
+   * starts, so it follows a `view` that changes.
    */
-  initial?: InboxViewInitial
+  initial?: MaybeRefOrGetter<InboxViewInitial | undefined>
 }
 
 /** The inbox state, one read-only ref per field, and its actions as plain functions. */
@@ -62,7 +63,7 @@ export function useNotifications(opts: UseNotificationsOptions = {}): UseNotific
   const view = useInboxView(client, () => name.value)
   const scoped = inject(VIEW_INITIAL, null)
   const initialOf = (current: string) =>
-    opts.initial ?? (scoped?.view === current ? scoped.initial : undefined)
+    toValue(opts.initial) ?? (scoped?.view === current ? scoped.initial : undefined)
   const fromServer = startsFromServer()
   // Before the first read, so the browser's first render (the hydration
   // included) starts where the server's did. A no-op once anything renders
