@@ -51,6 +51,20 @@ npm test            # node ace test: Alice sends, Bob's /notifications page (ser
 npm run build       # node ace build: the production build in build/
 ```
 
+To try the production build here (its dependencies resolve from this
+folder's `node_modules`; `npm ci` inside `build/` would not find the
+tarball), give it the environment on the command line:
+
+```sh
+cd build && mkdir -p tmp
+export NODE_ENV=production PORT=3351 HOST=localhost LOG_LEVEL=info SESSION_DRIVER=cookie \
+  DB_DATABASE=db.sqlite3 APP_KEY="$(grep '^APP_KEY=' ../.env | cut -d= -f2-)"
+node ace migration:run --force && node bin/server.js
+```
+
+There the development sign-in answers 404 and the home page has no sign-in
+buttons.
+
 ## What to look at
 
 | File                                     | What it shows                                                                                   |

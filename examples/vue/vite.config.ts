@@ -7,7 +7,13 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
-    adonisjs({ entryPoints: ['inertia/app.ts'], reload: ['resources/views/**/*.edge'] }),
+    adonisjs({
+      entryPoints: ['inertia/app.ts'],
+      // The server entry, built with the app: without it `node ace build`
+      // has no server bundle, and every page of the production build fails.
+      serverEntryPoints: ['inertia/ssr.ts'],
+      reload: ['resources/views/**/*.edge'],
+    }),
   ],
 
   resolve: {

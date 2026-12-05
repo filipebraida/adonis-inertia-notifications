@@ -3447,8 +3447,11 @@ entries. The provider is a component with React's props (`page`,
 `sharedProp`, `now`, `timeZone`, `labels`, `locale`) and a default slot.
 The browser entry must **hydrate** (`createSSRApp`): the starter kit's
 `createApp(...).mount(el)` throws the server's markup away and renders
-again (enabling SSR in that kit also means `ssr: { enabled: true }` in
-`config/inertia.ts`).
+again. Enabling SSR in that kit also means `ssr: { enabled: true }` in
+`config/inertia.ts` and `serverEntryPoints: ['inertia/ssr.ts']` in the
+`adonisjs()` plugin of `vite.config.ts` (without it, `node ace serve` renders
+on the server but the production build has no server bundle and every page
+fails).
 
 <!-- mirror: tests/types/readme/vue_setup.ts -->
 
