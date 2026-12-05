@@ -39,8 +39,12 @@ createInertiaApp({
   setup({ el, App, props, plugin }) {
     const locale = ref<Locale>(props.initialPage.props.locale)
     // Texts made outside components (error toasts, arrival toasts) read the
-    // global table: browser only, never on the server.
-    watch(locale, (value) => setTranslations(labelsFor(value)), { immediate: true })
+    // global table: browser only, never on the server. `replace`, since
+    // `setTranslations` merges by default: English is `{}`, and a merge
+    // would keep the Portuguese texts after a switch back.
+    watch(locale, (value) => setTranslations(labelsFor(value), { replace: true }), {
+      immediate: true,
+    })
     // createSSRApp, not createApp: the server rendered this markup, so hydrate it.
     createSSRApp({ render: root(App, props, props.initialPage, locale) })
       .provide(LOCALE, locale)

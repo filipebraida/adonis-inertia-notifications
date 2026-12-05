@@ -59,6 +59,32 @@ test.group('notifications', (group) => {
   })
 })
 
+test.group('sign-in before hydration', (group) => {
+  group.each.setup(() => testUtils.db().withGlobalTransaction())
+
+  // Stage 8 browser evidence F-2: a click on the server-rendered form before
+  // the scripts ran submits it natively, without Inertia's XSRF header. The
+  // form carries the CSRF token itself, so that submit signs in too.
+  test('the server-rendered sign-in form works without JavaScript', async ({ client, assert }) => {
+    await people()
+    const home = await client.get('/')
+    home.assertStatus(200)
+    const token = home.text().match(/name="_csrf" value="([^"]+)"/)?.[1]
+    assert.isString(token)
+    const cookies = (home.header('set-cookie') as string[] | string | undefined) ?? []
+    const jar = (Array.isArray(cookies) ? cookies : [cookies])
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ')
+    const response = await client
+      .post('/dev/sign-in/alice')
+      .header('cookie', jar)
+      .form({ _csrf: token! })
+      .redirects(0)
+    response.assertStatus(302)
+    response.assertHeader('location', '/')
+  })
+})
+
 function assertNotIncludes(text: string, part: string) {
   if (text.includes(part)) throw new Error(`expected the page not to include "${part}"`)
 }

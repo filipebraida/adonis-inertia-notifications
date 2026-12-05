@@ -38,6 +38,11 @@ export default class InertiaMiddleware extends BaseInertiaMiddleware {
       user: ctx.inertia.always(auth?.user ? UserTransformer.transform(auth.user) : undefined),
       locale: ctx.inertia.always(localeOf(ctx)),
       tz: ctx.inertia.always(timeZoneOf(ctx)),
+      // For the forms' hidden `_csrf` field (inertia/components/csrf_field.vue):
+      // a click before hydration submits the server-rendered form natively,
+      // without Inertia's XSRF header. Set by shield, so absent on a page
+      // rendered before it ran (a 404).
+      csrfToken: ctx.inertia.always((ctx.request as { csrfToken?: string }).csrfToken ?? null),
       ...shareInbox(ctx),
     }
   }

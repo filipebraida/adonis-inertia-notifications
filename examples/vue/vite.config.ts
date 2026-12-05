@@ -24,7 +24,10 @@ export default defineConfig({
   },
 
   server: {
-    // Its own HMR port, so it runs next to another AdonisJS app (24678 is Vite's default).
+    // Its own HMR port, so it runs next to another AdonisJS app (24678 is
+    // Vite's default). This only tells the browser where to connect: the dev
+    // server listens on `VITE_HMR_PORT` (set in .env.example), the one
+    // setting @adonisjs/vite reads for the middleware-mode Vite it creates.
     hmr: { port: 24691 },
     watch: {
       ignored: ['**/storage/**', '**/tmp/**'],

@@ -5,6 +5,7 @@ import Page from '~/components/page.vue'
 import AppLayout from '~/layouts/app.vue'
 import UnreadSummary from '~/components/unread_summary.vue'
 import PeekCenter from '~/components/peek_center.vue'
+import CsrfField from '~/components/csrf_field.vue'
 
 defineOptions({ layout: AppLayout })
 defineProps<{ canSignIn: boolean }>()
@@ -21,6 +22,7 @@ const page = usePage()
         arrive.
       </p>
       <Form route="send" class="send-form">
+        <CsrfField />
         <button type="submit" class="btn btn--primary">Send a reply to the other user</button>
       </Form>
     </section>
@@ -37,9 +39,11 @@ const page = usePage()
       <p v-else>Nobody is signed in.</p>
       <div v-if="canSignIn" class="send-form">
         <Form route="dev.sign_in" :params="{ who: 'alice' }">
+          <CsrfField />
           <button type="submit" class="btn btn--primary">Sign in as Alice</button>
         </Form>
         <Form route="dev.sign_in" :params="{ who: 'bob' }">
+          <CsrfField />
           <button type="submit" class="btn btn--secondary">Sign in as Bob</button>
         </Form>
       </div>

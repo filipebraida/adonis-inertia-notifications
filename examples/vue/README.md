@@ -16,7 +16,7 @@ From this folder (`examples/vue`), with Node.js 24 and pnpm for the library:
 npm run pack:lib   # builds the library and packs it here (adonis-inertia-notifications-0.0.0.tgz)
 npm install        # installs the app, the package from that tarball
 npm run setup      # .env from .env.example, a fresh APP_KEY, tmp/db.sqlite3 migrated and seeded
-npm run dev        # node ace serve --hmr, on http://localhost:3351
+npm run dev        # node ace serve --hmr, on http://localhost:3351 (hot reload on 24691)
 ```
 
 Open http://localhost:3351 and press **Sign in as Alice**. In a second browser
@@ -34,8 +34,12 @@ own dependencies resolve at install time, so a later release of one of them
 can change what the example runs without a commit here.
 
 - **Ports.** The app listens on 3351 (`PORT` in `.env`) and Vite's hot
-  reload on 24691 (`vite.config.ts`), so it runs next to another AdonisJS
-  app on 3333 and Vite's default 24678.
+  reload on 24691 (`VITE_HMR_PORT` in `.env`), so it runs next to another
+  AdonisJS app on 3333 and Vite's default 24678. `@adonisjs/vite` reads only
+  that variable for the hot reload's port (`server.hmr.port` in
+  `vite.config.ts` is where the browser connects, not where Vite listens),
+  so a `.env` made before it was in `.env.example` needs the line
+  `VITE_HMR_PORT=24691`, or `VITE_HMR_PORT=24691 npm run dev`.
 - **Database.** SQLite, in `tmp/db.sqlite3` (`DB_DATABASE`, joined to
   `tmp/`). The tests use `tmp/test.sqlite3` (`bin/test.ts`). No Postgres,
   Redis or other service.
