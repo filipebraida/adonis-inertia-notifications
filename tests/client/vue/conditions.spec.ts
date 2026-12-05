@@ -38,10 +38,11 @@ test.group('Vue in this runner', () => {
     })
     const html = await renderVueToString(() => h(Text, { word: 'server' }))
     assert.equal(html, '<p>server</p>')
-    const { warnings, container, unmount } = await hydrateVue(html, () =>
+    const { takeWarnings, container, unmount } = await hydrateVue(html, () =>
       h(Text, { word: 'browser' })
     )
     // The detailed warning, then the console's summary.
+    const warnings = takeWarnings()
     assert.lengthOf(warnings, 2)
     assert.match(warnings[0], /Hydration text content mismatch/)
     assert.match(warnings[1], /Hydration completed but contains mismatches/)

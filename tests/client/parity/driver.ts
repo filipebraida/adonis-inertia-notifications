@@ -16,7 +16,7 @@ import { renderToString as vueToString } from 'vue/server-renderer'
 
 import * as reactEntry from '../../../src/client/react/index.ts'
 import * as vueEntry from '../../../src/client/vue/index.ts'
-import { withoutWindow } from '../vue/harness.ts'
+import { assertNoWarnings, flush, withoutWindow } from '../vue/harness.ts'
 
 /**
  * One scenario suite, both frameworks (decision 12): a scenario names a
@@ -168,13 +168,18 @@ function vueRoot(component: string, props: Record<string, unknown>, provider?: P
   return { root, current }
 }
 
-async function settle() {
-  await nextTick()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  await nextTick()
-}
+const settle = flush
 
-const mountedVue = new Set<{ app: App; container: HTMLElement }>()
+/** The Vue apps a scenario mounted or hydrated, each with the warnings Vue reported. */
+const mountedVue = new Set<{ app: App; container: HTMLElement; warnings: string[] }>()
+
+/** Unmounts one Vue app; throws if it ended with warnings (`warnings` of `hydrate` are the test's). */
+function unmountVue(entry: { app: App; container: HTMLElement; warnings: string[] }) {
+  if (!mountedVue.delete(entry)) return
+  entry.app.unmount()
+  entry.container.remove()
+  assertNoWarnings('A Vue app of the driver', entry.warnings)
+}
 
 const vue: Framework = {
   name: 'vue',
@@ -183,8 +188,9 @@ const vue: Framework = {
     const container = document.createElement('div')
     document.body.append(container)
     const app = createApp(root)
+    const entry = { app, container, warnings: [] as string[] }
+    app.config.warnHandler = (message) => void entry.warnings.push(message)
     app.mount(container)
-    const entry = { app, container }
     mountedVue.add(entry)
     await settle()
     return {
@@ -194,9 +200,7 @@ const vue: Framework = {
         await settle()
       },
       async unmount() {
-        if (!mountedVue.delete(entry)) return
-        app.unmount()
-        container.remove()
+        unmountVue(entry)
         await settle()
       },
     }
@@ -210,6 +214,7 @@ const vue: Framework = {
     const container = document.createElement('div')
     document.body.append(container)
     container.innerHTML = html
+    // Handed to the test, which asserts on them: not checked again at unmount.
     const warnings: string[] = []
     const app = createSSRApp(root)
     app.config.warnHandler = (message) => void warnings.push(message)
@@ -224,11 +229,14 @@ const vue: Framework = {
       console.error = error
       console.warn = warn
     }
+    // Warnings after the hydration (the test's own steps) fail the cleanup.
+    const entry = { app, container, warnings: [] as string[] }
+    app.config.warnHandler = (message) => void entry.warnings.push(message)
+    mountedVue.add(entry)
     return {
       warnings,
       unmount() {
-        app.unmount()
-        container.remove()
+        unmountVue(entry)
       },
     }
   },
@@ -240,12 +248,19 @@ const vue: Framework = {
 
 export const frameworks: Framework[] = [react, vue]
 
-/** Unmounts whatever a scenario left mounted, in both frameworks (a group teardown). */
+/**
+ * Unmounts whatever a scenario left mounted, in both frameworks (a group
+ * teardown), then fails the test if a Vue app ended with warnings.
+ */
 export function cleanupFrameworks() {
   cleanup()
-  for (const { app, container } of [...mountedVue]) {
-    app.unmount()
-    container.remove()
+  const left: string[] = []
+  for (const entry of [...mountedVue]) {
+    try {
+      unmountVue(entry)
+    } catch (error) {
+      left.push(String(error))
+    }
   }
-  mountedVue.clear()
+  if (left.length > 0) throw new Error(left.join('\n'))
 }
