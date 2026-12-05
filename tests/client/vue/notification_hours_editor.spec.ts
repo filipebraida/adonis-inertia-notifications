@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (vue/src/NotificationPreferences.vue: the notification hours editor, behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
-import { KeepAlive, defineComponent, h, ref } from 'vue'
+import { KeepAlive, defineComponent, h, ref, shallowRef } from 'vue'
 
 import {
   getNotificationsClient,
@@ -155,6 +155,43 @@ test.group('Vue NotificationHoursEditor', (group) => {
     } finally {
       for (const undo of restore) undo()
     }
+  })
+
+  // Task 6 review (the twin of React's m1): fails if, after a hot reload
+  // (the old client destroyed, a new one started in the same task), a save
+  // the server answered with the day put back is judged against the old
+  // client's store, reset by its destroy(), and nothing is said.
+  test('after a hot reload, a save put back says it was not saved', async ({ assert }) => {
+    await boot()
+    const initial = shallowRef(digestTable())
+    const { container } = mountVue(() =>
+      h(NotificationsProvider, { page }, () =>
+        h(NotificationHoursEditor, { initial: initial.value })
+      )
+    )
+    await flush()
+    const before = container.querySelector('[data-inbox-hours]')
+    assert.isNotNull(before)
+
+    // In one task, as the app entry running again does: destroy, the page's
+    // props again (a new object), and the new client (boot() starts it
+    // before its first await).
+    getNotificationsClient()!.destroy()
+    initial.value = digestTable()
+    const second = await boot()
+    assert.strictEqual(container.querySelector('[data-inbox-hours]'), before)
+
+    const day = () => container.querySelector('[data-inbox-hours-day="saturday"]')!
+    fireEvent.click(day().querySelector('[data-inbox-hours-day-switch]')!)
+    await flush()
+    const post = second.calls.findIndex(({ req }) => req.method === 'post')
+    assert.isAtLeast(post, 0)
+    // Answered, but the server kept Saturday as it was.
+    await second.answer(post, ok(digestTable()))
+    assert.equal(
+      day().querySelector('[data-inbox-hours-day-error]')?.textContent,
+      'Your notification hours could not be saved.'
+    )
   })
 
   test('an app’s class and attributes go on the editor', async ({ assert }) => {

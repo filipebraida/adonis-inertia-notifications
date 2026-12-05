@@ -366,6 +366,36 @@ test.group('Vue server render and hydration', (group) => {
     run.unmount()
   })
 
+  // Task 6 review: fails if the frequency menu, hydrated on the server's
+  // value (marked `selected` in the markup, which hydration does not
+  // compare), keeps it when the live table brings another one.
+  test('the frequency menu after hydration shows the value the live table brings', async ({
+    assert,
+  }) => {
+    const page = { url: '/settings', props: { inbox: prop({ preferences: true }) } }
+    const initial = digestTable()
+    const tree = () =>
+      h(NotificationsProvider, { page, locale: 'en' }, () =>
+        h(NotificationPreferences, { initial })
+      )
+    const html = await renderVueToString(tree)
+    assert.match(html, /<option value="daily" selected/)
+    const { bindings } = boot(prop({ preferences: true }))
+    // The table read once hydrated says weekly (changed on another device).
+    bindings.respond((req) =>
+      req.url.startsWith(`${BASE}/preferences`)
+        ? ok(digestTable({ frequency: 'weekly' }))
+        : ok({ items: [], nextCursor: null, counts: counts(0, 0) })
+    )
+    const run = await hydrateVue(html, tree)
+    assert.deepEqual(run.warnings, [])
+    await flush()
+    await flush()
+    const menu = run.container.querySelector<HTMLSelectElement>('[data-inbox-frequency="billing"]')!
+    assert.equal(menu.value, 'weekly')
+    run.unmount()
+  })
+
   test('the standalone hours editor: server from initial, clean hydration', async ({ assert }) => {
     const page = { url: '/settings', props: { inbox: prop({ preferences: true }) } }
     const tree = () =>
