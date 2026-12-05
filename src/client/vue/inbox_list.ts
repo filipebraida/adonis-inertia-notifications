@@ -136,25 +136,33 @@ export function useSeenTracking(
   const elements = new Map<string, Element>()
   const watched = new Map<string, { element: Element; stop: () => void }>()
   const refs = new Map<string, (el: unknown) => void>()
+  /** Ids whose ref was last called with `null`: their row unmounted, unless a new one came. */
+  const unmounted = new Set<string>()
   let tracker: SeenTracker | null = null
   let queued = false
 
   const sync = () => {
     queued = false
     for (const [id, element] of elements) {
-      if (!element.isConnected) {
+      // Out of the document is not gone (a page under `<KeepAlive>`, a host
+      // taken out with its dialog): only a row whose ref said so leaves.
+      if (element.isConnected) unmounted.delete(id)
+      else if (unmounted.has(id)) {
         elements.delete(id)
         refs.delete(id)
+        unmounted.delete(id)
       }
     }
     for (const [id, entry] of watched) {
-      if (tracker && elements.get(id) === entry.element) continue
+      if (tracker && elements.get(id) === entry.element && entry.element.isConnected) continue
       entry.stop()
       watched.delete(id)
     }
     if (!tracker) return
     for (const [id, element] of elements) {
-      if (!watched.has(id)) watched.set(id, { element, stop: tracker.observe(element, id) })
+      if (element.isConnected && !watched.has(id)) {
+        watched.set(id, { element, stop: tracker.observe(element, id) })
+      }
     }
   }
   const schedule = () => {
@@ -190,6 +198,8 @@ export function useSeenTracking(
           // Called on every patch: the same element changes nothing.
           if (elements.get(id) === el) return
           elements.set(id, el)
+        } else {
+          unmounted.add(id)
         }
         schedule()
       }
