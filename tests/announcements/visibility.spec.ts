@@ -275,6 +275,69 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(calls, ['everyone'])
   })
 
+  // Final re-review m-8 (the sweep path of Final review A, m-9). Fails if
+  // `inbox:unsnooze` (`wakeAll`) builds the scope for each woken row (one
+  // round of predicates per row) instead of once per owner.
+  test('a sweep builds one scope per owner for its arrivals', async ({ assert }) => {
+    const { manager, publish, setNow } = await setup()
+    await publish('for everyone in the audience', { audience: 'everyone' })
+    const arrived: string[] = []
+    manager.setBroadcaster({
+      arrived: (target) => {
+        arrived.push(target.id)
+      },
+      changed() {},
+    })
+    const you: NotifiableRef = { type: 'users', id: '2', tenantId: null }
+    for (const who of [me, you]) {
+      const ids: string[] = []
+      for (const title of ['a', 'b', 'c']) {
+        ids.push((await manager.store(who, InboxMessage.make(title).type('test')))!.id)
+      }
+      await manager.snooze(who, ids, new Date(T0 + 60_000))
+    }
+    setNow(T0 + 120_000)
+    calls.length = 0
+    arrived.length = 0
+    assert.equal(await manager.wakeAll(), 6)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.lengthOf(arrived, 6)
+    assert.deepEqual(calls, ['everyone', 'everyone'])
+  })
+
+  // Final re-review m-8. Fails if a scope build that failed in a sweep is
+  // kept for the owner's later arrivals (each then counted with nothing),
+  // instead of being tried again.
+  test('a sweep tries a failed scope build again for the next arrival', async ({ assert }) => {
+    const { manager, publish, setNow } = await setup()
+    await publish('for everyone')
+    const arrived: string[] = []
+    manager.setBroadcaster({
+      arrived: (_target, msg) => {
+        arrived.push(msg.id)
+      },
+      changed() {},
+    })
+    const ids: string[] = []
+    for (const title of ['a', 'b']) {
+      ids.push((await manager.store(me, InboxMessage.make(title).type('test')))!.id)
+    }
+    await manager.snooze(me, ids, new Date(T0 + 60_000))
+    setNow(T0 + 120_000)
+    arrived.length = 0
+    const scopeFor = manager.announcements.scopeFor.bind(manager.announcements)
+    let builds = 0
+    manager.announcements.scopeFor = async (...args) => {
+      builds++
+      if (builds === 1) throw new Error('the first build fails')
+      return scopeFor(...args)
+    }
+    assert.equal(await manager.wakeAll(), 2)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(builds, 2)
+    assert.lengthOf(arrived, 1)
+  })
+
   // Final review A, m-13. Fails if the counts of an arrival that fail to
   // read are logged with the driver's error as it is: its message carries
   // the statement with its bindings, the stored audiences among them.
