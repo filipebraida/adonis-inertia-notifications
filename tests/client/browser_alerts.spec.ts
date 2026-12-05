@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import * as workerThreads from 'node:worker_threads'
 
@@ -1132,11 +1132,12 @@ test.group('browser alerts | teardown (fix round 1)', () => {
     const dir = fileURLToPath(await scratchDir('alerts-ssr'))
     const script = join(dir, 'ssr.ts')
     const root = fileURLToPath(BASE_URL)
+    // An import takes a URL: a Windows path (D:\\...) reads as a "d:" scheme.
     await writeFile(
       script,
       `
-const { initNotifications } = await import(${JSON.stringify(join(root, 'src/client/core/init.ts'))})
-const alerts = await import(${JSON.stringify(join(root, 'src/client/core/browser_alerts.ts'))})
+const { initNotifications } = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/core/init.ts')).href)})
+const alerts = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/core/browser_alerts.ts')).href)})
 const bindings = {
   onFlash: () => () => {}, onPage: () => () => {}, onHttpResponse: () => () => {},
   onHttpException: () => () => {}, onRequestFailure: () => () => {},

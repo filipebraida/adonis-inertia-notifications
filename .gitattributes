@@ -1,0 +1,3 @@
+# One line ending everywhere: the tests compare files byte for byte
+# (stubs, documentation mirrors), and a Windows checkout would get CRLF.
+* text=auto eol=lf

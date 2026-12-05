@@ -632,7 +632,9 @@ test.group('Inbox store | snooze wake timer, backoff and recovery', () => {
     const waits = await gaps(ctx, 20 * 60_000, 5_000)
     assert.deepEqual(waits.slice(0, 6), [5_000, 10_000, 20_000, 40_000, 80_000, 160_000])
     assert.isTrue(waits.slice(6).every((w) => w === 300_000))
-  })
+    // 240 steps of a fake clock: a quarter of a second here, past the default
+    // 2 s on a Windows runner under coverage.
+  }).timeout(10_000)
 
   // Fails if the backoff outlives what it was for: a wakeAt back in the future, or a
   // wake that brought a row back, must not wait.
