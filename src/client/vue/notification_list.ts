@@ -234,17 +234,21 @@ export const NotificationList = defineComponent({
     const written = shallowRef<WrittenUrl | null>(null)
     const url = computed(() => pageUrl(location.value, snapshot?.url, written.value))
 
-    // Equal starts keep the first one: an inline `initial` object, rendered
-    // again, does not start the view over (`sameStart`).
-    let held: ListPageStart | null = null
-    const start = computed(() => {
-      const next = listPageStart({
+    // The scope the url asks for follows the url; the view's start is held:
+    // equal starts keep the first one, so an inline `initial` object
+    // rendered again does not start the view over (`sameStart`).
+    const fresh = computed(() =>
+      listPageStart({
         given: props.initial,
         url: url.value,
         syncUrl: props.syncUrl,
         pageName: props.pageName,
         shared: shared.value,
       })
+    )
+    let held: ListPageStart | null = null
+    const start = computed(() => {
+      const next = fresh.value
       if (held !== null && sameStart(held, next)) return held
       return (held = next)
     })
@@ -342,6 +346,10 @@ export const NotificationList = defineComponent({
         onWritten: (next) => {
           written.value = next
           readLocation()
+          // Inertia writes the history entry a moment later (history
+          // encryption): read the address again one task after, rather
+          // than wait for a render that may not come.
+          if (next !== null) laterRead()
         },
       })
     )
@@ -350,6 +358,14 @@ export const NotificationList = defineComponent({
     // activation) to its unmount (or a deactivation). Every listener on the
     // window, the claim on failed actions and the focus keeper live there.
     const live = ref(false)
+    let laterTimer: ReturnType<typeof setTimeout> | undefined
+    const laterRead = () => {
+      clearTimeout(laterTimer)
+      laterTimer = setTimeout(() => {
+        laterTimer = undefined
+        if (live.value) readLocation()
+      })
+    }
     onMounted(() => {
       hydrated.value = true
       readLocation()
@@ -360,10 +376,16 @@ export const NotificationList = defineComponent({
       const element = root.value
       const stopFocus = element ? keepFocus(element) : () => {}
       // Inertia's page event: a visit to this page again (`preserveState`)
-      // may have moved the address bar.
-      const offPage = bindings.value.onPage(() => readLocation())
+      // may have moved the address bar. On the current client's bindings (a
+      // hot reload brings new ones).
+      const offPage = watch(
+        bindings,
+        (current, _previous, onCleanup) => onCleanup(current.onPage(() => readLocation())),
+        { immediate: true, flush: 'sync' }
+      )
       return () => {
         live.value = false
+        clearTimeout(laterTimer)
         stopFocus()
         offPage()
       }
@@ -383,9 +405,9 @@ export const NotificationList = defineComponent({
     // already shows (or loads) it. The header's fallback, which runs first,
     // loads the same scope, so a stale link costs one request.
     watch(
-      [live, state.ready, () => start.value.wantedKey, controller],
+      [live, state.ready, () => fresh.value.wantedKey, controller],
       ([on]) => {
-        if (on) controller.value.loadScope(start.value.wanted)
+        if (on) controller.value.loadScope(fresh.value.wanted)
       },
       { flush: 'post' }
     )
