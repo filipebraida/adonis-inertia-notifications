@@ -21,7 +21,8 @@ import { markupOf } from './dom.ts'
  * run once per framework through the driver: every scenario of
  * `tests/client/react/notification_hours_editor.spec.tsx`. A time field
  * gets the `input` event a browser sends while the user types (React's
- * `onChange` is that event; Vue listens to `input`).
+ * `onChange` is that event and `change`; Vue listens to both, `change` only
+ * when it brings another value than the one shown).
  */
 
 interface Call {
@@ -134,6 +135,38 @@ function teardown() {
 }
 
 function editorScenarios(fw: Framework) {
+  // Task 6 review m2: fails if a field that sends only `change` (a picker
+  // that commits that way) is not an edit, or if the `change` a browser
+  // sends after the `input` of the same value saves (or waits) again.
+  test(`${fw.name}: a time field that sends only change is saved; the change after an input adds nothing`, async ({
+    assert,
+  }) => {
+    const { ends, posts, calls, answer } = await editor(fw, digestTable())
+    await fw.act(() => {
+      fireEvent.change(ends('monday')[0], { target: { value: '16:00' } })
+    })
+    assert.equal(ends('monday')[0].value, '16:00')
+    await fw.act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 1)
+    assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-16:00'] } })
+    await answer(
+      calls.indexOf(posts()[0]),
+      ok(digestTable({ notificationHours: hours({ monday: ['09:00-16:00'] }) }))
+    )
+
+    await fw.act(() => {
+      type(ends('monday')[0], '15:00')
+    })
+    await fw.act(() => {
+      fireEvent.change(ends('monday')[0])
+    })
+    await fw.act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 2)
+    assert.deepEqual(hoursBody(posts()[1].req.data), { days: { monday: ['09:00-15:00'] } })
+    await fw.act(async () => await tick(TYPED_SAVE_DELAY_MS + 50))
+    assert.lengthOf(posts(), 2)
+  })
+
   // A feature that is off is an absent key: fails if the editor shows for
   // an older server or an app without notification hours.
   test(`${fw.name}: renders nothing without notificationHours in the table, or without preferences`, async ({

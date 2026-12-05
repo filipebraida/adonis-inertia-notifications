@@ -225,7 +225,7 @@ copyright (c) Protone Media B.V.:
   (`notification_list.ts`, its `vue/src/NotificationList.vue`), and the
   preferences table with its `category`, `group`, `channel` and `empty`
   slots, the push device section and the notification hours editor with
-  its time fields on `input` (`notification_preferences.ts`,
+  its time fields on `input` and `change` (`notification_preferences.ts`,
   `notification_hours_editor.ts`, `use_preferences.ts` and `use_push.ts`,
   its `vue/src/NotificationPreferences.vue`, `usePreferences.ts` and
   `usePush.ts`);

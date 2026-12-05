@@ -13,12 +13,13 @@ import { NotificationHoursEditor, NotificationsProvider } from '../../../src/cli
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
-import { digestTable } from '../react/digest_fixtures.ts'
+import { digestTable, hours } from '../react/digest_fixtures.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
 /**
- * What only Vue has: the time fields answer the `input` event (Vue's
- * `@input`, where React's `onChange` is that same event), `<KeepAlive>`,
+ * What only Vue has: the time fields answer the `input` event, and
+ * `change` only with another value than the one shown (React's `onChange`
+ * takes both, deduplicated), `<KeepAlive>`,
  * and an app's attributes. Everything else is in
  * `tests/client/parity/notification_hours_editor.spec.ts`.
  */
@@ -60,9 +61,11 @@ test.group('Vue NotificationHoursEditor', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Fails if a time field waits for `change` (sent only on blur by some
-  // browsers) instead of reacting to each `input`.
-  test('a time field answers input, not change', async ({ assert }) => {
+  // Task 6 review m2 (was "answers input, not change"): fails if a time
+  // field waits for `change` instead of reacting to each `input`, if a lone
+  // `change` with another value (a picker that commits that way) is no
+  // edit, or if a `change` with the value shown sends or waits again.
+  test('a time field answers input, and change only with another value', async ({ assert }) => {
     const { posts, answer } = await boot()
     const { container } = mountVue(() =>
       h(NotificationsProvider, { page }, () => h(NotificationHoursEditor))
@@ -70,11 +73,11 @@ test.group('Vue NotificationHoursEditor', (group) => {
     await flush()
     await answer(0, ok(digestTable()))
     const field = end(container)
-    field.value = '16:00'
+    // The value shown, in a change event: nothing to edit.
     fireEvent.change(field)
     await tick(TYPED_SAVE_DELAY_MS + 50)
-    // A change event alone is no edit: nothing waits, nothing is sent.
     assert.lengthOf(posts(), 0)
+
     fireEvent.input(field, { target: { value: '16:00' } })
     await flush()
     assert.equal(field.value, '16:00')
@@ -84,7 +87,18 @@ test.group('Vue NotificationHoursEditor', (group) => {
     fireEvent.change(field)
     await tick(TYPED_SAVE_DELAY_MS + 50)
     assert.lengthOf(posts(), 1)
-  })
+    await answer(1, ok(digestTable({ notificationHours: hours({ monday: ['09:00-16:00'] }) })))
+
+    // A lone change with another value is an edit, saved after the pause.
+    fireEvent.change(field, { target: { value: '15:00' } })
+    await flush()
+    assert.equal(field.value, '15:00')
+    await tick(TYPED_SAVE_DELAY_MS + 50)
+    assert.lengthOf(posts(), 2)
+    assert.deepEqual((posts()[1].req.data as { notificationHours: unknown }).notificationHours, {
+      days: { monday: ['09:00-15:00'] },
+    })
+  }).timeout(8000)
 
   // Fails if a kept editor still listens to the page while away, or loses what waits.
   test('KeepAlive: leaving sends what waits; away, the page events do nothing', async ({

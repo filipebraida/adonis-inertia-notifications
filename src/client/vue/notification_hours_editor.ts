@@ -292,11 +292,12 @@ export const HoursEditor = defineComponent({
             const describe = (more: string | false) =>
               [dayError && dayIds.error, more].filter(Boolean).join(' ') || undefined
             const last = index === day.ranges.length - 1
-            const field = (edge: 'start' | 'end') =>
-              h('input', {
+            const field = (edge: 'start' | 'end') => {
+              const shownValue = edge === 'start' ? range.start : range.end
+              return h('input', {
                 'type': 'time',
                 'required': true,
-                'value': edge === 'start' ? range.start : range.end,
+                'value': shownValue,
                 'aria-label': edge === 'start' ? range.startLabel : range.endLabel,
                 'aria-invalid': dayError !== null || undefined,
                 'aria-describedby': describe(edge === 'end' && extra && endTextId),
@@ -304,7 +305,16 @@ export const HoursEditor = defineComponent({
                 'class': cn(styles.preferencesControlClass, classes.time),
                 'onInput': (event: Event) =>
                   edit(day.day, setRange(shown, day.day, index, { [edge]: valueOf(event) }), true),
+                // React's onChange also takes `change` (a picker may send it
+                // alone); the one a browser sends after the `input` of the
+                // same value is no edit, or the save would wait again.
+                'onChange': (event: Event) => {
+                  const value = valueOf(event)
+                  if (value === shownValue) return
+                  edit(day.day, setRange(shown, day.day, index, { [edge]: value }), true)
+                },
               })
+            }
             return h(
               'div',
               {
