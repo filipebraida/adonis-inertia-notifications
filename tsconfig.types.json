@@ -20,5 +20,13 @@
     }
   },
   "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
-  "exclude": ["build", "node_modules", "coverage", "playground", "examples"]
+  // The Vue templates are vue-tsc's (tests/types/vue_templates/tsconfig.json).
+  "exclude": [
+    "build",
+    "node_modules",
+    "coverage",
+    "playground",
+    "examples",
+    "tests/types/vue_templates"
+  ]
 }

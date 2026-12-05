@@ -148,7 +148,7 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   the same exported names (a test keeps the two lists equal; the types
   differ only by `VueIconResolver` in place of `ReactIconResolver` and the
   composables' return types `UseNotifications`, `UseToasts` and
-  `UseNotificationLabels`):
+  `UseNotificationLabels`, and the `item` slot's payload `ItemSlotProps`):
   `<NotificationsProvider>`, `<Toaster>`, `<NotificationCenter>`,
   `<NotificationList>`, `<NotificationPreferences>`, `<PushDevices>`,
   `<NotificationHoursEditor>`, the building blocks (`<NotificationItem>`,

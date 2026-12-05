@@ -73,6 +73,7 @@ buttons.
 | `inertia/root.ts`                        | `<NotificationsProvider>` around the app and `<Toaster>`, with the labels and locale of a ref    |
 | `inertia/labels.ts`                      | The pt-BR texts; `inertia/components/locale_switch.vue` switches without a reload                |
 | `inertia/layouts/app.vue`                | `<NotificationCenter href="/notifications">`                                                    |
+| `inertia/components/peek_center.vue`     | A second bell: slots `#trigger` and `#item`, `@item-click.prevent`, `@action`, `v-model:open`   |
 | `inertia/pages/notifications.vue`        | `<NotificationList :initial>` from `inbox.page(ctx)`                                             |
 | `inertia/pages/settings/notifications.vue` | `<NotificationPreferences>` and `<NotificationHoursEditor>`                                     |
 | `app/middleware/inertia_middleware.ts`   | `shareInbox(ctx)`, `flashToasts(ctx)`, the locale and time zone cookies                          |

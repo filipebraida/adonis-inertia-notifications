@@ -13,9 +13,17 @@
     "jsxImportSource": "vue",
     "types": [],
     "paths": {
-      "adonis-inertia-notifications/vue": ["../../../src/client/vue/index.ts"]
+      "adonis-inertia-notifications/vue": ["../../../src/client/vue/index.ts"],
+      // The library's Vue, also for the example's files (its own install may differ).
+      "vue": ["../../../node_modules/vue"]
     }
   },
   "vueCompilerOptions": { "strictTemplates": true },
-  "include": ["./*.vue"]
+  // The example's components that use only the package (README mirrors).
+  "include": [
+    "./*.vue",
+    "./*.d.ts",
+    "../../../examples/vue/inertia/components/unread_summary.vue",
+    "../../../examples/vue/inertia/components/peek_center.vue"
+  ]
 }

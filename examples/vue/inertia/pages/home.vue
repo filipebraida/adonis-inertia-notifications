@@ -4,6 +4,7 @@ import { usePage } from '@inertiajs/vue3'
 import Page from '~/components/page.vue'
 import AppLayout from '~/layouts/app.vue'
 import UnreadSummary from '~/components/unread_summary.vue'
+import PeekCenter from '~/components/peek_center.vue'
 
 defineOptions({ layout: AppLayout })
 defineProps<{ canSignIn: boolean }>()
@@ -26,6 +27,10 @@ const page = usePage()
     <section v-if="page.props.user" class="panel">
       <h2 class="section__title">Built with the composables</h2>
       <UnreadSummary />
+    </section>
+    <section v-if="page.props.user" class="panel">
+      <h2 class="section__title">Built with slots and events</h2>
+      <PeekCenter />
     </section>
     <section v-else class="panel">
       <p v-if="canSignIn">Development sign-in (this route answers 404 in production):</p>
