@@ -52,10 +52,22 @@ jobs:
       - name: Install
         run: npm install
 
-      - name: Publish to npm via Trusted Publishing
+      # Publishes through Trusted Publishing (OIDC, no token), set up for this
+      # repository and this workflow on npmjs.com. A version already on npm is
+      # skipped, so a release published by hand (0.1.0, before the package
+      # existed and Trusted Publishing could be set up) still gets its checks
+      # and its GitHub release from the tag.
+      - name: Publish to npm
         env:
           NPM_TAG: ${{ steps.tag.outputs.npm_tag }}
-        run: npm publish --access public --provenance --tag "$NPM_TAG"
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm: not publishing it again."
+          else
+            npm publish --access public --provenance --tag "$NPM_TAG"
+          fi
 
       - name: Create GitHub release
         env:

@@ -8,7 +8,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "pack:lib": "pnpm --dir ../.. build && pnpm --dir ../.. pack --pack-destination examples/vue",
+    "pack:lib": "pnpm --dir ../.. build && pnpm --dir ../.. pack --out examples/vue/adonis-inertia-notifications.tgz",
     "setup": "node -e \"fs.mkdirSync('tmp',{recursive:true});fs.existsSync('.env')||fs.copyFileSync('.env.example','.env')\" && node ace generate:key && node ace migration:fresh --seed",
     "start": "node bin/server.js",
     "build": "node ace build",
@@ -85,7 +85,7 @@
     "@tuyau/core": "1.3.1",
     "@vinejs/vine": "4.4.0",
     "@vue/server-renderer": "3.5.47",
-    "adonis-inertia-notifications": "file:adonis-inertia-notifications-0.0.0.tgz",
+    "adonis-inertia-notifications": "file:adonis-inertia-notifications.tgz",
     "better-sqlite3": "13.2.0",
     "edge.js": "6.5.2",
     "luxon": "3.7.2",

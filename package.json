@@ -1,7 +1,7 @@
 {
   "name": "adonis-inertia-notifications",
   "description": "In-app notifications inbox and toasts for AdonisJS and Inertia.js, delivered through Facteur",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -73,7 +73,6 @@
     "postcompile": "npm run copy:templates",
     "copy:templates": "copyfiles \"stubs/**/*.stub\" \"src/push/worker.js\" build",
     "build": "npm run compile",
-    "release": "release-it",
     "version": "npm run build",
     "prepublishOnly": "npm run build",
     "test:pg": "cross-env DB=pg npm run quick:test",
@@ -160,30 +159,6 @@
   "publishConfig": {
     "access": "public"
   },
-  "release-it": {
-    "git": {
-      "requireCleanWorkingDir": true,
-      "requireUpstream": true,
-      "commitMessage": "chore(release): ${version}",
-      "tagAnnotation": "v${version}",
-      "push": true,
-      "tagName": "v${version}"
-    },
-    "github": {
-      "release": true
-    },
-    "npm": {
-      "publish": true,
-      "skipChecks": true
-    },
-    "plugins": {
-      "@release-it/conventional-changelog": {
-        "preset": {
-          "name": "angular"
-        }
-      }
-    }
-  },
   "c8": {
     "reporter": [
       "text",
@@ -217,7 +192,6 @@
     "@japa/assert": "^4.2.0",
     "@japa/runner": "^5.4.0",
     "@poppinss/ts-exec": "^1.5.2",
-    "@release-it/conventional-changelog": "^10.0.6",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/luxon": "^3.7.6",
@@ -237,7 +211,6 @@
     "prettier": "^3.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "release-it": "^19.2.4",
     "supertest": "^7.3.2",
     "tempura": "0.4.1",
     "tsdown": "^0.22.14",

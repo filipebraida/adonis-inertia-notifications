@@ -98,16 +98,15 @@ Status em 2026-12-01 (pré-0.1.0). Os commits sem prefixo são do pacote; os com
 
 ## Como lançar a 0.1.0
 
-No pacote:
+No pacote (refeito em 05/12/2026: a publicação é pelo workflow `release.yml`, o `release-it` saiu):
 
-1. Revisar e fazer o merge de `feat/kit-adoption` em `main`.
-2. Criar o repo público `github.com/filipebraida/adonis-inertia-notifications`, o mesmo de `repository`/`homepage`/`bugs` no `package.json`. Depois, `git remote add origin ...` e push de `main`.
-3. Conferir que o nome está livre (`npm view adonis-inertia-notifications` dá 404), fazer `npm login` (com 2FA, se ativo) e confirmar com `npm whoami`.
-4. Criar o `CHANGELOG.md` com uma entrada curta, `## 0.1.0` (primeira versão), e commitar. O arquivo antigo, só com "Unreleased", foi removido na revisão da documentação (05/12/2026); o plugin não escreve o arquivo.
-5. Com a árvore limpa, rodar `pnpm test && pnpm test:pg && pnpm typecheck && pnpm build` e `npm pack --dry-run`. O `test:pg` precisa de um Postgres (variáveis `PG_*`). O esperado são 74 arquivos e uns 75 kB: `build/` e os stubs, sem `tests/`, `bin/` ou `playground/`.
-6. Exportar `GITHUB_TOKEN` para a release no GitHub (sem ele, o `release-it` abre o formulário no navegador).
-7. Rodar `pnpm release 0.1.0`, com a versão explícita. Ele faz o bump, o commit `chore(release): 0.1.0`, a tag `v0.1.0`, o push, o `npm publish` (público) e a release no GitHub.
-8. Conferir com `npm view adonis-inertia-notifications version`, que deve dar `0.1.0`.
+1. A `main` está no GitHub, como branch padrão; `feat/kit-adoption` foi renomeada para ela.
+2. O nome está livre no npm (`npm view adonis-inertia-notifications` dá 404).
+3. Primeira publicação à mão (o Trusted Publishing só se configura num pacote que já existe): `npm login` e `npm publish --access public` na `main` limpa, depois de `pnpm build`.
+4. Versão `0.1.0` no `package.json` e entrada `## 0.1.0` no `CHANGELOG.md`, commitadas.
+5. Enviar a `main` e a tag `v0.1.0`. O workflow roda todas as checagens (Linux, Windows, Postgres, MySQL), vê que a versão já está no npm e não publica de novo, e cria a release no GitHub.
+6. Conferir com `npm view adonis-inertia-notifications version`.
+7. No npmjs.com, em Packages → adonis-inertia-notifications → Settings → Trusted publishing: GitHub Actions, repositório `filipebraida/adonis-inertia-notifications`, workflow `release.yml`. Da 0.1.1 em diante, a tag publica sozinha, com atestado de origem.
 
 No kit:
 
