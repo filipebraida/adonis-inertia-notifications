@@ -28,7 +28,7 @@ export default class InvoicePaidNotification extends Notification<User, { invoic
     const { invoice } = this.params
     return InboxMessage.make('Invoice {number} was paid', { number: invoice.number })
       .body('Paid by card.')
-      .url(`/invoices/${invoice.id}`)
+      .toRoute('invoices.show', { id: invoice.id })
       .action(ToastAction.make('Send receipt').post(`/invoices/${invoice.id}/receipt`))
       .icon('receipt')
       .from(this)
@@ -53,38 +53,55 @@ And the bell goes in your layout.
 **React**
 
 ```tsx
+// inertia/layouts/app.tsx
+import type { ReactNode } from 'react'
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
 
-;<NotificationCenter href="/notifications" />
+export default function AppLayout({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <header>
+        <NotificationCenter href="/notifications" />
+      </header>
+      <main>{children}</main>
+    </>
+  )
+}
 ```
 
 **Vue**
 
 ```vue
+<!-- inertia/layouts/app.vue -->
 <script setup lang="ts">
 import { NotificationCenter } from 'adonis-inertia-notifications/vue'
 </script>
 
 <template>
-  <NotificationCenter href="/notifications" />
+  <header>
+    <NotificationCenter href="/notifications" />
+  </header>
+  <main>
+    <slot />
+  </main>
 </template>
 ```
 
 ## What it does
 
-| Feature | What you get | Page |
-| --- | --- | --- |
-| Inbox | A list per user (and tenant) with unread and unseen counts, read, archive, delete and actions on each item | [Sending](docs/sending.md) |
-| Toasts | `ctx.toast` in controllers; they survive redirects and also answer `fetch` requests | [Sending](docs/sending.md#show-a-toast-from-the-server-ctxtoast) |
-| Ready-made components | `<NotificationCenter>` (the bell), `<NotificationList>` (the page) and `<Toaster>`, in React and Vue, with keyboard and screen reader support | [Components](docs/components.md) |
-| Your own interface | Hooks (React) and composables (Vue) with the same data the components use | [Custom UI](docs/custom-ui.md) |
-| Item lifecycle | Replace an item, send only once, collapse a burst into "Sophie and 3 others", throttle a category, snooze, mute a thread | [Item lifecycle](docs/item-lifecycle.md) |
-| Preferences and pause | Each user chooses what reaches them, per category and channel, and can pause everything for a while | [Preferences and pause](docs/preferences-and-pause.md) |
-| Digests and hours | Mail in an hourly, daily or weekly digest; hours in which a user accepts notifications; mail only if still unread | [Digests and hours](docs/digests-and-hours.md) |
-| Announcements | One message for everyone or for an audience, without one row per user | [Announcements](docs/announcements.md) |
-| Realtime | Arrivals without a reload, through `@adonisjs/transmit` | [Realtime](docs/realtime.md) |
-| Browser alerts and web push | System notifications with the tab open, and push with the site closed | [Web push](docs/web-push.md) |
-| Translations and icons | Texts stored as keys and translated for each reader; every label and icon can be replaced | [Translations and icons](docs/translations-and-icons.md) |
+| Feature                     | What you get                                                                                                                                  | Page                                                             |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Inbox                       | A list per user (and tenant) with unread and unseen counts, read, archive, delete and actions on each item                                    | [Sending](docs/sending.md)                                       |
+| Toasts                      | `ctx.toast` in controllers; they survive redirects and also answer `fetch` requests                                                           | [Sending](docs/sending.md#show-a-toast-from-the-server-ctxtoast) |
+| Ready-made components       | `<NotificationCenter>` (the bell), `<NotificationList>` (the page) and `<Toaster>`, in React and Vue, with keyboard and screen reader support | [Components](docs/components.md)                                 |
+| Your own interface          | Hooks (React) and composables (Vue) with the same data the components use                                                                     | [Custom UI](docs/custom-ui.md)                                   |
+| Item lifecycle              | Replace an item, send only once, collapse a burst into "Sophie and 3 others", throttle a category, snooze, mute a thread                      | [Item lifecycle](docs/item-lifecycle.md)                         |
+| Preferences and pause       | Each user chooses what reaches them, per category and channel, and can pause everything for a while                                           | [Preferences and pause](docs/preferences-and-pause.md)           |
+| Digests and hours           | Mail in an hourly, daily or weekly digest; hours in which a user accepts notifications; mail only if still unread                             | [Digests and hours](docs/digests-and-hours.md)                   |
+| Announcements               | One message for everyone or for an audience, without one row per user                                                                         | [Announcements](docs/announcements.md)                           |
+| Realtime                    | Arrivals without a reload, through `@adonisjs/transmit`                                                                                       | [Realtime](docs/realtime.md)                                     |
+| Browser alerts and web push | System notifications with the tab open, and push with the site closed                                                                         | [Web push](docs/web-push.md)                                     |
+| Translations and icons      | Texts stored as keys and translated for each reader; every label and icon can be replaced                                                     | [Translations and icons](docs/translations-and-icons.md)         |
 
 Everything after the inbox and the toasts is optional and off until you
 configure it.

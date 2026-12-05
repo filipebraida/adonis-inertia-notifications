@@ -57,9 +57,20 @@ createInertiaApp({
 ```
 
 ```tsx
+// inertia/layouts/app.tsx
+import type { ReactNode } from 'react'
 import { NotificationCenter } from 'adonis-inertia-notifications/react'
 
-;<NotificationCenter href="/notifications" />
+export default function AppLayout({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <header>
+        <NotificationCenter href="/notifications" />
+      </header>
+      <main>{children}</main>
+    </>
+  )
+}
 ```
 
 **Vue**

@@ -32,7 +32,7 @@ export default class InvoicePaidNotification extends Notification<User, { invoic
     return InboxMessage.make('Invoice {number} was paid', { number: invoice.number })
       .body('The money is in your account.')
       .category('billing')
-      .url(`/invoices/${invoice.id}`)
+      .toRoute('invoices.show', { id: invoice.id })
       .action(ToastAction.make('Download').url(`/invoices/${invoice.id}/pdf`).external())
       .from(this)
   }
@@ -63,7 +63,7 @@ you can chain them.
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `InboxMessage.make(title, values?)`     | The title (a translation key or literal text) and the values of its ICU `{name}` placeholders.                                                                                    |
 | `.body(text, values?)`                  | Secondary text. Same rules as the title.                                                                                                                                          |
-| `.url(href)`                            | Where the item leads when clicked (through `GET /_notifications/:id/open`).                                                                                                       |
+| `.url(href)` | Where the item leads when clicked (through `GET /_notifications/:id/open`): a path of your site (`/invoices/1`, starting with `/`), another site (`https://…`), `mailto:` or `tel:`. See [Which URLs are allowed](#which-urls-are-allowed). |
 | `.toRoute(name, params?, { qs }?)`      | Like `.url()`, from a route name. See [Link to a route](#link-to-a-route).                                                                                                       |
 | `.action(ToastAction)` / `.actions([])` | Buttons on the item. See [Add buttons](#add-buttons-toastaction).                                                                                                                 |
 | `.icon(name)`                           | An icon name. The client resolves it to an icon.                                                                                                                                  |
