@@ -100,34 +100,61 @@ test.group('Vue NotificationHoursEditor', (group) => {
     })
   }).timeout(8000)
 
-  // Fails if a kept editor still listens to the page while away, or loses what waits.
-  test('KeepAlive: leaving sends what waits; away, the page events do nothing', async ({
+  // Fails if a kept editor still listens to the page while away (Task 6
+  // review m3: the listeners themselves are checked, since deactivating
+  // already sent what waited), or loses what waits.
+  test('KeepAlive: leaving sends what waits; away, the editor does not listen to the page', async ({
     assert,
   }) => {
     const { posts, answer } = await boot()
-    const shown = ref(true)
-    const Other = defineComponent({ setup: () => () => h('p', 'other') })
-    const { container } = mountVue(() =>
-      h(NotificationsProvider, { page }, () =>
-        h(KeepAlive, null, [shown.value ? h(NotificationHoursEditor) : h(Other)])
+    // Every page listener added and not removed yet.
+    const live = new Set<unknown>()
+    const spy = (target: EventTarget) => {
+      const add = target.addEventListener.bind(target)
+      const remove = target.removeEventListener.bind(target)
+      target.addEventListener = (type: string, fn: any, options?: any) => {
+        if (type === 'pagehide' || type === 'visibilitychange') live.add(fn)
+        add(type, fn, options)
+      }
+      target.removeEventListener = (type: string, fn: any, options?: any) => {
+        if (type === 'pagehide' || type === 'visibilitychange') live.delete(fn)
+        remove(type, fn, options)
+      }
+      return () => {
+        target.addEventListener = add
+        target.removeEventListener = remove
+      }
+    }
+    const restore = [spy(window), spy(document)]
+    try {
+      const shown = ref(true)
+      const Other = defineComponent({ setup: () => () => h('p', 'other') })
+      const { container } = mountVue(() =>
+        h(NotificationsProvider, { page }, () =>
+          h(KeepAlive, null, [shown.value ? h(NotificationHoursEditor) : h(Other)])
+        )
       )
-    )
-    await flush()
-    await answer(0, ok(digestTable()))
-    fireEvent.input(end(container), { target: { value: '16:00' } })
-    await flush()
-    assert.lengthOf(posts(), 0)
-    shown.value = false
-    await flush()
-    assert.lengthOf(posts(), 1)
-    assert.deepEqual((posts()[0].req.data as { notificationHours: unknown }).notificationHours, {
-      days: { monday: ['09:00-16:00'] },
-    })
-    window.dispatchEvent(new window.Event('pagehide'))
-    assert.lengthOf(posts(), 1)
-    shown.value = true
-    await flush()
-    assert.isNotNull(container.querySelector('[data-inbox-hours]'))
+      await flush()
+      await answer(0, ok(digestTable()))
+      assert.equal(live.size, 2)
+      fireEvent.input(end(container), { target: { value: '16:00' } })
+      await flush()
+      assert.lengthOf(posts(), 0)
+      shown.value = false
+      await flush()
+      assert.lengthOf(posts(), 1)
+      assert.deepEqual((posts()[0].req.data as { notificationHours: unknown }).notificationHours, {
+        days: { monday: ['09:00-16:00'] },
+      })
+      // Away: neither the pagehide nor the visibilitychange listener is left.
+      assert.equal(live.size, 0)
+      shown.value = true
+      await flush()
+      assert.isNotNull(container.querySelector('[data-inbox-hours]'))
+      assert.equal(live.size, 2)
+    } finally {
+      for (const undo of restore) undo()
+    }
   })
 
   test('an app’s class and attributes go on the editor', async ({ assert }) => {
