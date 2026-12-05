@@ -20,6 +20,7 @@ import {
   initNotifications as initCore,
 } from '../../../src/client/core/init.ts'
 import { MISSING_INIT } from '../../../src/client/core/client_stores.ts'
+import { serverViewState } from '../../../src/client/core/inbox_store.ts'
 import {
   NotificationsProvider,
   Toaster,
@@ -329,6 +330,24 @@ test.group('Vue composables', (group) => {
       seen!.items.value.map((i) => i.id),
       [ID2]
     )
+  })
+
+  // Final review B m8: `useNotifications` and `usePush` make one ref per key of
+  // the first snapshot they read. Fails if a state gains a key that one of
+  // its snapshots lacks (an optional key): a composable that started from
+  // that snapshot would never have the field.
+  test('every snapshot a composable may start from has the same keys', ({ assert }) => {
+    const { client } = boot()
+    const keys = (state: object) => Object.keys(state).sort()
+    const view = client.inbox.view('keys')
+    const live = keys(view.store.getSnapshot())
+    assert.deepEqual(keys(view.store.getServerSnapshot()), live)
+    assert.deepEqual(keys(serverViewState({})), live)
+    assert.deepEqual(keys(serverViewState({ items: [item(ID1)], nextCursor: null })), live)
+    const shared = client.inbox.store
+    assert.deepEqual(keys(shared.getServerSnapshot()), keys(shared.getSnapshot()))
+    const push = client.push
+    assert.deepEqual(keys(push.getServerSnapshot()), keys(push.getSnapshot()))
   })
 
   test('useToasts lists the toasts and drops a dismissed one', async ({ assert }) => {
