@@ -16,7 +16,8 @@ const DATABASE_FIELDS = [
 ] as const
 
 /** knex's message of a failed query: `<statement with its bindings> - <reason>`. */
-const KNEX_MESSAGE = /^\s*\(?\s*(select|insert|update|delete|with|create|alter|drop|truncate|pragma)\b[\s\S]* - /i
+const KNEX_MESSAGE =
+  /^\s*\(?\s*(select|insert|update|delete|with|create|alter|drop|truncate|pragma)\b[\s\S]* - /i
 
 /** The longest driver reason kept. */
 const MAX_REASON = 500

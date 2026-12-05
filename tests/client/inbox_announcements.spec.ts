@@ -538,7 +538,11 @@ test.group('Inbox store | the spread of a hidden tab', () => {
     const c = at({ ...counts(3, 3), nextExpiry: iso(end) }, START)
     const { urls, clock } = await loaded(
       { [`get ${BASE}/counts`]: ok({ counts: at(counts(2, 2), end + 3 * SECOND) }) },
-      { items: [announcement(ANN, { expiresAt: iso(end) }), item(A)], counts: c, page: fakePage('hidden') }
+      {
+        items: [announcement(ANN, { expiresAt: iso(end) }), item(A)],
+        counts: c,
+        page: fakePage('hidden'),
+      }
     )
     clock.advance(10 * SECOND)
     assert.deepEqual(clock.delays.slice(-1), [2500])
@@ -1199,7 +1203,10 @@ test.group('Inbox store | a row brought back elsewhere, realtime live', () => {
         assert.deepEqual(ids(ctx.state().items), [A, B])
         assert.deepEqual(ctx.urls(), [])
         // Newest first, as the server lists them.
-        ctx.serve([row, item(A), item(B)].sort((x, y) => (x.id < y.id ? 1 : -1)), higher)
+        ctx.serve(
+          [row, item(A), item(B)].sort((x, y) => (x.id < y.id ? 1 : -1)),
+          higher
+        )
         await ctx.api.receive(
           { event: 'changed', change: { action: back, ids: [row.id] }, counts: higher },
           'realtime'

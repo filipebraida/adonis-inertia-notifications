@@ -508,9 +508,16 @@ test.group('announcements | who sees what', (group) => {
         return true
       },
     }
-    await evaluateAudiences(['team:b', 'admins', 'team:a', 'team:c'], config, me, undefined, undefined, {
-      timeout: 1000,
-    })
+    await evaluateAudiences(
+      ['team:b', 'admins', 'team:a', 'team:c'],
+      config,
+      me,
+      undefined,
+      undefined,
+      {
+        timeout: 1000,
+      }
+    )
     assert.deepEqual(asked, ['admins', 'team:a', 'team:b', 'team:c'])
   })
 
