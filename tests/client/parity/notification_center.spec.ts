@@ -1278,6 +1278,35 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.include(m.titles(), 'Checked')
   })
 
+  // Review m7 of Task 4 (ported from the React spec): fails if the scroll frame's position
+  // check trusts a row taken out of the document: its box is all zeros, "above" any
+  // scroll root whose top is below the page's, and the check would start early.
+  test(`${fw.name}: a row taken out of the document does not start the check on a scroll`, async ({
+    assert,
+  }) => {
+    const { client, gets } = await boot(fw, {
+      pages: verifyPages([{ items: [row(ID1, { title: 'Checked' }), row(ID2)], nextCursor: null }]),
+    })
+    const m = await mount(fw)
+    await openPanel(m)
+    await fw.act(() => client.inbox.view('center').loadMore())
+    await fw.act(() => refreshAfterLoss(client.inbox))
+    await settle()
+    const watched = m.itemEl(ID1)
+    const verifies = () => gets().filter((r) => r.url.includes('per_page=')).length
+    await fw.act(() => tailWatcher(m, ID1).outside(watched, 'below'))
+    await settle()
+    m.scroller().getBoundingClientRect = () => ({ top: 100, bottom: 600 }) as DOMRect
+    watched.getBoundingClientRect = () => ({ top: 0, bottom: 0 }) as DOMRect
+    const placeholder = document.createComment('row')
+    watched.replaceWith(placeholder)
+    await scrollFrame(m.scroller())
+    await settle()
+    assert.equal(verifies(), 0)
+    // Back where it was (the framework still owns it), so the unmount runs clean.
+    placeholder.replaceWith(watched)
+  })
+
   test(`${fw.name}: the first row to verify inside a collapsed group: its head row triggers the check`, async ({
     assert,
   }) => {
