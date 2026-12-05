@@ -7328,6 +7328,11 @@ Notes:
 - Tabs only relay changes to tabs showing the same inbox (same channel, or
   same inbox url without realtime).
 - `realtime: false` (or leaving it out) turns realtime off on the client.
+- **Serve the app over HTTP/2.** Each open tab holds its own Transmit
+  stream. Over HTTP/1.1 a browser allows about 6 connections per host, so
+  with six tabs of the app open a 7th never loads. Put HTTP/2 in front of
+  the app (a reverse proxy such as Caddy or nginx), where the streams
+  share one connection.
 
 ### Coming next
 
