@@ -6,6 +6,7 @@ import {
   computed,
   defineComponent,
   h,
+  mergeProps,
   onBeforeUnmount,
   onMounted,
   onUpdated,
@@ -133,7 +134,10 @@ export const SelectionBar = defineComponent({
     'update:selected': (_selected: string[]) => true,
     'done': (_reason: 'batch' | 'clear') => true,
   },
-  setup(props, { emit }) {
+  // The bar and its snooze times are siblings (a fragment, as in React):
+  // an app's `class` and other attributes go on the bar itself.
+  inheritAttrs: false,
+  setup(props, { emit, attrs }) {
     const state = useNotifications({ view: () => props.view })
     // Its own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, HEADER_LABEL_KEYS)
@@ -211,7 +215,7 @@ export const SelectionBar = defineComponent({
 
       const bar = h(
         'div',
-        {
+        mergeProps(attrs, {
           'role': 'group',
           'aria-label': t('selection'),
           'data-inbox-selection': '',
@@ -220,7 +224,7 @@ export const SelectionBar = defineComponent({
           // close under it and their button left too.
           'tabindex': -1,
           'class': cn(styles.selectionBarClass, classes.selection),
-        },
+        }),
         [
           h('div', { class: styles.selectAllClass }, [
             h('input', {

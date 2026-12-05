@@ -183,6 +183,29 @@ test.group('Vue SelectionBar', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
+  // Review m1 of Task 3: fails if an app's attributes on the bar warn (a fragment root) or
+  // are dropped: they go on the bar's element, which React's `className`-less twin has
+  // as its root too.
+  test('an app’s class and attributes go on the bar, without a warning', async ({ assert }) => {
+    await boot()
+    const run = mountVue(() =>
+      h(SelectionBar, {
+        'view': 'center',
+        'selected': [ID1],
+        'class': 'mt-2',
+        'data-testid': 'bar',
+      })
+    )
+    await flush()
+    fireEvent.click(run.container.querySelector('[data-inbox-batch="snooze"]')!)
+    await flush()
+    const bar = run.container.querySelector<HTMLElement>('[data-inbox-selection]')!
+    assert.isTrue(bar.classList.contains('mt-2'))
+    assert.equal(bar.dataset.testid, 'bar')
+    assert.lengthOf(run.container.querySelectorAll('[data-testid="bar"]'), 1)
+    assert.deepEqual(run.warnings, [])
+  })
+
   test('a Vue component as an icon receives the class of the built-in one', async ({ assert }) => {
     await boot()
     const Bin = defineComponent({
