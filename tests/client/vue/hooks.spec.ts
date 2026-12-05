@@ -6,6 +6,7 @@ import {
   effectScope,
   h,
   nextTick,
+  onBeforeMount,
   onMounted,
   ref,
   type PropType,
@@ -586,6 +587,29 @@ test.group('Vue composables', (group) => {
       String(errors[0]),
       /useNotifications\(\) must be called in a component's setup .*not in a lifecycle hook/
     )
+  })
+
+  // Review m4 of Task 4: fails if onBeforeMount (where the instance is set and not
+  // mounted yet, but the mounted hooks were already taken) lets a composable through.
+  test('a composable called from onBeforeMount throws too', async ({ assert }) => {
+    boot()
+    const errors: unknown[] = []
+    const Early = defineComponent({
+      setup() {
+        onBeforeMount(() => {
+          try {
+            useNotifications()
+          } catch (error) {
+            errors.push(error)
+          }
+        })
+        return () => h('p')
+      },
+    })
+    mountVue(() => h(Early))
+    await flush()
+    assert.lengthOf(errors, 1)
+    assert.match(String(errors[0]), /useNotifications\(\) must be called in a component's setup/)
   })
 
   test('on the server without a provider and without init: the empty state, no throw', async ({

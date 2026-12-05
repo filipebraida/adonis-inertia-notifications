@@ -142,7 +142,9 @@ export function following<T extends object>(current: () => T): T {
  */
 export function inSetup(name: string): void {
   const instance = getCurrentInstance()
-  if (instance && !instance.isMounted) return
+  // In `setup` (also after an `await` in `<script setup>`) Vue has not set
+  // the render function yet; from `onBeforeMount` on, it has.
+  if (instance && !instance.isMounted && !(instance as { render?: unknown }).render) return
   throw new Error(
     `[adonis-inertia-notifications] ${name}() must be called in a component's setup (or after an await in <script setup>), not in a lifecycle hook or later`
   )
