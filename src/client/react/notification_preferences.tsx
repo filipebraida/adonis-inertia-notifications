@@ -238,7 +238,7 @@ function PushDeviceControl({
           </button>
         )}
       </div>
-      <div data-inbox-push-device-announcement="" aria-live="polite" className="sr-only">
+      <div data-inbox-push-device-announcement="" aria-live="polite" className={styles.srOnlyClass}>
         {announcement}
       </div>
       {others.length > 0 && (
@@ -260,7 +260,7 @@ function PushDeviceControl({
                 <div className={styles.preferencesPushBodyClass}>
                   <span
                     data-inbox-push-other-device-name=""
-                    className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+                    className={cn(styles.preferencesLabelClass, styles.blockClass, classes.label)}
                   >
                     {device.name}
                   </span>
@@ -399,7 +399,7 @@ export function NotificationPreferences({
           context="inbox"
           className={cn(styles.stateIconClass, styles.spinnerClass)}
         />
-        <span className="sr-only">{view.text}</span>
+        <span className={styles.srOnlyClass}>{view.text}</span>
       </div>
     )
   }
@@ -562,7 +562,7 @@ export function NotificationPreferences({
       {reloadError}
       <div className={styles.preferencesTableScrollClass}>
         <table className={cn(styles.preferencesTableClass, classes.table)}>
-          <caption className="sr-only">{view.title}</caption>
+          <caption className={styles.srOnlyClass}>{view.title}</caption>
           <thead>
             <tr>
               <th scope="col" className={cn(styles.preferencesHeadClass, classes.head)}>

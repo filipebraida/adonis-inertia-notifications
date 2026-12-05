@@ -176,7 +176,7 @@ export function HoursEditor({
           <span
             id={titleId}
             data-inbox-hours-title=""
-            className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+            className={cn(styles.preferencesLabelClass, styles.blockClass, classes.label)}
           >
             {view.title}
           </span>
@@ -278,7 +278,7 @@ export function HoursEditor({
                 <div className={styles.hoursTextClass}>
                   <span
                     id={dayIds.name}
-                    className={cn(styles.preferencesLabelClass, 'block', classes.label)}
+                    className={cn(styles.preferencesLabelClass, styles.blockClass, classes.label)}
                   >
                     {day.name}
                   </span>

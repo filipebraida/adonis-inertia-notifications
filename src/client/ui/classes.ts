@@ -78,6 +78,9 @@ export const progressBarFillClass =
 
 export const srOnlyClass = 'sr-only'
 
+/** A label on its own line (a device's name, a day's name, the hours' title). */
+export const blockClass = 'block'
+
 // The notification center: an item, its group and the tooltips of its controls.
 
 /**
