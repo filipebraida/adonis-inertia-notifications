@@ -8,7 +8,6 @@ import {
   computed,
   defineComponent,
   h,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   onUpdated,
@@ -309,8 +308,10 @@ export const InboxHeader = defineComponent({
     // The live region tells a pause changed while the header is in the page,
     // never the state it arrived with. A new announcer at each activation, so
     // a return from `<KeepAlive>` says nothing of what changed while away (as
-    // a remount): the state it comes back to is remembered once the
-    // activation settled (the refs read the stores again during it).
+    // a remount): the state it comes back to is remembered at once (the
+    // refs read the stores again in their own activation hooks, which run
+    // before this one), so a change right after, even in the same tick, is
+    // told.
     whileActive(() => {
       const announcer = createChangeAnnouncer()
       const pause = () => [pausing.value, pausedText() ?? t('resumed')] as const
@@ -319,10 +320,8 @@ export const InboxHeader = defineComponent({
         const said = announcer.next(text)
         if (said !== null) announcement.value = said
       })
-      void nextTick(() => {
-        const [isPausing, text] = pause()
-        if (isPausing) announcer.next(text)
-      })
+      const [isPausing, text] = pause()
+      if (isPausing) announcer.next(text)
       return stop
     })
     onUpdated(() => warnWithoutTitle())

@@ -846,6 +846,32 @@ function pauseScenarios(fw: Framework) {
     assert.equal(root.querySelector('[data-inbox-header]')!.getAttribute('tabindex'), '-1')
   })
 
+  // Final re-review m5: a pause change that lands in the task of the mount,
+  // before the next tick, is a change made while the header is open: told,
+  // not only remembered.
+  test(`${fw.name}: a pause change right after the mount, in the same task, is announced`, async ({
+    assert,
+  }) => {
+    const { bindings } = await pauseOn(null)
+    const until = new Date(Date.now() + 2 * HOUR).toISOString()
+    const view = await fw.mount(
+      'InboxHeader',
+      { variant: 'panel', titleId: 'inbox-title', view: 'center' },
+      undefined,
+      {
+        after: () =>
+          bindings.emitPage({
+            inbox: prop({ counts: pausedCounts(until), pause: { presets: PRESETS } }),
+          }),
+      }
+    )
+    await settle()
+    assert.equal(
+      live(view.container).textContent,
+      `Notifications paused until ${snoozeTime(new Date(until), Date.now(), undefined)}`
+    )
+  })
+
   test(`${fw.name}: a paused header hydrates in another time zone without a warning`, async ({
     assert,
   }) => {
