@@ -28,6 +28,8 @@ export default defineConfig({
     broadcast: true,
     // Each tab waits a random time up to this many ms before it fetches it.
     spread: 1000,
+    // An audience that has not answered in this many ms hides it, as one that throws.
+    audienceTimeout: 1000,
   },
   // The defaults; the published migrations hardcode them.
   announcementsTable: 'inbox_announcements',

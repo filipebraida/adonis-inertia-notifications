@@ -88,8 +88,13 @@ null`; `false` is no icon), `image`, `progress`, `dismissible`, `position`,
   nothing; it deleted every read notification. One rule for the command,
   `prune(days)` of the inbox, the digests and the announcements (a
   `RangeError`) and `pruneAfterDays` (`E_INBOX_INVALID_CONFIG` at boot):
-  a positive, finite number of days. With announcements, `--days 0` would
-  also have deleted every live one.
+  a positive, finite number of days, at most 100 000 000 (a larger one
+  gave an invalid date, which SQLite took as later than every row). With
+  announcements, `--days 0` would also have deleted every live one.
+- **`inbox:prune --days N` with announcements on** also deletes every
+  announcement published more than N days ago, read or not, even one
+  without an end: an existing `--days 30` cron removes announcements older
+  than 30 days once you turn them on.
 - **Announcements:** optional, but an existing install **must** run the
   `inbox_announcements` migration before deploying with `announcements`
   configured. See [its section](#announcements).
@@ -151,7 +156,8 @@ items carry no new key. See [Announcements](README.md#announcements).
   `inbox_announcement_states` (`announcementStatesTable`), joined to each
   read. Options: `audiences` (named predicates
   `(owner, ...params) => boolean | Promise<boolean>`), `broadcast`
-  (default `false`) and `spread` (default 1000 ms).
+  (default `false`), `spread` (default 1000 ms) and `audienceTimeout`
+  (default 1000 ms, 1 to 60 000).
 - **`inbox.announcements`**: `publish(message, options?)` (`audience`,
   `tenantId`, `expiresAt`, `key`),
   `update(idOrKey, message | null, options?)` (keeps the id and every
@@ -163,11 +169,17 @@ items carry no new key. See [Announcements](README.md#announcements).
   (`key()`, `once()`, `group()`, `collapse()`, `unlessReadWithin()`,
   `push()`, `toast()`, `quiet()`, `mention()`, `actor()`, `type()`/`from()`,
   an action with a result). `key` is idempotent and global across tenants
-  (another tenant's key throws).
-- **Audiences fail closed**: only `true` shows; a throw, another answer or
-  a name gone from the config hides it, logged once an hour per audience
-  and failure, with identifiers only. Each is called once per read entry
-  point.
+  (another tenant's key throws); an empty or blank key is refused, and a
+  key stays taken after its announcement ended, until it is pruned or
+  withdrawn. `withdraw()` deletes the states at most 1000 per
+  transaction, each locking the announcement first, as prune does.
+- **Audiences fail closed**: only `true` shows; a throw, no answer within
+  `audienceTimeout` (the late answer is dropped), another answer or a name
+  gone from the config hides it, logged once an hour per audience and
+  failure, with identifiers only. Each distinct audience with its
+  parameters is called once per read entry point, at most 8 at once; the
+  arrivals of the snoozes a read wakes count with that read's scope, and
+  `inbox:unsnooze` builds one per owner.
 - **Reads**: the lists, counts, revision, shared prop, `inbox.page()`,
   `GET /` and `GET /:id` include what the person sees (one cursor for
   both, an announcement in its place by id); `inbox.listEntries()`,
@@ -175,7 +187,9 @@ items carry no new key. See [Announcements](README.md#announcements).
   `inbox.quietNow()` and the type `InboxEntry`. `inbox.list()` and
   `inbox.find()` stay notifications only. A category switched off for the
   inbox hides an announcement of that category; an announcement leaves
-  every list and count at `expiresAt`.
+  every list and count at `expiresAt`, an exact instant (stored as epoch
+  milliseconds: no millisecond dropped, no daylight saving hour, on every
+  database).
 - **Actions**: read, unread, seen, archive, unarchive, snooze, unsnooze
   and delete (removed for that person) on the single, batch, "mark all"
   and `/seen/items` routes and on `mark()`, `snooze()`, `unsnooze()` and
@@ -196,13 +210,26 @@ items carry no new key. See [Announcements](README.md#announcements).
   announcements are off.
 - **Client**: the store follows the announcement channels, waits a random
   part of `spread`, fetches the announcement (a 404 is "not for me",
-  silent), takes it out at once when withdrawn and at its end (a timer on
-  the server's clock), ends its snooze in place, shows no arrival toast
-  for it and plays the browser alerts (closed again when it is withdrawn
-  or ends). The item has a megaphone, an "Announcement:" prefix for
+  silent; several within one wait one after the other), takes it out at
+  once when withdrawn and at its end (a timer on the server's clock,
+  armed again when the page comes back to the front after it slept
+  through its time; a counts read that fails then is tried again after a
+  backoff), ends its snooze in place, shows no arrival toast for it and
+  plays the browser alerts (closed again when it is withdrawn or ends).
+  With realtime on for the notifications and the announcements' broadcast
+  off, a counts read whose newest entry is an announcement the lists lack
+  reloads them. An action answered 404 on an announcement the server no
+  longer shows the person drops it quietly and reads the counts ("Remove"
+  counts as done). An edit that brings an archived copy enters a loaded
+  Archived list. The item has a megaphone, an "Announcement:" prefix for
   screen readers, `data-announcement="true"` and "Remove" in place of
   "Delete", no mute control. New texts `inbox_announcement` and
   `inbox_announcement_remove`.
+- **Client types** an app's own fakes or wrappers meet: `InboxApi` gains
+  `receiveAnnouncement(msg)` (required), `InboxSharedState` gains
+  `announcementChannels` and `announcementSpread` (required),
+  `InboxApiOptions` gains `random`, and `InboxItemLabels` gains
+  `announcement` and `announcementRemove`.
 - **Commands**: `node ace inbox:announce <title>` (with `--body`, `--url`,
   `--icon`, `--category`, `--audience name:p1,p2`, `--tenant`,
   `--expires 30m|12h|7d|ISO` and `--key`) and
@@ -219,6 +246,7 @@ items carry no new key. See [Announcements](README.md#announcements).
   (500), `E_INBOX_ANNOUNCEMENT_KEY_BUSY` (503).
 - **Migration**: the create migration makes both tables; an older install
   gets `<time>_inbox_announcements.ts` from `node ace configure`.
+  `expires_at` is a `BIGINT` of epoch milliseconds.
 
 #### Changed
 
@@ -248,7 +276,11 @@ items carry no new key. See [Announcements](README.md#announcements).
   announcement on the primary, with its scope (audiences and preferences)
   built there, and reads the counts once, there. A notification's counts
   are read after its lookup (looked up again when it was snoozed, since
-  the counts' wake may give it a new id); a 404 reads no counts.
+  the counts' wake may give it a new id, only when its snooze was due, so
+  a running snooze costs what it did before); a 404 reads no counts.
+- **Logs**: a failed broadcast count or shared prop logs the error's name
+  and code only (a driver's message carries the statement with its
+  bindings, the stored audiences among them).
 
 ### Digests and notification hours
 
