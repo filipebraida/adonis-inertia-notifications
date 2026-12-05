@@ -1,5 +1,6 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type Configure from '@adonisjs/core/commands/configure'
 
@@ -29,20 +30,25 @@ async function migrationFolders(command: Configure): Promise<string[]> {
 /**
  * The app's database config. `node ace configure` does not boot the app, so
  * `app.config` is not loaded there: the config file is imported instead
- * (it reads `#start/env`, which loads `.env`). `null` when it cannot be read;
- * the app's migrations directory is used then.
+ * (it reads `#start/env`, which loads `.env`). `null` when the app has no
+ * such file; the app's migrations directory is used then. A file that fails
+ * to import (a failed env validation) throws: its folders are unknown.
  */
 async function databaseConfig(command: Configure): Promise<any> {
   const app = command.app
   // `app.config` is a getter over a config that exists only once booted.
   const loaded = (app as { config?: { get<T>(key: string, fallback: T): T } }).config
   if (loaded) return loaded.get<any>('database', null)
-  try {
-    const module = await app.import(app.configPath('database.js'))
-    return (module as { default?: unknown }).default ?? null
-  } catch {
-    return null
-  }
+  const exists = (name: string) =>
+    access(app.configPath(name)).then(
+      () => true,
+      () => false
+    )
+  if (!(await exists('database.ts')) && !(await exists('database.js'))) return null
+  // A URL: the app's importer hands an absolute path to `import()`, which
+  // Node on Windows refuses.
+  const module = await app.import(pathToFileURL(app.configPath('database.js')).href)
+  return (module as { default?: unknown }).default ?? null
 }
 
 /** The migrations already in the app, each with the folder it is in. */
@@ -193,6 +199,21 @@ async function publishAnnouncements(
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
+  // Read before anything is written: without the app's migration folders,
+  // configure would publish into the wrong one.
+  let folders: string[]
+  try {
+    folders = await migrationFolders(command)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    command.logger.error(
+      `Cannot import config/database.ts to find the app's migration folders: ${reason}. ` +
+        'Nothing was changed. Run configure again where the app imports it (with its environment set).'
+    )
+    command.exitCode = 1
+    return
+  }
+
   await codemods.makeUsingStub(stubsRoot, 'config/inbox.stub', {})
   /**
    * The migration file name carries a timestamp, so running configure again
@@ -201,7 +222,6 @@ export async function configure(command: Configure) {
    * app's migrate reads; the migrations that bring an older table up to
    * date go next to it.
    */
-  const folders = await migrationFolders(command)
   const migrations = await publishedMigrations(command, folders)
   const published = migrations.map(({ file }) => file)
   const create = migrations.find(({ file }) =>

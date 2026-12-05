@@ -1,4 +1,5 @@
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 
 import { test } from '@japa/runner'
 import { IgnitorFactory } from '@adonisjs/core/factories'
@@ -45,8 +46,13 @@ async function runConfigure(
   opts: {
     /** Where the given migrations are written; `database/migrations` by default. */
     dir?: string
-    /** The app's `config/database.ts`, for the migration paths it names. */
-    database?: Record<string, unknown>
+    /**
+     * The app's `config/database.ts`, for the migration paths it names. With
+     * `asAce`, a string is the file's source as is.
+     */
+    database?: Record<string, unknown> | string
+    /** Other files of the app (with `asAce`), by path from its root. */
+    files?: Record<string, string>
     /**
      * Run as `node ace configure` does: the app initiated, not booted, so
      * `app.config` is not loaded yet. `database` is then written to
@@ -67,8 +73,13 @@ async function runConfigure(
     await mkdir(new URL('config/', APP_DIR), { recursive: true })
     await writeFile(
       new URL('config/database.ts', APP_DIR),
-      `export default ${JSON.stringify(opts.database)}\n`
+      typeof opts.database === 'string'
+        ? opts.database
+        : `export default ${JSON.stringify(opts.database)}\n`
     )
+  }
+  for (const [path, contents] of Object.entries(opts.files ?? {})) {
+    await writeFile(new URL(path, APP_DIR), contents)
   }
   await writeFile(new URL('adonisrc.ts', APP_DIR), ADONISRC)
   await writeFile(new URL('start/kernel.ts', APP_DIR), KERNEL)
@@ -83,9 +94,23 @@ async function runConfigure(
     .withCoreConfig()
     .merge({ config: opts.database && !opts.asAce ? { database: opts.database } : {} })
     .create(APP_DIR, {
+      // The importer of an app's `bin/console.ts`.
       importer: (filePath) => {
         if (filePath.startsWith('./') || filePath.startsWith('../')) {
           return import(new URL(filePath, APP_DIR).href)
+        }
+        // Node on Windows refuses an absolute path (`C:\\app\\…`) with
+        // ERR_UNSUPPORTED_ESM_URL_SCHEME; refused on every platform here, so
+        // a path handed where a URL is needed fails the suite anywhere.
+        if (opts.asAce && isAbsolute(filePath)) {
+          return Promise.reject(
+            Object.assign(
+              new Error(`Only URLs with a scheme in: file, data, and node are supported`),
+              {
+                code: 'ERR_UNSUPPORTED_ESM_URL_SCHEME',
+              }
+            )
+          )
         }
         return import(filePath)
       },
@@ -110,7 +135,7 @@ async function runConfigure(
     // Timestamps are in milliseconds; make sure a second run would get a new one.
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
-  return { app, logs: ace.ui.logger.getLogs().map((log) => log.message) }
+  return { app, command, logs: ace.ui.logger.getLogs().map((log) => log.message) }
 }
 
 const read = (path: string) => readFile(new URL(path, APP_DIR), 'utf8')
@@ -394,10 +419,70 @@ test.group('configure', (group) => {
   // configure` does not boot it, and every real install threw "Cannot read
   // properties of undefined (reading 'get')" before publishing a migration.
   test('run by ace, the app not booted: publishes the migration', async ({ assert }) => {
-    const { logs } = await runConfigure(1, {}, { asAce: true })
+    // No config/database.ts: the app's migrations directory, quietly.
+    const { logs, command } = await runConfigure(1, {}, { asAce: true })
 
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
     assert.include(logs.join('\n'), 'Finish the wiring')
+    assert.notInclude(logs.join('\n'), 'config/database')
+    assert.notEqual(command.exitCode, 1)
+  })
+
+  // Fails if configure hands the config's absolute path to the app's
+  // importer, which passes it to `import()`: Node on Windows refuses it, and
+  // the migrations went to database/migrations, next to none of the app's.
+  test('run by ace: reads a config/database.ts that imports another module', async ({ assert }) => {
+    await runConfigure(
+      1,
+      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      {
+        dir: MODULE_DIR,
+        database: `import { paths } from './paths.js'
+
+export default {
+  connection: 'postgres',
+  connections: { postgres: { client: 'pg', migrations: { paths } } },
+}
+`,
+        files: {
+          'config/paths.ts': `export const paths = ${JSON.stringify(MODULE_DATABASE.connections.postgres.migrations.paths)}\n`,
+        },
+        asAce: true,
+      }
+    )
+
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
+  })
+
+  // Fails if a config/database.ts that throws (a failed env validation, in a
+  // build stage without .env) is taken for a missing one: the app's migrations
+  // folders are unknown, and the default folder may be the wrong one.
+  test('run by ace: stops when config/database.ts throws', async ({ assert }) => {
+    const { logs, command } = await runConfigure(
+      1,
+      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      {
+        dir: MODULE_DIR,
+        database: `throw new Error('Missing environment variable "DB_HOST"')\n`,
+        asAce: true,
+      }
+    )
+
+    const output = logs.join('\n')
+    assert.include(output, 'config/database')
+    assert.include(output, 'Missing environment variable "DB_HOST"')
+    assert.notInclude(output, 'Finish the wiring')
+    assert.equal(command.exitCode, 1)
+    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
+    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 0)
+    assert.isFalse(
+      await read('config/inbox.ts').then(
+        () => true,
+        () => false
+      )
+    )
   })
 
   test('run by ace: reads the migration folders from config/database.ts', async ({ assert }) => {
