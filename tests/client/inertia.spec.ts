@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { promisify } from 'node:util'
 import { test } from '@japa/runner'
 import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
 
@@ -9,6 +11,7 @@ import {
   type RequestFailure,
 } from '../../src/client/core/inertia.ts'
 
+const run = promisify(execFile)
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** Mirrors the shared prop the server renders; only `url` matters here. */
@@ -238,6 +241,34 @@ test.group('createInertiaBindings', () => {
     await Promise.resolve()
     assert.isTrue(settled)
   })
+
+  // Stage 8 re-review Mi3: what the fix rests on, pinned with the installed
+  // `@inertiajs/core` router itself (in a child process, see the script):
+  // `onFinish` runs after the address is written, with and without history
+  // encryption, and also when a newer visit (`router.reload()`) made Inertia
+  // drop the list's visit, which leaves the address where it was.
+  for (const mode of ['plain', 'encrypt']) {
+    test(`with the real Inertia router (${mode} history), setUrl settles after the write, and on a drop`, async ({
+      assert,
+    }) => {
+      const { stdout } = await run(
+        process.execPath,
+        ['--import=@poppinss/ts-exec', 'tests/client/inertia_real_router.ts', mode],
+        { timeout: 30_000 }
+      )
+      assert.deepEqual(JSON.parse(stdout), {
+        // Inertia writes the address later than the call...
+        writtenSync: '/notifications',
+        // ...and before the promise settles.
+        writtenSettled: '/notifications?filter=unread',
+        // The reload's page, then the list's visit dropped: it settles,
+        // and its address is never written.
+        droppedBeforeRelease: '/notifications?filter=unread',
+        droppedSettled: '/notifications?filter=unread',
+        droppedFinal: '/notifications?filter=unread',
+      })
+    }).timeout(40_000)
+  }
 
   test('onPage reports a visit answered from the prefetch cache with replace (no start, no navigate) as cached', ({
     assert,
