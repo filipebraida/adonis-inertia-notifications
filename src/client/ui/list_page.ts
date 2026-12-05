@@ -1,0 +1,318 @@
+// Adapted from inertiaui/notifications (react/src/NotificationList.tsx), MIT, © Protone Media B.V.
+//
+// What the list page does around its rows, framework-free: the url that
+// names the scope it shows, back and forward, the arrivals held while the
+// page is scrolled away from the list's top, the infinite scroll, and its
+// claim on failed actions. A framework layer creates one controller per
+// view, mounts it while the page shows, and calls the rest from its effects.
+import type { InboxFilter } from '../core/inbox_reducers.js'
+import type { InboxApi, InboxView } from '../core/inbox_store.js'
+import type { InertiaBindings } from '../core/inertia.js'
+import { claimActionErrors } from '../core/action_error_toasts.js'
+import { listHref, listScope, type InboxScope } from './inbox_header.js'
+
+type ScopeOf = { filter: InboxFilter; tab: string | null; category: string | null }
+
+/** Whether two scopes name the same list. */
+export const sameScope = (a: ScopeOf, b: ScopeOf): boolean =>
+  a.filter === b.filter && a.tab === b.tab && a.category === b.category
+
+/** Whether `url` names a page reached through its cursor (`pageName`). */
+export const hasCursor = (url: string, pageName: string): boolean =>
+  new URL(url, 'http://localhost').searchParams.has(pageName)
+
+const NOT_READY = { ready: false, tabs: [], allowedActions: [], categories: [] }
+
+/** The scope `url` names, read without the inbox's configuration. */
+export const urlScope = (url: string): InboxScope => listScope(url, NOT_READY)
+
+/** The address bar's path and query. Browser only. */
+export const locationUrl = (): string => `${window.location.pathname}${window.location.search}`
+
+const pathOf = (url: string) => new URL(url, 'http://localhost').pathname
+
+/** The browser's time zone, read after hydration. */
+export const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
+const warnedAbsent = new WeakSet<object>()
+
+/**
+ * Warns once per inbox that the page says nothing about the inbox (its prop
+ * is missing: `shareInbox` not wired, a page outside the middleware). Call
+ * it from an effect, only when the prop is missing (not `null`: nobody is
+ * signed in, nothing to fix).
+ */
+export function warnInboxPropMissing(inbox: object): void {
+  if (warnedAbsent.has(inbox)) return
+  warnedAbsent.add(inbox)
+  console.warn(
+    '[adonis-inertia-notifications] inbox prop missing: wire shareInbox(ctx) or check auth'
+  )
+}
+
+type ScrollRoot = (() => HTMLElement | null) | undefined
+
+/**
+ * What scrolls the list right now: the element `scrollRoot` names (`null`
+ * from it is the window), or the nearest ancestor that is a real scroll
+ * box, or `null` for the window.
+ *
+ * A real scroll box clips its content (`overflow-y: auto | scroll`) and has
+ * more content than height. The second half matters: `overflow-x: hidden`
+ * alone makes the computed `overflow-y` `auto` (CSS), so a wrapper that
+ * only hides horizontal overflow would pass for a scroller while it grows
+ * with its content and never scrolls. Taken for one, the end of the list
+ * would always be "in view" inside it (every page loads at once), its
+ * scroll events would never come, and scrolling it back would do nothing.
+ * Asked each time (never cached): a box starts to scroll when the list
+ * outgrows it, and a layout may change.
+ */
+export function scrollerOf(element: HTMLElement, scrollRoot: ScrollRoot): HTMLElement | null {
+  if (scrollRoot) return scrollRoot()
+  for (let el = element.parentElement; el; el = el.parentElement) {
+    if (el === document.body || el === document.documentElement) break
+    if (el.scrollHeight <= el.clientHeight) continue
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) return el
+  }
+  return null
+}
+
+/** How far the list's top is below the top of what scrolls it (negative once scrolled past). */
+export function offsetInScroller(element: HTMLElement, scrollRoot: ScrollRoot): number {
+  const scroller = scrollerOf(element, scrollRoot)
+  const top = scroller ? scroller.getBoundingClientRect().top : 0
+  return element.getBoundingClientRect().top - top
+}
+
+/** Scrolls what scrolls the list so its top is at the top again. */
+export function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot): void {
+  const by = { top: offsetInScroller(element, scrollRoot) }
+  const scroller = scrollerOf(element, scrollRoot)
+  if (scroller) scroller.scrollBy(by)
+  else window.scrollBy(by)
+}
+
+/** The list page's props the controller reads, at each use. */
+export interface ListPageSettings {
+  syncUrl: boolean
+  pageName: string
+  scrollRoot?: () => HTMLElement | null
+  loadMore: 'scroll' | 'button'
+  buffer: number
+}
+
+export interface ListPageOptions {
+  view: InboxView
+  inbox: InboxApi
+  bindings: Pick<InertiaBindings, 'setUrl'>
+  /** The page's root element (it holds the rows). */
+  root: () => HTMLElement | null
+  /** The infinite scroll's sentinel, while the list renders one. */
+  sentinel: () => HTMLElement | null
+  settings: () => ListPageSettings
+  /**
+   * The url this list just wrote and the address it replaced (Inertia
+   * writes it to the history a moment later: until the address bar moves
+   * away from `from`, `href` is the page's url), or `null` once back or
+   * forward moved the page.
+   */
+  onWritten: (written: { href: string; from: string } | null) => void
+}
+
+export interface ListPageController {
+  /**
+   * While the page shows: follows back and forward on its own path,
+   * holds the arrivals while the list's top is scrolled out of view, and
+   * claims failed actions (its banner tells them). Returns the disposer,
+   * which lets the arrivals go and clears a failed action's message.
+   */
+  mount(): () => void
+  /**
+   * Loads `wanted` (the url's scope; `null`: the view's own) once the inbox
+   * is ready, unless the view already shows or loads it.
+   */
+  loadScope(wanted: InboxScope | null): void
+  /**
+   * Writes the url of the scope shown, unless it names it already (from
+   * its top, without a cursor): through the bindings' `setUrl`, else the
+   * history. `push` adds a history entry; without it, the entry is added
+   * only after `navigated()`. Only with `syncUrl`.
+   */
+  writeScope(scope: InboxScope, opts?: { push: boolean }): void
+  /**
+   * Watches the sentinel (with `loadMore: 'scroll'`): in view, or `buffer`
+   * pixels below, it loads the next page. Watch again after each change of
+   * the list. Returns the disposer.
+   */
+  observeSentinel(): () => void
+  /**
+   * A click on a tab or chip: the next scope change adds a history entry,
+   * and another tab starts at its top, as a visit to its link would.
+   */
+  navigated(): void
+  /** The "N new" button: shows the held items, back at the list's top, then focuses the first. */
+  showPending(): void
+  /** Focuses the first row, else the page (after a batch empties the selection). */
+  focusFirst(): void
+  /** Call after each render: the page's own path, for back and forward. */
+  afterRender(): void
+}
+
+/**
+ * The list page's controller. Creating it starts nothing; `mount` and
+ * `observeSentinel` return their disposers, and mounting again after a
+ * dispose leaves one set of listeners.
+ */
+export function createListPageController(opts: ListPageOptions): ListPageController {
+  const { view, inbox, root, settings } = opts
+  // Set by a click on a tab or chip: the next change of scope adds a
+  // history entry. Any other change (the fallback of a stale link, a custom
+  // header's `load`) replaces the current one.
+  let pushNext = false
+  // The page's path at its last render: a history entry of another page is
+  // that page's business.
+  let ownPath: string | null = null
+
+  const focusFirst = () => {
+    const element = root()
+    const target = element?.querySelector<HTMLElement>('[data-inbox-item]') ?? element
+    target?.focus({ preventScroll: true })
+  }
+
+  return {
+    mount() {
+      // Back and forward: the list follows the url. Inertia 3.11 also
+      // renders the page again from the history entry (`preserveState:
+      // false`: a new list, which starts on the same scope and finds it
+      // loading), but only after decrypting it, later; this covers history
+      // entries Inertia does not restore.
+      const onPopState = () => {
+        if (!settings().syncUrl) return
+        const current = locationUrl()
+        if (pathOf(current) !== ownPath) return
+        opts.onWritten(null)
+        const live = view.store.getSnapshot()
+        const target = listScope(current, inbox.store.getSnapshot())
+        if (!sameScope(live, target) || (!live.loaded && !live.loading)) void view.load(target)
+      }
+      window.addEventListener('popstate', onPopState)
+
+      // Arrivals wait behind the "N new" button while the top of the list
+      // is scrolled out of view, so rows do not move under the reader.
+      // Which element scrolls is asked at each check, and the scroll is
+      // heard in the capture phase at the window: it sees the window's own
+      // scroll and the scroll of any element (which does not bubble),
+      // whichever ancestor turns out to scroll the list, now or after the
+      // layout changed.
+      //
+      // That listener hears every scroll of the page, and a check walks the
+      // ancestors reading layout (scrollHeight, computed styles), so it is
+      // kept cheap: a scroll of a box that does not contain the list (a
+      // sidebar, a code block) cannot move it and is ignored, and the rest
+      // are coalesced into one check per animation frame.
+      let holding = false
+      let frame: number | null = null
+      const check = () => {
+        frame = null
+        const element = root()
+        const scrolled = element !== null && offsetInScroller(element, settings().scrollRoot) < 0
+        if (scrolled === holding) return
+        holding = scrolled
+        view.holdArrivals(scrolled)
+      }
+      const schedule = () => {
+        if (frame === null) frame = requestAnimationFrame(check)
+      }
+      const onScroll = (event: Event) => {
+        // The window is not a Node; the document and its root element contain the list.
+        const target = event.target
+        const element = root()
+        if (target instanceof Node && element !== null && !target.contains(element)) return
+        schedule()
+      }
+      check()
+      const options = { capture: true, passive: true }
+      window.addEventListener('scroll', onScroll, options)
+      window.addEventListener('resize', schedule, { passive: true })
+
+      // A failed action's message is the store's (every list shows it):
+      // dealt with once the page that showed it leaves. While the page is
+      // on screen its banner tells a failure, so the failed action's toast
+      // stays away.
+      const release = claimActionErrors(inbox)
+
+      return () => {
+        window.removeEventListener('popstate', onPopState)
+        window.removeEventListener('scroll', onScroll, options)
+        window.removeEventListener('resize', schedule)
+        if (frame !== null) cancelAnimationFrame(frame)
+        if (holding) view.holdArrivals(false)
+        release()
+        if (inbox.store.getSnapshot().actionError !== null) inbox.clearError()
+      }
+    },
+
+    loadScope(wanted) {
+      if (!inbox.store.getSnapshot().ready) return
+      const live = view.store.getSnapshot()
+      const target = wanted ?? { filter: live.filter, tab: live.tab, category: live.category }
+      if (sameScope(live, target) && (live.loaded || live.loading)) return
+      void view.load(target)
+    },
+
+    writeScope(scope, writeOpts) {
+      const { syncUrl, pageName } = settings()
+      if (!syncUrl) return
+      const push = writeOpts?.push ?? pushNext
+      pushNext = false
+      const current = locationUrl()
+      // The url names the list shown, from its top (no cursor).
+      if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
+      const href = `${listHref(scope, current, pageName)}${window.location.hash}`
+      const { setUrl } = opts.bindings
+      if (setUrl) setUrl(href, { replace: !push })
+      else if (push) window.history.pushState(window.history.state, '', href)
+      else window.history.replaceState(window.history.state, '', href)
+      opts.onWritten({ href, from: current })
+    },
+
+    observeSentinel() {
+      const { loadMore, buffer, scrollRoot } = settings()
+      const sentinel = opts.sentinel()
+      if (loadMore !== 'scroll' || !sentinel || typeof IntersectionObserver === 'undefined') {
+        return () => {}
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) void view.loadMore()
+        },
+        {
+          root: scrollerOf(sentinel, scrollRoot) ?? undefined,
+          rootMargin: `0px 0px ${buffer}px 0px`,
+        }
+      )
+      observer.observe(sentinel)
+      return () => observer.disconnect()
+    },
+
+    navigated() {
+      pushNext = true
+      const element = root()
+      const { scrollRoot } = settings()
+      if (element && offsetInScroller(element, scrollRoot) < 0) scrollToList(element, scrollRoot)
+    },
+
+    showPending() {
+      view.showPending()
+      const element = root()
+      if (element) scrollToList(element, settings().scrollRoot)
+      requestAnimationFrame(focusFirst)
+    },
+
+    focusFirst,
+
+    afterRender() {
+      ownPath = pathOf(locationUrl())
+    },
+  }
+}

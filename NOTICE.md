@@ -11,8 +11,10 @@ copyright (c) Protone Media B.V.:
   list page (`NotificationList`), the item (`NotificationItem`), the group
   (`ItemGroup`), the header with its tabs and category chips (`InboxHeader`),
   the selection bar (`SelectionBar`) and the tooltip (`Tooltip`), with the DOM
-  controllers behind them (the panel, the list's keyboard and focus, the
-  header's tabs and links, the item's controls, the tooltip and menu overlays);
+  controllers behind them (the panel and its session, the list's keyboard and
+  focus, the list page's url, scroll and infinite scroll, the header's tabs
+  and links, the item's controls and snooze times, the tooltip and menu
+  overlays);
 - the seen tracker, the handling of item and toast actions (running them,
   saving their result), the arrival toasts of notifications received in real
   time, and the toast of a failed inbox action;

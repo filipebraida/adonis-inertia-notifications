@@ -17,9 +17,18 @@ import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
 import type { SnoozeOption } from '../ui/inbox_item.js'
-import { actionErrorAnnounced, claimActionErrors } from '../core/action_error_toasts.js'
+import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import { cn } from '../ui/cn.js'
-import { listHref, listScope, type InboxScope, type InboxTabProps } from '../ui/inbox_header.js'
+import { listScope, type InboxTabProps } from '../ui/inbox_header.js'
+import {
+  browserZone,
+  createListPageController,
+  hasCursor,
+  locationUrl,
+  sameScope,
+  scrollerOf,
+  warnInboxPropMissing,
+} from '../ui/list_page.js'
 import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
@@ -161,69 +170,6 @@ const subscribeNothing = () => () => {}
 const NO_CLASSES: NotificationListClasses = {}
 
 /** The scope a url asks for, as is (before the config says what exists). */
-const urlScope = (url: string): InboxScope => listScope(url, NOT_READY)
-const NOT_READY = { ready: false, tabs: [], allowedActions: [], categories: [] }
-
-/** Whether a url carries the cursor parameter: it points into the list, not at its top. */
-const hasCursor = (url: string, pageName: string) =>
-  new URL(url, 'http://localhost').searchParams.has(pageName)
-
-/** The clients whose missing inbox prop was reported: once per client (a page load). */
-const warnedAbsent = new WeakSet<object>()
-
-const sameScope = (
-  a: { filter: InboxFilter; tab: string | null; category: string | null },
-  b: { filter: InboxFilter; tab: string | null; category: string | null }
-) => a.filter === b.filter && a.tab === b.tab && a.category === b.category
-
-const locationUrl = () => `${window.location.pathname}${window.location.search}`
-const pathOf = (url: string) => new URL(url, 'http://localhost').pathname
-
-type ScrollRoot = (() => HTMLElement | null) | undefined
-
-/**
- * What scrolls the list right now: the element `scrollRoot` names (`null`
- * from it is the window), or the nearest ancestor that is a real scroll
- * box, or `null` for the window.
- *
- * A real scroll box clips its content (`overflow-y: auto | scroll`) and has
- * more content than height. The second half matters: `overflow-x: hidden`
- * alone makes the computed `overflow-y` `auto` (CSS), so a wrapper that
- * only hides horizontal overflow would pass for a scroller while it grows
- * with its content and never scrolls. Taken for one, the end of the list
- * would always be "in view" inside it (every page loads at once), its
- * scroll events would never come, and scrolling it back would do nothing.
- * Asked each time (never cached): a box starts to scroll when the list
- * outgrows it, and a layout may change.
- */
-function scrollerOf(element: HTMLElement, scrollRoot: ScrollRoot): HTMLElement | null {
-  if (scrollRoot) return scrollRoot()
-  for (let el = element.parentElement; el; el = el.parentElement) {
-    if (el === document.body || el === document.documentElement) break
-    if (el.scrollHeight <= el.clientHeight) continue
-    if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) return el
-  }
-  return null
-}
-
-/** How far the list's top is below the top of what scrolls it (negative once scrolled past). */
-function offsetInScroller(element: HTMLElement, scrollRoot: ScrollRoot): number {
-  const scroller = scrollerOf(element, scrollRoot)
-  const top = scroller ? scroller.getBoundingClientRect().top : 0
-  return element.getBoundingClientRect().top - top
-}
-
-/** Scrolls what scrolls the list so its top is at the top again. */
-function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot) {
-  const by = { top: offsetInScroller(element, scrollRoot) }
-  const scroller = scrollerOf(element, scrollRoot)
-  if (scroller) scroller.scrollBy(by)
-  else window.scrollBy(by)
-}
-
-/** The browser's time zone, read after hydration. */
-const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-
 /**
  * Every notification on a page of its own: the header (tabs and category
  * chips as links, "Mark all as read", "Archive all"), the list with day
@@ -380,11 +326,7 @@ export function NotificationList({
   // `null` prop is the server saying nobody is signed in: nothing to fix.
   const missing = absent && !state.signedOut
   useEffect(() => {
-    if (!missing || warnedAbsent.has(inbox)) return
-    warnedAbsent.add(inbox)
-    console.warn(
-      '[adonis-inertia-notifications] inbox prop missing: wire shareInbox(ctx) or check auth'
-    )
+    if (missing) warnInboxPropMissing(inbox)
   }, [missing, inbox])
   const shown = useMemo(
     () => (absent ? { ...state, loaded: true, loading: false, error: null } : state),
@@ -394,10 +336,25 @@ export function NotificationList({
   const root = useRef<HTMLDivElement | null>(null)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
-  const latest = useRef({ state, selection, syncUrl, pageName, scrollRoot })
+  const latest = useRef({ syncUrl, pageName, scrollRoot, loadMore, buffer, sentinel })
   useLayoutEffect(() => {
-    latest.current = { state, selection, syncUrl, pageName, scrollRoot }
+    latest.current = { syncUrl, pageName, scrollRoot, loadMore, buffer, sentinel }
   })
+  // The url, back and forward, the arrivals held while scrolled, the
+  // infinite scroll and the claim on failed actions (`createListPageController`).
+  const controller = useMemo(
+    () =>
+      createListPageController({
+        view,
+        inbox,
+        bindings,
+        root: () => root.current,
+        sentinel: () => latest.current.sentinel,
+        settings: () => latest.current,
+        onWritten: setWritten,
+      }),
+    [view, inbox, bindings]
+  )
 
   // ---- loading --------------------------------------------------------------
 
@@ -406,13 +363,9 @@ export function NotificationList({
   // loads the same scope (`listScope`), so a stale link costs one request.
   const ready = state.ready
   useEffect(() => {
-    if (!inbox.store.getSnapshot().ready) return
-    const live = view.store.getSnapshot()
-    const target = wanted ?? { filter: live.filter, tab: live.tab, category: live.category }
-    if (sameScope(live, target) && (live.loaded || live.loading)) return
-    void view.load(target)
+    controller.loadScope(wanted)
     // `wanted` changes with `wantedKey`.
-  }, [ready, wantedKey, view, inbox])
+  }, [ready, wantedKey, controller])
 
   // Whether the given rows are current is the store's to decide (`prime`):
   // kept on the first page load and when the server's page event for this
@@ -420,124 +373,44 @@ export function NotificationList({
 
   // ---- the url --------------------------------------------------------------
 
-  // Set by a click on a tab or chip: the next change of scope adds a
-  // history entry. Any other change (the fallback of a stale link, a custom
-  // header's `load`) replaces the current one.
-  const pushNext = useRef(false)
+  // A click on a tab or chip (`navigated`) makes the next change of scope
+  // add a history entry; any other change replaces the current one.
   const scopeKey = `${state.filter}|${state.tab ?? ''}|${state.category ?? ''}`
   useEffect(() => {
     if (!syncUrl || !hydrated) return
-    const current = locationUrl()
-    const scope = { filter: state.filter, tab: state.tab, category: state.category }
-    const push = pushNext.current
-    pushNext.current = false
-    // The url names the list shown, from its top (no cursor).
-    if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
-    const href = `${listHref(scope, current, pageName)}${window.location.hash}`
-    if (bindings.setUrl) bindings.setUrl(href, { replace: !push })
-    else if (push) window.history.pushState(window.history.state, '', href)
-    else window.history.replaceState(window.history.state, '', href)
-    setWritten({ href, from: current })
+    controller.writeScope({ filter: state.filter, tab: state.tab, category: state.category })
     // Only a change of scope writes the url.
   }, [scopeKey, syncUrl, hydrated])
 
-  // Back and forward: the list follows the url. Inertia 3.11 also renders
-  // the page again from the history entry (`preserveState: false`: a new
-  // list, which starts on the same scope and finds it loading), but only
-  // after decrypting it, later; this covers history entries Inertia does
-  // not restore. An entry of another page is that page's business.
-  const ownPath = useRef<string | null>(null)
-  useEffect(() => {
-    ownPath.current = pathOf(locationUrl())
-  })
-  useEffect(() => {
-    if (!syncUrl) return
-    const onPopState = () => {
-      const current = locationUrl()
-      if (pathOf(current) !== ownPath.current) return
-      setWritten(null)
-      const live = view.store.getSnapshot()
-      const target = listScope(current, inbox.store.getSnapshot())
-      if (!sameScope(live, target) || (!live.loaded && !live.loading)) void view.load(target)
-    }
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [syncUrl, view, inbox])
+  // Back and forward follow the url on the page's own path (`mount`).
+  useEffect(() => controller.afterRender())
 
-  const onNavigate = useCallback(() => {
-    pushNext.current = true
-    // Another tab starts at its top, as a visit to its link would.
-    const element = root.current
-    const { scrollRoot: named } = latest.current
-    if (element && offsetInScroller(element, named) < 0) scrollToList(element, named)
-  }, [])
+  const onNavigate = useCallback(() => controller.navigated(), [controller])
 
   // ---- the window (or the app's scrolling box): arrivals, infinite scroll, seen
 
-  // Arrivals wait behind the "N new" button while the top of the list is
-  // scrolled out of view, so rows do not move under the reader. Which
-  // element scrolls is asked at each check, and the scroll is heard in the
-  // capture phase at the window: it sees the window's own scroll and the
-  // scroll of any element (which does not bubble), whichever ancestor turns
-  // out to scroll the list, now or after the layout changed.
-  //
-  // That listener hears every scroll of the page, and a check walks the
-  // ancestors reading layout (scrollHeight, computed styles), so it is kept
-  // cheap: a scroll of a box that does not contain the list (a sidebar, a
-  // code block) cannot move it and is ignored, and the rest are coalesced
-  // into one check per animation frame.
-  useEffect(() => {
-    let holding = false
-    let frame: number | null = null
-    const check = () => {
-      frame = null
-      const element = root.current
-      const scrolled = element !== null && offsetInScroller(element, latest.current.scrollRoot) < 0
-      if (scrolled === holding) return
-      holding = scrolled
-      view.holdArrivals(scrolled)
-    }
-    const schedule = () => {
-      if (frame === null) frame = requestAnimationFrame(check)
-    }
-    const onScroll = (event: Event) => {
-      // The window is not a Node; the document and its root element contain the list.
-      const target = event.target
-      const element = root.current
-      if (target instanceof Node && element !== null && !target.contains(element)) return
-      schedule()
-    }
-    check()
-    const options = { capture: true, passive: true }
-    window.addEventListener('scroll', onScroll, options)
-    window.addEventListener('resize', schedule, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', onScroll, options)
-      window.removeEventListener('resize', schedule)
-      if (frame !== null) cancelAnimationFrame(frame)
-      if (holding) view.holdArrivals(false)
-    }
-  }, [view])
+  // Arrivals wait while the list's top is scrolled out of view, and failed
+  // actions are this page's to tell while it shows (`mount`).
+  useEffect(() => controller.mount(), [controller])
 
   // The end of the list in view (or `buffer` pixels below it) loads the
   // next page. Watched again after each change, so a page that does not
   // fill the window loads the next one too, and so the root follows the
   // scroller (a box starts to scroll once the rows outgrow it); `loadMore`
   // ignores a call while a page loads.
-  useLayoutEffect(() => {
-    if (loadMore !== 'scroll' || !sentinel || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void view.loadMore()
-      },
-      {
-        root: scrollerOf(sentinel, scrollRoot) ?? undefined,
-        rootMargin: `0px 0px ${buffer}px 0px`,
-      }
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [sentinel, loadMore, buffer, scrollRoot, view, state.items, state.nextCursor, state.loading])
+  useLayoutEffect(
+    () => controller.observeSentinel(),
+    [
+      sentinel,
+      loadMore,
+      buffer,
+      scrollRoot,
+      controller,
+      state.items,
+      state.nextCursor,
+      state.loading,
+    ]
+  )
 
   // A notification counts as seen once it was in the window for a second.
   const itemRef = useSeenTracking(inbox, () => null, hydrated)
@@ -564,29 +437,8 @@ export function NotificationList({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) =>
     handleListKeydown(event.nativeEvent, keyHandlers, root.current)
 
-  const focusFirst = useCallback(() => {
-    const element = root.current
-    const target = element?.querySelector<HTMLElement>('[data-inbox-item]') ?? element
-    target?.focus({ preventScroll: true })
-  }, [])
-
-  const showPending = useCallback(() => {
-    view.showPending()
-    const element = root.current
-    if (element) scrollToList(element, latest.current.scrollRoot)
-    requestAnimationFrame(focusFirst)
-  }, [view, focusFirst])
-
-  // A failed action's message is the store's (every list shows it): dealt
-  // with once the page that showed it leaves. While the page is on screen
-  // its banner tells a failure, so the failed action's toast stays away.
-  useEffect(() => {
-    const release = claimActionErrors(inbox)
-    return () => {
-      release()
-      if (inbox.store.getSnapshot().actionError !== null) inbox.clearError()
-    }
-  }, [inbox])
+  const focusFirst = useCallback(() => controller.focusFirst(), [controller])
+  const showPending = useCallback(() => controller.showPending(), [controller])
 
   return (
     <ViewInitialContext.Provider value={scoped}>
