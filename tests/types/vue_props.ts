@@ -27,14 +27,24 @@ type Declared<C> = C extends abstract new (...args: never) => { $props: infer P 
   ? Omit<P, keyof VNodeProps | keyof AllowedComponentProps | `onVnode${string}`>
   : never
 
-/** `true` when A and B have the same keys and each value type is assignable both ways. */
+/** The keys a type requires (review m7 of Task 3: optionality is part of the tie). */
+type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
+
+/**
+ * `true` when A and B have the same keys, the same required keys, and each
+ * value type is assignable both ways.
+ */
 type Same<A, B> = [keyof A] extends [keyof B]
   ? [keyof B] extends [keyof A]
-    ? [Required<A>] extends [Required<B>]
-      ? [Required<B>] extends [Required<A>]
-        ? true
-        : 'interface → runtime'
-      : 'runtime → interface'
+    ? [RequiredKeys<A>] extends [RequiredKeys<B>]
+      ? [RequiredKeys<B>] extends [RequiredKeys<A>]
+        ? [Required<A>] extends [Required<B>]
+          ? [Required<B>] extends [Required<A>]
+            ? true
+            : 'interface → runtime'
+          : 'runtime → interface'
+        : { requiredOnlyInInterface: Exclude<RequiredKeys<B>, RequiredKeys<A>> }
+      : { requiredOnlyAtRuntime: Exclude<RequiredKeys<A>, RequiredKeys<B>> }
     : { extra: Exclude<keyof B, keyof A> }
   : { missing: Exclude<keyof A, keyof B> }
 
