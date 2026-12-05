@@ -14,6 +14,8 @@ import type {
   NotificationCenterProps,
   NotificationItem,
   NotificationItemProps,
+  NotificationList,
+  NotificationListProps,
   SelectionBar,
   SelectionBarProps,
   Toaster,
@@ -58,4 +60,5 @@ export const vueProps = [
   tied<Same<Declared<typeof InboxHeader>, InboxHeaderProps>>(true),
   tied<Same<Declared<typeof SelectionBar>, SelectionBarProps>>(true),
   tied<Same<Declared<typeof NotificationCenter>, NotificationCenterProps>>(true),
+  tied<Same<Declared<typeof NotificationList>, NotificationListProps>>(true),
 ]

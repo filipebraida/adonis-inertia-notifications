@@ -125,6 +125,14 @@ export type {
   InboxHeaderRenderProps,
 } from './inbox_header.js'
 export { NotificationCenter } from './notification_center.js'
+export { NotificationList } from './notification_list.js'
+export type {
+  NotificationListEmptyProps,
+  NotificationListErrorProps,
+  NotificationListInitial,
+  NotificationListLabels,
+  NotificationListProps,
+} from './notification_list.js'
 export type {
   NotificationCenterBadgeProps,
   NotificationCenterEmptyProps,

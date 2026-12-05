@@ -217,10 +217,12 @@ copyright (c) Protone Media B.V.:
   slot (`item_group.ts`, its `vue/src/ItemGroup.vue`), the header of the
   center with its `tab` and `header` slots (`inbox_header.ts`, its
   `vue/src/InboxHeader.vue`), the selection bar (`selection_bar.ts`,
-  its `vue/src/SelectionBar.vue`) and the notification center with its
+  its `vue/src/SelectionBar.vue`), the notification center with its
   panel through a `Teleport`, `v-model:open` and the slots of its parts
   (`notification_center.ts` and the list inside it, `inbox_list.ts`, its
-  `vue/src/NotificationCenter.vue` and `vue/src/NotificationList.vue`);
+  `vue/src/NotificationCenter.vue` and `vue/src/NotificationList.vue`)
+  and the list page with its url, its day headings and its slots
+  (`notification_list.ts`, its `vue/src/NotificationList.vue`);
 - the tests ported with each of them.
 
 Each adapted file names its source file at the top. The original code is

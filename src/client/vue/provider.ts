@@ -49,10 +49,13 @@ export const FIRST_RENDER: InjectionKey<Readonly<Ref<boolean>>> = Symbol('first-
 
 /**
  * Internal: where one view starts, for every component under the list that
- * reads it (`InboxHeader`, `SelectionBar`, `useSelection`).
+ * reads it (`InboxHeader`, `SelectionBar`, `useSelection`). Read when a view
+ * starts (the list page provides getters: its start follows the url).
  */
-export const VIEW_INITIAL: InjectionKey<{ view: string; initial: InboxViewInitial } | null> =
-  Symbol('view-initial')
+export const VIEW_INITIAL: InjectionKey<{
+  readonly view: string
+  readonly initial: InboxViewInitial | undefined
+} | null> = Symbol('view-initial')
 
 /**
  * Texts by translation key (`inbox_title`, `toast_dismiss`...): the shape

@@ -48,7 +48,13 @@ export function useSelection(
   opts: { initial?: InboxViewInitial } = {}
 ): Selection {
   inSetup('useSelection')
-  const state = useNotifications({ view, initial: opts.initial })
+  // `opts.initial` read when the view starts, not now: a getter follows the page.
+  const state = useNotifications({
+    view,
+    get initial() {
+      return opts.initial
+    },
+  })
   const key = computed(() =>
     selectionScopeKey({
       filter: state.filter.value,

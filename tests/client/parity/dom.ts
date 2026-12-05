@@ -41,7 +41,8 @@ export function canonical(element: Element): string {
       el.setAttribute(name, ID_ATTRIBUTES.includes(name) && value !== '' ? rename(value) : value)
     }
   }
-  return copy.outerHTML.replaceAll('<!-- -->', '').replaceAll('<!---->', '')
+  // Every comment: React's text separators, Vue's `v-if` and fragment anchors.
+  return copy.outerHTML.replace(/<!--[\s\S]*?-->/g, '')
 }
 
 /**

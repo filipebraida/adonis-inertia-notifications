@@ -36,13 +36,6 @@ const STAGE_8_COMPLETE = false
  * their types. Each task removes the names it adds; empty at the end.
  */
 export const PENDING_VUE: readonly string[] = [
-  // Task 5: the list page.
-  'NotificationList',
-  'NotificationListEmptyProps',
-  'NotificationListErrorProps',
-  'NotificationListInitial',
-  'NotificationListLabels',
-  'NotificationListProps',
   // Task 6: preferences, push devices and hours.
   'NotificationPreferences',
   'NotificationPreferencesProps',
