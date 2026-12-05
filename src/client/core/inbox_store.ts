@@ -4564,6 +4564,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // quiet arrival (throttled, or sent with `quiet()`) is counted and
       // listed, but nobody is told: no toast, no `onArrival`.
       if (msg.event === 'arrived' && msg.quiet !== true) work.push(announce(msg.id))
+      // An unsnooze or an unarchive made outside this store names a row no
+      // list here holds: nothing could put it back. The rise of `visible`
+      // says it is back; the lists read with fewer rows reload, once, as
+      // they do without realtime (`hear`).
+      const visible = received.counts.visible
+      if (
+        realtimeLive &&
+        msg.event === 'changed' &&
+        (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
+        msg.change.ids.some((id) => !known.has(id)) &&
+        typeof visible === 'number' &&
+        (heardVisible === undefined || visible > heardVisible) &&
+        liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
+      ) {
+        heardVisible = visible
+        work.push(...settleArrivals())
+      }
       // Its counts may name an announcement nothing told (their broadcast
       // off): the lists reload for it, as for an answer's (`hear`).
       if (realtimeLive && untold(received.counts.latest)) {

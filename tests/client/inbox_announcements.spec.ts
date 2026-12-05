@@ -1137,3 +1137,106 @@ test.group('Inbox store | an announcement snooze ends', () => {
     assert.deepEqual(urls(), [`get ${BASE}/counts`, `get ${BASE}`])
   })
 })
+
+// D-2 (browser evidence, A2d). An unsnooze or an unarchive made outside
+// this store (another browser, a script) names an id no list of it holds:
+// nothing could put the row back, and with realtime live the rise of
+// `visible` reloaded nothing. The same for a notification and an
+// announcement.
+test.group('Inbox store | a row brought back elsewhere, realtime live', () => {
+  async function live(first: InboxItem) {
+    const clock = manualClock()
+    const c = at({ ...counts(3, 3), latest: A, visible: 3 }, clock.now())
+    let listed: InboxItem[] = [first, item(A), item(B)]
+    let listCounts = c
+    const ctx = inboxWith({ [`get ${BASE}`]: () => list(listed, listCounts) }, { clock })
+    ctx.api.hydrate(
+      prop({
+        counts: c,
+        announcements: { channels: ['notifications/announcements'], spread: SECOND },
+      })
+    )
+    await ctx.api.view().load()
+    setInboxRealtime(ctx.api, true)
+    ctx.bindings.requests.length = 0
+    const arrivals: InboxItem[] = []
+    ctx.api.onArrival((i) => arrivals.push(i))
+    const serve = (items: InboxItem[], next: InboxCounts) => {
+      listed = items
+      listCounts = next
+    }
+    return { ...ctx, clock, arrivals, serve }
+  }
+
+  for (const [kind, row] of [
+    ['notification', item(C)],
+    ['announcement', announcement(ANN2)],
+  ] as const) {
+    for (const [away, back] of [
+      ['snooze', 'unsnooze'],
+      ['archive', 'unarchive'],
+    ] as const) {
+      // Fails if the row never comes back into the open list (no request),
+      // or if it comes back with an arrival, or reloads more than once.
+      test(`${kind === 'announcement' ? 'an' : 'a'} ${kind}: ${back} elsewhere brings it back into the open list`, async ({
+        assert,
+      }) => {
+        const ctx = await live(row)
+        const lower = at({ ...counts(2, 2), latest: A, visible: 2 }, START + 5)
+        const higher = at({ ...counts(3, 3), latest: A, visible: 3 }, START + 10)
+        await ctx.api.receive(
+          {
+            event: 'changed',
+            change: {
+              action: away,
+              ids: [row.id],
+              ...(away === 'snooze' ? { until: iso(START + DAY) } : {}),
+            },
+            counts: lower,
+          },
+          'realtime'
+        )
+        assert.deepEqual(ids(ctx.state().items), [A, B])
+        assert.deepEqual(ctx.urls(), [])
+        // Newest first, as the server lists them.
+        ctx.serve([row, item(A), item(B)].sort((x, y) => (x.id < y.id ? 1 : -1)), higher)
+        await ctx.api.receive(
+          { event: 'changed', change: { action: back, ids: [row.id] }, counts: higher },
+          'realtime'
+        )
+        await tick()
+        await tick()
+        assert.deepEqual(ids(ctx.state().items), [row.id, A, B].sort().reverse())
+        assert.deepEqual(ctx.urls(), [`get ${BASE}`])
+        assert.deepEqual(ctx.arrivals, [])
+        // Once: nothing loops.
+        ctx.clock.advance(DAY)
+        await tick()
+        assert.deepEqual(ctx.urls(), [`get ${BASE}`])
+      })
+    }
+  }
+
+  // Fails if an unsnooze the view already deals with (it holds the row,
+  // or another loaded list does) reloads the list anyway.
+  test('an unsnooze of a held row reloads nothing', async ({ assert }) => {
+    const ctx = await live(item(C, { snoozedUntil: iso(START + DAY) }))
+    const snoozed = ctx.api.view('snoozed')
+    ctx.table[`get ${BASE}?filter=snoozed`] = list(
+      [item(C, { snoozedUntil: iso(START + DAY) })],
+      at({ ...counts(3, 3), latest: A, visible: 2 }, START)
+    )
+    await snoozed.load({ filter: 'snoozed' })
+    ctx.bindings.requests.length = 0
+    await ctx.api.receive(
+      {
+        event: 'changed',
+        change: { action: 'unsnooze', ids: [C] },
+        counts: at({ ...counts(3, 3), latest: A, visible: 3 }, START + 10),
+      },
+      'realtime'
+    )
+    await tick()
+    assert.deepEqual(ctx.urls(), [])
+  })
+})
