@@ -5,4 +5,4 @@ import { configPkg } from '@adonisjs/eslint-config'
 const withTsx = (config) =>
   config.files?.includes('**/*.ts') ? { ...config, files: [...config.files, '**/*.tsx'] } : config
 
-export default [{ ignores: ['build', 'coverage', 'playground'] }, ...configPkg().map(withTsx)]
+export default [{ ignores: ['build', 'coverage', 'playground', 'examples'] }, ...configPkg().map(withTsx)]

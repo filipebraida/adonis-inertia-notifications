@@ -20,5 +20,5 @@
     }
   },
   "include": ["tests/types/**/*.ts", "tests/types/**/*.tsx"],
-  "exclude": ["build", "node_modules", "coverage", "playground"]
+  "exclude": ["build", "node_modules", "coverage", "playground", "examples"]
 }

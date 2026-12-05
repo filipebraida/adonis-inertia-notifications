@@ -8,5 +8,5 @@
   },
   // tests/types is checked by tsconfig.types.json only: it needs Inertia's
   // real types, which this config's NodeNext resolution degrades to `any`.
-  "exclude": ["build", "node_modules", "coverage", "playground", "tests/types"]
+  "exclude": ["build", "node_modules", "coverage", "playground", "examples", "tests/types"]
 }
