@@ -1,7 +1,7 @@
-// Parts adapted from inertiaui/notifications, MIT, © Protone Media B.V. (the wake of a snooze,
-// the mute rule, the key/once replacement, collapsing, the throttle count, the import, the
-// by-key actions and the reads merged with the announcements): each function cites its source
-// file in its doc comment.
+// Parts adapted from inertiaui/notifications, MIT, © Protone Media B.V. (the
+// wake of a snooze, the mute rule, the key/once replacement, collapsing, the
+// throttle count, the import, the by-key actions and the reads merged with the
+// announcements).
 import { loggableError } from '../error_log.js'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
@@ -171,10 +171,7 @@ export type ListOptions = {
 
 export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
 
-/**
- * One item of the notification center (Stage 7): a notification of the
- * person, or an announcement they see, with their own state of it.
- */
+/** One item of the notification center: a notification or an announcement the person sees. */
 export type InboxEntry =
   { kind: 'notification'; row: InboxNotification } | { kind: 'announcement'; row: AnnouncementRow }
 
@@ -187,18 +184,9 @@ export type InboxPageProps = {
   notifications: ScrollProp<InboxItem>
   /** The cursor of the page after this one (`null` at the end), as `scrollProps` reports it too. */
   nextCursor: string | null
-  /**
-   * The inbox's revision when the page was read, as the shared prop carries
-   * it: the client reloads the rows in the background when its store has
-   * a newer one (a page restored from the history, say).
-   */
+  /** The inbox's revision when the page was read. */
   revision: string | null
-  /**
-   * The inbox's `latest` mark and `visible` count (see `InboxCounts`), read
-   * before the rows: an arrival during the request is then later than the
-   * rows' mark, so the client reloads them for it (at worst once for
-   * nothing), never credits them with it.
-   */
+  /** The inbox's `latest` mark and `visible` count, read before the rows. */
   latest: string | null
   visible: number
 }
@@ -208,10 +196,9 @@ export type TenantResolver = (
 ) => string | number | null | undefined | Promise<string | number | null | undefined>
 
 /**
- * Finds the notifiable behind a request when it is not simply the default
- * auth user (another guard, an admin area, an impersonated account).
- * `null` (or `undefined`) means nobody: the routes answer 401 and the
- * shared prop is `null`.
+ * Finds the notifiable behind a request when it is not the default auth user
+ * (another guard, an impersonated account). `null` means nobody: the routes
+ * answer 401.
  */
 export type NotifiableResolver = (
   ctx: HttpContext
@@ -230,19 +217,16 @@ const PREVIOUS_IDS = 20
 const PREVIOUS_ID_SCAN = 200
 
 /**
- * What `#bump` writes besides the new id: database column names with their
- * values as the UPDATE takes them (dates already through `sqlDateTime`).
- * `collapsed` is the row's new state, written with the row's previous ids
- * (any `ids` of its own are ignored).
+ * What `#bump` writes besides the new id: column names with their values as the
+ * UPDATE takes them. `collapsed` is the row's new state; any `ids` of its own
+ * are ignored.
  */
 export type BumpPatch = { [column: string]: unknown; collapsed?: CollapsedState }
 
 /**
- * The row a held item belongs to (`linkHeld()`): `current` when it still
- * has the item's send id, `false` when it moved on under a newer one (a
- * `key()` replacement, a collapse, a wake), so it shows the row's current
- * data. `gone` when no row of the owner holds the send any more (deleted,
- * retracted, or never stored).
+ * The row a held item belongs to (`linkHeld()`): `current` when it still has
+ * the item's send id, `false` when it moved on under a newer one, `gone` when
+ * no row of the owner holds the send.
  */
 export type HeldLink =
   { state: 'row'; row: InboxNotification; current: boolean } | { state: 'gone' }
@@ -255,18 +239,10 @@ type AnnounceOptions = {
   scope?: () => Promise<AnnouncementScope | null>
 }
 
-/**
- * A delivery written and not yet counted nor announced (`#deliver`): the
- * row as stored, and the id it replaces when it moved to the top.
- */
+/** A delivery written but not yet counted nor announced. */
 type Written = { row: InboxNotification; replaces?: string }
 
-/**
- * How long a delivery waits for the limiter to count it. A limiter store
- * that hangs (a Redis or database store unreachable without an error) must
- * not hold every send: past this the count is a failure, and the delivery
- * goes through unthrottled.
- */
+/** How long a delivery waits for the limiter before it goes through unthrottled. */
 const THROTTLE_TIMEOUT_MS = 2000
 
 /** How long a limiter that failed (or timed out) is left alone: those sends are not throttled. */
@@ -278,10 +254,7 @@ const MUTES_LISTED = 500
 /** How many due snoozes `wakeAll` reads at a time. */
 const WAKE_BATCH = 200
 
-/**
- * How many due snoozes one read brings back at most: the rest come back on
- * the next reads, so a request never pays for hundreds of transactions.
- */
+/** How many due snoozes one read brings back at most; the rest come back on later reads. */
 const WAKE_PER_READ = 20
 
 /** How many ids of rows that failed to wake the manager remembers, to log each once. */
@@ -290,11 +263,7 @@ const WAKE_FAILURES_KEPT = 1000
 /** A row as the wake read it: its id and the snooze time it was due by. */
 type DueRow = Pick<InboxNotification, 'id' | 'snoozedUntil'>
 
-/**
- * The state of a row stored with `once()` alone: not null and not keyed,
- * which is how the replace path tells it from a keyed row (see
- * {@link refusesReplacement}).
- */
+/** The state of a row stored with `once()` alone: not null and not keyed. */
 const ONCE_STATE: CollapsedState = { v: 1 }
 
 /** The state of a row a `key()` send stores first: keyed, with its `once()` key if any. */
@@ -304,19 +273,10 @@ function keyedState(message: InboxMessage): CollapsedState {
 }
 
 /**
- * Whether a `key()` send must leave the row with its key alone, after the
- * reference's `acceptsReplacement` (`src/Models/InboxNotification.php` of
- * inertiaui/notifications):
- *
- * - a row stored with `once()` alone holds its key: a non-null state that
- *   is not keyed;
- * - a `once()` key that already replaced the row is not sent again.
- *
- * A row with no state at all (`collapsed` null) counts as keyed. Rows
- * stored before this rule, by the first release, have none: its `key()`
- * rows must stay replaceable, and its `once()` rows had no way to be told
- * apart from them. Such a `once()` row can be taken over by a `key()` of
- * the same string; a `once()` send is still skipped by it.
+ * Whether a `key()` send must leave the row with its key alone: a row stored
+ * with `once()` alone holds its key, and a `once()` key that already replaced
+ * the row is not sent again. A row with no state (`collapsed` null) counts as
+ * keyed, since rows from the first release have none.
  */
 function refusesReplacement(
   row: Pick<InboxNotification, 'collapsed'>,
@@ -328,15 +288,9 @@ function refusesReplacement(
 }
 
 /**
- * The id of an imported notification: a UUID v7 of `sentAt`, with the
- * first 16 bytes of `sha256(JSON.stringify([type, id, tenant, sourceId]))`
- * of its recipient as its random part. The list is ordered by id, so an
- * import lands where its original date puts it. The same recipient,
- * tenant and source always give the same id, so a re-import is skipped by
- * the primary key; another recipient (or tenant) gets another id, so a
- * broadcast copied to each user may share one source id. `uuid`'s `v7()`
- * with `msecs` and `random` keeps no state (its sequence comes from
- * `random`), so the id is stable.
+ * A UUID v7 of `sentAt` whose random part is a hash of recipient, tenant and
+ * source id: an import lands where its date puts it, and a re-import hits the
+ * primary key.
  */
 export function importId(target: NotifiableRef, sourceId: string, sentAt: Date): string {
   const owner = [target.type, target.id, target.tenantId ?? '', sourceId]
@@ -347,11 +301,9 @@ export function importId(target: NotifiableRef, sourceId: string, sentAt: Date):
 /** Where an imported notification comes from, and when it was sent and read. */
 export type InboxImportSource = {
   /**
-   * The notification's id within a source for that recipient (say, the
-   * row's id in Facteur's `notifications` table). The imported id is
-   * derived from the recipient, its tenant, `sourceId` and `sentAt`, so a
-   * broadcast copied to each user may share one `sourceId`. Prefix it
-   * (`facteur:`) when importing from more than one source.
+   * The notification's id within a source for that recipient (say, its row id
+   * in Facteur's `notifications` table). Prefix it (`facteur:`) when importing
+   * from more than one source.
    */
   sourceId: string
   /** When it was sent: its date in the list. Not in the future. */
@@ -383,18 +335,13 @@ type ImportRecord = {
 /** How many rows `importMany` writes per insert. */
 const IMPORT_CHUNK = 200
 
-/**
- * The earliest date an import takes: a UUID v7 counts from 1970 (one
- * second after it, where MySQL's `TIMESTAMP` began, for a table made by an
- * older copy of the create migration).
- */
+/** The earliest date an import takes: one second after 1970, where MySQL's `TIMESTAMP` begins. */
 const IMPORT_EARLIEST = Date.UTC(1970, 0, 1, 0, 0, 1)
 
 /**
- * Refuses an import date the id or the columns cannot hold, before writing:
- * MySQL's `INSERT IGNORE` would store zeros for one out of range. A date in
- * the future is refused too, since the id is the list's order and an
- * import would sit on top of everything to come.
+ * Refuses an import date the id or the columns cannot hold: MySQL's
+ * `INSERT IGNORE` would store zeros for one out of range. A date in the future
+ * is refused too, since it would sit on top of the list.
  */
 function checkImportDate(name: 'sentAt' | 'readAt', date: unknown): void {
   const time = date instanceof Date ? date.getTime() : Number.NaN
@@ -406,12 +353,7 @@ function checkImportDate(name: 'sentAt' | 'readAt', date: unknown): void {
 /** How many rows the by-key actions for every owner (`updateAll`...) read and write at a time. */
 const BY_KEY_BATCH = 200
 
-/**
- * How many times a by-id or by-key action (`complete`, `update`...) looks
- * its row up again when the row moved to the top under a new id (a wake, a
- * `key()` replacement) between the lookup and the lock. Each lost attempt
- * means another write got through; past that the action reports nothing done.
- */
+/** How many times an action looks its row up again after it moved to the top. */
 const RELOOKUP_ATTEMPTS = 5
 
 /** What a write on a locked row returns when it changed nothing: the row moved or went. */
@@ -422,10 +364,7 @@ function finished(client: QueryClientContract): boolean {
   return client.isTransaction && (client as TransactionClientContract).isCompleted === true
 }
 
-/**
- * The rows of a target's owner in every tenant: by type and id only, never
- * wider (no tenant filter must never mean no owner filter).
- */
+/** The rows of a target's owner in every tenant: never wider than type and id. */
 function personQuery(target: NotifiableRef): InboxQuery {
   const scope = ownerScope(target)
   return InboxNotification.query()
@@ -448,9 +387,9 @@ function sameOwner(a: NotifiableRef, b: NotifiableRef): boolean {
 }
 
 /**
- * Whether a switched-off `once()` send keeps its key in a hidden row: only
- * when `withInboxRules()` decided it for this same owner and the class has
- * a channel other than the inbox, whose repeat the key prevents.
+ * Whether a switched-off `once()` send keeps its key in a hidden row: only when
+ * `withInboxRules()` decided it for this same owner and the class has another
+ * channel.
  */
 function holdsOnceFor(target: NotifiableRef, message: InboxMessage): boolean {
   // A message of an older copy of the package has no mark.
@@ -460,13 +399,10 @@ function holdsOnceFor(target: NotifiableRef, message: InboxMessage): boolean {
 }
 
 /**
- * The send id `store()` writes for `target` (decision 4 of Stage 6), or
- * `null` for an id of its own: only when `withInboxRules()` minted one and
- * decided the inbox for this same owner, and allowed it. Another target
- * of the same message (a `.via()` inbox) never takes it, so one id is
- * never written for two rows, and neither does the hidden row that keeps
- * a `once()` key of a switched-off inbox (`#holdOnce`). A message of an
- * older copy of the package has no send id.
+ * The send id `store()` writes for `target`, or `null` for an id of its own:
+ * only when `withInboxRules()` minted one and decided the inbox for this same
+ * owner. Never for another target of the same message, so one id is never
+ * written for two rows.
  */
 function sendIdFor(target: NotifiableRef, message: InboxMessage): string | null {
   const id = typeof message.getSendId === 'function' ? message.getSendId() : null
@@ -476,11 +412,7 @@ function sendIdFor(target: NotifiableRef, message: InboxMessage): string | null 
   return decided !== null && decided.allowed && sameOwner(decided.target, target) ? id : null
 }
 
-/**
- * The builders of the channels other than the inbox that `withInboxRules()`
- * said this send runs for `target` (Task 9 review m-4); none for a direct
- * `store()`, a class without the mixin, or another target.
- */
+/** The builders of the other channels that `withInboxRules()` said this send runs for `target`. */
 function sendBuildersFor(target: NotifiableRef, message: InboxMessage): readonly string[] {
   const marked = typeof message[SEND_BUILDERS] === 'function' ? message[SEND_BUILDERS]() : null
   return marked !== null && sameOwner(marked.target, target) ? marked.builders : []
@@ -509,11 +441,9 @@ function holdsSend(row: Pick<InboxNotification, 'id' | 'collapsed'>, id: string 
 }
 
 /**
- * Step 3 of `linkHeld()`: the live row of the link's key (or else its
- * collapse group) that holds the send, or that more moves than it keeps
- * ({@link PREVIOUS_IDS}, all newer than the send) pushed it out of. Of a
- * group's windows (`candidates` oldest first), the oldest that fits: a
- * later window's previous ids are newer than every id of an earlier one.
+ * The live row of the link's key (or collapse group) that holds the send, or
+ * that more moves than it keeps ({@link PREVIOUS_IDS}) pushed it out of. Of a
+ * group's windows (`candidates` oldest first), the oldest that fits.
  */
 function heldFallback(
   link: { sendId: string; key: string | null; group: string | null },
@@ -535,13 +465,9 @@ function heldFallback(
 }
 
 /**
- * How many rows a raw INSERT wrote, by driver: pg's `rowCount`, mysql2's
- * `affectedRows`, better-sqlite3's `changes`: the drivers the package
- * supports. An answer of another shape counts as written, the behaviour
- * before conflicts were ignored: with another driver (node `sqlite3`,
- * libsql, whose raw insert answers `[]`), a send run twice at once is
- * counted and announced twice, though it still stores one row (Task 5
- * review m-10).
+ * How many rows a raw INSERT wrote, by driver. An answer of another shape
+ * counts as written: with such drivers a send run twice at once is counted and
+ * announced twice, though it stores one row.
  */
 function insertedCount(result: unknown): number {
   const pg = (result as { rowCount?: unknown } | null)?.rowCount
@@ -592,59 +518,38 @@ function completedResult(
 /** How many actors a collapsed row keeps by name (newest first). */
 const MAX_ACTORS = 5
 
-/**
- * How many actor keys a collapsed row keeps (`actorKeys`, the newest by
- * last delivery), so its JSON stays bounded (`findByAnyId` reads it for
- * 200 rows). `actorTotal` keeps the count exact; an actor whose key fell
- * out of the newest 200 is counted again when it comes back.
- */
+/** How many actor keys a collapsed row keeps (the newest), so its JSON stays bounded. */
 const MAX_ACTOR_KEYS = 200
 
-/**
- * How many `once()` keys a keyed row keeps (`collapsed.once`, the newest):
- * a key older than that is forgotten and replaces the row again.
- */
+/** How many `once()` keys a keyed row keeps; an older key is forgotten. */
 const MAX_ONCE_KEYS = 200
 
-/**
- * How many times a collapsing send looks for the open window again, without
- * waiting, when the row it found moved meanwhile (another delivery
- * collapsed into it first). Past that it waits for the newest window (in
- * the caller's transaction: opens one of its own).
- */
+/** How many times a collapsing send looks again, without waiting, for a moved window. */
 const COLLAPSE_ATTEMPTS = 5
 
 /** How many attempts in all, waits included, before a delivery opens a window of its own. */
 const COLLAPSE_ATTEMPTS_MAX = 100
 
 /**
- * How many times a save of preferences runs, in all, on a deadlock or a
- * serialization failure (Task 5 review m-6), each after a short jittered
- * wait ({@link SAVE_BACKOFF_MS} times the attempt, at most); past that the
- * caller gets `E_INBOX_PREFERENCES_BUSY`.
+ * How many times a save of preferences runs on a deadlock or serialization
+ * failure, each after a jittered wait ({@link SAVE_BACKOFF_MS} times the
+ * attempt); past that the caller gets `E_INBOX_PREFERENCES_BUSY`.
  */
 export const SAVE_ATTEMPTS = 20
 
 /** The longest wait before the second attempt of a save, in ms (it grows with each). */
 const SAVE_BACKOFF_MS = 10
 
-/**
- * An actor key as a collapsed row keeps it: 16 hex characters of its
- * SHA-1, so `actorKeys` stays small whatever the app's keys look like.
- */
+/** An actor key as a collapsed row keeps it: 16 hex characters of its SHA-1. */
 function actorHash(key: string): string {
   return createHash('sha1').update(key).digest('hex').slice(0, 16)
 }
 
 /**
- * The state of a collapsing row after one more delivery, after the
- * reference's `fillCollapsed` (`src/Models/InboxNotification.php` of
- * inertiaui/notifications): the delivery's actor goes to the front (an
- * actor already there moves, with its newest name and avatar), `actors`
- * keeps the newest {@link MAX_ACTORS}, `actorKeys` the newest
- * {@link MAX_ACTOR_KEYS} distinct actors, `actorTotal` how many distinct
- * actors were counted and `total` counts the deliveries. A delivery without an actor only counts.
- * `null` is the state before the first delivery.
+ * The state of a collapsing row after one more delivery: the actor goes to the
+ * front, `actors` and `actorKeys` keep the newest {@link MAX_ACTORS} and
+ * {@link MAX_ACTOR_KEYS}, `total` counts the deliveries. A delivery without an
+ * actor only counts.
  */
 function collapsedState(state: CollapsedState, message: InboxMessage): CollapsedState {
   const actors: StoredActor[] = state?.actors ?? []
@@ -675,9 +580,8 @@ function collapsedState(state: CollapsedState, message: InboxMessage): Collapsed
 }
 
 /**
- * Why a message cannot be stored as it is, or `null`: `collapse()` needs a
- * group, and cannot be combined with `key()` or `once()` (after the
- * reference's `guardCollapse`).
+ * Why a message cannot be stored, or `null`: `collapse()` needs a group and
+ * excludes `key()` and `once()`.
  */
 function invalidMessage(message: InboxMessage): string | null {
   if (message.getCollapseMinutes() === null) return null
@@ -705,32 +609,21 @@ export class InboxManager {
   /** When the limiter last failed, on `#now`'s clock. */
   #throttleFailedAt = 0
   /**
-   * The clock of the limiter's cool-down, of holding, of the quiet hours and
-   * of the sender (tests set their own). `Date.now` read at each call, not
-   * kept: an app test that fakes the time drives its own scheduler with it.
+   * The clock of the limiter, holding, quiet hours and sender; read at each
+   * call so tests can fake time.
    */
   #now: () => number = () => Date.now()
-  /**
-   * Whether the person was paused or outside their hours, as `holdPlan()`
-   * read it for a send's message: `store()` reuses it for that same person
-   * instead of reading the settings and asking the zone again.
-   */
+  /** Whether the person was quiet, as `holdPlan()` read it, so `store()` does not read it again. */
   #silenced = new WeakMap<InboxMessage, { owner: NotifiableRef; silenced: boolean }>()
   /**
-   * The last write `store()` or `hold()` queued on a caller's transaction.
-   * They take turns there: on Postgres a statement that fails aborts the
-   * connection's transaction until its savepoint is rolled back, so a
-   * failing hold must not run alongside the inbox's own statements.
+   * The last write `store()` or `hold()` queued on a caller's transaction. They
+   * take turns: on Postgres a failed statement aborts the transaction until its
+   * savepoint is rolled back.
    */
   #turns = new WeakMap<object, Promise<unknown>>()
   /** Whether a collapsing delivery that ran out of attempts was logged: once per process (one manager). */
   #collapseExhaustedWarned = false
-  /**
-   * For the package's tests: runs after a by-id or by-key action read the
-   * row it will write, before it writes it (`complete`, `update`,
-   * `retract`, `revertResult` and the `*All` walk), so a test can move the
-   * row to the top in between.
-   */
+  /** Test hook: runs after a by-id or by-key action read its row, before it writes. */
   #afterLookup: ((ids: string[]) => Promise<void>) | null = null
   /** Test hook: runs in a `*All` batch's transaction each time `#lockByKey` locked a row. */
   #afterLock: ((id: string) => Promise<void>) | null = null
@@ -744,24 +637,16 @@ export class InboxManager {
   /** Runs once an action holds the announcements it writes (tests of a withdrawal racing it). */
   #afterAnnouncementLock: (() => Promise<void>) | null = null
 
-  /**
-   * Web push: the devices of each person (subscribe, list, remove). Its
-   * methods that only read or remove work whether or not push is on.
-   */
+  /** Web push: the devices of each person (subscribe, list, remove). */
   readonly push: PushManager
 
-  /**
-   * Digests (Stage 6): `sendDue()`, which the app runs every minute, and
-   * the upkeep of held items (`forgetOwner()`, `prune()`). Each answers
-   * without a query while digests are off.
-   */
+  /** Digests: `sendDue()` and the upkeep of held items. No query while digests are off. */
   readonly digests: DigestManager
 
   /**
-   * Announcements (Stage 7): `publish()`, `update()`, `withdraw()`,
-   * `find()`, and who sees what (`scopeFor()`). Writes throw
-   * `E_INBOX_ANNOUNCEMENTS_OFF` and reads answer nothing, without a query,
-   * while announcements are off.
+   * Announcements: `publish()`, `update()`, `withdraw()`, `find()`,
+   * `scopeFor()`. Writes throw `E_INBOX_ANNOUNCEMENTS_OFF` and reads answer
+   * nothing while announcements are off.
    */
   readonly announcements: AnnouncementManager
 
@@ -791,9 +676,9 @@ export class InboxManager {
       personSettings: (client, owner, lock) => this.#personSettings(client, owner, lock),
       ensurePersonRow: async (client, owner) => {
         const where = { ...ownerScope(pauseOwner(owner)), category: ANY, channel: ANY }
-        // Read first (Task 8 review m-3): MySQL's INSERT IGNORE on a row
-        // that is there takes a shared lock, which the FOR UPDATE after it
-        // upgrades, a deadlock against another reschedule.
+        // Read first: MySQL's INSERT IGNORE on an existing row takes a shared
+        // lock that the FOR UPDATE then upgrades, a deadlock against another
+        // reschedule.
         const found = await client
           .from(this.config.preferencesTable)
           .where(where)
@@ -830,15 +715,11 @@ export class InboxManager {
     })
   }
 
-  /**
-   * The transport is optional and plugged in from outside, so storing works
-   * the same with or without realtime.
-   */
+  /** The transport is optional, so storing works with or without realtime. */
   setBroadcaster(broadcaster: InboxBroadcaster | null): void {
     this.#broadcaster = broadcaster
-    // Announcements are told (Stage 7, decision 10) only while
-    // `announcements.broadcast` is on and the broadcaster can: then, once
-    // committed, with the id, the action and the tenant only.
+    // Announcements are told, once committed, only while
+    // `announcements.broadcast` is on and the broadcaster can.
     const announced = broadcaster?.announced
     this.announcements.useAnnouncer(
       this.config.announcements?.broadcast && announced
@@ -848,11 +729,7 @@ export class InboxManager {
     )
   }
 
-  /**
-   * The announcement channels of a person, for the shared prop: `[]` while
-   * `announcements.broadcast` is off, or without a broadcaster that tells
-   * and names them.
-   */
+  /** The announcement channels of a person for the shared prop; `[]` while broadcast is off. */
   announcementChannelsFor(target: NotifiableRef): string[] {
     const broadcaster = this.#broadcaster
     if (!this.config.announcements?.broadcast || !broadcaster?.announced) return []
@@ -860,9 +737,8 @@ export class InboxManager {
   }
 
   /**
-   * The per-category throttle, counted in `@adonisjs/limiter`; the provider
-   * sets it at boot when `throttle` is configured. Without it nothing is
-   * throttled.
+   * The per-category throttle, counted in `@adonisjs/limiter`; set at boot when
+   * `throttle` is configured.
    *
    * @internal
    */
@@ -871,8 +747,8 @@ export class InboxManager {
   }
 
   /**
-   * The `client` of the connection the inbox uses (the default one), read
-   * from its config without opening it. The provider checks it at boot.
+   * The `client` of the connection the inbox uses, read from its config without
+   * opening it.
    *
    * @internal
    */
@@ -882,9 +758,7 @@ export class InboxManager {
   }
 
   /**
-   * The manager's clock now (`Date.now` unless the package's tests set
-   * one): the shared prop's latest ids judge a snooze by it, as the counts
-   * do.
+   * The manager's clock (`Date.now` unless tests set one).
    *
    * @internal
    */
@@ -893,8 +767,8 @@ export class InboxManager {
   }
 
   /**
-   * The time math of digests and notification hours (Stage 6), made at
-   * boot from luxon while either is on; `null` otherwise.
+   * The time math of digests and notification hours; `null` while neither is
+   * on.
    *
    * @internal
    */
@@ -911,17 +785,14 @@ export class InboxManager {
     this.#zoneMath = math
   }
 
-  /**
-   * The realtime channel of a notifiable, when the broadcaster names one.
-   * The client reads it from the shared prop to know what to subscribe to.
-   */
+  /** The realtime channel of a notifiable, when the broadcaster names one. */
   channelFor(target: NotifiableRef): string | null {
     return this.#broadcaster?.channelFor?.(target) ?? null
   }
 
   /**
-   * The secret `identityOf` keys its hash with: the app key, which the
-   * provider passes at boot. `null` leaves the hash unkeyed.
+   * The secret `identityOf` keys its hash with (the app key). `null` leaves it
+   * unkeyed.
    *
    * @internal
    */
@@ -931,40 +802,28 @@ export class InboxManager {
 
   /**
    * Whose inbox a target is, as the opaque key the shared prop carries
-   * (`identity`): the browser compares it to tell one inbox from another
-   * when neither the url nor the realtime channel does (no realtime, an
-   * impersonation, a tenant switch).
-   *
-   * An HMAC-SHA256 of type, id and tenant keyed with the app key, cut to
-   * 128 bits: stable across requests and processes, and not recomputable
-   * from the ids, which are few and guessable (a plain hash of "users/1"
-   * can be found by trying every id). Without an app key it falls back to
-   * a plain SHA-256: still opaque to a glance, no longer to an attacker;
-   * it only names the reader's own inbox to the reader.
+   * (`identity`): the browser compares it to tell one inbox from another. An
+   * HMAC-SHA256 of type, id and tenant keyed with the app key, cut to 128 bits,
+   * so it cannot be recomputed from guessable ids; a plain SHA-256 without an
+   * app key.
    */
   identityOf(target: NotifiableRef): string {
     return this.#opaqueKey('inbox-identity', [target.type, target.id, target.tenantId ?? ''])
   }
 
   /**
-   * Who a target is as a person, as the opaque key the shared prop's
-   * `push.owner` carries: its type and id, never its tenant, since devices
-   * and pushes are the person's (decision 10 of Stage 5). The browser
-   * compares it to tell a tenant switch of the same person (which changes
-   * nothing for push) from another person (whose pushes on screen close).
-   * Made as `identityOf` is (keyed with the app key, cut to 128 bits), under
-   * its own label, so it never equals an identity.
+   * Who a target is as a person, as the opaque key of the shared prop's
+   * `push.owner`: type and id, never the tenant. Made like `identityOf`, under
+   * its own label.
    */
   personKeyOf(target: NotifiableRef): string {
     return this.#opaqueKey('inbox-person', [target.type, target.id])
   }
 
   /**
-   * The person's language, as the config's `localeOf` (or its alias
-   * `push.localeOf`) answers it for the owner: a locale, or `undefined`
-   * for the app's default locale (no hook, an empty answer, or a hook that
-   * throws or rejects, which is logged with the owner and the error's
-   * name, never its message).
+   * The person's language, as the config's `localeOf` (or `push.localeOf`)
+   * answers it: a locale, or `undefined` for the app's default (no hook, an
+   * empty answer, or a hook that throws, which is logged without the message).
    */
   async localeOf(owner: { type: string; id: string }): Promise<string | undefined> {
     const hook = this.config.localeOf
@@ -997,52 +856,30 @@ export class InboxManager {
 
   /**
    * Persists a message for the target and announces it. Returns `null` when
-   * nothing was stored: a group the target muted, a category the target
-   * switched off for the `inbox` channel (see `allows`; never a critical
-   * message or a locked category), a `once()` key already sent, or a
-   * `key()` held by a row stored with `once()` alone (see `wouldStore`).
-   *
-   * A `once()` send of a category switched off for the inbox still uses up
-   * its key, so that a repeat is skipped on every channel: without
-   * `key()`, a row stored read, seen, archived and quiet; with `key()`, a
-   * new keyed row stored so, or the `once()` key added to the existing
-   * keyed row, left as it is. Nothing is announced or counted against the
-   * throttle, and `null` is returned.
+   * nothing was stored: a muted group, a category switched off for the `inbox`
+   * channel (never for a critical message or a locked category), a `once()` key
+   * already sent, or a `key()` held by a row stored with `once()` alone.
    *
    * - No key: a new row.
-   * - `once()` alone: a new row, unless any row of the target has that key.
-   * - `key()` (with or without `once()`): the first send inserts the row;
-   *   a later one replaces it, which brings it back on top as new (a new
-   *   id, unread, unseen, unarchived, unsnoozed, no result), announced as
-   *   an arrival that `replaces` the old id. The `once()` keys of the sends
-   *   that replaced it are kept on the row (`collapsed.once`), so a send
-   *   with one of them again is skipped.
-   * - `collapse()`: joins the target's open window of the same group (see
-   *   `#storeCollapsing`), or opens one.
+   * - `once()` alone: a new row, unless the target has a row with that key.
+   * - `key()`: the first send inserts the row; a later one replaces it,
+   *   bringing it back on top as new under a new id (announced with
+   *   `replaces`). The `once()` keys of the sends that replaced it are kept on
+   *   the row.
+   * - `collapse()`: joins the target's open window of the group, or opens one.
    *
-   * Whatever was stored is counted against its category's `throttle` and
-   * announced (`#deliver`): quietly when over the limit (then flagged
-   * `throttled`), `quiet()`, or while the target paused notifications
-   * (see `pause()`) or is outside the notification hours they turned on
-   * (never a critical message or a locked category), then stored `quiet`
-   * as well.
+   * The row is counted against its category's `throttle` and announced quietly
+   * when over the limit, `quiet()`, or while the target is paused or outside
+   * their notification hours. A message with a send id from `withInboxRules()`
+   * takes it as its row id.
    *
-   * With a send id (`withInboxRules()` minted one and decided the inbox
-   * for this owner, decision 4 of Stage 6), a new row takes it as its id
-   * and a `key()` replacement or a collapse moves the row to it, the id
-   * before it kept in `collapsed.ids`; the same send id met again (as the
-   * row's id or a previous one) stores nothing and answers `null`. Without
-   * one, ids are minted here as before, and nothing more is read.
-   *
-   * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group,
-   * or with `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key,
-   * once key, type, category or group over 255 characters, before anything
-   * is read or written.
+   * Throws `E_INBOX_INVALID_MESSAGE` for a `collapse()` without a group or with
+   * `key()` or `once()`, and `E_INBOX_FIELD_TOO_LONG` for a key, type, category
+   * or group over 255 characters.
    */
   async store(target: NotifiableRef, message: InboxMessage): Promise<InboxNotification | null> {
-    // A held channel writes in the same transaction while this runs
-    // (Facteur sends the channels at once): the two take turns, see
-    // `#inTurn`. Only while digests are on.
+    // A held channel writes in the same transaction while this runs, so the two
+    // take turns (`#inTurn`).
     const trx = message.getTransaction()
     if (trx !== null && this.config.digests !== null) {
       return this.#inTurn(trx, () => this.#storeAndMark(target, message))
@@ -1051,11 +888,9 @@ export class InboxManager {
   }
 
   /**
-   * `#store()`, then, when it stored this send under its send id (digests
-   * on, a channel held), marks the send's held items `row_stored` (Task 4
-   * review I-1): in the caller's transaction, else once the manager's own
-   * committed. A mark that fails is logged and leaves them unmarked, the
-   * safe side (the sender then sends rather than drops them).
+   * `#store()`, then marks the send's held items `row_stored` when it stored
+   * the send under its send id. A failed mark is logged and leaves them
+   * unmarked: the sender then sends rather than drops them.
    */
   async #storeAndMark(
     target: NotifiableRef,
@@ -1077,8 +912,8 @@ export class InboxManager {
           .update({ row_stored: true })
       })
     } catch (error) {
-      // The app's transaction is gone (a MySQL deadlock, final review I-3):
-      // its caller must hear it, not go on in autocommit.
+      // The app's transaction is gone (a MySQL deadlock): its caller must hear
+      // it, not go on in autocommit.
       if (trx !== null && endsTransaction(error)) throw error
       this.#logIds(
         'error',
@@ -1102,21 +937,18 @@ export class InboxManager {
       group: message.getGroup(),
     })
 
-    // Every read and write goes through the caller's transaction when there
-    // is one: a query outside it could miss uncommitted rows, or wait forever
-    // on a single-connection pool such as SQLite's.
+    // Through the caller's transaction when there is one: a query outside it
+    // could miss uncommitted rows, or wait forever on SQLite's single
+    // connection.
     const trx = message.getTransaction()
     const scope = ownerScope(target)
 
     // A muted thread takes nothing new, whatever path the send would take
     // (plain, keyed, once): skipped like a repeated `once()`.
     if (await this.#skipsAsMuted(trx ?? this.db.connection(), target, message)) return null
-    // Neither does a category the owner switched off for the inbox. When
-    // `withInboxRules()` decided this send for this owner and the class has
-    // another channel, a `once()` key is still used up, in a row the owner
-    // never sees, so the other channels are not sent the same thing again.
-    // Otherwise (no mixin, an inbox-only class, another owner) nothing
-    // depends on the key and nothing is stored.
+    // A category switched off for the inbox: with `withInboxRules()` and
+    // another channel, the `once()` key is still used up in a hidden row, so
+    // the other channels do not repeat it.
     if (await this.#skipsAsSwitchedOff(trx ?? this.db.connection(), target, message)) {
       if (message.getOnce() !== null && holdsOnceFor(target, message)) {
         await this.#holdOnce(target, message, type, trx)
@@ -1124,25 +956,20 @@ export class InboxManager {
       return null
     }
 
-    // A pause, or an arrival outside the person's notification hours,
-    // stores and counts the arrival, quietly (decision 9 of Stage 4,
-    // decision 11 of Stage 6). The mail and the other channels are held by
-    // `withInboxRules()` (`holdPlan()`) while digests are on; without them
-    // they go out as usual (decision 3).
+    // Stored and counted quietly while paused or outside the notification
+    // hours.
     const quiet =
       message.isQuiet() ||
-      // On the write connection (final review Minor 4): a pause just begun
-      // must not arrive with sound because a replica has not seen it.
+      // On the write connection: a pause just begun must not arrive with sound
+      // because a replica has not seen it.
       (await this.#quietedByDnd(
         trx ?? this.db.connection(undefined, { mode: 'write' }),
         target,
         message
       ))
 
-    // The same send run again (Facteur retrying the channel with the same
-    // message): its id is a row already, and nothing is stored twice. Read
-    // on the write connection, as the row may have been committed a moment
-    // ago. Only with a send id: without one nothing more is read.
+    // The same send run again (a Facteur retry): its id is a row already. Read
+    // on the write connection, as the row may have just been committed.
     const sendId = sendIdFor(target, message)
     if (sendId !== null) {
       const client = trx ?? this.db.connection(undefined, { mode: 'write' })
@@ -1167,9 +994,8 @@ export class InboxManager {
     }
 
     if (sendId !== null) {
-      // An insert that ignores a clash on the send id (two runs of one send
-      // at once, Task 4 review M-5): the later stores nothing, fails
-      // nothing, and leaves a caller's Postgres transaction usable.
+      // Ignores a clash on the send id (two runs of one send at once) without
+      // aborting a caller's Postgres transaction.
       const client = trx ?? this.db.connection(undefined, { mode: 'write' })
       const stamp = sqlDateTime(client, new Date(this.#now()))
       const inserted = await this.#insertCounting(client, {
@@ -1209,34 +1035,14 @@ export class InboxManager {
   }
 
   /**
-   * Counts a delivery that was stored (a new row, a `key()` replacement, a
-   * collapsed delivery) against its category's throttle, flags the row when
-   * it is over, and announces it: quietly when throttled or `quiet` (the
-   * message's `quiet()`, or a pause of the owner, read once by `store()`)
-   * (counted and listed by the client, with no toast and no `onArrival`).
-   *
-   * Called once per `store()`, after the write and only by the send that
-   * wrote: never for a skipped send (muted, `once()` repeated, the loser of
-   * a race) nor for anything but `store()` (wake, import). The limiter is
-   * never asked while a row lock is held, and on SQLite's one-connection
-   * pool its database store could not be:
-   *
-   * - without a caller's transaction, after the manager's own one committed;
-   * - in a caller's transaction, once it commits (its `after('commit')`
-   *   hook, which `commit()` awaits): a delivery rolled back never counts,
-   *   so it cannot make later real sends arrive quietly. The flag is then
-   *   written on the manager's connection, and the row `store()` returned
-   *   reads `throttled: false` until then;
-   * - in a nested transaction (a savepoint) as before, in it: its commit
-   *   hook runs when the savepoint is released, with the outer transaction
-   *   still open (on SQLite holding the one connection), so a rollback of
-   *   the outer transaction after that still counts.
-   *
-   * The flag is written only when over the limit (the rare case): the row
-   * was stored with `throttled = false`, and every bump resets it (a
-   * `key()` replacement, a collapse, a wake, which is not counted), so a
-   * row keeps the flag of its latest delivery, as in the reference. A limiter
-   * that fails is logged once and the delivery goes through unthrottled.
+   * Counts a stored delivery against its category's throttle, flags the row
+   * when over, and announces it, quietly when throttled or `quiet`. Called once
+   * per `store()`, only by the send that wrote, never for a wake or an import.
+   * The limiter is never asked while a row lock is held, so it runs after the
+   * manager's own transaction commits, or in a caller's transaction once it
+   * commits (a rolled-back delivery never counts; the flag is then written on
+   * the manager's connection). A limiter that fails is logged once and the
+   * delivery goes through unthrottled.
    */
   async #deliver(
     target: NotifiableRef,
@@ -1247,12 +1053,9 @@ export class InboxManager {
   ): Promise<InboxNotification> {
     const opts: AnnounceOptions = {}
     if (replaces !== undefined) opts.replaces = replaces
-    // A push waiting for its transaction is not in flight: `settled()`
-    // never waits for a transaction (one called inside it would deadlock).
-    // It is registered, synchronously, when the commit hook starts; a
-    // rollback registers nothing. Another hook that throws before this one
-    // stops Lucid's hook runner: this send is then not pushed, and nothing
-    // was registered that could keep `settled()` waiting.
+    // A push waiting for its transaction is not in flight: `settled()` must not
+    // wait for a transaction (it would deadlock inside one). Registered when
+    // the commit hook starts.
     if (trx && !isNested(trx)) {
       const pushes = this.#mayPush(message)
       trx.after('commit', () => {
@@ -1280,11 +1083,8 @@ export class InboxManager {
     if (!trx) {
       this.#pushAfter(target, message, row, opts.quiet === true, false)
     } else if (this.#mayPush(message)) {
-      // A savepoint: its release is no commit. The push waits for the
-      // outermost transaction to end (not counted by `settled()` meanwhile),
-      // then sends only if the row is there. Its handler runs as soon as
-      // knex settles the transaction, before Lucid's `commit()` returns, so
-      // a `settled()` after the transaction sees the push.
+      // A savepoint's release is no commit: wait for the outermost transaction,
+      // then send if the row is there.
       void rootTransaction(trx)
         .executionPromise.then(
           () => this.#pushAfter(target, message, row, opts.quiet === true, true),
@@ -1295,10 +1095,7 @@ export class InboxManager {
     return row
   }
 
-  /**
-   * Whether a delivery of this message may push: push is on and it asked.
-   * No query; never throws (a `wantsPush()` that does is logged: no push).
-   */
+  /** Whether a delivery of this message may push: push is on and it asked. Never throws. */
   #mayPush(message: InboxMessage): boolean {
     if (this.config.push === null) return false
     try {
@@ -1318,27 +1115,11 @@ export class InboxManager {
   }
 
   /**
-   * After the reference's `Push::dispatchFor` and `Push::shouldPush`
-   * (`src/Push.php` of inertiaui/notifications).
-   *
-   * Pushes a delivery to its owner's devices (decision 8 of Stage 5), once
-   * committed and not awaited (`push.dispatch`, decision 9). Only when
-   * every one holds, the cheap ones first, so a send that does not push
-   * reads nothing:
-   *
-   * - push is configured, the message asked (`push()`) and the arrival is
-   *   not quiet (`quiet()`, a pause, over the throttle: decided by now);
-   * - the owner's preferences allow the `push` column for the row's
-   *   category: the verdict `withInboxRules()` read for this same owner
-   *   (one query for every channel), else one read here; never for a
-   *   critical message or a locked category;
-   * - after a savepoint (`verify`), the row is still there (the outer
-   *   transaction committed);
-   * - the owner has a device (read last, by `inbox.push`).
-   *
-   * Never for a skipped send (muted, switched off, a repeated `once()`,
-   * the hidden row that holds a `once()` key) nor for a wake: only `store()`
-   * delivers. Whatever fails is logged; the row stays stored.
+   * Pushes a delivery to its owner's devices, once committed and not awaited,
+   * when push is on and asked for, the arrival is not quiet, the preferences
+   * allow it (never for a critical message or a locked category), the row
+   * survived a savepoint, and the owner has a device. Whatever fails is logged;
+   * the row stays stored.
    */
   #pushAfter(
     target: NotifiableRef,
@@ -1361,9 +1142,8 @@ export class InboxManager {
         owner: { type: target.type, id: target.id },
         tenantId: target.tenantId ?? null,
         id: row.id,
-        // Only what no row stores travels: a locked category is read again
-        // from the row when the job runs (a notification whose own category
-        // locks it, though the row has none, counts as critical here).
+        // Only what no row stores travels: a locked category is read again from
+        // the row when the job runs.
         critical:
           message.isCritical() ||
           (exempt && !isLockedCategory(this.config.categories, row.category)),
@@ -1371,10 +1151,9 @@ export class InboxManager {
       const dispatch = () =>
         this.push.dispatch(async () => {
           const client = await this.#connectionAfterCommit()
-          // Read again right before sending, as `deliver(job)` does: a push
-          // that waited in the dispatcher's queue skips a row read, archived
-          // or deleted meanwhile. Fail closed for a savepoint send, whose
-          // check is what tells a rolled-back one; open otherwise.
+          // Read again before sending: a push that waited in the queue skips a
+          // row read, archived or deleted meanwhile. Fails closed for a
+          // savepoint send, open otherwise.
           if (!(await this.#stillUnread(client, target, row, verify))) return
           if (!exempt && !(await this.#pushAllowed(client, target, row, pushVerdict))) return
           await this.push.deliverRow(target, row)
@@ -1401,12 +1180,9 @@ export class InboxManager {
   }
 
   /**
-   * The minutes the push of `message` waits for its row to be read
-   * (`unlessReadWithin(..., ['push'])`, Task 8 of Stage 6), or `null` to
-   * push now: a message that does not wait (no query, nothing new), a
-   * critical message or a locked category (never held), and a config
-   * without `digests` (the wait needs the held items and their sender),
-   * the last two logged with identifiers only.
+   * The minutes the push of `message` waits for its row to be read, or `null`
+   * to push now: the message does not wait, is critical or locked (never held),
+   * or the config has no `digests`.
    */
   #pushWait(
     target: NotifiableRef,
@@ -1436,13 +1212,10 @@ export class InboxManager {
   }
 
   /**
-   * Holds the push of a stored row until its wait ends (Task 8 of Stage
-   * 6): a `push` item whose data is the job, due `minutes` from now on the
-   * manager's clock, which `inbox.digests.sendDue()` hands to the job
-   * runner of `inbox.push.deliver(job)` (it reads the row again: a row
-   * read, archived, removed or replaced meanwhile pushes nothing). Not
-   * held for a person without a device. A write that fails pushes now
-   * (logged with identifiers only). Never rejects.
+   * Holds the push of a stored row until its wait ends: a `push` item due
+   * `minutes` from now, which `inbox.digests.sendDue()` hands to
+   * `inbox.push.deliver(job)`. Not held for a person without a device; a write
+   * that fails pushes now. Never rejects.
    */
   async #holdPush(
     target: NotifiableRef,
@@ -1458,11 +1231,9 @@ export class InboxManager {
       await this.#hold(
         target,
         {
-          // One push per send, linked by the send's id when it has one (the
-          // row holds it, as its id or a previous one): of two sends of one
-          // key stored in the other order, the earlier one is then seen as
-          // superseded, and the row pushes once (Task 9 review m-5).
-          // Without one, the row's id: a later send is another row.
+          // One push per send, linked by the send id: of two sends of one key
+          // stored out of order, the earlier is superseded and the row pushes
+          // once.
           sendId: sendId ?? row.id,
           kind: 'push',
           channel: PUSH_CHANNEL,
@@ -1472,7 +1243,7 @@ export class InboxManager {
           group: null,
           unlessRead: true,
           inInbox: false,
-          // A mention passes a mute set during the wait (Task 8 review m-1).
+          // A mention passes a mute set during the wait.
           mention,
           digestAt: null,
           sendAt: new Date(this.#now() + minutes * 60_000),
@@ -1495,21 +1266,14 @@ export class InboxManager {
 
   /**
    * The connection a push reads on once its transaction ended. A savepoint
-   * send's push runs as soon as knex settles the outermost transaction,
-   * before Lucid's `commit` (or `rollback`) event removes a global
-   * transaction (`db.beginGlobalTransaction()`) from its registry: until
-   * then `db.connection()` still gives that finished transaction, whose
-   * queries all fail ("Transaction query already complete"). Lucid emits
-   * the event in the continuation of the same commit, so it has run by the
-   * next turn of the event loop: the push waits for it, a few turns at
-   * most, then reads on whatever `db.connection()` gives. A finished
-   * transaction still given after that fails the read, which fails closed
-   * (logged, no push).
+   * send's push runs when knex settles the outermost transaction, before Lucid
+   * drops a global transaction from its registry, so `db.connection()` may
+   * still give the finished one. The push waits a few event-loop turns for
+   * that, then reads on whatever it gives; a failed read fails closed (logged,
+   * no push).
    *
-   * On the write connection: the row was committed a moment ago, and a
-   * read replica that has not applied it yet would answer "no such row",
-   * which drops the push without a word. A global transaction is still
-   * given first (Lucid checks it before the mode).
+   * On the write connection, since a replica that has not applied the commit
+   * would answer "no such row".
    */
   async #connectionAfterCommit(): Promise<QueryClientContract> {
     const primary = () => this.db.connection(undefined, { mode: 'write' })
@@ -1522,14 +1286,11 @@ export class InboxManager {
   }
 
   /**
-   * `inbox.push.deliver(job)`, after the reference's queued job
-   * (`src/Jobs/SendPushNotification.php` of inertiaui/notifications): the
-   * row is read again by its owner, tenant and id. One that is gone, read
-   * or archived pushes nothing, nor one that arrived quietly (`quiet`, a
-   * pause, over the throttle: the flags it was stored with), nor one whose
-   * owner's push preference is off now (unless the row's category is
-   * locked, read here, or the job says the send was `critical`). A push
-   * held for `unlessReadWithin()` skips the quiet flags (`held`).
+   * `inbox.push.deliver(job)`: the row is read again by owner, tenant and id.
+   * Nothing is pushed for a row that is gone, read or archived, that arrived
+   * quietly, or whose owner's push preference is off now (unless its category
+   * is locked or the job was `critical`). A push held for `unlessReadWithin()`
+   * skips the quiet flags.
    */
   async #deliverJob(job: PushJob, held = false): Promise<void> {
     const target: NotifiableRef = { type: job.owner.type, id: job.owner.id, tenantId: job.tenantId }
@@ -1539,8 +1300,8 @@ export class InboxManager {
       .where('id', job.id)
       .first()
     if (!row || row.readAt !== null || row.archivedAt !== null) return
-    // A held push (Task 12 review M-3): the flags tell of the row's newest
-    // arrival, a later quiet store of its key, not of this push's own.
+    // A held push: the flags tell of the row's newest arrival, a later quiet
+    // store of its key, not of this push's own.
     if (!held && (row.quiet || row.throttled)) return
     const exempt = job.critical || isLockedCategory(this.config.categories, row.category)
     if (!exempt && !(await this.#pushAllowed(client, target, row, undefined))) return
@@ -1548,10 +1309,9 @@ export class InboxManager {
   }
 
   /**
-   * Whether the row of a push is still there, unread and not archived,
-   * right before its sending. A read that fails is logged and answers
-   * `!failClosed`: a savepoint send's row may have been rolled back, so it
-   * is not pushed; any other row was committed, so it is.
+   * Whether the row of a push is still there, unread and not archived. A failed
+   * read is logged and answers `!failClosed`: a savepoint send's row may have
+   * been rolled back, any other row was committed.
    */
   async #stillUnread(
     client: QueryClientContract,
@@ -1583,10 +1343,8 @@ export class InboxManager {
 
   /**
    * Whether the owner's preferences allow the push: the mixin's verdict for
-   * this owner, else the `push` column for the category the row was stored
-   * with (a `notificationCategory()` that threw leaves no verdict: the push
-   * then follows the inbox). Fail open, as every channel: a read that
-   * fails is logged and the push is sent.
+   * this owner, else the `push` column of the row's category. Fails open: a
+   * read that fails is logged and the push is sent.
    */
   async #pushAllowed(
     client: QueryClientContract,
@@ -1607,8 +1365,8 @@ export class InboxManager {
   }
 
   /**
-   * Counts a delivery against its category's throttle and, when it is
-   * over, flags its row (on `client`, by id and owner). Whether it was over.
+   * Counts a delivery against its category's throttle; flags its row when over.
+   * Whether it was over.
    */
   async #countAndFlag(
     client: QueryClientContract,
@@ -1618,12 +1376,8 @@ export class InboxManager {
   ): Promise<boolean> {
     const throttled = await this.#throttled(target, message.getCategory())
     if (!throttled) return false
-    // The count of rows written is not checked, on purpose: a row that
-    // moved to the top under a new id between the send and this write (a
-    // re-send of its key, a collapse, after the caller's commit) is not
-    // flagged. The flag only marks the delivery in the list; the new row
-    // was itself counted, and flagged if it was over. Accepted, and in the
-    // documentation's throttle section.
+    // The row count is not checked on purpose: a row that moved to the top
+    // meanwhile is not flagged, and the new row was counted itself.
     await client
       .from(this.config.table)
       .where('id', row.id)
@@ -1635,13 +1389,11 @@ export class InboxManager {
   }
 
   /**
-   * Whether a delivery of `category` is over its throttle; `false` without
-   * one, or on a failure. After a failure the limiter is left alone for
-   * {@link THROTTLE_COOL_DOWN_MS}: every send would otherwise wait for its
-   * timeout again. The next try after that either counts (and ends the
-   * failure) or starts another cool-down. That try stamps the cool-down
-   * before it asks, so the sends that start while it waits do not probe
-   * the failing limiter too (each would pay the timeout).
+   * Whether a delivery of `category` is over its throttle; `false` without one
+   * or on a failure. After a failure the limiter is left alone for
+   * {@link THROTTLE_COOL_DOWN_MS}, or every send would wait for the timeout
+   * again; the next try stamps the cool-down before asking, so concurrent sends
+   * do not probe it too.
    */
   async #throttled(target: NotifiableRef, category: string | null): Promise<boolean> {
     if (!this.#throttle) return false
@@ -1665,9 +1417,8 @@ export class InboxManager {
       this.#throttleFailing = false
       return over
     } catch (error) {
-      // A limiter store that is down would fail every send: each one is
-      // stored and announced as if not throttled, and the failure is logged
-      // once until the limiter counts again.
+      // A limiter store that is down would fail every send: each is stored as
+      // if not throttled, and the failure is logged once.
       this.#throttleFailedAt = this.#now()
       if (!this.#throttleFailing) {
         this.#throttleFailing = true
@@ -1683,21 +1434,16 @@ export class InboxManager {
   }
 
   /**
-   * Moves a row to the top of its owner's list. The list is ordered by id
-   * (UUID v7), so going back to the top means a new id: it is written in
-   * the same UPDATE as `patch`, with a fresh `created_at`, and the old id
-   * goes to the front of `collapsed.ids` (the newest {@link PREVIOUS_IDS}),
-   * so a link to it can still be resolved (`findByAnyId`). No other table
-   * points to the id. The caller passes its transaction, with the row read
-   * (and locked, outside SQLite) in it, and announces the new id with
-   * `replaces` once it is done; `row` is stale afterwards.
+   * Moves a row to the top of its owner's list. The list is ordered by id (UUID
+   * v7), so that means a new id, written in the same UPDATE as `patch` with a
+   * fresh `created_at`; the old id goes to the front of `collapsed.ids` (the
+   * newest {@link PREVIOUS_IDS}) so links to it still resolve. The caller
+   * passes its transaction with the row read (and locked) in it, and announces
+   * the new id with `replaces`; `row` is stale afterwards.
    *
-   * The UPDATE is keyed by the row's owner and tenant as well as its id, so
-   * a row of someone else is never moved, whatever the caller hands in.
-   *
-   * `sendId` is the send that moves the row: its send id, `null` for a
-   * send without one, `undefined` for no send (a wake). `builders` are the
-   * channels that send runs besides the inbox (`sendBuildersFor`).
+   * The UPDATE is keyed by owner and tenant as well as id. `sendId` is the send
+   * that moves the row: `null` for a send without one, `undefined` for a wake.
+   * `builders` are the channels that send runs besides the inbox.
    */
   async #bump(
     trx: TransactionClientContract,
@@ -1712,24 +1458,22 @@ export class InboxManager {
     // The previous ids are the row's own, whatever state the patch brings.
     const state = collapsed === undefined ? row.collapsed : collapsed
     let ids = [row.id, ...(row.collapsed?.ids ?? []).filter((old) => old !== row.id)]
-    // A send id older than the row (two sends of one key or group, stored
-    // in the other order than minted, Task 4 review M-1): the row never
-    // moves down. It takes a fresh id, and the send's joins the previous
-    // ones, kept newest first (linkHeld() relies on that order).
+    // A send id older than the row (stored out of order): the row never moves
+    // down. It takes a fresh id and the send's id joins the previous ones
+    // (`linkHeld()` relies on the order).
     if (typeof sendId === 'string' && sendId <= row.id) {
       ids = [...new Set([...ids, sendId])].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
       id = v7()
     }
     const next: CollapsedState = { ...(state ?? { v: 1 }), ids: ids.slice(0, PREVIOUS_IDS) }
-    // The newest send that took the row (Task 8 review I-1): a send (its
-    // send id, or the id it gave the row without one) moves it to the newer
-    // of the two; a wake (`sendId` undefined) keeps it.
+    // The newest send that took the row: a send moves it to the newer of the
+    // two ids; a wake (`sendId` undefined) keeps it.
     const sent = [row.collapsed?.send, sendId === undefined ? undefined : (sendId ?? id)].filter(
       (one): one is string => typeof one === 'string'
     )
     if (sent.length > 0) next.send = sent.sort().at(-1)
     else delete next.send
-    // The newest send of each channel it runs (Task 9 review m-4).
+    // The newest send of each channel it runs.
     const sends =
       sendId === undefined
         ? row.collapsed?.sends
@@ -1757,8 +1501,7 @@ export class InboxManager {
   }
 
   /**
-   * The manager's internals for the package's own tests (`#bump` and
-   * `#announce`), behind a symbol no entry of the package exports.
+   * The manager's internals for the package's own tests.
    *
    * @internal
    */
@@ -1815,20 +1558,13 @@ export class InboxManager {
   /**
    * A `key()` send: stores the first row with the key, or replaces it.
    *
-   * Outside a transaction of the caller, the insert comes first, on its own
-   * (`#insertIgnore`): two first sends racing settle on the unique index,
-   * and the row read back says which one won. The loser, and every later
-   * send, then goes through `#replaceKeyed` in a transaction of its own.
-   * The insert is not part of that transaction on purpose: on MySQL a
-   * skipped insert keeps a shared lock on the row until commit, and two
-   * re-sends each holding one while asking for the row lock would deadlock.
-   *
-   * In the caller's transaction everything runs in it: an unlocked read,
-   * the insert when there was no row, then the row lock. Two sends of the
-   * same key racing in apps' transactions can still deadlock on MySQL (the
-   * skipped insert's shared lock, as above), and so can such a send and a
-   * wake of its row; different keys and recipients never do. Outside one,
-   * a deadlock of the replace transaction runs it again (`#replaceKeyedOwn`).
+   * Outside a caller's transaction the insert comes first, on its own: two
+   * first sends racing settle on the unique index, and the loser and every
+   * later send go through `#replaceKeyed` in a transaction of their own. The
+   * insert stays out of it because on MySQL a skipped insert keeps a shared
+   * lock until commit, and two re-sends each holding one while asking for the
+   * row lock would deadlock. In the caller's transaction everything runs in it,
+   * and racing sends can still deadlock on MySQL.
    */
   async #storeKeyed(
     target: NotifiableRef,
@@ -1839,12 +1575,9 @@ export class InboxManager {
     trx: TransactionClientContract | null
   ): Promise<InboxNotification | null> {
     if (trx) {
-      // Read without a lock first: a locking read that finds no row would
-      // take a gap lock on MySQL, and two first sends in apps'
-      // transactions (any recipients whose keys sit side by side in the
-      // index) would each block the other's insert: a deadlock that rolls
-      // back the app's transaction. Without a row, the insert comes first,
-      // and the locked read that follows always matches one.
+      // Read without a lock first: a locking read that finds no row takes a gap
+      // lock on MySQL, and two first sends would deadlock on each other's
+      // insert.
       const seen = await inboxQuery(target, trx).where('unique_key', key).select('id').first()
       const inserted = seen
         ? undefined
@@ -1866,13 +1599,10 @@ export class InboxManager {
   }
 
   /**
-   * `#replaceKeyed` in a transaction of the manager's own, run again when
-   * the database kills it as a deadlock (up to {@link COLLAPSE_ATTEMPTS_MAX}
-   * times, as a collapsing send does). On MySQL it locks the row through
-   * the key's index and then the primary key, while a wake locks the
-   * primary key and then rewrites the index entries as the id changes: the
-   * two crossing on one row can deadlock, and the database rolls one back.
-   * A re-send outside the app's transaction must not fail for it.
+   * `#replaceKeyed` in a transaction of its own, run again on a deadlock (up to
+   * {@link COLLAPSE_ATTEMPTS_MAX} times): on MySQL it locks the key's index
+   * then the primary key, a wake the reverse, and a re-send must not fail for
+   * it.
    */
   async #replaceKeyedOwn(
     target: NotifiableRef,
@@ -1893,13 +1623,9 @@ export class InboxManager {
   }
 
   /**
-   * The replace path of a `key()` send, after the reference's
-   * `ReplacesNotifications` (`src/Concerns/ReplacesNotifications.php` of
-   * inertiaui/notifications): the row is read locked (outside SQLite), which
-   * on MySQL also reads past an older snapshot of the transaction, and the
-   * decision is taken in JS from its `collapsed` state (no JSON SQL). A row
-   * gone meanwhile is stored anew, as a first send. `null` when the row
-   * refuses the send; the caller delivers what was written (`#deliver`).
+   * The replace path of a `key()` send: the row is read locked (outside SQLite)
+   * and the decision is taken in JS from its `collapsed` state. A row gone
+   * meanwhile is stored anew. `null` when the row refuses the send.
    */
   async #replaceKeyed(
     trx: TransactionClientContract,
@@ -1968,42 +1694,24 @@ export class InboxManager {
   }
 
   /**
-   * A `collapse()` send, after the reference's `CollapsesNotifications`
-   * (`src/Concerns/CollapsesNotifications.php` of inertiaui/notifications):
-   * the delivery joins the target's open window of its group (same owner
-   * and tenant, `collapses_until` still ahead, in the inbox: not archived,
-   * not snoozed), the newest one first. That row comes back on top under a
-   * new id, unread and unseen, with the new message and one more delivery
-   * (`collapsedState`), announced as an arrival that `replaces` the old id.
-   * Without an open window the send stores a row that opens one for
+   * A `collapse()` send: the delivery joins the target's open window of its
+   * group (same owner and tenant, `collapses_until` ahead, not archived or
+   * snoozed), the newest first. That row comes back on top under a new id,
+   * unread, with the new message and one more delivery, announced with
+   * `replaces`. Without an open window the send stores a row that opens one for
    * `minutes`; later deliveries do not extend it.
    *
    * The window is looked up without a lock, then locked by id and checked
-   * again: a delivery that collapsed into it meanwhile gave it a new id, so
-   * the lookup runs again. A locking read that finds nothing would take gap
-   * locks on MySQL, and two first deliveries (any recipients and groups
-   * side by side in the index) each holding one while inserting would
-   * deadlock. So "no window" is always found unlocked, and opens one.
+   * again, because a locking read that finds nothing takes gap locks on MySQL
+   * and two first deliveries would deadlock. A delivery that lost the window
+   * meanwhile looks again; after {@link COLLAPSE_ATTEMPTS} attempts it waits
+   * for the newest window (`#collapseIntoNewest`), and past
+   * {@link COLLAPSE_ATTEMPTS_MAX} deadlocks it opens a window of its own
+   * (logged once). In the caller's transaction it never waits, since a deadlock
+   * would roll back the app's work: it opens a window of its own instead.
    *
-   * Outside a transaction of the caller each attempt has a transaction of
-   * its own. After {@link COLLAPSE_ATTEMPTS} lost attempts the delivery
-   * waits for the newest window (`#collapseIntoNewest`) instead of looking
-   * again. A deadlock in one of these transactions (MySQL's range lock of
-   * the wait against a delivery moving the row) only rolls back that
-   * attempt, which is run again. Each lost attempt means another delivery
-   * got through, so a delivery is not split off under contention; past
-   * {@link COLLAPSE_ATTEMPTS_MAX} it opens a window of its own (logged once) rather than
-   * fail.
-   *
-   * In the caller's transaction a deadlock would roll back the app's own
-   * work, so there is no wait: after {@link COLLAPSE_ATTEMPTS} lost
-   * attempts (on MySQL the transaction's snapshot shows the moved row again
-   * and again), the delivery opens a window of its own. That split needs
-   * deliveries to the same recipient and group racing in apps'
-   * transactions.
-   *
-   * Two first deliveries can still both open a window (two rows):
-   * accepted, as in the reference; a later delivery joins the newest.
+   * Two first deliveries can still both open a window: accepted; a later
+   * delivery joins the newest.
    */
   async #storeCollapsing(
     target: NotifiableRef,
@@ -2056,9 +1764,8 @@ export class InboxManager {
   }
 
   /**
-   * A delivery lost every attempt and is about to open a second window of
-   * the group: said once, as it means contention far above what the
-   * attempts were sized for (or a database failing every transaction).
+   * A delivery lost every attempt and opens a second window: logged once, as it
+   * signals heavy contention.
    */
   #warnCollapseExhausted(group: string) {
     if (this.#collapseExhaustedWarned) return
@@ -2069,11 +1776,7 @@ export class InboxManager {
     )
   }
 
-  /**
-   * Waits for the newest open window of the group (a locking lookup, which
-   * reads the latest version on MySQL) and collapses into it; `null` when
-   * there is none any more.
-   */
+  /** Waits for the newest open window of the group (a locking lookup) and collapses into it. */
   async #collapseIntoNewest(
     trx: TransactionClientContract,
     target: NotifiableRef,
@@ -2102,12 +1805,9 @@ export class InboxManager {
   }
 
   /**
-   * Collapses the delivery into the row `id`, read locked (outside SQLite)
-   * and still an open window of the group. `null` when it is not any more
-   * (moved under a new id, archived, snoozed, its window over). The state
-   * is merged in JS (no JSON SQL), and `collapses_until` is left as it is.
-   * {@link ALREADY_STORED} when the row holds the send id already (the same
-   * send run again): nothing is written.
+   * Collapses the delivery into the row `id`, read locked and still an open
+   * window of the group; `null` when it is not any more. {@link ALREADY_STORED}
+   * when the row holds the send id already.
    */
   async #collapseInto(
     trx: TransactionClientContract,
@@ -2189,24 +1889,22 @@ export class InboxManager {
     if (sendId === null) {
       await client.knexQuery().table(this.config.table).insert(record)
     } else if ((await this.#insertCounting(client, record)) === 0) {
-      // The same send run at once elsewhere stored it (Task 4 review M-5).
+      // The same send run at once elsewhere stored it.
       return null
     }
     return { row: await inboxQuery(target, client).where('id', id).firstOrFail() }
   }
 
   /**
-   * Inserts a row under `key` unless the target already has one (`ON
-   * CONFLICT DO NOTHING`, or `INSERT IGNORE` on MySQL): a failed insert
-   * would abort the caller's Postgres transaction, a skipped one does not.
-   * Returns the id it tried; the caller reads the row back by key to know
-   * whether it was this one.
+   * Inserts a row under `key` unless the target already has one: a skipped
+   * insert, unlike a failed one, does not abort the caller's Postgres
+   * transaction. Returns the id it tried; the caller reads the row back by key
+   * to see whether it won.
    */
   /**
-   * Inserts one inbox row, ignoring a clash on any unique key or the
-   * primary key (`ON CONFLICT DO NOTHING`, MySQL's `INSERT IGNORE`), and
-   * answers how many rows it wrote (0 or 1). A raw statement, as the
-   * query builder's answer to an insert does not say it on MySQL or SQLite.
+   * Inserts one inbox row, ignoring a clash on any unique key, and answers how
+   * many rows it wrote (0 or 1). Raw, as the query builder does not say it on
+   * MySQL or SQLite.
    */
   async #insertCounting(client: QueryClientContract, record: Record<string, unknown>) {
     const { sql, bindings } = client
@@ -2242,7 +1940,7 @@ export class InboxManager {
       group_key: message.getGroup(),
       data: JSON.stringify(message.toData()),
       quiet: hidden || quiet,
-      // The send that stored the row (Task 8 review I-1); a hidden row is none.
+      // The send that stored the row; a hidden row is none.
       collapsed: JSON.stringify(
         !hidden && collapsed !== null
           ? {
@@ -2258,9 +1956,8 @@ export class InboxManager {
       updated_at: stamp,
     }
     if (sendId !== null) {
-      // A clash on the send id too (the same send run at once elsewhere,
-      // Task 4 review M-5): `null` when nothing was written, which no row
-      // matches, so the caller goes on as for a key held by another send.
+      // A clash on the send id too: `null` when nothing was written, so the
+      // caller goes on as for a key held by another send.
       return (await this.#insertCounting(client, record)) === 0 ? null : id
     }
     await client
@@ -2274,10 +1971,8 @@ export class InboxManager {
 
   /**
    * The first send of a `once()` key. Two concurrent sends can both miss the
-   * lookup in `store()`, so the insert itself settles who wins
-   * (`#insertIgnore`). The row is read back by key: if its id is not ours,
-   * another send got there first, and this one is "already sent" like any
-   * other repeated `once()`.
+   * lookup in `store()`, so the insert settles who wins: the row is read back
+   * by key, and if its id is not ours the send is "already sent".
    */
   async #insertOnce(
     target: NotifiableRef,
@@ -2295,35 +1990,23 @@ export class InboxManager {
   }
 
   /**
-   * Stores a past notification as it happened, after the reference's
-   * `Inbox::import` (`src/Concerns/RecordsNotifications.php` of
-   * inertiaui/notifications): for moving an app's old notifications (say,
-   * Facteur's `notifications` table) into the inbox.
+   * Stores a past notification as it happened, for moving an app's old
+   * notifications (say, Facteur's `notifications` table) into the inbox.
    *
-   * - Its id is {@link importId}`(target, sourceId, sentAt)`: it sorts by
-   *   `sentAt`, and importing the same source again for the same target is
-   *   skipped by the primary key, leaving the row as the user left it
-   *   (read, archived...).
-   * - `created_at` and `seen_at` are `sentAt`, `read_at` is `readAt`
-   *   (unread without one), `updated_at` is `readAt ?? sentAt`.
-   * - Nothing is announced, the throttle is not counted, mutes are not
-   *   applied and nothing collapses: a `collapse()` message is imported as
-   *   a plain row. The revision moves (one more row), so open tabs reload
-   *   in the background on their next read of the shared prop.
-   * - A `key()` or `once()` message keeps its key, with the state a send
-   *   would give it (a later `key()` send replaces a keyed import; a
-   *   `once()` import holds its key). When the target already has a row
-   *   with the key, the import is skipped and that row is left alone.
-   * - The tenant is the target's.
-   * - The message's transaction (`useTransaction`) is used when it has one.
+   * - Its id is {@link importId}`(target, sourceId, sentAt)`, so it sorts by
+   *   `sentAt` and importing the same source again is skipped by the primary
+   *   key.
+   * - `created_at` and `seen_at` are `sentAt`, `read_at` is `readAt` (unread
+   *   without one).
+   * - Nothing is announced, throttled or muted, and nothing collapses.
+   * - A `key()` or `once()` message keeps its key; when the target already has
+   *   a row with it, the import is skipped.
    *
-   * Returns the row when this call stored it, `null` when it was skipped
-   * (the id or the key was there). Throws `E_INBOX_IMPORT_ID_TAKEN` when
-   * the id is held by another owner's row (never taken for "imported
-   * before"), and, before anything is written, `E_INBOX_MISSING_TYPE`,
-   * `E_INBOX_FIELD_TOO_LONG`, a `TypeError` for an empty `sourceId` and a
-   * `RangeError` for a `sentAt` or `readAt` that is not a date, is in the
-   * future or before 1970, before anything is written.
+   * Returns the row when this call stored it, `null` when it was skipped.
+   * Throws `E_INBOX_IMPORT_ID_TAKEN` when the id is held by another owner's
+   * row, and, before writing, `E_INBOX_MISSING_TYPE`, `E_INBOX_FIELD_TOO_LONG`,
+   * a `TypeError` for an empty `sourceId` and a `RangeError` for a `sentAt` or
+   * `readAt` that is not a date, is in the future or before 1970.
    */
   async import(
     target: NotifiableRef,
@@ -2337,14 +2020,11 @@ export class InboxManager {
   }
 
   /**
-   * `import()` for many past notifications of one target, written
-   * {@link IMPORT_CHUNK} at a time (one insert each). Every row is checked
-   * before the first is written. The messages share one transaction, or
-   * none (a `TypeError` otherwise). Returns how many rows were stored: the
-   * ones skipped (imported before, or a key the target has, or a key or
-   * source repeated in `rows`, where the first wins) are not counted, so a
-   * re-run returns 0. `E_INBOX_IMPORT_ID_TAKEN` stops it at the chunk that
-   * met it; the chunks before stay stored (a re-run skips them).
+   * `import()` for many past notifications of one target, {@link IMPORT_CHUNK}
+   * at a time. Every row is checked before the first is written. The messages
+   * share one transaction, or none (a `TypeError` otherwise). Returns how many
+   * rows were stored, so a re-run returns 0. `E_INBOX_IMPORT_ID_TAKEN` stops it
+   * at the chunk that met it; earlier chunks stay stored.
    */
   async importMany(target: NotifiableRef, rows: InboxImportRow[]): Promise<number> {
     const records = rows.map((row) => this.#importRecord(target, row))
@@ -2382,8 +2062,8 @@ export class InboxManager {
       category: message.getCategory(),
       group: message.getGroup(),
     })
-    // The state a send would store (Task 5's table): a keyed row stays
-    // replaceable by a later key(), a once-only row holds its key.
+    // The state a send would store: a keyed row stays replaceable by a later
+    // key(), a once-only row holds its key.
     const collapsed = key !== null ? keyedState(message) : once !== null ? ONCE_STATE : null
     return {
       id: importId(target, sourceId, sentAt),
@@ -2401,14 +2081,11 @@ export class InboxManager {
   }
 
   /**
-   * Inserts the records, skipping any whose id or key is taken: one
-   * `INSERT` ignoring every unique conflict (`ON CONFLICT DO NOTHING` on
-   * Postgres and SQLite, `INSERT IGNORE` on MySQL), so a conflict never
-   * raises, and never aborts the caller's Postgres transaction. MySQL's
-   * `IGNORE` would also turn a too-long or out-of-range value into a
-   * warning: the lengths and dates were checked before. Returns the ids
-   * this insert stored: the ids that were not there before it and are
-   * there, under the target, after it.
+   * Inserts the records, skipping any whose id or key is taken, in one `INSERT`
+   * ignoring every unique conflict, so nothing aborts the caller's Postgres
+   * transaction. MySQL's `IGNORE` would turn an out-of-range value into a
+   * warning, so lengths and dates are checked before. Returns the ids this
+   * insert stored.
    */
   async #importChunk(
     client: QueryClientContract,
@@ -2452,9 +2129,8 @@ export class InboxManager {
       .select('id')
     const stored = new Set(after.map((row) => row.id))
     const skipped = fresh.map((record) => record.id).filter((id) => !stored.has(id))
-    // A skipped row met the target's key (fine), or an id another owner
-    // holds: a hash collision or a row written by other means. That one is
-    // no "already imported", and is never dropped in silence.
+    // A skipped row met the target's key (fine), or an id another owner holds
+    // (a hash collision): never dropped in silence.
     if (skipped.length > 0) {
       const held = await client.from(this.config.table).whereIn('id', skipped).select('id').first()
       if (held) throw new E_INBOX_IMPORT_ID_TAKEN([held.id])
@@ -2463,9 +2139,8 @@ export class InboxManager {
   }
 
   /**
-   * The items of a notifiable, already scoped by type, id and tenant. Extra
-   * `where` calls only narrow it; an `orWhere` has to go inside a grouped
-   * callback, or it would reach rows of other notifiables.
+   * The items of a notifiable, scoped by type, id and tenant. An `orWhere` must
+   * go inside a grouped callback.
    */
   query(target: NotifiableRef): InboxQuery {
     return inboxQuery(target)
@@ -2473,25 +2148,15 @@ export class InboxManager {
 
   /**
    * Unread and unseen totals for a notifiable, plus the unread items of each
-   * configured category and tab, `latest`, the newest id on top of the
-   * inbox, `visible`, how many rows the inbox list holds, and `wakeAt`,
-   * when the next snooze ends.
-   * Archived and snoozed items never count, since they are out of the
-   * user's way.
+   * configured category and tab, `latest` (the newest id), `visible` (how many
+   * rows the inbox list holds) and `wakeAt` (when the next snooze ends).
+   * Archived and snoozed items never count.
    *
-   * This is a read entry point: snoozes that already ended are brought
-   * back first (`wake`), so the numbers describe the inbox the user will
-   * see. The same statement tells whether any is due, so when none is (the
-   * common case) it costs no other query. Never called inside a
-   * transaction: it reads and wakes on the manager's own connection.
-   *
-   * `client` reads them on another connection than the default one (the
-   * primary, after a lookup there: `GET /:id` of an announcement).
-   *
-   * `{ wake: false }` reads the counts as they are, for the response of a
-   * write: a write is not a read entry point, and waking there would undo
-   * it (a "mark all read" that marked a due row read would bring it back
-   * unread in its own response).
+   * This is a read entry point: snoozes that already ended are brought back
+   * first, on the manager's own connection, so never call it inside a
+   * transaction. `client` reads on another connection (the primary, after a
+   * lookup there). `{ wake: false }` reads the counts as they are, for the
+   * response of a write: waking there would undo it.
    */
   async counts(
     target: NotifiableRef,
@@ -2501,10 +2166,9 @@ export class InboxManager {
   }
 
   /**
-   * `counts()`, with the pause read only when `pause` (and pausing is on):
-   * `page()` sends the marks alone, so it never pays for the pause.
-   * `scope` is the read's announcement scope, built here when not given
-   * (no query while announcements are off).
+   * `counts()`, with the pause read only when `pause` is on: `page()` sends the
+   * marks alone, so it never pays for it. `scope` is the read's announcement
+   * scope, built here when not given.
    */
   async #read(
     target: NotifiableRef,
@@ -2517,8 +2181,7 @@ export class InboxManager {
     const read = await this.#scopeOf(target, scope, client)
     const { counts, due } = await this.#summary(client, target, pause, read)
     if (due === 0 || !wake) return counts
-    // The arrivals of these wakes count with this read's scope, not one
-    // each (Final review A, m-9).
+    // The arrivals of these wakes count with this read's scope, not one each.
     await this.#wake(target, read)
     const after = await this.#summary(client, target, pause, read)
     return after.counts
@@ -2526,17 +2189,14 @@ export class InboxManager {
 
   /**
    * Brings back the target's snoozes that already ended, each as a new
-   * notification: on top of the list under a new id, unread and unseen,
-   * announced as an arrival that `replaces` the old id. Archived rows stay
-   * archived. Returns how many came back.
+   * notification: on top under a new id, unread and unseen, announced with
+   * `replaces`. Archived rows stay archived. Returns how many came back.
    *
-   * There is no scheduler: the reads call it (`counts()`, `page()`, the
-   * routes and the shared prop), so an item comes back on the user's next
-   * request, which an open tab makes at `counts.wakeAt`. `wakeAll()` (the
-   * `inbox:unsnooze` command) does it for every owner, for apps that want
-   * it on a schedule. Each row goes in a transaction of its own, never the
-   * caller's. At most {@link WAKE_PER_READ} rows per call: the others come
-   * back on the next reads.
+   * There is no scheduler: the reads call it (`counts()`, `page()`, the routes
+   * and the shared prop), so an item comes back on the user's next request,
+   * which an open tab makes at `counts.wakeAt`. `wakeAll()` (the
+   * `inbox:unsnooze` command) does it for every owner. At most
+   * {@link WAKE_PER_READ} rows per call, each in a transaction of its own.
    */
   async wake(target: NotifiableRef): Promise<number> {
     return this.#wake(target)
@@ -2564,11 +2224,9 @@ export class InboxManager {
   }
 
   /**
-   * Reads due rows a batch at a time, the earliest snooze first (so the
-   * latest to end lands on top), and wakes them one by one. A batch where
-   * nothing could be woken ends the sweep: those rows changed since they
-   * were read, and reading them again would loop. `repeat: false` stops
-   * after the first batch.
+   * Reads due rows a batch at a time, the earliest snooze first (so the latest
+   * to end lands on top), and wakes them one by one. A batch where nothing
+   * could be woken ends the sweep, or it would loop.
    */
   async #sweep(
     due: () => InboxQuery,
@@ -2586,11 +2244,8 @@ export class InboxManager {
       if (!paused) pauses.set(key, (paused = this.#pausedForWake(target)))
       return paused
     }
-    // The announcement scope of each person and tenant, built once per
-    // sweep (and only when an arrival is counted), or the read's own:
-    // without it every woken row ran the predicates again (Final review A,
-    // m-9). Its clock moves to each use: an end that passes mid-sweep is
-    // an end.
+    // Announcement scope of each person and tenant, built once per sweep. Its
+    // clock moves to each use.
     const scopes = new Map<string, Promise<AnnouncementScope | null>>()
     const keyOf = (target: NotifiableRef) =>
       JSON.stringify([target.type, target.id, target.tenantId ?? null])
@@ -2623,27 +2278,16 @@ export class InboxManager {
   }
 
   /**
-   * Brings one due row back, as the reference's `unsnoozeAsNew`
-   * (`src/Models/InboxNotification.php` of inertiaui/notifications): the row is
-   * read again in a transaction, locked outside SQLite, and only moves if
-   * it is still due with the same `snoozed_until` it was read with. A row
-   * snoozed again, archived, or brought back by a concurrent wake (two page
-   * loads, say) meanwhile is left alone, so it comes back, and is
-   * announced, once. A failure is logged, never thrown: a read must not
-   * fail because a wake did.
+   * Brings one due row back: it is read again in a transaction (locked outside
+   * SQLite) and only moves if it is still due with the same `snoozed_until`, so
+   * a concurrent wake or a snooze again leaves it alone and it comes back, and
+   * is announced, once. A failure is logged, never thrown. A row that is gone,
+   * or a wake rolled back as a deadlock, is skipped silently; the next read
+   * brings it back.
    *
-   * A row that is gone by the time it is moved is skipped like one that
-   * changed: nothing is announced and nothing is logged. So is a wake the
-   * database rolled back as a deadlock: the next read brings the row back.
-   *
-   * While the owner is paused the row comes back quietly (stored `quiet`,
-   * announced `quiet`), by the rule of a new arrival (decision 9 of Stage
-   * 4), except a row of a locked category. Otherwise the row's `quiet`
-   * mark is cleared, whatever it was stored with. A row does not keep whether its
-   * message was critical, so a woken critical item is quiet too. The pause
-   * is read before the row's transaction, on the manager's connection
-   * (`pausedOf`, once per owner for a sweep).
-   *
+   * While the owner is paused the row comes back quietly, except a row of a
+   * locked category; otherwise its `quiet` mark is cleared. A row does not keep
+   * whether its message was critical, so a woken critical item is quiet too.
    * `pause` is for the package's tests: it runs while the row is held.
    */
   async #wakeRow(
@@ -2686,9 +2330,9 @@ export class InboxManager {
       })
     } catch (error) {
       if (error instanceof InboxRowGoneError) return null
-      // Crossing a key() re-send of the same row (see `#replaceKeyedOwn`),
-      // MySQL may roll the wake back: nothing was written, and the next
-      // read wakes the row. Not a failure, so not logged as one.
+      // A MySQL deadlock against a `key()` re-send of the same row (see
+      // `#replaceKeyedOwn`) rolls the wake back: not a failure, the next read
+      // wakes it.
       if (isDeadlock(error)) return null
       // Every read retries the row; logging it each time would flood the
       // log with one failure. Bounded, so a long-lived process cannot grow it.
@@ -2704,11 +2348,7 @@ export class InboxManager {
     }
   }
 
-  /**
-   * Whether a wake for `target` comes back quietly: the person is paused
-   * and pausing is on. No query while it is off. A read that fails wakes
-   * with sound and is logged (fail open, as for a new arrival).
-   */
+  /** Whether a wake comes back quietly (paused, with pausing on). Fails open. */
   async #pausedForWake(target: NotifiableRef): Promise<boolean> {
     if (!this.config.pause) return false
     try {
@@ -2723,21 +2363,15 @@ export class InboxManager {
   }
 
   /**
-   * Whether the send is skipped whole, on every channel: `false` for a
-   * muted thread (not a mention, critical or locked message), a `once()`
-   * key already sent (a row with that key, or in the list of the keyed row
-   * of the message's `key()`), and a `key()` held by a row stored with
-   * `once()` alone. `withInboxRules()` asks it from a notification's
-   * `shouldSend()`, so the other channels are skipped with the inbox.
-   * Reads in the message's transaction when it has one.
+   * Whether the send goes through on every channel: `false` for a muted thread
+   * (not a mention, critical or locked message), a `once()` key already sent,
+   * or a `key()` held by a row stored with `once()` alone. `withInboxRules()`
+   * asks it from `shouldSend()`. Reads in the message's transaction when it has
+   * one.
    *
-   * Preferences are not part of it: a category switched off is a choice
-   * per channel, not a skip of the send. So `true` does not promise a row:
-   * `store()` may still keep nothing visible for a category the target
-   * switched off for the inbox (see `allows`).
-   *
-   * A check before the write: two sends racing can both pass it while
-   * `store()` keeps only one, so the other channels may still send twice.
+   * Preferences are not part of it, so `true` does not promise a row. It is a
+   * check before the write: two racing sends can both pass it while `store()`
+   * keeps one.
    */
   async wouldStore(target: NotifiableRef, message: InboxMessage): Promise<boolean> {
     // A message `store()` refuses is left for it to throw, where the send fails.
@@ -2758,11 +2392,8 @@ export class InboxManager {
   }
 
   /**
-   * The reference's `threadIsMuted` (`src/Listeners/ApplyDeliveryRules.php`
-   * of inertiaui/notifications): a message is skipped when it has a group,
-   * muting is on, it is neither a mention, critical nor of a locked
-   * category, and the target muted the group in this tenant. Only the last
-   * needs a query.
+   * Muted: a message with a group, muting on, not a mention, critical or
+   * locked, whose group the target muted.
    */
   async #skipsAsMuted(
     client: QueryClientContract,
@@ -2778,7 +2409,7 @@ export class InboxManager {
 
   /**
    * Whether the message is of a locked category: its own, or the one
-   * `withInboxRules()` resolved for its send (its mark).
+   * `withInboxRules()` resolved.
    */
   #isLocked(message: InboxMessage): boolean {
     // A message of an older copy of the package has no mark.
@@ -2787,9 +2418,8 @@ export class InboxManager {
   }
 
   /**
-   * Runs a read in a savepoint when `client` is a transaction, so a read
-   * that fails (a missing table, say) does not abort the caller's
-   * transaction on Postgres: the failure is then the read's alone.
+   * Runs a read in a savepoint, so a failed read does not abort the caller's
+   * Postgres transaction.
    */
   async #inSavepoint<R>(
     client: QueryClientContract,
@@ -2801,13 +2431,10 @@ export class InboxManager {
 
   /**
    * Whether `store()` skips the message because the target switched its
-   * category off for the `inbox` channel (`allows`). Never a critical or
-   * locked message. No query while preferences are off, or when
-   * `withInboxRules()` already decided for this same target (its mark on
-   * the message); for any other target (a `.via()` inbox) the target's own
-   * choice is read. The read runs in a savepoint of the message's
-   * transaction; one that fails stores anyway and is logged (the stage's
-   * "fail open": a preference must not cost a notification to an outage).
+   * category off for the `inbox` channel. Never for a critical or locked
+   * message. No query while preferences are off, or when `withInboxRules()`
+   * already decided for this target. Read in a savepoint; fails open (stores
+   * anyway, logged).
    */
   async #skipsAsSwitchedOff(
     client: QueryClientContract,
@@ -2831,17 +2458,11 @@ export class InboxManager {
   }
 
   /**
-   * Whether `store()` stores the message quietly because its owner is not
-   * to be disturbed: paused (decision 9 of Stage 4), or outside the
-   * notification hours they turned on, in their zone (decision 11 of Stage
-   * 6). Everything but a critical message or a locked category, mentions
-   * included, with or without preferences. No query while both pausing and
-   * hours are off, or for a message that is quiet, critical or locked
-   * anyway; otherwise one read of the person's settings row (the zone is
-   * asked only while their hours are on), or none when `holdPlan()` read it
-   * for this send and person. The read runs in a savepoint of the
-   * message's transaction; one that fails delivers with sound and is
-   * logged (fail open: a pause must not cost a notification to an outage).
+   * Whether `store()` stores the message quietly because its owner is paused or
+   * outside their notification hours, in their zone. Not for a critical message
+   * or a locked category. No query when both are off or the message is quiet
+   * anyway, or when `holdPlan()` already read it for this send. Fails open: a
+   * read that fails delivers with sound and is logged.
    */
   async #quietedByDnd(
     client: QueryClientContract,
@@ -2883,11 +2504,7 @@ export class InboxManager {
     return (await this.#hookZone(owner)) ?? savedZone(settings) ?? this.#defaultZone()
   }
 
-  /**
-   * Whether the person is paused or outside their hours now. The zone is
-   * asked only while their hours are on; without the time math (luxon not
-   * loaded), hours do not quiet.
-   */
+  /** Whether the person is paused or outside their hours now (hours do not quiet without luxon). */
   async #silencedNow(owner: NotifiableRef, settings: Record<string, unknown>) {
     const quiet = this.#quietOf(settings)
     if (quiet.pausedUntil !== null) return true
@@ -2897,11 +2514,9 @@ export class InboxManager {
   }
 
   /**
-   * Moves the held items after a committed change (Task 7 of Stage 6).
-   * Fails open: an error is logged with identifiers only and never fails
-   * the save, pause or resume that is already saved; the items keep their
-   * time, and the sender checks the pause and the hours again when they
-   * come due. Without digests, nothing at all (no query).
+   * Moves the held items after a committed change. Fails open: an error is
+   * logged and never fails the save that is already done; the sender checks the
+   * pause and hours again when the items come due.
    */
   async #rescheduleAfter(target: NotifiableRef, change: HeldChange) {
     if (this.config.digests === null) return
@@ -2926,11 +2541,9 @@ export class InboxManager {
   }
 
   /**
-   * Uses up the `once()` key of a send whose category the target switched
-   * off for the inbox, without showing anything (see `store()`). The rows
-   * are written as the other paths write them: an insert that ignores a
-   * conflict, then the keyed row read with a lock (outside SQLite), in the
-   * caller's transaction or in one of the manager's own, run again on a
+   * Uses up the `once()` key of a send whose category the target switched off
+   * for the inbox, without showing anything (see `store()`): an insert that
+   * ignores a conflict, then the keyed row read with a lock, run again on a
    * deadlock.
    */
   async #holdOnce(
@@ -2993,12 +2606,9 @@ export class InboxManager {
   }
 
   /**
-   * Mutes a group (a thread) for the target, in its tenant: new
-   * notifications of the group are no longer stored for it, except
-   * mentions and critical ones. What the target already has stays.
-   * Muting twice is muting once: the insert ignores the unique conflict,
-   * so concurrent mutes never fail (and never abort a Postgres
-   * transaction). Announced as a change of the group, with no ids.
+   * Mutes a group (a thread) for the target, in its tenant: new notifications
+   * of the group are no longer stored for it, except mentions and critical
+   * ones. What the target already has stays. Muting twice is muting once.
    */
   async mute(target: NotifiableRef, group: string, exceptUid?: string): Promise<void> {
     // MySQL's INSERT IGNORE would store a longer one cut short, a mute
@@ -3027,10 +2637,8 @@ export class InboxManager {
 
   /**
    * The groups the target muted in its tenant, newest first, at most
-   * {@link MUTES_LISTED}: for a screen of muted threads, which needs no
-   * item of the group (the items may be gone, deleted or pruned). As
-   * stored, like `isMuted`. Two mutes of the same second keep the order
-   * they were made in.
+   * {@link MUTES_LISTED}: for a screen of muted threads, which needs no item of
+   * the group. As stored, like `isMuted`.
    */
   async mutes(target: NotifiableRef): Promise<InboxMuteEntry[]> {
     const client = this.db.connection()
@@ -3049,10 +2657,7 @@ export class InboxManager {
     }))
   }
 
-  /**
-   * Whether the target muted the group in its tenant, as stored: it does
-   * not look at `actions.mute` (turning muting off keeps the mutes).
-   */
+  /** Whether the target muted the group in its tenant, as stored: `actions.mute` is ignored. */
   isMuted(target: NotifiableRef, group: string): Promise<boolean> {
     return this.#isMuted(this.db.connection(), target, group)
   }
@@ -3065,10 +2670,7 @@ export class InboxManager {
     return Boolean(row)
   }
 
-  /**
-   * Which of `groups` the target muted in its tenant, with one query (none
-   * for an empty list), as stored like `isMuted`.
-   */
+  /** Which of `groups` the target muted in its tenant, in one query. */
   async mutedGroups(target: NotifiableRef, groups: string[]): Promise<Set<string>> {
     const unique = [...new Set(groups)].filter((group) => !isFieldTooLong(group))
     if (unique.length === 0) return new Set()
@@ -3079,9 +2681,8 @@ export class InboxManager {
   }
 
   /**
-   * The groups among `rows` the reader sees as muted, for serializing a
-   * page: none while muting is off (`actions.mute`), so the mutes are kept
-   * but nothing shows as muted.
+   * The groups among `rows` the reader sees as muted: none while muting is off
+   * (`actions.mute`).
    *
    * @internal
    */
@@ -3101,9 +2702,8 @@ export class InboxManager {
 
   /**
    * The preferences table of the target in its tenant: every channel and
-   * category of the config with the target's choices, labels and
-   * descriptions translated by `translator` (as written without one). Empty
-   * lists while preferences are off, without a query.
+   * category of the config with the target's choices and translated labels.
+   * Empty lists, without a query, while preferences are off.
    */
   async preferencesFor(
     target: NotifiableRef,
@@ -3122,11 +2722,7 @@ export class InboxManager {
     )
   }
 
-  /**
-   * The app's `timezoneOf` answer for the listing (final review B, I-1): it
-   * outranks the zone saved, so the editor names the zone the hours run
-   * in. `null` while neither digests nor hours read the settings.
-   */
+  /** The app's `timezoneOf` answer for the listing: it outranks the saved zone. */
   async #listedZone(target: NotifiableRef, features: PreferenceFeatures): Promise<string | null> {
     return readsSettings(features) ? await this.#hookZone(target, { log: false }) : null
   }
@@ -3143,24 +2739,16 @@ export class InboxManager {
   }
 
   /**
-   * Saves the target's choices in its tenant and answers the table as it
-   * then is. Locked or unknown categories, channels a category does not
-   * offer and channels without a switch are ignored, not refused. What
-   * differs from the stored value is written, and so is a value with no row
-   * yet, even the default (a frequency likewise: what differs from the one
-   * stored on its row),
-   * upserted on the unique key, so concurrent saves of one cell keep one
-   * row (the last write wins). Everything is decided and written in one
-   * transaction, from a locked read on the write connection. When something changed,
-   * `inbox:preferences_changed` carries just that, once it is saved. Two
-   * identical saves at the same moment can both see the change and both
-   * emit it, so listeners must be idempotent. The event is awaited (its
-   * listeners run before the answer), but one that throws is logged
-   * through the app's logger and never fails the save. While preferences
-   * are off: empty lists, without a query.
+   * Saves the target's choices in its tenant and answers the table as it then
+   * is. Locked or unknown categories, channels a category does not offer and
+   * channels without a switch are ignored, not refused. What differs from the
+   * stored value is written, and so is a value with no row yet. Everything is
+   * decided and written in one transaction from a locked read on the write
+   * connection; the last of concurrent saves wins.
    *
-   * After the reference's `NotificationPreferences::update`
-   * (`src/Concerns/UpdatesPreferences.php` of inertiaui/notifications).
+   * When something changed, `inbox:preferences_changed` carries just that, once
+   * saved. Two identical saves at once can both emit it, so listeners must be
+   * idempotent. A listener that throws is logged and never fails the save.
    */
   async setPreferences(
     target: NotifiableRef,
@@ -3181,9 +2769,8 @@ export class InboxManager {
   }
 
   /**
-   * Saves as `setPreferences` does, and answers what changed that a held
-   * digest depends on (Task 7 reschedules from it). Nothing changes while
-   * preferences are off.
+   * Saves as `setPreferences` does, and answers what changed that a held digest
+   * depends on.
    *
    * @internal
    */
@@ -3206,12 +2793,9 @@ export class InboxManager {
     // Checked before anything is written, so a refused save writes nothing.
     const zone = this.#zoneOfUpdate(update, features)
     const hoursChange = this.#hoursOfUpdate(update, features)
-    // One transaction for the person's settings, the cells and the
-    // frequencies (Task 3 review m-6): all or nothing, the event only once
-    // it is committed. What changed is decided from a read in it, locked
-    // outside SQLite (m-1, m-2): on the write connection, after any save
-    // running alongside, never a lagging replica. A deadlock (MySQL's
-    // upserts and their gap locks) runs the whole transaction again.
+    // One transaction for settings, cells and frequencies: all or nothing, the
+    // event only once committed. Decided from a locked read on the write
+    // connection; a deadlock runs it again.
     const write = async (trx: TransactionClientContract) => {
       const stored = await this.#storedPreferences(trx, target, features, true)
       const changes = changesOf(preferences, stored, update)
@@ -3252,12 +2836,9 @@ export class InboxManager {
       }
       return { stored, changes, frequencies, hours, zoneNow }
     }
-    // On Postgres a locking read finds no row to lock, so two first saves
-    // could each decide from the other's missing cell and write a mix that
-    // neither asked for (Task 4 review M-6). Serializable isolation makes
-    // one of them fail instead (40001), and it runs again on what the other
-    // wrote. MySQL's locking read takes gap locks (the two deadlock and one
-    // runs again), and SQLite runs one save at a time.
+    // On Postgres a locking read finds no row to lock, so two first saves could
+    // write a mix neither asked for. Serializable isolation makes one fail
+    // (40001) and run again; MySQL deadlocks instead and one runs again.
     const isolation =
       this.db.connection().dialect.name === 'postgres'
         ? { isolationLevel: 'serializable' as const }
@@ -3288,11 +2869,11 @@ export class InboxManager {
     const changed = {
       frequencies: frequencyKeys,
       hours: hours !== null,
-      // A zone the app's hook answers outranks the one saved (decision 5).
+      // A zone the app's hook answers outranks the one saved.
       timezone: savedZoneNow !== null && (await this.#hookZone(target, { log: false })) === null,
     }
-    // Committed: the held items follow (Task 7), before the event, so its
-    // listeners see them moved. A failure is logged and never fails the save.
+    // Committed: the held items follow, before the event, so its listeners see
+    // them moved. A failure is logged and never fails the save.
     await this.#rescheduleAfter(target, {
       categories: changed.frequencies,
       timezone: changed.timezone,
@@ -3321,9 +2902,8 @@ export class InboxManager {
   }
 
   /**
-   * The zone a save carries, in its spelling, while digests or hours are
-   * on (`null` without one, or while both are off: ignored). A value that
-   * is not a zone, or is a fixed offset, is refused.
+   * The zone a save carries, while digests or hours are on; a non-zone or fixed
+   * offset is refused.
    */
   #zoneOfUpdate(update: PreferencesUpdate, features: PreferenceFeatures): string | null {
     if (!readsSettings(features) || update.timezone === undefined || update.timezone === null) {
@@ -3340,9 +2920,8 @@ export class InboxManager {
   }
 
   /**
-   * The change of the hours a save carries, while they are on (`null`
-   * without one, or while off: ignored): each day given checked on its
-   * own; the whole week is checked once the row is locked.
+   * The hours a save carries, while they are on: each day checked alone, the
+   * week once the row is locked.
    */
   #hoursOfUpdate(
     update: PreferencesUpdate,
@@ -3363,7 +2942,7 @@ export class InboxManager {
     const asked = (given.days ?? {}) as Record<string, unknown>
     for (const day of WEEKDAYS) {
       if (asked[day] === undefined) continue
-      // Named by the request's field (Task 2 review M-5).
+      // Named by the request's field.
       const problem = hoursDayProblem(`notificationHours.days.${day}`, asked[day])
       if (problem !== null) {
         throw invalidPreferences(`notificationHours.days.${day}`, problem.replaceAll('"', ''))
@@ -3374,15 +2953,12 @@ export class InboxManager {
   }
 
   /**
-   * Writes the zone and the hours on the person's row with the locked
-   * read the pause uses (decision 18): the days change on the hours as
-   * stored once the row is locked, so a save of Monday keeps a save of
-   * Tuesday made at the same time. Answers the hours when they changed and
-   * the zone when it changed (an alias of the saved zone is no change).
-   * In the save's transaction (`trx`). The change is first tried on the
-   * settings the save read (`stored`, locked in the same transaction): one
-   * that changes nothing writes nothing, not even the person's empty row
-   * (Task 3 review m-4), and a week without a range is refused there.
+   * Writes the zone and the hours on the person's row, in the save's
+   * transaction (`trx`), with the locked read the pause uses: the days change
+   * on the hours as stored once the row is locked, so a save of Monday keeps a
+   * save of Tuesday made at the same time. Answers the hours and the zone when
+   * they changed. A change that changes nothing writes nothing, and a week
+   * without a range is refused.
    */
   async #saveSettings(
     trx: TransactionClientContract,
@@ -3428,14 +3004,10 @@ export class InboxManager {
 
   /**
    * Whether the target receives `category` through the Facteur channel
-   * `channel` (mapped to its preference channel by `via`), in its tenant.
-   * `true` without a query when preferences are off, the category is null,
-   * not in the table or locked, no preference channel covers the channel,
-   * or the category does not offer it. Otherwise off when the channel's
-   * switch is off, else the choice (stored, else on, off for opt-in).
-   *
-   * After the reference's `enabled` and `allows`
-   * (`src/Concerns/ChecksPreferences.php` of inertiaui/notifications).
+   * `channel`, in its tenant. `true` without a query when preferences are off,
+   * the category is null, not in the table or locked, or no preference channel
+   * or category column covers the channel. Otherwise off when the channel's
+   * switch is off, else the stored choice (default on, off for opt-in).
    */
   async allows(target: NotifiableRef, category: string | null, channel: string): Promise<boolean> {
     return this.#allowsOn(this.db.connection(), target, category, channel)
@@ -3458,11 +3030,11 @@ export class InboxManager {
   }
 
   /**
-   * `allows` for every Facteur channel the preferences cover, by channel
-   * name, with at most one query. Empty while preferences are off. Reads
-   * in a savepoint of `trx` when given (a send's transaction: on SQLite's
-   * one-connection pool a read outside it would wait forever, and the
-   * savepoint keeps a failed read from aborting it on Postgres).
+   * `allows` for every Facteur channel the preferences cover, by channel name,
+   * with at most one query. Empty while preferences are off. Reads in a
+   * savepoint of `trx` when given: on SQLite a read outside the send's
+   * transaction would wait forever, and on Postgres a failed read would abort
+   * it.
    */
   async channelVerdicts(
     target: NotifiableRef,
@@ -3488,29 +3060,21 @@ export class InboxManager {
   }
 
   /**
-   * `channelVerdicts()`, and which channels of the send to hold (Task 5 of
-   * Stage 6), from the same one read: the owner's rows in its tenant and
-   * the person's `('*', '*')` row of tenant `''` together. `withInboxRules()`
-   * calls it instead of `channelVerdicts()` while digests are on; while
-   * they are off it is `channelVerdicts()` and holds nothing.
+   * `channelVerdicts()`, and which channels of the send to hold, from the same
+   * read of the owner's rows and the person's `('*', '*')` row of tenant `''`.
+   * `withInboxRules()` calls it instead of `channelVerdicts()` while digests
+   * are on.
    *
-   * A Facteur channel is held (REF `HoldForDigest`) when it is on, a
-   * channel of `digests.channels` covers it, the message is neither locked
-   * nor `critical`, there is an inbox message (decision 9: `message` is
-   * `null` for a class without one), and the person gets the category in a
-   * digest (a frequency other than `instant`, for a category of the table
-   * that offers the column) or is paused or outside their hours now. The
-   * last holds every category, none or one outside the table included
-   * (decision 11; Task 5 review I-1): those wait as `instant` ones do. The
-   * zone is asked only when the hours are on or a held channel's digest
-   * needs it. `digestAt` is the next digest (`null` for `instant`), `sendAt` it,
-   * or now, moved past the pause and into the hours, in the person's zone.
+   * A Facteur channel is held when it is on, `digests.channels` covers it, the
+   * message is neither locked nor `critical`, there is an inbox message, and
+   * the person gets the category in a digest or is paused or outside their
+   * hours now. `digestAt` is the next digest (`null` for `instant`), `sendAt`
+   * it, or now, moved past the pause and into the hours.
    *
    * Reads in a savepoint of `trx` when given. A read that fails throws (the
-   * mixin then sends every channel, as for `channelVerdicts()`); a time that
-   * cannot be computed holds nothing and is logged with identifiers only.
-   * For `message`, it also keeps whether the person is paused or outside
-   * their hours, which `store()` then reuses for that person.
+   * mixin then sends every channel); a time that cannot be computed holds
+   * nothing and is logged. It also keeps whether the person is quiet for
+   * `message`, which `store()` reuses.
    */
   async holdPlan(
     owner: NotifiableRef,
@@ -3526,10 +3090,8 @@ export class InboxManager {
     const exempt = message === null || message.isCritical() || this.#isLocked(message)
     const verdicts: Record<string, boolean> = {}
     const pending: Array<[string, ResolvedPreferenceChannel]> = []
-    // Held channels: a pause and the hours hold every category but a locked
-    // one (decision 11), with no category, one outside the table or one
-    // that does not offer the column too; those wait as `instant` ones do
-    // (`heldFrequency()` says which frequency each follows).
+    // A pause and the hours hold every category but a locked one, including no
+    // category or one outside the table; those wait as `instant` ones do.
     const holdable = new Set<string>()
     for (const channel of coveredChannels(preferences)) {
       const decides = undecided(preferences, entry, channel)
@@ -3540,16 +3102,15 @@ export class InboxManager {
       if (decides === true) verdicts[channel] = true
       else pending.push([channel, decides])
     }
-    // The Facteur channels that wait for `unlessReadWithin()` (Task 8):
-    // never for an exempt message, never the inbox or the push (the inbox
-    // holds the push itself).
+    // Channels that wait for `unlessReadWithin()`: never for an exempt message,
+    // never the inbox or the push (the inbox holds the push itself).
     const waits = exempt ? new Map<string, number>() : readDelays(message)
     const quietens = this.config.pause !== null || this.config.notificationHours !== null
     if (pending.length === 0 && (holdable.size === 0 || !quietens) && waits.size === 0) {
       return { verdicts, hold: {} }
     }
-    // On the write connection (final review Minor 4): a replica behind a
-    // frequency save, a pause or an hours change would mail at once.
+    // On the write connection: a replica behind a frequency save, a pause or an
+    // hours change would mail at once.
     const stored = await this.#inSavepoint(
       trx ?? this.db.connection(undefined, { mode: 'write' }),
       (client) => this.#storedPreferences(client, owner, this.#features())
@@ -3577,8 +3138,8 @@ export class InboxManager {
             : null,
         ])
       )
-      // The zone only when something depends on it: the app's hook runs
-      // once, and not at all when no channel is held (Task 5 review m-8).
+      // The zone only when something depends on it: the app's hook runs once,
+      // and not at all when no channel is held.
       const zone =
         quiet.hours !== null ||
         [...frequencies.values()].some((frequency) => frequency !== null && frequency !== 'instant')
@@ -3622,13 +3183,10 @@ export class InboxManager {
   }
 
   /**
-   * Holds one channel of a send (Task 5 of Stage 6): writes the item in
-   * the digest table, for the owner and tenant, in a savepoint of `trx`
-   * when given (the send's transaction: a rollback takes the item with
-   * it, and a write that fails does not abort it on Postgres), else on the
-   * manager's connection. The same send and channel held again keeps the
-   * first item (an insert that ignores the unique key). Throws when the
-   * write fails: `withInboxRules()` then sends the channel at once.
+   * Holds one channel of a send: writes the item in the digest table, in a
+   * savepoint of `trx` when given, else on the manager's connection. The same
+   * send and channel held again keeps the first item. Throws when the write
+   * fails: `withInboxRules()` then sends the channel at once.
    */
   async hold(
     target: NotifiableRef,
@@ -3639,14 +3197,9 @@ export class InboxManager {
     return this.#hold(target, item, null)
   }
 
-  /**
-   * Runs `fn` once the writes queued before it on `trx` settled, whether
-   * they succeeded or not (`store()` and `hold()` of one send).
-   */
-  // Never call `store()` or the public `hold()` from inside a turn on the
-  // same transaction (a held push written from `store()`, say): it would
-  // wait for its own turn forever. Call `#hold` directly there (Task 5
-  // review m-7).
+  /** Runs `fn` once the writes queued before it on `trx` settled, whether they succeeded or not. */
+  // Never call `store()` or the public `hold()` from inside a turn on the same
+  // transaction: it would wait for itself. Call `#hold` directly.
   #inTurn<T>(trx: TransactionClientContract, fn: () => Promise<T>): Promise<T> {
     const previous = this.#turns.get(trx) ?? Promise.resolve()
     const run = previous.then(fn, fn)
@@ -3697,16 +3250,11 @@ export class InboxManager {
         .ignore()
       return stored
     })
-    // Outside a transaction the inbox runs alongside (no turns): it may have
-    // stored the row and run its mark between the read above and the insert
-    // (zero rows then), so the item would be born unmarked and a row removed
-    // afterwards mailed (Stage 7 Task 4). Read again once the insert is
-    // committed: a row stored later is marked by `store()` itself, since its
-    // mark runs after its row and so after this insert. Accepted residue: a
-    // row stored and removed (or retracted) within the milliseconds before
-    // this second read is not seen by it, and its mail can still go.
-    // The item is held by now: a failure here is logged, never thrown (a
-    // throw would also send the channel at once), and leaves it unmarked.
+    // The inbox may store the row and run its mark between the read above and
+    // the insert, leaving the item unmarked. Read again once the insert is
+    // committed. A row stored and removed within milliseconds can still be
+    // mailed. A failure is logged, never thrown (a throw would send the channel
+    // at once).
     if (trx !== null || !item.inInbox || rowStored) return
     try {
       if (!(await this.#holdsStoredRow(target, item, null))) return
@@ -3728,12 +3276,10 @@ export class InboxManager {
   }
 
   /**
-   * Whether the send of a held item has its inbox row already (Task 5
-   * review m-2): a row under the send id, or, for a `key()` or collapse
-   * send, a row of that key or group listing the send among its previous
-   * ids (a send older than the row it moved gave the row a fresh id). In
-   * the caller's transaction when there is one (a savepoint of it), else on
-   * the write connection: it decides right after `store()` wrote.
+   * Whether the send of a held item has its inbox row already: a row under the
+   * send id, or, for a `key()` or collapse send, a row of that key or group
+   * listing it among its previous ids. In the caller's transaction when there
+   * is one, else on the write connection.
    */
   async #holdsStoredRow(
     target: NotifiableRef,
@@ -3756,10 +3302,9 @@ export class InboxManager {
   }
 
   /**
-   * The target's preference rows in its tenant: the one query of every
-   * read. While digests or hours are on (`features`), the same query also
-   * reads the settings (the frequencies) and the person's row of tenant
-   * `''` (the hours and the zone); off, it is the query of Stage 5.
+   * The target's preference rows in its tenant: the one query of every read.
+   * While digests or hours are on, it also reads the settings and the person's
+   * row of tenant `''`.
    */
   async #storedPreferences(
     client: QueryClientContract,
@@ -3794,11 +3339,9 @@ export class InboxManager {
   }
 
   /**
-   * Writes the frequencies on the categories' `(category, '*')` rows in
-   * one upsert, as `#upsertPreferences` writes the choices (sorted, run
-   * again on a deadlock outside a transaction). The frequency is merged
-   * into the settings the row has (`stored`, read locked in the same
-   * transaction), so other keys there are kept (Task 3 review m-7).
+   * Writes the frequencies on the categories' `(category, '*')` rows in one
+   * upsert (sorted, run again on a deadlock outside a transaction), merged into
+   * the settings the row has (`stored`, read locked in the same transaction).
    */
   async #upsertFrequencies(
     client: QueryClientContract,
@@ -3838,12 +3381,10 @@ export class InboxManager {
   }
 
   /**
-   * The person's zone (decision 5): what the app's `timezoneOf` answers,
-   * else the zone they saved (with a frequency or their hours), else
-   * `digests.timezone`, else `'UTC'`. A hook that throws, or answers
-   * something that is not a zone, is logged (the owner and the error's
-   * name only) and the next source is used. Read on the write connection:
-   * it decides a send time, right after a save may have changed it.
+   * The person's zone: what the app's `timezoneOf` answers, else the zone they
+   * saved, else `digests.timezone`, else `'UTC'`. A hook that throws or answers
+   * something that is not a zone is logged and the next source is used. Read on
+   * the write connection, since it decides a send time right after a save.
    */
   async timezoneOf(owner: NotifiableRef): Promise<string> {
     const hooked = await this.#hookZone(owner)
@@ -3856,11 +3397,9 @@ export class InboxManager {
   }
 
   /**
-   * What quiets the person now, from one read of their settings row: the
-   * end of a running pause (`null` while pausing is off), their hours
-   * while they turned them on (`null` otherwise, or while the feature is
-   * off), and their zone as `timezoneOf` answers it. On `client` when
-   * given (a send's transaction), else on the write connection.
+   * What quiets the person now, from one read of their settings row: the end of
+   * a running pause, their hours while turned on, and their zone. On `client`
+   * when given, else on the write connection.
    */
   async quietState(owner: NotifiableRef, client?: QueryClientContract): Promise<InboxQuietState> {
     const settings = await this.#personSettings(
@@ -3871,10 +3410,9 @@ export class InboxManager {
   }
 
   /**
-   * Whether the person is paused or outside their notification hours now
-   * (decision 6: what quiets an announcement fetched for its arrival). No
-   * query while neither feature is on. Fails open: a read that fails is
-   * logged with identifiers only and answers `false`, so the alert plays.
+   * Whether the person is paused or outside their notification hours now (what
+   * quiets an announcement fetched for its arrival). No query while neither
+   * feature is on. Fails open: a read that fails is logged and answers `false`.
    */
   async quietNow(owner: NotifiableRef): Promise<boolean> {
     if (!this.config.pause && !this.config.notificationHours) return false
@@ -3907,9 +3445,9 @@ export class InboxManager {
   }
 
   /**
-   * The zone the app's `timezoneOf` answers, in its spelling; `null`
-   * without a hook, for an empty answer, or (logged unless `log` is off)
-   * for a hook that throws or answers something that is not a zone.
+   * The zone the app's `timezoneOf` answers, in its spelling; `null` without a
+   * hook, for an empty answer, or for a hook that throws or answers something
+   * that is not a zone (logged unless `log` is off).
    */
   async #hookZone(owner: NotifiableRef, options: { log?: boolean } = {}): Promise<string | null> {
     const hook = this.config.timezoneOf
@@ -3947,10 +3485,9 @@ export class InboxManager {
   }
 
   /**
-   * Writes the cells in one upsert on the unique key, in a fixed order so
-   * two saves never take their row locks crosswise. MySQL may still roll
-   * one back as a deadlock (its insert takes gap locks on the unique
-   * index): the statement runs again, up to {@link RELOOKUP_ATTEMPTS} times.
+   * Writes the cells in one upsert, in a fixed order so two saves never take
+   * their row locks crosswise. MySQL may still roll one back as a deadlock: the
+   * statement runs again, up to {@link RELOOKUP_ATTEMPTS} times.
    */
   async #upsertPreferences(
     client: QueryClientContract,
@@ -3990,29 +3527,22 @@ export class InboxManager {
   }
 
   /**
-   * Pauses notifications for the person `target` names until `until`: new
-   * inbox arrivals are still stored and counted, but arrive quietly (no
-   * toast, sound or desktop alert), except critical messages and locked
-   * categories. The pause holds in every tenant of the owner (it is saved
-   * on its `('*', '*')` row of tenant `''`, in `settings.paused_until`, ISO
-   * in UTC; the other settings are kept). Other channels (mail) still go
-   * out until Stage 6. Saved even while `pause` is off in the config, and
-   * ignored until it is on.
+   * Pauses notifications for the person `target` names until `until`: new inbox
+   * arrivals are still stored and counted, but arrive quietly (no toast, sound
+   * or desktop alert), except critical messages and locked categories. The
+   * pause holds in every tenant of the owner. Other channels (mail) still go
+   * out, unless digests hold them. Saved even while `pause` is off in the
+   * config, and ignored until it is on.
    *
-   * Pausing again moves the end. When the end changed, `inbox:paused`
-   * carries it once the write is committed (awaited; a listener that
-   * throws is logged and never fails the pause), and the other tabs of the
-   * owner in `target`'s tenant are told with `changed { action: 'pause' }`,
-   * whose counts carry `pausedUntil`. Tabs in another tenant see it on
-   * their next read.
+   * Pausing again moves the end. When it changed, `inbox:paused` is emitted
+   * once committed (a listener that throws is logged), and the owner's other
+   * tabs are told with `changed { action: 'pause' }`.
    *
-   * Throws `E_INBOX_INVALID_PAUSE`, saving nothing, for an end that is not
-   * a date, not in the future, or more than {@link MAX_PAUSE_DAYS} days
-   * ahead. After the reference's `NotificationPreferences::pause`
-   * (`src/Concerns/PausesNotifications.php` of inertiaui/notifications).
+   * Throws `E_INBOX_INVALID_PAUSE`, saving nothing, for an end that is not a
+   * date, not in the future, or more than {@link MAX_PAUSE_DAYS} days ahead.
    *
-   * @param exceptUid @internal The realtime id of the tab that asked (the
-   *   route's header), left out of the announcement. Not part of the API.
+   * @param exceptUid @internal The realtime id of the tab that asked. Not part
+   *   of the API.
    */
   async pause(target: NotifiableRef, until: Date, exceptUid?: string): Promise<void> {
     const time = until instanceof Date ? until.getTime() : Number.NaN
@@ -4037,11 +3567,9 @@ export class InboxManager {
   }
 
   /**
-   * Ends the pause of the person `target` names, in every tenant. `true`
-   * when a pause was running; then `inbox:resumed` is emitted once the
-   * write is committed and the other tabs are told, as for `pause()`. A
-   * resume without a running pause (none, or one whose end has come)
-   * emits and announces nothing. Saved even while `pause` is off.
+   * Ends the pause of the person `target` names, in every tenant. `true` when a
+   * pause was running; then `inbox:resumed` is emitted and the other tabs are
+   * told, as for `pause()`. Saved even while `pause` is off.
    *
    * @param exceptUid @internal As for `pause()`. Not part of the API.
    */
@@ -4063,9 +3591,8 @@ export class InboxManager {
   }
 
   /**
-   * When the pause of the person `target` names ends; `null` when not
-   * paused, when the end has come (no job ends a pause), and while `pause`
-   * is off in the config (without a query).
+   * When the pause of the person `target` names ends, or `null` (not paused,
+   * ended, or `pause` off).
    */
   async pausedUntil(target: NotifiableRef): Promise<Date | null> {
     if (!this.config.pause) return null
@@ -4083,18 +3610,14 @@ export class InboxManager {
   }
 
   /**
-   * Rewrites the settings of the owner's `('*', '*')` row (tenant `''`)
-   * with `change`, which gets the stored settings and answers the new ones,
-   * or `null` to leave them. The row is read locked (outside SQLite) and
-   * the JSON is merged in JS, never with a JSON function of the database.
-   * Without the row, it is first inserted when `create` (an insert that
-   * ignores a conflict, so two first writes keep one row); otherwise
-   * nothing is written. Looked for without a lock first: a locking read
-   * that finds nothing takes a gap lock on MySQL, and two first writes
-   * would deadlock on their inserts. A deadlock still rolls back one
-   * transaction now and then (MySQL), which is run again. Answers the
-   * settings as they were, or `null` when there was no row and none was
-   * made.
+   * Rewrites the settings of the owner's `('*', '*')` row (tenant `''`) with
+   * `change`, which gets the stored settings and answers the new ones, or
+   * `null` to leave them. The row is read locked (outside SQLite) and the JSON
+   * merged in JS. Without the row it is first inserted when `create` (an insert
+   * that ignores a conflict, so two first writes keep one row). It is looked
+   * for without a lock first, since a locking read that finds nothing takes a
+   * gap lock on MySQL and two first writes would deadlock. Answers the settings
+   * as they were, or `null` when there was no row and none was made.
    */
   async #rewriteSettings(
     target: NotifiableRef,
@@ -4151,9 +3674,8 @@ export class InboxManager {
   }
 
   /**
-   * Emits an event of the package once its write is committed. Awaited,
-   * but a listener that throws is logged through the app's logger and
-   * never fails the write that is already saved.
+   * Emits an event once its write is committed; a listener that throws is
+   * logged, never fails the write.
    */
   async #emit<Name extends 'inbox:paused' | 'inbox:resumed'>(name: Name, event: EventsList[Name]) {
     try {
@@ -4164,9 +3686,9 @@ export class InboxManager {
   }
 
   /**
-   * One page of items, newest first. Ids are UUID v7 and so ordered by time,
-   * which makes the last id of a page a stable cursor: items that arrive
-   * while the user scrolls never shift the next page.
+   * One page of items, newest first. Ids are UUID v7, so the last id of a page
+   * is a stable cursor: items arriving while the user scrolls never shift the
+   * next page.
    */
   async list(
     target: NotifiableRef,
@@ -4180,17 +3702,13 @@ export class InboxManager {
   }
 
   /**
-   * One page of the notification center (Stage 7): `list()`, merged with
-   * the announcements `target` sees, newest first. Both are read the same
-   * way, after the same cursor and with the same filter, `perPage + 1` of
-   * each, and merged by id: an announcement's id is a v7 minted from the
-   * clock when it was published, so one cursor (the last id of the page)
-   * serves both tables. Adapted from the reference's
-   * `IncludesAnnouncements::withAnnouncements`, forward only.
+   * One page of the notification center: `list()` merged with the announcements
+   * `target` sees, newest first, both read after the same cursor with the same
+   * filter and merged by id (an announcement's id is a v7 minted when it was
+   * published, so one cursor serves both). Forward only.
    *
-   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here
-   * when not given; with `null` (announcements off, or none live for the
-   * tenant) it is `list()`, query for query.
+   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here when
+   * not given; with `null` it is `list()`, query for query.
    */
   async listEntries(
     target: NotifiableRef,
@@ -4226,7 +3744,7 @@ export class InboxManager {
       ? Math.trunc(opts.perPage as number)
       : this.config.perPage
     const perPage = Math.max(1, Math.min(requested, this.config.maxPerPage))
-    // Without snoozing there is no Snoozed list; the reference falls back too.
+    // Without snoozing there is no Snoozed list: fall back to all.
     const filter = opts.filter === 'snoozed' && !this.config.actions.snooze ? 'all' : opts.filter
     return { perPage, filter }
   }
@@ -4273,10 +3791,8 @@ export class InboxManager {
   }
 
   /**
-   * The list's filter on the announcements, as `#listRows` writes it on
-   * the notifications: the state columns have no namesake in the
-   * announcements table, so the same unqualified fragments serve (the
-   * snooze condition, a tab's). The time is the scope's, the read's.
+   * The list's filter on the announcements: the state columns have no namesake
+   * there, so the same fragments serve.
    */
   #filterAnnouncements(
     query: AnnouncementQuery,
@@ -4305,11 +3821,7 @@ export class InboxManager {
     if (opts.cursor) query.where(`${table}.id`, '<', opts.cursor)
   }
 
-  /**
-   * The ids on top of the center, newest first, at most `limit`: the
-   * notifications and the announcements in the inbox (not archived, not
-   * snoozed past now). What the shared prop sends as `latestIds`.
-   */
+  /** The ids on top of the center, newest first: what the shared prop sends as `latestIds`. */
   async latestIds(
     target: NotifiableRef,
     limit: number,
@@ -4336,19 +3848,17 @@ export class InboxManager {
 
   /**
    * The item `id` of the center as `target` sees it: its notification
-   * (`findByAnyId`, by a previous id too), else an announcement it sees
-   * (`inbox.announcements.findVisible`). `null` for anything else, an
-   * announcement outside its audience or tenant, expired or removed by it
-   * included (decision 20: not told apart from one that does not exist).
+   * (`findByAnyId`, by a previous id too), else an announcement it sees. `null`
+   * for anything else, including an announcement outside its audience or
+   * tenant.
    */
   async findEntry(
     target: NotifiableRef,
     id: string,
     scope?: AnnouncementScope | null
   ): Promise<InboxEntry | null> {
-    // The exact id, then an announcement, then the previous ids (a scan
-    // of the newest rows): an announcement id is never a previous id, so
-    // "a notification first" holds without paying the scan for it.
+    // Exact id, then an announcement, then previous ids (a scan): an
+    // announcement id is never a previous id, so the scan is not paid for it.
     const current = await this.find(target, id)
     if (current) return { kind: 'notification', row: current }
     const read = await this.#scopeOf(target, scope)
@@ -4363,15 +3873,13 @@ export class InboxManager {
   }
 
   /**
-   * Like `find`, but also by an id the row had before it moved to the top
-   * under a new one (a link in an email, a push, an old tab). Previous ids
-   * live in the `collapsed` JSON column, which is read in JS over the
-   * owner's {@link PREVIOUS_ID_SCAN} most recent rows: JSON SQL differs per
-   * database, and a row that moved to the top is among the newest anyway.
-   *
-   * `anyTenant` looks in every tenant of the owner (by type and id only;
-   * the `open` route, decision 10 of Stage 5): the row answered carries its
-   * own `tenantId`, and writes about it go through that tenant.
+   * Like `find`, but also by an id the row had before it moved to the top under
+   * a new one (a link in an email, a push, an old tab). Previous ids live in
+   * the `collapsed` JSON column, read in JS over the owner's
+   * {@link PREVIOUS_ID_SCAN} most recent rows, since JSON SQL differs per
+   * database. `anyTenant` looks in every tenant of the owner (the `open`
+   * route): the row carries its own `tenantId`, and writes about it go through
+   * that tenant.
    */
   async findByAnyId(
     target: NotifiableRef,
@@ -4402,10 +3910,9 @@ export class InboxManager {
   }
 
   /**
-   * The entries of a list as the wire's items, in the reader's locale:
-   * the mutes of the notifications' threads read at once (one query, only
-   * with a thread among them), and each item saying whether it is an
-   * announcement while announcements are on.
+   * The entries of a list as the wire's items, in the reader's locale. The
+   * mutes of the notifications' threads are read at once, and each item says
+   * whether it is an announcement.
    */
   async serializeEntries(
     target: NotifiableRef,
@@ -4427,27 +3934,21 @@ export class InboxManager {
   }
 
   /**
-   * Finds the row each held item belongs to (decision 4 of Stage 6), by
-   * the send id the item kept with its `key()` and its collapse `group`
-   * (`null` unless the message collapsed). Every link gets an answer:
+   * Finds the row each held item belongs to, by the send id the item kept with
+   * its `key()` and collapse `group` (`null` unless the message collapsed).
+   * Every link gets an answer, in up to three steps:
    *
    * 1. one query for the send ids that are a row's current id (`current`);
-   * 2. only if some are left, the owner's {@link PREVIOUS_ID_SCAN} newest
-   *    rows read for their previous ids (`collapsed.ids`), then the rows
-   *    that match;
-   * 3. only if some are still left with a key or group, one query for the
-   *    live rows of those keys and collapse groups newer than the send. A
-   *    row there answers when it lists the send among its previous ids
-   *    (past the scan), or when it lists {@link PREVIOUS_IDS} of them, all
-   *    newer than the send: more moves than it keeps pushed the send out.
-   *    Of a group's windows, the oldest that fits. A row with fewer ids
-   *    that does not list it is another send's (the item's row was deleted
-   *    or retracted and the key or group used again): gone.
+   * 2. for those left, the owner's {@link PREVIOUS_ID_SCAN} newest rows read
+   *    for their previous ids;
+   * 3. for those left with a key or group, the live rows of those keys and
+   *    groups newer than the send: a row answers when it lists the send among
+   *    its previous ids, or lists {@link PREVIOUS_IDS} of them, all newer (more
+   *    moves than it keeps pushed it out). A row with fewer ids that does not
+   *    list it is another send's.
    *
-   * Everything else is `gone`. Scoped to the owner and tenant of `target`.
-   * Reads through `client` (the sender's transaction) or else the write
-   * connection, as it decides right after writes. A held item whose inbox
-   * was switched off (`in_inbox = false`) has no row and is never asked.
+   * Everything else is `gone`. Scoped to the owner and tenant of `target`, read
+   * through `client` (the sender's transaction) or else the write connection.
    */
   async linkHeld(
     target: NotifiableRef,
@@ -4514,15 +4015,13 @@ export class InboxManager {
 
   /**
    * Applies a state change to the given items. Ids of other notifiables are
-   * silently left out, and so are items already in the requested state: the
-   * returned ids are the ones that actually changed.
+   * left out, and so are items already in the requested state: the returned ids
+   * are the ones that changed.
    *
-   * An id of an announcement the person sees changes their own state of
-   * it (decision 8; `delete` removes it from their center only); one they
-   * do not see (another audience or tenant, expired, a category switched
-   * off, withdrawn) is left out like another person's notification.
-   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here
-   * when not given.
+   * An announcement the person sees changes their own state of it (`delete`
+   * removes it from their center only); one they do not see is left out.
+   * `scope` is the read's (`inbox.announcements.scopeFor()`), built here when
+   * not given.
    */
   async mark(
     target: NotifiableRef,
@@ -4535,12 +4034,11 @@ export class InboxManager {
   }
 
   /**
-   * Snoozes the given items until `until` (cut to the second, the precision
-   * every database keeps): they leave the inbox and its counts, and come
-   * back as new once the time has come (`wake`). Archived items are left
-   * out; a snoozed one gets the new time. Returns the ids that changed.
-   * A time more than {@link MAX_SNOOZE_DAYS} days ahead throws a
-   * `RangeError`, as the route refuses it.
+   * Snoozes the given items until `until` (cut to the second): they leave the
+   * inbox and its counts, and come back as new once the time has come. Archived
+   * items are left out; a snoozed one gets the new time. Returns the ids that
+   * changed. A time more than {@link MAX_SNOOZE_DAYS} days ahead throws a
+   * `RangeError`.
    */
   async snooze(
     target: NotifiableRef,
@@ -4550,8 +4048,8 @@ export class InboxManager {
     scope?: AnnouncementScope | null
   ): Promise<string[]> {
     if (Number.isNaN(until.getTime())) throw new TypeError('snooze: `until` is not a valid date')
-    // The route's rule: a time gone by is refused, within the clock skew it allows.
-    // The manager's clock (`testing.setClock`), as the pause's (Task 7 review I-1).
+    // The route's rule: a time gone by is refused, within the clock skew it
+    // allows. The manager's clock (`testing.setClock`), as the pause's.
     const now = this.#now()
     if (until.getTime() < now - SNOOZE_CLOCK_SKEW_MS) {
       throw new RangeError('snooze: `until` is in the past')
@@ -4563,9 +4061,9 @@ export class InboxManager {
   }
 
   /**
-   * Ends the snooze of the given items now: they are back in the inbox in
-   * their place, as they were (read stays read). Returns the ids that changed.
-   * An announcement's snooze that already ended is not ended again.
+   * Ends the snooze of the given items now: they are back in the inbox in their
+   * place (read stays read). Returns the ids that changed. An announcement's
+   * snooze that already ended is not ended again.
    */
   unsnooze(
     target: NotifiableRef,
@@ -4609,11 +4107,7 @@ export class InboxManager {
     return affected
   }
 
-  /**
-   * Narrows a query (already scoped to the notifiable and tenant) to a
-   * configured tab. The routes validate the key first; a direct call with a
-   * stale key is a bug in the caller, not an empty tab.
-   */
+  /** Narrows a query to a configured tab. A stale key from a direct call is a bug in the caller. */
   #whereTab(query: InboxQuery, key: string) {
     const tab = this.config.tabs.find((candidate) => candidate.key === key)
     if (!tab) throw new E_INBOX_UNKNOWN_TAB([key])
@@ -4623,11 +4117,9 @@ export class InboxManager {
 
   /**
    * "Mark all" for the visible (not archived) list. `before` is the newest id
-   * the client had loaded, so items that arrived after it are left alone.
-   * `tab` and `category` narrow it like the list; `onlyRead` (archive only)
-   * leaves the unread items where they are.
-   * Returns the ids that changed, like `mark()`, so the HTTP response can
-   * carry the same change the other tabs receive.
+   * the client had loaded, so later arrivals are left alone. `tab` and
+   * `category` narrow it like the list; `onlyRead` (archive only) leaves unread
+   * items where they are. Returns the ids that changed.
    */
   async markAll(
     target: NotifiableRef,
@@ -4644,8 +4136,8 @@ export class InboxManager {
         action
       )
       if (opts.before) query.where('id', '<=', opts.before)
-      // "Archive read" (the reference's `archiveAll({ onlyRead })`): what
-      // the user already dealt with goes, the unread stay in the way.
+      // "Archive read": what the user already dealt with goes, the unread stay
+      // in the way.
       if (opts.onlyRead && action === 'archive') query.whereNotNull('read_at')
       if (opts.tab !== undefined) this.#whereTab(query, opts.tab)
       if (opts.category) query.where('category', opts.category)
@@ -4666,13 +4158,11 @@ export class InboxManager {
   }
 
   /**
-   * Records the outcome of an actionable item. A completed item is also
-   * read, since the user clearly dealt with it.
-   *
-   * The row is written locked, under the id it has at that moment: by key,
-   * an item that moved to the top meanwhile (a snooze that woke, a `key()`
-   * replacement) is completed under its new id, which is the one announced.
-   * By id, an id the item no longer has is not found: `false`.
+   * Records the outcome of an actionable item. A completed item is also read.
+   * The row is written locked, under the id it has at that moment: by key, an
+   * item that moved to the top meanwhile is completed under its new id, which
+   * is the one announced; by id, an id the item no longer has is not found
+   * (`false`).
    */
   async complete(
     target: NotifiableRef,
@@ -4699,14 +4189,12 @@ export class InboxManager {
   }
 
   /**
-   * Rewrites the content of a keyed item in place, for things like progress
-   * or a changed status. Read, seen and archived are kept: an edit is not a
-   * new notification (use `key()` on a new send for that).
-   *
-   * The row is read and written locked, so a function sees the data it
-   * replaces. An item that moved to the top meanwhile (a snooze that woke)
-   * is edited under its new id, which is the one announced; a function may
-   * then be called again, with that row's data.
+   * Rewrites the content of a keyed item in place, for things like progress or
+   * a changed status. Read, seen and archived are kept: an edit is not a new
+   * notification (use `key()` on a new send for that). The row is read and
+   * written locked, so a function sees the data it replaces; an item that moved
+   * to the top meanwhile is edited under its new id, and the function may be
+   * called again.
    */
   async update(
     target: NotifiableRef,
@@ -4738,9 +4226,8 @@ export class InboxManager {
   }
 
   /**
-   * Removes a keyed item, for notifications that stopped being true (an
-   * invite that was revoked, a task someone else already did). Under the id
-   * it has when it is deleted, which is the one announced (see `complete`).
+   * Removes a keyed item that stopped being true (a revoked invite). Under the
+   * id it has when deleted, which is the one announced.
    */
   async retract(target: NotifiableRef, key: string): Promise<boolean> {
     const id = await this.#onLockedRow(target, { key }, null, async (trx, row) => {
@@ -4752,14 +4239,7 @@ export class InboxManager {
     return true
   }
 
-  /**
-   * Removes the result of an item, after the reference's `revertResult`
-   * (`src/Concerns/ChangesNotifications.php` of inertiaui/notifications):
-   * it shows its actions again. Read and seen stay as they are. Announced
-   * as an `update` (its content changed, so other tabs fetch it again).
-   * `false` when the target has no such item, or it has no result. Written
-   * locked, under the id the row has then (see `complete`).
-   */
+  /** Removes the result of an item so it shows its actions again. Announced as an `update`. */
   async revertResult(
     target: NotifiableRef,
     ref: { id: string } | { key: string },
@@ -4778,21 +4258,17 @@ export class InboxManager {
   }
 
   /**
-   * Runs `write` on the target's row named by `ref` (and narrowed by
-   * `narrow`), in a transaction of its own with the row locked (outside
-   * SQLite), and returns what it returned; `null` when there is no such row.
+   * Runs `write` on the target's row named by `ref` (narrowed by `narrow`), in
+   * a transaction of its own with the row locked (outside SQLite), and returns
+   * what it returned; `null` when there is no such row.
    *
-   * The row is looked up without a lock, then locked by its primary key:
-   * the order a wake and `#bump` take their locks in, so the two never wait
-   * on each other crosswise (on MySQL a lock taken through the key's index
-   * first could deadlock against a wake that moves the row). A row that
-   * moved to the top under a new id between the lookup and the lock is not
-   * found by id: by key it is looked up again (each attempt sees the latest
-   * committed state, the lookup running outside the transaction), up to
-   * {@link RELOOKUP_ATTEMPTS} times; by id the item no longer has that id,
-   * and `null` says nothing was done. `write` returns {@link MOVED} when its
-   * write hit no row, which counts as a lost attempt too. A deadlock rolls
-   * back the attempt and runs it again; one on the last attempt is thrown.
+   * The row is looked up without a lock, then locked by primary key, the order
+   * a wake and `#bump` take their locks in, so on MySQL they never wait on each
+   * other crosswise. A row that moved under a new id in between is not found by
+   * id; by key it is looked up again, up to {@link RELOOKUP_ATTEMPTS} times.
+   * `write` returns {@link MOVED} when its write hit no row, which counts as a
+   * lost attempt too. A deadlock runs the attempt again; one on the last
+   * attempt is thrown.
    */
   async #onLockedRow<T>(
     target: NotifiableRef,
@@ -4837,25 +4313,21 @@ export class InboxManager {
   }
 
   /**
-   * `update()` for **every owner and tenant**: "All" is every recipient of
-   * the key, unlike `markAll`, which is one owner's whole list.
+   * `update()` for **every owner and tenant**: "All" is every recipient of the
+   * key, unlike `markAll`, which is one owner's whole list.
    *
-   * Rewrites in place every row whose `unique_key` is `key` (stored with
-   * `key()` or `once()`), whoever it belongs to, such as the build status
-   * each member of a team got.
-   * Like `update()` it keeps read, seen, archived, the id and the position;
-   * the message's type, category and group replace the row's when it has
-   * them. A function builds the message for each row (its owner is
-   * `row.notifiableType`, `row.notifiableId`, `row.tenantId`).
+   * Rewrites in place every row whose `unique_key` is `key`, whoever it belongs
+   * to, such as the build status each member of a team got. Like `update()` it
+   * keeps read, seen, archived, the id and the position. A function builds the
+   * message for each row (its owner is `row.notifiableType`,
+   * `row.notifiableId`, `row.tenantId`).
    *
-   * Cross-owner on purpose: it never looks at a request's notifiable or
-   * tenant, so call it only with a key that means the same thing for
-   * everyone who has it. Runs {@link BY_KEY_BATCH} rows at a time, each
-   * batch in a transaction of its own, and announces an `update` to each
-   * owner with that owner's counts. Throws `E_INBOX_FIELD_TOO_LONG` for a
-   * type, category or group over 255 characters: for a message before
-   * anything is written; for a function, when it returns one (its batch is
-   * rolled back). Returns how many rows changed.
+   * Cross-owner on purpose, so call it only with a key that means the same
+   * thing for everyone who has it. Runs {@link BY_KEY_BATCH} rows at a time,
+   * each batch in a transaction of its own, and announces an `update` to each
+   * owner. Throws `E_INBOX_FIELD_TOO_LONG` for a type, category or group over
+   * 255 characters (for a function, when it returns one: its batch is rolled
+   * back). Returns how many rows changed.
    */
   async updateAll(
     key: string,
@@ -4883,14 +4355,7 @@ export class InboxManager {
     })
   }
 
-  /**
-   * `retract()` for **every owner and tenant**: "All" is every recipient of
-   * the key, unlike `markAll`, which is one owner's whole list.
-   *
-   * Deletes every row whose `unique_key` is `key`, whoever it belongs to
-   * (an invite revoked for all, a task someone already did). Cross-owner on purpose, by batches,
-   * announced per owner, like `updateAll`. Returns how many rows went.
-   */
+  /** `retract()` for **every owner and tenant** (see `updateAll`). Returns how many rows went. */
   async retractAll(key: string): Promise<number> {
     return this.#forEveryOwner(key, 'retract', async (trx, rows) => {
       const done: InboxNotification[] = []
@@ -4903,14 +4368,8 @@ export class InboxManager {
   }
 
   /**
-   * `complete({ key })` for **every owner and tenant**: "All" is every
-   * recipient of the key, unlike `markAll`, which is one owner's whole list.
-   *
-   * Records the same result on every row whose `unique_key` is `key` (the
-   * request each admin got, approved by one of them), and marks it read
-   * and seen.
-   * Cross-owner on purpose, by batches, announced per owner, like
-   * `updateAll`. Returns how many rows changed.
+   * `complete({ key })` for **every owner and tenant** (see `updateAll`).
+   * Returns how many rows changed.
    */
   async completeAll(
     key: string,
@@ -4937,12 +4396,8 @@ export class InboxManager {
   }
 
   /**
-   * `revertResult({ key })` for **every owner and tenant**: "All" is every
-   * recipient of the key, unlike `markAll`, which is one owner's whole list.
-   *
-   * Removes the result of every row whose `unique_key` is `key` and has
-   * one. Read and seen stay. Cross-owner on purpose, by batches, announced per owner as
-   * an `update`, like `updateAll`. Returns how many rows changed.
+   * `revertResult({ key })` for **every owner and tenant** (see `updateAll`).
+   * Returns how many rows changed.
    */
   async revertResultAll(key: string): Promise<number> {
     return this.#forEveryOwner(key, 'update', async (trx, rows) => {
@@ -4961,29 +4416,21 @@ export class InboxManager {
   }
 
   /**
-   * The one cross-owner read by key, for the four `*All` methods above and
-   * nothing else: the rows of every owner and tenant with
-   * `unique_key = key`, by {@link BY_KEY_BATCH} in id order, as
-   * `unique_key = ? AND id > ? ORDER BY id`, which walks the
-   * `inbox_notifications_key` index (`unique_key, id`) instead of the whole
-   * table (a keyset, so rows are never skipped as others are deleted).
-   * `act` writes a batch in a transaction and returns the rows it changed,
-   * as locked and written (`#lockByKey`: under the id each has then); each
-   * is then announced to its own owner, after the commit, with that owner's
-   * counts. A key is held by one row per owner and tenant (the unique
-   * index), so one announcement per owner.
+   * The one cross-owner read by key, for the four `*All` methods: the rows of
+   * every owner and tenant with `unique_key = key`, by {@link BY_KEY_BATCH} in
+   * id order (a keyset walk of the key index, so rows are never skipped as
+   * others are deleted). `act` writes a batch in a transaction and returns the
+   * rows it changed; each is then announced to its own owner after the commit.
    *
-   * A row that moved to the top during the walk has a new id, which sorts
-   * after every id read so far: the walk would meet it again. Its owner is
-   * remembered once written, and a row of an owner already written is
-   * left out, so no row is written or counted twice. A deadlock (MySQL)
-   * rolls back the batch, which runs again.
+   * A row that moved to the top during the walk has a new id that sorts after
+   * every id read so far, so the walk would meet it again. Its owner is
+   * remembered once written and a row of an owner already written is left out,
+   * so nothing is written twice. A deadlock (MySQL) rolls back the batch, which
+   * runs again.
    *
-   * Memory: the owners written are held in a `Set` for the whole walk, one
-   * short string per recipient, about 100 bytes each on V8 (measured: some
-   * 100 MB for a million recipients). Fine for a team or a tenant's
-   * members; a key held by millions of rows wants its own job that walks
-   * them in slices.
+   * The owners written are held in a `Set` for the whole walk (about 100 bytes
+   * each): fine for a team, but a key held by millions of rows wants its own
+   * job that walks them in slices.
    */
   async #forEveryOwner(
     key: string,
@@ -5026,10 +4473,9 @@ export class InboxManager {
 
   /**
    * A row read by `#forEveryOwner`, locked (outside SQLite) in its batch's
-   * transaction, as it is now: by the id it was read with, or, when it
-   * moved to the top under a new id since, by its owner and key again (an
-   * unlocked lookup, then the lock by primary key, as `#onLockedRow` does).
-   * `null` when the owner no longer has the key, or the row moved again.
+   * transaction: by the id it was read with, or, when it moved since, by its
+   * owner and key again (as `#onLockedRow` does). `null` when the owner no
+   * longer has the key, or the row moved again.
    */
   async #lockByKey(
     trx: TransactionClientContract,
@@ -5044,12 +4490,9 @@ export class InboxManager {
     }
     let row = await locked(seen.id)
     if (!row) {
-      // On a connection of its own, as `#onLockedRow` does: inside the
-      // batch's transaction a plain read on MySQL (REPEATABLE READ) sees the
-      // snapshot of the batch's first one, where a row that moved since is
-      // still under its old id, which would lock nothing. SQLite runs the
-      // app on one connection, held by this transaction, and every write
-      // there is serialized: the transaction itself sees the latest state.
+      // On a connection of its own, as `#onLockedRow` does: inside the batch's
+      // transaction MySQL (REPEATABLE READ) keeps its first snapshot, where a
+      // moved row has its old id and locks nothing. SQLite has one connection.
       const reader = isSqlite(trx) ? trx : this.db.connection()
       const moved = await inboxQuery(owner, reader).where('unique_key', key).select('id').first()
       row = moved ? await locked(moved.id) : null
@@ -5059,8 +4502,8 @@ export class InboxManager {
   }
 
   /**
-   * A row locked by `#lockByKey`, to write in its batch: by its id and
-   * owner, and only while it still has the key.
+   * A row locked by `#lockByKey`, to write in its batch: by its id and owner,
+   * and only while it still has the key.
    */
   #byKeyRow(trx: TransactionClientContract, row: InboxNotification, key: string) {
     return trx
@@ -5072,28 +4515,22 @@ export class InboxManager {
       .where('unique_key', key)
   }
 
-  /**
-   * Plugs in how the tenant of a request is found. The package does not know
-   * the app's tenancy model, so without a resolver every item is tenantless.
-   */
+  /** Plugs in how the tenant of a request is found. Without a resolver every item is tenantless. */
   resolveContextUsing(resolver: TenantResolver): void {
     this.#tenantResolver = resolver
   }
 
   /**
-   * Plugs in how the notifiable of a request is found. Without it, the
-   * reading side (routes, shared prop, `page()`) uses the default auth user
-   * with the configured `notifiableType`, which only fits apps whose inbox
-   * routes sit behind a guard for that kind of notifiable.
+   * Plugs in how the notifiable of a request is found. Without it, the reading
+   * side (routes, shared prop, `page()`) uses the default auth user with the
+   * configured `notifiableType`.
    */
   resolveNotifiableUsing(resolver: NotifiableResolver | null): void {
     this.#notifiableResolver = resolver
   }
 
   /**
-   * Whether a custom resolver decides the notifiable. The shared prop uses
-   * it to skip any work for guests only when the default (auth.user) rule
-   * applies.
+   * Whether a custom resolver decides the notifiable.
    *
    * @internal
    */
@@ -5101,10 +4538,7 @@ export class InboxManager {
     return this.#notifiableResolver !== null
   }
 
-  /**
-   * The notifiable behind a request, or `null` when nobody is logged in
-   * (an error page rendered before auth ran, for example).
-   */
+  /** The notifiable behind a request, or `null` when nobody is logged in. */
   async targetFor(ctx: HttpContext): Promise<NotifiableRef | null> {
     const notifiable = await this.#notifiableFor(ctx)
     if (!notifiable) return null
@@ -5126,23 +4560,18 @@ export class InboxManager {
   }
 
   /**
-   * Props for a full notifications page, for `inertia.render()`. The list is
-   * an infinite-scroll prop fed by the same cursor as the JSON route: the
-   * client asks for the next page with `?cursor=<last id>`, and `per_page`
-   * works the same way too.
+   * Props for a full notifications page, for `inertia.render()`. The list is an
+   * infinite-scroll prop fed by the same cursor as the JSON route: the client
+   * asks for the next page with `?cursor=<last id>`, and `per_page` works too.
    *
    * `filter`, `tab` and `category` come from `?filter=`, `?tab=` and
-   * `?category=` (the links of the page's tabs and chips) unless given as
-   * options, which win; `?filter=archived` without archiving lists every
-   * item. The `perPage` option sets the size of the first page in place of
-   * the config's (`?per_page=` still wins, `maxPerPage` still caps). Besides the scroll prop, the props echo the scope and carry
-   * `nextCursor` and the inbox's `revision`, so `<NotificationList
-   * initial={props}>` takes them as they are. Each
-   * query field is checked on its own: a bad one (a stale link) is ignored
-   * without dropping the others. A `tab` option that is not a configured
-   * tab throws `E_INBOX_UNKNOWN_TAB`, and a `category` option outside the
-   * configured categories (when any are) throws `E_INBOX_UNKNOWN_CATEGORY`:
-   * those come from the app's code, not from the user.
+   * `?category=` unless given as options, which win. The `perPage` option sets
+   * the size of the first page (`?per_page=` still wins, `maxPerPage` still
+   * caps). The props also carry `nextCursor` and the inbox's `revision`, so
+   * `<NotificationList initial={props}>` takes them as they are. A bad query
+   * field (a stale link) is ignored without dropping the others. A `tab` option
+   * that is not a configured tab throws `E_INBOX_UNKNOWN_TAB`, and a `category`
+   * option outside the configured categories throws `E_INBOX_UNKNOWN_CATEGORY`.
    */
   async page(
     ctx: HttpContext,
@@ -5171,9 +4600,9 @@ export class InboxManager {
     // The request's own `?per_page=` wins (the next pages are asked with
     // it), then the option, then the config; `list()` caps it either way.
     const perPage = query.per_page ?? opts.perPage
-    // The scope of the url by the browser's own rule (`resolveScope`): a
-    // tab, archive or category the app does not offer falls back exactly as
-    // the list page does, so the rows rendered here are the ones it shows.
+    // The url's scope by the browser's own rule (`resolveScope`), so a tab,
+    // archive or category the app does not offer falls back as the list page
+    // does.
     const fromUrl = resolveScope(
       {
         tabs: this.config.tabs.map((t) => t.key),
@@ -5183,26 +4612,19 @@ export class InboxManager {
       },
       qs
     )
-    // Options win over the query string, as the reference's page does.
+    // Options win over the query string.
     const tab = opts.tab ?? fromUrl.tab ?? undefined
     const category = opts.category ?? fromUrl.category ?? undefined
     const filter = opts.filter ?? fromUrl.filter
-    // A read entry point: one counts read, which also tells whether any
-    // snooze already ended (then it is woken and the counts read again), so
-    // the rows below already have it back on top. Without the pause, which
-    // the page does not send. The arrival marks come before the rows: what
-    // arrives between the two reads is newer than the marks the rows are
-    // credited with, so the client reloads for it instead of missing it (the
-    // shared prop is read later).
-    //
-    // The announcements' scope first, once for the whole page (decision
-    // 19): the marks, the revision and the rows read the same audiences.
+    // A read entry point: one counts read, which also wakes ended snoozes, so
+    // the rows below already have them back on top. The arrival marks come
+    // before the rows: an arrival between the reads is newer than the rows'
+    // marks, so the client reloads for it. The announcements' scope is built
+    // once for the whole page.
     const scope = await this.announcements.scopeFor(target)
     const { latest, visible } = await this.#read(target, true, false, scope)
-    // The revision before the rows too, for the same reason: a read or an
-    // archive made elsewhere in between leaves the page with the older
-    // revision, so the client reloads its rows once instead of keeping rows
-    // that lack the change (the shared prop, read later, carries the newer).
+    // The revision before the rows too: a change made elsewhere in between
+    // leaves the page with the older revision, so the client reloads once.
     const revision = await this.revision(target, scope)
     const { entries, nextCursor } = await this.listEntries(
       target,
@@ -5212,10 +4634,10 @@ export class InboxManager {
     const translator = translatorOf(ctx)
     const items = await this.serializeEntries(target, entries, translator)
 
-    // `scroll()` derives the cursor on its own only from a transformer
-    // paginator with offset metadata, which a cursor page is not. So the value is a plain `{ data }`
-    // and the provider reports our cursor, under the same query string name
-    // the list route reads.
+    // `scroll()` derives the cursor only from a transformer paginator with
+    // offset metadata, which a cursor page is not: the value is a plain
+    // `{ data }` and the provider reports our cursor under the list route's
+    // query name.
     const notifications = inertia.scroll<InboxItem>(
       {
         data: items,
@@ -5240,14 +4662,12 @@ export class InboxManager {
   }
 
   /**
-   * The inbox's revision, opaque to clients, who only compare it with the
-   * one they hold. The newest `updated_at` moves on inserts and updates
-   * (archived rows count: archiving changes the list a client holds), the
-   * row count on deletes, which leave no `updated_at` behind, and the counts
-   * of read, archived and snoozed rows on a read, an archive or a snooze
-   * (and their undoing) made in the same second as the newest write:
-   * timestamps have second precision on SQLite and MySQL. One statement,
-   * with no clock in it, so two reads of an inbox nobody changed agree.
+   * The inbox's revision, opaque to clients, who only compare it with the one
+   * they hold. The newest `updated_at` moves on inserts and updates, the row
+   * count on deletes, and the counts of read, archived and snoozed rows on
+   * changes made in the same second as the newest write (timestamps have second
+   * precision on SQLite and MySQL). One statement with no clock in it, so two
+   * reads of an unchanged inbox agree.
    */
   async revision(target: NotifiableRef, scope?: AnnouncementScope | null): Promise<string | null> {
     const client = this.db.connection()
@@ -5276,11 +4696,10 @@ export class InboxManager {
       const row = await query.first()
       return revisionOf(client, row, null)
     }
-    // The announcements the person sees (archived and snoozed included, as
-    // the notifications' rows): an edit moves `updated_at`, the person's
-    // state `state_changed_at`, and a publication, a withdrawal, an end, an
-    // audience joined or left move the count. One statement with the
-    // notifications', so both come from one snapshot.
+    // The announcements the person sees (archived and snoozed included): an
+    // edit moves `updated_at`, the person's state `state_changed_at`, and a
+    // publication, withdrawal, end or audience change moves the count. One
+    // statement with the notifications', for one snapshot.
     const rows: Array<Record<string, any>> = await query.unionAll(
       this.#visibleAnnouncements(target, read, client)
         .clearSelect()
@@ -5292,10 +4711,8 @@ export class InboxManager {
           client.raw('COUNT(snoozed_until) AS n_snoozed'),
           client.raw('1 AS side'),
           client.raw('MAX(state_changed_at) AS changed'),
-          // The two ends: an announcement ending while an older one comes
-          // into the audience leaves the counts and stamps as they were.
-          // The configured table name is quoted by knex (`??`), as in every
-          // other statement (Final review A, m-7).
+          // The two ends: an announcement ending while an older one comes into
+          // the audience leaves the counts and stamps as they were.
           client.raw('MIN(??) AS lowest', [`${this.config.announcementsTable}.id`]),
           client.raw('MAX(??) AS highest', [`${this.config.announcementsTable}.id`])
         )
@@ -5306,10 +4723,9 @@ export class InboxManager {
   }
 
   /**
-   * The cursor and the page size, by the list route's rules, but a bad field (a stale or hand-edited
-   * link) is dropped instead of failing the page: a validation error on a
-   * GET page would only redirect back to itself. Each field is validated
-   * alone, so a bad `per_page` never costs the page its `tab`.
+   * The cursor and page size by the list route's rules, but a bad field (a
+   * stale or hand-edited link) is dropped instead of failing the page, since a
+   * validation error on a GET page would only redirect back to itself.
    */
   async #pageQuery(qs: Record<string, unknown>) {
     this.#pageValidator ??= listValidator(this.config)
@@ -5341,8 +4757,8 @@ export class InboxManager {
   }
 
   /**
-   * Narrows a query to the items the action would actually change, so the
-   * caller (and the other tabs) only hear about real changes.
+   * Narrows a query to the items the action would actually change, so only real
+   * changes are announced.
    */
   #pending(query: InboxQuery, action: ChangeAction): InboxQuery {
     switch (action) {
@@ -5368,13 +4784,11 @@ export class InboxManager {
   }
 
   /**
-   * Selects the ids first and then writes by id, inside the same
-   * transaction, and reports the ids selected. The SELECT takes no lock (a
-   * lock taken through the list's indexes could deadlock against a wake on
-   * MySQL), so a row that moves to the top under a new id between the two
-   * (a wake, a `key()` replacement, a collapse) is not written and is still
-   * reported, under its old id. Its own arrival, which `replaces` that id,
-   * tells the client where the row went and what state it is in.
+   * Selects the ids first and then writes by id, in the same transaction, and
+   * reports the ids selected. The SELECT takes no lock (a lock through the
+   * list's indexes could deadlock against a wake on MySQL), so a row that moves
+   * to the top meanwhile is not written and is reported under its old id; its
+   * own arrival, with `replaces`, tells the client where it went.
    */
   async #apply(
     trx: TransactionClientContract,
@@ -5412,15 +4826,13 @@ export class InboxManager {
 
   /**
    * The announcement half of an action: the announcements of `scope` that
-   * `narrow` keeps and `action` would change, written into the person's
-   * state (`applyAnnouncementState`). Nothing without a scope.
+   * `narrow` keeps and `action` would change, written into the person's state.
+   * Nothing without a scope.
    *
-   * The ids are then read again from the announcements table, locked
-   * (key share on Postgres, shared on MySQL): one withdrawn meanwhile is left out
-   * (never a foreign key error, never a state row without its
-   * announcement), and a withdrawal that comes now (which locks the row
-   * first) waits for this write, then removes its state with the rest.
-   * SQLite runs one writer at a time.
+   * The ids are read again from the announcements table, locked, so one
+   * withdrawn meanwhile is left out (never a foreign key error or a state row
+   * without its announcement) and a withdrawal that comes now waits for this
+   * write.
    */
   async #applyAnnouncements(
     trx: TransactionClientContract,
@@ -5443,15 +4855,15 @@ export class InboxManager {
 
     const held: string[] = []
     for (let i = 0; i < found.length; i += CHUNK) {
-      // By id, the order prune and withdraw lock in (Final review A, m-6).
+      // By id, the order prune and withdraw lock in.
       const lock = trx
         .from(table)
         .whereIn('id', found.slice(i, i + CHUNK))
         .select('id')
         .orderBy('id', 'asc')
-      // Postgres: FOR KEY SHARE, the foreign key's own lock: it holds off a
-      // withdrawal's DELETE, not an `update()` (Task 3 review m-3). MySQL
-      // has no such lock: a shared one there.
+      // Postgres: FOR KEY SHARE, the foreign key's own lock, holds off a
+      // withdrawal's DELETE but not an `update()`. MySQL has no such lock:
+      // shared there.
       if (trx.dialect.name === 'postgres') lock.knexQuery.forKeyShare()
       else if (!isSqlite(trx)) lock.forShare()
       const locked = await lock
@@ -5471,11 +4883,9 @@ export class InboxManager {
   }
 
   /**
-   * The announcement scope of a read: built here when not given (on
-   * `client` when given; for an `action`, as `scopeForAction()` builds
-   * it), `null` stays `null`, and a scope built for
-   * someone else or another tenant reads as `null`: no announcement
-   * visible (Task 2 review m-7, fail closed).
+   * The announcement scope of a read: built here when not given (for an
+   * `action`, as `scopeForAction()` builds it). A scope built for someone else
+   * or another tenant reads as `null`: no announcement visible (fail closed).
    */
   async #scopeOf(
     target: NotifiableRef,
@@ -5497,11 +4907,8 @@ export class InboxManager {
     target: NotifiableRef,
     given?: () => Promise<AnnouncementScope | null>
   ): Promise<InboxCounts> {
-    // In a caller's transaction (the counts of an arrival in a nested one)
-    // the scope reads in a savepoint, as the pause does: a read that fails
-    // (the announcements table not migrated yet) must not abort the app's
-    // transaction on Postgres. Off, nothing is read and no savepoint taken.
-    // A scope `given` (a sweep's) is used with the clock of now.
+    // In a caller's transaction the scope reads in a savepoint, so a failed
+    // read (table not migrated) does not abort it on Postgres.
     const known = this.config.announcements === null || !given ? undefined : await given()
     const scope =
       this.config.announcements === null
@@ -5515,8 +4922,8 @@ export class InboxManager {
 
   /**
    * The counts, and how many snoozes already ended (`due`, which only the
-   * manager reads: it drives the wake and never reaches the wire).
-   * `pause: false` leaves the pause out (and unread) even while pausing is on.
+   * manager reads and never reaches the wire). `pause: false` leaves the pause
+   * out even while pausing is on.
    */
   async #summary(
     client: QueryClientContract,
@@ -5524,20 +4931,16 @@ export class InboxManager {
     pause = true,
     scope: AnnouncementScope | null = null
   ): Promise<{ counts: InboxCounts; due: number }> {
-    // Taken before the queries: the counts then describe the inbox at that
-    // moment or later, never earlier, which is what lets the client order
-    // them by this stamp.
+    // Taken before the queries, so the counts are never older than their stamp.
     const at = this.#now()
     const stamp = sqlDateTime(client, new Date(at))
     const { categories, tabs } = this.config
     const categoryKeys = Object.keys(categories)
 
-    // One statement, so every number comes from the same snapshot: the
-    // per-category and per-tab counts are extra sums over the same rows,
-    // never a query each, and so are the snooze ones. Their aliases are
-    // positional (c0, t0...), so no config key is ever written into the
-    // SQL. Archived rows are out (WHERE); snoozed ones only count in `due`
-    // and `wake_at`, so each sum repeats the "active" condition.
+    // One statement, so every number comes from one snapshot: per-category and
+    // per-tab counts are extra sums with positional aliases (c0, t0...), so no
+    // config key reaches the SQL. Snoozed rows only count in `due` and
+    // `wake_at`, so each sum repeats the "active" condition.
     const sums = (active: SqlCondition) => {
       const activeWhere = (condition: string, bindings: unknown[], alias: string) =>
         client.raw(
@@ -5579,9 +4982,8 @@ export class InboxManager {
         ...notifications.head,
         client.raw('SUM(CASE WHEN snoozed_until <= ? THEN 1 ELSE 0 END) AS due', [stamp]),
         client.raw('MIN(snoozed_until) AS wake_at'),
-        // Only with announcements in the read: the column of their earliest
-        // end (epoch milliseconds), which a notification never has (a typed
-        // NULL, a number as theirs, not a bare one).
+        // Only with announcements: their earliest end (epoch ms), which a
+        // notification never has (a typed NULL, so the union types match).
         ...(scope === null
           ? []
           : [client.raw('MIN(CASE WHEN 1 = 0 THEN 0 ELSE NULL END) AS next_expiry')]),
@@ -5601,23 +5003,19 @@ export class InboxManager {
       latest: typeof row?.latest === 'string' ? row.latest : null,
       visible: num(row?.visible),
     }
-    // Only when a snooze is running: the client sets one timer for it and
-    // refreshes, which brings the item back (the wake runs on that read).
-    // It is the earliest snooze, due or not: while snoozes that already
-    // ended wait to be brought back (a read wakes at most WAKE_PER_READ
-    // rows; a write never wakes), it is a past instant, so the client reads
-    // again; one that stays the same (a row that cannot be woken) makes it
-    // back off, which a changing "now" would not.
+    // Only when a snooze is running: the client sets one timer for it. It is
+    // the earliest snooze, due or not: while ended snoozes wait to be woken it
+    // is in the past, so the client reads again; one that stays the same makes
+    // it back off, which a changing "now" would not.
     const due = num(row?.due)
     const wakeAt = parseSqlDateTime(client, row?.wake_at)
     if (wakeAt) counts.wakeAt = wakeAt.toISOString()
-    // Only while a visible announcement has an end: the client sets one
-    // timer for it, as for `wakeAt`. The exact instant the expiry condition
-    // compares with (epoch milliseconds on every database).
+    // Only while a visible announcement has an end: one client timer, as for
+    // `wakeAt`, at the instant the expiry condition compares with.
     const nextExpiry = instantOf(row?.next_expiry)
     if (nextExpiry) counts.nextExpiry = nextExpiry.toISOString()
     // Left out when not configured, so an app without them sends the same
-    // counts as before.
+    // counts.
     if (categoryKeys.length > 0) {
       counts.categories = Object.fromEntries(
         categoryKeys.map((key, i) => [key, num(row?.[`c${i}`])])
@@ -5626,12 +5024,9 @@ export class InboxManager {
     if (tabs.length > 0) {
       counts.tabs = Object.fromEntries(tabs.map((tab, i) => [tab.key, num(row?.[`t${i}`])]))
     }
-    // Only while pausing is on: one small query more, on the settings row,
-    // after the stamp, so "the newest `at` wins" orders a pause like any
-    // change. Without it the field is left out, and nothing is read.
-    // In a caller's transaction (the counts of an arrival in a nested one)
-    // it runs in a savepoint: a read that fails (a missing table) must not
-    // abort the app's transaction on Postgres. Without one, no savepoint.
+    // Only while pausing is on: one more small query on the settings row, after
+    // the stamp, so a pause orders like any change. In a caller's transaction
+    // it runs in a savepoint.
     if (this.config.pause && pause) {
       const until = await this.#inSavepoint(client, (c) => this.#readPause(c, target, at))
       counts.pausedUntil = until ? until.toISOString() : null
@@ -5640,16 +5035,11 @@ export class InboxManager {
   }
 
   /**
-   * The announcements' row of the counts (Stage 7): the same columns as the
-   * notifications', in the same order (a `UNION ALL` takes them by
-   * position), over the announcements `target` sees. Archived ones stay in
-   * the rows (each sum leaves them out) so `next_expiry` sees every end,
-   * the Archived list's too (decision 4). `due` is always 0: an
-   * announcement's snooze ends in place, with nothing to wake; `wake_at`
-   * is the next end still to come, so an ended one never holds the
-   * client's timer in the past. Adapted from the reference's
-   * `SummarizesInbox::summaryRows` and
-   * `IncludesAnnouncements::announcementSummaryQueries`.
+   * The announcements' row of the counts: the same columns as the
+   * notifications', in the same order (a `UNION ALL` takes them by position),
+   * over the announcements `target` sees. Archived ones stay in the rows so
+   * `next_expiry` sees every end. `due` is always 0, since an announcement's
+   * snooze ends in place; `wake_at` is the next end still to come.
    */
   #announcementSums(
     client: QueryClientContract,
@@ -5657,8 +5047,8 @@ export class InboxManager {
     scope: AnnouncementScope,
     sums: (active: SqlCondition) => { head: unknown[]; tail: unknown[] }
   ) {
-    // The scope's time, as the list of the same read and the expiry (Task 2
-    // review m-6): one clock for the announcements' side of the statement.
+    // The scope's time, as the list of the same read and the expiry: one clock
+    // for the announcements' side of the statement.
     const stamp = sqlDateTime(client, scope.now)
     const snoozed = notSnoozedCondition(stamp)
     const active = {
@@ -5681,15 +5071,12 @@ export class InboxManager {
   }
 
   /**
-   * The event only leaves after commit: a rolled back notification must
-   * never reach the browser. Its counts are read after the commit too.
-   * Read inside the transaction, they would carry a stamp from before it
-   * committed and miss what others committed meanwhile; the browser trusts
-   * the later stamp, so any reading taken in between would hide the arrival.
-   *
-   * A nested transaction is the exception: its hook runs when the savepoint
-   * is released, with the outer transaction still open, and only that
-   * transaction sees the row. Its counts are read inside it.
+   * The event only leaves after commit: a rolled back notification must never
+   * reach the browser. Its counts are read after the commit too, since counts
+   * read inside the transaction would carry a stamp from before it and miss
+   * what others committed meanwhile. A nested transaction is the exception: its
+   * hook runs on release, with only that transaction seeing the row, so its
+   * counts are read inside it.
    */
   async #announce(
     target: NotifiableRef,
@@ -5730,8 +5117,7 @@ export class InboxManager {
 
   /**
    * Tells the other tabs about a change, with fresh counts. Runs after the
-   * write was committed and only when something changed: some ids, or a
-   * group.
+   * write was committed and only when something changed.
    */
   async #changed(target: NotifiableRef, change: InboxChange, exceptUid?: string) {
     // A change of a group (mute, unmute) or of the user (pause, resume)
@@ -5752,8 +5138,8 @@ export class InboxManager {
   }
 
   /**
-   * Realtime is best effort: the data is already saved, so a transport that
-   * is down is logged and must never fail the send or the operation.
+   * Realtime is best effort: the data is already saved, so a transport that is
+   * down is logged and never fails the operation.
    */
   async #publish(send: (broadcaster: InboxBroadcaster) => unknown) {
     const broadcaster = this.#broadcaster
@@ -5766,9 +5152,8 @@ export class InboxManager {
   }
 
   #report(error: unknown) {
-    // With announcements on, a database error loses its statement and
-    // bindings, the stored audiences among them (Final review A, m-13);
-    // any other error is logged whole (Final re-review I-3).
+    // With announcements on, a database error loses its statement and bindings,
+    // the stored audiences among them; any other error is logged whole.
     this.logger?.error(
       { err: loggableError(error, this.config.announcements !== null) },
       'adonis-inertia-notifications: failed to broadcast'
@@ -5777,9 +5162,8 @@ export class InboxManager {
 }
 
 /**
- * The two rows of the counts with announcements, as one: the sums added,
- * the newest `latest`, the earliest `wake_at` and `next_expiry` (as
- * `Date`s, which `parseSqlDateTime` takes as they are).
+ * The two rows of the counts with announcements, as one: the sums added, the
+ * newest `latest`, the earliest `wake_at` and `next_expiry`.
  */
 function sumSummaryRows(
   client: QueryClientContract,
@@ -5821,8 +5205,8 @@ function sumSummaryRows(
 /**
  * The revision from its aggregates: the newest stamp, the row count and the
  * counts of read, archived and snoozed rows; with announcements, their own
- * counts after a `~` (kept apart, so a change on one side never cancels
- * one on the other). `null` only when neither has a row.
+ * counts after a `~` (kept apart, so a change on one side never cancels one on
+ * the other).
  */
 function revisionOf(
   client: QueryClientContract,
@@ -5839,8 +5223,8 @@ function revisionOf(
   const newest = new Date(Math.max(...stamps.map((date) => date.getTime())))
   const [total, ...rest] = marks(own)
   const head = `${newest.toISOString()}#${total}.${rest.join('.')}`
-  // None seen: the Stage 6 string, whether or not announcements for others
-  // are live (they must not move it, nor tell that they exist).
+  // None seen: the plain string, whether or not announcements for others are
+  // live (they must not move it, nor tell that they exist).
   if (theirs === null || Number(theirs.total ?? 0) === 0) return head
   return `${head}~${marks(theirs).join('.')}.${theirs.lowest}.${theirs.highest}`
 }
@@ -5863,10 +5247,9 @@ function invalidPreferences(field: string, message: string) {
 }
 
 /**
- * The Facteur channels of `message` that wait for `unlessReadWithin()`
- * and their minutes: neither the inbox nor the push, which waits on its
- * own (`#pushWait`). None for `null`, or a message of an older copy of
- * the package.
+ * The Facteur channels of `message` that wait for `unlessReadWithin()` and
+ * their minutes: neither the inbox nor the push, which waits on its own
+ * (`#pushWait`).
  */
 function readDelays(message: InboxMessage | null): Map<string, number> {
   const waits = new Map<string, number>()

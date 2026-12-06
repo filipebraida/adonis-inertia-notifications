@@ -20,9 +20,9 @@ export interface InboxTargets {
 }
 
 /**
- * Facteur channel that stores notifications in the inbox table. All the
- * rules (unique keys, transactions, broadcasting) live in the manager; the
- * channel only turns Facteur's send params into a notifiable reference.
+ * Facteur channel that stores notifications in the inbox table. The rules
+ * live in the manager; the channel only turns Facteur's send params into a
+ * notifiable reference.
  */
 export class InboxChannel implements Channel<
   {},
@@ -48,10 +48,9 @@ export class InboxChannel implements Channel<
 }
 
 /**
- * The notifiable a send goes to, from Facteur's `inbox` targets and tenant:
- * the type defaults to the configured `notifiableType`, and the id and the
- * tenant are stored as strings. `null` when the targets name no id. Shared
- * by the channel and `withInboxRules()`, so both check the same inbox.
+ * The notifiable a send goes to, from Facteur's `inbox` targets and tenant.
+ * `null` when the targets name no id. Shared by the channel and
+ * `withInboxRules()`.
  *
  * @internal
  */
@@ -68,11 +67,7 @@ export function inboxTargetOf(
   }
 }
 
-/**
- * Channel factory for the `channels` list of `config/notifications.ts`. It is
- * resolved lazily so the manager comes from the container with the app's
- * inbox config.
- */
+/** Channel factory for the `channels` list of `config/notifications.ts`, resolved lazily from the container. */
 export function inboxChannel(): ConfigProvider<InboxChannel> {
   return configProvider.create(async (app) => {
     return new InboxChannel(await app.container.make('inbox.manager'))

@@ -33,10 +33,9 @@ type Actor = { name: string; avatar?: string | null; key?: string | null }
 type ActorSource = Actor | { toInboxActor(): Actor }
 
 /**
- * Describes the content of an inbox notification. It is a pure builder: the
- * Facteur channel reads the getters and writes the row, so nothing here
- * touches the database or the container. Category, group and type stay out
- * of `InboxData` because they are columns of the row, not part of the payload.
+ * Describes the content of an inbox notification. A pure builder: the
+ * Facteur channel reads the getters and writes the row. Category, group and
+ * type are columns of the row, so they stay out of `InboxData`.
  */
 export class InboxMessage {
   #data: InboxData
@@ -92,17 +91,15 @@ export class InboxMessage {
   }
 
   /**
-   * Like `url()`, from a route name. Resolved now and stored as a link, so
-   * an old notification still opens after the route is renamed; the price
-   * is that it keeps the old path if the route's pattern changes.
+   * Like `url()`, from a route name. Resolved now and stored as a link, so it
+   * survives a rename of the route but keeps the old path if the pattern changes.
    */
   toRoute<Name extends RouteName>(...args: RouteArguments<Name>): this {
     return this.url(resolveRouteUrl(args))
   }
 
   action(a: ToastAction): this {
-    // Texts stay untranslated, with their values: they are translated when
-    // the item is read, in the reader's locale.
+    // Texts stay untranslated: they are translated on read, in the reader's locale.
     this.#data.actions.push(a.toStored())
     return this
   }
@@ -125,7 +122,7 @@ export class InboxMessage {
   /**
    * `{ name, avatar?, key? }`, or any object with `toInboxActor()`. The key
    * (`name:<name>` by default) only tells actors apart when notifications
-   * collapse; it is not part of the stored payload.
+   * collapse; it is not stored.
    */
   actor(a: ActorSource): this {
     const actor = 'toInboxActor' in a ? a.toInboxActor() : a
@@ -140,9 +137,8 @@ export class InboxMessage {
   }
 
   /**
-   * The thread the notification belongs to (muting, collapsing). At most
-   * 255 characters, like the column: a longer one throws
-   * `E_INBOX_FIELD_TOO_LONG` here, as `store()` would.
+   * The thread the notification belongs to (muting, collapsing). At most 255
+   * characters; a longer one throws `E_INBOX_FIELD_TOO_LONG`.
    */
   group(g: string): this {
     checkFieldLengths({ group: g })
@@ -153,8 +149,8 @@ export class InboxMessage {
   /**
    * Replaces the recipient's notification with the same key: it comes back
    * on top, unread, under a new id. A row stored with `once()` alone under
-   * the same string is never replaced (the send is skipped). For an edit
-   * in place (progress, status), use `inbox.update(key, ...)`.
+   * the same string is not replaced (the send is skipped). To edit in
+   * place, use `inbox.update(key, ...)`.
    */
   key(k: string): this {
     this.#key = k
@@ -164,11 +160,9 @@ export class InboxMessage {
   /**
    * Sends this only once per recipient. Alone: skipped when any of the
    * recipient's notifications has this key. With `key()`: skipped when the
-   * keyed notification was already replaced by a send with this once key,
-   * so a replayed event never brings an older state back. The key is used
-   * up even when the recipient switched the category off for the inbox: a
-   * row they never see (read and archived) holds it, so with
-   * `withInboxRules()` the other channels are not sent it again either.
+   * keyed notification was already replaced by a send with this once key.
+   * The key is used up even when the recipient switched the inbox off for
+   * the category (a hidden row holds it).
    */
   once(k: string): this {
     this.#once = k
@@ -179,8 +173,8 @@ export class InboxMessage {
    * Collapses the recipient's notifications of the same `group()` sent
    * within `minutes` of the first into one item ("Sophie and 3 others"),
    * which comes back on top, unread, under a new id with each delivery.
-   * The window starts with the first and is not extended by the others.
-   * At most 366 days. Needs `group()`, and cannot be combined with `key()` or `once()`
+   * The window is not extended by later ones. At most 366 days. Needs
+   * `group()` and cannot be combined with `key()` or `once()`
    * (`store()` throws `E_INBOX_INVALID_MESSAGE`).
    */
   collapse(minutes: number = 60): this {
@@ -196,16 +190,12 @@ export class InboxMessage {
   /**
    * Sends `channels` (Facteur channel names, `'push'` for the web push of
    * `push()`) only if the recipient has not read the notification after
-   * `minutes` (1 to 10 080, a week): the inbox stores it at once, and
-   * each of those channels waits (REF `InboxMessage::unlessReadWithin`).
-   * Seeing or archiving does not count as reading for a Facteur channel;
-   * an archived row is not pushed. Needs `digests` in the config, the
-   * class's `withInboxRules()`, and its name in `digests.redeliver` (the
-   * class is sent again when the wait ends, through that channel only):
-   * without them the channel goes out at once, and the logger says why.
-   * A critical message or a locked category never waits. The inbox
-   * itself cannot wait (`E_INBOX_INVALID_MESSAGE`). A second call
-   * replaces the first.
+   * `minutes` (1 to 10 080): the inbox stores it at once, the channels wait.
+   * Needs `digests` in the config, `withInboxRules()` on the class and its
+   * name in `digests.redeliver`; without them the channel goes out at once
+   * and the logger says why. A critical message or a locked category never
+   * waits, and neither can the inbox itself (`E_INBOX_INVALID_MESSAGE`).
+   * A second call replaces the first.
    */
   unlessReadWithin(minutes: number, channels: string[]): this {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_READ_WITHIN_MINUTES) {
@@ -253,19 +243,15 @@ export class InboxMessage {
   }
 
   /**
-   * Stores the item and announces it quietly (`arrived` with `quiet: true`):
-   * the bell counts it and the list shows it, with no toast and no
-   * `onArrival`, as a send over its category's throttle arrives.
+   * Stores the item and announces it quietly: the bell counts it and the
+   * list shows it, with no toast and no `onArrival`.
    */
   quiet(): this {
     this.#quiet = true
     return this
   }
 
-  /**
-   * The notification is about the recipient themselves (someone mentioned
-   * them, replied to them): it reaches them in a thread they muted.
-   */
+  /** The notification is about the recipient themselves (a mention, a reply): it reaches them in a muted thread. */
   mention(flag: boolean = true): this {
     this.#mention = flag
     return this
@@ -277,12 +263,10 @@ export class InboxMessage {
   }
 
   /**
-   * Also pushes the notification to the recipient's devices (web push),
-   * once it is stored and committed: not when it arrives quietly (`quiet()`,
-   * a pause, over its category's throttle), nor when the recipient switched
-   * the category off for the push column of the preferences, nor while
-   * `push` is not configured. A critical message or a locked category pushes
-   * during a pause. `push(false)` takes it back.
+   * Also sends a web push to the recipient's devices, once the item is stored
+   * and committed. Not sent when it arrives quietly, when the recipient
+   * switched the category off for push, or while `push` is not configured.
+   * A critical message or a locked category pushes during a pause.
    */
   push(on: boolean = true): this {
     this.#push = on
@@ -290,11 +274,10 @@ export class InboxMessage {
   }
 
   /**
-   * Derives type and category from the Facteur notification class. Whatever
-   * `.type()` or `.category()` already set is not overwritten, so the
-   * explicit call always wins, in any order. Facteur's `critical` (which
-   * bypasses the user's channel preferences) is read too: a critical
-   * notification also goes through a muted thread.
+   * Derives type and category from the Facteur notification class. An
+   * explicit `.type()` or `.category()` wins, in any order. Facteur's
+   * `critical` is read too: a critical notification also goes through a
+   * muted thread.
    */
   from(notification: object): this {
     const ctor = notification.constructor as { name: string; options?: Record<string, any> }
@@ -364,12 +347,7 @@ export class InboxMessage {
     return this
   }
 
-  /**
-   * @internal `withInboxRules()` read the owner's preferences for this send:
-   * whether the `inbox` channel is on for that owner, whether another
-   * channel of the class depends on a `once()` key (`holdsOnce`), and the
-   * verdict of the `push` column when a column covers it.
-   */
+  /** @internal The owner's `inbox` verdict recorded by `withInboxRules()` (see {@link InboxVerdict}). */
   [MARK_INBOX_VERDICT](
     target: NotifiableRef,
     allowed: boolean,
@@ -439,8 +417,7 @@ export class InboxMessage {
   }
 
   toData(): InboxData {
-    // The destination is a JSON column, so the copy follows JSON semantics:
-    // it honours toJSON (a DateTime becomes ISO) and drops functions.
+    // JSON round trip, as the destination is a JSON column: toJSON is honoured, functions dropped.
     return JSON.parse(JSON.stringify(this.#data))
   }
 }

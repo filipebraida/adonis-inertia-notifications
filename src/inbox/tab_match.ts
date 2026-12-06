@@ -12,13 +12,11 @@ function metaOf(subject: TabSubject): Record<string, unknown> {
 }
 
 /**
- * Whether an item belongs to a tab, in JS, with the same rules as the SQL
- * `tabCondition` writes: the category is one of the tab's, and each meta
- * value is equal in type and value (`3` is not `'3'`, `1` is not `true`, a
- * missing key never matches). An array or object stored under the key
- * never equals a scalar, as with Postgres containment and SQLite's
- * `json_type` checks. The browser cannot run this (it does not know a tab's
- * meta), so the server sends the result with every item.
+ * Whether an item belongs to a tab, with the same rules as the SQL
+ * `tabCondition`: the category is one of the tab's, and each meta value is
+ * strictly equal (`3` is not `'3'`, a missing key never matches). The server
+ * sends the result with every item, since the browser does not know a tab's
+ * meta.
  */
 export function matchesTab(
   subject: TabSubject,

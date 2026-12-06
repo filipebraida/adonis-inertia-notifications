@@ -3,8 +3,8 @@ import type { DateTime } from 'luxon'
 
 /**
  * A group (a thread) one notifiable muted, in one tenant: new items of that
- * group skip the inbox. The owner columns follow the inbox table's, with
- * "no tenant" stored as `''`, so the unique key works on every database.
+ * group skip the inbox. "No tenant" is stored as `''` so the unique key
+ * works on every database.
  */
 export class InboxMute extends BaseModel {
   // Overridden by the provider's boot() with the configured table name.

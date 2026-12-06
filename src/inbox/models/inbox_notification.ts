@@ -12,23 +12,20 @@ export interface StoredActor {
 }
 
 /**
- * What the `collapsed` JSON column holds. Read and written in JS (after a
- * locked select), never with JSON SQL functions, which differ per dialect.
+ * What the `collapsed` JSON column holds. Handled in JS, not with JSON SQL
+ * functions, which differ per dialect.
  *
  * - A collapsing row: `actors` (the newest few, newest first), `actorKeys`
- *   (a short hash of the newest 200 actor keys seen in the window, the
- *   newest last), `actorTotal` (how many distinct actors were counted; a
- *   row from before it has every key in `actorKeys`) and `total`.
- * - A keyed row (`key()`): `keyed: true` and `once`, the newest 200
- *   `once()` keys it was already sent with.
- * - A row stored with `once()` alone: `{ v: 1 }`, not keyed, so a `key()`
- *   of the same string never replaces it. A keyed row stored before the
- *   state existed has `null`, and counts as keyed.
+ *   (short hashes of the newest 200 actor keys, newest last), `actorTotal`
+ *   (distinct actors counted) and `total`.
+ * - A keyed row (`key()`): `keyed: true` and `once`, the newest 200 `once()`
+ *   keys it was sent with.
+ * - A row stored with `once()` alone: `{ v: 1 }`, so a `key()` of the same
+ *   string never replaces it. `null` counts as keyed.
  * - Either: `ids`, the ids the row had before it moved to the top under a
- *   new one (the newest few), and `send`, the newest send that stored or
- *   took over the row.
+ *   new one, and `send`.
  *
- * The two shapes never mix: a collapsing message cannot have a key.
+ * The collapsing and keyed shapes never mix.
  */
 export type CollapsedState = {
   v: 1
@@ -39,18 +36,12 @@ export type CollapsedState = {
   keyed?: true
   once?: string[]
   ids?: string[]
-  /**
-   * The newest send that stored or took over the row (a `key()` or
-   * collapse send with its send id): a held item of an older send was
-   * superseded by it. A wake does not change it.
-   */
+  /** The newest send that stored or took over the row: a held item of an older send is superseded. A wake does not change it. */
   send?: string
   /**
-   * The newest send of each channel other than the inbox, by its builder
-   * (`asMailMessage`): a held item of that channel from an older send was
-   * superseded by it. Only a send that runs that channel (held or at once)
-   * writes it, so a later store that mails nothing keeps a waiting mail
-   * (Task 9 review m-4). A wake does not change it.
+   * The newest send of each non-inbox channel, by builder (`asMailMessage`):
+   * a held item of an older send is superseded. Only a send that runs that
+   * channel writes it. A wake does not change it.
    */
   sends?: Record<string, string>
 } | null

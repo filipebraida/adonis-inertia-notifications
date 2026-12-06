@@ -1,17 +1,11 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
-/**
- * Whether a transaction is nested (a savepoint): its `after('commit')`
- * hooks run when it is released, with the outer transaction still open.
- */
+/** Whether a transaction is a savepoint: its `after('commit')` hooks run on release, with the outer transaction still open. */
 export function isNested(trx: TransactionClientContract): boolean {
   return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
 }
 
-/**
- * The outermost transaction of a savepoint, as knex holds it: its
- * `executionPromise` settles once it committed or rolled back.
- */
+/** The outermost transaction of a savepoint; its `executionPromise` settles on commit or rollback. */
 export function rootTransaction(trx: TransactionClientContract): {
   executionPromise: Promise<unknown>
 } {
@@ -34,13 +28,10 @@ type Root = {
 const waiting = new WeakMap<Root, Array<() => void>>()
 
 /**
- * Runs `fn` once the outermost transaction of a savepoint committed, never
- * when it rolled back. Knex settles the outermost transaction's
- * `executionPromise` either way (a rollback resolves it too), so its own
- * `ROLLBACK` statement, watched from the release on, tells them apart. One
- * listener per root, shared by every write waiting on it (Task 5 review
- * m-2: one each would pass Node's ten-listener warning), removed when the
- * root settles.
+ * Runs `fn` once the outermost transaction committed, never on a rollback.
+ * Knex resolves `executionPromise` either way, so the root's own `ROLLBACK`
+ * statement tells them apart. One shared listener per root, to stay under
+ * Node's ten-listener warning.
  */
 export function afterOutermostCommit(trx: TransactionClientContract, fn: () => void): void {
   const root = rootTransaction(trx) as Root
@@ -67,7 +58,7 @@ export function afterOutermostCommit(trx: TransactionClientContract, fn: () => v
       try {
         each()
       } catch {
-        // One that throws does not keep the others from running.
+        // One that throws must not stop the others.
       }
     }
   }, stop)

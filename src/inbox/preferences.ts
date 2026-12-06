@@ -30,11 +30,7 @@ import type { InboxDigestFrequency, InboxNotificationHours } from '../wire.js'
 /** The name of the package's inbox channel in Facteur (`InboxChannel.name`). */
 export const INBOX_CHANNEL = 'inbox'
 
-/**
- * Whether the config marks the category `locked` (always sent, never a
- * choice): it goes through a mute and every preference, whether or not
- * preferences are on.
- */
+/** Whether the config marks the category `locked`: always sent, never a choice, whether or not preferences are on. */
 export function isLockedCategory(
   categories: ResolvedInboxConfig['categories'],
   category: string | null
@@ -44,9 +40,8 @@ export function isLockedCategory(
 }
 
 /**
- * One stored row, as read: `enabled` is `null` on a settings row or a row
- * without a value. `settings` and `tenant_id` are only read while digests
- * or notification hours are on.
+ * One stored row, as read: `enabled` is `null` on a settings row. `settings`
+ * and `tenant_id` are only read while digests or notification hours are on.
  */
 export type PreferenceRow = {
   category: string
@@ -56,10 +51,7 @@ export type PreferenceRow = {
   tenant_id?: string
 }
 
-/**
- * The features that add to the preferences (Stage 6): `null` each while
- * off. Both off, the listing and the saves are those of Stage 5.
- */
+/** The features that add to the preferences, `null` each while off. */
 export type PreferenceFeatures = {
   digests: ResolvedInboxDigests | null
   hours: ResolvedInboxNotificationHours | null
@@ -74,9 +66,9 @@ export function readsSettings(features: PreferenceFeatures): boolean {
 }
 
 /**
- * An owner's stored rows in one tenant, read once: the choices by
- * `category` then `channel`, and the channel switches. A row without a
- * value (`null`) counts as no row: the default applies.
+ * An owner's stored rows in one tenant, read once: the choices by category
+ * then channel, and the channel switches. A row with a `null` value counts
+ * as no row.
  */
 export class StoredPreferences {
   #choices = new Map<string, Map<string, boolean>>()
@@ -87,12 +79,10 @@ export class StoredPreferences {
 
   constructor(rows: PreferenceRow[] = []) {
     for (const row of rows) {
-      // The person's row (tenant `''`) is read along when its settings are.
       if (row.category === ANY && row.channel === ANY) {
         if (row.tenant_id === '') this.#person = readSettings(row.settings)
         continue
       }
-      // A category's settings row in the owner's tenant: its frequency.
       if (row.channel === ANY && row.settings !== undefined) {
         const settings = readSettings(row.settings)
         this.#categorySettings.set(row.category, settings)
@@ -115,8 +105,7 @@ export class StoredPreferences {
 
   /**
    * The choice of a category on a channel, without the channel's switch:
-   * what is stored, else on (off for an opt-in category). A locked category
-   * is always on.
+   * what is stored, else on (off for an opt-in category). Locked is always on.
    */
   choice(category: ResolvedPreferenceCategory, channel: string): boolean {
     if (category.locked) return true
@@ -140,10 +129,9 @@ export class StoredPreferences {
   }
 
   /**
-   * How often the category's digest channels reach the owner: `null` for
-   * a category without a digest (not `digest: true`, locked, or digests
-   * off); what is stored when the config still offers it, else `instant`
-   * (REF `ChecksPreferences.php:83-90`).
+   * How often the category's digest channels reach the owner: `null` for a
+   * category without a digest; what is stored if the config still offers
+   * it, else `instant`.
    */
   frequency(
     category: ResolvedPreferenceCategory,
@@ -156,11 +144,7 @@ export class StoredPreferences {
       : 'instant'
   }
 
-  /**
-   * The settings of the category's `(category, '*')` row as stored (the
-   * frequency there whether or not the config still offers it), when they
-   * were read; `undefined` without the row.
-   */
+  /** The settings of the category's `(category, '*')` row as stored, even a frequency the config no longer offers; `undefined` without the row. */
   categorySettings(key: string): Record<string, unknown> | undefined {
     return this.#categorySettings.get(key)
   }
@@ -171,18 +155,12 @@ export class StoredPreferences {
   }
 }
 
-/**
- * The zone saved in the person's settings, in its spelling; `null`
- * without one, or for a value that is not a zone.
- */
+/** The zone saved in the person's settings; `null` without one or when it is not a zone. */
 export function savedZone(settings: Record<string, unknown>): string | null {
   return canonicalTimeZone(settings.timezone)
 }
 
-/**
- * Whether two zones are the same zone: what `Intl` resolves each to, so an
- * alias pair (`Asia/Kolkata`, `Asia/Calcutta`) is not a change.
- */
+/** Whether two zones resolve to the same zone in `Intl`, so an alias pair (`Asia/Kolkata`, `Asia/Calcutta`) is no change. */
 export function sameZone(a: string | null, b: string | null): boolean {
   if (a === null || b === null) return a === b
   const resolved = (zone: string) => {
@@ -196,9 +174,8 @@ export function sameZone(a: string | null, b: string | null): boolean {
 }
 
 /**
- * The person's notification hours as saved: off until turned on, and each
- * day the config's until saved. A stored day that is not a valid list of
- * ranges reads as the config's day.
+ * The person's notification hours as saved: off until turned on, each day
+ * the config's until saved. An invalid stored day reads as the config's.
  */
 export function savedHours(
   settings: Record<string, unknown>,
@@ -234,13 +211,10 @@ export function offeredFrequencies(digests: ResolvedInboxDigests): InboxDigestFr
 const offWhilePushOff = new WeakMap<ResolvedInboxPreferences, ResolvedInboxPreferences>()
 
 /**
- * The table a user is offered: while web push is off (its keys unset), a
- * column that covers only `push` would be a switch that does nothing, so it
- * is left out of the channels and of every category, and a save to it is
- * ignored as for any channel not offered. Its stored choices stay, and
- * apply again once push is on. A column that also covers a Facteur channel
- * stays. With push on (keys, or a test's `fakePush()`), the table as
- * configured.
+ * The table a user is offered. While web push is off, a column that covers
+ * only `push` would switch nothing, so it is left out of the channels and
+ * categories, and a save to it is ignored. Its stored choices stay. With
+ * push on, the table as configured.
  */
 export function offeredPreferences(
   preferences: ResolvedInboxPreferences,
@@ -294,11 +268,10 @@ export function preferenceCategory(
 }
 
 /**
- * What a send of `category` through `facteurChannel` needs to know before
- * reading anything: `true` when the preferences cannot refuse it (a
- * category that is not in the table or is locked, a channel no preference
- * channel covers, or one the category does not offer), otherwise the
- * preference channel whose choice decides.
+ * Tells whether a send of `category` through `facteurChannel` needs a read:
+ * `true` when the preferences cannot refuse it (category not in the table
+ * or locked, channel not covered or not offered), otherwise the preference
+ * channel whose choice decides.
  */
 export function undecided(
   preferences: ResolvedInboxPreferences,
@@ -321,10 +294,9 @@ export function verdict(
 }
 
 /**
- * The listing of the table, for one owner, with its texts translated.
- * `hookZone` is what the app's `timezoneOf` answers for the owner (`null`
- * without a hook or an answer): it outranks the zone saved, so `timezone`
- * names the zone the hours and digests really run in (final review B, I-1).
+ * The listing of the table for one owner, with its texts translated.
+ * `hookZone` is the app's `timezoneOf` answer, if any; it outranks the saved
+ * zone, so `timezone` is the zone hours and digests really run in.
  */
 export function preferencesResponse(
   preferences: ResolvedInboxPreferences | null,
@@ -346,10 +318,8 @@ export function preferencesResponse(
       enabled: stored.channelEnabled(channel),
       digest: digests !== null && digests.channels.includes(channel.key),
       inbox: channel.via.includes(INBOX_CHANNEL),
-      // `push` in `via` is web push (decision 14 of Stage 5), only accepted while configured.
       push: channel.via.includes(PUSH_CHANNEL),
     })),
-    // Only groups that have categories, in the order of the config.
     groups: preferences.groups
       .filter((group) => used.has(group.key))
       .map((group) => ({
@@ -368,7 +338,7 @@ export function preferencesResponse(
       ),
       frequency: stored.frequency(category, digests),
     })),
-    // Each key only while its feature is on (off = absent, not null).
+    // Absent, not null, while the feature is off.
     ...(digests ? { frequencies: offeredFrequencies(digests) } : {}),
     ...(hours ? { notificationHours: savedHours(person, hours.days) } : {}),
     ...(readsSettings(features) ? { timezone: hookZone ?? savedZone(person) } : {}),
@@ -376,11 +346,9 @@ export function preferencesResponse(
 }
 
 /**
- * The frequencies a save changes: a category with a digest, a frequency
- * the config offers (`instant` included), different from the effective
- * one. The rest is ignored, as in the reference
- * (`UpdatesPreferences.php:157-167`); the route refuses an unoffered
- * frequency first.
+ * The frequencies a save changes: a category with a digest, a frequency the
+ * config offers (`instant` included), different from the effective one. The
+ * rest is ignored.
  */
 export function frequencyChangesOf(
   preferences: ResolvedInboxPreferences,
@@ -404,13 +372,11 @@ export function frequencyChangesOf(
 }
 
 /**
- * The frequencies a save writes: each one it may set whose value differs
- * from the one stored on the row (Task 3 review m-3), not only from the
- * effective one: `instant` over a frequency the config no longer offers
- * is written, so offering that frequency again does not silently bring
- * it back. Without the row, the frequency is written even when it is the
- * default: a save running alongside may be inserting the row, and the
- * last save must win.
+ * The frequencies a save writes: each one it may set that differs from the
+ * stored one, not only from the effective one, so `instant` over a frequency
+ * the config no longer offers is written. Without the row, it is written even
+ * at the default: a concurrent save may be inserting the row, and the last
+ * save must win.
  */
 export function frequencyWritesOf(
   preferences: ResolvedInboxPreferences,
@@ -434,10 +400,9 @@ export function frequencyWritesOf(
 }
 
 /**
- * What a save changes: the choices and switches it may set (a category in
- * the table, not locked, on a channel it offers; a channel with a switch)
- * whose value differs from the effective one. The rest is ignored, not
- * refused, as in the reference.
+ * What a save changes: the choices and switches it may set (a category in the
+ * table, not locked, on a channel it offers; a channel with a switch) that
+ * differ from the effective value. The rest is ignored.
  */
 export function changesOf(
   preferences: ResolvedInboxPreferences,
@@ -466,11 +431,9 @@ export function changesOf(
 }
 
 /**
- * The cells a save writes: what changes (`changesOf`), and what it asks
- * for where no row holds a value yet, even at the default (Task 5 review
- * m-1): a save running alongside may be inserting that row, and the
- * write makes the two conflict, so the later save wins. Only what
- * `changesOf` returns is a change (the event).
+ * The cells a save writes: what changes (`changesOf`), plus what it asks for
+ * where no row holds a value yet, even at the default, so a concurrent insert
+ * conflicts and the later save wins. Only `changesOf` is a change (the event).
  */
 export function cellWritesOf(
   preferences: ResolvedInboxPreferences,
@@ -503,20 +466,14 @@ export function cellWritesOf(
   return writes
 }
 
-/**
- * The owner of a pause: the person, in no tenant. Preferences are per owner
- * and tenant, but a pause is read and written on the owner's `('*', '*')`
- * row of tenant `''`, whatever tenant it is asked from (decision 2 of
- * Stage 4).
- */
+/** The owner of a pause: the person, in no tenant. A pause lives on the `('*', '*')` row of tenant `''`, whatever tenant it is asked from. */
 export function pauseOwner(target: NotifiableRef): NotifiableRef {
   return { type: target.type, id: target.id, tenantId: null }
 }
 
 /**
- * The settings of a `('*', '*')` row as read: drivers hand JSON back parsed
- * (pg, mysql2) or as a string (SQLite). Anything that is not an object,
- * including a string that does not parse, reads as no settings.
+ * The settings of a `('*', '*')` row: pg and mysql2 hand JSON back parsed,
+ * SQLite as a string. Anything that is not an object reads as no settings.
  */
 export function readSettings(raw: unknown): Record<string, unknown> {
   let value = raw
@@ -532,11 +489,7 @@ export function readSettings(raw: unknown): Record<string, unknown> {
     : {}
 }
 
-/**
- * The end of a pause still running at `now`, from the settings
- * (`paused_until`, ISO in UTC); `null` without one, or when its end has
- * come: there is no job that ends a pause (decision 16 of Stage 4).
- */
+/** The end of a pause still running at `now` (`paused_until`, ISO in UTC); `null` without one or once it has ended. */
 export function activePause(settings: Record<string, unknown>, now: number): Date | null {
   const value = settings.paused_until
   if (typeof value !== 'string') return null
