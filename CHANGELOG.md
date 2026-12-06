@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - `node ace inbox:send [notification] [user]` sends one of the app's
   notifications to a user, through every channel, with the params of its
