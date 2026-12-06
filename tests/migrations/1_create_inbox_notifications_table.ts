@@ -2,8 +2,8 @@
 // the suite runs it and then 2_inbox_lifecycle (the alter stub), so every
 // test runs on the schema of an upgraded app. tests/inbox/schema.spec.ts
 // proves that schema is the one the current create stub gives a new app.
-// One change since: the tables are binary on MySQL (Stage 7 ruling: exact
-// strings on every database), as the stubs now create them.
+// One change since: the tables are binary on MySQL, as the stubs now create
+// them.
 import { BaseSchema } from '@adonisjs/lucid/schema'
 
 export default class extends BaseSchema {
