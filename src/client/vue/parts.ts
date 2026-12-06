@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (vue/src/Icon.vue, vue/src/iconResolver.ts), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (vue/src/Icon.vue, vue/src/iconResolver.ts), MIT, © Protone
+// Media B.V.
 import {
   defineComponent,
   h,
@@ -18,9 +19,8 @@ import { icons as builtInIcons, own } from '../ui/icons.js'
 export type IconComponent = Component
 
 /**
- * Returns the component or VNode for an icon name, or `null`, `undefined`
- * or `false` to keep the built-in icon. The same shape `setIconResolver()`
- * accepts, narrowed to what Vue renders.
+ * Returns the component or VNode for an icon name, or `null`, `undefined` or `false` to keep the
+ * built-in icon.
  */
 export type VueIconResolver = (
   icon: string,
@@ -31,9 +31,8 @@ export type VueIconResolver = (
 export type IconValue = Component | VNode | string
 
 /**
- * A Vue component: a function (functional component) or an options object.
- * Not a React element, `forwardRef` or `memo` object (`$$typeof`, with a
- * `render` key of its own), which a resolver set for React may hand out.
+ * A Vue component: a function or an options object. Not a React element, `forwardRef` or `memo`
+ * object, which a resolver set for React may return.
  */
 const isComponent = (value: unknown): value is Component =>
   typeof value === 'function' ||
@@ -44,9 +43,8 @@ const isComponent = (value: unknown): value is Component =>
     ('setup' in value || 'render' in value || 'template' in value || 'functional' in value))
 
 /**
- * Renders an icon from an `icons` prop or a resolver: a VNode as it is, a
- * text as text, or a component with the class of the built-in icon.
- * Anything else, such as a value a resolver meant for another framework, is
+ * Renders an icon from an `icons` prop or resolver: a VNode as is, text as text, a component with
+ * the built-in icon's class. Anything else, such as a value meant for another framework, is
  * `undefined`, so the caller keeps the built-in icon.
  */
 export function renderIcon(icon: unknown, className: string): VNode | string | undefined {
@@ -126,12 +124,10 @@ export const Icon = defineComponent({
 })
 
 /**
- * One action of a toast or an inbox item: a link for a GET action with a
- * safe url (so the browser offers "open in new tab" and the like), a button
- * otherwise. While an action of the same toast or item runs (`pending`),
- * every control is aria-disabled and the running one aria-busy with a
- * spinner. The click handler decides what runs (`claimActionClick`); it
- * also gets a link's middle click (`auxclick`), which the browser opens.
+ * One action of a toast or inbox item: a link for a GET action with a safe url, a button
+ * otherwise. While an action of the same toast or item runs (`pending`), every control is aria-
+ * disabled and the running one aria-busy with a spinner. A link's middle click (`auxclick`) also
+ * reaches the click handler (`claimActionClick`).
  */
 export const ActionControl = defineComponent({
   name: 'NotificationsActionControl',
@@ -162,9 +158,8 @@ export const ActionControl = defineComponent({
         'aria-busy': props.pending === props.index ? 'true' : undefined,
         'class': props.className,
         'onClick': (event: MouseEvent) => props.onClick(event),
-        // A middle click fires auxclick, which also opens a link: swallowed
-        // while an action runs, else handed to `onClick` as a click the
-        // browser handles (other buttons, such as the context menu's, are left alone).
+        // A middle click fires auxclick, which also opens a link: swallowed while an action runs,
+        // otherwise passed to `onClick`.
         'onAuxclick': (event: MouseEvent) => {
           if (props.pending !== null) event.preventDefault()
           else if (href !== undefined && event.button === 1) props.onClick(event)
@@ -193,12 +188,10 @@ export const ActionControl = defineComponent({
 type SlotFunction = (...args: never[]) => unknown
 
 /**
- * Internal: the slots a component hands to a child, as Vue compares them.
- * Vue renders a child again whenever its slots object is not `$stable`,
- * even an empty one. Returns `undefined` without slots, and marks the
- * object `$stable` while its functions are the ones of the last render, so
- * the child renders again only when one of them changed (an app's dynamic
- * slot) or its own props did. Call the returned function while rendering.
+ * Internal: the slots a component hands to a child, as Vue compares them. Vue re-renders a child
+ * whenever its slots object is not `$stable`, even an empty one. This returns `undefined` without
+ * slots and marks the object `$stable` while its functions are those of the last render. Call the
+ * returned function while rendering.
  */
 export function forwardedSlots(): (
   slots: Record<string, SlotFunction | undefined>

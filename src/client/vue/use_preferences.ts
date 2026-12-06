@@ -16,10 +16,7 @@ import { following, inSetup, useClient, useExternalStore, whileActive } from './
 export type UsePreferences = {
   readonly [K in keyof PreferencesState]-?: Readonly<Ref<PreferencesState[K]>>
 } & {
-  /**
-   * Whether the app offers preferences (the inbox shared prop's
-   * `preferences`). While `false` nothing loads: the routes answer 404.
-   */
+  /** Whether the app offers preferences. While `false` nothing loads (the routes answer 404). */
   readonly enabled: Readonly<Ref<boolean>>
   /** Turns a category on or off on a channel, shown at once; a failure puts it back with a toast. */
   setPreference: PreferencesStore['setPreference']
@@ -35,11 +32,9 @@ export type UsePreferences = {
 
 export interface UsePreferencesOptions {
   /**
-   * The table the page already has (a page prop from `GET /preferences`'s
-   * shape): shown on the server render and until the store has its own, so
-   * the page starts with the table instead of a spinner. The store still
-   * loads the current table after mount. A ref or a getter follows a page
-   * prop that changes.
+   * The table the page already has (the `GET /preferences` shape): shown on the server render and
+   * until the store has its own. The store still loads the current table after mount. A ref or
+   * getter is allowed.
    */
   initial?: MaybeRefOrGetter<PreferencesResponse | null | undefined>
 }
@@ -59,12 +54,10 @@ const external = (store: PreferencesStore): ExternalStore<PreferencesState> => (
 })
 
 /**
- * The notification preferences of the signed-in user and the actions that
- * change them, for building your own preferences screen. Every component
- * shares one store. While the app offers preferences, it loads the table
- * when the component mounts (after showing `initial`, if given), and again
- * when the provider's `locale` changes (the labels are translated by the
- * server), keeping the table shown meanwhile. Call it in `setup`.
+ * The notification preferences of the signed-in user and the actions that change them, for
+ * building your own screen. Every component shares one store. It loads the table on mount (showing
+ * `initial` first) and again when the provider's `locale` changes, keeping the table shown
+ * meanwhile. Call it in `setup`.
  */
 export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences {
   inSetup('usePreferences')
@@ -78,9 +71,8 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
 
   const given = computed(() => toValue(opts.initial) ?? null)
   const initial = computed(() => (given.value ? readPreferences(given.value) : null))
-  // The page prop the store was last hydrated from: a given object is shown
-  // and hydrated once. After the store reset for another user, the same
-  // object (the previous user's table) is not shown again; a new one is.
+  // The page prop the store was last hydrated from: a given object is hydrated once, so a previous
+  // user's table is not shown again after a user switch.
   const hydratedFrom = shallowRef<PreferencesResponse | null>(null)
   whileActive(() => {
     const stopHydrate = watch(
@@ -92,8 +84,7 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
       },
       { immediate: true, flush: 'sync' }
     )
-    // After the hydration above. The load on its way, if another
-    // component's mount started one.
+    // After the hydration; joins a load another component's mount started.
     const stopLoad = watch(
       [enabled, store],
       ([on, current]) => {
@@ -106,9 +97,8 @@ export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences
       stopLoad()
     }
   })
-  // The labels are the server's, in the language of the request: when the
-  // app's language changes (the provider's `locale`), the table is read
-  // again, staying on screen meanwhile. Not on mount: the load above runs.
+  // The labels are translated by the server: reload when `locale` changes, keeping the table
+  // shown. Not on mount (the load above runs).
   const locale = useLocale(() => undefined)
   let localeSeen = locale.value
   whileActive(() => {

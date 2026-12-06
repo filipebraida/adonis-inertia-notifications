@@ -1,9 +1,8 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationPreferences.vue: the notification hours editor; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
-// The twin of `react/notification_hours_editor.tsx`: the same markup,
-// classes and names over the same core (`ui/notification_hours.ts` for
-// what each day shows, `ui/hours_editor.ts` for the drafts, the delayed
-// save and the focus). Time fields answer `input`, the event React's
-// `onChange` is.
+// Adapted from inertiaui/notifications (vue/src/NotificationPreferences.vue: the notification hours
+// editor; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// The twin of `react/notification_hours_editor.tsx` over the same core
+// (`ui/notification_hours.ts`, `ui/hours_editor.ts`). Time fields answer `input`, the event
+// React's `onChange` is.
 import {
   computed,
   defineComponent,
@@ -45,9 +44,8 @@ export type NotificationHoursClasses = Pick<
 
 export interface NotificationHoursEditorProps {
   /**
-   * The table the page already has (the answer of `GET /preferences`), so
-   * the server renders the editor and the browser starts with it. The
-   * current table loads after mount all the same.
+   * The table the page already has (the `GET /preferences` answer), so the server renders the
+   * editor and the browser starts with it. The current table loads after mount anyway.
    */
   initial?: PreferencesResponse | null
   /** Texts, in place of the `inbox_preferences_hours*` translations. */
@@ -64,8 +62,7 @@ const NO_CLASSES: NotificationHoursClasses = {}
 const valueOf = (event: Event) => (event.target as HTMLInputElement).value
 
 /**
- * Internal: the editor itself, for a table that has `notificationHours`:
- * shared by `<NotificationPreferences>` (below its table) and
+ * Internal: the editor itself, shared by `<NotificationPreferences>` and
  * `<NotificationHoursEditor>`.
  */
 export const HoursEditor = defineComponent({
@@ -116,9 +113,8 @@ export const HoursEditor = defineComponent({
       )
     )
 
-    // Leaving the page sends what still waits: when the page goes away
-    // without an unmount (pagehide) or is hidden, and when the editor
-    // leaves (an unmount, a `<KeepAlive>` deactivation). Never on the server.
+    // Leaving the page sends what still waits: on pagehide or hidden, and when the editor leaves
+    // (unmount or `<KeepAlive>` deactivation). Never on the server.
     whileActive(() => editor.listen(window))
     const afterRender = () => editor.afterRender(root.value)
     onMounted(afterRender)
@@ -337,7 +333,7 @@ export const HoursEditor = defineComponent({
                       range.endText
                     )
                   : null,
-                // One range is turned off by the day's switch, as in the reference.
+                // One range is turned off by the day's switch.
                 day.ranges.length > 1
                   ? h(
                       'button',
@@ -434,15 +430,12 @@ export function useStandaloneHoursEditor(): Readonly<{ value: boolean }> {
 }
 
 /**
- * The notification hours editor on its own: what `<NotificationPreferences>`
- * shows below its table, for an app that wants it elsewhere. A switch that
- * turns the hours on or off, and a row per weekday with its ranges, each
- * change saved at once (and put back, with the error toast and the
- * refusal by its day, when it cannot be). Renders nothing while the app
- * offers no preferences or no notification hours (no `notificationHours`
- * in the table, also from an older server), nothing while the table loads,
- * and a message with a retry when it could not be loaded. An app's class
- * and attributes go on the editor's root.
+ * The notification hours editor on its own: what `<NotificationPreferences>` shows below its
+ * table, for an app that wants it elsewhere. A switch for the hours and a row per weekday with its
+ * ranges, each change saved at once (and put back, with an error toast and the refusal by its day,
+ * when it cannot be). Renders nothing while the app offers no preferences or no
+ * `notificationHours`, nothing while the table loads, and a message with a retry when loading
+ * failed. An app's class and attributes go on the root.
  */
 export const NotificationHoursEditor = defineComponent({
   name: 'NotificationHoursEditor',

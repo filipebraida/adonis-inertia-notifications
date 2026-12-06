@@ -1,7 +1,4 @@
 // Adapted from inertiaui/notifications (react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
-// The snooze button and its times, the "Snoozed until" line, the mute
-// button and its note, and the stacked actors follow the reference's
-// NotificationItem.tsx (lines 80-106, 166-193, 246-310).
 import {
   memo,
   useCallback,
@@ -59,62 +56,51 @@ import { Tooltip } from './tooltip.js'
 export interface NotificationItemProps {
   item: InboxItem
   /**
-   * The current time in milliseconds, for the relative time. The list that
-   * renders the items owns one clock for all of them (an item starts no
-   * timer); keep it current, or "Just now" stays.
+   * The current time in milliseconds, for the relative time. The item has no
+   * timer: keep this current, or "Just now" stays.
    */
   now: number
   /** The locale of the times (`Intl`); the browser's by default. */
   locale?: string
   /**
-   * The server's action names that the item shows controls for: `read`,
-   * `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`,
-   * `unarchive`, `delete`. Defaults to `allowedActions` of the inbox state,
-   * which is what the server allows.
+   * The action names the item shows controls for: `read`, `unread`,
+   * `snooze`, `unsnooze`, `mute`, `unmute`, `archive`, `unarchive`,
+   * `delete`. Defaults to what the server allows.
    */
   allowedActions?: readonly string[]
-  /**
-   * The filter of the list the item shows in. In the Snoozed list the
-   * snooze button takes the item out of its snooze at once.
-   */
+  /** The filter of the list the item shows in. In the Snoozed list the snooze button unsnoozes at once. */
   filter?: InboxFilter
-  /**
-   * The snooze times to offer, from the current time, in place of the
-   * built-in ones (`snoozeOptions`). Keep it stable: the item is memoized.
-   */
+  /** The snooze times to offer, in place of the built-in ones. Keep it stable: the item is memoized. */
   snooze?: (now: Date) => SnoozeOption[]
   /** Whether the item has a selection checkbox. */
   selectable?: boolean
   /** Whether the checkbox is checked. */
   selected?: boolean
   /**
-   * Called when the user checks or unchecks the item, with the item, so one
-   * callback serves a whole list. Keep it stable (`useCallback`): the item
-   * is memoized and a new function renders it again.
+   * Called when the user checks or unchecks the item, so one callback can
+   * serve a whole list. Keep it stable: the item is memoized.
    */
   onSelect?: (selected: boolean, item: InboxItem) => void
   /**
-   * Called on a click on the item (its title link included) before it opens
-   * (`open(item, event)`: marks it read and visits its url). Call
-   * `event.preventDefault()` to handle the click instead. Keep it stable.
+   * Called on a click on the item before it opens (marks it read and visits
+   * its url). Call `event.preventDefault()` to handle the click instead.
+   * Keep it stable.
    */
   onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
   /**
-   * Called on a click on one of the item's actions (or a middle click on a
-   * link action) before it runs (`runItemAction`). Call `event.preventDefault()` to handle it instead.
-   * Not called while an action of the item runs (the click is swallowed).
-   * Keep it stable.
+   * Called on a click on one of the item's actions before it runs. Call
+   * `event.preventDefault()` to handle it instead. Not called while an
+   * action of the item runs. Keep it stable.
    */
   onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
-  /** Texts of the item, in place of the `inbox_*` translations. Keep the object stable (module constant or `useMemo`). */
+  /** Texts of the item, in place of the `inbox_*` translations. Keep the object stable. */
   labels?: InboxItemLabels
   /** Class names added to the parts of the item. Keep the object stable. */
   classes?: InboxClasses
   /**
    * Icons by name: for an item's `icon`, or replacing a built-in one
-   * (`notification`, `read`, `unread`, `snooze`, `unsnooze`, `mute`,
-   * `unmute`, `archive`, `unarchive`, `delete`, `result`, `spinner`). Keep
-   * the object stable.
+   * (`notification`, `read`, `snooze`, `mute`, `archive`, `delete`,
+   * `result`, `spinner`...). Keep the object stable.
    */
   icons?: Readonly<Record<string, IconValue>>
   /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
@@ -129,8 +115,7 @@ const subscribeNothing = () => () => {}
 /**
  * `false` on the server and while hydrating, `true` right after. Texts that
  * depend on the browser's time zone are keyed by it: hydration keeps the
- * server's text (`suppressHydrationWarning` does not patch it), and only a
- * new node shows the browser's at once instead of at the text's next change.
+ * server's text, and only a new node shows the browser's.
  */
 function useHydrated(): boolean {
   return useSyncExternalStore(
@@ -182,15 +167,13 @@ function ActorAvatar({ name, avatar }: { name: string | null; avatar: string | n
 }
 
 /**
- * One notification: its avatar or icon, title (a link when it has a safe
- * url), body, image, its actors, its time (or until when it is snoozed),
- * its actions or the result of the one that ran, and the read, snooze,
- * mute, archive and delete controls the server allows. The snooze button
- * opens the snooze times in the item itself. Render it inside a focusable
- * list item (`ItemGroup` does).
+ * One notification: avatar or icon, title (a link when it has a safe url),
+ * body, image, actors, time, actions, and the read, snooze, mute, archive
+ * and delete controls the server allows. Render it inside a focusable list
+ * item (`ItemGroup` does).
  *
- * Memoized: an item renders again only when one of its props changed (or
- * its own running action), so a list re-renders just the rows that did.
+ * Memoized: it renders again only when a prop or its own running action
+ * changes.
  */
 export const NotificationItem = memo(function NotificationItemComponent({
   item,
@@ -210,7 +193,6 @@ export const NotificationItem = memo(function NotificationItemComponent({
   iconResolver,
 }: NotificationItemProps) {
   const stores = useStores()
-  // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, ITEM_LABEL_KEYS)
   const locale = useLocale(localeProp)
   const { inbox } = stores
@@ -222,8 +204,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
     () => inbox.store.getSnapshot().pendingActions[id],
     () => inbox.store.getServerSnapshot().pendingActions[id]
   )
-  // On the server and while hydrating, the provider's (the page's prop), so
-  // the controls and the snooze line render there too and hydration matches.
+  // The provider's snapshot on the server and while hydrating, so hydration matches.
   const serverShared = useContext(InboxSnapshotContext)?.shared
   const allowedByServer = useSyncExternalStore(
     inbox.store.subscribe,
@@ -235,17 +216,15 @@ export const NotificationItem = memo(function NotificationItemComponent({
   const running = pending ?? null
   const root = useRef<HTMLDivElement>(null)
 
-  // The snooze times while they show in the item, counted from when they
-  // opened (`createSnoozeMenu`). They close once snoozing is no longer what
-  // the button offers (the item got snoozed elsewhere, the app turned
-  // snoozing off), when focus leaves the item, and when another item opens
-  // its own.
+  // The snooze times, counted from when they opened. They close when
+  // snoozing is no longer offered, when focus leaves the item, and when
+  // another item opens its own.
   const [menuState, setMenuState] = useState<SnoozeMenuState>(CLOSED_MENU)
   const options = menuState.options
   const updated = menuState.updated
   const optionsId = useId()
   const optionsElement = useRef<HTMLDivElement>(null)
-  // What the menu reads at a click: the latest committed render's.
+  // What the menu reads at a click: the latest render's.
   const latestMenu = useRef({ snooze, labels, actions, item })
   useLayoutEffect(() => {
     latestMenu.current = { snooze, labels, actions, item }
@@ -263,8 +242,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       },
     })
   )
-  // Snoozing no longer offered closes the times: on commit, before paint
-  // (never while rendering, which React may throw away).
+  // Close the times on commit, not while rendering (React may discard that).
   const offered = controls.snooze === 'snooze'
   useLayoutEffect(() => {
     if (!offered && menu.state().options) menu.close()
@@ -279,31 +257,26 @@ export const NotificationItem = memo(function NotificationItemComponent({
     }
   }
   const chooseSnooze = (option: SnoozeOption) => menu.choose(option)
-  // Escape closes the times and gives the focus back to the button; it
-  // stops there, so the panel (and a modal around it) stays open.
+  // Escape closes the times and refocuses the button, but not the panel around.
   const onOptionsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (menu.onKeyDown(event.nativeEvent)) event.stopPropagation()
   }
   const onItemBlur = (event: FocusEvent<HTMLDivElement>) =>
     menu.onFocusOut(event.nativeEvent, event.currentTarget)
-  // A change of the item waiting for the server (a slow request, its re-read).
+  // A change of the item waiting for the server.
   const inFlight = useSyncExternalStore(
     inbox.store.subscribe,
     () => inbox.store.getSnapshot().pendingChanges[id],
     () => undefined
   )
-  // Marked busy only once the change waited BUSY_DELAY_MS, and no longer
-  // the moment it settles (`createBusyTimer`). Tracked in an effect: no
-  // timer on the server.
+  // Marked busy only after BUSY_DELAY_MS. Tracked in an effect: no timer on the server.
   const [, setLate] = useState(0)
   const [busyTimer] = useState(() => createBusyTimer(() => setLate((n) => n + 1)))
   useEffect(() => busyTimer.track(inFlight), [busyTimer, inFlight])
   useEffect(() => () => busyTimer.dispose(), [busyTimer])
   const busy = busyTimer.busy(inFlight)
   const hydrated = useHydrated()
-  // Until hydrated, the times that depend on a zone are in the provider's
-  // `timeZone` when it names one (the user's, known to the server), as the
-  // paused line: the server's own zone would show another hour until then.
+  // Until hydrated, zone-dependent times use the provider's `timeZone`, if any.
   const providedZone = useContext(InboxSnapshotContext)?.timeZone
   const zone = hydrated ? undefined : providedZone
   const busyControl = busy && inFlight !== undefined ? CONTROL_OF[inFlight] : undefined
@@ -364,8 +337,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
     )
   }
 
-  // An avatar first, then the item's own icon, then the actor's initials,
-  // then the bell (the megaphone for an announcement).
+  // An avatar, else the item's icon, else the actor's initials, else the bell (a megaphone for an
+  // announcement).
   let media: ReactNode
   const custom = item.icon
     ? customIconNode(item.icon, 'inbox', icons, iconResolver, styles.mediaIconClass)
@@ -397,11 +370,9 @@ export const NotificationItem = memo(function NotificationItemComponent({
     controls.delete
 
   return (
-    // The click handler is a convenience for pointer users: keyboard users
-    // reach the title link, or the list's Enter shortcut.
+    // The click handler is for pointer users: keyboard users have the title link or Enter.
     <div
-      // Marks the built-in item, which handles its own clicks: the list's
-      // handling of custom items (`ItemGroup`) leaves it alone.
+      // Marks the built-in item, which `ItemGroup`'s custom click handling skips.
       data-inbox-builtin=""
       data-read={String(!unread)}
       data-archived={String(item.archivedAt !== null)}
@@ -455,8 +426,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
               data-inbox-title=""
               href={href}
               className={styles.linkClass}
-              // A middle click opens the link in a new tab, as a ctrl-click
-              // does; both mark the item read (`open` leaves them to the browser).
+              // A middle click opens a new tab like ctrl-click; both mark the item read.
               onAuxClick={(event) => {
                 if (event.button === 1) actions.open(item, event.nativeEvent)
               }}
@@ -488,7 +458,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
         {snoozedUntil !== null ? (
           <p
             data-inbox-snoozed-until=""
-            // The time zone and the clock of the server may differ from the browser's.
+            // The server's time zone and clock may differ from the browser's.
             suppressHydrationWarning
             className={cn(styles.snoozedUntilClass, classes.time)}
           >
@@ -507,9 +477,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
           </p>
         ) : (
           <time
-            // Rendered again once hydrated: React keeps an attribute that
-            // hydrated as it was, so the title would stay in the server's
-            // zone for the whole mount.
+            // Re-created once hydrated: React keeps hydrated attributes, so the title would keep
+            // the server's zone.
             key={hydrated ? 'browser' : 'server'}
             dateTime={item.createdAt}
             title={absoluteTime(item.createdAt, locale, zone)}
@@ -567,18 +536,15 @@ export const NotificationItem = memo(function NotificationItemComponent({
                     />
                   }
                   onClick={(event) => {
-                    // While an action runs, every click is swallowed, before
-                    // the app's handler hears of it.
+                    // While an action runs, every click is swallowed.
                     if (running !== null) {
                       event.preventDefault()
                       return
                     }
                     onAction?.(item, index, event)
                     if (event.defaultPrevented) return
-                    // Synchronously, within the click: a new tab opened
-                    // later would be blocked as a popup. A modified or
-                    // middle click on a link is left to the browser and only
-                    // marks the item read (and completes it).
+                    // Synchronously, within the click: a later new tab would be
+                    // blocked as a popup. Modified clicks on links are left to the browser.
                     void actions.runItemAction(item, index, event)
                   }}
                 />
@@ -595,9 +561,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
             data-inbox-snooze-options=""
             className={styles.itemActionsClass}
             onKeyDown={onOptionsKeyDown}
-            // The focus stays where it is, as in a menu: WebKit focuses no
-            // button on a click, so the focus would leave the item at the
-            // mousedown and the times close before the click chose one.
+            // WebKit focuses no button on click, so focus would leave the item
+            // on mousedown and close the times before one is chosen.
             onMouseDown={(event) => event.preventDefault()}
           >
             <span aria-live="polite" data-inbox-snooze-status="" className={styles.srOnlyClass}>

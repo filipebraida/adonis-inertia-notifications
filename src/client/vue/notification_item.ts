@@ -1,8 +1,7 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationItem.vue, react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
-// The twin of `react/notification_item.tsx`: the same markup, classes,
-// names and keys over the same core (`ui/inbox_item.ts`, `ui/snooze_menu.ts`,
-// `ui/busy_timer.ts`); the hours carry `data-allow-mismatch`, as the
-// reference's NotificationItem.vue does.
+// Adapted from inertiaui/notifications (vue/src/NotificationItem.vue,
+// react/src/NotificationItem.tsx), MIT, © Protone Media B.V.
+// The twin of `react/notification_item.tsx` over the same core; the hours carry `data-allow-
+// mismatch`.
 import {
   computed,
   defineComponent,
@@ -59,23 +58,21 @@ import { useClient, whileActive } from './use_store.js'
 export interface NotificationItemProps {
   item: InboxItem
   /**
-   * The current time in milliseconds, for the relative time. The list that
-   * renders the items owns one clock for all of them (an item starts no
-   * timer); keep it current, or "Just now" stays.
+   * The current time in milliseconds, for the relative time. The list owns one clock for all
+   * items; keep it current, or "Just now" stays.
    */
   now: number
   /** The locale of the times (`Intl`); the provider's, else the browser's. */
   locale?: string
   /**
-   * The server's action names that the item shows controls for: `read`,
-   * `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`,
-   * `unarchive`, `delete`. Defaults to `allowedActions` of the inbox state,
-   * which is what the server allows.
+   * The server's action names to show controls for (`read`, `unread`, `snooze`, `unsnooze`,
+   * `mute`, `unmute`, `archive`, `unarchive`, `delete`). Defaults to the inbox state's
+   * `allowedActions`.
    */
   allowedActions?: readonly string[]
   /**
-   * The filter of the list the item shows in. In the Snoozed list the
-   * snooze button takes the item out of its snooze at once.
+   * The filter of the list the item shows in. In the Snoozed list the snooze button unsnoozes at
+   * once.
    */
   filter?: InboxFilter
   /** The snooze times to offer, from the current time, in place of the built-in ones (`snoozeOptions`). */
@@ -89,32 +86,24 @@ export interface NotificationItemProps {
   /** Class names added to the parts of the item. */
   classes?: InboxClasses
   /**
-   * Icons by name: for an item's `icon`, or replacing a built-in one
-   * (`notification`, `read`, `unread`, `snooze`, `unsnooze`, `mute`,
-   * `unmute`, `archive`, `unarchive`, `delete`, `result`, `spinner`): Vue
-   * components (they receive the built-in icon's `class`) or VNodes.
+   * Icons by name, for an item's `icon` or replacing a built-in one (`notification`, `read`,
+   * `unread`, `snooze`, `unsnooze`, `mute`, `unmute`, `archive`, `unarchive`, `delete`, `result`,
+   * `spinner`).
    */
   icons?: Readonly<Record<string, IconValue>>
   /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
   iconResolver?: VueIconResolver | null
-  /**
-   * The listener of the `select` event (`@select`), as `h()` takes it:
-   * the user checked or unchecked the item.
-   */
+  /** Listener of `select` (`@select`): the user checked or unchecked the item. */
   onSelect?: (selected: boolean, item: InboxItem) => void
   /**
-   * The listener of the `item-click` event (`@item-click`): a click on the
-   * item (its title link included), before it opens (`open(item, event)`:
-   * marks it read and visits its url). `event.preventDefault()` (or
-   * `@item-click.prevent`) handles the click instead, before any `await`.
+   * Listener of `item-click`: a click on the item (its title link included), before it opens.
+   * `event.preventDefault()` handles the click instead, before any `await`.
    */
   onItemClick?: (event: MouseEvent, item: InboxItem) => void
   /**
-   * The listener of the `action` event (`@action`): a click on one of the
-   * item's actions (or a middle click on a link action), before it runs
-   * (`runItemAction`). `event.preventDefault()` (or `@action.prevent`)
-   * handles it instead, before any `await`. Not fired while an action of the
-   * item runs (the click is swallowed).
+   * Listener of `action`: a click on one of the item's actions (or a middle click on a link
+   * action), before it runs. `event.preventDefault()` handles it instead, before any `await`. Not
+   * fired while an action of the item runs.
    */
   onAction?: (event: MouseEvent, item: InboxItem, index: number) => void
 }
@@ -160,17 +149,12 @@ export const itemPropsOptions = {
 } as const
 
 /**
- * One notification: its avatar or icon, title (a link when it has a safe
- * url), body, image, its actors, its time (or until when it is snoozed),
- * its actions or the result of the one that ran, and the read, snooze,
- * mute, archive and delete controls the server allows. The snooze button
- * opens the snooze times in the item itself. Render it inside a focusable
- * list item (`ItemGroup` does). Events: `select(selected, item)`,
- * `item-click(event, item)` and `action(event, item, index)`. The last two
- * pass the click first, as a native event does, so `@item-click.prevent`
- * works as well as `event.preventDefault()` in the listener; either must
- * happen before the listener's first `await` (the item reads
- * `defaultPrevented` as soon as the listener returns).
+ * One notification: avatar or icon, title (a link when it has a safe url), body, image, actors,
+ * time (or when the snooze ends), its actions or the result of the one that ran, and the read,
+ * snooze, mute, archive and delete controls the server allows. The snooze button opens the snooze
+ * times in the item. Render it inside a focusable list item (`ItemGroup` does). Events:
+ * `select(selected, item)`, `item-click(event, item)` and `action(event, item, index)`. Call
+ * `preventDefault()` on the click event before the listener's first `await`.
  */
 export const NotificationItem = defineComponent({
   name: 'NotificationItem',
@@ -189,17 +173,14 @@ export const NotificationItem = defineComponent({
     // Its own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, ITEM_LABEL_KEYS)
     const locale = useLocale(() => props.locale)
-    // The shared state; on the server and while hydrating the provider's (the
-    // page's prop), so the controls and the snooze line render there too.
+    // The shared state; on the server and while hydrating, the provider's.
     const shared = useSharedState(client.stores)
-    // Each a computed: the item renders again only when its own value changes.
     const pending = computed(() => shared.value.pendingActions[props.item.id] ?? null)
     const allowedByServer = computed(() => shared.value.allowedActions)
     const inFlight = computed(() => shared.value.pendingChanges[props.item.id])
     const snapshot = useInboxSnapshot()
-    // `false` on the server and while hydrating, `true` once mounted (at
-    // once for an item mounted later in the browser). Texts that depend on
-    // the browser's time zone are keyed by it: hydration keeps the server's.
+    // `false` on the server and while hydrating, `true` once mounted. Texts that depend on the
+    // browser's time zone are keyed by it, so hydration keeps the server's.
     const hydrated = ref(!startsFromServer())
     const root = ref<HTMLElement | null>(null)
     const optionsElement = ref<HTMLElement | null>(null)
@@ -209,10 +190,9 @@ export const NotificationItem = defineComponent({
     const controlsNow = () =>
       itemControls(props.item, allowed(), { filter: props.filter, now: new Date(props.now) })
 
-    // The snooze times while they show in the item, counted from when they
-    // opened (`createSnoozeMenu`). They close once snoozing is no longer what
-    // the button offers, when focus leaves the item, and when another item
-    // opens its own.
+    // The snooze times while shown in the item, counted from when they opened
+    // (`createSnoozeMenu`). They close when snoozing is no longer offered, when focus leaves the
+    // item, and when another item opens its own.
     const menuState = shallowRef<SnoozeMenuState>({ options: null, updated: false })
     const menu = createSnoozeMenu({
       times: (at) => (props.snooze ? props.snooze(at) : snoozeOptions(labels.value, at)),
@@ -229,8 +209,8 @@ export const NotificationItem = defineComponent({
       if (!isOffered && menu.state().options) menu.close()
     })
 
-    // Marked busy only once the change waited BUSY_DELAY_MS, and no longer
-    // the moment it settles. Tracked once mounted: no timer on the server.
+    // Marked busy only once the change waited BUSY_DELAY_MS. Tracked once mounted: no timer on the
+    // server.
     const late = ref(0)
     const busyTimer = createBusyTimer(() => late.value++)
 
@@ -239,8 +219,8 @@ export const NotificationItem = defineComponent({
       menu.afterRender(optionsElement.value)
     })
     onUpdated(() => menu.afterRender(optionsElement.value))
-    // While in the page: a `<KeepAlive>` deactivation stops the busy timer
-    // and closes the times (the page's one open set), as an unmount does.
+    // While in the page: a `<KeepAlive>` deactivation stops the busy timer and closes the times,
+    // as an unmount does.
     whileActive(() => {
       const stopBusy = watch(inFlight, (change) => busyTimer.track(change), {
         immediate: true,
@@ -328,8 +308,8 @@ export const NotificationItem = defineComponent({
         )
       }
 
-      // An avatar first, then the item's own icon, then the actor's initials,
-      // then the bell (the megaphone for an announcement).
+      // Avatar, then the item's icon, then the actor's initials, then the bell (megaphone for an
+      // announcement).
       let media: VNodeChild
       const custom = item.icon
         ? customIconNode(item.icon, 'inbox', icons, resolver, styles.mediaIconClass)
@@ -477,8 +457,7 @@ export const NotificationItem = defineComponent({
           h(
             'time',
             {
-              // Rendered again once hydrated: Vue keeps an attribute that
-              // hydrated as it was, so the title would stay in the server's zone.
+              // Re-rendered once hydrated, or the title keeps the server's zone.
               key,
               'dateTime': item.createdAt,
               'title': absoluteTime(item.createdAt, locale.value, zone),
@@ -523,8 +502,7 @@ export const NotificationItem = defineComponent({
                 ),
                 spinner: icon('spinner', styles.actionSpinnerClass),
                 onClick: (event: MouseEvent) => {
-                  // While an action runs, every click is swallowed, before
-                  // the app's listener hears of it.
+                  // While an action runs, every click is swallowed before the app's listener.
                   if (pending.value !== null) {
                     event.preventDefault()
                     return

@@ -1,11 +1,8 @@
-// Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx, react/src/NotificationList.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx,
+// react/src/NotificationList.tsx), MIT, © Protone Media B.V.
 //
 // The list of the notification center, shared by the panel and the list
-// page: its states (loading, empty, error, a failed next page), the items
-// with their groups, the "N new" button, the sentinel of the infinite
-// scroll, the message of a failed action, and the hooks that drive it (one
-// minute clock, the seen tracker, the keyboard handlers, stable props).
-// Internal: not exported from the package entries.
+// page. Internal: not exported from the package entries.
 import {
   useCallback,
   useLayoutEffect,
@@ -61,10 +58,7 @@ export interface InboxListErrorProps {
 
 /** The render props of the list's parts. */
 export interface InboxListRenderProps {
-  /**
-   * Replaces each item's content; receives the built-in item's props, so it
-   * may fall back to `<NotificationItem {...props} />`. Keep it stable.
-   */
+  /** Replaces each item's content. Receives the built-in item's props. Keep it stable. */
   renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
   /** Replaces the empty text. */
   renderEmpty?: (props: InboxListEmptyProps) => ReactNode
@@ -74,16 +68,13 @@ export interface InboxListRenderProps {
   renderError?: (props: InboxListErrorProps) => ReactNode
 }
 
-// ---- a minute clock -----------------------------------------------------
-
 const subscribeNothing = () => () => {}
 
 /**
  * The current time for the relative times of a list, updated each minute
- * while `active` (an open panel, a page on screen). Items start no timer.
- * `serverNow` is the time of a server render and of the browser's
- * hydration of it (a time both agree on, such as the page's `counts.at`):
- * the live clock takes over right after.
+ * while `active`. `serverNow` is the time of the server render and of its
+ * hydration (such as the page's `counts.at`); the live clock takes over
+ * right after.
  */
 export function useMinuteClock(active: boolean, serverNow?: number): number {
   const getServerSnapshot = useCallback(
@@ -98,9 +89,8 @@ export function useMinuteClock(active: boolean, serverNow?: number): number {
 }
 
 /**
- * Whether the page is in front, for the minute clock: a hidden tab starts no
- * timer and reads the current time when it shows again. `true` on the
- * server and while hydrating.
+ * Whether the page is in front, for the minute clock: a hidden tab runs no
+ * timer. `true` on the server and while hydrating.
  */
 export function usePageVisible(): boolean {
   return useSyncExternalStore(
@@ -109,8 +99,6 @@ export function usePageVisible(): boolean {
     pageVisibility.getServerSnapshot
   )
 }
-
-// ---- stable props ---------------------------------------------------------
 
 const shallowEqual = (a: object | undefined, b: object | undefined): boolean => {
   if (a === b) return true
@@ -128,17 +116,15 @@ const shallowEqual = (a: object | undefined, b: object | undefined): boolean => 
  * `labels={{ ... }}` does not render every memoized item again.
  */
 export function useShallowStable<T extends object | undefined>(value: T): T {
-  // Written while rendering on purpose: the result depends only on the
-  // entries of `value`, so a render React throws away leaves nothing wrong.
+  // Written while rendering on purpose: a discarded render leaves nothing wrong.
   const held = useRef(value)
   if (!shallowEqual(held.current, value)) held.current = value
   return held.current
 }
 
 /**
- * A function of stable identity that calls the latest `fn` (an event
- * handler: it only runs after the render that passed it committed), or
- * `undefined` while there is none.
+ * A function of stable identity that calls the latest `fn`, or `undefined`
+ * while there is none. For event handlers only.
  */
 export function useEventHandler<A extends unknown[], R>(
   fn: ((...args: A) => R) | undefined
@@ -151,12 +137,9 @@ export function useEventHandler<A extends unknown[], R>(
   return fn ? stable : undefined
 }
 
-// ---- seen tracking ----------------------------------------------------------
-
 /**
- * The items a user saw are marked seen, one by one: a tracker
- * (`createSeenTracker`) rooted at the list's scroller runs while `active`
- * (the panel is open) and watches every row. Returns the `itemRef` for
+ * Marks the items a user saw as seen: a tracker rooted at the list's
+ * scroller watches every row while `active`. Returns the `itemRef` for
  * `ItemGroup`: one stable callback per id.
  */
 export function useSeenTracking(
@@ -170,9 +153,8 @@ export function useSeenTracking(
   const tracker = useRef<SeenTracker | null>(null)
 
   // Rows whose element went away in this commit; let go on the next
-  // microtask unless the same row came back (StrictMode calls each ref
-  // callback with the element, null, then the element again; a ref callback
-  // that changed identity is called with null, then the new one with it).
+  // microtask unless the row came back (StrictMode and changed ref
+  // callbacks call the ref with null, then with the element again).
   const leaving = useRef(new Set<string>())
 
   const refFor = useCallback((item: InboxItem) => {
@@ -181,10 +163,9 @@ export function useSeenTracking(
     if (!ref) {
       const own: (el: HTMLLIElement | null) => void = (el) => {
         if (el) {
-          // The callback a re-attached row keeps: later renders hand it out again.
           refs.current.set(id, own)
           leaving.current.delete(id)
-          // The same element, still watched: nothing to restart (its dwell runs on).
+          // Still watched: do not restart its dwell.
           if (elements.current.get(id) === el && stops.current.has(id)) return
           stops.current.get(id)?.()
           stops.current.delete(id)
@@ -229,12 +210,9 @@ export function useSeenTracking(
   return refFor
 }
 
-// ---- tail verification ---------------------------------------------------
-
 /**
  * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of
- * them comes into view, or is above the view already, while `active`
- * (`createTailVerifier`).
+ * them is in or above the view, while `active`.
  */
 export function useTailVerification(
   view: Pick<InboxView, 'verify' | 'store'>,
@@ -253,12 +231,9 @@ export function useTailVerification(
   }, [active, first, view])
 }
 
-// ---- keyboard -------------------------------------------------------------
-
 /**
- * The handlers of `handleListKeydown` for a list (`listKeyHandlers`): they
- * read the latest state and selection at each key press, and are stable
- * while what the server allows does not change.
+ * The handlers of `handleListKeydown` for a list. They read the latest
+ * state and selection at each key press.
  */
 export function useListKeyHandlers(
   state: KeyListState,
@@ -280,8 +255,6 @@ export function useListKeyHandlers(
     [caps.read, caps.archive, caps.snooze, caps.select]
   )
 }
-
-// ---- the list -------------------------------------------------------------
 
 /** Texts of the list and its items. */
 export type InboxListBodyLabels = InboxItemLabels & InboxListLabels
@@ -306,15 +279,9 @@ export interface InboxListBodyProps extends InboxListRenderProps {
   sentinelRef: Ref<HTMLDivElement>
   /** The "N new" button: show the held items (and scroll to them). */
   onShowPending: () => void
-  /**
-   * How the next page loads: `scroll` renders the sentinel (`sentinelRef`)
-   * that the caller watches, `button` a "Load more" button. Defaults to `scroll`.
-   */
+  /** How the next page loads: a `scroll` sentinel the caller watches, or a "Load more" `button`. Defaults to `scroll`. */
   loadMore?: 'scroll' | 'button'
-  /**
-   * Splits the items under day headings (Today, Yesterday, the date), in
-   * this time zone; `idPrefix` names the headings, which name their lists.
-   */
+  /** Splits the items under day headings in this time zone; `idPrefix` names the headings. */
   byDay?: { timeZone: string; idPrefix: string } | null
   /** The list page: the "N new" row sticks below the app's sticky header (`--inbox-sticky-top`). */
   sticky?: boolean
@@ -326,10 +293,8 @@ const NO_CLASSES: NotificationCenterClasses & NotificationListClasses = {}
 
 /**
  * The content of a list's scroller: the "N new" button, then the spinner,
- * the error, the empty text, or the items (with a failed next page's
- * message, or the sentinel). Each state is a direct child of the scroller
- * (`role="status"`, `[data-inbox-error]`, `[data-inbox-empty]`), as the
- * theme expects.
+ * the error, the empty text, or the items. Each state is a direct child of
+ * the scroller, as the theme expects.
  */
 export function InboxListBody({
   state,
@@ -438,7 +403,7 @@ export function InboxListBody({
       </div>
     )
   } else {
-    // A failed next page keeps the rows, with its own retry of that page.
+    // A failed next page keeps the rows and has its own retry.
     const failed = state.moreFailed && !state.loading ? state.error : null
     const itemGroups = (entries: typeof groups) =>
       entries.map((entry) => (
@@ -559,10 +524,7 @@ export function InboxListBody({
   )
 }
 
-/**
- * The message of a failed action (`actionError`, shared by every list),
- * with a button that clears it. Nothing while no action failed.
- */
+/** The message of a failed action (`actionError`) with a button that clears it. */
 export function ActionErrorBanner({
   error,
   onDismiss,

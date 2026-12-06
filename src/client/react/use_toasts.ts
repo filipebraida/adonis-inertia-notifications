@@ -8,11 +8,10 @@ import { resolveClientStores, type ClientStores } from '../core/client_stores.js
 export type { ToastActions } from '../core/bound_actions.js'
 
 /**
- * The toasts of the Toaster with the given name, or of the unnamed Toaster
- * without one (`closing` ones included, for exit animations; the queued ones
- * are only counted in `state.queued`), and the functions that manage them:
- * for a Toaster with markup of your own. `state` is the whole store, every
- * Toaster's toasts.
+ * The toasts of the named Toaster (the unnamed one without a name) and the
+ * functions that manage them, for a Toaster with markup of your own.
+ * `closing` toasts are included for exit animations; queued ones are only
+ * counted in `state.queued`. `state` is the whole store.
  */
 export function useToasts(
   name?: string | null
@@ -31,8 +30,7 @@ export function useToasts(
     () => state.toasts.filter((item) => item.toaster === own),
     [state.toasts, own]
   )
-  // Markup of your own shows these toasts: the store must not warn that
-  // nothing shows them.
+  // Your own markup shows these toasts: the store must not warn that none does.
   useLayoutEffect(() => attachToaster(toast, own), [toast, own])
   return { toasts, state, ...toastActionsOf(stores) }
 }

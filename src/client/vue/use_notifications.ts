@@ -25,18 +25,14 @@ export type { InboxActions, InboxSharedActions, InboxViewActions } from '../core
 
 export interface UseNotificationsOptions {
   /**
-   * Which list to read; created on first use, released when the last
-   * component reading it unmounts. Defaults to `'default'` (never released).
-   * A ref or a getter follows a view that changes.
+   * Which list to read; created on first use and released when its last reader unmounts. A ref or
+   * getter follows a changing view. Defaults to `'default'` (never released).
    */
   view?: MaybeRefOrGetter<string | undefined>
   /**
-   * Where the view starts when nothing renders it yet: its scope, and the
-   * first page the server rendered (`inbox.page()`). It is also what the
-   * server renders, and what the browser's hydration renders, so both agree
-   * (with `NotificationsProvider` for the shared state). Ignored once the
-   * view is rendered or loaded. A ref or a getter is read when a view
-   * starts, so it follows a `view` that changes.
+   * The view's scope and first page (`inbox.page()`), used while nothing renders it yet so the
+   * server and the hydration agree. Ignored once the view is rendered or loaded. A ref or getter
+   * is allowed.
    */
   initial?: MaybeRefOrGetter<InboxViewInitial | undefined>
 }
@@ -47,27 +43,23 @@ export type UseNotifications = {
 } & InboxActions
 
 /**
- * The inbox state and its actions: what every list shares (counts, config,
- * `actionError`) merged with one list (`'default'` unless `view` names
- * another). `error` is that list's load error. Each field is a read-only
- * ref (`counts.value.unread` in a script, `counts.unread` in a template
- * after destructuring); the actions are plain functions.
+ * The inbox state and its actions: what every list shares (counts, config, `actionError`) merged
+ * with one list (`'default'` unless `view` names another). `error` is that list's load error.
+ * Fields are read-only refs; actions are plain functions.
  */
 export function useNotifications(opts: UseNotificationsOptions = {}): UseNotifications {
   inSetup('useNotifications')
   const client = useClient()
   const inbox = computed(() => client.stores.value.inbox)
   const name = computed(() => toValue(opts.view) ?? DEFAULT_VIEW)
-  // Idempotent: the view is created on first use and kept by name; again
-  // after a `<KeepAlive>` activation (`useInboxView`).
+  // Idempotent: the view is created on first use and kept by name.
   const view = useInboxView(client, () => name.value)
   const scoped = inject(VIEW_INITIAL, null)
   const initialOf = (current: string) =>
     toValue(opts.initial) ?? (scoped?.view === current ? scoped.initial : undefined)
   const fromServer = startsFromServer()
-  // Before the first read, so the browser's first render (the hydration
-  // included) starts where the server's did. A no-op once anything renders
-  // the view; never on the server, whose stores outlive the request.
+  // Before the first read, so the hydration starts where the server did. A no-op once the view
+  // renders; never on the server, whose stores outlive the request.
   let hydrating = useFirstRender()
   watch(
     view,
@@ -106,10 +98,7 @@ export function useNotifications(opts: UseNotificationsOptions = {}): UseNotific
   }
 }
 
-/**
- * Internal (components): the shared state, with the provider's snapshot
- * (`NotificationsProvider`) as the first render's under it.
- */
+/** Internal (components): the shared state, with the provider's snapshot as the first render's. */
 export function useSharedState(
   stores: Readonly<ShallowRef<ClientStores>>
 ): Readonly<ShallowRef<InboxSharedState>> {

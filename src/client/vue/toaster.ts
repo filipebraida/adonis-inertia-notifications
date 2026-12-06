@@ -53,10 +53,9 @@ export interface ToastRenderHelpers {
   /** Closes the toast, as its dismiss button does. */
   dismiss: () => void
   /**
-   * Runs one of its actions through the URL rule, then closes it unless the
-   * action has `keepOpen`. Pass the click event: a modified or non-primary
-   * click on a link (new tab, new window) is left to the browser and runs
-   * nothing; a plain click is prevented and runs it.
+   * Runs one of its actions through the URL rule, then closes the toast unless the action has
+   * `keepOpen`. Pass the click event: a modified or non-primary click on a link is left to the
+   * browser; a plain click is prevented and runs the action.
    */
   runAction: (index: number, event?: ActionClick) => void
 }
@@ -133,8 +132,7 @@ function typeIcon(
   // The store keeps only rooted paths and http(s) urls as images.
   if (toast.image) return h('img', { src: toast.image, alt: '', class: styles.imageClass })
 
-  // The toast's own icon is a name, never a url: from the props or a
-  // resolver, else a built-in icon of that name.
+  // The toast's own icon is a name, never a url.
   if (toast.icon) {
     const custom = customIconNode(toast.icon, 'toast', icons, resolver, styles.typeIconClass)
     if (custom !== undefined) return custom
@@ -162,13 +160,10 @@ function typeIcon(
 }
 
 /**
- * Shows the toasts. Render one in a persistent layout; several with
- * different `name`s each show the toasts sent to them.
- *
- * Nothing renders on the server or before it is mounted: the toasts render,
- * through a `Teleport`, into an element of their own that the controller
- * may move into an open modal dialog. The `toast` slot replaces the content
- * of each toast (`{ toast, helpers }`), the `icon` slot its icon (`{ toast }`).
+ * Shows the toasts. Render one in a persistent layout; several with different `name`s each show
+ * the toasts sent to them. Nothing renders on the server or before mount. Toasts render through a
+ * `Teleport` into an element the controller may move into an open modal dialog. The `toast` slot
+ * replaces each toast's content (`{ toast, helpers }`), the `icon` slot its icon (`{ toast }`).
  */
 export const Toaster = defineComponent({
   name: 'Toaster',
@@ -199,18 +194,16 @@ export const Toaster = defineComponent({
     toast?: (props: { toast: VisibleToast; helpers: ToastRenderHelpers }) => VNode[]
     icon?: (props: { toast: VisibleToast }) => VNode[]
   }>,
-  // The root is a Teleport: an app's `class` and other attributes go on the
-  // region itself.
+  // The root is a Teleport: an app's `class` and attributes go on the region.
   inheritAttrs: false,
   setup(props, { slots, attrs }) {
     const client = useClient()
-    // The current client's: a new client (hot reload) takes over while mounted.
+    // The current client's (a new one after a hot reload).
     const current = computed(() => client.stores.value.toast)
     const api: ToastApi = new Proxy({} as ToastApi, {
       get: (_, key) => Reflect.get(current.value, key),
     })
-    // This Toaster's own texts, then the provider's (`NotificationsProvider`
-    // `labels`), then the global translations.
+    // Its own texts, then the provider's, then the global translations.
     const { labels: providedTable } = useNotificationLabels()
     const translate = useTranslate()
     const labels = computed<ToasterLabels>(() => {
@@ -243,7 +236,7 @@ export const Toaster = defineComponent({
             className: 'notifications-toaster-host',
           })
 
-    // An empty name is the unnamed Toaster, as `toaster: ''` is no name either.
+    // An empty name is the unnamed Toaster.
     const ownName = computed(() => props.name || null)
     const settings = (): ToasterSettings => ({
       position: props.position,
@@ -259,8 +252,7 @@ export const Toaster = defineComponent({
     })
     const controller = createToasterController(api, () => host, settings)
 
-    // One ref callback per toast, kept across renders, so Vue does not
-    // detach and re-attach every toast element on each render.
+    // One ref callback per toast, kept across renders so Vue does not re-attach elements.
     const refs = new Map<string, (el: unknown) => void>()
     const refFor = (id: string) => {
       let fn = refs.get(id)
@@ -271,9 +263,8 @@ export const Toaster = defineComponent({
       return fn
     }
 
-    // While in the page: from the mount (or an activation under
-    // `<KeepAlive>`) to the unmount (or a deactivation), so a kept Toaster
-    // leaves no host, hotkey or name claim behind.
+    // While in the page (mount or `<KeepAlive>` activation to unmount or deactivation), so a kept
+    // Toaster leaves no host, hotkey or name claim behind.
     whileActive(() => {
       // Lets the store warn about toasts sent to a name no Toaster shows.
       const stopAttach = watch(
@@ -291,7 +282,6 @@ export const Toaster = defineComponent({
         host.remove()
       }
     })
-    // The controller lays out, observes and announces what was rendered.
     onUpdated(() => {
       for (const id of refs.keys()) {
         if (!state.value.toasts.some((toast) => toast.id === id)) refs.delete(id)
@@ -382,8 +372,8 @@ export const Toaster = defineComponent({
                 key: index,
                 action,
                 index,
-                // A locked toast (its notification runs an action in the
-                // panel) shows every action disabled, with none busy.
+                // A locked toast (its notification runs an action in the panel) shows every action
+                // disabled, none busy.
                 pending: toast.pendingAction ?? (toast.locked ? -1 : null),
                 attributes: { 'data-toast-action': '' },
                 className: cn(

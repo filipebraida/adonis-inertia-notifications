@@ -1,7 +1,7 @@
-// Adapted from inertiaui/notifications (vue/src/SelectionBar.vue, react/src/SelectionBar.tsx), MIT, © Protone Media B.V.
-// The twin of `react/selection_bar.tsx`: the same markup, classes and names
-// over the same core (`ui/inbox_item.ts`, `ui/snooze_menu.ts`);
-// `v-model:selected` and the `done` event in place of `onChange`/`onDone`.
+// Adapted from inertiaui/notifications (vue/src/SelectionBar.vue, react/src/SelectionBar.tsx), MIT,
+// © Protone Media B.V.
+// The twin of `react/selection_bar.tsx` over the same core; `v-model:selected` and `done` replace
+// `onChange` and `onDone`.
 import {
   computed,
   defineComponent,
@@ -42,8 +42,8 @@ export interface SelectionBarProps {
   /** The view whose loaded items the bar selects and acts on. */
   'view': string
   /**
-   * The ids of the selected items (`v-model:selected`, such as
-   * `useSelection(view).selected`); ids the view no longer lists are ignored.
+   * The ids of the selected items (`v-model:selected`, e.g. `useSelection(view).selected`); ids
+   * the view no longer lists are ignored.
    */
   'selected': ReadonlySet<string> | readonly string[]
   /** Texts of the bar, and of its snooze times (`snoozeUntil`, `snoozeLaterToday`…). */
@@ -58,9 +58,8 @@ export interface SelectionBarProps {
     >
   'classes'?: InboxHeaderClasses & { action?: string }
   /**
-   * Icons by name, replacing the built-in `read`, `unread`, `snooze`,
-   * `unsnooze`, `archive`, `unarchive`, `delete` and `dismiss`: Vue
-   * components or VNodes.
+   * Icons by name, replacing the built-in `read`, `unread`, `snooze`, `unsnooze`, `archive`,
+   * `unarchive`, `delete` and `dismiss`.
    */
   'icons'?: Readonly<Record<string, IconValue>>
   'iconResolver'?: VueIconResolver | null
@@ -68,17 +67,12 @@ export interface SelectionBarProps {
   'snooze'?: (now: Date) => SnoozeOption[]
   /** The locale of the snooze times; the provider's, else the browser's. */
   'locale'?: string
-  /**
-   * The listener of `update:selected` (`v-model:selected`), as `h()` takes
-   * it: the new selection, every loaded item or none (after a batch, or the
-   * clear button).
-   */
+  /** Listener of `update:selected`: the new selection, every loaded item or none. */
   'onUpdate:selected'?: (selected: string[]) => void
   /**
-   * The listener of the `done` event (`@done`): the bar emptied the
-   * selection (`batch` after a batch action, `clear` after the clear button
-   * or unchecking "select all"). The bar then unmounts with the button that
-   * had focus: move focus to the list here, or it falls to the page.
+   * Listener of `done`: the bar emptied the selection (`batch` after a batch action, `clear` after
+   * the clear button or unchecking select-all). The bar then unmounts with the focused button, so
+   * move focus to the list here.
    */
   'onDone'?: (reason: 'batch' | 'clear') => void
 }
@@ -103,14 +97,10 @@ const BATCH_LABELS = {
 } as const satisfies Record<BatchControl, keyof SelectionBarLabels>
 
 /**
- * The bar below a list while items are selected: the select-all checkbox
- * (indeterminate on a partial selection; it covers the items the view has
- * loaded), the number selected, a button per batch action the server
- * allows and one that clears the selection. Snooze opens its times below
- * the bar; choosing one snoozes the selection. A batch clears the
- * selection. Renders nothing while nothing is selected, or when the app
- * turned `selectable` off. Presentational: the selection lives with the
- * caller (`v-model:selected`, such as `useSelection`).
+ * The bar below a list while items are selected: the select-all checkbox (indeterminate on a
+ * partial selection), the count, a button per batch action the server allows, and a clear button.
+ * Snooze opens its times below the bar. Renders nothing while nothing is selected or `selectable`
+ * is off. The selection lives with the caller (`v-model:selected`).
  */
 export const SelectionBar = defineComponent({
   name: 'SelectionBar',
@@ -134,8 +124,8 @@ export const SelectionBar = defineComponent({
     'update:selected': (_selected: string[]) => true,
     'done': (_reason: 'batch' | 'clear') => true,
   },
-  // The bar and its snooze times are siblings (a fragment, as in React):
-  // an app's `class` and other attributes go on the bar itself.
+  // The bar and its snooze times are siblings (a fragment): an app's `class` and attributes go on
+  // the bar.
   inheritAttrs: false,
   setup(props, { emit, attrs }) {
     const state = useNotifications({ view: () => props.view })
@@ -168,8 +158,7 @@ export const SelectionBar = defineComponent({
       emit('done', 'clear')
     }
 
-    // The snooze times while they show below the bar, counted from when they
-    // opened (`createSnoozeMenu`; not exclusive: an item's times stay open).
+    // The snooze times while shown below the bar, counted from when they opened.
     const menuState = shallowRef<SnoozeMenuState>({ options: null, updated: false })
     const menu = createSnoozeMenu({
       times: (at) => (props.snooze ? props.snooze(at) : snoozeOptions(snoozeLabels.value, at)),
@@ -183,7 +172,6 @@ export const SelectionBar = defineComponent({
       focusOnChoose: false,
     })
     menuState.value = menu.state()
-    // The times leave with the selection (and with snoozing), before the render.
     const offered = computed(() => shown.value && controls.value.includes('snooze'))
     watch([offered, () => menuState.value.options], ([isOffered]) => {
       if (!isOffered && menu.state().options) menu.close()
@@ -195,7 +183,7 @@ export const SelectionBar = defineComponent({
     }
     onMounted(afterRender)
     onUpdated(afterRender)
-    // Unmounted or deactivated (`<KeepAlive>`): the times close, as an item's do.
+    // Unmounted or deactivated: the times close.
     whileActive(() => () => {
       menu.close()
       menu.dispose()
@@ -224,8 +212,7 @@ export const SelectionBar = defineComponent({
           'aria-label': t('selection'),
           'data-inbox-selection': '',
           'ref': barElement,
-          // Focusable from code only: it takes the focus when the snooze times
-          // close under it and their button left too.
+          // Focusable from code only: takes focus when the snooze times close under it.
           'tabindex': -1,
           'class': cn(styles.selectionBarClass, classes.selection),
         }),

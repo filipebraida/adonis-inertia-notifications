@@ -1,8 +1,7 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationPreferences.vue, react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
-// The twin of `react/notification_preferences.tsx`: the same markup,
-// classes and names over the same core (`ui/preferences.ts`,
-// `ui/push_device.ts`, the preferences and push stores); slots in place of
-// the render props.
+// Adapted from inertiaui/notifications (vue/src/NotificationPreferences.vue,
+// react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// The twin of `react/notification_preferences.tsx` over the same core; slots replace the render
+// props.
 import {
   computed,
   defineComponent,
@@ -58,35 +57,31 @@ import { useClient, whileActive } from './use_store.js'
 
 export interface NotificationPreferencesProps {
   /**
-   * The table the page already has (the answer of `GET /preferences`, passed
-   * as a page prop): rendered on the server and on the first render in the
-   * browser, so the page starts with the table instead of a spinner. The
-   * current table loads after mount all the same.
+   * The table the page already has (the `GET /preferences` answer, passed as a page prop):
+   * rendered on the server and on the first browser render, so the page starts with the table. The
+   * current table loads after mount anyway.
    */
   initial?: PreferencesResponse | null
   /**
-   * Texts, in place of the `inbox_preferences_*` translations (`{category}`
-   * and `{channel}` are replaced), and of the `inbox_push_*` ones for the
-   * push control.
+   * Texts, in place of the `inbox_preferences_*` translations (`{category}` and `{channel}` are
+   * replaced) and the `inbox_push_*` ones.
    */
   labels?: PreferencesLabels & PushLabels
   /**
-   * Texts of the notification hours editor below the table, in place of
-   * the `inbox_preferences_hours*` translations (apart, as both have a
-   * `title`).
+   * Texts of the notification hours editor below the table, in place of the
+   * `inbox_preferences_hours*` translations.
    */
   hoursLabels?: NotificationHoursLabels
   /**
-   * `false` leaves out the notification hours editor the table shows below
-   * it (with `notificationHours`), for a page that places
+   * `false` leaves out the hours editor shown below the table, for a page that places
    * `<NotificationHoursEditor>` itself. On by default.
    */
   hoursEditor?: boolean
   /** Class names added to the parts of the component. */
   classes?: PreferencesClasses
   /**
-   * The locale of the component's dates: when each of the user's other
-   * push devices was last active. The provider's when left out.
+   * The locale of the dates of the user's other push devices (when last active). The provider's
+   * when left out.
    */
   locale?: string
 }
@@ -100,8 +95,8 @@ export interface PushDevicesProps {
    */
   classes?: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
   /**
-   * The locale of when each of the user's other devices was last active.
-   * The provider's when left out.
+   * The locale of the dates of the user's other devices (when last active). The provider's when
+   * left out.
    */
   locale?: string
 }
@@ -127,10 +122,9 @@ const onServer = () => typeof window === 'undefined'
 const LABEL_KEYS = { ...PREFERENCES_LABEL_KEYS, ...PUSH_LABEL_KEYS }
 
 /**
- * Web push on this device: what it is, a button that turns it on or off,
- * and the user's other devices with a button that removes each. Nothing
- * while the app sends no pushes or the browser has no web push, and
- * nothing on the server or while hydrating: the state is the browser's.
+ * Web push on this device: what it is, a button that turns it on or off, and the user's other
+ * devices with a button that removes each. Nothing renders without push (app or browser), on the
+ * server, or while hydrating.
  */
 const PushDeviceControl = defineComponent({
   name: 'NotificationsPushDeviceControl',
@@ -165,12 +159,9 @@ const PushDeviceControl = defineComponent({
       )
     )
 
-    // The live region tells a change made while the page is open, never the
-    // state the page arrived with: the first one seen (once mounted) is
-    // only remembered. A new announcer at each activation, so a return from
-    // `<KeepAlive>` says nothing of what changed while away (as a remount):
-    // the state it comes back to is remembered once the activation settled
-    // (the refs read the stores again during it), never announced.
+    // The live region tells a change made while the page is open, never the state it arrived with.
+    // A new announcer per activation, so a `<KeepAlive>` return says nothing of changes while
+    // away.
     const announcement = ref('')
     whileActive(() => {
       const announcer = createChangeAnnouncer()
@@ -183,10 +174,8 @@ const PushDeviceControl = defineComponent({
       return stop
     })
 
-    // "Active 5 minutes ago", against the store's estimate of the server's
-    // clock, read again each minute (the minute clock, paused in a hidden
-    // tab and read again when it shows). The list loads after mount and
-    // never renders on the server.
+    // "Active 5 minutes ago", against the store's estimate of the server's clock, read each minute
+    // (the minute clock). The list loads after mount and never renders on the server.
     const visible = usePageVisible()
     const minute = useMinuteClock(() => shown.value && visible.value)
     const others = computed(() => {
@@ -381,13 +370,10 @@ const PushDeviceControl = defineComponent({
 })
 
 /**
- * Web push on this device, on its own: what it is, the button that turns it
- * on or off, and the user's other devices with a button that removes each.
- * What `<NotificationPreferences>` shows below its table, for an app that
- * wants it elsewhere. Renders nothing while the app sends no pushes (no
- * `push` in the shared prop) or the browser has no web push, and nothing
- * on the server or while hydrating (the browser's state is the browser's).
- * An app's class and attributes go on the section.
+ * Web push on this device, on its own: what `<NotificationPreferences>` shows below its table, for
+ * an app that wants it elsewhere. Renders nothing without push (no `push` in the shared prop, or
+ * no browser support), on the server, or while hydrating. An app's class and attributes go on the
+ * section.
  */
 export const PushDevices = defineComponent({
   name: 'PushDevices',
@@ -412,12 +398,10 @@ export const PushDevices = defineComponent({
 })
 
 /**
- * A table of the notification categories, with a switch per channel, each
- * saved as the user changes it (and put back, with an error toast, when it
- * cannot be), and the device section of web push below it. With web push
- * on and preferences off, the device section alone; with both off,
- * nothing. Slots `category`, `group`, `channel` and `empty` replace those
- * parts. An app's class and attributes go on the root.
+ * A table of the notification categories with a switch per channel, each saved as it changes (and
+ * put back with an error toast when it cannot be), and the web push device section below it. With
+ * preferences off, the device section alone; with both off, nothing. Slots `category`, `group`,
+ * `channel` and `empty` replace those parts. An app's class and attributes go on the root.
  */
 export const NotificationPreferences = defineComponent({
   name: 'NotificationPreferences',
@@ -536,9 +520,8 @@ export const NotificationPreferences = defineComponent({
         ])
       }
 
-      // The notification hours editor, below the table (or the "empty"
-      // text), only while the table has `notificationHours` and the page
-      // did not leave it out (`:hours-editor="false"`).
+      // The hours editor, below the table (or the "empty" text), only while the table has
+      // `notificationHours` and `:hours-editor` is not `false`.
       const hoursData = preferences.data.value
       const hoursEditor =
         props.hoursEditor && hoursData?.notificationHours

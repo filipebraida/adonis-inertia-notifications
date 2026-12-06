@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx), MIT, © Protone Media
+// B.V.
 import {
   useCallback,
   useId,
@@ -100,10 +101,8 @@ export interface NotificationCenterBadgeProps {
 }
 
 /**
- * What `renderHeader` receives: everything the header row (the title, "Mark
- * all as read" and the "More actions" menu) needs, plus `close()`. Only
- * that row is replaced: the tabs and the category chips stay below it.
- * Give your heading `id={titleId}`: it names the panel and its tab list.
+ * What `renderHeader` receives: everything the header row needs, plus
+ * `close()`. Give your heading `id={titleId}`: it names the panel.
  */
 export interface NotificationCenterHeaderProps extends InboxHeaderRenderProps {
   close(): void
@@ -117,12 +116,10 @@ export interface NotificationCenterFooterProps {
 
 export interface NotificationCenterProps extends InboxListRenderProps {
   /**
-   * The view the panel reads (its list, tab, pages, held arrivals and seen
-   * tracking). Defaults to `center`. Two bells on the same view share all
-   * of that on purpose: the same component rendered twice (a header and a
-   * sidebar) shows one list, loaded once. Give each its own view when they
-   * must not follow each other, such as a mobile and a desktop header
-   * mounted together: `<NotificationCenter view="mobile" />`.
+   * The view the panel reads (its list, tab, pages and seen tracking).
+   * Defaults to `center`. Two bells on the same view share all of it. Give
+   * each its own view when they must not follow each other, such as a
+   * mobile and a desktop header: `<NotificationCenter view="mobile" />`.
    */
   view?: string
   /** The url of the page with every notification: the panel's footer links to it. */
@@ -147,11 +144,7 @@ export interface NotificationCenterProps extends InboxListRenderProps {
   classes?: NotificationCenterClasses
   /** Icons by name: for the items' `icon`, or replacing a built-in one (`bell`, `empty`, `spinner`…). */
   icons?: Readonly<Record<string, IconValue>>
-  /**
-   * Resolves the icons that `icons` does not have, in place of the global
-   * `setIconResolver()`. Keep it stable (a module function or `useCallback`):
-   * the items are memoized.
-   */
+  /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. Keep it stable. */
   iconResolver?: ReactIconResolver | null
   /** The locale of the relative times and the numbers; the browser's by default. */
   locale?: string
@@ -163,19 +156,13 @@ export interface NotificationCenterProps extends InboxListRenderProps {
   renderTrigger?: (props: NotificationCenterTriggerProps) => ReactNode
   /** Replaces the badge. */
   renderBadge?: (props: NotificationCenterBadgeProps) => ReactNode
-  /**
-   * Replaces the header row: the title, "Mark all as read" and the "More
-   * actions" menu. The tabs and the category chips stay below it.
-   */
+  /** Replaces the header row. The tabs and category chips stay below it. */
   renderHeader?: (props: NotificationCenterHeaderProps) => ReactNode
   /** Replaces the content of each tab of the built-in header. */
   renderTab?: (tab: InboxTabProps) => ReactNode
   /** Replaces the bottom of the panel, which links to `href` by default. */
   renderFooter?: (props: NotificationCenterFooterProps) => ReactNode
-  /**
-   * The snooze times the items and the selection bar offer, from the
-   * current time, in place of the built-in ones (`snoozeOptions`).
-   */
+  /** The snooze times the items and the selection bar offer, in place of the built-in ones. */
   snooze?: (now: Date) => SnoozeOption[]
 }
 
@@ -188,16 +175,12 @@ const NO_CLASSES: NotificationCenterClasses = {}
  * the unseen ones; an item counts as seen once it was in view in the panel
  * for a second. The panel (a `popover="auto"` dialog next to the bell, a
  * sheet on narrow screens) has the header (tabs, category chips, bulk
- * actions), the list (infinite scroll, a "N new" button for the arrivals
- * while scrolled), the selection bar and a link to `href`.
+ * actions), the list, the selection bar and a link to `href`.
  *
- * The bell renders on the server too. Inside `<NotificationsProvider>` it
- * renders the count of the page's inbox prop, badge and name included;
- * without it, the server renders the empty state (no badge) and the badge
- * shows once the page hydrated. Either way the markup matches. The panel
- * renders only in the browser, through a
- * portal into an element of its own that follows the bell into an open
- * modal dialog. Without the Popover API the bell is a link to `href`.
+ * The bell renders on the server too: inside `<NotificationsProvider>` with
+ * the page's count, otherwise without a badge until hydration. The panel
+ * renders only in the browser, in a portal that follows the bell into an
+ * open modal dialog. Without the Popover API the bell links to `href`.
  */
 export function NotificationCenter({
   view: viewName = DEFAULT_CENTER_VIEW,
@@ -237,10 +220,10 @@ export function NotificationCenter({
     () => true,
     () => false
   )
-  // Read after hydration, so the server's bell and the first client render agree.
+  // False on the server and during hydration, so both renders agree.
   const popover = useSyncExternalStore(subscribeNothing, supportsPopover, () => true)
-  // Created here, never placed by React: the controller appends it and
-  // moves it into a modal dialog around the bell. `null` on the server.
+  // Never placed by React: the controller appends it, and moves it into a modal dialog. `null` on
+  // the server.
   const [host] = useState(() =>
     typeof window === 'undefined' || typeof document === 'undefined'
       ? null
@@ -260,19 +243,16 @@ export function NotificationCenter({
   const visible = usePageVisible()
   const now = useMinuteClock(open && visible)
 
-  // Items are memoized: inline objects and handlers keep their identity.
-  // The texts: this bell's own, then the provider's, then the global ones.
+  // Items are memoized: keep these inputs stable.
   const labels = useLabels(useShallowStable(labelsProp), CENTER_LABEL_KEYS)
   const locale = useLocale(localeProp)
   const classes = useShallowStable(classesProp) ?? NO_CLASSES
   const icons = useShallowStable(iconsProp)
-  // Called while rendering, so passed as given (keep it stable): a wrapper
-  // reading a ref would lag one render behind. Only event handlers go
-  // through `useEventHandler`.
+  // Called while rendering, so not wrapped in `useEventHandler`: that would lag a render.
   const resolver = iconResolver
   const itemClick = useEventHandler(onItemClick)
   const action = useEventHandler(onAction)
-  // Called from clicks only: one stable function for the memoized items.
+  // Called from clicks only, so one stable function serves the memoized items.
   const snooze = useEventHandler(snoozeProp)
 
   const trigger = useRef<HTMLElement | null>(null)
@@ -289,9 +269,8 @@ export function NotificationCenter({
     latest.current = { state, selection, onOpenChange, placement, stores }
   })
 
-  // The arrival toasts' hold while this panel is open, and its claim on
-  // failed actions: the open panel's banner tells them, so no toast does.
-  // It reads the latest render's list, and its inbox at each opening.
+  // While open, the panel holds arrival toasts and claims failed actions:
+  // its banner tells them instead.
   const [session] = useState(() =>
     createCenterSession({
       get inbox() {
@@ -409,12 +388,9 @@ export function NotificationCenter({
     if (controller.handleKeydown(event.nativeEvent)) event.stopPropagation()
   }
 
-  // ---- the bell -----------------------------------------------------------
-
   const badgeCount = state.counts[count]
-  // "Paused" on the first render is the server's (its snapshot judges the
-  // pause by the counts' stamp), so a pause that ended before hydration
-  // leaves only after it; the store's timer ends it on time afterwards.
+  // The first render uses the server's snapshot, so a pause that ended before hydration clears
+  // afterwards.
   const paused = state.pausedUntil !== null
   const bellName = bellLabel(state.counts, {
     count,
@@ -505,8 +481,6 @@ export function NotificationCenter({
     )
   }
 
-  // ---- the panel ----------------------------------------------------------
-
   const scope: InboxScope = { filter: state.filter, tab: state.tab, category: state.category }
   const header = (
     <InboxHeader
@@ -535,7 +509,7 @@ export function NotificationCenter({
           data-inbox-view-all=""
           className={cn(styles.footerClass, classes.footer)}
           onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            // A plain click visits through Inertia; a modified one is the browser's.
+            // A modified click is the browser's.
             if (event.defaultPrevented || isModifiedClick(event)) return
             event.preventDefault()
             stores.bindings.visit(href, {})

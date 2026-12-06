@@ -66,10 +66,7 @@ export type {
   InboxListErrorProps as NotificationListErrorProps,
 } from './inbox_list.js'
 
-/**
- * Texts of the list page, in place of the `inbox_*` translations: its
- * header, its list and day headings, its items and its selection bar.
- */
+/** Texts of the list page, in place of the `inbox_*` translations. */
 export type NotificationListLabels = Omit<NotificationCenterLabels, 'bell' | 'bellNew' | 'viewAll'>
 
 export interface NotificationListProps extends InboxListRenderProps {
@@ -77,10 +74,8 @@ export interface NotificationListProps extends InboxListRenderProps {
   view?: string
   /**
    * Reads the tab and category from the url (`?filter=`, `?tab=`,
-   * `?category=`) and writes them back as they change, without a request: a
-   * tab or chip adds a history entry, back and forward come back to it.
-   * Defaults to true. Off, the url is left alone and the list starts on
-   * `initial`'s scope, or the view's.
+   * `?category=`) and writes them back as they change, without a request.
+   * Defaults to true. Off, the url is left alone.
    */
   syncUrl?: boolean
   /** The cursor parameter of the url, which a link to another tab leaves out. Defaults to `cursor` (`inbox.page()`'s). */
@@ -90,21 +85,17 @@ export interface NotificationListProps extends InboxListRenderProps {
   /** How far below the window (or the scroller), in pixels, the end of the list starts the next page. Defaults to 250. */
   buffer?: number
   /**
-   * What scrolls the list, when the list should not find it by itself:
-   * a function that returns the element (`() => ref.current`,
-   * `() => document.querySelector('#content')`), or `null` for the window.
-   * Asked each time it matters, so it may answer `null` until the element
-   * exists. Without it the list uses its nearest ancestor that really
-   * scrolls (it clips and its content overflows it), else the window. Keep
-   * it stable (a module function or `useCallback`).
+   * What scrolls the list, when it should not find it by itself: a function
+   * that returns the element (`() => ref.current`), or `null` for the
+   * window. It may answer `null` until the element exists. Without it the
+   * list uses its nearest scrolling ancestor, else the window. Keep it stable.
    */
   scrollRoot?: () => HTMLElement | null
   /** Headings by day: Today, Yesterday, then the date. Defaults to true. */
   groupByDay?: boolean
   /**
-   * The time zone of the days. Defaults to the browser's, once the page
-   * hydrated; a server render (and the hydration) groups in UTC unless it
-   * is given, so pass the user's when the server knows it.
+   * The time zone of the days. Defaults to the browser's once hydrated; the
+   * server render groups in UTC unless given, so pass the user's if known.
    */
   timeZone?: string
   /** Show the items with the same `group` key as one, with a toggle for the others. Defaults to true. */
@@ -114,12 +105,10 @@ export interface NotificationListProps extends InboxListRenderProps {
   /** The locale of the relative times, the dates and the numbers; the browser's by default. */
   locale?: string
   /**
-   * The first page as the server rendered it (`inbox.page()`): shown at
-   * once, server-rendered. Not loaded again on the first page load, nor on
-   * a visit the server just answered (its inbox prop carries the rows'
-   * `revision`); a page restored from history or the prefetch cache, or a
-   * list mounted any other way, shows them and reloads once in the
-   * background. Taken only when its scope is the url's.
+   * The first page as the server rendered it (`inbox.page()`). Not loaded
+   * again on the first page load or on a visit the server just answered;
+   * otherwise it shows and reloads once in the background. Used only when
+   * its scope is the url's.
    */
   initial?: NotificationListInitial | null
   labels?: NotificationListLabels
@@ -136,10 +125,7 @@ export interface NotificationListProps extends InboxListRenderProps {
   renderHeader?: (props: InboxHeaderRenderProps) => ReactNode
   /** Replaces the content of each tab. */
   renderTab?: (tab: InboxTabProps) => ReactNode
-  /**
-   * The snooze times the items and the selection bar offer, from the
-   * current time, in place of the built-in ones (`snoozeOptions`).
-   */
+  /** The snooze times the items and the selection bar offer, in place of the built-in ones. */
   snooze?: (now: Date) => SnoozeOption[]
 }
 
@@ -147,19 +133,16 @@ const subscribeNothing = () => () => {}
 
 const NO_CLASSES: NotificationListClasses = {}
 
-/** The scope a url asks for, as is (before the config says what exists). */
 /**
  * Every notification on a page of its own: the header (tabs and category
- * chips as links, "Mark all as read", "Archive all"), the list with day
- * headings and infinite scroll (or a "Load more" button), a "N new" button
- * for what arrives while the page is scrolled down, and a selection bar
- * that stays at the bottom of the window.
+ * chips as links, bulk actions), the list with day headings and infinite
+ * scroll (or a "Load more" button), a "N new" button for arrivals, and a
+ * selection bar at the bottom of the window.
  *
- * The list comes from the client's store (the inbox's JSON routes), so
- * actions and real-time changes show at once; the tab and category live in
- * the url, which changes without a request. With `NotificationsProvider`
- * the server renders the header with every tab and the right one current,
- * and with `initial` the first page too.
+ * The list comes from the client's store, so actions and real-time changes
+ * show at once; the tab and category live in the url. With
+ * `NotificationsProvider` the server renders the header, and with `initial`
+ * the first page too.
  */
 export function NotificationList({
   view: viewName = 'page',
@@ -198,25 +181,21 @@ export function NotificationList({
   )
   const shared = useSharedState(stores)
 
-  // The page's url: the provider's on the server and while hydrating (what
-  // the server rendered from), the address bar after, or the url this list
-  // just wrote (`pageUrl`).
+  // The provider's url on the server and while hydrating, then the address bar or the url this list
+  // wrote.
   const [written, setWritten] = useState<WrittenUrl | null>(null)
   const location = hydrated ? locationUrl() : undefined
   const url = pageUrl(location, snapshot?.url, written)
 
-  // Once the address bar left where it was, the written url has served:
-  // a later visit back to that address (`preserveState`) is the page's.
+  // Once the address bar moves on, a later visit back to that address is the page's.
   useEffect(() => {
     if (writtenServed(written, location)) setWritten(null)
   }, [written, location])
 
-  // Where the view starts: the url's scope, with the server's first page
-  // when it is of that scope (`listPageStart`).
+  // The view starts on the url's scope, with the server's first page if it matches.
   const start = listPageStart({ given: initialProp, url, syncUrl, pageName, shared })
   const { wanted, wantedKey } = start
-  // The scope by value, the page by identity: an inline `initial` object
-  // does not start the view over.
+  // The scope by value, the page by identity: an inline `initial` does not restart the view.
   const initial = useMemo(() => start.initial, [start.key, start.items])
   const scoped = useMemo(() => (initial ? { view: viewName, initial } : null), [viewName, initial])
 
@@ -225,38 +204,32 @@ export function NotificationList({
   const { inbox, bindings } = stores
   const view = inbox.view(viewName)
 
-  // Items are memoized: inline objects and handlers keep their identity.
-  // The texts: this list's own, then the provider's, then the global ones.
+  // Items are memoized: keep these inputs stable.
   const labels = useLabels(useShallowStable(labelsProp), CENTER_LABEL_KEYS)
   const locale = useLocale(localeProp)
   const classes = useShallowStable(classesProp) ?? NO_CLASSES
   const icons = useShallowStable(iconsProp)
   const itemClick = useEventHandler(onItemClick)
   const action = useEventHandler(onAction)
-  // Called from clicks only: one stable function for the memoized items.
+  // Called from clicks only, so one stable function serves the memoized items.
   const snooze = useEventHandler(snoozeProp)
 
   const id = useId()
   const ids = { list: `${id}-list`, tabs: `${id}-tab`, days: `${id}-day` }
 
-  // The time of the server render until hydrated: the provider's (the
-  // page's counts.at), else when this list first rendered.
-  // Without a provider, the store's counts (a client render) or the time
-  // this list first rendered: server-rendered rows need the provider.
+  // The time until hydrated: the provider's (`counts.at`), else the store's
+  // counts, else when this list first rendered.
   const [mountedAt] = useState(Date.now)
   const at = inbox.store.getSnapshot().counts.at
-  // Ticks while the page is in front: a hidden tab starts no timer, and
-  // reads the current time when it shows again.
+  // Ticks while the page is in front.
   const visible = usePageVisible()
   const now = useMinuteClock(visible, snapshot?.now ?? (at > 0 ? at : mountedAt))
   const zone = timeZone ?? snapshot?.timeZone ?? (hydrated ? browserZone() : 'UTC')
 
-  // The page has no inbox (its prop is missing, or the user logged out):
-  // nothing will load, so the list is empty rather than loading forever.
+  // No inbox (missing prop, or logged out): nothing will load, so show empty, not a spinner.
   const absent = state.inboxAbsent && !state.ready
-  // Worth a warning only when the page says nothing at all (the prop is
-  // missing: `shareInbox` not wired, a page outside the middleware). A
-  // `null` prop is the server saying nobody is signed in: nothing to fix.
+  // Warn only when the prop is missing (`shareInbox` not wired). A `null`
+  // prop means nobody is signed in.
   const missing = absent && !state.signedOut
   useEffect(() => {
     if (missing) warnInboxPropMissing(inbox)
@@ -273,11 +246,9 @@ export function NotificationList({
   useLayoutEffect(() => {
     latest.current = { syncUrl, pageName, scrollRoot, loadMore, buffer, sentinel }
   })
-  // The url, back and forward, the arrivals held while scrolled and the
-  // infinite scroll (`createListPageController`): one controller per view,
-  // inbox and bindings, held in state (a memo is a cache React may drop,
-  // and with it the controller's history flag). Creating one starts nothing,
-  // so a new one is made while rendering when they change.
+  // One controller per view, inbox and bindings, held in state: a memo
+  // could be dropped, and with it the controller's history flag. Creating
+  // one starts nothing.
   const create = () => ({
     view,
     inbox,
@@ -301,25 +272,15 @@ export function NotificationList({
   }
   const controller = current.controller
 
-  // ---- loading --------------------------------------------------------------
-
-  // Once the config is known, the view loads the url's scope unless it
-  // already shows (or loads) it. The header's fallback, which runs first,
-  // loads the same scope (`listScope`), so a stale link costs one request.
+  // Once the config is known, load the url's scope unless it already shows
+  // it. The header's fallback runs first and loads the same scope.
   const ready = state.ready
   useEffect(() => {
     controller.loadScope(wanted)
     // `wanted` changes with `wantedKey`.
   }, [ready, wantedKey, controller])
 
-  // Whether the given rows are current is the store's to decide (`prime`):
-  // kept on the first page load and when the server's page event for this
-  // visit follows with their revision, reloaded once in every other case.
-
-  // ---- the url --------------------------------------------------------------
-
-  // A click on a tab or chip (`navigated`) makes the next change of scope
-  // add a history entry; any other change replaces the current one.
+  // A click on a tab or chip makes the next scope change add a history entry; others replace it.
   const scopeKey = `${state.filter}|${state.tab ?? ''}|${state.category ?? ''}`
   useEffect(() => {
     if (!syncUrl || !hydrated) return
@@ -327,25 +288,18 @@ export function NotificationList({
     // Only a change of scope writes the url.
   }, [scopeKey, syncUrl, hydrated])
 
-  // Back and forward follow the url on the page's own path (`mount`).
+  // Back and forward follow the url on the page's own path.
   useEffect(() => controller.afterRender())
 
   const onNavigate = useCallback(() => controller.navigated(), [controller])
 
-  // ---- the window (or the app's scrolling box): arrivals, infinite scroll, seen
-
-  // Arrivals wait while the list's top is scrolled out of view, and failed
-  // actions are this page's to tell while it shows (`mount`).
+  // Arrivals wait while the top is scrolled away; failed actions are this page's to tell.
   useEffect(() => controller.mount(), [controller])
-  // A failed action's message is the inbox's (every list shows it): claimed
-  // while the page shows, cleared once it leaves; a change of `view` keeps it.
+  // Claimed while the page shows, cleared when it leaves; a change of `view` keeps it.
   useEffect(() => claimListErrors(inbox), [inbox])
 
-  // The end of the list in view (or `buffer` pixels below it) loads the
-  // next page. Watched again after each change, so a page that does not
-  // fill the window loads the next one too, and so the root follows the
-  // scroller (a box starts to scroll once the rows outgrow it); `loadMore`
-  // ignores a call while a page loads.
+  // Watched again after each change, so a page that does not fill the window
+  // loads the next one too, and the root follows the scroller.
   useLayoutEffect(
     () => controller.observeSentinel(),
     [
@@ -362,8 +316,7 @@ export function NotificationList({
 
   // A notification counts as seen once it was in the window for a second.
   const itemRef = useSeenTracking(inbox, () => null, hydrated)
-  // Rows that may hold changes missed while realtime was down are read
-  // again once the first of them scrolls into view.
+  // Rows that may hold changes missed while realtime was down are re-read once in view.
   useTailVerification(
     view,
     state.verifyFrom,
@@ -373,8 +326,6 @@ export function NotificationList({
     () => (root.current ? scrollerOf(root.current, latest.current.scrollRoot) : null),
     hydrated
   )
-
-  // ---- focus and keyboard ------------------------------------------------------
 
   useLayoutEffect(() => {
     const element = root.current

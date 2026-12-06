@@ -17,11 +17,7 @@ export interface TooltipProps {
   text: string
   /** The key that runs the control from the list, shown after the text. */
   shortcut?: string
-  /**
-   * One element, the control (a button). While the tooltip shows, it gets
-   * `aria-describedby` only when its `aria-label` does not already hold
-   * `text`.
-   */
+  /** The control (a button). It gets `aria-describedby` while the tooltip shows, unless its `aria-label` already holds `text`. */
   children: ReactElement<{ 'aria-describedby'?: string; 'aria-label'?: string; 'title'?: string }>
 }
 
@@ -30,12 +26,11 @@ const subscribeNothing = () => () => {}
 /**
  * Shows the name of an icon-only control, with its keyboard shortcut, on
  * hover and keyboard focus. The tooltip is a `popover="manual"` in the top
- * layer, so the panel's overflow never clips it. Without the Popover API (and on
- * the server, and until hydration), the control gets a `title` instead.
+ * layer, so the panel's overflow never clips it. Without the Popover API
+ * (and on the server), the control gets a `title` instead.
  */
 export function Tooltip({ text, shortcut, children }: TooltipProps) {
-  // Read after hydration only, so the server markup and the first client
-  // render agree.
+  // False on the server and during hydration, so both renders agree.
   const native = useSyncExternalStore(subscribeNothing, supportsPopover, () => false)
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -56,10 +51,8 @@ export function Tooltip({ text, shortcut, children }: TooltipProps) {
     if (open) controller.current?.mount()
   }, [open])
 
-  // As the reference: a control whose accessible name already holds the
-  // text (and whose aria-keyshortcuts holds the key) is not described by
-  // the tooltip, or screen readers would read it twice. Only a tooltip that
-  // adds to the name is referred to.
+  // A control whose accessible name already holds the text is not described
+  // by the tooltip, or screen readers would read it twice.
   const name = children.props['aria-label']
   const describes = !(typeof name === 'string' && name.includes(text))
   const own = children.props['aria-describedby']

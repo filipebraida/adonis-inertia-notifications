@@ -48,11 +48,9 @@ export interface ToastRenderHelpers {
   /** Closes the toast, as its dismiss button does. */
   dismiss: () => void
   /**
-   * Runs one of its actions through the URL rule, then closes it unless the
-   * action has `keepOpen`: `toast.runAction(id, index, event)` bound to this
-   * toast. Pass the click event: a modified or non-primary click on a link
-   * (new tab, new window) is left to the browser and runs nothing; a plain
-   * click is prevented and runs it.
+   * Runs one of its actions, then closes the toast unless the action has
+   * `keepOpen`. Pass the click event: a modified or non-primary click on a
+   * link is left to the browser and runs nothing.
    */
   runAction: (index: number, event?: ActionClick) => void
 }
@@ -132,7 +130,6 @@ const subscribeNothing = () => () => {}
 /**
  * An api that always calls the current client's, so the controller, created
  * once, follows a client replaced by HMR or a new `initNotifications()`.
- * Its functions close over their store, so forwarding them is enough.
  */
 function forwardingApi(ref: { current: ToastApi }): ToastApi {
   return new Proxy({} as ToastApi, {
@@ -152,8 +149,7 @@ function TypeIcon({
   // The store keeps only rooted paths and http(s) urls as images.
   if (toast.image) return <img src={toast.image} alt="" className={styles.imageClass} />
 
-  // The toast's own icon is a name, never a url: from the props or a
-  // resolver, else a built-in icon of that name.
+  // The toast's own icon is a name, never a url.
   if (toast.icon) {
     const custom = customIconNode(toast.icon, 'toast', icons, resolver, styles.typeIconClass)
     if (custom !== undefined) return <>{custom}</>
@@ -186,9 +182,8 @@ function TypeIcon({
  * Shows the toasts. Render one in a persistent layout; several with
  * different `name`s each show the toasts sent to them.
  *
- * Nothing renders on the server or during hydration: the toasts render,
- * through a portal, into an element of their own that the controller may
- * move into an open modal dialog.
+ * Nothing renders on the server or during hydration. The toasts render in
+ * a portal that the controller may move into an open modal dialog.
  */
 export function Toaster({
   position = 'bottom-right',
@@ -212,8 +207,6 @@ export function Toaster({
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
   const api = stores.toast
-  // This Toaster's own texts, then the provider's (`NotificationsProvider`
-  // `labels`), then the global translations.
   const provided = useNotificationLabels().labels
   const translate = useTranslate()
   const labels = useMemo<ToasterLabels>(() => {
@@ -239,8 +232,7 @@ export function Toaster({
     () => true,
     () => false
   )
-  // Created here, never placed by React: the controller moves it into
-  // modal dialogs and back. `null` on the server.
+  // Never placed by React: the controller moves it into modal dialogs and back. `null` on the server.
   const [host] = useState(() =>
     typeof window === 'undefined' || typeof document === 'undefined'
       ? null
@@ -271,9 +263,8 @@ export function Toaster({
   )
 
   // One ref callback per toast, kept across renders, so React does not
-  // detach and re-attach every toast element (and the controller re-observe
-  // it) on each render. Entries of toasts that are gone are pruned in the
-  // layout effect below, never during render.
+  // re-attach every toast element on each render. Pruned in the layout
+  // effect below, never during render.
   const refs = useRef(new Map<string, (el: HTMLElement | null) => void>())
   const refFor = (id: string) => {
     let ref = refs.current.get(id)
@@ -284,7 +275,7 @@ export function Toaster({
     return ref
   }
 
-  // The controller reads the latest props when it handles a key press or announces a toast.
+  // The controller reads the latest props on key presses and announcements.
   useLayoutEffect(() => {
     settings.current = currentSettings()
     apiRef.current = api
@@ -305,8 +296,7 @@ export function Toaster({
 
   // The controller lays out, observes and announces what this component rendered.
   useLayoutEffect(() => {
-    // Forget the callbacks of toasts that left the store. React still calls
-    // a removed element's own callback with null, so nothing is missed.
+    // Forget the callbacks of toasts that left the store.
     for (const id of refs.current.keys()) {
       if (!toasts.some((toast) => toast.id === id)) refs.current.delete(id)
     }
@@ -385,8 +375,7 @@ export function Toaster({
                   key={index}
                   action={action}
                   index={index}
-                  // A locked toast (its notification runs an action in the
-                  // panel) shows every action disabled, with none busy.
+                  // A locked toast (its action runs in the panel) shows every action disabled.
                   pending={toast.pendingAction ?? (toast.locked ? -1 : null)}
                   attributes={{ 'data-toast-action': '' }}
                   className={cn(

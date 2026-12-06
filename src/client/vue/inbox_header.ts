@@ -1,8 +1,7 @@
-// Adapted from inertiaui/notifications (vue/src/InboxHeader.vue, react/src/InboxHeader.tsx), MIT, © Protone Media B.V.
-// The twin of `react/inbox_header.tsx`: the same markup, classes, names and
-// keyboard over the same core (`ui/inbox_header.ts`, `ui/announcer.ts`,
-// the popover controller of `@inertiaui/vanilla`); the `tab` and `header`
-// slots in place of `renderTab` and `renderHeader`.
+// Adapted from inertiaui/notifications (vue/src/InboxHeader.vue, react/src/InboxHeader.tsx), MIT, ©
+// Protone Media B.V.
+// The twin of `react/inbox_header.tsx` over the same core; the `tab` and `header` slots replace
+// `renderTab` and `renderHeader`.
 import { createPopoverController, isRightToLeft, type PopoverController } from '@inertiaui/vanilla'
 import {
   computed,
@@ -54,11 +53,9 @@ import { useClient, whileActive } from './use_store.js'
 
 export interface InboxHeaderProps {
   /**
-   * `panel`: the panel's title, a tab list (`role="tablist"`) and category
-   * toggles, which switch the view in place. `page`: no title (the page has
-   * its own heading), and links with `aria-current`, so the tabs work
-   * without JavaScript and open in a new tab; a plain click switches the
-   * view in place and emits `navigate`.
+   * `panel`: the panel's title, a tab list and category toggles that switch the view in place.
+   * `page`: no title, and links with `aria-current`, so the tabs work without JavaScript and open
+   * in a new tab; a plain click switches the view in place and emits `navigate`.
    */
   variant: 'panel' | 'page'
   /** The id of the panel's title, which the panel's `aria-labelledby` and the tab list name. */
@@ -68,15 +65,13 @@ export interface InboxHeaderProps {
   /** The id of the list the panel's tabs control (`aria-controls`): render it as the `tabpanel`. */
   listId?: string
   /**
-   * The prefix of the tab ids (`inboxTabId(idPrefix, tab)`), so the parent
-   * can name its tabpanel after the selected tab. Defaults to an id of the
-   * header's own, which the parent cannot know.
+   * The prefix of the tab ids (`inboxTabId(idPrefix, tab)`), so the parent can name its tabpanel
+   * after the selected tab. Defaults to an id of the header's own.
    */
   idPrefix?: string
   /**
-   * The page's current url (such as `usePage().url`), whose other query
-   * parameters the page's links keep. Without it, the links are the query
-   * alone (`?filter=unread`).
+   * The page's current url (e.g. `usePage().url`), whose other query parameters the links keep.
+   * Without it, links are the query alone.
    */
   url?: string
   /** The cursor parameter of the page's url, left out of the links so the new list starts at its top. */
@@ -94,10 +89,8 @@ export interface InboxHeaderProps {
   icons?: Readonly<Record<string, IconValue>>
   iconResolver?: VueIconResolver | null
   /**
-   * The listener of the `navigate` event (`@navigate`), as `h()` takes it:
-   * a plain click on a page link switched the view in place, with the new
-   * scope and the link's href. Sync the address bar here (such as
-   * `history.replaceState` or an Inertia visit with `preserveState`).
+   * Listener of `navigate`: a plain click on a page link switched the view in place, with the new
+   * scope and the link's href. Sync the address bar here.
    */
   onNavigate?: (scope: InboxScope, href: string) => void
 }
@@ -113,9 +106,8 @@ export interface InboxHeaderRenderProps {
   /** The unread items of the shown tab or category, which `markAllRead()` changes. */
   unread: number
   /**
-   * Whether the built-in header offers "Mark all as read" (not in the
-   * archive or the Snoozed list). A custom row should show its own button
-   * only while it is true: `markAllRead()` does nothing otherwise.
+   * Whether the built-in header offers "Mark all as read" (not in the archive or Snoozed list). A
+   * custom row should show its own button only while this is true.
    */
   canMarkAllRead: boolean
   /** Marks the shown tab or category read; ignored while one is in flight, nothing is unread, or `canMarkAllRead` is false. */
@@ -150,13 +142,11 @@ export interface InboxHeaderPauseChoice extends PauseChoice {
 let warnedTitleId = false
 
 /**
- * The top of the notification center, which the panel and the list page
- * share: the panel's title, "Mark all as read", the "More actions" menu
- * with "Archive all" and the pause times, the tabs (All, Unread, Snoozed,
- * Archived and the configured ones, with their counts) and, when
- * `categoryFilter` is on, the category chips. Every change loads the view
- * with the new scope. Slots: `tab` (each tab's content) and `header` (the
- * header row; in the panel, give your heading `id={titleId}`).
+ * The top of the notification center, shared by the panel and the list page: title, "Mark all as
+ * read", the "More actions" menu ("Archive all", pause times), the tabs with their counts and,
+ * with `categoryFilter`, the category chips. Every change loads the view with the new scope.
+ * Slots: `tab` (each tab's content) and `header` (the header row; in the panel, give your heading
+ * `id={titleId}`).
  */
 export const InboxHeader = defineComponent({
   name: 'InboxHeader',
@@ -230,9 +220,8 @@ export const InboxHeader = defineComponent({
     const menuElement = ref<HTMLElement | null>(null)
     const headerElement = ref<HTMLElement | null>(null)
     const menuOpen = ref(false)
-    // A menu button: the arrow keys move between the items, and choosing one
-    // or pressing Escape closes it and focuses the button. Created on first
-    // use; it touches no DOM before.
+    // A menu button: arrow keys move between items; choosing one or pressing Escape closes it and
+    // focuses the button. Created on first use.
     let controller: PopoverController | null = null
     const menu = (): PopoverController =>
       (controller ??= createPopoverController({
@@ -259,16 +248,15 @@ export const InboxHeader = defineComponent({
       },
       { flush: 'post' }
     )
-    // The menu closes with the panel, and when it no longer offers anything:
-    // its button leaves, and the menu must not come back already open.
+    // The menu closes with the panel and when it offers nothing, so it never comes back open.
     watch([() => props.open, hasMenu], ([isOpen, offers]) => {
       if (isOpen && offers) return
       controller?.close(false)
       menuOpen.value = false
     })
 
-    // One "mark all as read" at a time per header; a request that settles
-    // after the header left touches nothing of it.
+    // One "mark all as read" at a time per header; a request that settles after the header left
+    // touches nothing.
     let marking = false
     let alive = true
     const markPending = ref(false)
@@ -305,12 +293,9 @@ export const InboxHeader = defineComponent({
       )
       warnWithoutTitle()
     })
-    // The live region tells a pause changed while the header is in the page,
-    // never the state it arrived with. A new announcer at each activation, so
-    // a return from `<KeepAlive>` says nothing of what changed while away (as
-    // a remount): the state it comes back to is remembered at once (the
-    // refs read the stores again in their own activation hooks, which run
-    // before this one), so a change right after, even in the same tick, is
+    // The live region tells a pause changed while the header is in the page, never the state it
+    // arrived with. A new announcer per activation, so a return from `<KeepAlive>` says nothing of
+    // changes while away; the current state is remembered at once, so a change right after is
     // told.
     whileActive(() => {
       const announcer = createChangeAnnouncer()
@@ -325,8 +310,7 @@ export const InboxHeader = defineComponent({
       return stop
     })
     onUpdated(() => warnWithoutTitle())
-    // A `<KeepAlive>` deactivation closes the menu, which lets go of the
-    // controller's listeners (the watcher above); it comes back closed.
+    // A `<KeepAlive>` deactivation closes the menu; it comes back closed.
     whileActive(() => () => {
       controller?.close(false)
       menuOpen.value = false
@@ -387,9 +371,8 @@ export const InboxHeader = defineComponent({
         choice.until.getTime() > now ? choice.until : pauseEnd('tomorrow', new Date(now))
       )
     }
-    // The line leaves with its Resume button, so focus moves to the menu
-    // button, or else to the panel or the page around the header, or else to
-    // the header itself, which always exists.
+    // The line leaves with its Resume button, so focus moves to the menu button, else the panel or
+    // page around the header, else the header itself.
     const resume = (event: MouseEvent) => {
       const around = (event.currentTarget as HTMLElement).closest<HTMLElement>(
         '[data-inbox-panel], [data-inbox-page]'
@@ -674,7 +657,7 @@ export const InboxHeader = defineComponent({
                 )
                 if (next === undefined) return
                 event.preventDefault()
-                // Selection follows focus, as in the reference.
+                // Selection follows focus.
                 void select(scopeOf(next))
                 document.getElementById(tabId(next))?.focus()
               },

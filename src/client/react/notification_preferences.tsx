@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx), MIT, © Protone
+// Media B.V.
 import {
   useEffect,
   useId,
@@ -48,36 +49,26 @@ import { usePush } from './use_push.js'
 
 export interface NotificationPreferencesProps {
   /**
-   * The table the page already has (the answer of `GET /preferences`, passed
-   * as a page prop): rendered on the server and on the first render in the
-   * browser, so the page starts with the table instead of a spinner. The
-   * current table loads after mount all the same.
+   * The table the page already has (the answer of `GET /preferences`),
+   * rendered on the server and on the first browser render. The current
+   * table still loads after mount.
    */
   initial?: PreferencesResponse | null
   /**
-   * Texts, in place of the `inbox_preferences_*` translations (`{category}`
-   * and `{channel}` are replaced), and of the `inbox_push_*` ones for the
-   * push control.
+   * Texts, in place of the `inbox_preferences_*` and `inbox_push_*`
+   * translations. `{category}` and `{channel}` are replaced.
    */
   labels?: PreferencesLabels & PushLabels
-  /**
-   * Texts of the notification hours editor below the table, in place of
-   * the `inbox_preferences_hours*` translations (apart, as both have a
-   * `title`).
-   */
+  /** Texts of the notification hours editor, in place of the `inbox_preferences_hours*` translations. */
   hoursLabels?: NotificationHoursLabels
   /**
-   * `false` leaves out the notification hours editor the table shows below
-   * it (with `notificationHours`), for a page that places
-   * `<NotificationHoursEditor>` itself. On by default.
+   * `false` leaves out the hours editor shown below the table, for a page
+   * that places `<NotificationHoursEditor>` itself. On by default.
    */
   hoursEditor?: boolean
   /** Class names added to the parts of the component. */
   classes?: PreferencesClasses
-  /**
-   * The locale of the component's dates: when each of the user's other
-   * push devices was last active. The provider's when left out.
-   */
+  /** The locale of the dates of the user's other push devices. The provider's when left out. */
   locale?: string
   /** Replaces the label, badge and description of each category. */
   renderCategory?: (category: PreferencesRow) => ReactNode
@@ -94,15 +85,9 @@ const NO_CLASSES: PreferencesClasses = {}
 export interface PushDevicesProps {
   /** Texts, in place of the `inbox_push_*` translations. */
   labels?: PushLabels
-  /**
-   * Class names added to its parts: `push` on the section, `label` and
-   * `description` on its texts.
-   */
+  /** Class names added to its parts: `push` on the section, `label` and `description` on its texts. */
   classes?: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
-  /**
-   * The locale of when each of the user's other devices was last active.
-   * The provider's when left out.
-   */
+  /** The locale of the dates of the user's other devices. The provider's when left out. */
   locale?: string
 }
 
@@ -121,11 +106,10 @@ function useHydrated(): boolean {
 }
 
 /**
- * Web push on this device, below the table: what it is, a button that turns
- * it on or off, and the user's other devices with a button that removes
- * each. Nothing while the app sends no pushes (no `push` in the shared
- * prop) or the browser has no web push. The state shows after hydration:
- * the server cannot know the browser's.
+ * Web push on this device, below the table: a button that turns it on or
+ * off, and the user's other devices with a button that removes each.
+ * Nothing while the app sends no pushes or the browser has no web push.
+ * Its state shows after hydration.
  */
 function PushDeviceControl({
   labels,
@@ -154,8 +138,7 @@ function PushDeviceControl({
     if (shown) void loadDevices()
   }, [shown, loadDevices])
 
-  // The live region tells a change made while the page is open, never the
-  // state the page arrived with: the first one seen is only remembered.
+  // The live region announces changes made while the page is open, not the initial state.
   const text = view?.text ?? null
   const [announcement, setAnnouncement] = useState('')
   const [announcer] = useState(createChangeAnnouncer)
@@ -165,16 +148,12 @@ function PushDeviceControl({
     if (said !== null) setAnnouncement(said)
   }, [announcer, hydrated, text])
 
-  // "Active 5 minutes ago", against the store's estimate of the server's
-  // clock, with its full date in the browser's zone. The list loads after
-  // mount and never renders on the server or while hydrating, so its first
-  // render is already the browser's: nothing to keep from a server render.
+  // The list loads after mount, so it never renders on the server: use the store's server clock
+  // estimate.
   const now = stores.inbox.serverNow()
   const others = otherPushDevices(push.devices, labels, locale, now)
 
-  // A removed device leaves at once: the focus goes to the next one's
-  // button, else the previous one's, else the control's button (or the
-  // control itself), so it never stays on a button that is gone.
+  // After a removal, focus the next device's button, else the previous one's, else the control.
   const refocus = useRef<number | null>(null)
   const count = others.length
   useLayoutEffect(() => {
@@ -294,12 +273,10 @@ function PushDeviceControl({
 }
 
 /**
- * Web push on this device, on its own: what it is, the button that turns it
- * on or off, and the user's other devices with a button that removes each.
- * What `<NotificationPreferences>` shows below its table, for an app that
- * wants it elsewhere. Renders nothing while the app sends no pushes (no
- * `push` in the shared prop) or the browser has no web push, and nothing
- * on the server or while hydrating (the browser's state is the browser's).
+ * Web push on this device, on its own: what `<NotificationPreferences>`
+ * shows below its table, for an app that wants it elsewhere. Renders
+ * nothing while the app sends no pushes or the browser has no web push,
+ * and nothing on the server or while hydrating.
  */
 export function PushDevices({ labels: labelsProp, classes, locale }: PushDevicesProps) {
   const labels = useLabels(labelsProp, PUSH_LABEL_KEYS)
@@ -309,11 +286,10 @@ export function PushDevices({ labels: labelsProp, classes, locale }: PushDevices
 }
 
 /**
- * A table of the notification categories, with a switch per channel, each
- * saved as the user changes it (and put back, with an error toast, when it
- * cannot be), and the device section of web push below it. With web push
- * on and preferences off, the device section alone; with both off,
- * nothing.
+ * A table of the notification categories with a switch per channel, each
+ * saved as the user changes it (and put back, with an error toast, if it
+ * fails), and the web push device section below it. With preferences off,
+ * only the device section; with both off, nothing.
  */
 export function NotificationPreferences({
   initial,
@@ -329,14 +305,12 @@ export function NotificationPreferences({
 }: NotificationPreferencesProps) {
   const preferences = usePreferences({ initial })
   const standaloneEditor = useStandaloneHoursEditor()
-  // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, LABEL_KEYS)
   const locale = useLocale(localeProp)
   const hoursLabels = useLabels(hoursLabelsProp, NOTIFICATION_HOURS_LABEL_KEYS)
   // The element ids of the frequency menus' reasons and errors.
   const idBase = useId()
-  // Only a reload the user asked for (the retry) shows progress: the load
-  // that runs on every mount over a table already shown stays invisible.
+  // Only a retry the user asked for shows progress; the load on mount stays invisible.
   const [retrying, setRetrying] = useState(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -345,12 +319,10 @@ export function NotificationPreferences({
       mounted.current = false
     }
   }, [])
-  // Whether the device section shows: read here too, so the component
-  // renders nothing at all when neither it nor the table does.
+  // Read here too, so nothing renders when neither this nor the table shows.
   const pushView = pushDeviceView(usePush(), labels)
   const view = preferencesView(preferences.enabled, preferences, labels)
   if (view === null) {
-    // Preferences off: the device section alone, while push is on.
     if (pushView === null) return null
     return (
       <div data-inbox-preferences="" className={cn(styles.preferencesClass, classes.preferences)}>
@@ -413,10 +385,8 @@ export function NotificationPreferences({
     )
   }
 
-  // Stage 6: the notification hours editor, below the table (or the
-  // "empty" text: the hours apply also when no category can change), only
-  // while the table has `notificationHours` (and the page did not leave it
-  // out, `hoursEditor={false}`).
+  // The hours editor shows below the table (or the "empty" text) while the
+  // table has `notificationHours` and `hoursEditor` is not `false`.
   const hoursData = preferences.data
   const hoursEditor =
     withHoursEditor && hoursData?.notificationHours ? (
@@ -430,9 +400,7 @@ export function NotificationPreferences({
       />
     ) : null
 
-  // A browser zone the server refused: the editor says it when it shows,
-  // below the table or standalone on the page; otherwise the table does, as the digests keep the zone saved before
-  // (Task 10 review m-2).
+  // A refused browser zone: the editor says so when it shows; otherwise the table does.
   const zoneError = hoursEditor === null &&
     !standaloneEditor &&
     preferences.invalid?.timezone !== undefined && (
@@ -445,7 +413,7 @@ export function NotificationPreferences({
       </p>
     )
 
-  // A reload that failed while a table (or the empty text) stays on screen.
+  // A reload that failed while the table stays on screen.
   const reloadError = view.error && (
     <div
       data-inbox-preferences-reload-error=""
@@ -471,10 +439,8 @@ export function NotificationPreferences({
   }
 
   const { table } = view
-  // The answer `view` was made from (the view is 'table' only with one).
   const answer = preferences.data!
-  // Stage 6: a column of frequency menus, only while the server offers
-  // digests and some category has one; otherwise the table is Stage 5's.
+  // A frequency column only while the server offers digests and some category has one.
   const frequencies = frequencyColumn(answer)
   const columns = table.columns.length + 1 + (frequencies ? 1 : 0)
   const frequencyMenu = (category: string) => {
@@ -486,8 +452,7 @@ export function NotificationPreferences({
         <select
           value={cell.value}
           aria-label={cell.name}
-          // Not `disabled`: it stays in the tab order, so it is found and
-          // its reason heard; a change is ignored and the value stays.
+          // Not `disabled`, so it stays in the tab order and its reason is heard.
           aria-disabled={cell.disabled || undefined}
           aria-invalid={cell.error !== null || undefined}
           aria-describedby={describedBy}
@@ -499,7 +464,7 @@ export function NotificationPreferences({
             if (chosen) void preferences.setFrequency(category, chosen.value)
           }}
         >
-          {/* A native select ignores aria-disabled (Task 10 review I-1): while
+          {/* A native select ignores aria-disabled: while
               disabled it offers its current value alone, so there is
               nothing to pick and silently undo. */}
           {(cell.disabled
@@ -544,7 +509,7 @@ export function NotificationPreferences({
       type="button"
       role="switch"
       aria-checked={cell.checked}
-      // Not `disabled`: it stays in the tab order, so it is found and heard.
+      // Not `disabled`, so it stays in the tab order.
       aria-disabled={cell.disabled || undefined}
       aria-label={cell.ariaLabel}
       className={cn(styles.switchClass, classes.switch)}

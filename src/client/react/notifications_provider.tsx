@@ -21,10 +21,7 @@ export type { InboxSnapshot, NotificationsPage } from '../core/inbox_snapshot.js
 /** Internal: the provider's snapshot, or `null` without a provider. */
 export const InboxSnapshotContext = createContext<InboxSnapshot | null>(null)
 
-/**
- * Internal: where one view starts, for every component under the list that
- * reads it (`InboxHeader`, `SelectionBar`, `useSelection`).
- */
+/** Internal: where one view starts, for the components under a list. */
 export const ViewInitialContext = createContext<{
   view: string
   initial: InboxViewInitial
@@ -50,11 +47,10 @@ const NO_LABELS: ProvidedLabels = Object.freeze({ labels: undefined, locale: und
 export const LabelsContext = createContext<ProvidedLabels>(NO_LABELS)
 
 /**
- * The texts and the locale the nearest `NotificationsProvider` was given,
- * for a custom component that renders the package's strings itself: pass
- * `labels` to `bellLabel(counts, { translations })`, `locale` to `Intl`.
- * Both `undefined` without a provider. The object keeps its identity while
- * neither changes.
+ * The texts and locale the nearest `NotificationsProvider` was given, for a
+ * custom component that renders the package's strings itself: pass `labels`
+ * to `bellLabel(counts, { translations })`, `locale` to `Intl`. Both are
+ * `undefined` without a provider.
  */
 export function useNotificationLabels(): ProvidedLabels {
   return useContext(LabelsContext)
@@ -62,9 +58,7 @@ export function useNotificationLabels(): ProvidedLabels {
 
 /**
  * Internal: a component's `labels` prop with the gaps filled from the
- * provider's (see `labelsFrom`). Stable while both are: the same object
- * comes back, so memoized items do not render again. Keep `labels` stable
- * (`useShallowStable`) and `keys` a module constant.
+ * provider's. Keep `labels` stable and `keys` a module constant.
  */
 export function useLabels<Labels extends object>(
   labels: Labels | undefined,
@@ -97,64 +91,41 @@ function useStableEntries<T extends object | undefined>(value: T): T {
       b !== undefined &&
       Object.keys(a).length === Object.keys(b).length &&
       Object.keys(a).every((key) => Object.is(a[key], b[key])))
-  // Written while rendering on purpose: the result depends only on the
-  // entries of `value`, so a render React throws away leaves nothing wrong.
+  // Written while rendering on purpose: a discarded render leaves nothing wrong.
   if (!same) held.current = value
   return held.current
 }
 
 export interface NotificationsProviderProps {
-  /**
-   * The page the app first rendered: Inertia's `initialPage` (`props.initialPage`
-   * in `createInertiaApp`'s `setup`), in the browser and in the SSR entry
-   * alike. Its inbox prop and url are what the server rendered from.
-   */
+  /** Inertia's `initialPage` (`props.initialPage` in `setup`), in the browser and in the SSR entry. */
   page: NotificationsPage | null | undefined
   /** The name of the inbox shared prop, as given to `initNotifications`. Defaults to `inbox`. */
   sharedProp?: string
   /**
-   * The time relative times and day headings use on the server and while
-   * the page hydrates (then the browser's clock takes over). Defaults to
-   * when the server read the counts (`counts.at`).
+   * The time that relative times and day headings use on the server and
+   * during hydration. Defaults to `counts.at`.
    */
   now?: number
-  /**
-   * The user's time zone, for the day headings of every `NotificationList`
-   * below (a list's own `timeZone` wins). Known to the server (a cookie the
-   * browser writes, say), the server groups the days as the browser will.
-   */
+  /** The user's time zone for the day headings of every `NotificationList` below. A list's own `timeZone` wins. */
   timeZone?: string
   /**
-   * The package's texts for everything below, by translation key (the
-   * shape `setTranslations` takes): `<Toaster>`, `<NotificationCenter>`,
-   * `<NotificationList>` and every part of them read it. Unlike the global
-   * table it belongs to this render alone, so a server can render each
-   * request in its own language (the global one is shared by every request
-   * of the process), and the browser hydrates the same strings when both
-   * entries build it from the same input (the page's locale and messages).
-   * A component's own `labels` prop wins; keys left out fall through to
-   * `setTranslations`, then to the English defaults. A new object with the
-   * same entries re-renders nothing; function values (plurals) must keep
-   * their identity for that (define them once, outside the render).
+   * The package's texts for everything below, by translation key (the shape
+   * `setTranslations` takes). Unlike the global table, it belongs to this
+   * render, so a server can render each request in its own language.
+   * A component's own `labels` prop wins; missing keys fall through to
+   * `setTranslations`, then to the English defaults. Function values
+   * (plurals) must keep their identity: define them once.
    */
   labels?: NotificationLabels
-  /**
-   * The locale of the numbers, dates and relative times of everything
-   * below (`Intl`), such as `pt-BR`; a component's own `locale` wins.
-   * Without it each side uses its default locale, which a server and a
-   * browser rarely share.
-   */
+  /** The `Intl` locale of numbers, dates and relative times below, such as `pt-BR`. A component's own `locale` wins. */
   locale?: string
   children?: ReactNode
 }
 
 /**
  * Lets the server render the inbox as the page's props describe it, and the
- * browser hydrate the same markup: the bell's count, every tab and category
- * chip of a list page with the right one current, its first page when the
- * page passes it (`NotificationList`'s `initial`). Without it, the server
- * renders the empty state (no counts, no configured tabs) and the browser
- * fills it in after hydrating.
+ * browser hydrate the same markup. Without it, the server renders the empty
+ * state and the browser fills it in after hydrating.
  *
  * Wrap the app with it in both entries, with the same page:
  *
@@ -167,8 +138,7 @@ export interface NotificationsProviderProps {
  * )
  * ```
  *
- * Only the first render reads it: after hydration every component follows
- * the client's store, which the page visits keep current.
+ * Only the first render reads it: afterwards components follow the client's store.
  */
 export function NotificationsProvider({
   page,
@@ -182,20 +152,17 @@ export function NotificationsProvider({
   const prop = readInboxProp(page?.props, sharedProp)
   const url = page?.url
   const known = page !== null && page !== undefined
-  // The browser's first render primes the client with the page's prop
-  // (see `primeClientFromPage`); run once, never on the server.
+  // Primes the client on the browser's first render; never on the server.
   useState(() => {
     primeClientFromPage(prop)
     return null
   })
-  // Keyed on what the snapshot reads from the page (its prop and url), not
-  // on the page object, which Inertia may hand over anew.
+  // Keyed on prop and url, not on the page object, which Inertia may replace.
   const value = useMemo<InboxSnapshot>(
     () => inboxSnapshot(page, sharedProp, { now, timeZone }),
     [known, prop, url, now, timeZone]
   )
-  // One object while the texts and the locale are the same: every
-  // component below reads it, and the items are memoized.
+  // Stable while texts and locale are the same: the items are memoized.
   const labels = useStableEntries(labelsProp)
   const provided = useMemo<ProvidedLabels>(
     () => (labels === undefined && locale === undefined ? NO_LABELS : { labels, locale }),

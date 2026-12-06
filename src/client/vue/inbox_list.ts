@@ -1,11 +1,8 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue, vue/src/NotificationList.vue), MIT, © Protone Media B.V.
-//
-// The twin of `react/inbox_list.tsx`: the list of the notification center,
-// shared by the panel and the list page (its states, the items with their
-// groups, the "N new" button, the sentinel of the infinite scroll, the
-// message of a failed action) and the composables that drive it (one minute
-// clock, the seen tracker, the tail verification, the keyboard handlers),
-// over the same core. Internal: not exported from the package entry.
+// Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue,
+// vue/src/NotificationList.vue), MIT, © Protone Media B.V.
+// The twin of `react/inbox_list.tsx`: the notification center's list, shared by the panel and the
+// list page, and the composables that drive it (minute clock, seen tracker, tail verification,
+// keyboard handlers). Internal: not exported from the package entry.
 import {
   computed,
   defineComponent,
@@ -75,8 +72,6 @@ export interface InboxListSlots {
   error?: (props: InboxListErrorProps) => VNode[]
 }
 
-// ---- a minute clock -----------------------------------------------------
-
 /** The minute clock's time without its timer: what a list reads while inactive. */
 const stillClock: ExternalStore<number> = {
   subscribe: () => () => {},
@@ -85,11 +80,9 @@ const stillClock: ExternalStore<number> = {
 }
 
 /**
- * The current time for the relative times of a list, updated each minute
- * while `active()` (an open panel, a page on screen). Items start no timer.
- * `serverNow()` is the time of a server render and of the browser's
- * hydration of it (a time both agree on, such as the page's `counts.at`):
- * the live clock takes over once mounted.
+ * The current time for a list's relative times, updated each minute while `active()`. Items start
+ * no timer. `serverNow()` is the time of the server render and its hydration (one both agree on,
+ * e.g. `counts.at`); the live clock takes over once mounted.
  */
 export function useMinuteClock(
   active: () => boolean,
@@ -103,8 +96,7 @@ export function useMinuteClock(
 }
 
 /**
- * Whether the page is in front, for the minute clock: a hidden tab starts no
- * timer and reads the current time when it shows again. `true` on the
+ * Whether the page is in front, for the minute clock: a hidden tab starts no timer. `true` on the
  * server and while hydrating.
  */
 export function usePageVisible(): Readonly<Ref<boolean>> {
@@ -114,19 +106,12 @@ export function usePageVisible(): Readonly<Ref<boolean>> {
   )
 }
 
-// ---- seen tracking ----------------------------------------------------------
-
 /**
- * The items a user saw are marked seen, one by one: a tracker
- * (`createSeenTracker`) rooted at `root()` runs while `active()` (the panel
- * is open) and watches every row. Returns the `itemRef` for `ItemGroup`:
- * one stable function per id.
- *
- * Vue calls a row's function with its element before that element is in
- * the document, and with `null` when the row unmounts (possibly after the
- * same id's new row got its element), so the rows are reconciled once the
- * patch is done (a microtask): every connected row watched once, every
- * other one let go.
+ * Marks the items a user saw: a tracker (`createSeenTracker`) rooted at `root()` runs while
+ * `active()` and watches every row. Returns the `itemRef` for `ItemGroup`: one stable function per
+ * id. Vue calls a row's function with its element before it is in the document, and with `null` on
+ * unmount (possibly after the same id's new row got its element), so rows are reconciled once the
+ * patch is done (a microtask): every connected row watched, every other one let go.
  */
 export function useSeenTracking(
   inbox: () => InboxApi,
@@ -209,13 +194,10 @@ export function useSeenTracking(
   }
 }
 
-// ---- tail verification ---------------------------------------------------
-
 /**
- * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of
- * them comes into view, or is above the view already, while `active()`
- * (`createTailVerifier`). Started after the rows rendered; again when the
- * first row to verify or the view changes.
+ * Verifies the rows below `verifyFrom` (`view.verify()`) once the first of them comes into view or
+ * is above it, while `active()` (`createTailVerifier`). Restarted when the first row to verify or
+ * the view changes.
  */
 export function useTailVerification(
   view: () => Pick<InboxView, 'verify' | 'store'>,
@@ -241,12 +223,9 @@ export function useTailVerification(
   )
 }
 
-// ---- keyboard -------------------------------------------------------------
-
 /**
- * The handlers of `handleListKeydown` for a list (`listKeyHandlers`): they
- * read the latest state and selection at each key press, and are built
- * again only when what the server allows changes.
+ * The handlers of `handleListKeydown` (`listKeyHandlers`): they read the latest state at each key
+ * press and are rebuilt only when what the server allows changes.
  */
 export function useListKeyHandlers(
   state: UseNotifications,
@@ -297,20 +276,15 @@ export function useListKeyHandlers(
   })
 }
 
-// ---- the list -------------------------------------------------------------
-
 /** Texts of the list and its items. */
 export type InboxListBodyLabels = InboxItemLabels & InboxListLabels
 
 const NO_CLASSES: NotificationCenterClasses & NotificationListClasses = {}
 
 /**
- * The content of a list's scroller: the "N new" button, then the spinner,
- * the error, the empty text, or the items (with a failed next page's
- * message, or the sentinel). Each state is a direct child of the scroller
- * (`role="status"`, `[data-inbox-error]`, `[data-inbox-empty]`), as the
- * theme expects. Events: `item-click`, `action` (as the items'), and
- * `show-pending` (the "N new" button).
+ * The content of a list's scroller: the "N new" button, then the spinner, the error, the empty
+ * text, or the items (with a failed next page's message, or the sentinel). Each state is a direct
+ * child of the scroller, as the theme expects. Events: `item-click`, `action` and `show-pending`.
  */
 export const InboxListBody = defineComponent({
   name: 'InboxListBody',
@@ -579,8 +553,8 @@ export const InboxListBody = defineComponent({
 })
 
 /**
- * The message of a failed action (`actionError`, shared by every list),
- * with a button that clears it (`dismiss`). Nothing while no action failed.
+ * The message of a failed action (`actionError`, shared by every list), with a button that clears
+ * it. Nothing while no action failed.
  */
 export const ActionErrorBanner = defineComponent({
   name: 'ActionErrorBanner',

@@ -23,10 +23,7 @@ export interface Selection {
   isSelected(id: string): boolean
   /** Replaces the selection (the bar's `onChange`); ids the view does not list are dropped. */
   onChange(next: Iterable<string>): void
-  /**
-   * An item's checkbox changed, with `NotificationItem`'s `onSelect`
-   * signature: pass it as is (stable), so only that item renders again.
-   */
+  /** An item's checkbox changed. Has `NotificationItem`'s `onSelect` signature and is stable: pass it as is. */
   select(selected: boolean, item: InboxItem): void
   /** The same by id (`ItemGroup`'s `onSelect`): a checked item moves to the end, an unchecked one leaves. */
   toggle(id: string, checked: boolean): void
@@ -34,13 +31,10 @@ export interface Selection {
 }
 
 /**
- * The selection of a view's items. It keeps only what the view lists, so an
- * item that leaves (deleted, archived out of the list, moved by another
- * tab) leaves the selection; it empties when the view's filter, tab or
- * category changes, and when the app turns `selectable` off. The bar clears
- * it after a batch through `onChange([])`. Every function keeps its
- * identity across renders. `initial` is the view's (`useNotifications`),
- * for a list rendered on the server.
+ * The selection of a view's items. It keeps only items the view lists, and
+ * empties when the filter, tab or category changes or `selectable` turns
+ * off. Every function keeps its identity across renders. `initial` is the
+ * view's (`useNotifications`), for a list rendered on the server.
  */
 export function useSelection(view?: string, opts: { initial?: InboxViewInitial } = {}): Selection {
   const state = useNotifications({ view, initial: opts.initial })
@@ -51,14 +45,12 @@ export function useSelection(view?: string, opts: { initial?: InboxViewInitial }
     ids: [],
   }))
 
-  // Pruned while rendering (React re-renders at once), so no frame shows a
-  // selection of items that are gone or of another list.
+  // Pruned while rendering, so no frame shows items that are gone.
   const pruned = pruneSelection(held, key, listed, state.selectable)
   if (pruned !== held) setHeld(pruned)
   const selected = pruned.ids as string[]
 
-  // The callbacks read the latest committed render, so they keep their
-  // identity; they only run from events, after it committed.
+  // Callbacks read the latest committed render, so they keep their identity.
   const latest = useRef({ key, listed, selectable: state.selectable })
   useLayoutEffect(() => {
     latest.current = { key, listed, selectable: state.selectable }
@@ -78,8 +70,7 @@ export function useSelection(view?: string, opts: { initial?: InboxViewInitial }
   )
   const clear = useCallback(() => setHeld(clearedSelection(latest.current.key)), [])
 
-  // Read during render by the list, so it follows the set (not a ref that
-  // only updates after the commit).
+  // Read during render, so it follows the set rather than a ref.
   const selectedIds = useMemo(() => new Set(selected), [selected])
   const isSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds])
 

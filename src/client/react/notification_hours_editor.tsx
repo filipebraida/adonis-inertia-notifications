@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification hours editor), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification
+// hours editor), MIT, © Protone Media B.V.
 import {
   useEffect,
   useId,
@@ -44,8 +45,7 @@ export type NotificationHoursClasses = Pick<
 export interface NotificationHoursEditorProps {
   /**
    * The table the page already has (the answer of `GET /preferences`), so
-   * the server renders the editor and the browser starts with it. The
-   * current table loads after mount all the same.
+   * the server renders the editor. The current table still loads after mount.
    */
   initial?: PreferencesResponse | null
   /** Texts, in place of the `inbox_preferences_hours*` translations. */
@@ -61,9 +61,8 @@ const NO_CLASSES: NotificationHoursClasses = {}
 export { TYPED_SAVE_DELAY_MS }
 
 /**
- * The editor itself, for a table that has `notificationHours`: shared by
- * `<NotificationPreferences>` (below its table) and
- * `<NotificationHoursEditor>`.
+ * The editor for a table that has `notificationHours`, shared by
+ * `<NotificationPreferences>` and `<NotificationHoursEditor>`.
  *
  * @internal
  */
@@ -85,17 +84,14 @@ export function HoursEditor({
   const idBase = useId()
   const root = useRef<HTMLDivElement>(null)
   const held = useRef<ClientStores | null>(null)
-  // Resolved at each render: a hot reload's new client is read from then on.
+  // Resolved at each render, so a hot reload's new client is picked up.
   held.current = resolveClientStores(held.current)
-  // The drafts, the waiting saves and the focus after an add or a remove
-  // live in the core (`ui/hours_editor.ts`); its version renders again.
   const latest = useRef(setNotificationHours)
   latest.current = setNotificationHours
   const [editor] = useState(() =>
     createHoursEditor({
       save: (change) => latest.current(change),
-      // The current client's store: after a hot reload (a new client) the
-      // first render's store is the old one, reset by its destroy().
+      // After a hot reload the first render's store is the old, destroyed one.
       saved: (day) => held.current!.preferences.getState().data?.notificationHours?.days[day],
     })
   )
@@ -111,21 +107,17 @@ export function HoursEditor({
       invalid,
       timezone: data.timezone,
       digests: Array.isArray(data.frequencies),
-      // What the store judges a change by (Task 10 review m-8): a range being
-      // typed never makes the last saved day look free to turn off.
+      // A range being typed never makes the last saved day look free to turn off.
       saved: hours.days,
     }
   )
 
-  // Leaving the page sends what still waits: on unmount, and when the
-  // page goes away without one (a closed tab, a reload, a plain link) or is
-  // hidden (re-review Minor 6).
+  // Send pending saves on unmount, when the page goes away, or when it is hidden.
   useEffect(() => editor.listen(window), [editor])
 
   useLayoutEffect(() => editor.afterRender(root.current))
 
-  // The focus left a day: what was typed is sent, and its draft goes,
-  // unless it is not a valid day yet.
+  // Focus left a day: send what was typed and drop the draft, unless it is not valid yet.
   const leaveDay = (day: InboxWeekday) => (event: FocusEvent<HTMLDivElement>) =>
     editor.leaveDay(day, event.currentTarget, event.relatedTarget)
   const edit = editor.edit
@@ -263,8 +255,7 @@ export function HoursEditor({
                   aria-checked={day.on}
                   aria-label={day.label}
                   aria-disabled={switchDisabled || undefined}
-                  // A day that is off has no other control: its refusal is
-                  // the switch's to say (Task 10 review m-1).
+                  // A day that is off has no other control, so the switch carries its refusal.
                   aria-describedby={
                     [day.turnOffReason && turnOffId, !day.on && dayError && dayErrorId]
                       .filter(Boolean)
@@ -354,7 +345,7 @@ export function HoursEditor({
                             {range.endText}
                           </span>
                         )}
-                        {/* One range is turned off by the day's switch, as in the reference. */}
+                        {/* One range is turned off by the day's switch. */}
                         {day.ranges.length > 1 && (
                           <button
                             type="button"
@@ -430,7 +421,7 @@ export function HoursEditor({
   )
 }
 
-/** Whether a standalone `<NotificationHoursEditor>` shows on the page (Task 11 review m-11). */
+/** Whether a standalone `<NotificationHoursEditor>` shows on the page. */
 export function useStandaloneHoursEditor(): boolean {
   return useSyncExternalStore(
     standaloneHoursEditors.subscribe,
@@ -441,13 +432,11 @@ export function useStandaloneHoursEditor(): boolean {
 
 /**
  * The notification hours editor on its own: what `<NotificationPreferences>`
- * shows below its table, for an app that wants it elsewhere. A switch that
- * turns the hours on or off, and a row per weekday with its ranges, each
- * change saved at once (and put back, with the error toast and the
- * refusal by its day, when it cannot be). Renders nothing while the app
- * offers no preferences or no notification hours (no `notificationHours`
- * in the table, also from an older server), nothing while the table loads,
- * and a message with a retry when it could not be loaded.
+ * shows below its table, for an app that wants it elsewhere. A switch for
+ * the hours and a row per weekday with its ranges, each change saved at
+ * once (and put back, with an error toast, if it fails). Renders nothing
+ * while the app offers no preferences or no `notificationHours`, or while
+ * the table loads, and a message with a retry if loading failed.
  */
 export function NotificationHoursEditor({
   initial,

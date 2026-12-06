@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (react/src/ItemGroup.tsx, js/notificationCenter.ts clickTarget), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (react/src/ItemGroup.tsx, js/notificationCenter.ts
+// clickTarget), MIT, © Protone Media B.V.
 import {
   memo,
   useCallback,
@@ -25,54 +26,36 @@ export interface ItemGroupProps extends Omit<
   NotificationItemProps,
   'item' | 'selected' | 'onSelect'
 > {
-  /**
-   * An item and the others of its group, from `groupItems(items)`. Memoize
-   * that call (`useMemo(() => groupItems(items), [items])`): each call
-   * builds new groups, which would render every group again.
-   */
+  /** An item and the others of its group, from `groupItems(items)`. Memoize that call, or every group renders again. */
   group: InboxGroup
-  /**
-   * The ids of the selected items (with `selectable`): `useSelection().selectedIds`,
-   * a set whose identity changes only with the selection.
-   */
+  /** The ids of the selected items (with `selectable`): `useSelection().selectedIds`. */
   selectedIds?: ReadonlySet<string>
-  /**
-   * Called when the user checks or unchecks one of the group's items. Keep
-   * it stable (`useCallback`): the items are memoized.
-   */
+  /** Called when the user checks or unchecks one of the group's items. Keep it stable: the items are memoized. */
   onSelect?: (id: string, selected: boolean) => void
   /**
-   * Replaces each item's content. Keep it stable.
-   * Receives the item, the current time and
-   * the props of the built-in item, so it may fall back to
+   * Replaces each item's content. Keep it stable. It receives the item, the
+   * current time and the props of the built-in item, so it may fall back to
    * `<NotificationItem {...props} />`.
    *
-   * Custom markup needs no click handlers of its own for the two things an
-   * item does: mark its link `data-inbox-link` (an `<a href>`; a click opens
-   * the item: marks it read and visits its url through Inertia, modified
-   * clicks left to the browser) and each action `data-inbox-action="<index>"`
-   * (a click runs that action of `item.actions`, with its lock and its
-   * result). `onItemClick` and `onAction` hear those clicks first and may
-   * `preventDefault()` them. A handler of yours that already handled the
-   * click (`open(item, event)` prevents the default) is not doubled.
+   * Custom markup needs no click handlers: mark the link `data-inbox-link`
+   * (an `<a href>`; a click marks the item read and visits its url) and each
+   * action `data-inbox-action="<index>"` (a click runs that action of
+   * `item.actions`). `onItemClick` and `onAction` hear those clicks first
+   * and may `preventDefault()` them.
    */
   renderItem?: (item: InboxItem, now: number, props: NotificationItemProps) => ReactNode
   /**
    * A ref for each item's list element, such as one that hands it to the
-   * seen tracker. Return the same callback for an id across renders, or
-   * React detaches and re-attaches it every time.
+   * seen tracker. Return the same callback for an id across renders.
    */
   itemRef?: (item: InboxItem) => Ref<HTMLLIElement> | undefined
 }
 
 /**
- * A list item of the notification center (`<li>`, to place in a list):
- * an item, and the other items of its group behind a "Show N more" toggle.
- * Each list item is focusable (`[data-inbox-item][data-inbox-id]`) for the
- * list's keyboard shortcuts.
- *
- * Memoized like `NotificationItem`; the items inside get one stable
- * `onSelect`, so selecting an item renders only that item again.
+ * A list item (`<li>`) of the notification center: an item, and the other
+ * items of its group behind a "Show N more" toggle. It is focusable
+ * (`[data-inbox-item][data-inbox-id]`) for the list's keyboard shortcuts.
+ * Memoized like `NotificationItem`.
  */
 export const ItemGroup = memo(function ItemGroupComponent({
   group,
@@ -84,7 +67,6 @@ export const ItemGroup = memo(function ItemGroupComponent({
 }: ItemGroupProps) {
   const [expanded, setExpanded] = useState(false)
   const id = useId()
-  // The group's own texts, then the provider's, then the global translations.
   const labels = useLabels(given.labels, ITEM_LABEL_KEYS)
   const locale = useLocale(given.locale)
   const shared =
@@ -92,16 +74,14 @@ export const ItemGroup = memo(function ItemGroupComponent({
   const held = useRef<ClientStores | null>(null)
   const stores = (held.current = resolveClientStores(held.current))
 
-  // The reference handles the clicks of custom items in one place, by
-  // attribute (js/notificationCenter.ts `clickTarget`): here, on the row,
-  // for the panel and the list page alike. The app's listeners hear the
-  // click on its way down (capture), before the item's own handlers...
+  // Custom items are handled on the row, by attribute. The app's listeners
+  // hear the click on its way down (capture) and may prevent it...
   const { onItemClick, onAction } = given
   const customControl = (event: MouseEvent<HTMLLIElement>) => {
     const target = event.target instanceof Element ? event.target : null
     const control = target?.closest(CUSTOM_CONTROL) ?? null
-    // Not a control, one of another row (a group's inner rows are rows
-    // too), or the built-in item's, which handles its own clicks.
+    // Not a control, one of another row (inner rows of a group), or the
+    // built-in item's.
     if (!control || control.closest('[data-inbox-item]') !== event.currentTarget) return null
     if (control.closest('[data-inbox-builtin]')) return null
     return control
@@ -118,8 +98,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
     if (!control.hasAttribute('data-inbox-action')) return onItemClick?.(item, event)
     const index = actionIndex(control, item)
     if (index === null) return
-    // While an action of the item runs, the click is swallowed before the
-    // app's handler hears of it, as on the built-in item.
+    // While an action of the item runs, swallow the click, as the built-in item does.
     if (item.id in stores.inbox.store.getSnapshot().pendingActions) {
       event.preventDefault()
       event.stopPropagation()
@@ -166,7 +145,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
         data-read={String(item.readAt !== null)}
         data-seen={String(item.seenAt !== null)}
         data-archived={String(item.archivedAt !== null)}
-        // An announcement's row, for styling (Stage 7); absent on a notification.
+        // An announcement's row, for styling; absent on a notification.
         data-announcement={item.announcement === true ? 'true' : undefined}
         className={styles.listItemClass}
         onClickCapture={renderItem ? onCustomClickCapture(item) : undefined}

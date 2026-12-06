@@ -1,9 +1,8 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue, react/src/NotificationCenter.tsx), MIT, © Protone Media B.V.
-// The twin of `react/notification_center.tsx`: the same bell, panel, markup,
-// classes, names, keyboard and focus over the same core (the center's
-// controller and session, `ui/notification_center.ts`); slots in place of
-// the render props, `v-model:open` in place of `open` + `onOpenChange`, and
-// the `item-click` / `action` events in place of `onItemClick` / `onAction`.
+// Adapted from inertiaui/notifications (vue/src/NotificationCenter.vue,
+// react/src/NotificationCenter.tsx), MIT, © Protone Media B.V.
+// The twin of `react/notification_center.tsx` over the same core; slots replace the render props,
+// `v-model:open` replaces `open` and `onOpenChange`, and the `item-click` and `action` events
+// replace `onItemClick` and `onAction`.
 import {
   Teleport,
   defineComponent,
@@ -76,9 +75,8 @@ export type {
 const DEFAULT_CENTER_VIEW = 'center'
 
 /**
- * Texts of the notification center, in place of the `inbox_*`
- * translations: the bell's name, the panel's header and list, its items
- * and its selection bar. `{count}` and `{title}` are replaced.
+ * Texts of the notification center, in place of the `inbox_*` translations. `{count}` and
+ * `{title}` are replaced.
  */
 export interface NotificationCenterLabels
   extends InboxItemLabels, InboxHeaderLabels, SelectionBarLabels, InboxListLabels {
@@ -106,10 +104,9 @@ export interface NotificationCenterBadgeProps {
 }
 
 /**
- * What the `header` slot receives: everything the header row (the title,
- * "Mark all as read" and the "More actions" menu) needs, plus `close()`.
- * Only that row is replaced: the tabs and the category chips stay below
- * it. Give your heading `:id="titleId"`: it names the panel and its tab list.
+ * What the `header` slot receives: everything the header row needs, plus `close()`. Only that row
+ * is replaced; the tabs and chips stay below it. Give your heading `:id="titleId"`: it names the
+ * panel and its tab list.
  */
 export interface NotificationCenterHeaderProps extends InboxHeaderRenderProps {
   close(): void
@@ -123,10 +120,9 @@ export interface NotificationCenterFooterProps {
 
 export interface NotificationCenterProps {
   /**
-   * The view the panel reads (its list, tab, pages, held arrivals and seen
-   * tracking). Defaults to `center`. Two bells on the same view share all
-   * of that on purpose; give each its own view when they must not follow
-   * each other, such as a mobile and a desktop header mounted together.
+   * The view the panel reads (list, tab, pages, held arrivals, seen tracking). Defaults to
+   * `center`. Two bells on the same view share all of it; give each its own view when they must
+   * not follow each other (e.g. a mobile and a desktop header).
    */
   'view'?: string
   /** The url of the page with every notification: the panel's footer links to it. */
@@ -154,22 +150,20 @@ export interface NotificationCenterProps {
   /** The locale of the relative times and the numbers; the provider's, else the browser's. */
   'locale'?: string
   /**
-   * The snooze times the items and the selection bar offer, from the
-   * current time, in place of the built-in ones (`snoozeOptions`).
+   * The snooze times the items and the selection bar offer, in place of the built-in ones
+   * (`snoozeOptions`).
    */
   'snooze'?: (now: Date) => SnoozeOption[]
   /** The listener of `update:open` (`v-model:open`), as `h()` takes it: the panel opened or closed. */
   'onUpdate:open'?: (open: boolean) => void
   /**
-   * The listener of `item-click` (`@item-click`): a click on an item, before
-   * it opens. `event.preventDefault()` (or `@item-click.prevent`) keeps it
-   * from opening, before any `await`.
+   * Listener of `item-click`: a click on an item, before it opens. `event.preventDefault()` keeps
+   * it from opening, before any `await`.
    */
   'onItemClick'?: (event: MouseEvent, item: InboxItem) => void
   /**
-   * The listener of `action` (`@action`): a click on an item's action,
-   * before it runs. `event.preventDefault()` (or `@action.prevent`) keeps it
-   * from running, before any `await`.
+   * Listener of `action`: a click on an item's action, before it runs. `event.preventDefault()`
+   * keeps it from running, before any `await`.
    */
   'onAction'?: (event: MouseEvent, item: InboxItem, index: number) => void
 }
@@ -199,21 +193,15 @@ interface NotificationCenterSlots {
 const NO_CLASSES: NotificationCenterClasses = {}
 
 /**
- * A bell that opens a panel with the user's notifications. The bell counts
- * the unseen ones; an item counts as seen once it was in view in the panel
- * for a second. The panel (a `popover="auto"` dialog next to the bell, a
- * sheet on narrow screens) has the header (tabs, category chips, bulk
- * actions), the list (infinite scroll, a "N new" button for the arrivals
- * while scrolled), the selection bar and a link to `href`.
- *
- * The bell renders on the server too. Inside `<NotificationsProvider>` it
- * renders the count of the page's inbox prop, badge and name included;
- * without it, the server renders the empty state (no badge) and the badge
- * shows once mounted. Either way the markup matches. The panel renders only
- * in the browser, once mounted, teleported into an element of its own that
- * follows the bell into an open modal dialog. Without the Popover API the
- * bell is a link to `href`. An app's `class` and other attributes go on the
- * root around the bell.
+ * A bell that opens a panel with the user's notifications. The bell counts the unseen ones; an
+ * item is seen once it was in view in the panel for a second. The panel (a `popover="auto"` dialog
+ * next to the bell, a sheet on narrow screens) has the header, the list (infinite scroll, a "N
+ * new" button for arrivals while scrolled), the selection bar and a link to `href`. The bell
+ * renders on the server too: inside `<NotificationsProvider>` with the page's count, otherwise as
+ * the empty state, with the badge shown once mounted. The panel renders only in the browser, once
+ * mounted, teleported into an element that follows the bell into an open modal dialog. Without the
+ * Popover API the bell is a link to `href`. An app's `class` and attributes go on the root around
+ * the bell.
  */
 export const NotificationCenter = defineComponent({
   name: 'NotificationCenter',
@@ -315,9 +303,8 @@ export const NotificationCenter = defineComponent({
       onNavigate: (listener) => client.stores.value.bindings.onPage(() => listener()),
     })
 
-    // The controller and the focus keeper, while the panel is in the page:
-    // from its mount (or a `<KeepAlive>` activation) to its unmount (or a
-    // deactivation), which also takes the host out and lets the session go.
+    // The controller and focus keeper, while the panel is in the page (mount or `<KeepAlive>`
+    // activation to unmount or deactivation); that also removes the host and releases the session.
     const live = ref(false)
     const wired = ref(0)
     let unwire: (() => void) | null = null
@@ -421,7 +408,8 @@ export const NotificationCenter = defineComponent({
       state.showPending()
       controller.scrollToTop({ focusFirst: true })
     }
-    // After a batch or a clear, the bar leaves with the focused button: focus goes back to the list.
+    // After a batch or a clear, the bar leaves with the focused button: focus goes back to the
+    // list.
     const focusList = () => {
       const root = panel.value
       const target = root?.querySelector<HTMLElement>('[data-inbox-item]') ?? root ?? null
@@ -451,8 +439,6 @@ export const NotificationCenter = defineComponent({
       const resolver = props.iconResolver
       const counts = state.counts.value
       const maxCount = props.maxCount
-
-      // ---- the bell ---------------------------------------------------------
 
       const badgeCount = counts[props.count]
       // "Paused" on the first render is the server's (its snapshot judges the
@@ -561,8 +547,6 @@ export const NotificationCenter = defineComponent({
 
       const children: VNodeChild[] = [bell]
       if (host && hydrated.value && popover.value) {
-        // ---- the panel ------------------------------------------------------
-
         const scope: InboxScope = {
           filter: state.filter.value,
           tab: state.tab.value,

@@ -1,5 +1,4 @@
-// The Vue 3 layer (`adonis-inertia-notifications/vue`): the twin of `./react`,
-// the same names over the same core. Only this file imports Inertia's Vue adapter.
+// The Vue 3 layer: the twin of `./react`. Only this file imports Inertia's Vue adapter.
 import { http, router } from '@inertiajs/vue3'
 
 import {
@@ -237,9 +236,8 @@ export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'
 
 /**
- * Starts the notifications client on Inertia's own router and http client
- * (re-exported by @inertiajs/vue3, so the app needs no extra package).
- * Call it before `createInertiaApp`, or the first page's props are missed.
+ * Starts the notifications client on Inertia's own router and http client. Call it before
+ * `createInertiaApp`, or the first page's props are missed.
  */
 export function initNotifications(opts?: InitOptions): NotificationsClient {
   return initCore(createInertiaBindings(router, http), opts)

@@ -11,14 +11,13 @@ export type UsePush = {
   readonly [K in keyof PushState]: Readonly<Ref<PushState[K]>>
 } & {
   /**
-   * The `data-state` of the device control in this state, or `null` while
-   * the app sends no pushes or the browser has no web push.
+   * The `data-state` of the device control, or `null` while the app sends no pushes or the browser
+   * lacks web push.
    */
   readonly deviceState: Readonly<Ref<PushDeviceState | null>>
   /**
-   * Turns push on for this device. Call it from a click handler: it asks
-   * for the notification permission first, which browsers only show after
-   * a user gesture.
+   * Turns push on for this device. Call it from a click handler: browsers show the permission
+   * prompt only after a user gesture.
    */
   enable: PushStore['enable']
   /** Turns push off for this device: the server first, then the browser. */
@@ -30,12 +29,10 @@ export type UsePush = {
 }
 
 /**
- * Whether this device receives push notifications, why it cannot, the
- * actions that turn push on and off, and the user's other devices, for a
- * device control of your own. Every component shares one store. The server
- * render (and the hydration) shows push as unavailable; the browser's state
- * follows once mounted: nothing reads the browser's push APIs on the
- * server. Call it in `setup`.
+ * Whether this device receives push, why it cannot, the actions that turn push on and off, and the
+ * user's other devices, for a device control of your own. Every component shares one store. The
+ * server render and hydration show push as unavailable; the browser's state follows once mounted.
+ * Call it in `setup`.
  */
 export function usePush(): UsePush {
   inSetup('usePush')
@@ -52,8 +49,8 @@ export function usePush(): UsePush {
 }
 
 /**
- * Internal (components): the push store's state as one ref, the server's
- * until mounted when the component starts from the server.
+ * Internal (components): the push store's state as one ref, starting from the server's state until
+ * mounted.
  */
 export function usePushState(client: ClientHandle): {
   state: Readonly<ShallowRef<PushState>>
@@ -68,7 +65,7 @@ export function usePushState(client: ClientHandle): {
   return { state, store }
 }
 
-/** Internal: the push actions, each calling the current client's store (a new client after a hot reload). */
+/** Internal: the push actions, bound to the current client's store. */
 export function pushActions(
   store: ComputedRef<PushStore>
 ): Pick<PushStore, 'enable' | 'disable' | 'loadDevices' | 'removeDevice'> {

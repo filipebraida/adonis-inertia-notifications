@@ -32,15 +32,14 @@ import { useNotifications } from './use_notifications.js'
 export interface SelectionBarProps {
   /** The view whose loaded items the bar selects and acts on. */
   view: string
-  /** The ids of the selected items (`useSelection(view).selected`); ids the view no longer lists are ignored. */
+  /** The ids of the selected items (`useSelection(view).selected`). */
   selected: ReadonlySet<string> | readonly string[]
   /** Called with the new selection: every loaded item, none (after a batch, or the clear button). */
   onChange: (selected: string[]) => void
   /**
    * Called after the bar emptied the selection (`batch` after a batch
    * action, `clear` after the clear button or unchecking "select all"). The
-   * bar then unmounts with the button that had focus: move focus to the
-   * list here, or it falls to the page.
+   * bar then unmounts: move focus to the list here, or it falls to the page.
    */
   onDone?: (reason: 'batch' | 'clear') => void
   /** Texts of the bar, and of its snooze times (`snoozeUntil`, `snoozeLaterToday`…). */
@@ -88,15 +87,11 @@ const BATCH_LABELS = {
 } as const satisfies Record<BatchControl, keyof SelectionBarLabels>
 
 /**
- * The bar below a list while items are selected: the select-all checkbox
- * (indeterminate on a partial selection; it covers the items the view has
- * loaded), the number selected, a button per batch action the server
- * allows (`batchControls`: read, unread, snooze or unsnooze in the Snoozed
- * list, archive or unarchive in the archive, delete) and one that clears
- * the selection. Snooze opens its times below the bar; choosing one snoozes
- * the selection. A batch clears the selection. Renders nothing while
- * nothing is selected, or when the app turned `selectable` off.
- * Presentational: the selection lives with the caller (`useSelection`).
+ * The bar below a list while items are selected: a select-all checkbox
+ * (for the loaded items), the number selected, a button per batch action
+ * the server allows, and one that clears the selection. A batch clears the
+ * selection. Renders nothing while nothing is selected or `selectable` is
+ * off. The selection lives with the caller (`useSelection`).
  */
 export function SelectionBar({
   view,
@@ -111,7 +106,6 @@ export function SelectionBar({
   locale: localeProp,
 }: SelectionBarProps): ReactNode {
   const state = useNotifications({ view })
-  // Its own texts, then the provider's, then the global translations.
   const labels = useLabels(labelsProp, HEADER_LABEL_KEYS)
   const snoozeLabels = useLabels(labelsProp, SNOOZE_LABEL_KEYS)
   const locale = useLocale(localeProp)
@@ -119,12 +113,11 @@ export function SelectionBar({
   const choicesElement = useRef<HTMLDivElement>(null)
   const snoozeButton = useRef<HTMLButtonElement>(null)
   const barElement = useRef<HTMLDivElement>(null)
-  // The snooze times while they show below the bar, counted from when they
-  // opened (`createSnoozeMenu`; not exclusive: an item's times stay open).
+  // The snooze times, counted from when they opened. An item's times may stay open.
   const [menuState, setMenuState] = useState<SnoozeMenuState>(CLOSED_MENU)
   const choices = menuState.options
   const updated = menuState.updated
-  // What the menu reads at a click: the latest committed render's.
+  // What the menu reads at a click: the latest render's.
   const latest = useRef<{
     times: (at: Date) => SnoozeOption[]
     snoozeSelection: (until: Date) => void
@@ -150,8 +143,7 @@ export function SelectionBar({
   const ids = [...new Set(selected)].filter((id) => listed.has(id))
 
   const controls = batchControls(state.filter, state.allowedActions)
-  // The times leave with the selection (and with snoozing), so they never
-  // show for another one.
+  // The times leave with the selection, so they never show for another one.
   const shown = state.selectable && ids.length > 0
   const offered = shown && controls.includes('snooze')
   useLayoutEffect(() => {
@@ -171,9 +163,9 @@ export function SelectionBar({
   if (!shown) return null
 
   const allSelected = ids.length === state.items.length
-  // A time: counted again from the click, and the selection snoozed.
+  // The time is counted again from the click.
   const choose = (option: SnoozeOption) => menu.choose(option)
-  // Escape closes the times only, and gives the focus back to the button.
+  // Escape closes the times only and refocuses the button.
   const onChoicesKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (menu.onKeyDown(event.nativeEvent)) event.stopPropagation()
   }
@@ -189,8 +181,7 @@ export function SelectionBar({
         aria-label={t('selection')}
         data-inbox-selection=""
         ref={barElement}
-        // Focusable from code only: it takes the focus when the snooze times
-        // close under it and their button left too.
+        // Focusable from code only: takes focus when the times and their button both leave.
         tabIndex={-1}
         className={cn(styles.selectionBarClass, classes.selection)}
       >

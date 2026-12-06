@@ -15,10 +15,9 @@ import { inSetup } from './use_store.js'
 /** The items a user selected in one view, for the checkboxes of the list and the `SelectionBar`. */
 export interface Selection {
   /**
-   * The selected ids, in the order they were selected; only items the view
-   * lists. Writable for `v-model:selected="selected"` on the `SelectionBar`:
-   * a write replaces the selection as `onChange` does (ids the view does
-   * not list are dropped).
+   * The selected ids in selection order, only items the view lists. Writable for
+   * `v-model:selected` on the `SelectionBar`: a write replaces the selection and drops unlisted
+   * ids.
    */
   selected: Ref<readonly string[]>
   /** The same ids as a set; a new set only when the selection changes. */
@@ -27,7 +26,7 @@ export interface Selection {
   selecting: Readonly<Ref<boolean>>
   /** Whether an item is selected (reactive when read while rendering). */
   isSelected(id: string): boolean
-  /** Replaces the selection (`v-model:selected` of the bar); ids the view does not list are dropped. */
+  /** Replaces the selection; ids the view does not list are dropped. */
   onChange(next: Iterable<string>): void
   /** An item's checkbox changed, with `NotificationItem`'s `select` event arguments. */
   select(selected: boolean, item: InboxItem): void
@@ -37,11 +36,9 @@ export interface Selection {
 }
 
 /**
- * The selection of a view's items. It keeps only what the view lists, so an
- * item that leaves (deleted, archived out of the list, moved by another
- * tab) leaves the selection; it empties when the view's filter, tab or
- * category changes, and when the app turns `selectable` off. `initial` is
- * the view's (`useNotifications`), for a list rendered on the server.
+ * The selection of a view's items. Only items the view lists stay selected, and it empties when
+ * the filter, tab or category changes or `selectable` goes off. `initial` is the view's
+ * (`useNotifications`).
  */
 export function useSelection(
   view?: MaybeRefOrGetter<string | undefined>,
@@ -64,9 +61,8 @@ export function useSelection(
   )
   const listed = computed(() => new Set(state.items.value.map((item) => item.id)))
   const held = shallowRef<{ key: string; ids: readonly string[] }>({ key: key.value, ids: [] })
-  // Pruned as it is read, so no render shows a selection of items that are
-  // gone or of another list; kept once pruned, so a scope that comes back
-  // does not bring its old selection back.
+  // Pruned as it is read, and kept once pruned so a scope that comes back does not restore its old
+  // selection.
   const pruned = computed(() =>
     pruneSelection(held.value, key.value, listed.value, state.selectable.value)
   )

@@ -1,8 +1,7 @@
-// Adapted from inertiaui/notifications (vue/src/NotificationList.vue, react/src/NotificationList.tsx), MIT, © Protone Media B.V.
-// The twin of `react/notification_list.tsx`: the same page, markup, classes,
-// names, url, keyboard and focus over the same core (`ui/list_page.ts`: where
-// the page starts, its controller); slots in place of the render props, and
-// the `item-click` / `action` events in place of `onItemClick` / `onAction`.
+// Adapted from inertiaui/notifications (vue/src/NotificationList.vue,
+// react/src/NotificationList.tsx), MIT, © Protone Media B.V.
+// The twin of `react/notification_list.tsx` over the same core (`ui/list_page.ts`); slots replace
+// the render props, and the `item-click` and `action` events replace `onItemClick` and `onAction`.
 import {
   computed,
   defineComponent,
@@ -71,21 +70,16 @@ export type {
   InboxListErrorProps as NotificationListErrorProps,
 } from './inbox_list.js'
 
-/**
- * Texts of the list page, in place of the `inbox_*` translations: its
- * header, its list and day headings, its items and its selection bar.
- */
+/** Texts of the list page, in place of the `inbox_*` translations. */
 export type NotificationListLabels = Omit<NotificationCenterLabels, 'bell' | 'bellNew' | 'viewAll'>
 
 export interface NotificationListProps {
   /** The view the page reads, apart from the panel's. Defaults to `page`. */
   view?: string
   /**
-   * Reads the tab and category from the url (`?filter=`, `?tab=`,
-   * `?category=`) and writes them back as they change, without a request: a
-   * tab or chip adds a history entry, back and forward come back to it.
-   * Defaults to true. Off, the url is left alone and the list starts on
-   * `initial`'s scope, or the view's.
+   * Reads the tab and category from the url (`?filter=`, `?tab=`, `?category=`) and writes them
+   * back as they change, without a request: a tab or chip adds a history entry. Defaults to true.
+   * Off, the url is left alone and the list starts on `initial`'s scope, or the view's.
    */
   syncUrl?: boolean
   /** The cursor parameter of the url, which a link to another tab leaves out. Defaults to `cursor` (`inbox.page()`'s). */
@@ -95,20 +89,17 @@ export interface NotificationListProps {
   /** How far below the window (or the scroller), in pixels, the end of the list starts the next page. Defaults to 250. */
   buffer?: number
   /**
-   * What scrolls the list, when the list should not find it by itself: a
-   * function that returns the element (`() => shell.value`), or `null` for
-   * the window. Asked each time it matters, so it may answer `null` until
-   * the element exists. Without it the list uses its nearest ancestor that
-   * really scrolls, else the window. Keep it stable (a module function, or
-   * one made once in `setup`).
+   * What scrolls the list, when it should not find it by itself: a function returning the element
+   * (`() => shell.value`), or `null` for the window. Asked each time it matters, so it may answer
+   * `null` until the element exists. Without it the list uses its nearest scrolling ancestor, else
+   * the window. Keep it stable.
    */
   scrollRoot?: () => HTMLElement | null
   /** Headings by day: Today, Yesterday, then the date. Defaults to true. */
   groupByDay?: boolean
   /**
-   * The time zone of the days. Defaults to the provider's, else the
-   * browser's once the page hydrated; a server render (and the hydration)
-   * groups in UTC unless one is given.
+   * The time zone of the days. Defaults to the provider's, else the browser's once hydrated; the
+   * server render and hydration group in UTC unless one is given.
    */
   timeZone?: string
   /** Show the items with the same `group` key as one, with a toggle for the others. Defaults to true. */
@@ -118,12 +109,10 @@ export interface NotificationListProps {
   /** The locale of the relative times, the dates and the numbers; the provider's, else the browser's. */
   locale?: string
   /**
-   * The first page as the server rendered it (`inbox.page()`): shown at
-   * once, server-rendered. Not loaded again on the first page load, nor on
-   * a visit the server just answered (its inbox prop carries the rows'
-   * `revision`); a page restored from history or the prefetch cache, or a
-   * list mounted any other way, shows them and reloads once in the
-   * background. Taken only when its scope is the url's.
+   * The first page as the server rendered it (`inbox.page()`), shown at once. Not reloaded on the
+   * first page load or a visit the server just answered; a page restored from history or the
+   * prefetch cache, or a list mounted any other way, shows it and reloads once in the background.
+   * Taken only when its scope is the url's.
    */
   initial?: NotificationListInitial | null
   /** Texts, in place of the translations. */
@@ -135,20 +124,18 @@ export interface NotificationListProps {
   /** Resolves the icons that `icons` does not have, in place of the global `setIconResolver()`. */
   iconResolver?: VueIconResolver | null
   /**
-   * The snooze times the items and the selection bar offer, from the
-   * current time, in place of the built-in ones (`snoozeOptions`).
+   * The snooze times the items and the selection bar offer, in place of the built-in ones
+   * (`snoozeOptions`).
    */
   snooze?: (now: Date) => SnoozeOption[]
   /**
-   * The listener of `item-click` (`@item-click`): a click on an item, before
-   * it opens. `event.preventDefault()` (or `@item-click.prevent`) keeps it
-   * from opening, before any `await`.
+   * Listener of `item-click`: a click on an item, before it opens. `event.preventDefault()` keeps
+   * it from opening, before any `await`.
    */
   onItemClick?: (event: MouseEvent, item: InboxItem) => void
   /**
-   * The listener of `action` (`@action`): a click on an item's action,
-   * before it runs. `event.preventDefault()` (or `@action.prevent`) keeps it
-   * from running, before any `await`.
+   * Listener of `action`: a click on an item's action, before it runs. `event.preventDefault()`
+   * keeps it from running, before any `await`.
    */
   onAction?: (event: MouseEvent, item: InboxItem, index: number) => void
 }
@@ -172,18 +159,14 @@ interface NotificationListSlots {
 const NO_CLASSES: NotificationListClasses = {}
 
 /**
- * Every notification on a page of its own: the header (tabs and category
- * chips as links, "Mark all as read", "Archive all"), the list with day
- * headings and infinite scroll (or a "Load more" button), a "N new" button
- * for what arrives while the page is scrolled down, and a selection bar
- * that stays at the bottom of the window.
- *
- * The list comes from the client's store (the inbox's JSON routes), so
- * actions and real-time changes show at once; the tab and category live in
- * the url, which changes without a request. Inside `<NotificationsProvider>`
- * the server renders the header with every tab and the right one current,
- * and with `initial` the first page too; the browser hydrates the same
- * markup. An app's `class` and other attributes go on the page's root.
+ * Every notification on a page of its own: the header (tabs and chips as links, "Mark all as
+ * read", "Archive all"), the list with day headings and infinite scroll (or a "Load more" button),
+ * a "N new" button for arrivals while scrolled down, and a selection bar that stays at the bottom
+ * of the window. The list comes from the client's store, so actions and real-time changes show at
+ * once; the tab and category live in the url, which changes without a request. Inside
+ * `<NotificationsProvider>` the server renders the header with the right tab current, and with
+ * `initial` the first page too; the browser hydrates the same markup. An app's `class` and
+ * attributes go on the root.
  */
 export const NotificationList = defineComponent({
   name: 'NotificationList',
@@ -216,12 +199,9 @@ export const NotificationList = defineComponent({
     const snapshot = useInboxSnapshot()
     const shared = useSharedState(client.stores)
 
-    // `false` on the server and while hydrating (the provider's first render,
-    // or this component hydrating), `true` after, and at once for a list the
-    // browser mounts on its own: React's `hydrated`.
+    // `false` on the server and while hydrating, `true` after (and at once for a list the browser
+    // mounts on its own).
     const hydrated = ref(typeof window !== 'undefined' && !useFirstRender())
-
-    // ---- where the page starts --------------------------------------------------
 
     // The address bar, read once hydrated and again whenever the page may
     // have moved: a render, Inertia's page event, back and forward, a write.
@@ -234,9 +214,8 @@ export const NotificationList = defineComponent({
     const written = shallowRef<WrittenUrl | null>(null)
     const url = computed(() => pageUrl(location.value, snapshot?.url, written.value))
 
-    // The scope the url asks for follows the url; the view's start is held:
-    // equal starts keep the first one, so an inline `initial` object
-    // rendered again does not start the view over (`sameStart`).
+    // The scope follows the url; the view's start is held: equal starts keep the first, so an
+    // inline `initial` object does not restart the view (`sameStart`).
     const fresh = computed(() =>
       listPageStart({
         given: props.initial,
@@ -326,9 +305,8 @@ export const NotificationList = defineComponent({
       if (sentinel.value !== next) sentinel.value = next
     }
 
-    // The url, back and forward, the arrivals held while scrolled and the
-    // infinite scroll (`createListPageController`): one per view, inbox and
-    // bindings. Creating one starts nothing.
+    // The url, back and forward, held arrivals and infinite scroll (`createListPageController`):
+    // one per view, inbox and bindings. Creating one starts nothing.
     const controller = computed(() =>
       createListPageController({
         view: view.value,
@@ -347,17 +325,15 @@ export const NotificationList = defineComponent({
           if (forgotten !== undefined && written.value !== forgotten) return
           written.value = next
           readLocation()
-          // Inertia writes the history entry a moment later (history
-          // encryption): read the address again one task after, rather
-          // than wait for a render that may not come.
+          // Inertia writes the history entry a moment later (history encryption): read the address
+          // one task after instead of waiting for a render.
           if (next !== null) laterRead()
         },
       })
     )
 
-    // While the page is in the page: from its mount (or a `<KeepAlive>`
-    // activation) to its unmount (or a deactivation). Every listener on the
-    // window, the claim on failed actions and the focus keeper live there.
+    // While the page is in the page (mount or `<KeepAlive>` activation to unmount or
+    // deactivation): every window listener, the claim on failed actions and the focus keeper.
     const live = ref(false)
     let laterTimer: ReturnType<typeof setTimeout> | undefined
     const laterRead = () => {
@@ -400,8 +376,6 @@ export const NotificationList = defineComponent({
       if (writtenServed(current, address)) written.value = null
     })
 
-    // ---- loading ----------------------------------------------------------------
-
     // Once the config is known, the view loads the url's scope unless it
     // already shows (or loads) it. The header's fallback, which runs first,
     // loads the same scope, so a stale link costs one request.
@@ -412,8 +386,6 @@ export const NotificationList = defineComponent({
       },
       { flush: 'post' }
     )
-
-    // ---- the url ----------------------------------------------------------------
 
     // A click on a tab or chip (`navigated`) makes the next change of scope
     // add a history entry; any other change replaces the current one.
@@ -471,10 +443,9 @@ export const NotificationList = defineComponent({
       { flush: 'post' }
     )
 
-    // The end of the list in view (or `buffer` pixels below it) loads the
-    // next page. Watched again after each change, so a page that does not
-    // fill the window loads the next one too, and the root follows the
-    // scroller; `loadMore` ignores a call while a page loads.
+    // The end of the list in view (or `buffer` pixels below it) loads the next page. Watched again
+    // after each change, so a page that does not fill the window loads another, and the root
+    // follows the scroller.
     watch(
       [
         live,
@@ -511,8 +482,6 @@ export const NotificationList = defineComponent({
       () => (root.value ? scrollerOf(root.value, props.scrollRoot) : null),
       active
     )
-
-    // ---- focus and keyboard -----------------------------------------------------
 
     const keyHandlers = useListKeyHandlers(state, selection)
     const onKeydown = (event: KeyboardEvent) =>

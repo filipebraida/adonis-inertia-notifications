@@ -24,13 +24,10 @@ export interface TooltipProps {
 }
 
 /**
- * Shows the name of an icon-only control (the default slot: one element, a
- * button), with its keyboard shortcut, on hover and keyboard focus. The
- * tooltip is a `popover="manual"` in the top layer, so the panel's overflow
- * never clips it. Without the Popover API (and on the server, and until
- * mounted), the control gets a `title` instead. While the tooltip shows,
- * the control gets `aria-describedby` only when its `aria-label` does not
- * already hold `text`.
+ * Shows the name of an icon-only control (the default slot: one button) with its shortcut, on
+ * hover and keyboard focus. It is a `popover="manual"` in the top layer, so overflow never clips
+ * it. Without the Popover API (and on the server, and until mounted) the control gets a `title`.
+ * `aria-describedby` is added only when the `aria-label` does not already hold `text`.
  */
 export const Tooltip = defineComponent({
   name: 'Tooltip',
@@ -63,8 +60,7 @@ export const Tooltip = defineComponent({
       },
       { flush: 'post' }
     )
-    // Unmounted or deactivated (`<KeepAlive>`): closed, so it does not come
-    // back open with its popover hidden by the move; a new controller on the
+    // Unmounted or deactivated: close it so it does not return open; a new controller is made on
     // next use.
     whileActive(() => () => {
       controller?.cleanup()
