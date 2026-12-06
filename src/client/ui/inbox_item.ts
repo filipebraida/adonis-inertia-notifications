@@ -1,13 +1,7 @@
-// Adapted from inertiaui/notifications (js/inbox.ts, js/notificationCenter.ts), MIT, © Protone Media B.V.
-// The snooze times (`snoozeOptions`, `snoozeTime`) and the actors
-// (`stackedActors`, `actorsText`) follow js/inbox.ts; the controls' order
-// and the batch controls follow js/notificationCenter.ts (`selectionActions`).
-//
-// Framework-free helpers for rendering an inbox item: which controls it
-// offers, the one place where the `delete` of `allowedActions` meets the
-// client's `remove()`, its times, its snooze times, its actors, its initials
-// and its group. Pure: no DOM, so components of any framework (and server
-// renders) share them.
+// Adapted from inertiaui/notifications (js/inbox.ts, js/notificationCenter.ts), MIT, © Protone
+// Media B.V.
+// Framework-free, DOM-free helpers for rendering an inbox item: controls,
+// times, snooze times, actors, initials and groups.
 
 import type { InboxActor, InboxItem } from '../../wire.js'
 import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
@@ -31,25 +25,13 @@ export type ItemControl =
 /** A control of the selection bar: every item control but mute, which is the thread's. */
 export type BatchControl = Exclude<ItemControl, 'mute' | 'unmute'>
 
-/**
- * The controls an item offers now: each toggle shows the change it would
- * make, or `null`. The reference draws them in this order: read, snooze,
- * mute, archive, delete.
- */
+/** The controls an item offers: each toggle names the change it would make, or `null`. */
 export interface ItemControls {
   /** `read` for an unread item, `unread` for a read one; `null` when the server does not allow it. */
   read: 'read' | 'unread' | null
-  /**
-   * `snooze` outside the archive, `unsnooze` in the Snoozed view or while
-   * the item is snoozed; `null` on an archived item, or when the server
-   * does not allow it.
-   */
+  /** `unsnooze` in the Snoozed view or while snoozed, else `snooze`; `null` when archived or not allowed. */
   snooze: 'snooze' | 'unsnooze' | null
-  /**
-   * `mute` for an item of a thread (`group`), `unmute` once the thread is
-   * muted; `null` for an item without a group, or when the server does
-   * not allow it.
-   */
+  /** `mute`/`unmute` for an item with a `group`; `null` without one or when not allowed. */
   mute: 'mute' | 'unmute' | null
   /** `archive` outside the archive, `unarchive` in it; `null` when the server does not allow it. */
   archive: 'archive' | 'unarchive' | null
@@ -60,19 +42,11 @@ export interface ItemControls {
 export interface ItemControlsOptions {
   /** The filter of the list it shows in: in the Snoozed list, snooze becomes unsnooze. */
   filter?: InboxFilter
-  /**
-   * The clock of the list (its minute clock), for whether the item is
-   * snoozed. Required: a hidden `new Date()` here would draw a row by a
-   * time the list does not show.
-   */
+  /** The list's minute clock, to tell whether the item is snoozed. */
   now: Date
 }
 
-/**
- * Which controls an item shows, from `allowedActions` of the inbox state and
- * the item's state. Only names the server announced count, so a control the
- * server leaves out never shows.
- */
+/** Which controls an item shows, from the inbox's `allowedActions` and the item's state. */
 export function itemControls(
   item: Pick<InboxItem, 'readAt' | 'archivedAt' | 'snoozedUntil' | 'group' | 'muted'> &
     Partial<Pick<InboxItem, 'announcement'>>,
@@ -82,15 +56,13 @@ export function itemControls(
   const allows = (action: ItemControl) => allowedActions.includes(action)
   const read = item.readAt === null ? 'read' : 'unread'
   const archive = item.archivedAt === null ? 'archive' : 'unarchive'
-  // An archived item stays archived when its snooze ends: nothing to snooze.
   const snooze =
     item.archivedAt !== null
       ? null
       : options.filter === 'snoozed' || isSnoozed(item, options.now)
         ? 'unsnooze'
         : 'snooze'
-  // An announcement has no thread to mute (decision 8 of Stage 7); nor is
-  // it completed (no action of it declares a result).
+  // An announcement has no thread to mute.
   const mute =
     item.group === null || item.announcement === true ? null : item.muted ? 'unmute' : 'mute'
   return {
@@ -109,12 +81,10 @@ export type ItemControlActions = Pick<
 >
 
 /**
- * Runs a control on an item, given by its id or itself. The server and
- * `allowedActions` say `delete`; the client's method is `remove()`, as
- * `delete` is a reserved word in plenty of places. This is the one place
- * that maps them. `snooze` needs `until` (a time of `snoozeOptions`), and
- * `mute`/`unmute` the item itself, as a thread is muted by its group: both
- * reject with a `TypeError` without them, before any request.
+ * Runs a control on an item, given by id or itself. Maps the server's
+ * `delete` to the client's `remove()`. `snooze` needs `until` and
+ * `mute`/`unmute` need the item itself; without them it rejects with a
+ * `TypeError` before any request.
  */
 export function runItemControl(
   actions: ItemControlActions,
@@ -140,7 +110,7 @@ export function runItemControl(
   }
 }
 
-/** The keys of a list of items: `group:` and the group key, or the item's id. */
+/** A group of items in a list, keyed by `group:` and the group key, or by the item's id. */
 export interface InboxGroup {
   /** The same while the group's items change, for React keys. */
   key: string
@@ -150,12 +120,7 @@ export interface InboxGroup {
   others: InboxItem[]
 }
 
-/**
- * Groups the items of a list by their `group` key, at the place of the
- * first (newest) one. Items without a key stay alone, and so does every item
- * when `group` is false. Grouping happens in the browser: each item keeps
- * its own state and still counts on the bell.
- */
+/** Groups items by `group` key at the place of the first (newest) one. Items without a key, or all items when `group` is false, stay alone. */
 export function groupItems(items: readonly InboxItem[], group = true): InboxGroup[] {
   const groups: InboxGroup[] = []
   const byKey = new Map<string, InboxGroup>()
@@ -182,11 +147,7 @@ const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
   ['minute', 60],
 ]
 
-/**
- * One formatter per locale and kind, kept: an item list formats every row
- * each minute. A locale `Intl` rejects (a typo in a prop) falls back to the
- * default one instead of throwing during render.
- */
+/** Cached formatters, as a list formats every row each minute. A locale `Intl` rejects falls back to the default. */
 const formatters = new Map<string, Intl.RelativeTimeFormat | Intl.DateTimeFormat>()
 
 function formatter<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(
@@ -208,10 +169,9 @@ function formatter<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(
 }
 
 /**
- * A time relative to `now`, such as "5 minutes ago" or "yesterday", in the
- * locale (the browser's when undefined). Under a minute, and any time ahead
- * of `now` (a server clock running ahead of the browser's), it is
- * `justNow`. An unreadable date is `''`.
+ * A time relative to `now`, such as "5 minutes ago", in the locale (the
+ * browser's when undefined). Under a minute or ahead of `now`, it is `justNow`.
+ * An unreadable date is `''`.
  */
 export function relativeTime(
   iso: string,
@@ -234,11 +194,7 @@ export function relativeTime(
   return justNow
 }
 
-/**
- * The date and time in full, for the title of the relative time, in
- * `timeZone` when given (one `Intl` does not know falls back to the zone in
- * effect), else in the zone in effect. An unreadable date is `''`.
- */
+/** The full date and time, in `timeZone` when `Intl` knows it, else the zone in effect. An unreadable date is `''`. */
 export function absoluteTime(iso: string, locale: string | undefined, timeZone?: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -251,10 +207,7 @@ export function absoluteTime(iso: string, locale: string | undefined, timeZone?:
         new Intl.DateTimeFormat(tag, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })
     ).format(date)
   }
-  // A formatter keeps the zone it was made in: kept by the offset the zone
-  // in effect now has at that date, so a zone that changed (the OS's, a
-  // server render then the browser's) gets a formatter of its own. Two
-  // zones with the same offset at that date format it alike.
+  // A formatter keeps its zone, so cache by the offset in effect at that date.
   return formatter(
     `absolute@${date.getTimezoneOffset()}`,
     locale,
@@ -272,11 +225,7 @@ export function initials(name: string): string {
     .join('')
 }
 
-/**
- * Texts of an item and its group, in place of the app-wide translations
- * (`inbox_*` keys). Each is a string with `{placeholders}` or a function of
- * the parameters.
- */
+/** Texts of an item and its group, in place of the `inbox_*` translations. Each is a string with `{placeholders}` or a function of the parameters. */
 export interface InboxItemLabels {
   /** A control's accessible name (`inbox_item_control`): `{action}` is the control's text, `{title}` the item's. */
   itemControl?: TranslationValue
@@ -390,13 +339,10 @@ export function controlLabel(
 }
 
 /**
- * The batch controls of the selection bar, in order, for a list of the given
- * filter: read, unread, snooze (unsnooze in the Snoozed list; none in the
- * archive), archive (unarchive in the archive) and delete, each only when
- * `allowedActions` names it, like `itemControls`. Mute is the thread's, not
- * a batch action. Each runs as `batch(control, ids)` (`snooze` with
- * `{ until }`): the batch route says `delete` too, so no mapping to
- * `remove()` is needed there.
+ * The batch controls of the selection bar for a filter, in order: read,
+ * unread, snooze (unsnooze in Snoozed, none in the archive), archive
+ * (unarchive in the archive) and delete, each only when `allowedActions`
+ * names it. Mute is not a batch action.
  */
 export function batchControls(
   filter: InboxFilter,
@@ -412,11 +358,8 @@ export function batchControls(
 export type BatchControlActions = Pick<InboxApi, 'batch'>
 
 /**
- * Runs a batch control (`batchControls`) on the given ids:
- * `batch(control, ids)`, and `snooze` with `{ until }` (a time of
- * `snoozeOptions`). Rejects with a `TypeError` for `snooze` without
- * `until`, before any request, like `runItemControl`. Resolves with the ids
- * the server took (`batch()`).
+ * Runs a batch control on the ids. `snooze` needs `until`, else it rejects
+ * with a `TypeError` before any request. Resolves with the ids the server took.
  */
 export function runBatchControl(
   actions: BatchControlActions,
@@ -432,8 +375,6 @@ export function runBatchControl(
   return actions.batch(control, ids)
 }
 
-// ---- snooze times ---------------------------------------------------------
-
 /** A snooze time to offer: `key` is stable (a React key), `label` its text. */
 export interface SnoozeOption {
   key: string
@@ -442,12 +383,10 @@ export interface SnoozeOption {
 }
 
 /**
- * The built-in snooze times from `now`, in the browser's local time:
- * "Later today" in three hours while that is still today, "Tomorrow" at
- * 9:00, and "Next week" next Monday at 9:00, left out when Monday is
- * tomorrow. Each is ahead of `now`, and a week at most (the server takes
- * up to 366 days). Days are counted on the calendar, so 9:00 stays 9:00
- * across a change of the clocks. Pure: give it the list's clock.
+ * The built-in snooze times from `now`, in local time: "Later today" in three
+ * hours while still today, "Tomorrow" at 9:00, and "Next week" next Monday at
+ * 9:00 (left out when Monday is tomorrow). Days are calendar days, so 9:00
+ * survives a clock change.
  */
 export function snoozeOptions(labels: InboxItemLabels | undefined, now: Date): SnoozeOption[] {
   const at9 = (days: number): Date => {
@@ -479,13 +418,11 @@ export function snoozeOptions(labels: InboxItemLabels | undefined, now: Date): S
 }
 
 /**
- * When a snooze ends, for "Snoozed until …": the time alone when it is
- * today, else the weekday and the time, such as "Tue 9:00 AM"; a week or
- * more ahead, the day and month too ("Tue, Nov 24, 9:00 AM"), and the year
- * when it is not this one. In the locale (the browser's when undefined)
- * and in `timeZone` when given (one `Intl` does not know falls back to the
- * zone in effect), else in the zone in effect: the browser's, or the
- * server's while rendering there. An unreadable time is `''`.
+ * When a snooze ends, for "Snoozed until …": the time alone today, else the
+ * weekday and time ("Tue 9:00 AM"); a week or more ahead, the date too, and
+ * the year when it is not this one. In the locale (the browser's when
+ * undefined) and `timeZone` when `Intl` knows it, else the zone in effect.
+ * An unreadable time is `''`.
  */
 export function snoozeTime(
   until: string | Date,
@@ -499,10 +436,8 @@ export function snoozeTime(
   const zone = timeZone === undefined ? undefined : knownZone(timeZone)
   const [day, today] = [calendarDay(date, zone), calendarDay(from, zone)]
   const sameDay = day.time === today.time
-  // A weekday alone reads as this week's: wrong from six calendar days
-  // ahead, and on a later day with today's weekday ("Mon 9:00 AM" on a
-  // Monday reads as today). Calendar days, not hours (rounded: a day
-  // across a DST change is 23 or 25 hours).
+  // A bare weekday misleads from six days ahead, or on a later day with
+  // today's weekday. Rounded: a day across DST is 23 or 25 hours.
   const days = Math.round((day.time - today.time) / 86_400_000)
   const far = days >= 6 || (days > 0 && day.weekday === today.weekday)
   const options: Intl.DateTimeFormatOptions = sameDay
@@ -518,11 +453,8 @@ export function snoozeTime(
         }
       : { weekday: 'short', hour: 'numeric', minute: '2-digit' }
   if (zone !== undefined) options.timeZone = zone
-  // Not cached: a formatter keeps the zone it was made in, while "today"
-  // above follows the zone in effect now (the OS zone may change while the
-  // page is open). Only snoozed rows call this, once a minute.
-  // A 24-hour locale pads the hour with a weekday ("dom., 02:11") but not
-  // alone ("2:11"): two digits there, so both read alike.
+  // Not cached: the zone in effect can change while the page is open.
+  // 24-hour locales pad the hour only next to a weekday; force two digits for both.
   const make = (tag: string | undefined) => {
     const cycle = new Intl.DateTimeFormat(tag, { hour: 'numeric' }).resolvedOptions().hourCycle
     const hour = cycle === 'h23' || cycle === 'h24' ? '2-digit' : 'numeric'
@@ -547,11 +479,7 @@ function knownZone(timeZone: string): string | undefined {
   }
 }
 
-/**
- * The calendar day of `date` in `zone` (the zone in effect when
- * `undefined`): its year, its weekday (0 is Sunday) and its midnight as a
- * UTC time, which counts days apart whatever the zone's offsets.
- */
+/** The calendar day of `date` in `zone` (the zone in effect when `undefined`): year, weekday (0 is Sunday) and midnight as a UTC time. */
 function calendarDay(
   date: Date,
   zone: string | undefined
@@ -575,24 +503,20 @@ function calendarDay(
   return { year, weekday: new Date(time).getUTCDay(), time }
 }
 
-// ---- actors ---------------------------------------------------------------
-
-/** The avatars an item that later ones collapsed into stacks: its three newest actors. */
+/** The avatars to stack for a collapsed item: its three newest actors. */
 export const stackedActors = (item: Pick<InboxItem, 'actors'>): InboxActor[] =>
-  // `?? []`: an item from a server before collapsing has no `actors`.
+  // `actors` may be missing from older servers.
   (item.actors ?? []).slice(0, 3)
 
 /**
- * The actors of an item that later ones collapsed into, such as "Sophie
- * and Maria" or "Sophie and 3 others" (`{count}` is `actorCount − 1`).
- * `undefined` for an item with fewer than two actors, or when the names
- * needed are unknown.
+ * The actors of a collapsed item, such as "Sophie and Maria" or "Sophie and 3
+ * others". `undefined` with fewer than two actors or unknown names.
  */
 export function actorsText(
   labels: InboxItemLabels | undefined,
   item: Pick<InboxItem, 'actors' | 'actorCount'>
 ): string | undefined {
-  // Defaults: an item from a server before collapsing has neither field.
+  // Both fields may be missing from older servers.
   const actors = item.actors ?? []
   const count = item.actorCount ?? actors.length
   const [newest, other] = actors

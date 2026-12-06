@@ -1,8 +1,4 @@
-/**
- * `element.matches()` for selectors a browser may not know, such as `:modal`
- * or `:popover-open` in older engines: an unknown one matches nothing
- * instead of throwing inside an observer or event callback.
- */
+/** `element.matches()` that returns false for a selector the browser does not know, such as `:modal`, instead of throwing. */
 export function matchesSafely(element: Element, selector: string): boolean {
   try {
     return element.matches(selector)
@@ -12,9 +8,8 @@ export function matchesSafely(element: Element, selector: string): boolean {
 }
 
 /**
- * Whether the browser has the Popover API, which shows the notification
- * center panel, its menus and tooltips in the top layer. Without it, hide or
- * replace the bell (for example with a link to the notifications page).
+ * Whether the browser has the Popover API, which the panel, menus and tooltips
+ * need. Without it, hide the bell or replace it with a link.
  */
 export const supportsPopover = (): boolean =>
   typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype

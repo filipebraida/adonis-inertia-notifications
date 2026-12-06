@@ -14,20 +14,16 @@ export function setIconResolver(resolver: IconResolverFn | null): void {
   globalResolver = resolver
 }
 
-/**
- * What the global resolver returns for an icon name, else the built-in icon
- * path, else null.
- */
+/** What the global resolver returns for an icon name, else the built-in icon path, else null. */
 export function resolveIcon(icon: string, context: IconContext): unknown {
   const custom = globalResolver?.(icon, context)
-  // A resolver may answer false for a name it does not support; that keeps the built-in icon too.
+  // A resolver may answer `false` for an unsupported name, which keeps the built-in icon.
   return custom || (own(icons, icon) ?? null)
 }
 
 /**
- * The custom icon a component shows for a name: from its `icons` prop, then
- * from its resolver prop (which takes the place of the global one).
- * undefined keeps the built-in icon, so the component renders its own path.
+ * The custom icon for a name: from the `icons` prop, then the resolver prop
+ * (which replaces the global one). `undefined` keeps the built-in icon.
  */
 export function customIcon<T>(
   name: string,

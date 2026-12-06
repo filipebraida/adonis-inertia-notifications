@@ -1,10 +1,10 @@
-// Adapted from inertiaui/notifications (js/preferences.ts: `preferencesTable`, `preferenceSections`, `isDisabled`, `frequencyApplies`; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/preferences.ts: `preferencesTable`,
+// `preferenceSections`, `isDisabled`, `frequencyApplies`; react/src/NotificationPreferences.tsx),
+// MIT, © Protone Media B.V.
 //
-// Framework-free view model of the preferences table: what each section,
-// row and switch shows, and which state the component is in. Pure: no DOM,
-// so any framework (and a server render) shares it. The rules of a switch
-// (what the user receives, what is locked) are the preferences store's
-// `receives` and `isLocked`, not worked out again here.
+// Framework-free view model of the preferences table. Pure (no DOM), so
+// React, Vue and server rendering share it. Switch rules come from the
+// preferences store (`receives`, `isLocked`).
 
 import {
   frequencyApplies,
@@ -36,17 +36,11 @@ export interface PreferencesLabels {
   globalDescription?: TranslationValue
   /** A switch's accessible name: `{category}` and `{channel}`, their labels. */
   toggle?: TranslationValue
-  /**
-   * A disabled switch's accessible name: `{label}` (the `toggle` text) and
-   * `{reason}` (the `locked` text, or `channelOff`).
-   */
+  /** A disabled switch's accessible name: `{label}` (the `toggle` text) and `{reason}`. */
   toggleDisabled?: TranslationValue
   /** Why a switch is disabled while its channel is off: `{channel}`, and `{global}` (the `global` text). */
   channelOff?: TranslationValue
-  /**
-   * Why a push switch is disabled while the category is off in the app:
-   * `{channel}` (the push channel's label) and `{inbox}` (the in-app one's).
-   */
+  /** Why a push switch is disabled while the category is off in the app: `{channel}` and `{inbox}`. */
   needsInbox?: TranslationValue
   /** Shown in place of the table when nothing can be changed (every category is locked). */
   empty?: TranslationValue
@@ -139,24 +133,14 @@ export interface PreferencesCell {
   channel: string
   /** The user receives the category on the channel (`receives`). */
   checked: boolean
-  /**
-   * The switch does nothing: the category is locked, the channel is off at
-   * its own switch, or it is the push channel and the category is off in
-   * the app. Shown with `aria-disabled`, kept in the tab order.
-   */
+  /** The switch does nothing. Shown with `aria-disabled`, kept in the tab order. */
   disabled: boolean
-  /**
-   * Why it is disabled: `null` while it is not; a locked category wins over
-   * a channel off, which wins over `needsInbox` (decision 15 of Stage 5).
-   */
+  /** Why it is disabled, or `null`. Precedence: locked, then channelOff, then needsInbox. */
   reason: null | 'locked' | 'channelOff' | 'needsInbox'
   /**
-   * Such as "Comments: Email" (`inbox_preferences_toggle`). A disabled
-   * switch adds why (`inbox_preferences_toggle_disabled`): "Account: Email,
-   * Always on", or "Comments: Email, Email is turned off in All
-   * notifications". In the name, not a description, so a screen reader says
-   * it whenever the switch takes focus: a description is read late, or not
-   * at all, depending on the reader and its settings.
+   * Such as "Comments: Email". A disabled switch adds why ("Account: Email,
+   * Always on"). It is in the name, not a description, because screen
+   * readers read descriptions late or not at all.
    */
   ariaLabel: string
 }
@@ -180,24 +164,20 @@ export interface PreferencesSection {
 
 export interface PreferencesTable {
   /**
-   * The channels, in order: one column of switches each. A channel no
-   * category offers and without a switch of its own has none, so it has no
-   * column; every row's cells and the global row's line up with these.
+   * One column per channel, in order. A channel no category offers and
+   * without a global switch has none. Every row's cells line up with these.
    */
   columns: PreferencesColumn[]
-  /**
-   * The row of the channels' own switches, while some channel has one;
-   * one cell per column, `null` for a channel without a switch.
-   */
+  /** The row of the channels' own switches, if any channel has one; one cell per column. */
   global: null | {
     label: string
     description: string
     cells: Array<PreferencesGlobalCell | null>
   }
   /**
-   * The categories without a group first, then each group in the answer's
-   * order, then any group a category names that the answer does not list
-   * (an older or newer server), named by its key. No section is empty.
+   * Ungrouped categories first, then each group in the answer's order, then
+   * groups a category names but the answer does not list (named by key).
+   * No section is empty.
    */
   sections: PreferencesSection[]
 }
@@ -314,10 +294,7 @@ export type PreferencesView =
   | { kind: 'loading'; text: string }
   /** The first load failed: the message and a button that loads again. */
   | { kind: 'error'; text: string; retry: string }
-  /**
-   * Nothing can be changed: no category, or every one is locked. `error`
-   * as in a table: loading it again failed.
-   */
+  /** Nothing can be changed: no category, or all locked. `error` as in a table. */
   | { kind: 'empty'; text: string; error: null | { text: string; retry: string } }
   | {
       kind: 'table'
@@ -328,19 +305,14 @@ export type PreferencesView =
       category: string
       /** The badge of a locked row. */
       locked: string
-      /**
-       * Loading the table again failed: the table stays (its switches
-       * still save), with this message and a button that loads again.
-       */
+      /** Reloading failed: the table stays, with this message and a retry button. */
       error: null | { text: string; retry: string }
     }
 
 /**
- * Which state a preferences component is in. `null` while the app has no
- * preferences configured (`enabled` false: the shared state's
- * `preferences`): the component renders nothing. A table the store holds
- * shows, whatever the status (a table handed in by the page shows before
- * any load, and one kept after a failed reload shows with the error).
+ * Which state a preferences component is in. `null` when `enabled` is false
+ * (the app has no preferences): render nothing. A table the store holds
+ * shows whatever the status.
  */
 export function preferencesView(
   enabled: boolean,
@@ -385,11 +357,7 @@ const FREQUENCY_LABELS = {
   weekly: 'frequencyWeekly',
 } as const satisfies Record<InboxDigestFrequency, keyof PreferencesLabels>
 
-/**
- * Whether the table has a frequency column: the server offers digests
- * (`frequencies`, absent from an older server or with digests off) and
- * some category has a frequency. Without it the table is Stage 5's.
- */
+/** Whether the table has a frequency column: the server offers `frequencies` and some category has a frequency. */
 export function frequencyColumn(data: PreferencesResponse): boolean {
   return (
     Array.isArray(data.frequencies) && data.categories.some(({ frequency }) => frequency !== null)
@@ -400,32 +368,24 @@ export function frequencyColumn(data: PreferencesResponse): boolean {
 export interface FrequencyCell {
   /** The frequency chosen. */
   value: InboxDigestFrequency
-  /**
-   * The frequencies offered, `instant` first, with their texts; then the
-   * current one when the server no longer offers it, marked as such.
-   */
+  /** The frequencies offered, `instant` first; then the current one, marked, if no longer offered. */
   options: Array<{ value: InboxDigestFrequency; label: string }>
-  /**
-   * The menu changes nothing: the user gets the category on no digest
-   * channel (its choice off, or the channel off at its switch). Shown
-   * disabled, with `reason`.
-   */
+  /** The user gets the category on no digest channel, so the menu changes nothing. Shown disabled, with `reason`. */
   disabled: boolean
   /** Why it is disabled (`inbox_preferences_frequency_needs_digest_channel`); `null` while it is not. */
   reason: string | null
-  /** The menu's name alone, such as "Billing: frequency": for a menu that gives `reason` as its description. */
+  /** The menu's name alone, such as "Billing: frequency". */
   name: string
-  /** The accessible name, such as "Billing: frequency"; a disabled menu adds `reason`, as a switch does. */
+  /** The accessible name; a disabled menu adds `reason`. */
   label: string
-  /** What the server refused of the last change (it went back), from the store's `invalid`; else `null`. */
+  /** What the server refused of the last change, from the store's `invalid`; else `null`. */
   error: string | null
 }
 
 /**
- * A category's frequency menu, or `null` where it has none: no frequency
- * column (see `frequencyColumn`), an unknown category, or one without a
- * frequency (not `digest: true`, or locked). `invalid` is the store
- * state's, for the server's refusal of this category.
+ * A category's frequency menu, or `null` if there is no frequency column,
+ * the category is unknown, or it has no frequency. `invalid` is the store
+ * state's.
  */
 export function frequencyCell(
   category: string,
@@ -447,8 +407,7 @@ export function frequencyCell(
       : preferencesLabel(labels, 'frequencyUnavailable')
   const frequencyText = (value: InboxDigestFrequency) =>
     preferencesLabel(labels, FREQUENCY_LABELS[value])
-  // A value the server no longer offers stays shown, marked, so the menu
-  // never has no value.
+  // Keep a value the server no longer offers, so the menu always has one.
   const options = data.frequencies.map((value) => ({ value, label: frequencyText(value) }))
   if (!data.frequencies.includes(entry.frequency)) {
     options.push({
@@ -478,10 +437,9 @@ export function frequencyCell(
 }
 
 /**
- * The element ids of a category's frequency reason and error, from the
- * component's generated base (`useId`), and the menu's `aria-describedby`
- * (`undefined` with neither). The key is made safe for an IDREF list (a
- * space becomes `_20_`).
+ * The ids of a category's frequency reason and error, from the component's
+ * `useId` base, and the menu's `aria-describedby` (`undefined` with
+ * neither). The key is escaped to be safe in an IDREF list.
  */
 export function frequencyMenuIds(
   base: string,

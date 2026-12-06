@@ -37,18 +37,11 @@ export interface BellLabelOptions {
   max?: number
   /** The locale of the number; defaults to the browser's. */
   locale?: string
-  /**
-   * Whether notifications are paused (the store's `pausedUntil` is set):
-   * the name is then wrapped by `inbox_bell_paused`, such as
-   * "Notifications, 3 new, paused".
-   */
+  /** Whether notifications are paused (`pausedUntil` is set); the name is wrapped by `inbox_bell_paused`. */
   paused?: boolean
   /** Text in place of the `inbox_bell`, `inbox_bell_new` and `inbox_bell_paused` translations. */
   labels?: { bell?: TranslationValue; bellNew?: TranslationValue; bellPaused?: TranslationValue }
-  /**
-   * A table of translations asked before the global one, such as the
-   * provider's (`useNotificationLabels().labels`); `labels` still wins.
-   */
+  /** Translations asked before the global table, such as the provider's; `labels` still wins. */
   translations?: TranslationOverrides
 }
 
@@ -60,11 +53,9 @@ export const BELL_LABEL_KEYS = {
 } as const
 
 /**
- * The accessible name of the bell, with the count when there are new
- * notifications, such as "Notifications, 3 new". `{count}` is the count as
- * the badge shows it ("99+"); a function translation also receives
- * `number`, the count itself, for plurals. While `paused`, that name is
- * `{label}` of `inbox_bell_paused`, such as "Notifications, 3 new, paused".
+ * The accessible name of the bell, such as "Notifications, 3 new". `{count}`
+ * is the count as the badge shows it ("99+"); a function translation also
+ * receives `number`, the raw count, for plurals.
  */
 export function bellLabel(
   counts: Pick<InboxCounts, 'unread' | 'unseen'>,
@@ -89,25 +80,17 @@ export function bellLabel(
 /** What a list shortcut runs: the id of the focused notification, and its element. */
 export type ListKeyHandler = (id: string, item: HTMLElement) => void
 
-/**
- * What the shortcuts of a list run. A key whose handler is missing does
- * nothing, so leave out the actions the application does not offer.
- */
+/** What the shortcuts of a list run. A key without a handler does nothing. */
 export interface ListKeyHandlers {
   /** U: toggle read and unread. */
   read?: ListKeyHandler
-  /** E: archive, or unarchive in the archived list (the handler decides). */
+  /** E: archive, or unarchive in the archived list. */
   archive?: ListKeyHandler
   /** X: select or unselect. */
   select?: ListKeyHandler
   /** Enter on the notification itself: open it. */
   open?: ListKeyHandler
-  /**
-   * H: the snooze intent. The handler decides: snooze offers the times
-   * (`snoozeOptions`) rather than picking one, unsnooze in the Snoozed list
-   * or on a snoozed item (`itemControls(...).snooze`). Leave it out while
-   * the application does not offer snoozing.
-   */
+  /** H: snooze (offer the times), or unsnooze in the Snoozed list or on a snoozed item. */
   snooze?: ListKeyHandler
 }
 
@@ -125,9 +108,8 @@ const SHORTCUTS: Readonly<Record<string, Shortcut>> = {
   enter: 'open',
 }
 
-// Keys typed into these keep their meaning. A selection checkbox is not a
-// field, so X still selects from it; tabs move with their own arrow keys.
-// Menus, listboxes and comboboxes handle their own letters and arrows.
+// Keys typed into these keep their meaning. A checkbox is not a field, so X
+// still selects from it.
 const FIELDS = [
   'input:not([type="checkbox"])',
   'textarea',
@@ -145,16 +127,13 @@ const FIELDS = [
 
 /**
  * Keyboard triage in a list of notifications (`[data-inbox-item]` with
- * `data-inbox-id`): J and K, or the arrow keys on a notification, move
- * between notifications. On the focused notification, U, E, H, X and Enter
- * run `handlers`. Keys typed into fields, keys on tabs, keys another listener already handled, and keys with Ctrl, Alt or
- * Meta are left alone. Enter and the arrow keys keep their usual meaning on
- * the buttons and links inside a notification.
+ * `data-inbox-id`): J, K and the arrow keys move between notifications; U, E,
+ * H, X and Enter run `handlers` on the focused one. Fields, tabs, handled
+ * events and keys with Ctrl, Alt or Meta are left alone, and Enter and the
+ * arrows keep their meaning on buttons and links inside a notification.
  *
- * `root` holds the notifications, such as the panel; without it, the
- * nearest `[data-inbox-panel]` or `[data-inbox-list]` around the target.
- * Use `keepFocus()` on the same element, so focus moves on when a
- * notification leaves.
+ * `root` holds the notifications; without it, the nearest `[data-inbox-panel]`
+ * or `[data-inbox-list]` around the target. Pair it with `keepFocus()`.
  */
 export function handleListKeydown(
   event: KeyboardEvent,
@@ -226,10 +205,8 @@ export type KeyListState = Pick<InboxState, 'items' | 'allowedActions' | 'select
   >
 
 /**
- * Which list shortcuts have a handler: U while the server allows reading
- * or unreading, E archiving or unarchiving, H snoozing or unsnoozing, X
- * while items are selectable. A framework layer builds the handlers again
- * only when one of these changes.
+ * Which list shortcuts have a handler: U, E and H when the server allows the
+ * action (or its opposite), X while items are selectable.
  */
 export function listKeyCapabilities(
   allowedActions: readonly string[],
@@ -245,17 +222,12 @@ export function listKeyCapabilities(
 }
 
 /**
- * The handlers of `handleListKeydown` for a list: U and E run the read and
- * archive control the item shows (`itemControls`, so a key never does what
- * no visible control offers, and `delete` never runs from a key), H presses
- * the item's snooze button (it opens the snooze times, or unsnoozes in the
- * Snoozed list or a snoozed item; a custom item without the button is
- * unsnoozed when that is what it offers), X toggles the item's checkbox
- * (only while items are selectable), Enter opens the item (`open`: marks it
- * read and visits its url). A missing handler makes its key inert.
+ * The handlers of `handleListKeydown` for a list. U and E run the control the
+ * item shows (`itemControls`), so a key never does what no visible control
+ * offers and never deletes. H presses the item's snooze button, X toggles its
+ * checkbox, Enter opens it. A key without a capability in `caps` is inert.
  *
- * `read` gives the list's latest state and selection at each key press,
- * and the time is read then too (what the row shows at that moment).
+ * `read` returns the latest state and selection at each key press.
  */
 export function listKeyHandlers(
   read: () => {
@@ -269,7 +241,6 @@ export function listKeyHandlers(
     const item = find(id)
     if (!item) return
     const { state: current } = read()
-    // The time of the key press: what the row shows then.
     const name = itemControls(item, current.allowedActions, {
       filter: current.filter,
       now: new Date(),
@@ -286,7 +257,7 @@ export function listKeyHandlers(
   if (caps.archive) handlers.archive = control('archive')
   if (caps.snooze) {
     handlers.snooze = (id, element) => {
-      // The row's own button (not one of a group's inner rows).
+      // Not a button of a group's inner rows.
       const button = [...element.querySelectorAll<HTMLElement>('[data-inbox-snooze]')].find(
         (el) => el.closest('[data-inbox-item]') === element
       )
@@ -334,18 +305,13 @@ export interface CenterSessionList {
 }
 
 /**
- * The open panel's hold on its inbox. Opening holds the arrival toasts (the
- * panel shows the items) and claims failed actions (the panel's banner
- * tells them), once however often it opens, and loads the list the first
- * time; the panel keeps what it loaded, as arrivals and changes reach it
- * while closed. Closing lets both go, clears the selection (it lasts while
- * the panel shows, as the reference) and the failed action's message (the
- * store's, shown by every list: dealt with once the panel that showed it
- * closes). `onOpenChange` hears both.
+ * The open panel's hold on its inbox. Opening holds the arrival toasts,
+ * claims failed actions and loads the list the first time. Closing releases
+ * both and clears the selection and the failed action's message.
+ * `onOpenChange` hears both.
  *
- * `inbox` is read at each opening. `dispose` lets go without closing (the
- * panel unmounts); the session works again after it. Nothing starts at
- * creation.
+ * `dispose` releases without closing (the panel unmounts); the session works
+ * again after it. Nothing starts at creation.
  */
 export function createCenterSession(opts: { inbox: InboxApi; read: () => CenterSessionList }): {
   change(open: boolean): void
@@ -378,22 +344,18 @@ export function createCenterSession(opts: { inbox: InboxApi; read: () => CenterS
 }
 
 /**
- * Keeps keyboard focus in a list of notifications when the focused element
- * leaves the page, however it left: archived or deleted with a shortcut or a
- * button, filtered out, or changed in another tab. Focus moves to the same
- * notification when it rendered anew, else to the next one, the previous
- * one, or `fallback` (the root by default). Focus elsewhere on the page
- * stays where it is. Returns a function that stops it.
+ * Keeps keyboard focus in a list when the focused notification leaves the
+ * page. Focus moves to the same notification if it rendered anew, else to the
+ * next one, the previous one, or `fallback` (the root by default). Focus
+ * elsewhere stays. Returns a function that stops it.
  */
 export function keepFocus(
   root: HTMLElement,
   fallback: () => HTMLElement | null = () => root
 ): () => void {
-  // The focused notification, and the order of the notifications around it.
   let focused: { id: string; order: string[] } | undefined
 
-  // Found by id, because a notification may render anew as another element.
-  // Compared as data, not through a selector: no escaping to get wrong.
+  // By id, because a notification may render anew as another element.
   const itemOf = (id: string): HTMLElement | null =>
     Array.from(root.querySelectorAll<HTMLElement>('[data-inbox-item]')).find(
       (item) => item.dataset.inboxId === id
@@ -415,7 +377,7 @@ export function keepFocus(
 
   const onFocusOut = (event: FocusEvent): void => {
     const target = event.target as Node
-    // The user moved focus out of the list, rather than its notification leaving the page.
+    // Focus moved out of the list on purpose.
     if (!(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) {
       queueMicrotask(() => {
         if (target.isConnected && !root.contains(document.activeElement)) focused = undefined
@@ -456,13 +418,11 @@ export interface NotificationCenterOptions {
   /** The panel: an element with `popover="auto"`, `tabindex="-1"` and `data-inbox-panel`. */
   panel: () => HTMLElement | null
   /**
-   * The portal target holding the panel, which the framework does not place
-   * itself. The controller keeps it in the open modal `<dialog>` around the
-   * bell, or in the body, so the panel is never inert under a modal. Leave
-   * it out when the panel renders next to the bell. The controller gives it
-   * `display: contents` (unless it has an inline display), so the empty host
-   * never takes part in a dialog's flex or grid layout. The component creates
-   * the host and removes it (`host.remove()`) on unmount.
+   * A portal target holding the panel. The controller keeps it in the open
+   * modal `<dialog>` around the bell, or in the body, so the panel is never
+   * inert under a modal, and sets `display: contents` unless it has an inline
+   * display. Leave it out when the panel renders next to the bell. The
+   * component creates the host and removes it on unmount.
    */
   host?: () => HTMLElement | null
   /** Where the panel opens next to the bell; it flips when there is no room. Defaults to `bottom-end`. */
@@ -472,9 +432,9 @@ export interface NotificationCenterOptions {
   /** Runs when the sentinel given to `observe()` comes within 160px of the end of the list. */
   onEnd?: () => void
   /**
-   * Runs when the list (`[data-inbox-scroller]`) scrolls away from its top,
-   * or back to it, and with `false` when the panel closes. Call the view's
-   * `holdArrivals(scrolled)`, so new notifications do not push the list.
+   * Runs when the list (`[data-inbox-scroller]`) scrolls away from its top or
+   * back, and with `false` when the panel closes. Call the view's
+   * `holdArrivals(scrolled)`.
    */
   onScrolledChange?: (scrolled: boolean) => void
   /**
@@ -502,12 +462,10 @@ export interface NotificationCenterController {
   mount(): () => void
   /**
    * Escape for the panel and the bell. Call it from the framework's keydown
-   * handler on both (not a native listener), so handlers inside the panel
-   * run first and can claim the key with `preventDefault()`. Returns `true`
-   * when it handled the key: it closed the panel, prevented the default,
-   * stopped the native event and focused the bell. The component then also
-   * stops its own (synthetic) propagation, so no handler around the bell,
-   * such as a modal's, sees the Escape.
+   * handler on both, so handlers inside the panel can claim the key first.
+   * Returns `true` when it closed the panel and focused the bell; the
+   * component should then stop its own propagation too, so a modal around the
+   * bell does not see the Escape.
    */
   handleKeydown(event: KeyboardEvent): boolean
   open(): void
@@ -562,14 +520,12 @@ interface Mounted {
 }
 
 /**
- * The DOM behaviour of the notification center, for any framework: the
- * panel is a popover (`popover="auto"`, so the browser also closes it on
- * outside presses) placed next to the bell in the top layer, or a sheet at
- * the bottom of narrow screens (theme.css). Focus moves into it when it
- * opens; it closes on Escape (returning focus to the bell), when focus
- * leaves it and the bell, on a visit to another page, and when a modal
- * dialog opens over it. It reports the end of the list and whether the list
- * is scrolled away from its top.
+ * The DOM behaviour of the notification center, for any framework: a popover
+ * placed next to the bell in the top layer, or a sheet on narrow screens
+ * (theme.css). Focus moves into it on open. It closes on Escape (focusing the
+ * bell), when focus leaves it and the bell, on a visit to another page, and
+ * when a modal dialog opens over it. It reports the end of the list and
+ * whether the list is scrolled.
  *
  * Nothing touches the DOM before `mount()`.
  */
@@ -635,8 +591,7 @@ function mountController(
   let openedAt: string | undefined
   const frames = new Set<number>()
 
-  // Engines without `:popover-open` throw on the selector; there the state
-  // of the last beforetoggle event (dispatched synchronously) stands in.
+  // Engines without `:popover-open` throw on it; the last beforetoggle state stands in.
   let shown = false
   let knowsPopoverOpen = true
   try {
@@ -663,7 +618,7 @@ function mountController(
       ? options.placement()
       : (options.placement ?? 'bottom-end')
 
-  // A length from theme.css, which registers these variables as lengths, so they compute to pixels.
+  // theme.css registers these variables as lengths, so they compute to pixels.
   const length = (name: string, fallback: number): number => {
     const value = Number.parseFloat(getComputedStyle(panel).getPropertyValue(name))
     return Number.isFinite(value) ? value : fallback
@@ -672,7 +627,7 @@ function mountController(
   const follow = (): void => {
     if (disposed || !isOpen()) return
 
-    // On narrow screens, theme.css shows the panel as a sheet at the bottom of the screen instead.
+    // On narrow screens theme.css shows the panel as a sheet instead.
     if (getComputedStyle(panel).getPropertyValue('--inbox-layout').trim() === 'sheet') {
       stopFollowing?.()
       stopFollowing = undefined
@@ -681,7 +636,7 @@ function mountController(
       return
     }
 
-    // Placed with numbers rather than CSS anchors, so the panel keeps its place while it fades out.
+    // Numbers, not CSS anchors, so the panel keeps its place while it fades out.
     const result = position(trigger, panel, {
       placement: placement(),
       offset: length('--inbox-gap', 8),
@@ -692,12 +647,11 @@ function mountController(
     stopFollowing ??= autoUpdate(trigger, panel, follow)
   }
 
-  // A resize may move a sheet back next to the bell, which a panel that follows the bell notices by itself.
+  // A resize may turn a sheet back into a placed panel.
   const onResize = (): void => {
     if (stopFollowing === undefined) follow()
   }
 
-  // The window listeners of an open panel, added once and removed once.
   let listening = false
   const listenWhileOpen = (on: boolean): void => {
     if (on === listening) return
@@ -711,7 +665,7 @@ function mountController(
     }
   }
 
-  // Above one pixel, so a sub-pixel scroll at some zoom levels counts as the top.
+  // Above 1px: sub-pixel scroll at some zoom levels counts as the top.
   const isAway = (element: HTMLElement | null): boolean => (element?.scrollTop ?? 0) > 1
 
   const setScrolled = (next: boolean): void => {
@@ -736,11 +690,8 @@ function mountController(
     observer.observe(sentinel)
   }
 
-  // The height of the list, which theme.css gives the spinner while another
-  // list loads, so the panel keeps its size. A hidden panel has no height, so
-  // it keeps the height it had when it closed.
-  // The scroller is found again at each opening, so a list the framework
-  // replaced is followed.
+  // Tracks the list height, which theme.css gives the spinner while another
+  // list loads. A hidden panel has no height, so the last one is kept.
   let sized: HTMLElement | null = null
   const listSize =
     typeof ResizeObserver === 'function'
@@ -763,8 +714,7 @@ function mountController(
     if (list) listSize?.observe(list)
   }
 
-  // The panel follows the bell into an open modal dialog: everything outside
-  // the modal is inert, the top layer included.
+  // Everything outside an open modal is inert, the top layer included.
   const modalAround = (): HTMLDialogElement | null => {
     let dialog = trigger.parentElement?.closest('dialog') ?? null
     while (dialog && !(dialog.open && matchesSafely(dialog, ':modal'))) {
@@ -784,7 +734,7 @@ function mountController(
     if (isOpen()) return
     placeHost()
     try {
-      // `source` ties the popover to the bell, as `popovertarget` does.
+      // `source` ties the popover to the bell, like `popovertarget`.
       ;(panel.showPopover as (options?: { source?: HTMLElement }) => void)({ source: trigger })
     } catch {
       // Not a connected popover (yet): nothing to show.
@@ -800,14 +750,13 @@ function mountController(
     }
   }
 
-  // The toggle event may come after the first frame of the open panel, so the panel is also placed before that frame.
+  // `toggle` may fire after the first frame, so place the panel before it.
   const onBeforeToggle = (event: Event): void => {
     if (event.target !== panel) return
     shown = (event as ToggleEvent).newState === 'open'
     if (shown) frame(() => stopFollowing === undefined && follow())
   }
 
-  // The state last reported to the component.
   let reported = false
   const report = (open: boolean): void => {
     trigger.setAttribute('aria-expanded', String(open))
@@ -823,7 +772,7 @@ function mountController(
       if (stopFollowing === undefined) follow()
       listenWhileOpen(true)
       openedAt = location()
-      // The panel's accessible name is announced; the first control is not focused, so a stray Enter does nothing.
+      // Focus the panel, not its first control, so a stray Enter does nothing.
       if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
       watchEnd()
       sizeScroller()
@@ -833,21 +782,18 @@ function mountController(
       stopFollowing = undefined
       listenWhileOpen(false)
       observer?.disconnect()
-      // A hidden panel has no scroll position.
       setScrolled(false)
     }
     report(open)
   }
 
-  // A non-modal panel closes when keyboard focus moves on to the rest of the page.
   const onFocusOut = (event: FocusEvent): void => {
     const next = event.relatedTarget
     if (next instanceof Node && !panel.contains(next) && !trigger.contains(next)) hide()
   }
 
-  // Escape closes the panel and returns focus to the bell. It stops there:
-  // a modal library listening on the document (adonis-inertia-modal does,
-  // without checking defaultPrevented) must not close around the bell too.
+  // Stops propagation: a modal library listening on the document must not
+  // close around the bell too.
   const claim = (event: KeyboardEvent): boolean => {
     event.preventDefault()
     event.stopPropagation()
@@ -859,8 +805,8 @@ function mountController(
   const isEscape = (event: KeyboardEvent): boolean =>
     event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && isOpen()
 
-  // The framework path, for keys in the panel and on the bell. An open
-  // popover inside the panel, such as a menu, takes its own Escape first.
+  // For keys in the panel and on the bell. An open popover inside the panel,
+  // such as a menu, takes its own Escape first.
   const handleKeydown = (event: KeyboardEvent): boolean => {
     if (disposed || !isEscape(event)) return false
     const inner = event.target instanceof Element ? event.target.closest('[popover]') : null
@@ -875,18 +821,16 @@ function mountController(
     return claim(event)
   }
 
-  // Escape with focus elsewhere on the page, such as on the body after a
-  // click: the browser would close the panel, and a modal around the bell
-  // would close on the same key. Keys in the panel and on the bell are left
-  // to `handleKeydown`; keys in another open popover or dialog stacked above
-  // (a toast, a menu, another modal) are left to it. The modal around the
-  // bell is below the panel, so a key there closes the panel only.
+  // Escape with focus elsewhere, such as on the body after a click: close
+  // only the panel, not a modal around the bell. Keys in the panel or on the
+  // bell go to `handleKeydown`; keys in another open popover or dialog above
+  // the panel are left to it.
   const onWindowKeydown = (event: KeyboardEvent): void => {
     if (!isEscape(event)) return
     const target = event.target instanceof Node ? event.target : null
     if (target && (panel.contains(target) || trigger.contains(target))) return
     const element = target instanceof Element ? target : (target?.parentElement ?? null)
-    // A focused toast closes on its own Escape (the Toaster's host listener).
+    // A focused toast closes on its own Escape.
     if (element?.closest('[data-toaster], [data-toast-id]')) return
     let layer = element?.closest<HTMLElement>('[popover], dialog') ?? null
     while (layer) {
@@ -905,8 +849,7 @@ function mountController(
     }
   }
 
-  // A dialog that opens over the panel would cover it: the panel closes.
-  // Dialogs and popovers inside the panel, or around the bell, do not count.
+  // A dialog opening over the panel closes it; ones inside the panel or around the bell do not.
   const opensOver = (element: Element): boolean =>
     element !== panel && !panel.contains(element) && !element.contains(trigger)
 
@@ -933,7 +876,7 @@ function mountController(
           if (disposed) return
           let changed = false
           for (const record of records) {
-            // An open dialog removed with the host inside takes the host along.
+            // A removed open dialog may take the host along.
             if (record.type === 'childList') {
               if (host && !host.isConnected) changed = true
               continue
@@ -946,8 +889,7 @@ function mountController(
             }
           }
           if (!changed || !host) return
-          // The modal around the bell closed, or another one now holds it:
-          // the panel closes with its old place, then the host moves.
+          // The modal around the bell changed: close, then move the host.
           const parent = modalAround() ?? document.body
           if (host.parentElement !== parent || !host.isConnected) {
             hide()
@@ -1017,8 +959,8 @@ function mountController(
       trigger.removeEventListener('focusout', onFocusOut)
       document.removeEventListener('toggle', onDocumentToggle, true)
       listenWhileOpen(false)
-      // The listeners are gone (and the toggle event is async in browsers),
-      // so the closing is reported here: a view must not keep holding arrivals.
+      // The toggle event is async and its listeners are gone, so report the
+      // close here: a view must not keep holding arrivals.
       if (wasOpen) hide()
       setScrolled(false)
       if (reported) report(false)
@@ -1026,13 +968,11 @@ function mountController(
   }
 }
 
-// ---- the list inside the panel (and the list page) ------------------------
-
 /** Texts of the list's states, in place of the `inbox_*` translations. */
 export interface InboxListLabels {
   /** Read by screen readers while the list loads. */
   loading?: TranslationValue
-  /** The empty All list (and a configured tab). */
+  /** The empty All list, and a configured tab. */
   empty?: TranslationValue
   emptyUnread?: TranslationValue
   emptySnoozed?: TranslationValue
@@ -1073,10 +1013,7 @@ export const LIST_LABEL_KEYS = {
   yesterday: 'inbox_yesterday',
 } as const satisfies Record<keyof InboxListLabels, TranslationKey>
 
-/**
- * The translation key of every label the notification center and the list
- * page take: the bell, the header, the selection bar, the list, the items.
- */
+/** The translation key of every label the notification center and the list page take. */
 export const CENTER_LABEL_KEYS = {
   ...BELL_LABEL_KEYS,
   ...HEADER_LABEL_KEYS,
@@ -1108,10 +1045,9 @@ export function emptyText(filter: InboxFilter, labels?: InboxListLabels): string
 }
 
 /**
- * What a list shows: the spinner until its first page (or a page of another
- * tab) landed, the error when loading the list failed (also over rows it
- * showed, as the reference: a failed reload), the empty text, or its items.
- * A failed next page keeps the rows (`moreFailed`), with its own retry.
+ * What a list shows: the spinner until its first page landed, the error when
+ * loading failed (also over shown rows), the empty text, or its items. A
+ * failed next page keeps the rows (`moreFailed`).
  */
 export function listState(
   view: Pick<InboxViewState, 'loaded' | 'loading' | 'error' | 'moreFailed' | 'items'>

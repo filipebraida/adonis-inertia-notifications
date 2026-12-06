@@ -17,10 +17,9 @@ const BELL_SLASH =
   'M4 8c0-.26.017-.517.049-.77l7.722 7.723a33.56 33.56 0 0 1-3.722-.01 2 2 0 0 0 3.862.15l1.134 1.134a3.5 3.5 0 0 1-6.53-1.409 32.91 32.91 0 0 1-3.257-.508.75.75 0 0 1-.515-1.076A11.448 11.448 0 0 0 4 8ZM17.266 13.9a.756.756 0 0 1-.068.116L6.389 3.207A6 6 0 0 1 16 8c.001 1.887.455 3.665 1.258 5.234a.75.75 0 0 1 .01.666ZM3.28 2.22a.75.75 0 0 0-1.06 1.06l14.5 14.5a.75.75 0 1 0 1.06-1.06L3.28 2.22Z'
 
 /**
- * Heroicons (MIT) 20×20 solid paths of the built-in icons, by the name that
- * the icons props and resolvers receive. One distinct shape per toast type,
- * so the type does not rely on color. The spinner is drawn apart as an arc
- * with a 2px stroke around a faint circle, rotated while a toast is loading.
+ * Heroicons (MIT) 20×20 solid paths of the built-in icons, by the name the
+ * icons props and resolvers receive. Each toast type has a distinct shape,
+ * so it does not rely on color. The spinner is drawn apart as an arc.
  */
 export const icons: Record<string, string> = {
   success:
@@ -34,8 +33,7 @@ export const icons: Record<string, string> = {
     'M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z',
   spinner: 'M10 3a7 7 0 0 1 7 7',
 
-  // The notification center. Shapes the reference draws with several paths
-  // are joined into one: they do not overlap, so the even-odd fill is the same.
+  // The notification center. Multi-path shapes are joined; they do not overlap.
   notification: BELL,
   read: 'M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z',
   unread:
@@ -47,21 +45,18 @@ export const icons: Record<string, string> = {
     'M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z',
   result:
     'M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z',
-  // Snoozing (a clock; unsnoozing brings the item back to the inbox) and
-  // muting a thread (the bell struck through; unmuting rings it again), as
-  // the reference draws them.
+  // Snooze (a clock) and mute (a struck-through bell).
   snooze:
     'M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm.75-13a.75.75 0 0 0-1.5 0v5c0 .414.336.75.75.75h4a.75.75 0 0 0 0-1.5h-3.25V5Z',
   unsnooze: INBOX,
-  // An announcement without an icon of its own (a megaphone, as the reference).
+  // Default for an announcement (a megaphone).
   announcement:
     'M13.92 3.845a19.362 19.362 0 0 1-6.3 1.98C6.765 5.942 5.89 6 5 6a4 4 0 0 0-.504 7.969 15.97 15.97 0 0 0 1.271 3.34c.397.771 1.342 1 2.05.59l.867-.5c.726-.419.94-1.32.588-2.02-.166-.331-.315-.666-.448-1.004 1.8.357 3.511.963 5.096 1.78A17.964 17.964 0 0 0 15 10c0-2.162-.381-4.235-1.08-6.155ZM15.243 3.097A19.456 19.456 0 0 1 16.5 10c0 2.43-.445 4.758-1.257 6.904l-.03.077a.75.75 0 0 0 1.401.537 20.903 20.903 0 0 0 1.312-5.745 2 2 0 0 0 0-3.546 20.902 20.902 0 0 0-1.312-5.745.75.75 0 0 0-1.4.537l.029.078Z',
   mute: BELL_SLASH,
   unmute: BELL,
-  // The header's "More actions" button (three dots).
+  // The "More actions" button.
   more: 'M3 10a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM8.5 10a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM15.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z',
-  // The notification center's bell, and its empty list. While notifications
-  // are paused, the bell is struck through, as the reference draws it.
+  // The center's bell (struck through while paused) and its empty list.
   bell: BELL,
   paused: BELL_SLASH,
   empty: INBOX,

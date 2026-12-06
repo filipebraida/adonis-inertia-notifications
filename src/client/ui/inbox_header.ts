@@ -1,14 +1,8 @@
 // Adapted from inertiaui/notifications (js/notificationCenter.ts), MIT, © Protone Media B.V.
 //
-// Framework-free helpers for the header of the notification center (tabs,
-// category chips, "mark all as read", the "More actions" menu with "archive
-// all" and the pause times, the paused line) and for its selection:
-// which tabs show and what each one loads, the keyboard of the tab list,
-// the links of a list page and the scope a page reads back from its url.
-// Pure: no DOM, so any framework (and a server render) shares them. The
-// pause parts are adapted from js/inbox.ts (`pauseOptions`, `pauseTime`),
-// js/notificationCenter.ts (`pausedText`, `pauseOptionTime`) and
-// react/src/InboxHeader.tsx (the menu exists with archive or pause).
+// Pure helpers for the notification center header (tabs, category chips,
+// "mark all as read", the "More actions" menu, the paused line): which tabs
+// show, tab keyboard, list page links, and the scope read back from a url.
 
 import { askedScope, INBOX_FILTERS, scopeFallback } from '../../inbox_scope.js'
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
@@ -24,9 +18,8 @@ import {
 
 /**
  * What a list shows: a filter, and optionally a configured tab and a
- * category. The three compose on the server (a tab narrows the filter, a
- * category narrows the tab); the header's tabs set `filter` and `tab`
- * together and keep the category.
+ * category, which compose on the server. The header's tabs set `filter` and
+ * `tab` together and keep the category.
  */
 export interface InboxScope {
   filter: InboxFilter
@@ -43,11 +36,7 @@ export interface InboxTabProps {
   tab: string | null
   label: string
   selected: boolean
-  /**
-   * The unread count it shows: the total on the Unread tab, the tab's own
-   * on a configured tab, `null` on All, Snoozed and Archived (the counts
-   * have no snoozed number).
-   */
+  /** The unread count: the total on Unread, the tab's own on a configured tab, `null` elsewhere. */
   count: number | null
 }
 
@@ -143,14 +132,9 @@ export function headerLabel(
 type TabState = Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'counts'>
 
 /**
- * The tabs of the header, in order: All, Unread, Snoozed (only while the
- * server allows snoozing), Archived (only while it allows archiving), then
- * the configured tabs. A configured tab lists all of its items
- * (`filter: 'all'`), like the reference, where a configured tab takes the
- * place of the filter. The selected one is the view's configured tab when
- * it has one, else its built-in filter; a filter the app does not offer,
- * or a configured tab it no longer offers, selects All, the list it falls
- * back to (`fallbackScope`).
+ * The header tabs, in order: All, Unread, Snoozed and Archived (only while
+ * the server allows them), then the configured tabs (`filter: 'all'`). A
+ * filter or tab the app no longer offers selects All (`fallbackScope`).
  */
 export function inboxTabs(
   state: TabState,
@@ -185,9 +169,8 @@ export function inboxTabs(
 }
 
 /**
- * The tab that a key press on a tab list selects: the arrow keys move to the
- * previous or next tab and wrap around, Home and End move to the first and
- * last. Returns `undefined` for other keys.
+ * The tab a key press selects: arrows move to the previous or next tab
+ * (wrapping), Home and End to the first and last. `undefined` for other keys.
  */
 export function tabForKey<T>(
   key: string,
@@ -205,10 +188,9 @@ export function tabForKey<T>(
 }
 
 /**
- * The unread items "mark all as read" would change in the view's scope, to
- * disable it at zero. The counts have one number per tab and per category,
- * none for both together: with both, the smaller one bounds it (zero when
- * either is zero).
+ * The unread items "mark all as read" would change in the scope, to disable
+ * it at zero. With both a tab and a category there is no count, so the
+ * smaller of the two bounds it.
  */
 export function scopeUnread(
   state: Pick<InboxSharedState, 'counts' | 'tabs' | 'categories'>,
@@ -229,25 +211,20 @@ export function scopeUnread(
 }
 
 /**
- * Whether the header offers "mark all as read": outside the archive and the
- * Snoozed list. The bulk route leaves snoozed items alone, so in the
- * Snoozed list it would change rows the user is not looking at (the
- * reference keeps it there; a deliberate difference).
+ * Whether the header offers "mark all as read": not in Archived or Snoozed.
+ * The bulk route skips snoozed items, so there it would change hidden rows.
  */
 export const canMarkAllRead = (view: { filter: InboxFilter }): boolean =>
   view.filter !== 'archived' && view.filter !== 'snoozed'
 
 /**
- * Whether the header offers "archive all": in a list of every item (All, or
- * a configured tab, which the bulk route scopes), while the server allows
- * archiving. The Unread list would archive read items it does not show.
+ * Whether the header offers "archive all": in a list of every item (All or a
+ * configured tab) while archiving is allowed. Unread would archive hidden read items.
  */
 export const canArchiveAll = (
   view: { filter: InboxFilter },
   allowedActions: readonly string[]
 ): boolean => view.filter === 'all' && allowedActions.includes('archive')
-
-// ---- the "More actions" menu and the pause ---------------------------------
 
 /** A preset of the pause menu: a number of minutes, or `'tomorrow'` (08:00 the next day). */
 export type PausePreset = number | 'tomorrow'
@@ -267,16 +244,12 @@ export interface PauseChoice {
 }
 
 /**
- * The times of the pause menu, one per preset (`pauseOptions.presets`), in
- * order: "For {duration}" for a number of minutes (in hours when they are
- * whole hours, in the locale), "Until tomorrow" for `'tomorrow'`. Presets
- * that are not a positive number of minutes are left out, and so is a
- * repeated one. Each shows its end counted from `now`: give it the store's
- * clock (`inbox.serverNow()`), the one `inbox.pause(preset)` counts from,
- * so the time shown is the time sent. A click on a number of minutes
- * passes the `preset`, so a menu left open counts from the click; one on
- * `'tomorrow'` passes `until`, the end it showed (recomputed when the menu
- * stayed open past it). In the browser's time zone, as `snoozeTime`.
+ * The pause menu times, one per preset, in order: "For {duration}" for
+ * minutes (hours when whole), "Until tomorrow" for `'tomorrow'`. Invalid
+ * and repeated presets are left out. Pass the store's clock
+ * (`inbox.serverNow()`) as `now`, so the time shown is the time sent. A
+ * click on minutes passes `preset` (counted from the click); `'tomorrow'`
+ * passes `until`. In the browser's time zone.
  */
 export function pauseChoices(
   presets: readonly PausePreset[],
@@ -333,10 +306,8 @@ function pauseForLabel(
 
 /**
  * The line shown while paused, such as "Notifications paused until 10:30
- * AM": the end as `snoozeTime` shows it from `now` (the time alone today,
- * the weekday within the week, the date beyond), in `timeZone` when given,
- * else in the browser's time zone. Give it the store's clock
- * (`inbox.serverNow()`).
+ * AM", with the end formatted by `snoozeTime` in `timeZone` (default: the
+ * browser's). Pass the store's clock (`inbox.serverNow()`) as `now`.
  */
 export function pausedLine(
   until: string | Date,
@@ -357,10 +328,9 @@ export interface HeaderMenu {
 }
 
 /**
- * The header's "More actions" menu: "Archive all" when `canArchiveAll`,
- * and the pause times while the app offers pausing (`pauseOptions`, with
- * at least one usable preset), also while already paused (a choice
- * moves the end). `null` when it would hold neither: no menu button.
+ * The "More actions" menu: "Archive all" when `canArchiveAll`, and the pause
+ * times while the app offers pausing (also while paused). `null` when it
+ * would hold neither.
  */
 export function headerMenu(
   state: Pick<InboxSharedState, 'allowedActions' | 'pauseOptions'>,
@@ -377,11 +347,9 @@ export function headerMenu(
 }
 
 /**
- * The url of a list page with another scope, which the page's tabs and
- * chips link to: `?filter=` (left out for `all`), `?tab=` and `?category=`.
- * The page's other query parameters stay; `pageName`, the cursor of the
- * old list, leaves, so the new list starts at its newest items. Without
- * `url`, only the query (`?…`), which resolves against the current path.
+ * The url of a list page with another scope, for tabs and chips: `?filter=`
+ * (omitted for `all`), `?tab=`, `?category=`. Other query parameters stay;
+ * the `pageName` cursor is dropped. Without `url`, only the query.
  */
 export function listHref(scope: InboxScope, url?: string, pageName?: string): string {
   const target = new URL(url ?? '', 'http://localhost')
@@ -401,15 +369,11 @@ export function listHref(scope: InboxScope, url?: string, pageName?: string): st
 export { INBOX_FILTERS }
 
 /**
- * The scope a list page shows, read from its url (what `listHref` links
- * to). A filter that does not exist reads as `all`. Once the shared prop is
- * known (`ready`, true when left out), a scope the app does not offer falls
- * back by the header's rule (`fallbackScope`): a removed tab or the archive
- * without archiving moves to every item, keeping a valid category; a
- * dropped category alone is cleared. So the page and its header always ask
- * for the same list. Without configured categories, any non-empty category
- * is kept, as the server lists any stored value. Before the prop, the url
- * as it asks.
+ * The scope a list page shows, read from its url (what `listHref` links to).
+ * An unknown filter reads as `all`. Once `ready` (true when omitted), a scope
+ * the app does not offer falls back by `fallbackScope`, so page and header
+ * ask for the same list. Without configured categories, any non-empty
+ * category is kept. Before that, the url as asked.
  */
 export function listScope(
   url: string,
@@ -436,11 +400,9 @@ export function toggleSelected(
 }
 
 /**
- * The element id of a header tab, from a prefix the parent owns (the
- * header's `idPrefix`), so the list it controls can be the tabpanel named
- * by the selected tab: `aria-labelledby={inboxTabId(prefix, view)}`. A view
- * on a configured tab is that tab, whatever its filter; a configured tab
- * never shares an id with a built-in one, even with the same key.
+ * The element id of a header tab from the header's `idPrefix`, so the list
+ * can be labelled by the selected tab: `aria-labelledby={inboxTabId(prefix, view)}`.
+ * A configured tab never shares an id with a built-in one.
  */
 export function inboxTabId(
   prefix: string,
@@ -450,16 +412,15 @@ export function inboxTabId(
 }
 
 /**
- * The scope to load instead when the view's is no longer offered (a tab
- * removed from the config, the archive without archiving, a category the
- * config dropped): every item, keeping a category that is still valid.
- * `null` when the view's scope is fine.
+ * The scope to load when the view's is no longer offered (removed tab,
+ * archive without archiving, dropped category): every item, keeping a valid
+ * category. `null` when the scope is fine.
  */
 export function fallbackScope(
   state: Pick<InboxSharedState, 'tabs' | 'allowedActions' | 'categories'>,
   scope: InboxScope
 ): InboxScope | null {
-  // The same rule as `inbox.page()` on the server.
+  // Same rule as `inbox.page()` on the server.
   return scopeFallback(
     {
       tabs: state.tabs.map((t) => t.key),

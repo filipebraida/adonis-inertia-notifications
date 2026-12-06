@@ -15,7 +15,7 @@ import {
   type TranslationValue,
 } from './translations.js'
 
-/** The shortcut that focuses the newest toast, as in the reference. */
+/** The shortcut that focuses the newest toast. */
 export const DEFAULT_HOTKEY = 'F8'
 
 /** Every position, in the order their lists render. */
@@ -112,11 +112,7 @@ export function hotkeyLabel(hotkey: ToasterSettings['hotkey'], t: Translate = tr
     .join(t('toaster_hotkey_separator'))
 }
 
-/**
- * The accessible name of the toast region: the given label, or the
- * translation, with the shortcut. `t` resolves the translations (`trans`
- * by default; a provider's table first with `translatorFor`).
- */
+/** The accessible name of the toast region: the label or translation, plus the shortcut. */
 export function regionLabel(
   label: string | undefined,
   hotkey: ToasterSettings['hotkey'],
@@ -128,11 +124,7 @@ export function regionLabel(
     : name
 }
 
-/**
- * The accessible name of a dismiss button: the given template (such as a
- * Toaster's `dismissLabel` prop, with `{title}`), or the `toast_dismiss`
- * translation, with the toast's title.
- */
+/** The accessible name of a dismiss button: the template (with `{title}`) or the `toast_dismiss` translation. */
 export function dismissLabel(
   template: TranslationValue | undefined,
   toast: Pick<VisibleToast, 'title'>
@@ -147,18 +139,13 @@ export function typeLabel(type: string, labels: ToasterSettings['typeLabels'] = 
   const label = own(labels, type)
   if (label !== undefined) return label
   const key = `toast_type_${type}` as const
-  // A custom type is announced without a word, unless the app registered
-  // a translation for it with `setTranslations`.
+  // A custom type has no word unless a translation was registered for it.
   return hasTranslation(key) ? trans(key) : ''
 }
 
 const TYPE_PREFIX = 'toast_type_'
 
-/**
- * The type words of a table of translations (`toast_type_<type>`), by type:
- * what a provider's `labels` add to a Toaster's `typeLabels`. `undefined`
- * without a table or without any type word in it.
- */
+/** The `toast_type_<type>` words of a translation table, by type; `undefined` when there are none. */
 export function toastTypeWords(
   table: TranslationOverrides | undefined
 ): Record<string, string> | undefined {
@@ -211,20 +198,16 @@ export function toastsByPosition<T extends { position: ToastPosition | null }>(
 let controllerCounter = 0
 
 /**
- * The DOM behaviour of a Toaster, for any framework: measuring and stacking
- * the toasts, expanding a stack while it is hovered or focused, pausing
- * timers (hover, focus, swipe, hidden tab), swipe to dismiss, progress bars,
- * the keyboard shortcut, Escape, moving focus when a focused toast closes,
- * following open modal dialogs, staying usable above them, and screen reader
- * announcements.
+ * The DOM behaviour of a Toaster, for any framework: stacking, hover and
+ * focus pauses, swipe to dismiss, progress bars, the shortcut, Escape, focus
+ * restore, modal dialogs and screen reader announcements.
  *
- * The host holds the rendered region (`[data-toaster]`, or the host itself),
- * its lists (`[data-toast-list][data-position]`), the toasts
- * (`[data-toast-id][data-state][data-dismissible]` with a `[data-toast-body]`
- * and optionally a `[data-toast-progress]`), and two live regions
- * (`[data-toaster-live="polite"]`, `[data-toaster-live="assertive"]`). The
- * controller moves the host, so it must be an element the framework does not
- * place itself (a portal target appended to the body).
+ * The host holds the region (`[data-toaster]`, or the host itself), its lists
+ * (`[data-toast-list][data-position]`), the toasts (`[data-toast-id][data-state]
+ * [data-dismissible]` with a `[data-toast-body]` and optionally a
+ * `[data-toast-progress]`) and two live regions (`[data-toaster-live="polite"]`
+ * and `"assertive"`). The controller moves the host, so the framework must not
+ * place it (use a portal target appended to the body).
  *
  * Nothing touches the DOM before `mount()`.
  */
@@ -234,8 +217,7 @@ export function createToasterController(
   settings: () => ToasterSettings
 ): ToasterController {
   const id = ++controllerCounter
-  // Each Toaster pauses for reasons of its own, and each cause has its own
-  // reason, so releasing one never resumes while another still holds.
+  // One reason per cause, so releasing one never resumes while another holds.
   const reasons = {
     hover: `toaster-${id}-hover`,
     focus: `toaster-${id}-focus`,
@@ -256,8 +238,8 @@ export function createToasterController(
       mounted = instance
       instance.update()
       return () => {
-        // Forgotten first: resuming its pause reasons notifies the store's
-        // listeners, and a render they trigger must not reach it again.
+        // Forgotten first: resuming notifies the store's listeners, and a render they trigger must
+        // not reach it.
         if (mounted === instance) mounted = null
         instance.dispose()
       }
@@ -334,8 +316,7 @@ function mountController(
       .map((toast) => elementOf(toast.id))
       .filter((item): item is HTMLElement => item !== null && isOpen(item))
 
-  // The body holds the content at its natural height, while a toast behind
-  // the front one takes the front one's height.
+  // The body has the natural height; the toast's own box follows the front one.
   const heightOf = (item: HTMLElement): number => {
     const body = item.querySelector<HTMLElement>('[data-toast-body]')
     return (body?.offsetHeight ?? item.offsetHeight) + (item.offsetHeight - item.clientHeight)
@@ -364,7 +345,7 @@ function mountController(
         item.dataset.front = String(index === 0)
         item.dataset.overflow = String(index >= visibleToasts)
 
-        // An element reused for a toast that came back after a swipe starts in place.
+        // A reused element starts in place after a swipe.
         if (item !== swipe?.item) {
           delete item.dataset.swipeOut
           item.style.removeProperty('--toast-swipe')
@@ -379,7 +360,6 @@ function mountController(
       )
       list.style.setProperty('--toast-front-height', `${open[0] ? heightOf(open[0]) : 0}px`)
       list.style.setProperty('--toast-heights', `${before}px`)
-      // Left unset, the theme's defaults apply.
       if (offset === undefined) list.style.removeProperty('--toast-offset')
       else list.style.setProperty('--toast-offset', offset)
       if (gap === undefined) list.style.removeProperty('--toast-gap')
@@ -418,8 +398,7 @@ function mountController(
 
       const fraction = Math.max(0, timer.remaining / timer.duration)
 
-      // Without motion, the bar shows the time left whenever the toast
-      // changes, pauses, or resumes.
+      // Without motion, the bar just shows the time left.
       if (!animate || typeof bar.animate !== 'function') {
         progress.get(toast.id)?.animation?.cancel()
         progress.set(toast.id, { key: 'static', bar })
@@ -427,7 +406,7 @@ function mountController(
         continue
       }
 
-      // A running timer keeps the same end time until it is paused or restarted.
+      // A running timer keeps its end time until paused or restarted.
       const key = timer.paused
         ? `pause:${Math.round(timer.remaining)}`
         : `run:${Math.round((Date.now() + timer.remaining) / 50)}`
@@ -461,9 +440,8 @@ function mountController(
     api.resume(undefined, reasons.focus)
   }
 
-  // The focused toast closed: focus the toast that took its place, or go back
-  // to where the user was. A mouse keeps the stack expanded by hovering it,
-  // but a finger only through focus, so after a tap focus stays in the stack.
+  // The focused toast closed: focus the one that took its place, or go back
+  // to where the user was. After a mouse click focus is not kept (hover expands).
   const restoreFocus = (): void => {
     const remaining = items()
     const next =
@@ -484,7 +462,7 @@ function mountController(
     if (focusedItem && (!focusedItem.isConnected || !isOpen(focusedItem))) {
       restoreFocus()
     } else if (!host.contains(document.activeElement)) {
-      // The user moved focus elsewhere, so a toast that closes later does not send it back.
+      // Focus moved elsewhere: a later close must not send it back.
       returnFocus = null
       focusLeft()
     }
@@ -500,7 +478,7 @@ function mountController(
     layout()
   }
 
-  // Checks focus once the browser has settled it, cancelled on dispose.
+  // Waits for the browser to settle focus.
   const recheckFocus = (): void => {
     const handle = setTimeout(() => {
       timeouts.delete(handle)
@@ -510,7 +488,7 @@ function mountController(
     timeouts.add(handle)
   }
 
-  // A removed element may or may not fire focusout, and the new focus is only known afterwards.
+  // A removed element may not fire focusout, and the new focus is known only later.
   const onFocusOut = (): void => recheckFocus()
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -522,9 +500,7 @@ function mountController(
       item.dataset.dismissible !== 'false'
     ) {
       event.preventDefault()
-      // Handled here: a dialog around the host that closes on any Escape the
-      // document hears (without checking defaultPrevented, as
-      // adonis-inertia-modal does) must not close as well.
+      // A dialog that closes on any Escape the document hears must not close too.
       event.stopPropagation()
       api.dismiss(item.dataset.toastId, 'escape')
     }
@@ -541,10 +517,8 @@ function mountController(
   const listOf = (target: EventTarget | null): HTMLElement | null =>
     target instanceof Element ? (target.closest<HTMLElement>('[data-toast-list]') ?? null) : null
 
-  // A finger does not hover. Expanding the stack when it lands shows the
-  // toasts behind the front one, and Safari on iOS takes a tap that shows
-  // content for a hover and drops its click, so the dismiss button of a
-  // stacked toast never fires. A tap expands the stack by focusing the toast.
+  // Touch is ignored: iOS Safari treats a tap that reveals content as a hover
+  // and drops the click, so a stacked toast's dismiss button would never fire.
   const onPointerOver = (event: PointerEvent): void => {
     if (event.pointerType !== 'touch') setHovered(listOf(event.target))
   }
@@ -566,10 +540,8 @@ function mountController(
   const onPointerDown = (event: PointerEvent): void => {
     modality = event.pointerType === 'touch' ? 'touch' : 'pointer'
 
-    // One pointer drags at a time, so a second finger on another toast does
-    // not take over the swipe. A swipe that never started moving has no
-    // pointer capture and may have missed its pointerup, so a new press
-    // replaces it.
+    // One pointer drags at a time. A swipe that never moved may have missed
+    // its pointerup, so a new press replaces it.
     if (swipe?.active || !settings().swipe) return
 
     const item = itemOf(event.target)
@@ -600,8 +572,7 @@ function mountController(
   const onPointerMove = (event: PointerEvent): void => {
     if (!swipe || event.pointerId !== swipe.pointerId) return
 
-    // A press whose button went up where the toasts did not hear it, such as
-    // outside them, or whose toast closed, ends before it becomes a drag.
+    // A press whose button went up unheard, or whose toast closed, ends here.
     if (
       !swipe.active &&
       ((event.buttons & 1) === 0 || !swipe.item.isConnected || !isOpen(swipe.item))
@@ -616,7 +587,7 @@ function mountController(
       if (Math.abs(dx) < 4) return
       swipe.active = true
       swipe.item.dataset.swiping = 'true'
-      // Capture fails for pointers that are no longer active; the swipe still works without it.
+      // Capture fails for inactive pointers; the swipe works without it.
       try {
         swipe.item.setPointerCapture(event.pointerId)
       } catch {}
@@ -625,7 +596,7 @@ function mountController(
 
     swipe.dx = dx
 
-    // Dragging the wrong way moves the toast a little, so it does not feel stuck.
+    // The wrong direction moves it a little so it does not feel stuck.
     const offset = allowed(swipe.item, dx) ? dx : Math.sign(dx) * Math.min(Math.abs(dx) * 0.15, 8)
     swipe.item.style.setProperty('--toast-swipe', `${offset}px`)
   }
@@ -663,9 +634,8 @@ function mountController(
     if (event.pointerId === swipe?.pointerId) endSwipe(false)
   }
 
-  // Above modals, the toasts are in the top layer but outside the dialogs of
-  // other libraries, such as Radix and Reka. Those dialogs move focus back
-  // when a focusout event tells them it left, so the shortcut hides that event.
+  // Dialogs of other libraries (Radix, Reka) pull focus back on focusout, so
+  // the shortcut hides that event.
   const focusItem = (item: HTMLElement): void => {
     const hide = (event: FocusEvent): void => {
       if (event.relatedTarget === item) event.stopImmediatePropagation()
@@ -698,18 +668,15 @@ function mountController(
     focusItem(newest)
   }
 
-  // The store's timers always run, so a Toaster that mounts in a hidden tab
-  // pauses at once instead of waiting for the next visibilitychange. On
-  // return, the store gives each toast at least a second.
+  // Also called on mount, so a Toaster mounted in a hidden tab pauses at once.
   const onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') api.pause(undefined, reasons.hidden)
     else api.resume(undefined, reasons.hidden)
   }
 
-  // A modal dialog makes everything outside it inert, so the toasts move into
-  // the topmost one while it is open. Above modals, they also move into an
-  // open dialog popover, which the browser would close when the user presses
-  // a toast outside it.
+  // A modal dialog makes the rest inert, so the toasts move into the topmost
+  // one. Above modals they also move into open dialog popovers, which the
+  // browser would close on a press outside.
   const surfaces: HTMLElement[] = []
   let layered = false
 
@@ -730,7 +697,7 @@ function mountController(
     if (index !== -1) surfaces.splice(index, 1)
   }
 
-  // Toasts that enter the page again, or show again, would replay their entry transition.
+  // Avoids replaying the entry transition.
   const withoutTransitions = (callback: () => void): void => {
     const all = Array.from(host.querySelectorAll<HTMLElement>('[data-toast-id]'))
     all.forEach((item) => (item.style.transition = 'none'))
@@ -742,16 +709,14 @@ function mountController(
   /** Whether the toasts should be in the top layer but are not. */
   const hidden = (): boolean => host.isConnected && layered && !matchesSafely(host, ':popover-open')
 
-  // The element that entered the top layer last shows above the others, so the toasts enter it again.
+  // The last element to enter the top layer shows on top.
   const raise = (): void => {
     if (!host.isConnected || !layered) return
     if (matchesSafely(host, ':popover-open')) host.hidePopover()
     try {
       host.showPopover()
     } catch {
-      // The browser shows no popover while another one closes, such as during
-      // a panel's beforetoggle event, so the toasts show again before the
-      // next frame.
+      // No popover can show while another one is closing; retry next frame.
       if (typeof requestAnimationFrame !== 'function') return
       const frame = requestAnimationFrame(() => {
         frames.delete(frame)
@@ -769,9 +734,8 @@ function mountController(
         parent.append(host)
         raise()
       })
-      // Moving the host blurs a focused toast, and a dialog removed while
-      // open takes the host out without any focusout reaching it: check
-      // focus again so a held focus pause is released.
+      // Moving the host blurs a focused toast, and a removed dialog fires no
+      // focusout: recheck so a held focus pause is released.
       recheckFocus()
     } else if (hidden()) {
       raise()
@@ -783,8 +747,7 @@ function mountController(
     if (dialog.open && matchesSafely(dialog, ':modal')) surfaces.push(dialog)
   }
 
-  // A dialog popover that closes would take the toasts with it, so they leave
-  // before the browser hides it.
+  // The toasts leave before the browser hides the popover with them in it.
   const onBeforeToggle = (event: Event): void => {
     if (isDialogPopover(event.target) && (event as ToggleEvent).newState === 'closed') {
       forget(event.target)
@@ -800,9 +763,8 @@ function mountController(
     }
   }
 
-  // The dialogs of other libraries close when the user presses outside them,
-  // and move focus back into them, from listeners on the document. The
-  // pointer and focus events of the toasts stop at their host instead.
+  // Other libraries' dialogs close on outside presses and pull focus back from
+  // document listeners, so the toasts' pointer and focus events stop at the host.
   const stopPropagation = (event: Event): void => event.stopPropagation()
 
   const containFocusOut = (event: FocusEvent): void => {
@@ -811,8 +773,7 @@ function mountController(
     }
   }
 
-  // Escape in a toast closes the toast, also when a dialog listens for it
-  // before the toast does (a native modal closes on Escape otherwise).
+  // Escape in a toast closes only the toast, even if a dialog hears it first.
   const claimEscape = (event: KeyboardEvent): void => {
     const item = itemOf(event.target)
     if (
@@ -851,14 +812,12 @@ function mountController(
 
     if (enabled) {
       listenAboveModals()
-      // Libraries that hide the rest of the page from screen readers with
-      // `aria-hidden`, such as Radix and Reka, leave live regions alone. The
-      // value `off` makes the element one without announcing anything.
+      // Libraries that set `aria-hidden` on the page (Radix, Reka) spare live
+      // regions; `off` makes the host one without announcing anything.
       host.setAttribute('aria-live', 'off')
       host.setAttribute('popover', 'manual')
-      // The browser shows a popover as a box in the middle of the page, and a
-      // dialog may turn off pointer events on the body, which the host
-      // inherits. The host takes no room, and the toasts take pointer events.
+      // A popover defaults to a centered box, and the host inherits a dialog's
+      // `pointer-events: none` from the body.
       Object.entries(LAYER_STYLES).forEach(([property, value]) =>
         host.style.setProperty(property, value)
       )
@@ -888,7 +847,7 @@ function mountController(
               trackDialog(record.target)
             }
           }
-          // An open dialog that was removed takes the host with it.
+          // A removed open dialog takes the host with it.
           if (records.some((record) => record.type === 'attributes') || !host.isConnected) {
             placeHost()
           }
@@ -981,7 +940,7 @@ function mountController(
       checkFocus()
       if (focusedItem) focusedIndex = items().indexOf(focusedItem)
 
-      // The pointer events of a pressed or dragged toast that left the page no longer reach the host.
+      // A pressed toast that left the page no longer gets pointer events.
       if (swipe && !swipe.item.isConnected) endSwipe(false)
 
       // The toast under the pointer may close without a pointerout event.

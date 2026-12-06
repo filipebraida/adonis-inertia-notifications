@@ -20,32 +20,29 @@ export interface InboxTooltipOptions {
 }
 
 export interface InboxTooltip {
-  /** Whether the browser shows the tooltip as a popover, in the top layer, instead of positioning it in place. */
+  /** Whether the tooltip is a popover in the top layer, instead of positioned in place. */
   readonly native: boolean
   onPointerEnter: (event: PointerEvent) => void
   onPointerLeave: () => void
   onPointerDown: () => void
   onFocusIn: (event: FocusEvent) => void
   onFocusOut: (event: FocusEvent) => void
-  /** Positions the tooltip once its element renders (call from a layout effect while open). */
+  /** Positions the tooltip once rendered (call from a layout effect while open). */
   mount: () => void
   cleanup: () => void
 }
 
-// The tooltip that shows, across the whole page: one at a time.
+// The tooltip showing on the page: one at a time.
 let shown: TooltipController | null = null
 
-// Controls the component itself is about to focus (a menu closing gives the
-// focus back to its button): that focus shows no tooltip.
+// Controls the component is about to focus itself: that focus shows no tooltip.
 const quiet = new WeakSet<Element>()
 
 /**
- * Marks `element` so that the focus the component moves to it next shows
- * no tooltip, until {@link releaseQuietFocus}. A focus the component gives
- * back after a menu choice or close is not the user moving to the control:
- * its tooltip would only be noise, and Escape would first dismiss it
- * instead of closing the panel. A user who then moves to the control by
- * keyboard still gets it.
+ * Marks `element` so the next focus the component gives it shows no
+ * tooltip, until {@link releaseQuietFocus}. Focus returned after a menu
+ * close is not the user moving there, and the tooltip would make Escape
+ * dismiss it instead of closing the panel.
  */
 export function holdQuietFocus(element: Element | null | undefined): void {
   if (element) quiet.add(element)
@@ -71,17 +68,15 @@ export function focusQuietly(
 }
 
 /**
- * The behaviour of the tooltips of the notification center's controls: a
- * tooltip shows after a short delay for a pointer that hovers and for
- * keyboard focus, and hides on a press. A tap shows none, as it would show
- * while the control runs. The controller is only created on first use, as
- * most tooltips of a list never show.
+ * The tooltips of the notification center's controls: shown after a short
+ * delay on hover and keyboard focus, hidden on a press, never on a tap.
+ * The controller is created on first use.
  */
 export function createInboxTooltip(options: InboxTooltipOptions): InboxTooltip {
   let controller: TooltipController | null = null
   const create = options.createController ?? createTooltipController
 
-  // One tooltip shows at a time, so hovering a control hides the tooltip of the focused one.
+  // One at a time: hovering a control hides the focused one's tooltip.
   const onOpenChange = (open: boolean): void => {
     if (open && shown !== controller) {
       void shown?.hide()

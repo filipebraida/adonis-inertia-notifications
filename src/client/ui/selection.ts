@@ -1,5 +1,4 @@
-// The selection model of a view's items (the list's checkboxes and the
-// `SelectionBar`), as pure functions a framework layer keeps state with.
+// Pure functions for the selection of a view's items (checkboxes and `SelectionBar`).
 import { toggleSelected } from './inbox_header.js'
 
 /** Which list the view shows; a change starts a new, empty selection. */
@@ -12,12 +11,9 @@ export function selectionScopeKey(scope: {
 }
 
 /**
- * The selection held for the list the view shows now (`key`): only ids the
- * view lists, nothing after a scope change or while the app turns
- * `selectable` off. `held` itself comes back when nothing changes, so a
- * framework layer stores the result only when it is a new object. An
- * emptied selection gets an array of its own: no array is shared between
- * selections (or between server requests), so changing one changes no other.
+ * The selection held for the list shown now (`key`): only listed ids,
+ * nothing after a scope change or while not `selectable`. Returns `held`
+ * itself when nothing changes; an emptied selection gets a fresh array.
  */
 export function pruneSelection(
   held: { key: string; ids: readonly string[] },
@@ -56,10 +52,7 @@ export function replacedSelection(
   return selectable ? [...new Set(next)].filter((id) => listed.has(id)) : []
 }
 
-/**
- * An item's checkbox changed, on the held selection: it builds on the held
- * ids while they are of the list shown now (`key`), else on nothing.
- */
+/** An item's checkbox changed: builds on the held ids only while they belong to the list shown (`key`). */
 export function toggledHeldSelection(
   held: { key: string; ids: readonly string[] },
   key: string,

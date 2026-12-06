@@ -1,11 +1,12 @@
-// Adapted from inertiaui/notifications (js/preferences.ts: `weekdayName`, `rangeTimes`, `isOnlyDayWithHours`, `rangeForDay`, `nextRange`, `notificationHoursDays`, `editNotificationHours`; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/preferences.ts: `weekdayName`, `rangeTimes`,
+// `isOnlyDayWithHours`, `rangeForDay`, `nextRange`, `notificationHoursDays`,
+// `editNotificationHours`; react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
 //
 // Framework-free logic of the notification hours editor: what each day
-// shows, and the edits as pure functions that return the next week. The
-// rules are the server's (`HH:MM-HH:MM` in 24 h, at most 4 ranges a day,
-// a range that ends at or before its start runs past midnight,
-// `00:00-00:00` is the whole day, a week with no range is refused only
-// while the hours are on). No DOM, no zone read: safe on the server.
+// shows, and edits as pure functions that return the next week. Rules are
+// the server's: `HH:MM-HH:MM`, at most 4 ranges a day, an end at or before
+// the start runs past midnight, `00:00-00:00` is the whole day. No DOM:
+// safe on the server.
 
 import {
   INBOX_WEEKDAYS,
@@ -24,7 +25,7 @@ import {
   type TranslationValue,
 } from './translations.js'
 
-/** The ranges of each day, as the hours hold them. */
+/** The ranges of each day. */
 export type HoursDays = Record<InboxWeekday, string[]>
 
 /** Texts of the notification hours editor, in place of the `inbox_preferences_hours*` translations. */
@@ -57,22 +58,22 @@ export interface NotificationHoursLabels {
   emptyWeek?: TranslationValue
   /** Any other refusal of the hours by the server. */
   notSaved?: TranslationValue
-  /** Why the last day with hours cannot turn off, nor its last range go. */
+  /** Why the last day with hours cannot turn off. */
   lastDay?: TranslationValue
-  /** Why a range cannot be added: no hour-long range fits before midnight. */
+  /** Why a range cannot be added: none fits before midnight. */
   noRoom?: TranslationValue
   /** A range's time fields' names: `{day}`, `{number}` (from 1). */
   startLabel?: TranslationValue
   endLabel?: TranslationValue
   /** The zone the hours run in: `{zone}`. */
   zone?: TranslationValue
-  /** The server refused the browser's zone (the hours were saved without it). */
+  /** The server refused the browser's zone. */
   zoneRefused?: TranslationValue
   /** The description in an app without digests, where emails do not wait. */
   descriptionNoDigests?: TranslationValue
   /** While the hours are off: the days below apply only once they are on. */
   offNote?: TranslationValue
-  /** The standalone editor's table could not be loaded. */
+  /** The standalone editor could not load its table. */
   loadFailed?: TranslationValue
   /** Its button that loads it again. */
   retry?: TranslationValue
@@ -122,12 +123,11 @@ export function notificationHoursLabel(
 
 /** The name of a weekday in the locale, such as "Monday" or "segunda-feira". */
 export const weekdayName = (day: InboxWeekday, locale?: string): string =>
-  // 1 January 2024 was a Monday.
+  // 1 January 2024 is a Monday.
   new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(
     Date.UTC(2024, 0, 1 + INBOX_WEEKDAYS.indexOf(day))
   )
 
-/** The start and end of a range, such as `['09:00', '17:00']`. */
 const rangeTimes = (range: string): [start: string, end: string] => {
   const [start = '', end = ''] = range.split('-')
   return [start, end]
@@ -140,7 +140,7 @@ const timeOf = (minutes: number): string =>
     .map((part) => String(part).padStart(2, '0'))
     .join(':')
 
-/** What is wrong with a day's ranges, as the server would say; `null` when nothing. */
+/** What is wrong with a day's ranges, as the server would say, or `null`. */
 export function dayProblem(
   ranges: readonly string[]
 ): Extract<PreferencesProblem, 'range' | 'tooMany'> | null {
@@ -148,14 +148,14 @@ export function dayProblem(
   return ranges.length > MAX_HOURS_RANGES ? 'tooMany' : null
 }
 
-/** The day is the only one with hours: it cannot lose its last range. */
+/** The only day with hours: it cannot lose its last range. */
 const onlyDayWithHours = (
   days: Readonly<Record<InboxWeekday, readonly string[]>>,
   day: InboxWeekday
 ): boolean =>
   days[day].length > 0 && INBOX_WEEKDAYS.every((other) => other === day || days[other].length === 0)
 
-/** The range a day gets when turned on: the first range of the nearest day before it with hours, or 09:00-17:00. */
+/** The range a day gets when turned on: the nearest earlier day's first range, or 09:00-17:00. */
 function rangeForDay(days: HoursDays, day: InboxWeekday): string {
   const index = INBOX_WEEKDAYS.indexOf(day)
   for (let back = 1; back < INBOX_WEEKDAYS.length; back++) {
@@ -167,9 +167,9 @@ function rangeForDay(days: HoursDays, day: InboxWeekday): string {
 }
 
 /**
- * The range that adding one gives: an hour long, an hour after the day's
- * latest range ends; `undefined` without room before midnight (after a
- * range past midnight, among others) or with a malformed range.
+ * The range an add gives: an hour long, starting an hour after the day's
+ * latest range ends. `undefined` without room before midnight or with a
+ * malformed range.
  */
 function nextRange(ranges: readonly string[]): string | undefined {
   if (!ranges.every(isHoursRange)) return undefined
@@ -187,7 +187,7 @@ const withDay = (days: HoursDays, day: InboxWeekday, ranges: string[]): HoursDay
 /**
  * Turns a day on (with the nearest earlier day's first range, wrapping
  * from Monday to Sunday, or 09:00-17:00) or off. The last day with hours
- * does not turn off: the same `days` come back.
+ * stays on: the same `days` come back.
  */
 export function toggleDay(days: HoursDays, day: InboxWeekday): HoursDays {
   if (days[day].length === 0) return withDay(days, day, [rangeForDay(days, day)])
@@ -195,9 +195,8 @@ export function toggleDay(days: HoursDays, day: InboxWeekday): HoursDays {
 }
 
 /**
- * Adds a range to a day: one an hour after its latest (a day without
- * hours is turned on). The same `days` come back at 4 ranges, or without
- * room before midnight.
+ * Adds a range an hour after the day's latest (a day without hours is
+ * turned on). The same `days` come back at 4 ranges or without room.
  */
 export function addRange(days: HoursDays, day: InboxWeekday): HoursDays {
   const ranges = days[day]
@@ -220,9 +219,9 @@ export function removeRange(days: HoursDays, day: InboxWeekday, index: number): 
 }
 
 /**
- * Changes the start or the end of a range, keeping the order shown (the
- * store sorts what it saves). An emptied field makes a malformed range
- * (`dayProblem` says `range`), which the store does not send.
+ * Changes the start or end of a range, keeping the order shown. An emptied
+ * field makes a malformed range (`dayProblem` says `range`), which the
+ * store does not send.
  */
 export function setRange(
   days: HoursDays,
@@ -255,11 +254,7 @@ export interface HoursRangeView {
   canRemove: boolean
   /** Such as "Remove 09:00 to 17:00 on Monday". */
   removeLabel: string
-  /**
-   * `<day>-<index>`: unique in the editor, for keys and element ids. The
-   * index is the place shown, and the store sorts what it saves: an editor
-   * that keeps focus in a range while saving keeps its own order meanwhile.
-   */
+  /** `<day>-<index>`: unique in the editor, for keys and element ids. */
   id: string
   /** The time fields' names, such as "Monday, range 2: from". */
   startLabel: string
@@ -277,16 +272,12 @@ export interface HoursDayView {
   label: string
   /** Not the last day with hours (that one's switch is disabled). */
   canTurnOff: boolean
-  /** Why its switch does nothing (the last day with hours: `lastDay`); `null` while it can turn off or on. */
+  /** Why its switch does nothing (the last day with hours), or `null`. */
   turnOffReason: string | null
   ranges: HoursRangeView[]
   /** A range can be added: fewer than 4, and room before midnight. */
   canAdd: boolean
-  /**
-   * Why a day with hours cannot add one: 4 ranges (`tooMany`), no room
-   * before midnight (`noRoom`), or a range being typed (`invalidRange`);
-   * `null` while it can, and for a day without hours (its switch turns it on).
-   */
+  /** Why a day with hours cannot add a range, or `null` (also for a day without hours). */
   addReason: string | null
   addLabel: string
   /** "Notifications wait all day" for a day without hours; `null` otherwise. */
@@ -304,15 +295,15 @@ export interface HoursView {
   end: string
   add: string
   remove: string
-  /** The hours can be turned on: they are, or the week has a range. */
+  /** The hours can be turned on: they are on, or the week has a range. */
   canEnable: boolean
   /** Why they cannot (`emptyWeek`); `null` while they can. */
   enableReason: string | null
   /** The editor's error: an empty week while on, else the server's refusal of the hours. */
   error: string | null
-  /** "Times in America/Sao_Paulo": the zone the hours run in (the app's hook, else the one saved); `null` while none is (or an older server). */
+  /** "Times in America/Sao_Paulo": the zone the hours run in, or `null` if none is known. */
   zone: string | null
-  /** The server refused the browser's zone, and saved the hours without it; else `null`. */
+  /** The server refused the browser's zone; else `null`. */
   zoneError: string | null
   /** While the hours are off: the days below apply once they are on; `null` while on. */
   offNote: string | null
@@ -320,36 +311,26 @@ export interface HoursView {
   days: HoursDayView[]
 }
 
-/**
- * What the editor's texts depend on: its labels and locale, the store's
- * refusals, and what of the preferences answer matters.
- */
+/** The inputs of `hoursView` besides the hours. */
 export interface HoursViewOptions {
   /** Texts, in place of the `inbox_preferences_hours*` translations. */
   labels?: NotificationHoursLabels
   /** The language of the weekday names. */
   locale?: string
-  /**
-   * The store state's `invalid`: the server's refusals, by day or for the
-   * editor, and of the browser's zone (`timezone`).
-   */
+  /** The store state's `invalid`: the server's refusals, by day, for the editor, or of the zone. */
   invalid?: Readonly<Record<string, PreferencesInvalid>>
-  /** The answer's `timezone`: the zone the hours run in, `null` while none is known. */
+  /** The answer's `timezone`, or `null`. */
   timezone?: string | null
   /** The app has digests (the answer has `frequencies`): emails wait outside the hours. */
   digests?: boolean
   /**
-   * The week as saved (the store's), when the hours shown carry ranges
-   * being typed: what the store judges a change by, so "the last day with
-   * hours" and "can turn on" are judged on it too. The hours shown otherwise.
+   * The week as saved, when the hours shown carry ranges being typed. "Last
+   * day with hours" and "can turn on" are judged on it; else on the hours shown.
    */
   saved?: Readonly<Record<InboxWeekday, readonly string[]>>
 }
 
-/**
- * What the notification hours editor shows, for the hours (the store's,
- * or a draft being typed); see {@link HoursViewOptions}.
- */
+/** What the notification hours editor shows, for the store's hours or a draft. */
 export function hoursView(
   hours: InboxNotificationHours,
   options: HoursViewOptions = {}

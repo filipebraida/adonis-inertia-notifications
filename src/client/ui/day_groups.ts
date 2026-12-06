@@ -1,11 +1,10 @@
-// The day headings of a list page (Today, Yesterday, then the date). The
-// reference has none: this is ours. Pure (no DOM), so a server render and
-// the browser compute the same groups from the same `now` and time zone.
+// Day headings of a list page (Today, Yesterday, then the date). Pure, so
+// server and browser compute the same groups from the same `now` and zone.
 
 const keyFormats = new Map<string, Intl.DateTimeFormat>()
 const labelFormats = new Map<string, Intl.DateTimeFormat>()
 
-/** A time zone `Intl` accepts, else UTC (a typo in a prop must not throw while rendering). */
+/** A time zone `Intl` accepts, else UTC, so a bad prop cannot throw while rendering. */
 function validZone(timeZone: string): string {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone })
@@ -82,9 +81,8 @@ export interface DayGroupOptions {
 }
 
 /**
- * Splits a list (newest first) into its days, in order: consecutive entries
- * of the same day share a group. An entry with an unreadable date stays in
- * the group before it.
+ * Splits a list (newest first) into days: consecutive entries of the same
+ * day share a group. An entry with an unreadable date joins the previous group.
  */
 export function groupByDay<T>(
   entries: readonly T[],

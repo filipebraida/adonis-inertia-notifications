@@ -1,17 +1,9 @@
-// The rule of a live region that tells a change made while the page is open
-// (a pause starting or ending, a push subscription changing), never the
-// state the page arrived with: the first state seen is only remembered.
+// For live regions: announce changes made while the page is open, never the
+// state it arrived with.
 
-/**
- * Remembers the last text seen and says which one to announce. Not the
- * `Announcer` of `@inertiaui/vanilla` (the toaster's live regions).
- */
+/** Remembers the last text seen and says which one to announce. */
 export interface ChangeAnnouncer {
-  /**
-   * The text to announce for this state: `null` for the first one seen, a
-   * repeat of the last one, or `null` itself (nothing to say, not
-   * remembered); the text when it changed.
-   */
+  /** The text when it changed; `null` for the first state seen, a repeat, or `null` (not remembered). */
   next(text: string | null): string | null
 }
 

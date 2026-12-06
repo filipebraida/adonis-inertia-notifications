@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (js/notificationCenter.ts, trackSeen), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/notificationCenter.ts, trackSeen), MIT, © Protone Media
+// B.V.
 import type { InboxItem } from '../../wire.js'
 import { listedItem, type InboxApi } from '../core/inbox_store.js'
 
@@ -8,12 +9,12 @@ const THRESHOLD = 0.5
 const DWELL = 1000
 /** How long seen items are gathered before one request reports them (ms). */
 const DELAY = 250
-/** The first wait before rows whose report failed are watched again (ms), doubled each failure in a row. */
+/** The first wait before rows whose report failed are watched again (ms); doubles per failure in a row. */
 const RETRY = 5000
-/** The longest of those waits (ms). */
+/** The longest retry wait (ms). */
 const RETRY_MAX = 60_000
 
-/** What the tracker reads from the document: whether the tab is in front. */
+/** What the tracker reads from the document. */
 export interface VisibilitySource {
   readonly visibilityState: DocumentVisibilityState
   addEventListener(type: 'visibilitychange', listener: () => void): void
@@ -29,10 +30,7 @@ export interface SeenTrackerOptions {
   delay?: number
   /** The scrolling element the items are seen in; `null` (default) is the viewport. */
   root?: Element | null
-  /**
-   * Defaults to the browser's. Without one (server rendering, an old
-   * browser, or `null`) the tracker does nothing.
-   */
+  /** Defaults to the browser's. Without one the tracker does nothing. */
   IntersectionObserver?: typeof IntersectionObserver | null
   /** Defaults to `document`: a hidden tab pauses the timers. `null` ignores visibility. */
   document?: VisibilitySource | null
@@ -44,20 +42,13 @@ export interface SeenTrackerOptions {
 
 export interface SeenTracker {
   /**
-   * Watches the element of an item until it counts as seen. Takes the item
-   * or its id: an item already seen (by its `seenAt`, or the copy a list
-   * shows for an id) is not watched. Returns a function that stops
-   * watching that element: call it when the row unmounts or shows another
-   * item. An element removed from the document is let go on its own once
-   * the observer reports it, and is never counted. Call it once the
-   * element is in the document (a ref callback or a layout effect).
+   * Watches an item's element until it counts as seen. An item already seen
+   * is not watched. Returns a function that stops watching: call it when
+   * the row unmounts or shows another item. Call `observe` once the element
+   * is in the document; one removed later is dropped and never counted.
    */
   observe(el: Element, item: string | Pick<InboxItem, 'id' | 'seenAt'>): () => void
-  /**
-   * Sends what already counts as seen (still waiting for the short delay),
-   * then stops watching everything and clears every timer; an item still
-   * timing is dropped, and nothing more is sent.
-   */
+  /** Sends what already counts as seen, then stops watching and clears every timer. Items still timing are dropped. */
   dispose(): void
 }
 
@@ -65,9 +56,9 @@ interface Watched {
   id: string
   /** In view enough right now. */
   visible: boolean
-  /** What is left of the dwell, in ms. */
+  /** Dwell left, in ms. */
   remaining: number
-  /** When the running timer started, to know what is left when paused. */
+  /** When the running timer started. */
   startedAt: number
   timer: unknown
 }
@@ -79,13 +70,11 @@ const noop = () => {}
  * `threshold` of it (or of the root, for an item taller than it) for
  * `dwell` ms while the tab is in front. Seen ids are gathered for `delay` ms
  * (`dispose()` sends them at once) and sent in one `inbox.batch('seen',
- * ids)` (`POST /seen/items`, 100 per request), which moves the unseen count
- * at once. Each id is sent once per tracker, unless the server did not
- * take it: its row is then watched again after a growing wait. Seen means the user had the item in view; read means they opened
- * it or marked it read: the tracker never marks anything read.
+ * ids)`. Each id is sent once per tracker, unless the server did not take
+ * it: its row is then watched again after a growing wait. The tracker
+ * never marks anything read.
  *
- * Framework-agnostic and safe to import on the server: nothing touches the
- * DOM until `createSeenTracker` is called.
+ * Framework-agnostic and safe to import on the server.
  */
 export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}): SeenTracker {
   const threshold = opts.threshold ?? THRESHOLD
@@ -106,11 +95,11 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
   if (!Observer) return { observe: () => noop, dispose: noop }
 
   const watched = new Map<Element, Watched>()
-  /** Queued or sent: never watched or sent again (unless the server did not take it). */
+  /** Queued or sent: not watched or sent again, unless the server did not take it. */
   const done = new Set<string>()
-  /** The element of each id queued or sent, to watch it again if the report fails. */
+  /** The element of each id queued or sent, to watch again if the report fails. */
   const reported = new Map<string, Element>()
-  /** Failed reports in a row, for the wait before watching their rows again. */
+  /** Failed reports in a row. */
   let failures = 0
   const retries = new Set<unknown>()
   let queue: string[] = []
@@ -118,7 +107,6 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
   let disposed = false
   const hidden = () => doc?.visibilityState === 'hidden'
 
-  /** Whether the inbox already knows the item as seen (by this tab or another). */
   const alreadySeen = (id: string) => (listedItem(inbox, id)?.seenAt ?? null) !== null
 
   function stopTimer(w: Watched) {
@@ -146,7 +134,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
 
   function seen(el: Element, w: Watched) {
     unwatch(el)
-    // A detached row was not seen, whatever its timer says.
+    // A detached row was not seen.
     if (disposed || !el.isConnected || done.has(w.id) || alreadySeen(w.id)) return
     done.add(w.id)
     reported.set(w.id, el)
@@ -157,7 +145,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
   function flush() {
     flushTimer = undefined
     if (disposed) return
-    // One seen meanwhile by another path needs no request.
+    // Seen meanwhile by another path: no request.
     const ids = queue.filter((id) => !alreadySeen(id))
     for (const id of queue) if (!ids.includes(id)) reported.delete(id)
     queue = []
@@ -165,11 +153,9 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
   }
 
   /**
-   * After a report: the ids the server did not take leave `done`, and their
-   * rows still on screen are watched again (a full dwell) after a wait that
-   * doubles with each failure in a row, so a server that keeps failing is
-   * not asked in a loop. A row that left is reported when it is observed
-   * again (shown again by the list).
+   * After a report: ids the server did not take leave `done`, and their rows
+   * still on screen are watched again after a wait that doubles per failure
+   * in a row. A row that left is reported when observed again.
    */
   function settle(ids: string[], taken: string[]) {
     const missed = ids.filter((id) => !taken.includes(id))
@@ -193,11 +179,10 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
     retries.add(handle)
   }
 
-  /** Starts watching an element for an item (or keeps the watch it has for that item). */
+  /** Starts watching an element for an item, or keeps its watch for that item. */
   function watch(el: Element, id: string): Watched {
     let w = watched.get(el)
     if (w?.id !== id) {
-      // The element now shows another item.
       if (w) unwatch(el)
       w = { id, visible: false, remaining: dwell, startedAt: 0, timer: undefined }
       watched.set(el, w)
@@ -211,13 +196,13 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
       for (const entry of entries) {
         const w = watched.get(entry.target)
         if (!w) continue
-        // Removed from the document (browsers then report it as leaving).
+        // Removed from the document; browsers report that as leaving.
         if (!entry.target.isConnected) {
           unwatch(entry.target)
           continue
         }
-        // An item taller than the root can never be half visible: filling
-        // that share of the root counts too.
+        // An item taller than the root can never reach the ratio: filling that share of the root
+        // counts.
         const fills =
           entry.rootBounds !== null &&
           entry.rootBounds.height > 0 &&
@@ -225,7 +210,7 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
         w.visible = entry.isIntersecting && (entry.intersectionRatio >= threshold || fills)
         if (w.visible) startTimer(entry.target, w)
         else {
-          // Leaving before the dwell ends starts it over.
+          // Leaving before the dwell ends restarts it.
           stopTimer(w)
           w.remaining = dwell
         }
@@ -253,17 +238,14 @@ export function createSeenTracker(inbox: InboxApi, opts: SeenTrackerOptions = {}
       if (seenAt !== null || done.has(id) || alreadySeen(id)) return noop
       watch(el, id)
       return () => {
-        // The same registration covers a watch made again after a failed
-        // report (a new record for the same element and id), and a retry
-        // still waiting for this element.
+        // Also covers a watch remade after a failed report, and a pending retry.
         if (watched.get(el)?.id === id) unwatch(el)
         if (reported.get(id) === el) reported.delete(id)
       }
     },
     dispose() {
       if (disposed) return
-      // What already counts as seen is sent, as the reference does: the
-      // user saw it, the list just went away before the short delay ended.
+      // The user saw these; the list went away before the delay ended.
       if (flushTimer !== undefined) {
         clearTimer(flushTimer)
         flush()

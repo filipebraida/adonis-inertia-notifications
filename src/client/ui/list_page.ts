@@ -1,10 +1,9 @@
 // Adapted from inertiaui/notifications (react/src/NotificationList.tsx), MIT, © Protone Media B.V.
 //
-// What the list page does around its rows, framework-free: the url that
-// names the scope it shows, back and forward, the arrivals held while the
-// page is scrolled away from the list's top, the infinite scroll, and its
-// claim on failed actions. A framework layer creates one controller per
-// view, mounts it while the page shows, and calls the rest from its effects.
+// Framework-free logic of the list page around its rows: url scope, back and
+// forward, held arrivals, infinite scroll. A framework layer creates one
+// controller per view, mounts it while the page shows, and calls the rest
+// from its effects.
 import type { InboxItem } from '../../wire.js'
 import type { InboxFilter } from '../core/inbox_reducers.js'
 import type {
@@ -43,10 +42,9 @@ export const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions()
 const warnedAbsent = new WeakSet<object>()
 
 /**
- * Warns once per inbox that the page says nothing about the inbox (its prop
- * is missing: `shareInbox` not wired, a page outside the middleware). Call
- * it from an effect, only when the prop is missing (not `null`: nobody is
- * signed in, nothing to fix).
+ * Warns once per inbox that its page prop is missing (`shareInbox` not wired,
+ * or a page outside the middleware). Call it from an effect, only for a
+ * missing prop, not for `null` (nobody is signed in).
  */
 export function warnInboxPropMissing(inbox: object): void {
   if (warnedAbsent.has(inbox)) return
@@ -59,19 +57,14 @@ export function warnInboxPropMissing(inbox: object): void {
 type ScrollRoot = (() => HTMLElement | null) | undefined
 
 /**
- * What scrolls the list right now: the element `scrollRoot` names (`null`
- * from it is the window), or the nearest ancestor that is a real scroll
- * box, or `null` for the window.
+ * What scrolls the list: the element `scrollRoot` names (`null` from it is
+ * the window), else the nearest ancestor that is a real scroll box, else
+ * `null` for the window. Not cached: a layout may change.
  *
- * A real scroll box clips its content (`overflow-y: auto | scroll`) and has
- * more content than height. The second half matters: `overflow-x: hidden`
- * alone makes the computed `overflow-y` `auto` (CSS), so a wrapper that
- * only hides horizontal overflow would pass for a scroller while it grows
- * with its content and never scrolls. Taken for one, the end of the list
- * would always be "in view" inside it (every page loads at once), its
- * scroll events would never come, and scrolling it back would do nothing.
- * Asked each time (never cached): a box starts to scroll when the list
- * outgrows it, and a layout may change.
+ * A real scroll box has overflow `auto | scroll` and more content than
+ * height. The height check matters because `overflow-x: hidden` alone makes
+ * the computed `overflow-y` `auto`, so a wrapper that never scrolls would
+ * pass for a scroller.
  */
 export function scrollerOf(element: HTMLElement, scrollRoot: ScrollRoot): HTMLElement | null {
   if (scrollRoot) return scrollRoot()
@@ -98,13 +91,7 @@ export function scrollToList(element: HTMLElement, scrollRoot: ScrollRoot): void
   else window.scrollBy(by)
 }
 
-// ---- where the page starts -----------------------------------------------------
-
-/**
- * The first page the server rendered: what `inbox.page()` returns (its
- * scope and the `notifications` scroll prop), with the cursor of the next
- * page from the page's `scrollProps`.
- */
+/** The first page the server rendered: what `inbox.page()` returns, plus the next cursor. */
 export interface NotificationListInitial {
   filter: InboxFilter
   tab: string | null
@@ -113,11 +100,7 @@ export interface NotificationListInitial {
   notifications: { data: InboxItem[] } | InboxItem[]
   /** The cursor of the next page (`inbox.page()`'s `nextCursor`): `null` when there is none. */
   nextCursor?: string | null
-  /**
-   * The inbox's revision when the page was read (`inbox.page()`'s): what
-   * tells the rows of a page the server just sent (kept) from any other
-   * (reloaded once in the background).
-   */
+  /** The inbox's revision when the page was read: tells server-sent rows (kept) from others (reloaded once). */
   revision?: string | null
   /** `inbox.page()`'s arrival marks, read before the rows (see `InboxViewInitial`). */
   latest?: string | null
@@ -131,11 +114,10 @@ export interface WrittenUrl {
 }
 
 /**
- * The page's url: the provider's (`snapshotUrl`) on the server and while
- * hydrating (`location` is `undefined` then: what the server rendered
- * from), the address bar after. Right after the list wrote one, Inertia
- * writes it to the history a moment later: until the address bar moves
- * away from where it was, the written one counts.
+ * The page's url: `snapshotUrl` on the server and while hydrating
+ * (`location` is `undefined`), the address bar after. Inertia writes a url
+ * the list just wrote to the history a moment later, so until the address
+ * bar leaves `written.from`, the written one counts.
  */
 export function pageUrl(
   location: string | undefined,
@@ -146,11 +128,7 @@ export function pageUrl(
   return written !== null && written.from === location ? written.href : location
 }
 
-/**
- * Whether the written url has served: the address bar left where it was,
- * so a later visit back to that address (`preserveState`) is the page's.
- * Forget it then.
- */
+/** Whether the written url has served (the address bar left `from`): forget it then. */
 export function writtenServed(written: WrittenUrl | null, location: string | undefined): boolean {
   return written !== null && location !== undefined && location !== written.from
 }
@@ -158,7 +136,7 @@ export function writtenServed(written: WrittenUrl | null, location: string | und
 export interface ListPageStartOptions {
   /** The `initial` prop: the server's first page. */
   given: NotificationListInitial | null | undefined
-  /** The page's url (`pageUrl`); `undefined` without one (a server render without the provider). */
+  /** The page's url (`pageUrl`); `undefined` in a server render without the provider. */
   url: string | undefined
   syncUrl: boolean
   pageName: string
@@ -172,11 +150,7 @@ export interface ListPageStart {
   wanted: InboxScope | null
   /** `wanted` by value: a change of it is a scope to load. */
   wantedKey: string | null
-  /**
-   * Where the view starts (`useNotifications({ initial })`): the url's
-   * scope, with the server's first page when it is of that scope and not
-   * a page reached through its cursor (those rows are not the list's top).
-   */
+  /** Where the view starts: the url's scope, with the server's page when it is of that scope and not reached by cursor. */
   initial: InboxViewInitial | undefined
   /** What `initial` is made of, by value (`sameStart`). */
   key: string
@@ -186,7 +160,6 @@ export interface ListPageStart {
 
 const scopeKey = (scope: InboxScope) => `${scope.filter}|${scope.tab ?? ''}|${scope.category ?? ''}`
 
-/** Each part as JSON, `undefined` apart from `null`. */
 const keyOf = (parts: unknown[]) =>
   parts.map((part) => (part === undefined ? 'u' : JSON.stringify(part))).join('|')
 
@@ -200,7 +173,7 @@ export function listPageStart(opts: ListPageStartOptions): ListPageStart {
       ? given.notifications
       : given.notifications?.data
     : undefined
-  // Not a page reached through its cursor: those rows are not the list's top.
+  // A page reached through its cursor is not the list's top.
   const takesGiven =
     given !== null &&
     (wanted === null || sameScope(given, wanted)) &&
@@ -236,9 +209,8 @@ export function listPageStart(opts: ListPageStartOptions): ListPageStart {
 }
 
 /**
- * Whether two starts give the view the same `initial`: the scope and the
- * marks by value, the rows by identity. An inline `initial` object rendered
- * again does not start the view over.
+ * Whether two starts give the view the same `initial` (scope and marks by
+ * value, rows by identity), so an inline `initial` object does not restart it.
  */
 export function sameStart(a: ListPageStart, b: ListPageStart): boolean {
   return a.key === b.key && a.items === b.items
@@ -263,48 +235,35 @@ export interface ListPageOptions {
   sentinel: () => HTMLElement | null
   settings: () => ListPageSettings
   /**
-   * The url this list just wrote and the address it replaced (Inertia
-   * writes it to the history a moment later: until the address bar moves
-   * away from `from`, `href` is the page's url), or `null` once back or
-   * forward moved the page, or once the bindings' `setUrl` settled (the
-   * write is over, written or dropped: the address bar is the url again).
-   * A settled write passes itself as `forgotten`: forget it only when it
-   * is still the one kept (a replaced controller's write can settle after
-   * the new controller wrote).
+   * The url this list just wrote and the address it replaced, or `null`
+   * once back/forward moved the page or the `setUrl` write settled. A
+   * settled write passes itself as `forgotten`: forget it only if it is
+   * still the one kept.
    */
   onWritten: (written: WrittenUrl | null, forgotten?: WrittenUrl) => void
 }
 
 export interface ListPageController {
   /**
-   * While the page shows: follows back and forward on its own path, and
-   * holds the arrivals while the list's top is scrolled out of view.
-   * Returns the disposer, which lets the arrivals go. The claim on failed
-   * actions is `claimListErrors`, which lives with the inbox.
+   * Follows back and forward on the page's own path, and holds arrivals
+   * while the list's top is scrolled out of view. Returns the disposer.
    */
   mount(): () => void
-  /**
-   * Loads `wanted` (the url's scope; `null`: the view's own) once the inbox
-   * is ready, unless the view already shows or loads it.
-   */
+  /** Loads `wanted` (`null`: the view's own scope) once the inbox is ready, unless already shown or loading. */
   loadScope(wanted: InboxScope | null): void
   /**
-   * Writes the url of the scope shown, unless it names it already (from
-   * its top, without a cursor): through the bindings' `setUrl`, else the
-   * history. `push` adds a history entry; without it, the entry is added
-   * only after `navigated()`. Only with `syncUrl`.
+   * Writes the url of the scope shown, unless it already names it, via the
+   * bindings' `setUrl` or else the history. `push` adds a history entry;
+   * without it, one is added only after `navigated()`. Needs `syncUrl`.
    */
   writeScope(scope: InboxScope, opts?: { push: boolean }): void
   /**
-   * Watches the sentinel (with `loadMore: 'scroll'`): in view, or `buffer`
-   * pixels below, it loads the next page. Watch again after each change of
-   * the list. Returns the disposer.
+   * With `loadMore: 'scroll'`, loads the next page when the sentinel is in
+   * view or within `buffer` pixels. Call again after each list change.
+   * Returns the disposer.
    */
   observeSentinel(): () => void
-  /**
-   * A click on a tab or chip: the next scope change adds a history entry,
-   * and another tab starts at its top, as a visit to its link would.
-   */
+  /** A click on a tab or chip: the next scope change adds a history entry and starts at the top. */
   navigated(): void
   /** The "N new" button: shows the held items, back at the list's top, then focuses the first. */
   showPending(): void
@@ -315,11 +274,9 @@ export interface ListPageController {
 }
 
 /**
- * While a list page shows, its banner tells a failed action, so the failed
- * action's toast stays away (the claim). Returns the release, which also
- * clears the message (the store's: every list shows it) when the page
- * leaves. Its lifetime is the inbox's, not a controller's: a list whose
- * `view` changes keeps the message.
+ * While a list page shows, its banner reports failed actions, so their toast
+ * is suppressed. Returns the release, which also clears the error message.
+ * Tied to the inbox, not a controller.
  */
 export function claimListErrors(inbox: InboxApi): () => void {
   const release = claimActionErrors(inbox)
@@ -329,22 +286,14 @@ export function claimListErrors(inbox: InboxApi): () => void {
   }
 }
 
-/**
- * The list page's controller. Creating it starts nothing; `mount` and
- * `observeSentinel` return their disposers, and mounting again after a
- * dispose leaves one set of listeners.
- */
+/** The list page's controller. Creating it starts nothing; `mount` and `observeSentinel` return disposers. */
 export function createListPageController(opts: ListPageOptions): ListPageController {
   const { view, inbox, root, settings } = opts
-  // Set by a click on a tab or chip: the next change of scope adds a
-  // history entry. Any other change (the fallback of a stale link, a custom
-  // header's `load`) replaces the current one.
+  // Set by a click on a tab or chip; other scope changes replace the entry.
   let pushNext = false
-  // The page's path at its last render: a history entry of another page is
-  // that page's business.
+  // Path at the last render: history entries of other pages are ignored.
   let ownPath: string | null = null
-  // The last write not yet over (`setUrl`'s promise): only it is forgotten
-  // when it settles, never a newer one.
+  // The last write not yet settled: a newer one is never forgotten by an older.
   let lastWrite: WrittenUrl | null = null
 
   const focusFirst = () => {
@@ -355,11 +304,8 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
 
   return {
     mount() {
-      // Back and forward: the list follows the url. Inertia 3.11 also
-      // renders the page again from the history entry (`preserveState:
-      // false`: a new list, which starts on the same scope and finds it
-      // loading), but only after decrypting it, later; this covers history
-      // entries Inertia does not restore.
+      // Back and forward: the list follows the url. Inertia re-renders from
+      // history only after decrypting, later; this covers entries it does not restore.
       const onPopState = () => {
         if (!settings().syncUrl) return
         const current = locationUrl()
@@ -372,19 +318,11 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       }
       window.addEventListener('popstate', onPopState)
 
-      // Arrivals wait behind the "N new" button while the top of the list
-      // is scrolled out of view, so rows do not move under the reader.
-      // Which element scrolls is asked at each check, and the scroll is
-      // heard in the capture phase at the window: it sees the window's own
-      // scroll and the scroll of any element (which does not bubble),
-      // whichever ancestor turns out to scroll the list, now or after the
-      // layout changed.
-      //
-      // That listener hears every scroll of the page, and a check walks the
-      // ancestors reading layout (scrollHeight, computed styles), so it is
-      // kept cheap: a scroll of a box that does not contain the list (a
-      // sidebar, a code block) cannot move it and is ignored, and the rest
-      // are coalesced into one check per animation frame.
+      // Arrivals wait behind the "N new" button while the list's top is
+      // scrolled out of view. Element scrolls do not bubble, so listen in
+      // the capture phase at the window to catch whichever ancestor scrolls.
+      // Checks read layout, so scrolls of boxes not containing the list are
+      // ignored and the rest are coalesced to one check per frame.
       let holding = false
       let frame: number | null = null
       const check = () => {
@@ -436,7 +374,7 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       // The url names the list shown, from its top (no cursor).
       if (sameScope(urlScope(current), scope) && !hasCursor(current, pageName)) return
       const href = `${listHref(scope, current, pageName)}${window.location.hash}`
-      // Called on the bindings: an app's bindings may be a class instance.
+      // Called on `bindings` itself: it may be a class instance.
       const done = opts.bindings.setUrl
         ? opts.bindings.setUrl(href, { replace: !push })
         : push
@@ -445,10 +383,8 @@ export function createListPageController(opts: ListPageOptions): ListPageControl
       const written = { href, from: current }
       lastWrite = written
       opts.onWritten(written)
-      // Once the write is over (written, or dropped by Inertia for a newer
-      // visit, which leaves the address where it was), the address bar is
-      // the page's url again: the list follows it rather than a write that
-      // never landed.
+      // Once the write is over (or dropped by Inertia for a newer visit),
+      // the address bar is the page's url again.
       if (done && typeof done.then === 'function') {
         const over = () => {
           if (lastWrite !== written) return

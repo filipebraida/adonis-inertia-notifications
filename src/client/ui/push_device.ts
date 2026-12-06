@@ -1,9 +1,8 @@
-// Adapted from inertiaui/notifications (js/push.ts: `pushDeviceState`, `pushDeviceView`, `otherPushDevices`), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/push.ts: `pushDeviceState`, `pushDeviceView`,
+// `otherPushDevices`), MIT, © Protone Media B.V.
 //
 // Framework-free view model of the push control of `<NotificationPreferences>`:
-// what the control says and offers in each state of this device, and the
-// list of the user's other devices. Pure: no DOM, so any framework (and a
-// server render) shares it.
+// what it shows per state, and the user's other devices. Pure (no DOM).
 import type { PushState } from '../core/push_store.js'
 import type { PushDevice } from '../../wire.js'
 import { relativeTime } from './inbox_item.js'
@@ -90,10 +89,7 @@ export function pushLabel(
 export type PushDeviceState =
   'off' | 'on' | 'busy' | 'blocked' | 'home-screen' | 'insecure' | 'brave' | 'failed'
 
-/**
- * The control's state, or `null` while it hides: the app sends no pushes,
- * or the browser has no web push and nothing the user does changes that.
- */
+/** The control's state, or `null` to hide it: the app sends no pushes, or the browser lacks web push. */
 export function pushDeviceState(
   state: Pick<PushState, 'available' | 'busy' | 'reason' | 'subscribed'>
 ): PushDeviceState | null {
@@ -107,14 +103,11 @@ export interface PushDeviceView {
   state: PushDeviceState
   /** The control's name ("Push notifications on this device"). */
   title: string
-  /** What the state means, or what to do (`hint`). */
+  /** What the state means, or what to do when `hint`. */
   text: string
   /** The text tells the user what to do (blocked, home screen, insecure, brave, failed). */
   hint: boolean
-  /**
-   * The button: turns push on or off, or tries the failed request again
-   * (the same action); `null` where only the user can change things.
-   */
+  /** Turns push on or off, or retries the failed request; `null` where only the user can fix things. */
   button: { label: string; action: 'subscribe' | 'unsubscribe'; primary: boolean } | null
 }
 
@@ -123,7 +116,7 @@ export function pushDeviceView(state: PushState, labels?: PushLabels): PushDevic
   const device = pushDeviceState(state)
   if (device === null) return null
   const t = (name: keyof PushLabels) => pushLabel(labels, name)
-  // The action of the request that runs, or failed and the button tries again.
+  // The running or failed request's action, which the button repeats.
   const action = state.request?.action ?? 'subscribe'
   const off = action === 'unsubscribe'
   const view = (
@@ -167,7 +160,7 @@ export function pushDeviceView(state: PushState, labels?: PushLabels): PushDevic
   }
 }
 
-/** A row of the other devices: its name, when it was last active, and its remove button's name. */
+/** A row of the other devices. */
 export interface OtherPushDevice {
   id: string
   name: string
@@ -178,11 +171,7 @@ export interface OtherPushDevice {
   removeLabel: string
 }
 
-/**
- * The devices other than this one, as the server ordered them (the most
- * recently active first). `now` is the time "Active 5 minutes ago" counts
- * from: the server's clock estimate once the page hydrated.
- */
+/** The devices other than this one, in the server's order (most recently active first). `now` is the base for "Active 5 minutes ago". */
 export function otherPushDevices(
   devices: readonly PushDevice[] | null,
   labels: PushLabels | undefined,
@@ -214,10 +203,9 @@ export function otherPushDevices(
 }
 
 /**
- * After another device was removed (it leaves the list at once): the focus
- * goes to the remove button now at `index` (the next device's), else the
- * last one, else the control's button, else the control itself, so it
- * never stays on a button that is gone.
+ * After a device was removed, moves focus to the remove button now at
+ * `index`, else the last one, else the control's button, else the control,
+ * so it never stays on a removed button.
  */
 export function focusAfterDeviceRemoval(
   list: Element | null,
