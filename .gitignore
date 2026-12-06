@@ -11,3 +11,4 @@ examples/vue/public/assets/
 examples/vue/*.tgz
 examples/vue/.env
 examples/vue/package-lock.json
+docs/superpowers/
